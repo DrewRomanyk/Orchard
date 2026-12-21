@@ -1,0 +1,58 @@
+{
+  "design": {
+    "select": "Compare two ways of showing a blocked PR stack on a phone.",
+    "avoid": "Restore the already approved mobile layout."
+  },
+  "implement": {
+    "select": "Fix the reproduced duplicate approval by enforcing the accepted invariant.",
+    "avoid": "Figure out why approvals appear twice without editing anything."
+  },
+  "verify": {
+    "select": "Replay the approved flow after restarting and show me the evidence.",
+    "avoid": "Critique this design before we choose a direction."
+  },
+  "review": {
+    "select": "Review this diff for overlooked cases in concurrent approvals.",
+    "avoid": "Run the designated recovery tests and report their results."
+  },
+  "triage": {
+    "select": "Group these five issues and tell me what should become tasks.",
+    "avoid": "Debug why this one request failed."
+  },
+  "brainstorm": {
+    "select": "What else could solve the review backlog besides more agents?",
+    "avoid": "Turn this approved design into engineering phases."
+  },
+  "investigate": {
+    "select": "Why does a restart sometimes lose this notification?",
+    "avoid": "The missing transaction is confirmed. Implement the agreed fix."
+  },
+  "plan": {
+    "select": "Map this accepted feature into phases with proof and rollback.",
+    "avoid": "Choose between these two navigation designs."
+  },
+  "benchmark": {
+    "select": "Compare the current and proposed review prompts on the same task set.",
+    "avoid": "Optimize this prompt over several controlled iterations."
+  },
+  "hillclimb": {
+    "select": "Improve latency in at most three trials without losing correctness.",
+    "avoid": "Measure baseline latency once."
+  },
+  "refactor": {
+    "select": "Consolidate the two parsers while preserving wire compatibility.",
+    "avoid": "Remove the legacy path once the rollout is finished."
+  },
+  "rollout": {
+    "select": "Check the 10 percent cohort and recommend whether to increase exposure.",
+    "avoid": "Delete the retired flag after compatibility checks."
+  },
+  "cleanup": {
+    "select": "Can we retire the old search branch now that the ramp has settled?",
+    "avoid": "Should we increase exposure to 30 percent?"
+  },
+  "council": {
+    "select": "Run a council on the proposed tenant boundary.",
+    "avoid": "Give me a quick code review."
+  }
+}
