@@ -12,15 +12,26 @@ pub struct Fenced {
     pub stopped: bool,
     /// A person looked at what it did after it stopped.
     pub reviewed: bool,
-    /// The Host started it to replace another one, without asking.
+    /// The Host already started as many without asking as it may.
     pub automatic: bool,
 }
+
+/// How often a question may start a project's Lead before the owner does something there.
+pub const LEAD_STARTS: i64 = 10;
 
 /// Who wants the next worker, from the Host's own knowledge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Asker {
     Owner,
     Host,
+}
+
+/// What a Lead is doing. It has no result, so an ordinary end leaves it idle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeadStatus {
+    Idle,
+    Working,
+    Stopped,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

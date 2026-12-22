@@ -4,7 +4,22 @@
 pub const HEAD_CHANGED: &str = "head_changed";
 /// Sent in place of missed changes when the Host cannot place a cursor.
 pub const RESYNC: &str = "resync";
-const CHECK_CHANGED: &str = "check_changed";
+pub const CHECK_CHANGED: &str = "check_changed";
+
+/// The owner decided. The words are theirs.
+pub const ANSWER: &str = "answer";
+/// The project's Lead settled a routine question. Never a decision.
+pub const INTERPRETATION: &str = "interpretation";
+/// The owner wrote to this phase, or sent its result back.
+pub const NOTE: &str = "note";
+/// The owner approved another revision of the design.
+pub const DESIGN: &str = "design";
+/// A worker asks its project's Lead.
+pub const QUESTION: &str = "question";
+
+/// The Host writes these to one phase, after checking who is speaking. They may hold prose, so
+/// a connector can never claim them and nobody can subscribe to them.
+const ADDRESSED: [&str; 5] = [ANSWER, INTERPRETATION, NOTE, DESIGN, QUESTION];
 
 /// After this many automatic batches without a new commit, the owner is asked again. It stops
 /// two bots replying to each other.
@@ -111,13 +126,20 @@ impl Interest {
     }
 
     pub fn wants(&self, kind: &str, required: bool) -> bool {
-        self.kind == kind && (required || !self.required_only || kind != CHECK_CHANGED)
+        self.kind == kind
+            && !addressed(kind)
+            && (required || !self.required_only || kind != CHECK_CHANGED)
     }
 }
 
 /// A connector may not claim these. They describe what the Host itself established.
 pub fn host_only(kind: &str) -> bool {
-    [HEAD_CHANGED, RESYNC].contains(&kind)
+    [HEAD_CHANGED, RESYNC].contains(&kind) || addressed(kind)
+}
+
+/// Written by the Host to one phase. It needs no further decision before a worker reads it.
+pub fn addressed(kind: &str) -> bool {
+    ADDRESSED.contains(&kind)
 }
 
 /// Text the owner can let through by choosing its author. Nothing else sends itself.
@@ -185,6 +207,17 @@ mod tests {
         };
         assert!(merged.wants("merged", false));
         assert!(Interest::all("check_changed").wants("check_changed", false));
+    }
+
+    #[test]
+    fn nobody_can_claim_or_subscribe_to_what_the_host_writes_to_one_phase() {
+        for kind in ["answer", "interpretation", "note", "design", "question"] {
+            assert!(host_only(kind) && addressed(kind), "{kind}");
+            assert!(!Interest::all(kind).wants(kind, true), "{kind}");
+        }
+        for kind in ["comment_added", "review_submitted", "merged", "Answer"] {
+            assert!(!host_only(kind) && !addressed(kind), "{kind}");
+        }
     }
 
     fn check(connection: &str, revision: &str, key: &str, value: &str) -> Delivery {
