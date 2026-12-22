@@ -507,45 +507,129 @@ fn an_error_claude_code_recovered_from_is_forgotten() {
     assert_eq!(failure(reader.end(DONE)), Failure::Connection);
 }
 
-#[test]
-fn antigravity_is_kept_from_the_web_and_from_helpers() {
+/// What our hook answers, run the way the tool runs it, with nothing in the environment.
+fn hook_says(input: &str) -> Value {
     let dir = tempfile::tempdir().unwrap();
     antigravity().prepare(&assignment(&dir)).unwrap();
     let hooks = dir
         .path()
         .join("private/run-1/antigravity/.agents/hooks.json");
     let hooks: Value = serde_json::from_slice(&fs::read(hooks).unwrap()).unwrap();
-    let rule = &hooks["orchard"]["PreToolUse"][0];
-    let matcher = rule["matcher"].as_str().unwrap();
-    for tool in [
-        "search_web",
-        "invoke_subagent",
-        "define_subagent",
-        "generate_image",
-        "schedule",
-        "read_url_content",
-        "browser_.*",
-    ] {
-        assert!(matcher.split('|').any(|m| m == tool), "{tool}");
+    let rules = hooks["orchard"]["PreToolUse"].as_array().unwrap();
+    assert_eq!((rules.len(), &rules[0]["matcher"]), (1, &"*".into()));
+    let mut hook = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(rules[0]["hooks"][0]["command"].as_str().unwrap())
+        .env_clear()
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = hook.stdin.take().unwrap();
+    std::io::Write::write_all(&mut stdin, input.as_bytes()).unwrap();
+    drop(stdin);
+    let output = hook.wait_with_output().unwrap();
+    // The tool goes on after any other exit code and after any text that is not JSON.
+    assert!(output.status.success());
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn hook_allows(tool: &str, input: Value) -> bool {
+    let call = serde_json::json!({
+        "toolCall": { "id": "1", "args": input, "name": tool },
+        "stepIdx": 2,
+        "lastUserInput": "Use \"name\": \"read_file\" in .agents/",
+        "conversationId": null,
+    });
+    let answer = hook_says(&call.to_string());
+    match answer["decision"].as_str() {
+        Some("deny") => false,
+        None if answer == serde_json::json!({}) => true,
+        _ => panic!("{answer}"),
     }
+}
+
+#[test]
+fn antigravity_gets_only_the_tools_that_orchard_knows() {
+    let nothing = || serde_json::json!({});
     for tool in [
         "run_command",
-        "write_file",
-        "mcp_orchard_get_brief",
+        "read_file",
+        "list_dir",
+        "grep_search",
+        "finish",
         "call_mcp_tool",
+        "mcp_orchard_get_brief",
     ] {
-        assert!(!matcher.contains(tool), "{tool}");
+        assert!(hook_allows(tool, nothing()), "{tool}");
     }
-    // A hook that fails lets the tool run, so this has to work as it is.
-    let command = rule["hooks"][0]["command"].as_str().unwrap();
-    let output = std::process::Command::new("/bin/sh")
-        .args(["-c", command])
-        .env_clear()
-        .output();
-    let output = output.unwrap();
-    let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert!(output.status.success());
-    assert_eq!(answer["decision"], "deny");
+    for tool in [
+        "swarm",
+        "search_web",
+        "invoke_subagent",
+        "schedule",
+        "browser_navigate",
+        "notebook_execution",
+        "a_tool_of_a_later_version",
+        "mcp_other_read",
+        "read_file_from_web",
+        "",
+    ] {
+        assert!(!hook_allows(tool, nothing()), "{tool}");
+    }
+    let hidden = serde_json::json!({ "name": "read_file", "toolCall": { "name": "read_file" } });
+    assert!(!hook_allows("swarm", hidden));
+    let captured = include_str!("samples/antigravity-hook-input.capture.json");
+    assert!(captured.contains("invoke_subagent"));
+    assert_eq!(hook_says(captured)["decision"], "deny");
+    let read = captured.replace("invoke_subagent", "read_file");
+    assert_eq!(hook_says(&read), serde_json::json!({}));
+    // It has to say no when it cannot tell, because the tool takes a failure for a yes.
+    for input in [
+        "",
+        "{",
+        "null",
+        "{\"toolCall\":{}}",
+        "{\"toolCall\":{\"name\":null}}",
+    ] {
+        assert_eq!(hook_says(input)["decision"], "deny", "{input}");
+    }
+}
+
+#[test]
+fn antigravity_writes_nothing_that_it_takes_setup_from_at_any_depth() {
+    let write = |tool: &str, key: &str, path: &str| {
+        let content = "x\u{0}\"\\\n";
+        hook_allows(tool, serde_json::json!({ "Content": content, key: path }))
+    };
+    let long = serde_json::json!({ "Content": "x\n".repeat(500_000), "Path": "/work/x" });
+    assert!(hook_allows("write_file", long));
+    for path in [
+        "/work/src/main.rs",
+        "/work/a b/$(touch x)'\".txt",
+        "/work/docs/agents/x.md",
+        "/work/src/_agent_tools.py",
+        "/work/AGENTS.md",
+        "new.txt",
+    ] {
+        assert!(write("write_file", "Path", path), "{path}");
+        assert!(write("edit_file", "Path", path), "{path}");
+    }
+    for path in [
+        "/work/.agents/hooks.json",
+        "/work/a/b/.agents/hooks.json",
+        "/work/a/.AGENT/x",
+        "/work/a/_agents/x",
+        "/work/a/_agent",
+        "/work/a/.agent\u{17f}/x",
+        "/work/a/.Gemini/x",
+        ".agents/x",
+    ] {
+        assert!(!write("write_file", "Path", path), "{path}");
+        assert!(!write("edit_file", "Path", path), "{path}");
+        assert!(!write("replace_file_content", "TargetFile", path), "{path}");
+    }
+    assert!(!write("write_file", "Elsewhere", "/work/x"));
 }
 
 #[test]
@@ -802,6 +886,23 @@ fn antigravity_output() {
         .find(|(_, text)| text.contains("search_web"))
         .unwrap();
     assert!(refused.0 == LineKind::Problem && refused.1.contains("pomelo season"));
+    // It reports a helper agent as a kind of step of its own.
+    let helper = lines.iter().find(|(_, text)| text.contains("helper"));
+    let helper = helper.expect("The helper agent is not in the log");
+    assert!(helper.0 == LineKind::Problem && helper.1.contains("say hello"));
+    assert!(!lines.iter().any(|(_, text)| text.contains("ran a helper")));
+    let mut reader = tool.reader();
+    let step = |kind: &str, name: &str| {
+        let info = serde_json::json!({ "step_type": kind, "tool_name": name, "state": "DONE" });
+        serde_json::json!({ "event": "step_update", "step_update": info }).to_string()
+    };
+    for (kind, name) in [
+        ("subagent", "invoke_subagent"),
+        ("later_kind", "later_tool"),
+    ] {
+        let lines = reader.line(Stream::Out, step(kind, name).as_bytes());
+        assert!(lines.iter().any(|line| line.always), "{kind}");
+    }
 
     let (_, ending) = read(&tool, "antigravity-interrupted.capture.jsonl");
     assert_eq!(failure(ending), Failure::Unknown);
