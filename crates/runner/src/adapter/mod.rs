@@ -1,3 +1,7 @@
+mod antigravity;
+mod claude;
+mod codex;
+mod probe;
 mod stand_in;
 
 use std::{
@@ -5,6 +9,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub use antigravity::Antigravity;
+pub use claude::Claude;
+pub use codex::Codex;
 pub use stand_in::StandIn;
 
 use crate::{
@@ -37,6 +44,15 @@ pub struct Availability {
     pub version: Option<String>,
     /// Why it cannot be used, in plain words. `None` means it can.
     pub why_not: Option<String>,
+}
+
+impl Availability {
+    fn no(version: Option<String>, why: &str) -> Self {
+        Self {
+            version,
+            why_not: Some(why.into()),
+        }
+    }
 }
 
 /// The program that offers Orchard's tools over MCP, such as `orchard mcp --token-file <path>`.
@@ -77,6 +93,16 @@ pub enum Effort {
     Low,
     Medium,
     High,
+}
+
+impl Effort {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,6 +200,68 @@ impl Ending {
     }
 }
 
+/// Sorts a tool's error text. Only used where the tool gives no error code of its own.
+fn failure(text: &str) -> Failure {
+    let lower = text.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| lower.contains(w));
+    if has(&["usage limit", "quota", "hit your", "out of credits"]) {
+        return Failure::UsageLimit {
+            resets: reset(text),
+        };
+    }
+    if has(&[
+        "not logged in",
+        "not signed in",
+        "sign in",
+        "log in again",
+        "please run /login",
+        "authentication required",
+        "unauthorized",
+        "token expired",
+        "refresh token",
+    ]) {
+        return Failure::SignedOut;
+    }
+    if has(&[
+        "permission denied",
+        "auto-denied",
+        "permission check failed",
+    ]) {
+        return Failure::PermissionDenied;
+    }
+    if has(&["refus", "content policy", "usage policy", "flagged"]) {
+        return Failure::Refusal;
+    }
+    if has(&[
+        "overloaded",
+        "at capacity",
+        "high load",
+        "disconnected",
+        "connection",
+        "timed out",
+        "timeout",
+        "network",
+        "server error",
+        "unavailable",
+        "too many requests",
+    ]) {
+        return Failure::Connection;
+    }
+    Failure::Unknown
+}
+
+/// "… try again at 11:08 PM." and "… · resets 3:45pm".
+fn reset(text: &str) -> Option<Reset> {
+    let lower = text.to_ascii_lowercase();
+    let start = ["try again ", "resets ", "reset "]
+        .iter()
+        .find_map(|word| lower.find(word).map(|at| at + word.len()))?;
+    let rest = text.get(start..)?;
+    let end = rest.find(". ").unwrap_or(rest.len());
+    let said = one_line(rest[..end].trim_end_matches('.'), 60);
+    (!said.is_empty()).then_some(Reset::Said(said))
+}
+
 /// The environment of an agent tool. Everything else the Host has stays out, API keys included:
 /// a key found there would quietly change who pays.
 fn environment(assignment: &Assignment, own: &[&str]) -> Vec<(String, String)> {
@@ -226,10 +314,31 @@ fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
+/// The program's full path if it is on this `PATH`, or the bare name, which then does not exist.
+fn installed(name: &str, path: &str) -> PathBuf {
+    env::split_paths(path)
+        .map(|dir| dir.join(name))
+        .find(|program| program.is_file())
+        .unwrap_or_else(|| name.into())
+}
+
 /// Text at a path inside a JSON value, or nothing.
 fn at<'a>(value: &'a serde_json::Value, pointer: &str) -> &'a str {
     value
         .pointer(pointer)
         .and_then(|v| v.as_str())
         .unwrap_or("")
+}
+
+/// A command for the log, with the end of its output if it failed.
+fn ran(command: &str, code: Option<i64>, output: &str) -> LogLine {
+    let text = match code {
+        None | Some(0) => command.to_owned(),
+        Some(code) => {
+            let skip = output.trim_end().chars().count().saturating_sub(800);
+            let tail: String = output.trim_end().chars().skip(skip).collect();
+            format!("{command}\nEnded with code {code}\n{tail}")
+        }
+    };
+    LogLine::new(LineKind::Ran, text)
 }

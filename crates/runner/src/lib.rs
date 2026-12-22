@@ -11,8 +11,8 @@ pub mod stand_in;
 mod text;
 
 pub use adapter::{
-    Adapter, Assignment, Availability, Effort, Ending, Exit, Failure, Kind, LineKind, LogLine,
-    McpCommand, Reader, Reset, StandIn, Stream,
+    Adapter, Antigravity, Assignment, Availability, Claude, Codex, Effort, Ending, Exit, Failure,
+    Kind, LineKind, LogLine, McpCommand, Reader, Reset, StandIn, Stream,
 };
 pub use error::{Error, Result};
 pub use git::{

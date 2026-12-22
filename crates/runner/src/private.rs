@@ -45,6 +45,16 @@ impl RunFolder {
         Ok(fs::remove_dir_all(self.dir)?)
     }
 
+    pub(crate) fn secret(&self) -> PathBuf {
+        self.dir.join("secret")
+    }
+
+    pub(crate) fn folder(&self, name: &str) -> Result<PathBuf> {
+        let path = self.dir.join(name);
+        folder(&path)?;
+        Ok(path)
+    }
+
     /// Replaces the file whole, readable by the owner's account only from its first byte.
     pub(crate) fn write(&self, name: &str, bytes: &[u8]) -> Result<PathBuf> {
         let path = self.dir.join(name);

@@ -1,0 +1,311 @@
+use std::{path::PathBuf, time::Duration};
+
+use serde_json::{Value, json};
+
+use super::{
+    Adapter, Assignment, Availability, Ending, Exit, Failure, Kind, LineKind, LogLine, Reader,
+    Reset, Stream, at, check, environment, failure, installed, probe, text,
+};
+use crate::{error::Result, run::Launch};
+
+/// Anthropic's Claude Code. Checked against 2.1.354 without a model run, so the limits below are
+/// what its documentation says. The owner's tap that every run needs is the Host's to enforce.
+pub struct Claude {
+    pub program: PathBuf,
+}
+
+const OWN: &[&str] = &["CLAUDE_CONFIG_DIR"];
+
+/// The only tools of its own it gets. Leaving out `Agent` leaves out subagents.
+const TOOLS: &str = "Bash,Read,Edit,Write";
+
+const QUIET: &[(&str, &str)] = &[
+    ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
+    ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1"),
+    ("CLAUDE_CODE_DISABLE_CRON", "1"),
+    ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
+    ("ENABLE_CLAUDEAI_MCP_SERVERS", "false"),
+];
+
+impl Claude {
+    pub fn installed(path: &str) -> Self {
+        let program = installed("claude", path);
+        Self { program }
+    }
+
+    fn settings(assignment: &Assignment) -> Value {
+        // Two slashes start an absolute path in a permission rule.
+        let rule = |tool: &str, path| format!("{tool}(/{}/**)", text(path));
+        let private = &assignment.private;
+        let mut deny = vec![rule("Read", private), rule("Edit", private)];
+        deny.extend(assignment.readable.iter().map(|p| rule("Edit", p)));
+        let folder = text(&assignment.folder);
+        let mut deny_write: Vec<String> = assignment.readable.iter().map(|p| text(p)).collect();
+        deny_write.extend([".claude", ".mcp.json"].map(|name| format!("{folder}/{name}")));
+        json!({
+            "disableAllHooks": true,
+            "autoMemoryEnabled": false,
+            "permissions": {
+                "allow": [
+                    "mcp__orchard",
+                    "Read",
+                    rule("Edit", &assignment.folder),
+                ],
+                "deny": deny,
+                "blockReadsOutsideWorkingDirectories": true,
+                "blockWritesOutsideWorkingDirectories": true,
+                "disableBypassPermissionsMode": "disable",
+            },
+            "sandbox": {
+                "enabled": true,
+                "failIfUnavailable": true,
+                "autoAllowBashIfSandboxed": true,
+                "allowUnsandboxedCommands": false,
+                "filesystem": {
+                    "allowWrite": [text(&assignment.scratch)],
+                    "denyRead": [text(private)],
+                    "denyWrite": deny_write,
+                },
+                "network": { "allowedDomains": [], "strictAllowlist": true },
+            },
+        })
+    }
+}
+
+impl Adapter for Claude {
+    fn kind(&self) -> Kind {
+        Kind::Claude
+    }
+
+    fn available(&self) -> Availability {
+        let Some(version) = probe::version(&self.program) else {
+            return Availability::no(None, "Claude Code is not installed");
+        };
+        let limit = Duration::from_secs(10);
+        let status = probe::ask(&self.program, &["auth", "status"], OWN, limit)
+            .and_then(|a| serde_json::from_str::<Value>(&a.out).ok());
+        let why_not = match status {
+            None => Some("Claude Code did not say whether it is signed in"),
+            Some(s) if s["loggedIn"] != true => {
+                Some("Claude Code is signed out. Run claude auth login.")
+            }
+            Some(s) if at(&s, "/authMethod") != "claude.ai" => {
+                Some("Claude Code is not signed in with a Claude plan")
+            }
+            Some(_) => None,
+        };
+        Availability {
+            version: Some(version),
+            why_not: why_not.map(Into::into),
+        }
+    }
+
+    fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
+        check(assignment)?;
+        let run = &assignment.run;
+        let mcp = json!({ "mcpServers": { "orchard": {
+            "type": "stdio",
+            "command": text(&assignment.mcp.program),
+            "args": assignment.mcp.args,
+        }}});
+        let mcp = run.write("claude-mcp.json", mcp.to_string().as_bytes())?;
+        let settings = Self::settings(assignment).to_string();
+        let settings = run.write("claude-settings.json", settings.as_bytes())?;
+        let mut args: Vec<String> = [
+            "--print",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--restricted",
+            "--strict-mcp-config",
+            "--disable-slash-commands",
+            "--no-chrome",
+            "--no-session-persistence",
+            "--permission-mode",
+            "dontAsk",
+            "--permission-prompts",
+            "none",
+            "--tools",
+            TOOLS,
+        ]
+        .map(Into::into)
+        .into();
+        args.extend(["--mcp-config".into(), text(&mcp)]);
+        args.extend(["--settings".into(), text(&settings)]);
+        for path in &assignment.readable {
+            args.extend(["--add-dir".into(), text(path)]);
+        }
+        if let Some(model) = &assignment.model {
+            args.extend(["--model".into(), model.clone()]);
+        }
+        if let Some(effort) = assignment.effort {
+            args.extend(["--effort".into(), effort.as_str().into()]);
+        }
+        let mut env = environment(assignment, OWN);
+        env.extend(QUIET.iter().map(|(k, v)| ((*k).into(), (*v).into())));
+        Ok(Launch {
+            program: self.program.clone(),
+            args,
+            env,
+            folder: assignment.folder.clone(),
+            stdin: Some(run.write("task", assignment.task.as_bytes())?),
+        })
+    }
+
+    fn reader(&self) -> Box<dyn Reader> {
+        Box::new(ClaudeReader::default())
+    }
+}
+
+#[derive(Default)]
+struct ClaudeReader {
+    ending: Option<Ending>,
+    /// The category Claude Code gave the last failed request.
+    category: String,
+    resets: Option<Reset>,
+    last_error: String,
+}
+
+impl Reader for ClaudeReader {
+    fn line(&mut self, stream: Stream, line: &[u8]) -> Vec<LogLine> {
+        let event = match (stream, serde_json::from_slice::<Value>(line)) {
+            (Stream::Out, Ok(event)) => event,
+            _ => {
+                self.last_error = String::from_utf8_lossy(line).into_owned();
+                return Vec::new();
+            }
+        };
+        match (at(&event, "/type"), at(&event, "/subtype")) {
+            ("system", "init") => strangers(&event),
+            ("system", "api_retry") => vec![LogLine::new(
+                LineKind::Problem,
+                format!(
+                    "Claude Code is trying again after an error: {}",
+                    at(&event, "/error")
+                ),
+            )],
+            ("assistant", _) => {
+                let category = at(&event, "/error");
+                if !category.is_empty() {
+                    self.category = category.into();
+                }
+                blocks(&event).filter_map(did).collect()
+            }
+            ("user", _) => blocks(&event).filter_map(went_wrong).collect(),
+            ("rate_limit_event", _) => {
+                let info = &event["rate_limit_info"];
+                if info["status"] == "rejected" {
+                    self.category = "rate_limit".into();
+                    self.resets = info["resetsAt"].as_i64().map(Reset::At);
+                }
+                Vec::new()
+            }
+            ("result", _) => {
+                self.ending = Some(self.result(&event));
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn end(&mut self, exit: Exit) -> Ending {
+        match self.ending.take() {
+            Some(ending) => ending,
+            None => match failure(&self.last_error) {
+                Failure::Unknown => Ending::unexplained(exit, &self.last_error),
+                known => Ending::failed(known, &self.last_error),
+            },
+        }
+    }
+}
+
+impl ClaudeReader {
+    fn result(&mut self, event: &Value) -> Ending {
+        let said = at(event, "/result");
+        if event["stop_reason"] == "refusal" {
+            return Ending::failed(Failure::Refusal, said);
+        }
+        // `subtype` can say success for a request that failed. `is_error` cannot.
+        if event["is_error"] == false && at(event, "/subtype") == "success" {
+            return Ending::Finished;
+        }
+        let detail = match said {
+            "" => at(event, "/subtype"),
+            said => said,
+        };
+        Ending::failed(self.failure(detail), detail)
+    }
+
+    fn failure(&mut self, said: &str) -> Failure {
+        let guess = failure(said);
+        match self.category.as_str() {
+            // A 429 can also be a short pause. Only a limit has a reset time or says so.
+            "rate_limit" => match (self.resets.take(), guess) {
+                (Some(at), _) => Failure::UsageLimit { resets: Some(at) },
+                (None, limit @ Failure::UsageLimit { .. }) => limit,
+                (None, _) => Failure::Connection,
+            },
+            "billing_error" => Failure::UsageLimit { resets: None },
+            "authentication_failed" | "oauth_org_not_allowed" | "account_on_hold" => {
+                Failure::SignedOut
+            }
+            "overloaded" | "server_error" => Failure::Connection,
+            _ => guess,
+        }
+    }
+}
+
+/// Says so if anything but Orchard's server was loaded. The flags should make that impossible.
+fn strangers(event: &Value) -> Vec<LogLine> {
+    let servers = event["mcp_servers"].as_array().into_iter().flatten();
+    let mut lines = Vec::new();
+    let mut orchard = false;
+    for server in servers {
+        match (at(server, "/name"), at(server, "/status")) {
+            ("orchard", "connected" | "pending") => orchard = true,
+            ("orchard", _) => {}
+            (name, _) => lines.push(LogLine::new(
+                LineKind::Problem,
+                format!("Claude Code also loaded the MCP server {name}"),
+            )),
+        }
+    }
+    if !orchard {
+        let text = "Claude Code did not reach Orchard's tools";
+        lines.push(LogLine::new(LineKind::Problem, text));
+    }
+    lines
+}
+
+fn blocks(event: &Value) -> impl Iterator<Item = &Value> {
+    event["message"]["content"].as_array().into_iter().flatten()
+}
+
+fn did(block: &Value) -> Option<LogLine> {
+    let name = at(block, "/name");
+    match (at(block, "/type"), name) {
+        ("text", _) => Some(LogLine::new(LineKind::Said, at(block, "/text"))),
+        ("tool_use", "Bash") => Some(LogLine::new(LineKind::Ran, at(block, "/input/command"))),
+        ("tool_use", "Edit" | "Write") => Some(LogLine::new(
+            LineKind::Edited,
+            at(block, "/input/file_path"),
+        )),
+        ("tool_use", "Read") => None,
+        ("tool_use", _) => Some(match name.strip_prefix("mcp__orchard__") {
+            Some(tool) => LogLine::new(LineKind::Orchard, format!("orchard {tool}")),
+            None => LogLine::new(LineKind::Ran, name),
+        }),
+        _ => None,
+    }
+}
+
+fn went_wrong(block: &Value) -> Option<LogLine> {
+    if at(block, "/type") != "tool_result" || block["is_error"] != true {
+        return None;
+    }
+    let text = match &block["content"] {
+        Value::String(text) => text,
+        content => at(content, "/0/text"),
+    };
+    Some(LogLine::new(LineKind::Problem, text))
+}
