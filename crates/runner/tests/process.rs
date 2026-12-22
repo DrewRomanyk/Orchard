@@ -243,6 +243,7 @@ fn the_environment_is_only_what_is_listed() {
         "PATH",
         "TMPDIR",
         "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_NOSYSTEM",
     ];
     assert!(names.contains(&"PATH"));
     assert!(names.iter().all(|n| allowed.contains(n)), "{names:?}");

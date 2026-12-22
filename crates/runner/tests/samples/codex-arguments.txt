@@ -31,7 +31,7 @@ skills.include_instructions=false
 --config
 default_permissions="orchard"
 --config
-shell_environment_policy={inherit="core",set={GIT_CONFIG_GLOBAL="/dev/null",OPENSSL_CONF="/dev/null"}}
+shell_environment_policy={inherit="core",set={GIT_CONFIG_GLOBAL="/dev/null",GIT_CONFIG_NOSYSTEM="1",OPENSSL_CONF="/dev/null"}}
 --config
 permissions.orchard={extends=":workspace",filesystem={":root"="deny",":minimal"="read",":slash_tmp"="deny","/usr/bin/true"="read","/R/private"="deny","/R/tools"="read"},network={enabled=false}}
 --config

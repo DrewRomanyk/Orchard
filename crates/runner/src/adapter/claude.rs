@@ -27,6 +27,11 @@ const CLOSED: &[&str] = &[
     "/private/tmp",
     "/private/var/tmp",
     "/private/var/folders",
+    // Settings and data of servers that Homebrew installed.
+    "/opt/homebrew/etc",
+    "/opt/homebrew/var",
+    "/usr/local/etc",
+    "/usr/local/var",
     "/dev/tty*",
     "/dev/ptmx",
 ];
