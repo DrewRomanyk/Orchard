@@ -49,6 +49,16 @@ The council's T3 threads are "Final council · try to break in (Neon)" and "Fina
 
 Housekeeping: the Lead deleted its own scratch copies and the finished builders' compiled output to free 21 GB. The review worktrees with their evidence are still there.
 
+**Fix round after the final council, started 01:35:**
+
+| Part | Branch | State |
+|---|---|---|
+| Store: taps from an old screen, the Lead's deadline | `mvp/store` at `c8146c2` | Done. The Host merges it first, because its code must change with it. |
+| Runner, packs, extensions: Neon's findings 1 to 4, 6 and 8 | `mvp/runner` | Running |
+| Host and client: everything else, plus the lessons of the real run | `mvp/host` | Running |
+
+After that: merge `mvp/host` and `mvp/runner` into `next`, run the full check, then Neon and Astra each recheck their own findings. The reports are in `.local/council`.
+
 **Interruptions:** some hours were lost. No work was.
 
 Astra is available again since 23:08. Its late slice 1 findings went to the store builder. See the [review record](reviews/slice-1.md#astras-completed-review-of-2843ea0).
