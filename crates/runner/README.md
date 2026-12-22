@@ -26,6 +26,8 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 - `Project::changes` shows at most 500 files and leaves out long patches. A file over 2 MB counts as binary.
 - `.gitattributes` has no effect. LFS files stay pointers, and line endings stay as they are stored.
 
+- `remove`, `clean`, `discard` and `park` also work on a folder that a program locked with rights, flags such as `uchg`, or access lists. On macOS one lock can win, because no program here can open it: an access list on a *link* that forbids reading it. The sandbox for checks forbids both flags and access lists, but the agent tools' own sandboxes may not. Such a folder stays under one name and is reported at each start.
+
 ## Processes
 
 `Waiting::start` starts a guard as the leader of a new process group. Record `Waiting::recorded`, then call `go`. The guard starts nothing without it. When the Host dies, the guard stops the whole group. When the agent ends, the guard first stops what it left running, so a group never outlasts its guard. After a restart, `stop_recorded` stops a group only if its guard still has the recorded start time, and the processes named in `known`, which an earlier stop returned.
@@ -122,7 +124,7 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 
 ## Checks
 
-`CheckRoom::wrap` runs a project's checks with `sandbox-exec`. Tested: no network, no writes outside its own three folders, no reads of the home folder, temporary folders or Orchard's private folder, not even names or sizes, no terminals, no shared memory, no signals to other programs, no notifications and no control of other apps. Tested to work: cargo with packages downloaded before, `node --test`, and the [run-checks](../../extensions/run-checks/main.mjs) extension with everything it starts and stops. `npm ci` from its cache worked by hand.
+`CheckRoom::wrap` runs a project's checks with `sandbox-exec`. Tested: no network, no writes outside its own three folders, no reads of the home folder, temporary folders or Orchard's private folder, not even names or sizes, no terminals, no shared memory, no signals to other programs, no notifications, no control of other apps, and no flags or access lists on files. Tested to work: cargo with packages downloaded before, `node --test`, git, the usual ways to copy and unpack files, and the [run-checks](../../extensions/run-checks/main.mjs) extension with everything it starts and stops. `npm ci` from its cache worked by hand.
 
 - Give the command pipes for its output. Node ends at once if its output goes to a file that the sandbox closes.
 - **Every check gets folders of its own.** `Attempt::make` gives new ones each time, and no check ever sees what another one built, cached or left running. Prepared downloads are copied in each time, which took 0.1 seconds for the 5 MB of this repository. A Rust project is built from nothing for each check. Measured here on 2026-12-22, with other work on the Mac: building all tests took 24 seconds instead of 4, and clippy 13 instead of 2.4.

@@ -1,16 +1,9 @@
-use std::{
-    ffi::OsStr,
-    fs, io,
-    os::{
-        fd::{AsFd, BorrowedFd},
-        unix::ffi::OsStrExt,
-    },
-    path::{Path, PathBuf},
+use std::{fs, io, path::Path};
+
+use super::{
+    Commit, FETCH, Git, Name, Project, SCRATCH, aside_reference, unique,
+    unlock::{Lock, unlock, unlock_top},
 };
-
-use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, chmodat, openat};
-
-use super::{Commit, FETCH, Git, Name, Project, SCRATCH, aside_reference, unique};
 use crate::error::{Result, failed, refused};
 
 impl Project {
@@ -129,7 +122,7 @@ pub fn park(folder: &Path, keep: &Path) -> Result<()> {
     }
     let (parent, _) = split(keep)?;
     fs::create_dir_all(parent)?;
-    Ok(fs::rename(folder, keep)?)
+    Ok(rename(folder, keep)?)
 }
 
 fn split(folder: &Path) -> Result<(&Path, &str)> {
@@ -140,48 +133,55 @@ fn split(folder: &Path) -> Result<(&Path, &str)> {
     }
 }
 
+/// A program that wrote there may have locked the folder.
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    match fs::rename(from, to) {
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            unlock_top(from)?;
+            fs::rename(from, to)
+        }
+        moved => moved,
+    }
+}
+
 /// Removes whatever is at a path that something else may have written to, of any type. No link is
 /// followed, also not one that appears meanwhile. It is moved away first, so that a crash never
 /// leaves half of it in its place.
 pub fn remove(folder: &Path) -> Result<()> {
     let (parent, name) = split(folder)?;
-    let old: PathBuf = parent.join(format!(".{name}.{}.old", unique()));
-    match fs::rename(folder, &old) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        moved => moved?,
-    }
-    let removed = match fs::symlink_metadata(&old)?.is_dir() {
-        true => clear(&old),
-        false => fs::remove_file(&old),
+    // One that was moved away before and is still there keeps its name.
+    let old = match name.starts_with('.') && name.ends_with(".old") {
+        true => folder.to_owned(),
+        false => parent.join(format!(".{name}.{}.old", unique())),
     };
-    match removed {
-        Ok(()) => Ok(()),
-        Err(error) => failed(format!("{} is left over: {error}", old.display())),
-    }
-}
-
-fn clear(folder: &Path) -> io::Result<()> {
-    if fs::remove_dir_all(folder).is_ok() {
-        return Ok(());
-    }
-    // A program may have taken away the right to delete.
-    unlock(CWD, folder.as_os_str())?;
-    fs::remove_dir_all(folder)
-}
-
-/// Gives back the right to delete what is in a folder, one step at a time without a link.
-fn unlock(parent: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
-    chmodat(parent, name, Mode::RWXU, AtFlags::SYMLINK_NOFOLLOW)?;
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let folder = openat(parent, name, flags, Mode::empty())?;
-    for entry in Dir::read_from(&folder)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        if entry.file_type() == FileType::Directory && !matches!(name.to_bytes(), b"." | b"..") {
-            unlock(folder.as_fd(), OsStr::from_bytes(name.to_bytes()))?;
+    if old != folder {
+        match rename(folder, &old) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            moved => moved?,
         }
     }
-    Ok(())
+    match clear(&old) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            failed(format!("{} is left over: {error}", old.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn clear(path: &Path) -> io::Result<()> {
+    let delete = || match fs::symlink_metadata(path)?.is_dir() {
+        true => fs::remove_dir_all(path),
+        false => fs::remove_file(path),
+    };
+    // A program may have taken away the right to delete.
+    for lock in [Lock::Mode, Lock::Any] {
+        match delete() {
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {}
+            deleted => return deleted,
+        }
+        let _ = unlock(path, lock);
+    }
+    delete()
 }
 
 /// Clears what a crash left behind. A folder whose maker still runs may be in use.
@@ -210,10 +210,7 @@ fn sweep_named(parent: &Path, start: &str, ends: &[&str]) {
             .filter(|(_, count)| count.parse::<u64>().is_ok())
             .and_then(|(maker, _)| maker.parse().ok());
         if maker.is_some_and(|maker| !crate::group::runs(maker)) {
-            let _ = match entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                true => clear(&entry.path()),
-                false => fs::remove_file(entry.path()),
-            };
+            let _ = clear(&entry.path());
         }
     }
 }

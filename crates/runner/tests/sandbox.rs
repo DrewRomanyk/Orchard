@@ -441,6 +441,39 @@ fn run_checks_works_in_the_room() {
 }
 
 /// The Host writes into these folders between checks, so none may become a link in the meantime.
+/// With them it could keep its folders from ever being removed.
+#[test]
+fn a_check_cannot_lock_its_files() {
+    let room = Room::new();
+    let folders = [&room.room.copy, &room.room.scratch, &room.room.output];
+    for folder in folders {
+        let file = folder.join("locked");
+        fs::write(&file, "x").unwrap();
+        for lock in [
+            "chflags uchg",
+            "chflags uappnd",
+            "chflags hidden",
+            "chmod +a 'everyone deny delete'",
+        ] {
+            assert!(!room.sh(&format!("{lock} '{}'", file.display())), "{lock}");
+        }
+        assert!(room.sh(&format!("chmod 700 '{0}' && rm '{0}'", file.display())));
+    }
+}
+
+/// What builds do with files, and what would show if they needed flags or access lists.
+#[test]
+fn usual_ways_to_copy_and_unpack_files_work() {
+    let room = Room::new();
+    let steps = "set -e; cd \"$TMPDIR\"; mkdir -p a/b; echo x > a/b/file; chmod 755 a/b/file
+        ln -s b/file a/link; ln a/b/file a/hard; cp -pR a c; cp -cR a d; mv d e; ditto a f
+        tar cf a.tar a; mkdir g; tar xpf a.tar -C g; rsync -a a/ h/; install -m 755 a/hard i
+        git init -q r; cd r; cp -R ../a .; git add .
+        git -c user.name=t -c user.email=t@example.invalid commit -qm t; git clone -q . ../s
+        test -x ../s/a/b/file";
+    assert!(room.sh(steps));
+}
+
 #[test]
 fn a_check_cannot_replace_its_own_folders() {
     let room = Room::new();

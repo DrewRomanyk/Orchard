@@ -264,6 +264,8 @@ const OWN_FOLDERS: &str = r#"(allow file-read* file-write*
 ; link in their place would lead it elsewhere.
 (deny file-write-unlink file-write-create
   (literal (param "COPY")) (literal (param "SCRATCH")) (literal (param "OUTPUT")))
+; Either can make a file that nobody may delete.
+(deny file-write-flags file-write-acl)
 "#;
 
 /// Comes last, so nothing above can open it.

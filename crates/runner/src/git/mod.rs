@@ -3,6 +3,7 @@ mod command;
 mod files;
 mod folder;
 mod owner;
+mod unlock;
 
 use std::{
     fmt, fs,
