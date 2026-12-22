@@ -13,8 +13,9 @@ use std::{
 };
 
 use orchard_runner::{
-    Adapter, Assignment, Codex, Ended, Ending, Event, Failure, GuardCommand, Launch, LineKind,
-    McpCommand, Name, Recorded, Run, RunFolder, Seen, StandIn, State, Waiting, stop_recorded,
+    Adapter, Assignment, Codex, Ended, Ending, Event, Exit, Failure, GuardCommand, Launch,
+    LineKind, LogLine, McpCommand, Name, Recorded, Run, RunFolder, Seen, StandIn, State, Stream,
+    Waiting, stop_recorded,
 };
 use tempfile::TempDir;
 
@@ -248,6 +249,23 @@ fn the_environment_is_only_what_is_listed() {
 }
 
 #[test]
+fn an_agent_and_everything_below_it_has_limits() {
+    let stage = Stage::new();
+    let (adapter, mut launch) = stage.prepare("");
+    launch.program = "/bin/sh".into();
+    let script = "sh -c 'ulimit -f; ulimit -u' > seen; ulimit -f unlimited && echo x > raised";
+    launch.args = vec!["-c".into(), script.into()];
+    let waiting = Waiting::start(&guard()).unwrap();
+    let (_run, events) = waiting.go(&launch, adapter.reader()).unwrap();
+    rest(&events);
+    let seen = fs::read_to_string(stage.path("work/seen")).unwrap();
+    let limits: Vec<u64> = seen.lines().map(|l| l.parse().unwrap()).collect();
+    assert_eq!(limits[0] * 512, 8 << 30);
+    assert!(limits[1] < 10_000);
+    assert!(!stage.path("work/raised").exists());
+}
+
+#[test]
 fn a_crash_is_told_apart_from_a_finish() {
     let stage = Stage::new();
     let (_run, events) = stage.start("say Working\ncrash 7");
@@ -330,6 +348,43 @@ fn a_flood_and_garbage_are_bounded_and_the_ending_is_still_found() {
     assert_eq!(lines.len(), 5_001);
     assert!(lines[0].1.contains("bytes was skipped"), "{}", lines[0].1);
     assert_eq!(lines[5_000].0, LineKind::Orchard);
+}
+
+/// A worker could fill the log first and reach out afterwards.
+#[test]
+fn a_full_log_still_takes_what_must_be_seen() {
+    struct Pushy;
+    impl orchard_runner::Reader for Pushy {
+        fn line(&mut self, _: Stream, line: &[u8]) -> Vec<LogLine> {
+            let text = String::from_utf8_lossy(line);
+            vec![match text.contains("secret") {
+                true => LogLine::must_see(text),
+                false => LogLine::new(LineKind::Said, text),
+            }]
+        }
+        fn end(&mut self, _: Exit) -> Ending {
+            Ending::Finished
+        }
+    }
+    let stage = Stage::new();
+    let (_, launch) = stage.prepare("flood 6000\nsay secret\nfinish");
+    let waiting = Waiting::start(&guard()).unwrap();
+    let (_run, events) = waiting.go(&launch, Box::new(Pushy)).unwrap();
+    let (lines, _) = rest(&events);
+    assert_eq!(lines.len(), 5_002);
+    assert!(lines[5_001].1.contains("secret"));
+
+    // That has an end too, and so has the run then, because nobody would see the rest.
+    let script = "say secret\n".repeat(2_100) + "hang";
+    let (_, launch) = stage.prepare(&script);
+    let waiting = Waiting::start(&guard()).unwrap();
+    let (_run, events) = waiting.go(&launch, Box::new(Pushy)).unwrap();
+    let (lines, ended) = rest(&events);
+    assert_eq!(lines.len(), 2_001);
+    assert!(lines[2_000].1.contains("not shown"), "{:?}", lines[2_000]);
+    let detail = format!("{:?}", ended.ending);
+    assert!(detail.contains("more than the log can hold"), "{detail}");
+    assert!(ended.stopped.confirmed);
 }
 
 #[test]

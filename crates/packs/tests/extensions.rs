@@ -334,6 +334,18 @@ fn nothing_it_started_survives_it() {
     }
 }
 
+/// A wrapper such as Orchard's leash has to end processes that only it knows.
+#[test]
+fn a_program_that_is_ended_early_may_clean_up_first() {
+    let script = Script::new(
+        1,
+        "trap 'sleep 1; echo done > cleaned; exit' TERM; sleep 60 & wait",
+    );
+    assert!(matches!(script.run().unwrap_err().why, Why::TimeLimit(_)));
+    let cleaned = script.folder.path().join("cleaned");
+    assert_eq!(fs::read_to_string(cleaned).unwrap(), "done\n");
+}
+
 /// The group cannot reach it, so its open output is the only sign of it.
 #[test]
 fn a_process_that_left_the_group_is_a_problem() {

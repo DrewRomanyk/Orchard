@@ -5,9 +5,9 @@ use serde_json::{Value, json};
 use super::{
     Adapter, Assignment, Availability, Ending, Exit, Failure, Kind, LineKind, LogLine, Reader,
     Reset, Stream, Trouble, at, check, environment, failure, installed, instructions_stay_inside,
-    probe, text,
+    probe, spellings, text,
 };
-use crate::{error::Result, run::Launch};
+use crate::{error::Result, run::Launch, toolbox::tool_folders};
 
 /// Anthropic's Claude Code. Checked against 2.1.354 without a model run, so the limits below are
 /// what its documentation says. The owner's tap that every run needs is the Host's to enforce.
@@ -19,6 +19,17 @@ const OWN: &[&str] = &["CLAUDE_CONFIG_DIR"];
 
 /// The only tools of its own it gets. Leaving out `Agent` leaves out subagents.
 const TOOLS: &str = "Bash,Read,Edit,Write";
+
+/// Files of people and of other programs, and terminals, where the owner may type a password.
+const CLOSED: &[&str] = &[
+    "/Users",
+    "/Volumes",
+    "/private/tmp",
+    "/private/var/tmp",
+    "/private/var/folders",
+    "/dev/tty*",
+    "/dev/ptmx",
+];
 
 /// Instead of loading the project's instructions, it reads them with its own confined tool.
 const INSTRUCTIONS: &str = "Before you start, read AGENTS.md or CLAUDE.md in this folder if \
@@ -55,7 +66,17 @@ impl Claude {
         let mut open = vec![text(&assignment.folder), text(&assignment.scratch)];
         open.extend(assignment.readable.iter().map(|p| text(p)));
         let mut deny_write: Vec<String> = assignment.readable.iter().map(|p| text(p)).collect();
-        deny_write.extend([".claude", ".mcp.json"].map(|name| format!("{folder}/{name}")));
+        // What steers the next run. The disk takes many spellings for each.
+        for name in [".claude", ".mcp.json"]
+            .iter()
+            .flat_map(|name| spellings(name))
+        {
+            deny.push(format!("Edit(/{folder}/{name})"));
+            deny.push(format!("Edit(/{folder}/{name}/**)"));
+            deny_write.push(format!("{folder}/{name}"));
+        }
+        let mut closed = vec![text(&home), text(private)];
+        closed.extend(CLOSED.iter().map(|path| (*path).to_owned()));
         json!({
             "disableAllHooks": true,
             "autoMemoryEnabled": false,
@@ -73,7 +94,7 @@ impl Claude {
                 "allowUnsandboxedCommands": false,
                 "filesystem": {
                     "allowWrite": [text(&assignment.scratch)],
-                    "denyRead": [text(&home), "/Users", "/Volumes", text(private)],
+                    "denyRead": closed,
                     "allowRead": open,
                     "denyWrite": deny_write,
                 },
@@ -115,6 +136,15 @@ impl Adapter for Claude {
         check(assignment)?;
         let names = ["claude.md", "claude.local.md", "agents.md", ".claude"];
         instructions_stay_inside(&assignment.folder, &names)?;
+        // Such as the project for a Lead. Toolchains are large, and nobody works in them.
+        let tools = tool_folders(&env::home_dir().unwrap_or_default());
+        let others = assignment
+            .readable
+            .iter()
+            .filter(|path| !tools.contains(path));
+        for folder in others.filter(|path| path.is_dir()) {
+            instructions_stay_inside(folder, &names)?;
+        }
         let run = &assignment.run;
         let mcp = json!({ "mcpServers": { "orchard": {
             "type": "stdio",
@@ -156,6 +186,8 @@ impl Adapter for Claude {
             args.extend(["--effort".into(), effort.as_str().into()]);
         }
         let mut env = environment(assignment, OWN);
+        // Otherwise its own temporary files are in /tmp, which its commands cannot read then.
+        env.push(("CLAUDE_CODE_TMPDIR".into(), text(&assignment.scratch)));
         env.extend(QUIET.iter().map(|(k, v)| ((*k).into(), (*v).into())));
         Ok(Launch {
             program: self.program.clone(),

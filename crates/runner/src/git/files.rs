@@ -18,6 +18,11 @@ use crate::error::{Result, failed, refused};
 /// Larger files are left out of a save, and named.
 const LARGEST: u64 = 50 * 1024 * 1024;
 const LISTED: usize = 50;
+/// How much a save may hold beyond what the project held before.
+const MORE_BYTES: u64 = 200 * 1024 * 1024;
+const MORE_FILES: usize = 20_000;
+/// What must stay free on the disk.
+const FREE: u64 = 2 * 1024 * 1024 * 1024;
 
 /// What the folder holds and a save does not.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -39,7 +44,7 @@ pub enum Reason {
     Submodule,
     TooLarge,
     Unreadable,
-    /// A socket, a pipe or a device.
+    /// A socket, a pipe or a device, or a name that git allows no file to have.
     NotAFile,
 }
 
@@ -50,13 +55,14 @@ pub struct Snapshot {
 
 /// What one path in the folder holds right now.
 enum Found {
-    File { mode: &'static str },
+    File { mode: &'static str, size: u64 },
     Nothing,
     Folder,
     LeftOut(Reason),
 }
 
 struct Entry {
+    size: u64,
     mode: String,
     id: String,
 }
@@ -86,6 +92,14 @@ impl Project {
         let (listed, _) = self.list(folder, index, &["--cached", "--others"])?;
         fs::remove_file(index)?;
 
+        if split(&listed).count() > before.len() + MORE_FILES {
+            return refused(format!("The folder has more than {MORE_FILES} new files"));
+        }
+        let disk = rustix::fs::statvfs(stage).map_err(io::Error::from)?;
+        let held = before.values().map(|e| e.size).sum::<u64>();
+        // The files are written twice, once here and once by git.
+        let mut room =
+            (held + MORE_BYTES).min((disk.f_bavail * disk.f_frsize).saturating_sub(FREE) / 2);
         let mut left_out = self.ignored(folder, last)?;
         let mut lines = Vec::new();
         let mut staged: Vec<(&[u8], &str)> = Vec::new();
@@ -119,7 +133,15 @@ impl Project {
             }
             let name = staged.len().to_string();
             match root.copy(path, &stage.join(&name))? {
-                Found::File { mode } => {
+                Found::File { mode, size } => {
+                    let Some(rest) = room.checked_sub(size) else {
+                        return refused(format!(
+                            "The files are more than {} MB larger than the last save, or the disk \
+                             is nearly full",
+                            MORE_BYTES / 1024 / 1024
+                        ));
+                    };
+                    room = rest;
                     names.extend_from_slice(stage.join(&name).as_os_str().as_bytes());
                     names.push(b'\n');
                     staged.push((path, mode));
@@ -147,6 +169,12 @@ impl Project {
         self.indexed(index)
             .args(["update-index", "-z", "--index-info"])
             .run(&lines)?;
+        // Git leaves out a name that it cannot allow, and still says that all went well.
+        let taken = self.indexed(index).args(["ls-files", "-z"]).run(b"")?;
+        let taken: HashSet<&[u8]> = split(&taken).collect();
+        for (path, _) in staged.iter().filter(|(path, _)| !taken.contains(path)) {
+            left_out.add(path, Reason::NotAFile);
+        }
         let tree = self.indexed(index).args(["write-tree"]).word(b"")?;
         Ok(Snapshot { tree, left_out })
     }
@@ -199,7 +227,7 @@ impl Project {
     fn entries(&self, commit: &Commit) -> Result<HashMap<Vec<u8>, Entry>> {
         let listed = self
             .git()
-            .args(["ls-tree", "-r", "-z", commit.as_str()])
+            .args(["ls-tree", "-r", "-l", "-z", commit.as_str()])
             .run(b"")?;
         let mut entries = HashMap::new();
         for record in split(&listed) {
@@ -207,11 +235,13 @@ impl Project {
                 return failed("Git listed a tree in an unknown form");
             };
             let head = String::from_utf8_lossy(&record[..tab]).into_owned();
-            let mut words = head.split(' ');
+            let mut words = head.split_whitespace();
             let (Some(mode), _, Some(id)) = (words.next(), words.next(), words.next()) else {
                 return failed("Git listed a tree in an unknown form");
             };
             let entry = Entry {
+                // A submodule has none.
+                size: words.next().and_then(|s| s.parse().ok()).unwrap_or(0),
                 mode: mode.into(),
                 id: id.into(),
             };
@@ -427,7 +457,7 @@ impl Root {
         }
         let runs = std::os::unix::fs::PermissionsExt::mode(&facts.permissions()) & 0o100 != 0;
         let mode = if runs { "100755" } else { "100644" };
-        Ok(Found::File { mode })
+        Ok(Found::File { mode, size: copied })
     }
 
     fn copy_link(&mut self, path: &Path, name: &OsStr, to: &Path) -> Result<Found> {
@@ -437,7 +467,11 @@ impl Root {
         match target {
             Ok(target) => {
                 File::create_new(to)?.write_all(target.as_bytes())?;
-                Ok(Found::File { mode: "120000" })
+                let size = target.as_bytes().len() as u64;
+                Ok(Found::File {
+                    mode: "120000",
+                    size,
+                })
             }
             Err(error) => Ok(missing(error)),
         }

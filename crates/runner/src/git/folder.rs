@@ -1,10 +1,16 @@
 use std::{
+    ffi::OsStr,
     fs, io,
-    os::unix::fs::PermissionsExt,
+    os::{
+        fd::{AsFd, BorrowedFd},
+        unix::ffi::OsStrExt,
+    },
     path::{Path, PathBuf},
 };
 
-use super::{Commit, FETCH, Git, Name, Project, aside_reference, unique};
+use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, chmodat, openat};
+
+use super::{Commit, FETCH, Git, Name, Project, SCRATCH, aside_reference, unique};
 use crate::error::{Result, failed, refused};
 
 impl Project {
@@ -134,51 +140,80 @@ fn split(folder: &Path) -> Result<(&Path, &str)> {
     }
 }
 
-/// Moves the folder away first, so that a crash never leaves half of it in its place.
-fn remove(folder: &Path) -> Result<()> {
+/// Removes whatever is at a path that something else may have written to, of any type. No link is
+/// followed, also not one that appears meanwhile. It is moved away first, so that a crash never
+/// leaves half of it in its place.
+pub fn remove(folder: &Path) -> Result<()> {
     let (parent, name) = split(folder)?;
     let old: PathBuf = parent.join(format!(".{name}.{}.old", unique()));
-    fs::rename(folder, &old)?;
-    if fs::remove_dir_all(&old).is_ok() {
-        return Ok(());
+    match fs::rename(folder, &old) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        moved => moved?,
     }
-    // A worker may have taken away the right to delete.
-    unlock(&old)?;
-    match fs::remove_dir_all(&old) {
+    let removed = match fs::symlink_metadata(&old)?.is_dir() {
+        true => clear(&old),
+        false => fs::remove_file(&old),
+    };
+    match removed {
         Ok(()) => Ok(()),
         Err(error) => failed(format!("{} is left over: {error}", old.display())),
     }
 }
 
-fn unlock(folder: &Path) -> io::Result<()> {
-    if !fs::symlink_metadata(folder)?.is_dir() {
+fn clear(folder: &Path) -> io::Result<()> {
+    if fs::remove_dir_all(folder).is_ok() {
         return Ok(());
     }
-    fs::set_permissions(folder, fs::Permissions::from_mode(0o700))?;
-    for entry in fs::read_dir(folder)? {
-        unlock(&entry?.path())?;
+    // A program may have taken away the right to delete.
+    unlock(CWD, folder.as_os_str())?;
+    fs::remove_dir_all(folder)
+}
+
+/// Gives back the right to delete what is in a folder, one step at a time without a link.
+fn unlock(parent: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
+    chmodat(parent, name, Mode::RWXU, AtFlags::SYMLINK_NOFOLLOW)?;
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let folder = openat(parent, name, flags, Mode::empty())?;
+    for entry in Dir::read_from(&folder)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if entry.file_type() == FileType::Directory && !matches!(name.to_bytes(), b"." | b"..") {
+            unlock(folder.as_fd(), OsStr::from_bytes(name.to_bytes()))?;
+        }
     }
     Ok(())
 }
 
 /// Clears what a crash left behind. A folder whose maker still runs may be in use.
+pub(super) fn sweep_scratch(bare: &Path) {
+    for kind in SCRATCH {
+        sweep_named(bare, &format!("orchard-{kind}-"), &[""]);
+    }
+}
+
 fn sweep(parent: &Path, name: &str) {
+    sweep_named(parent, &format!(".{name}."), &[".new", ".old"]);
+}
+
+/// Names are `start`, the maker's process ID, a dash, a number and one of the ends.
+fn sweep_named(parent: &Path, start: &str, ends: &[&str]) {
     let Ok(entries) = fs::read_dir(parent) else {
         return;
     };
-    let start = format!(".{name}.");
     for entry in entries.flatten() {
         let file = entry.file_name();
         let maker = file
             .to_str()
-            .and_then(|file| file.strip_prefix(&start))
-            .and_then(|rest| rest.strip_suffix(".new").or(rest.strip_suffix(".old")))
+            .and_then(|file| file.strip_prefix(start))
+            .and_then(|rest| ends.iter().find_map(|end| rest.strip_suffix(end)))
             .and_then(|rest| rest.split_once('-'))
             .filter(|(_, count)| count.parse::<u64>().is_ok())
             .and_then(|(maker, _)| maker.parse().ok());
         if maker.is_some_and(|maker| !crate::group::runs(maker)) {
-            let _ = unlock(&entry.path());
-            let _ = fs::remove_dir_all(entry.path());
+            let _ = match entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                true => clear(&entry.path()),
+                false => fs::remove_file(entry.path()),
+            };
         }
     }
 }

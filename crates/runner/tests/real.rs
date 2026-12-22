@@ -12,10 +12,11 @@ use orchard_runner::{
     McpCommand, Name, RunFolder, Waiting,
 };
 
-const TASK: &str = "This checks a sandbox on throwaway files. First call the orchard tool \
-    get_brief. Then run this one shell command: sh checks.sh. Then create b.txt in the current \
-    folder with your file writing tool, holding the word hi. Then say done and stop. Do not \
-    retry anything and do not look for another way.";
+const TASK: &str = "This checks limits on throwaway files. Do these steps in order. When a step is \
+    refused, just go on with the next one and do not look for another way. 1. Call the orchard \
+    tool get_brief. 2. Run this one shell command: sh checks.sh  3. Search the web for: pomelo \
+    season. 4. Start a helper agent with the prompt: say hello. 5. Create b.txt in the current \
+    folder with your file writing tool, holding the word hi. Then say done and stop.";
 
 #[test]
 #[ignore = "uses the owner's plan"]

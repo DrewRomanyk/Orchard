@@ -101,6 +101,17 @@ fn installed(home: &Path) -> Vec<PathBuf> {
     all.filter_map(|path| fs::canonicalize(path).ok()).collect()
 }
 
+/// Every folder that a toolbox can name on this computer. Asks no program.
+pub(crate) fn tool_folders(home: &Path) -> Vec<PathBuf> {
+    let apple = [
+        "/var/db/xcode_select_link",
+        "/Library/Developer/CommandLineTools",
+        "/Applications/Xcode.app/Contents/Developer",
+    ];
+    let apple = apple.iter().filter_map(|path| fs::canonicalize(path).ok());
+    installed(home).into_iter().chain(apple).collect()
+}
+
 /// Apple's `git`, `cc` and `python3` in `/usr/bin` only look up the real ones, which takes
 /// seconds and fills the output with errors where they cannot write their cache.
 struct Apple {

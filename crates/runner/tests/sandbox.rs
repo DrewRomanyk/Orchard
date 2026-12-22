@@ -344,7 +344,7 @@ fn a_link_in_place_of_a_folder_is_refused() {
 }
 
 #[test]
-fn a_rust_project_builds_tests_and_keeps_its_output() {
+fn a_rust_project_builds_outside_its_files() {
     let room = Room::new();
     let write = |path: &str, text: &str| {
         let path = room.room.copy.join(path);
@@ -469,18 +469,17 @@ fn a_check_cannot_replace_its_own_folders() {
 }
 
 #[test]
-fn prepared_downloads_are_copied_once_and_stay_as_they_are() {
+fn prepared_downloads_arrive_whole_every_time_and_stay_as_they_are() {
     let room = Room::new();
     let prepared = room.desk.root().join("prepared");
     fs::create_dir_all(prepared.join("uv")).unwrap();
     fs::write(prepared.join("uv/wheel"), "original").unwrap();
-    // A copy cut short by a crash is made again.
-    fs::create_dir(room.room.output.join("cache.new")).unwrap();
-    room.room.use_prepared(&prepared).unwrap();
-    assert!(room.sh("cat \"$XDG_CACHE_HOME/uv/wheel\" && echo x > \"$XDG_CACHE_HOME/uv/wheel\""));
-    room.room.use_prepared(&prepared).unwrap();
-    let kept = room.room.output.join("cache/uv/wheel");
-    assert_eq!(fs::read_to_string(kept).unwrap(), "x\n");
+    for _ in 0..2 {
+        room.room.use_prepared(&prepared).unwrap();
+        let change = "cat \"$XDG_CACHE_HOME/uv/wheel\" && echo x > \"$XDG_CACHE_HOME/uv/wheel\"";
+        let output = room.run("/bin/sh", &["-c", change]);
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "original");
+    }
     assert_eq!(
         fs::read_to_string(prepared.join("uv/wheel")).unwrap(),
         "original"

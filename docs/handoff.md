@@ -42,12 +42,22 @@ The builders are finished. All their branches are merged into `next`.
 
 1. Done: the demo works in a browser. Screenshots are in `.local/morning`.
 2. Done: the [first real run](reviews/first-real-run.md) with Codex as the worker and Antigravity as Lead and verifier. It worked, and it found a real bug.
-3. The final council on the joined program. Astra is done and says **hold before real use**: [seven must-fix findings](reviews/mvp.md#final-council-on-the-joined-program-at-a86d3fa), being fixed. Neon is still running. Neon tries to break in, Astra checks correctness and experience. The Host builder fixes what the real run showed.
+3. The final council on the joined program. Astra is done and says **hold before real use**: [seven must-fix findings](reviews/mvp.md#final-council-on-the-joined-program-at-a86d3fa), being fixed. Neon is done too and says **not on real or untrusted repositories yet**: five must-fix findings, being fixed. The web page and sign-in held against every attempt. Neon tries to break in, Astra checks correctness and experience. The Host builder fixes what the real run showed.
 4. Fix what they find. Finish this file.
 
 The council's T3 threads are "Final council · try to break in (Neon)" and "Final council · correctness and experience (Astra)". The fixes from the real run are on `mvp/host`, in the thread "Host · HTTP, sign-in, MCP bridge, then the join".
 
 Housekeeping: the Lead deleted its own scratch copies and the finished builders' compiled output to free 21 GB. The review worktrees with their evidence are still there.
+
+**Fix round after the final council, started 01:35:**
+
+| Part | Branch | State |
+|---|---|---|
+| Store: taps from an old screen, the Lead's deadline | `mvp/store` at `c8146c2` | Done. The Host merges it first, because its code must change with it. |
+| Runner, packs, extensions: Neon's findings 1 to 4, 6 and 8 | `mvp/runner` | Running |
+| Host and client: everything else, plus the lessons of the real run | `mvp/host` | Running |
+
+After that: merge `mvp/host` and `mvp/runner` into `next`, run the full check, then Neon and Astra each recheck their own findings. The reports are in `.local/council`.
 
 **Interruptions:** some hours were lost. No work was.
 
