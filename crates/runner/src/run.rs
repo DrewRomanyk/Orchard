@@ -21,7 +21,7 @@ use rustix::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    adapter::{Ending, Exit, LineKind, LogLine, Reader, Stream},
+    adapter::{Ending, Exit, Failure, LineKind, LogLine, Reader, Stream},
     error::{Result, failed},
     group::{Recorded, Stopped, Table, Tree, spawning},
     text::plain,
@@ -29,6 +29,8 @@ use crate::{
 
 /// A longer line of output is skipped, and the log says so.
 const LONGEST_LINE: usize = 16 * 1024 * 1024;
+/// Lines about what left this computer, which a full log still takes. A run that sends more ends.
+const MOST_SENT_OUT: usize = 2_000;
 /// Later lines are read, so the ending is still found, but not kept.
 const MOST_LINES: usize = 5_000;
 pub(crate) const LONGEST_TEXT: usize = 4_000;
@@ -229,7 +231,7 @@ impl Watcher {
         let mut looked = Instant::now();
         let mut exit = None;
         let mut asked = None;
-        while exit.is_none() && asked.is_none() {
+        while exit.is_none() && asked.is_none() && !self.log.overrun {
             pump(&mut out, &mut err, &mut self.log);
             if looked.elapsed() >= LOOK {
                 // Missing one look only delays noticing a process that left the group.
@@ -257,6 +259,10 @@ impl Watcher {
         err.finish(&mut self.log);
 
         let ending = match asked {
+            _ if self.log.overrun => Ending::Failed {
+                failure: Failure::Unknown,
+                detail: "It sent out more than the log can hold, so Orchard stopped it".into(),
+            },
             Some(_) => Ending::Stopped,
             None => self.log.reader.end(Exit {
                 code: exit.and_then(|e| e.code()),
@@ -413,6 +419,8 @@ struct Log {
     reader: Box<dyn Reader>,
     events: Sender<Event>,
     kept: usize,
+    sent_out: usize,
+    overrun: bool,
 }
 
 impl Log {
@@ -421,17 +429,21 @@ impl Log {
             reader,
             events,
             kept: 0,
+            sent_out: 0,
+            overrun: false,
         }
     }
 
     fn read(&mut self, stream: Stream, line: &[u8]) {
         for line in self.reader.line(stream, line) {
-            match line.always {
-                true => self.send(Event::Line(LogLine {
-                    text: plain(line.text.as_bytes(), LONGEST_TEXT),
-                    ..line
-                })),
-                false => self.write(line.kind, &line.text),
+            if !line.always {
+                self.write(line.kind, &line.text);
+            } else if self.sent_out < MOST_SENT_OUT {
+                self.sent_out += 1;
+                let text = plain(line.text.as_bytes(), LONGEST_TEXT);
+                self.send(Event::Line(LogLine { text, ..line }));
+            } else {
+                self.overrun = true;
             }
         }
     }

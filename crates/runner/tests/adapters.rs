@@ -664,7 +664,6 @@ fn claude_code_may_not_change_or_read_what_steers_it() {
     // A project that a Lead may read can hold the same links as a worker's own folder.
     let project = root.join("project");
     fs::create_dir_all(project.join("deep")).unwrap();
-    fs::write(project.join("AGENTS.md"), "plain").unwrap();
     assignment.readable.push(project.clone());
     claude.prepare(&assignment).unwrap();
     std::os::unix::fs::symlink("/etc/hosts", project.join("deep/CLAUDE.md")).unwrap();

@@ -384,16 +384,6 @@ fn instructions_stay_inside(folder: &Path, names: &[&str]) -> Result<()> {
     walk(folder, folder, names, false)
 }
 
-/// Whether a folder holds instructions at its top, as a project does and a toolchain does not.
-fn is_project(folder: &Path, names: &[&str]) -> Result<bool> {
-    for entry in fs::read_dir(folder)? {
-        if names.contains(&&*folded(&entry?.file_name())) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 /// One spelling for all names that the disk may take for the same.
 fn folded(name: &OsStr) -> String {
     name.to_string_lossy().to_uppercase().to_lowercase()

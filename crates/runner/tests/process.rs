@@ -364,6 +364,17 @@ fn a_full_log_still_takes_what_must_be_seen() {
     let (lines, _) = rest(&events);
     assert_eq!(lines.len(), 5_002);
     assert!(lines[5_001].1.contains("secret"));
+
+    // That has an end too, and so has the run then, because nobody would see the rest.
+    let script = "say secret\n".repeat(2_100) + "hang";
+    let (_, launch) = stage.prepare(&script);
+    let waiting = Waiting::start(&guard()).unwrap();
+    let (_run, events) = waiting.go(&launch, Box::new(Pushy)).unwrap();
+    let (lines, ended) = rest(&events);
+    assert_eq!(lines.len(), 2_000);
+    let detail = format!("{:?}", ended.ending);
+    assert!(detail.contains("more than the log can hold"), "{detail}");
+    assert!(ended.stopped.confirmed);
 }
 
 #[test]

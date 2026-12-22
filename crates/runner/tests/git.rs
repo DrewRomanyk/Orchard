@@ -1365,7 +1365,7 @@ fn a_file_that_git_leaves_out_is_named() {
         .project
         .write_save(&desk.folder, &desk.base, "")
         .unwrap();
-    assert_eq!(written.left_out.other, [(odd.to_owned(), Reason::Name)]);
+    assert_eq!(written.left_out.other, [(odd.to_owned(), Reason::NotAFile)]);
     assert_eq!(desk.text(&written.commit, "b.txt"), "b");
     refused(desk.project.discard(&desk.folder, &written.commit));
 }

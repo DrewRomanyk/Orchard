@@ -42,11 +42,9 @@ pub enum Reason {
     Repository,
     /// A submodule with files in it. Only the commit it is pinned to is saved.
     Submodule,
-    /// Git allows no file with this name.
-    Name,
     TooLarge,
     Unreadable,
-    /// A socket, a pipe or a device.
+    /// A socket, a pipe or a device, or a name that git allows no file to have.
     NotAFile,
 }
 
@@ -175,7 +173,7 @@ impl Project {
         let taken = self.indexed(index).args(["ls-files", "-z"]).run(b"")?;
         let taken: HashSet<&[u8]> = split(&taken).collect();
         for (path, _) in staged.iter().filter(|(path, _)| !taken.contains(path)) {
-            left_out.add(path, Reason::Name);
+            left_out.add(path, Reason::NotAFile);
         }
         let tree = self.indexed(index).args(["write-tree"]).word(b"")?;
         Ok(Snapshot { tree, left_out })

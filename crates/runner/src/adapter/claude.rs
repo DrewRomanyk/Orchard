@@ -5,9 +5,9 @@ use serde_json::{Value, json};
 use super::{
     Adapter, Assignment, Availability, Ending, Exit, Failure, Kind, LineKind, LogLine, Reader,
     Reset, Stream, Trouble, at, check, environment, failure, installed, instructions_stay_inside,
-    is_project, probe, spellings, text,
+    probe, spellings, text,
 };
-use crate::{error::Result, run::Launch};
+use crate::{error::Result, run::Launch, sandbox::toolchains};
 
 /// Anthropic's Claude Code. Checked against 2.1.354 without a model run, so the limits below are
 /// what its documentation says. The owner's tap that every run needs is the Host's to enforce.
@@ -136,10 +136,14 @@ impl Adapter for Claude {
         check(assignment)?;
         let names = ["claude.md", "claude.local.md", "agents.md", ".claude"];
         instructions_stay_inside(&assignment.folder, &names)?;
-        for folder in assignment.readable.iter().filter(|path| path.is_dir()) {
-            if is_project(folder, &names)? {
-                instructions_stay_inside(folder, &names)?;
-            }
+        // Such as the project for a Lead. Toolchains are large, and nobody works in them.
+        let tools = toolchains(&env::home_dir().unwrap_or_default());
+        let others = assignment
+            .readable
+            .iter()
+            .filter(|path| !tools.contains(path));
+        for folder in others.filter(|path| path.is_dir()) {
+            instructions_stay_inside(folder, &names)?;
         }
         let run = &assignment.run;
         let mcp = json!({ "mcpServers": { "orchard": {
