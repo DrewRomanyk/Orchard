@@ -1,5 +1,9 @@
 pub mod delivery;
+pub mod document;
 pub mod handoff;
+pub mod lead;
+pub mod phase;
+pub mod question;
 pub mod stack;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +29,29 @@ pub enum ExecutionRoute {
     Managed { allow_automatic: bool },
 }
 
+/// The tools Orchard can run work with, each with its own sign-in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccountKind {
+    /// A script for tests and the demo. Nobody pays for it.
+    StandIn,
+    Codex,
+    Antigravity,
+    Claude,
+}
+
+impl AccountKind {
+    pub fn route(self) -> ExecutionRoute {
+        match self {
+            Self::StandIn => ExecutionRoute::Managed {
+                allow_automatic: true,
+            },
+            Self::Codex => ExecutionRoute::PersonalSubscription(Subscription::ChatGpt),
+            Self::Antigravity => ExecutionRoute::PersonalSubscription(Subscription::Google),
+            Self::Claude => ExecutionRoute::PersonalSubscription(Subscription::Claude),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trigger {
     OwnerRequest,
@@ -35,9 +62,12 @@ pub enum Trigger {
     Replacement,
     /// Someone the owner chose wrote a comment or review.
     ChosenComment,
+    /// A worker asked its project's Lead something.
+    LeadQuestion,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// From strictest to loosest, so the smaller of two answers is the one that holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Disposition {
     Block,
     Inbox,
@@ -88,12 +118,18 @@ impl RoutePolicy {
                 Disposition::Inbox
             }
             // Ask me means ask, even where other automatic work is allowed.
-            (_, Trigger::Replacement | Trigger::ChosenComment)
+            (_, Trigger::Replacement | Trigger::ChosenComment | Trigger::LeadQuestion)
                 if !(self.balanced && may_start_itself) =>
             {
                 Disposition::Inbox
             }
-            (_, Trigger::OwnerRequest | Trigger::Replacement | Trigger::ChosenComment)
+            (
+                _,
+                Trigger::OwnerRequest
+                | Trigger::Replacement
+                | Trigger::ChosenComment
+                | Trigger::LeadQuestion,
+            )
             | (
                 ExecutionRoute::Managed {
                     allow_automatic: true,
@@ -134,9 +170,13 @@ mod tests {
                 balanced,
                 ..allowed(route)
             };
-            let answers =
-                [Trigger::Replacement, Trigger::ChosenComment].map(|t| policy.evaluate(t));
-            assert_eq!(answers[0], answers[1], "one setting covers both");
+            let answers = [
+                Trigger::Replacement,
+                Trigger::ChosenComment,
+                Trigger::LeadQuestion,
+            ]
+            .map(|t| policy.evaluate(t));
+            assert_eq!(answers, [answers[0]; 3], "one setting covers them all");
             answers[0] == Disposition::Inbox
         };
         for plan in PLANS {
@@ -149,6 +189,22 @@ mod tests {
             assert!(!asks(key, true));
             assert!(asks(key, false), "Ask me also covers an API key");
         }
+    }
+
+    #[test]
+    fn each_tool_runs_on_the_plan_that_pays_for_it() {
+        let starts = |kind: AccountKind| {
+            allowed(kind.route()).evaluate(Trigger::LeadQuestion)
+                == Disposition::EligibleForDispatch
+        };
+        use AccountKind::{Antigravity, Claude, Codex, StandIn};
+        assert_eq!(
+            [StandIn, Codex, Antigravity, Claude].map(starts),
+            [true, true, true, false]
+        );
+        let plan = ExecutionRoute::PersonalSubscription;
+        assert_eq!(Codex.route(), plan(Subscription::ChatGpt));
+        assert_eq!(Antigravity.route(), plan(Subscription::Google));
     }
 
     #[test]
@@ -172,6 +228,7 @@ mod tests {
                 Trigger::FollowUp,
                 Trigger::Replacement,
                 Trigger::ChosenComment,
+                Trigger::LeadQuestion,
             ] {
                 assert_eq!(policy.evaluate(trigger), expected, "{budget:?} {trigger:?}");
             }
@@ -270,6 +327,7 @@ mod tests {
                     Trigger::FollowUp,
                     Trigger::Replacement,
                     Trigger::ChosenComment,
+                    Trigger::LeadQuestion,
                 ] {
                     assert_eq!(policy.evaluate(trigger), Disposition::Block);
                 }

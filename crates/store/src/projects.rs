@@ -1,0 +1,272 @@
+use orchard_core::{AccountKind, Budget, Disposition, RoutePolicy, Trigger, lead::Skip};
+use sqlx::{Result, SqliteConnection};
+
+use crate::{
+    Store, Worker,
+    commands::{Refusal, Tap, Tapped},
+    leads::{Which, hand_up},
+    values::{json, new_id},
+};
+
+#[derive(Clone, Copy, Debug)]
+pub struct NewProject<'a> {
+    pub name: &'a str,
+    pub repo: &'a str,
+    pub base: &'a str,
+    /// Each check's name, and its program with arguments. Never a shell string.
+    pub checks: &'a [(String, Vec<String>)],
+}
+
+impl Store {
+    /// Make an account known. What the owner decided about a known one stays.
+    pub async fn save_account(
+        &self,
+        space: &str,
+        id: &str,
+        name: &str,
+        kind: AccountKind,
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO accounts(space,id,name,kind) VALUES (?,?,?,?)
+            ON CONFLICT(space,id) DO UPDATE SET name=excluded.name, kind=excluded.kind",
+        )
+        .bind(space)
+        .bind(id)
+        .bind(name)
+        .bind(name_of(&KINDS, kind))
+        .execute(&self.0)
+        .await?;
+        Ok(())
+    }
+
+    /// The owner decides what an account may spend.
+    pub async fn set_budget(
+        &self,
+        tap: Tap<'_>,
+        account: &str,
+        budget: Budget,
+    ) -> Result<Tapped<()>> {
+        let budget = name_of(&BUDGETS, budget);
+        let sql = "UPDATE accounts SET budget=? WHERE space=? AND id=?";
+        self.change_account(tap, account, sql, budget).await
+    }
+
+    /// The owner lets an account start by itself where policy allows it, or stops that.
+    pub async fn set_balanced(
+        &self,
+        tap: Tap<'_>,
+        account: &str,
+        balanced: bool,
+    ) -> Result<Tapped<()>> {
+        let sql = "UPDATE accounts SET balanced=(?='balanced') WHERE space=? AND id=?";
+        let starts = if balanced { "balanced" } else { "ask" };
+        self.change_account(tap, account, sql, starts).await
+    }
+
+    async fn change_account(
+        &self,
+        tap: Tap<'_>,
+        account: &str,
+        sql: &'static str,
+        value: &str,
+    ) -> Result<Tapped<()>> {
+        let what = json(&("account", account, value));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+            return Ok(earlier.into());
+        }
+        let changed = sqlx::query(sql)
+            .bind(value)
+            .bind(tap.space)
+            .bind(account)
+            .execute(&mut *tx)
+            .await?;
+        if changed.rows_affected() == 0 {
+            return Ok(Refusal::Missing.into());
+        }
+        tap.record(&mut tx, &what, account, None).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
+    /// Add a project and return its ID.
+    pub async fn create_project(
+        &self,
+        tap: Tap<'_>,
+        new: NewProject<'_>,
+    ) -> Result<Tapped<String>> {
+        let checks = json(new.checks);
+        let what = json(&("project", new.name, new.repo, new.base, &checks));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+            return Ok(earlier.into());
+        }
+        let id = new_id(&mut tx, "j").await?;
+        sqlx::query("INSERT INTO projects(space,id,name,repo,base,checks) VALUES (?,?,?,?,?,?)")
+            .bind(tap.space)
+            .bind(&id)
+            .bind(new.name)
+            .bind(new.repo)
+            .bind(new.base)
+            .bind(&checks)
+            .execute(&mut *tx)
+            .await?;
+        tap.record(&mut tx, &what, &id, Some(&id)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(id))
+    }
+
+    /// Give a project a Lead on this account, change it, or turn it off with `None`.
+    ///
+    /// Turning it off or choosing another account fences the current one and gives its open
+    /// questions to the owner. The Host must stop the worker this returns. `starts_itself` is
+    /// the owner's consent. It is not kept for a plan that may never start by itself.
+    pub async fn set_lead(
+        &self,
+        tap: Tap<'_>,
+        project: &str,
+        account: Option<&str>,
+        starts_itself: bool,
+    ) -> Result<Tapped<Option<Worker>>> {
+        let space = tap.space;
+        let what = json(&("lead", project, account, starts_itself));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+            return Ok(earlier.into());
+        }
+        let before: Option<Option<String>> =
+            sqlx::query_scalar("SELECT lead_account FROM projects WHERE space=? AND id=?")
+                .bind(space)
+                .bind(project)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let Some(before) = before else {
+            return Ok(Refusal::Missing.into());
+        };
+        let mut may_ever = false;
+        if let Some(account) = account {
+            let Some(policy) = stored_policy(&mut tx, space, account).await? else {
+                return Ok(Refusal::Missing.into());
+            };
+            let decided = RoutePolicy {
+                budget: Budget::NoLimit,
+                balanced: true,
+                ..policy
+            };
+            let answer = decided.evaluate(Trigger::LeadQuestion);
+            may_ever = answer == Disposition::EligibleForDispatch;
+        }
+        let mut fenced = None;
+        if before.is_some() && before.as_deref() != account {
+            let turned_off = Skip::TurnedOff;
+            hand_up(&mut tx, space, project, Which::All, turned_off).await?;
+            fenced = sqlx::query_as(
+                "UPDATE workers SET state='fenced' WHERE space=?1 AND state='active' AND phase=
+                (SELECT id FROM phases WHERE space=?1 AND project=?2 AND task IS NULL)
+                RETURNING phase,generation",
+            )
+            .bind(space)
+            .bind(project)
+            .fetch_optional(&mut *tx)
+            .await?;
+        }
+        sqlx::query(
+            "UPDATE projects SET lead_account=?, lead_starts_itself=? WHERE space=? AND id=?",
+        )
+        .bind(account)
+        .bind(starts_itself && may_ever)
+        .bind(space)
+        .bind(project)
+        .execute(&mut *tx)
+        .await?;
+        if account.is_some() {
+            let id = new_id(&mut tx, "p").await?;
+            sqlx::query(
+                "INSERT INTO phases(space,id,project,position,name,purpose,proof,read_only,skills)
+                SELECT ?1,?2,?3,0,'Lead','','',1,'[]' WHERE NOT EXISTS
+                (SELECT 1 FROM phases WHERE space=?1 AND project=?3 AND task IS NULL)",
+            )
+            .bind(space)
+            .bind(id)
+            .bind(project)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tap.record(&mut tx, &what, project, Some(project)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(fenced.map(|(phase, generation)| Worker {
+            space: space.into(),
+            phase,
+            generation,
+        })))
+    }
+}
+
+/// What the owner decided about an account, with every other gate open. The Host's own policy
+/// covers those, and the stricter of the two holds.
+pub(crate) async fn stored_policy(
+    tx: &mut SqliteConnection,
+    space: &str,
+    account: &str,
+) -> Result<Option<RoutePolicy>> {
+    let stored: Option<(String, String, bool)> =
+        sqlx::query_as("SELECT kind,budget,balanced FROM accounts WHERE space=? AND id=?")
+            .bind(space)
+            .bind(account)
+            .fetch_optional(tx)
+            .await?;
+    Ok(stored.map(|(kind, budget, balanced)| RoutePolicy {
+        route: kind_named(&kind).route(),
+        source_allowed: true,
+        provider_allowed: true,
+        data_allowed: true,
+        grant_active: true,
+        budget: budget_named(&budget),
+        balanced,
+    }))
+}
+
+/// Dispatch policy's answer, from the Host's policy and the stored account together. Read in the
+/// transaction that starts the work, so a budget that just ran out counts. `None` means there is
+/// no such account.
+pub(crate) async fn dispatch(
+    tx: &mut SqliteConnection,
+    space: &str,
+    account: &str,
+    policy: RoutePolicy,
+    trigger: Trigger,
+) -> Result<Option<Disposition>> {
+    let stored = stored_policy(tx, space, account).await?;
+    Ok(stored.map(|stored| stored.evaluate(trigger).min(policy.evaluate(trigger))))
+}
+
+const KINDS: [(AccountKind, &str); 4] = [
+    (AccountKind::StandIn, "stand_in"),
+    (AccountKind::Codex, "codex"),
+    (AccountKind::Antigravity, "antigravity"),
+    (AccountKind::Claude, "claude"),
+];
+
+const BUDGETS: [(Budget, &str); 4] = [
+    (Budget::NotSet, "not_set"),
+    (Budget::NoLimit, "no_limit"),
+    (Budget::Left, "left"),
+    (Budget::Spent, "spent"),
+];
+
+fn name_of<T: PartialEq + Copy>(names: &[(T, &'static str)], value: T) -> &'static str {
+    let found = names.iter().find(|(known, _)| *known == value);
+    found.expect("every value is listed").1
+}
+
+/// The schema allows no other name. If one appears anyway, take the strictest plan.
+pub(crate) fn kind_named(name: &str) -> AccountKind {
+    let found = KINDS.iter().find(|(_, known)| *known == name);
+    found.map_or(AccountKind::Claude, |(kind, _)| *kind)
+}
+
+/// As with [`kind_named`], anything unknown is the strictest.
+pub(crate) fn budget_named(name: &str) -> Budget {
+    let found = BUDGETS.iter().find(|(_, known)| *known == name);
+    found.map_or(Budget::Spent, |(budget, _)| *budget)
+}

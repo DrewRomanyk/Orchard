@@ -1,0 +1,479 @@
+use orchard_core::{
+    RoutePolicy,
+    delivery::{DECISION, INTERPRETATION},
+    phase::Status,
+    question::{Answer, Kind, Question, Refused, Response, Speaker, State, may_answer},
+};
+use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
+
+use crate::{
+    Store,
+    commands::{Refusal, Tap, Tapped},
+    events::HostEvent,
+    leads::route_question,
+    runs::{Ending, close_run},
+    values::{PhaseFacts, from_json, json, new_id},
+    workers::{Progress, Saving, Worker, save_in},
+};
+
+/// What a question says, as plain text or simple Markdown. A Lead can change all of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Wording {
+    pub goal: String,
+    pub situation: String,
+    pub ask: String,
+    pub safe_default: String,
+    pub recommendation: Option<String>,
+    /// What the worker can still do without an answer.
+    pub can_continue: Option<String>,
+    pub attempts: Vec<String>,
+    /// Each option's label and consequence.
+    pub options: Vec<(String, String)>,
+}
+
+/// What a worker asks. Nobody can change anything but the wording later.
+#[derive(Clone, Debug)]
+pub struct Asking {
+    pub kind: Kind,
+    pub blocking: bool,
+    /// What it wants to be allowed, whatever the kind says. Only the owner can allow it.
+    pub requested_scope: Option<String>,
+    /// The design heading it is about. An answer then protects that section.
+    pub section: Option<String>,
+    pub wording: Wording,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Asked {
+    New(String),
+    /// This worker asked exactly this before, and its run has ended.
+    Already(String),
+    /// Nothing was saved or asked.
+    NotSaved(Progress),
+}
+
+/// One answer, with what was on screen when it was given.
+#[derive(Clone, Copy, Debug)]
+pub struct Choice<'a> {
+    pub request: &'a str,
+    pub version: i64,
+    pub publication: i64,
+    /// `None` means none of these, which needs a note.
+    pub response: Option<&'a str>,
+    pub note: &'a str,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Receipt {
+    /// False for a Lead's interpretation, which decides nothing.
+    pub decision: bool,
+    pub version: i64,
+    pub publication: i64,
+    pub response: Option<String>,
+    pub label: String,
+    pub note: String,
+    /// What the Lead relied on. Empty for the owner.
+    pub basis: String,
+    pub by: String,
+    pub at: String,
+}
+
+/// What came of a Lead's answer.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Answered {
+    Recorded(Receipt),
+    /// The same answer was recorded before. This is the first receipt.
+    Already(Receipt),
+    Refused(Refused),
+    /// The phase is done, so nobody would read it.
+    PhaseDone,
+    /// No such question in this Lead's project.
+    Missing,
+    Fenced,
+}
+
+impl Store {
+    /// A worker saves its work and asks. Its run ends with that, so it asks at most once. The
+    /// question goes to the project's Lead if that may start now, and otherwise to the owner.
+    ///
+    /// `lead_policy` is the Host's policy for the Lead's account. It does not matter without one.
+    pub async fn ask(
+        &self,
+        worker: &Worker,
+        saving: Saving<'_>,
+        asking: &Asking,
+        lead_policy: RoutePolicy,
+    ) -> Result<Asked> {
+        let Worker {
+            space,
+            phase,
+            generation,
+        } = worker;
+        let content = content(asking);
+        let mut tx = self.write().await?;
+        let before: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM requests WHERE space=? AND phase=? AND generation=? AND content=?",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(generation)
+        .bind(&content)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(id) = before {
+            return Ok(Asked::Already(id));
+        }
+        let facts = PhaseFacts::read(&mut tx, space, phase).await?;
+        let Some((task, facts)) = facts.and_then(|facts| Some((facts.task.clone()?, facts))) else {
+            return Ok(Asked::NotSaved(Progress::WrongRole));
+        };
+        let progress = save_in(&mut tx, worker, saving).await?;
+        if !matches!(progress, Progress::Saved(_)) {
+            return Ok(Asked::NotSaved(progress));
+        }
+        // An approval fences the workers before it, so an active one has the newest design.
+        let id = new_id(&mut tx, "q").await?;
+        sqlx::query(
+            "INSERT INTO requests(space,id,task,phase,generation,publication,kind,blocking,
+            requested_scope,section,content,with_lead) VALUES (?,?,?,?,?,?,?,?,?,?,?,0)",
+        )
+        .bind(space)
+        .bind(&id)
+        .bind(&task)
+        .bind(phase)
+        .bind(generation)
+        .bind(facts.publication)
+        .bind(asking.kind.name())
+        .bind(asking.blocking)
+        .bind(&asking.requested_scope)
+        .bind(&asking.section)
+        .bind(&content)
+        .execute(&mut *tx)
+        .await?;
+        word(&mut tx, space, &id, 1, false, &asking.wording).await?;
+        route_question(&mut tx, space, &facts.project, &id, lead_policy).await?;
+        close_run(&mut tx, worker, Ending::Asked, "", None).await?;
+        tx.commit().await?;
+        Ok(Asked::New(id))
+    }
+
+    /// The owner answers, or replaces what the Lead answered. The phase gets the decision in the
+    /// same step, for its next worker. This starts nothing and permits nothing else.
+    pub async fn answer(&self, tap: Tap<'_>, choice: Choice<'_>) -> Result<Tapped<Receipt>> {
+        let what = json(&(
+            ("answer", choice.request, choice.version),
+            (choice.publication, choice.response, choice.note),
+        ));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+            return Ok(earlier.into());
+        }
+        let Some(found) = Found::read(&mut tx, tap.space, choice.request).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        let said = Said {
+            speaker: Speaker::Owner,
+            by: tap.owner,
+            basis: "",
+            choice,
+        };
+        let receipt = match said.record(&mut tx, tap.space, &found).await? {
+            Answered::Recorded(receipt) => receipt,
+            Answered::Refused(why) => return Ok(Refusal::Answer(why).into()),
+            Answered::PhaseDone => return Ok(Refusal::PhaseDone.into()),
+            // The same answer from another tap, such as a second screen.
+            Answered::Already(_) => return Ok(Refusal::Answer(Refused::Answered).into()),
+            Answered::Missing | Answered::Fenced => return Ok(Refusal::Missing.into()),
+        };
+        tap.record(&mut tx, &what, choice.request, Some(&found.project))
+            .await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(receipt))
+    }
+}
+
+/// A question as it is now.
+pub(crate) struct Found {
+    pub phase: String,
+    pub project: String,
+    pub question: Question,
+    pub lead_note: Option<String>,
+}
+
+impl Found {
+    pub async fn read(
+        tx: &mut SqliteConnection,
+        space: &str,
+        request: &str,
+    ) -> Result<Option<Self>> {
+        let row = sqlx::query(
+            "SELECT r.*, t.project,
+            (SELECT max(version) FROM wordings w WHERE w.space=r.space AND w.request=r.id) version,
+            (SELECT max(number) FROM publications b WHERE b.space=r.space AND b.task=r.task) current,
+            EXISTS (SELECT 1 FROM answers a WHERE a.space=r.space AND a.request=r.id
+                AND a.kind='decision') decided
+            FROM requests r JOIN tasks t ON t.space=r.space AND t.id=r.task
+            WHERE r.space=? AND r.id=?",
+        )
+        .bind(space)
+        .bind(request)
+        .fetch_optional(tx)
+        .await?;
+        let Some(row) = row else { return Ok(None) };
+        let state = match row.try_get("state")? {
+            "open" => State::Open,
+            "answered" if row.try_get("decided")? => State::Decided,
+            "answered" => State::Interpreted,
+            _ => State::Closed,
+        };
+        let scope: Option<String> = row.try_get("requested_scope")?;
+        Ok(Some(Self {
+            phase: row.try_get("phase")?,
+            project: row.try_get("project")?,
+            question: Question {
+                kind: kind_of(&row)?,
+                asks_for_scope: scope.is_some(),
+                state,
+                with_lead: row.try_get("with_lead")?,
+                version: row.try_get("version")?,
+                publication: row.try_get("publication")?,
+                current_publication: row.try_get("current")?,
+            },
+            lead_note: row.try_get("lead_note")?,
+        }))
+    }
+}
+
+/// An unknown kind is treated as one only the owner may answer.
+pub(crate) fn kind_of(row: &SqliteRow) -> Result<Kind> {
+    Ok(Kind::named(row.try_get("kind")?).unwrap_or(Kind::Decision))
+}
+
+/// Someone's answer to a question, before the rules look at it.
+pub(crate) struct Said<'a> {
+    pub speaker: Speaker,
+    pub by: &'a str,
+    pub basis: &'a str,
+    pub choice: Choice<'a>,
+}
+
+impl Said<'_> {
+    /// Record the answer and send it to the phase. The caller commits.
+    pub async fn record(
+        &self,
+        tx: &mut SqliteConnection,
+        space: &str,
+        found: &Found,
+    ) -> Result<Answered> {
+        let choice = self.choice;
+        let note = choice.note.trim();
+        let decision = self.speaker == Speaker::Owner;
+        let kind = if decision { DECISION } else { INTERPRETATION };
+        if let Some(first) = receipt(tx, space, choice.request, kind).await? {
+            let given = (first.version, first.publication, first.response.as_deref());
+            let words = (&*first.note, &*first.basis, &*first.by);
+            let same = given == (choice.version, choice.publication, choice.response)
+                && words == (note, self.basis, self.by);
+            return Ok(if same {
+                Answered::Already(first)
+            } else {
+                Answered::Refused(Refused::Answered)
+            });
+        }
+        // A response counts only for the wording it was offered with.
+        let label: Option<String> = sqlx::query_scalar(
+            "SELECT label FROM responses WHERE space=? AND id=? AND request=? AND version=?",
+        )
+        .bind(space)
+        .bind(choice.response)
+        .bind(choice.request)
+        .bind(choice.version)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let answer = Answer {
+            by: self.speaker,
+            version: choice.version,
+            publication: choice.publication,
+            response: match (choice.response, &label) {
+                (None, _) => Response::NoneOfThese,
+                (Some(_), Some(_)) => Response::Offered,
+                (Some(_), None) => Response::NotOffered,
+            },
+            has_note: !note.is_empty(),
+            has_basis: !self.basis.is_empty(),
+        };
+        if let Err(refused) = may_answer(found.question, answer) {
+            return Ok(Answered::Refused(refused));
+        }
+        let facts = PhaseFacts::read(tx, space, &found.phase).await?;
+        if facts.is_some_and(|facts| facts.status == Status::Done) {
+            return Ok(Answered::PhaseDone);
+        }
+        let label = label.unwrap_or_else(|| "None of these".into());
+        sqlx::query(
+            "INSERT INTO answers(space,request,kind,version,publication,response,label,note,basis,by)
+            VALUES (?,?,?,?,?,?,?,?,?,?)",
+        )
+        .bind(space)
+        .bind(choice.request)
+        .bind(kind)
+        .bind(choice.version)
+        .bind(choice.publication)
+        .bind(choice.response)
+        .bind(&label)
+        .bind(note)
+        .bind(self.basis)
+        .bind(self.by)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("UPDATE requests SET state='answered' WHERE space=? AND id=?")
+            .bind(space)
+            .bind(choice.request)
+            .execute(&mut *tx)
+            .await?;
+        let asked = wording(tx, space, choice.request, choice.version).await?;
+        let mut words = label;
+        if !note.is_empty() {
+            words += &format!("\n\n{note}");
+        }
+        if !self.basis.is_empty() {
+            words += &format!("\n\nBased on: {}", self.basis);
+        }
+        let message = HostEvent {
+            artifact: choice.request,
+            kind,
+            revision: &choice.publication.to_string(),
+            key: &asked.ask,
+            value: &words,
+            author: self.by,
+        };
+        message.send(tx, space, &found.phase).await?;
+        let recorded = receipt(tx, space, choice.request, kind).await?;
+        Ok(recorded.map_or(Answered::Missing, Answered::Recorded))
+    }
+}
+
+async fn receipt(
+    tx: &mut SqliteConnection,
+    space: &str,
+    request: &str,
+    kind: &str,
+) -> Result<Option<Receipt>> {
+    let row = sqlx::query("SELECT * FROM answers WHERE space=? AND request=? AND kind=?")
+        .bind(space)
+        .bind(request)
+        .bind(kind)
+        .fetch_optional(tx)
+        .await?;
+    row.as_ref().map(Receipt::from).transpose()
+}
+
+impl Receipt {
+    pub(crate) fn from(row: &SqliteRow) -> Result<Self> {
+        Ok(Self {
+            decision: row.try_get::<&str, _>("kind")? == "decision",
+            version: row.try_get("version")?,
+            publication: row.try_get("publication")?,
+            response: row.try_get("response")?,
+            label: row.try_get("label")?,
+            note: row.try_get("note")?,
+            basis: row.try_get("basis")?,
+            by: row.try_get("by")?,
+            at: row.try_get("at")?,
+        })
+    }
+}
+
+/// Everything the worker wrote, to recognize a repeat.
+fn content(asking: &Asking) -> String {
+    let w = &asking.wording;
+    json(&(
+        (asking.kind.name(), asking.blocking),
+        (&asking.requested_scope, &asking.section),
+        (&w.goal, &w.situation, &w.ask, &w.safe_default),
+        (&w.recommendation, &w.can_continue, &w.attempts, &w.options),
+    ))
+}
+
+pub(crate) async fn word(
+    tx: &mut SqliteConnection,
+    space: &str,
+    request: &str,
+    version: i64,
+    by_lead: bool,
+    wording: &Wording,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO wordings(space,request,version,by_lead,goal,situation,ask,safe_default,
+        recommendation,can_continue,attempts) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+    )
+    .bind(space)
+    .bind(request)
+    .bind(version)
+    .bind(by_lead)
+    .bind(&wording.goal)
+    .bind(&wording.situation)
+    .bind(&wording.ask)
+    .bind(&wording.safe_default)
+    .bind(&wording.recommendation)
+    .bind(&wording.can_continue)
+    .bind(json(&wording.attempts))
+    .execute(&mut *tx)
+    .await?;
+    for (position, (label, consequence)) in (1..).zip(&wording.options) {
+        let id = new_id(tx, "o").await?;
+        sqlx::query(
+            "INSERT INTO responses(space,id,request,version,position,label,consequence)
+            VALUES (?,?,?,?,?,?,?)",
+        )
+        .bind(space)
+        .bind(id)
+        .bind(request)
+        .bind(version)
+        .bind(position)
+        .bind(label)
+        .bind(consequence)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn wording(
+    tx: &mut SqliteConnection,
+    space: &str,
+    request: &str,
+    version: i64,
+) -> Result<Wording> {
+    let row = sqlx::query("SELECT * FROM wordings WHERE space=? AND request=? AND version=?")
+        .bind(space)
+        .bind(request)
+        .bind(version)
+        .fetch_one(&mut *tx)
+        .await?;
+    let options = sqlx::query_as(
+        "SELECT label,consequence FROM responses WHERE space=? AND request=? AND version=?
+        ORDER BY position",
+    )
+    .bind(space)
+    .bind(request)
+    .bind(version)
+    .fetch_all(tx)
+    .await?;
+    Wording::from(&row, options)
+}
+
+impl Wording {
+    pub(crate) fn from(row: &SqliteRow, options: Vec<(String, String)>) -> Result<Self> {
+        Ok(Self {
+            goal: row.try_get("goal")?,
+            situation: row.try_get("situation")?,
+            ask: row.try_get("ask")?,
+            safe_default: row.try_get("safe_default")?,
+            recommendation: row.try_get("recommendation")?,
+            can_continue: row.try_get("can_continue")?,
+            attempts: from_json(row.try_get("attempts")?)?,
+            options,
+        })
+    }
+}
