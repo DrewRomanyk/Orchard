@@ -66,13 +66,22 @@ impl Orchard {
     /// Orchard's copy of a project. It is made again if it is missing, because it holds nothing
     /// that the owner's repository and the saves do not.
     pub(super) async fn copy_of(&self, project: &str) -> Reply<Project> {
-        let folder = self.places.project(project);
-        runner(move || Project::open(&folder)).await
+        self.open_copy(self.places.project(project)).await
     }
 
     pub(super) async fn notes_of(&self, project: &str) -> Reply<Project> {
-        let folder = self.places.notes(project);
-        runner(move || Project::open(&folder)).await
+        self.open_copy(self.places.notes(project)).await
+    }
+
+    async fn open_copy(&self, folder: PathBuf) -> Reply<Project> {
+        let mut copies = self.copies.lock().await;
+        if let Some(copy) = copies.get(&folder).filter(|_| folder.join("HEAD").exists()) {
+            return Ok(copy.clone());
+        }
+        let place = folder.clone();
+        let copy = runner(move || Project::open(&place)).await?;
+        copies.insert(folder, copy.clone());
+        Ok(copy)
     }
 
     /// Tries the repository and its branch in a copy that is thrown away, so a mistake leaves
@@ -91,6 +100,11 @@ impl Orchard {
 
     /// Reads the newest commit of the base branch from the owner's repository, now.
     pub(super) async fn read_head(&self, project: &ProjectView) -> Reply<String> {
+        let _reading = self.reading_head.lock().await;
+        self.read_head_now(project).await
+    }
+
+    async fn read_head_now(&self, project: &ProjectView) -> Reply<String> {
         let copy = self.copy_of(&project.id).await?;
         let (repo, base) = (PathBuf::from(&project.repo), project.base.clone());
         let read = runner(move || copy.fetch_base(&repo, &base)).await;
@@ -105,12 +119,20 @@ impl Orchard {
 
     /// The same for showing it, at most a few seconds old. `None` if it cannot be read.
     pub(super) async fn head(&self, project: &ProjectView) -> Option<String> {
-        if let Some(head) = lock(&self.heads).get(&project.id)
-            && head.read.elapsed() < FRESH
-        {
-            return head.commit.clone();
+        let known = || {
+            let heads = lock(&self.heads);
+            let head = heads.get(&project.id)?;
+            (head.read.elapsed() < FRESH).then(|| head.commit.clone())
+        };
+        if let Some(head) = known() {
+            return head;
         }
-        self.read_head(project).await.ok()
+        let _reading = self.reading_head.lock().await;
+        // Another page may have read it meanwhile.
+        if let Some(head) = known() {
+            return head;
+        }
+        self.read_head_now(project).await.ok()
     }
 
     /// The branch of a phase, in Orchard's copy and in the owner's repository.

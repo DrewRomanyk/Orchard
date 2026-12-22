@@ -309,7 +309,10 @@ impl Said<'_> {
         if facts.is_some_and(|facts| facts.status == Status::Done) {
             return Ok(Answered::PhaseDone);
         }
-        let label = label.unwrap_or_else(|| "None of these".into());
+        let label = match label {
+            Some(label) => label,
+            None => without_an_option(tx, space, &choice).await?.into(),
+        };
         sqlx::query(
             "INSERT INTO answers(space,request,kind,version,publication,response,label,note,basis,by)
             VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -476,4 +479,24 @@ impl Wording {
             options,
         })
     }
+}
+
+/// A question can come without options, and then the answer rejects none.
+async fn without_an_option(
+    tx: &mut SqliteConnection,
+    space: &str,
+    choice: &Choice<'_>,
+) -> Result<&'static str> {
+    let had_options: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM responses WHERE space=? AND request=? AND version=?)",
+    )
+    .bind(space)
+    .bind(choice.request)
+    .bind(choice.version)
+    .fetch_one(tx)
+    .await?;
+    Ok(match had_options {
+        true => "None of these",
+        false => "In their own words",
+    })
 }

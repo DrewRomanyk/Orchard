@@ -1,0 +1,548 @@
+//! The real `orchard` program with a project of its own, and an owner who taps over HTTP.
+//! Agents are stand-ins: real processes that follow a script.
+#![allow(dead_code)] // Each journey uses its own part of this.
+
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpStream,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::{Child, Command, ExitStatus, Stdio},
+    sync::atomic::{AtomicU64, Ordering},
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+pub const STAND_IN: &str = "stand-in";
+const PATIENCE: Duration = Duration::from_secs(30);
+
+pub const DESIGN: &str = "## Outcome\n\nAt night nothing rings.\n\n## Acceptance\n\n- Between 22 \
+    and 7 nothing rings.\n- An alarm still does.\n\n## Scope\n\nNew cases live beside the code.\n";
+
+/// A folder with the owner's repository, scripts for the stand-ins and Orchard's data.
+pub struct Place {
+    dir: TempDir,
+}
+
+impl Place {
+    pub fn new() -> Self {
+        let place = Self {
+            dir: tempfile::tempdir().unwrap(),
+        };
+        fs::create_dir_all(place.repo()).unwrap();
+        fs::create_dir_all(place.scripts()).unwrap();
+        place.script("default", "crash 3");
+        let repo = place.repo();
+        fs::write(repo.join("README.md"), "Bells\n").unwrap();
+        fs::write(repo.join("todo.sh"), "! grep -r TODO --include='*.txt' .\n").unwrap();
+        fs::write(repo.join(".gitignore"), "build/\n").unwrap();
+        place.git(&["init", "--quiet", "--initial-branch=main"]);
+        place.git(&["add", "."]);
+        place.git(&["commit", "--quiet", "--message=Bells"]);
+        place.make_it_lived_in();
+        place
+    }
+
+    /// Everything that Orchard must leave alone: another branch checked out, changes staged and
+    /// not, a stash, a setting and hooks that would tell if anything ran them.
+    fn make_it_lived_in(&self) {
+        let repo = self.repo();
+        self.git(&["tag", "v1"]);
+        self.git(&["checkout", "--quiet", "-b", "own-work"]);
+        fs::write(repo.join("README.md"), "Bells and stashed whistles\n").unwrap();
+        self.git(&["stash", "--quiet"]);
+        fs::write(repo.join("staged.md"), "Staged\n").unwrap();
+        self.git(&["add", "staged.md"]);
+        fs::write(repo.join("README.md"), "Bells and whistles\n").unwrap();
+        fs::write(repo.join("untracked.md"), "Untracked\n").unwrap();
+        self.git(&["config", "core.fsmonitor", "touch hook-ran"]);
+        for hook in [
+            "reference-transaction",
+            "post-update",
+            "update",
+            "pre-receive",
+        ] {
+            let path = repo.join(".git/hooks").join(hook);
+            fs::write(&path, format!("#!/bin/sh\ntouch {:?}\n", self.hook_ran())).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    fn hook_ran(&self) -> PathBuf {
+        self.path("hook-ran")
+    }
+
+    pub fn path(&self, name: &str) -> PathBuf {
+        self.dir.path().canonicalize().unwrap().join(name)
+    }
+
+    pub fn repo(&self) -> PathBuf {
+        self.path("repo")
+    }
+
+    pub fn data(&self) -> PathBuf {
+        self.path("data")
+    }
+
+    pub fn scripts(&self) -> PathBuf {
+        self.path("scripts")
+    }
+
+    /// What every agent of a phase does, such as `implement`, or `<task>.implement`.
+    pub fn script(&self, name: &str, steps: &str) {
+        fs::write(self.scripts().join(format!("{name}.txt")), steps).unwrap();
+    }
+
+    /// Git in the owner's repository, as the owner would use it.
+    pub fn git(&self, args: &[&str]) -> String {
+        git(&self.repo(), args)
+    }
+
+    /// Every file of the owner's repository with its rights and content, except what Orchard may
+    /// add: its own branches and the objects they need.
+    pub fn untouched_part(&self) -> BTreeMap<PathBuf, (u32, Vec<u8>)> {
+        assert!(!self.hook_ran().exists(), "a hook of the owner ran");
+        let mut files = BTreeMap::new();
+        let mut folders = vec![self.repo()];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(&folder).unwrap() {
+                let path = entry.unwrap().path();
+                let about = fs::symlink_metadata(&path).unwrap();
+                let name = path.strip_prefix(self.repo()).unwrap().to_owned();
+                if name.starts_with(".git/refs/heads/orchard")
+                    || name.starts_with(".git/logs/refs/heads/orchard")
+                {
+                    continue;
+                }
+                if about.is_dir() {
+                    folders.push(path);
+                } else {
+                    let mode = about.permissions().mode();
+                    files.insert(name, (mode, fs::read(&path).unwrap()));
+                }
+            }
+        }
+        files
+    }
+
+    /// Nothing that was there is gone or different, and new files are only git objects.
+    pub fn assert_untouched(&self, before: &BTreeMap<PathBuf, (u32, Vec<u8>)>) {
+        let after = self.untouched_part();
+        for (name, content) in before {
+            assert_eq!(after.get(name), Some(content), "{} changed", name.display());
+        }
+        for name in after.keys().filter(|name| !before.contains_key(*name)) {
+            assert!(
+                name.starts_with(".git/objects"),
+                "{} is new",
+                name.display()
+            );
+        }
+    }
+
+    /// Processes that have to do with this place, other than those in `known`.
+    pub fn processes(&self, known: &[u32]) -> Vec<String> {
+        let place = self
+            .path("")
+            .to_string_lossy()
+            .trim_end_matches('/')
+            .to_owned();
+        let ps = Command::new("/bin/ps")
+            .args(["-A", "-o", "pid=,stat=,command="])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&ps.stdout).into_owned();
+        let lines = text.lines().map(str::trim).filter(|line| {
+            let mut words = line.split_whitespace();
+            let pid = words.next().and_then(|pid| pid.parse().ok()).unwrap_or(0);
+            let ended = words.next().is_some_and(|stat| stat.starts_with('Z'));
+            line.contains(&place) && !ended && !known.contains(&pid)
+        });
+        lines.map(str::to_owned).collect()
+    }
+
+    /// Changes Orchard's database while no Host runs, to make time pass.
+    pub fn sql(&self, change: &str) {
+        let database = self.data().join("private/orchard.db");
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            use sqlx::{ConnectOptions, Connection};
+            let options = sqlx::sqlite::SqliteConnectOptions::new().filename(database);
+            let mut database = options.connect().await.unwrap();
+            let done = sqlx::query(change).execute(&mut database);
+            assert!(done.await.unwrap().rows_affected() > 0);
+            database.close().await.unwrap();
+        });
+    }
+}
+
+pub fn git(folder: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .args(["-c", "user.name=Drew", "-c", "user.email=drew@example.com"])
+        .args(["-c", "core.fsmonitor=false"])
+        .args(args)
+        .current_dir(folder)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "git {args:?}: {error}");
+    String::from_utf8(output.stdout).unwrap().trim().into()
+}
+
+/// Only what checks need, so that no real agent tool is found.
+fn path() -> String {
+    let all = env::var("PATH").unwrap();
+    let node = env::split_paths(&all).find(|folder| folder.join("node").is_file());
+    let node = node.expect("run-checks needs node");
+    for agent in ["codex", "agy", "claude"] {
+        assert!(!node.join(agent).exists(), "node's folder also has {agent}");
+    }
+    format!("{}:/usr/bin:/bin", node.display())
+}
+
+/// A running Orchard with a signed-in owner.
+pub struct Orchard {
+    program: Child,
+    name: String,
+    cookie: String,
+    csrf: String,
+}
+
+impl Drop for Orchard {
+    fn drop(&mut self) {
+        let _ = self.program.kill();
+        let _ = self.program.wait();
+    }
+}
+
+fn new_id() -> String {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let own = std::process::id();
+    format!("tap-{own}-{}", LAST.fetch_add(1, Ordering::Relaxed))
+}
+
+impl Orchard {
+    pub fn start(place: &Place) -> Self {
+        Self::start_and_die_at(place, None)
+    }
+
+    /// `point` names a place in the program where it kills itself with SIGKILL.
+    pub fn start_and_die_at(place: &Place, point: Option<&str>) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_orchard"));
+        command
+            .args(["serve", "--port", "0", "--print-link", "--web", "/nowhere"])
+            .arg("--data")
+            .arg(place.data())
+            .arg("--stand-in")
+            .arg(place.scripts())
+            .env_clear()
+            .envs(["HOME", "TMPDIR"].map(|name| (name, env::var(name).unwrap_or_default())))
+            .env("PATH", path())
+            .env("USER", "Drew")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped());
+        if let Some(point) = point {
+            command.env("ORCHARD_DIE_AT", point);
+        }
+        let mut program = command.spawn().unwrap();
+        let mut lines = BufReader::new(program.stdout.take().unwrap()).lines();
+        let link = lines.find_map(|line| {
+            let line = line.unwrap();
+            line.strip_prefix("Sign in: http://").map(str::to_owned)
+        });
+        let link = link.expect("Orchard shows a link");
+        let (name, code) = link.split_once("/#code=").unwrap();
+        std::thread::spawn(move || lines.for_each(drop));
+        let mut orchard = Self {
+            program,
+            name: name.into(),
+            cookie: String::new(),
+            csrf: String::new(),
+        };
+        let (status, head, session) = orchard
+            .ask("POST", "/api/session", Some(&json!({ "code": code })))
+            .unwrap();
+        assert_eq!(status, 200, "{session}");
+        let cookie = head.lines().find_map(|line| {
+            let (name, value) = line.split_once(": ")?;
+            name.eq_ignore_ascii_case("set-cookie").then_some(value)
+        });
+        orchard.cookie = cookie.unwrap().split(';').next().unwrap().into();
+        orchard.csrf = session["csrf"].as_str().unwrap().into();
+        orchard
+    }
+
+    pub fn id(&self) -> u32 {
+        self.program.id()
+    }
+
+    /// `None` if the Host died before it answered.
+    fn ask(&self, method: &str, path: &str, body: Option<&Value>) -> Option<(u16, String, Value)> {
+        let body = body.map(Value::to_string).unwrap_or_default();
+        let port: u16 = self.name.rsplit(':').next().unwrap().parse().unwrap();
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
+        stream.set_read_timeout(Some(PATIENCE)).unwrap();
+        let name = &self.name;
+        let request = format!(
+            "{method} {path} HTTP/1.1\r\nHost: {name}\r\nOrigin: http://{name}\r\n\
+             Sec-Fetch-Site: same-origin\r\nContent-Type: application/json\r\n\
+             Cookie: {}\r\nX-Orchard-Csrf: {}\r\nConnection: close\r\n\
+             Content-Length: {}\r\n\r\n{body}",
+            self.cookie,
+            self.csrf,
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).ok()?;
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).ok()?;
+        let answer = String::from_utf8(answer).unwrap();
+        let (head, body) = answer.split_once("\r\n\r\n")?;
+        let status = head.split(' ').nth(1)?.parse().ok()?;
+        Some((status, head.into(), serde_json::from_str(body).ok()?))
+    }
+
+    pub fn get(&self, path: &str) -> Value {
+        let (status, _, answer) = self.ask("GET", path, None).expect("Orchard answers");
+        assert_eq!(status, 200, "GET {path}: {answer}");
+        answer
+    }
+
+    /// One tap, which may be refused or never answered.
+    pub fn try_tap(&self, path: &str, body: &Value) -> Option<(u16, Value)> {
+        let mut body = body.clone();
+        if body.get("requestId").is_none() {
+            body["requestId"] = new_id().into();
+        }
+        let (status, _, answer) = self.ask("POST", path, Some(&body))?;
+        Some((status, answer))
+    }
+
+    pub fn tap(&self, path: &str, body: &Value) -> Value {
+        let (status, answer) = self.try_tap(path, body).expect("Orchard answers");
+        assert_eq!(status, 200, "POST {path} {body}: {answer}");
+        answer
+    }
+
+    pub fn refused(&self, path: &str, body: &Value) -> (u16, String) {
+        let (status, answer) = self.try_tap(path, body).expect("Orchard answers");
+        assert_ne!(status, 200, "POST {path} {body}");
+        (status, answer["message"].as_str().unwrap().into())
+    }
+
+    /// The project with one check that passes without a TODO, and another.
+    pub fn add_project(&self, place: &Place) -> String {
+        let project = json!({
+            "name": "Bells",
+            "repo": place.repo(),
+            "base": "main",
+            "checks": [
+                { "name": "No TODO", "command": ["sh", "todo.sh"] },
+                { "name": "Has a README", "command": ["test", "-s", "README.md"] },
+            ],
+        });
+        let project = self.tap("/api/projects", &project);
+        project["id"].as_str().unwrap().into()
+    }
+
+    /// A Lead on the stand-in that may start by itself.
+    pub fn add_lead(&self, project: &str) {
+        self.tap(
+            "/api/accounts/stand-in/budget",
+            &json!({ "budget": "no_limit", "was": "not_set" }),
+        );
+        self.tap(
+            &format!("/api/projects/{project}/lead"),
+            &json!({ "accountId": STAND_IN, "startsItself": true }),
+        );
+    }
+
+    /// An approved task.
+    pub fn add_task(&self, project: &str, title: &str) -> String {
+        let task = json!({
+            "title": title,
+            "outcome": "At night nothing rings.",
+            "workflow": "engineering/build-a-change",
+            "design": DESIGN,
+        });
+        let task = self.tap(&format!("/api/projects/{project}/tasks"), &task);
+        let id = task["id"].as_str().unwrap();
+        assert_eq!(phase(&task, "Implement")["status"], "blocked");
+        let approval = json!({ "revision": 1, "publication": 0, "closes": [] });
+        let task = self.tap(&format!("/api/tasks/{id}/approve"), &approval);
+        assert_eq!(phase(&task, "Implement")["status"], "ready");
+        id.into()
+    }
+
+    pub fn task(&self, task: &str) -> Value {
+        self.get(&format!("/api/tasks/{task}"))
+    }
+
+    /// Waits until a phase is as described, and returns the whole task.
+    pub fn until(&self, task: &str, name: &str, is: impl Fn(&Value) -> bool) -> Value {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let task = self.task(task);
+            let phase = phase(&task, name);
+            if is(phase) {
+                return task;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{name} is {phase:#}\n{:#}",
+                self.log(phase)
+            );
+            sleep(Duration::from_millis(40));
+        }
+    }
+
+    pub fn until_status(&self, task: &str, name: &str, status: &str) -> Value {
+        self.until(task, name, |phase| {
+            // A run that is over still has to be cleaned up before the next one can start.
+            let settled = phase
+                .get("handoffBlocked")
+                .is_none_or(|why| why.as_str().unwrap().contains("own logins"));
+            phase["status"] == status && (status == "working" || settled)
+        })
+    }
+
+    /// Waits until every check on the current save has ended.
+    pub fn until_checked(&self, task: &str, name: &str) -> Value {
+        self.until(task, name, |phase| {
+            let checks = phase["checks"].as_array().unwrap();
+            let ended = |check: &Value| check["state"] != "waiting" && check["state"] != "running";
+            !checks.is_empty() && checks.iter().all(ended)
+        })
+    }
+
+    pub fn log(&self, phase: &Value) -> Value {
+        self.get(&format!("/api/phases/{}/log", text(&phase["id"])))
+    }
+
+    /// Everything a phase's log says, as one text.
+    pub fn log_text(&self, phase: &Value) -> String {
+        let lines = self.log(phase);
+        let lines = lines.as_array().unwrap().iter();
+        lines
+            .map(|line| text(&line["text"]).to_owned() + "\n")
+            .collect()
+    }
+
+    pub fn start_phase(&self, task: &str, name: &str) -> Value {
+        let task = self.task(task);
+        let (path, body) = start(&task, name);
+        self.tap(&path, &body)
+    }
+
+    pub fn resume(&self, task: &str, name: &str) -> Value {
+        let task = self.task(task);
+        let (path, body) = resume(&task, name);
+        self.tap(&path, &body)
+    }
+
+    pub fn accept(&self, task: &str, name: &str, despite_checks: bool) -> Value {
+        let task = self.task(task);
+        let (path, mut body) = decide(&task, name, "accept");
+        body["despiteChecks"] = despite_checks.into();
+        self.tap(&path, &body)
+    }
+
+    /// Asks it to stop, as Ctrl-C does.
+    pub fn stop(mut self) -> ExitStatus {
+        let id = self.id().to_string();
+        let asked = Command::new("/bin/kill").args(["-INT", &id]).status();
+        assert!(asked.unwrap().success());
+        self.program.wait().unwrap()
+    }
+
+    pub fn kill(mut self) {
+        self.program.kill().unwrap();
+        self.program.wait().unwrap();
+    }
+
+    /// Waits until it has died by itself.
+    pub fn died(mut self, point: &str) {
+        let deadline = Instant::now() + PATIENCE;
+        while self.program.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "it never came to {point}");
+            sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+pub fn text(value: &Value) -> &str {
+    value.as_str().unwrap_or_else(|| panic!("{value} is text"))
+}
+
+pub fn phase<'a>(task: &'a Value, name: &str) -> &'a Value {
+    let phases = task["phaseDetails"].as_array().unwrap();
+    phases.iter().find(|phase| phase["name"] == name).unwrap()
+}
+
+/// The question a phase waits with.
+pub fn open_question(task: &Value) -> &Value {
+    let requests = task["requests"].as_array().unwrap();
+    let mut open = requests.iter().filter(|request| request["state"] == "open");
+    let question = open.next().expect("a question is open");
+    assert!(open.next().is_none(), "one question at a time");
+    question
+}
+
+/// How a tap on Start would look, with everything that is on screen.
+pub fn start(task: &Value, name: &str) -> (String, Value) {
+    let phase = phase(task, name);
+    let body = json!({
+        "accountId": STAND_IN,
+        "publication": task["design"]["publication"]["number"],
+        "generation": phase["run"]["generation"].as_i64().unwrap_or(0),
+        "baseCommit": phase["baseCommit"],
+    });
+    (format!("/api/phases/{}/start", text(&phase["id"])), body)
+}
+
+pub fn resume(task: &Value, name: &str) -> (String, Value) {
+    let phase = phase(task, name);
+    let (_, mut body) = start(task, name);
+    body["reviewed"] = false.into();
+    body["save"] = phase["save"]["number"].as_i64().unwrap_or(0).into();
+    if let Some(aside) = phase["run"]["setAside"]["ref"].as_str() {
+        body["setAside"] = aside.into();
+    }
+    (format!("/api/phases/{}/continue", text(&phase["id"])), body)
+}
+
+pub fn decide(task: &Value, name: &str, decision: &str) -> (String, Value) {
+    let phase = phase(task, name);
+    let checks = phase["checks"].as_array().unwrap().iter();
+    let checks: Vec<_> = checks
+        .map(|check| {
+            json!({
+                "name": check["name"], "state": check["state"], "attempt": check["attempt"],
+            })
+        })
+        .collect();
+    let body = json!({
+        "resultId": phase["result"]["id"],
+        "commit": phase["result"]["commit"],
+        "publication": phase["result"]["publication"],
+        "checks": checks,
+        "decision": decision,
+    });
+    (format!("/api/phases/{}/result", text(&phase["id"])), body)
+}
+
+pub fn answer(question: &Value) -> (String, Value) {
+    let body = json!({
+        "version": question["version"],
+        "publication": question["publication"],
+        "responseId": question["options"][0]["responseId"],
+    });
+    let id = text(&question["id"]);
+    (format!("/api/requests/{id}/answer"), body)
+}

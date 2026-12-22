@@ -490,12 +490,3 @@ export interface Answer extends Command {
   responseId?: Id;
   note?: string;
 }
-
-export interface AskLead extends Command {
-  version: number;
-  accountId: Id;
-  /** The Lead's newest run on screen, or 0. */
-  generation: number;
-  /** The owner looked at what that run did. */
-  reviewed: boolean;
-}
