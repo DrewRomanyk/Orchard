@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "name": "example",
+  "version": "1.0.0",
+  "description": "Counts the words of files in the working directory.",
+  "command": ["node", "./main.mjs"],
+  "observes": "file",
+  "reports": ["word_count"],
+  "timeLimitSeconds": 10
+}

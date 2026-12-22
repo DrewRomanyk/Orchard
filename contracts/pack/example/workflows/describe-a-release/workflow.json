@@ -1,0 +1,14 @@
+{
+  "version": "1.0.0",
+  "name": "Describe a release",
+  "description": "Write the notes for a release that is already built.",
+  "phases": [
+    {
+      "name": "Write",
+      "purpose": "Write CHANGELOG.md for the release named in the design. Change no other file.",
+      "readOnly": false,
+      "skills": ["write-changelog"],
+      "proof": "Every entry names the commit it describes, and every commit in the range is listed as described or as left out."
+    }
+  ]
+}

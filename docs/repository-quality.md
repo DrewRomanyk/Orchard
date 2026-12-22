@@ -4,7 +4,7 @@
 
 | Boundary | Current check | Counterexample |
 |---|---|---|
-| [Core and store](decisions/001-boundaries.md) | Cargo metadata checks production and build dependencies, package visibility and direct local dependencies, including excluded paths. Only store → core is allowed today. | Introduce a dependency into core or allow publishing a crate. |
+| [Core and store](decisions/001-boundaries.md) | Cargo metadata checks production and build dependencies, package visibility and direct local dependencies, including excluded paths. Only store → core and packs → core are allowed today. | Introduce a dependency into core or allow publishing a crate. |
 | Agent context | [Repository checks](../scripts/check-repo.mjs) verify skill names and trigger pairs, sibling instruction files and relative documentation links. | Replace the compatibility pointer with separate guidance or reuse a routing prompt. |
 | Help and feedback | [Schema examples](../scripts/check-contracts.py) run under a locked dependency set. | Allow an agent to set the recipient or omit a required permission scope. |
 | Distribution | [Archive checks](../scripts/pack-engineering.py) build twice and inspect packaged names, handoffs and inline relative links. | Ship a skill whose folder and name disagree. |

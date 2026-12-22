@@ -1,0 +1,115 @@
+//! Reads small files from a folder that somebody else may have written.
+
+use std::{
+    ffi::OsStr,
+    fs,
+    io::{self, Read},
+    path::{Component, Path, PathBuf},
+    sync::Arc,
+};
+
+use crate::{
+    Invalid, is_unsafe,
+    open::{self, Handle},
+};
+
+/// Large enough for a long skill, small enough to hand to a worker.
+const LONGEST: usize = 64 * 1024;
+
+/// The folder itself may be reached through a link, because the caller chose it. Nothing
+/// read inside it may be one. It stays open, so everything comes from the same folder.
+#[derive(Clone, Debug)]
+pub(crate) struct Folder {
+    path: PathBuf,
+    root: Arc<Handle>,
+}
+
+impl Folder {
+    pub fn open(path: &Path) -> Result<Self, Invalid> {
+        let opened = fs::canonicalize(path).and_then(|path| {
+            let root = Arc::new(open::root(&path)?);
+            Ok(Self { path, root })
+        });
+        opened.map_err(|error| invalid(path, error.to_string()))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn invalid(&self, inside: &str, why: impl Into<String>) -> Invalid {
+        invalid(&self.path.join(inside), why)
+    }
+
+    /// The full path of a file that is regular and not behind a link right now. Whoever opens
+    /// the path later has to trust the folder.
+    pub fn file(&self, inside: &str) -> Result<PathBuf, Invalid> {
+        self.reach(inside, open::file)?;
+        Ok(self.path.join(inside))
+    }
+
+    pub fn text(&self, inside: &str) -> Result<String, Invalid> {
+        let file = self.reach(inside, open::file)?;
+        let mut bytes = Vec::new();
+        file.take(LONGEST as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| self.invalid(inside, error.to_string()))?;
+        if bytes.len() > LONGEST {
+            return Err(self.invalid(inside, format!("is larger than {LONGEST} bytes")));
+        }
+        let text = String::from_utf8(bytes).map_err(|_| self.invalid(inside, "is not UTF-8"))?;
+        let text = text.replace("\r\n", "\n");
+        if text.contains(|c: char| is_unsafe(c) && c != '\n' && c != '\t') {
+            return Err(self.invalid(
+                inside,
+                "has a control character, a hidden character or a direction mark",
+            ));
+        }
+        Ok(text)
+    }
+
+    /// Refuse a file the caller would otherwise drop without a word. Hidden files are ignored.
+    pub fn holds_only(&self, inside: &str, names: &[&str]) -> Result<(), Invalid> {
+        let folder = self.reach(inside, open::folder)?;
+        let found = open::names(&folder).map_err(|e| self.invalid(inside, e.to_string()))?;
+        for name in found {
+            let name = name.to_string_lossy();
+            if !name.starts_with('.') && !names.contains(&&*name) {
+                let why = format!("may hold only {}, not {name:?}", names.join(" and "));
+                return Err(self.invalid(inside, why));
+            }
+        }
+        Ok(())
+    }
+
+    /// Go down one folder at a time and open the last name with `last`.
+    fn reach<T>(
+        &self,
+        inside: &str,
+        last: impl Fn(&Handle, &OsStr) -> io::Result<T>,
+    ) -> Result<T, Invalid> {
+        let outside = || self.invalid("", format!("{inside:?} must stay inside the folder"));
+        let steps = Path::new(inside).components().map(|step| match step {
+            Component::Normal(name) => Ok(name),
+            _ => Err(outside()),
+        });
+        let steps = steps.collect::<Result<Vec<_>, _>>()?;
+        let (name, folders) = steps.split_last().ok_or_else(outside)?;
+        let mut parent = self.root.clone();
+        let mut path = self.path.clone();
+        for folder in folders {
+            path.push(folder);
+            let next = open::folder(&parent, folder);
+            parent = Arc::new(next.map_err(|error| invalid(&path, error.to_string()))?);
+        }
+        path.push(name);
+        last(&parent, name).map_err(|error| invalid(&path, error.to_string()))
+    }
+}
+
+fn invalid(path: &Path, why: impl Into<String>) -> Invalid {
+    Invalid {
+        path: path.into(),
+        why: why.into(),
+    }
+}
