@@ -701,4 +701,7 @@ test("a log from another day keeps its columns apart", async ({ page, orchard })
   const time = (await row.locator("time").boundingBox())!;
   const kind = (await row.locator("b").boundingBox())!;
   expect(time.x + time.width).toBeLessThan(kind.x);
+  if (!wide()) return;
+  const starts = await page.locator(".log .what").evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().x)));
+  expect(new Set(starts).size).toBe(1);
 });

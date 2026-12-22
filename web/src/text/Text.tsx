@@ -18,7 +18,7 @@ export const Inert = memo(function Inert({ text }: { text: string }) {
 export function Said({ by, children }: { by: string; children: ReactNode }) {
   const id = useId();
   return (
-    <div className="said" role="group" aria-labelledby={id}>
+    <div className="framed" role="group" aria-labelledby={id}>
       <p className="by" id={id}>{by}</p>
       {children}
     </div>
