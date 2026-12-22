@@ -141,3 +141,20 @@ Fix soon: a repeated "Try again" delivers other results too, the demo ignores a 
 What held up: set-aside edits, the crash that hid a kept folder, the Lead's deadline, long logs, the confirmed repository path, separate checks and unknown results, reworded questions, and the limits on evidence and feedback.
 
 Not covered: the whole suite, all 33 kill points, real agents.
+
+### Packs, readiness and takeover by Fable (claude-fable-5-2, high)
+
+A fresh session of a Claude model, like the builders. It counts as a fresh read, not as an independent one.
+
+- **Packs and extensions:** the fixes after Neon's review hold. Two small gaps remain: a template can hide a protected heading in a comment or a quote, and a stopped extension can hold up the next check for about 25 seconds.
+- **Ready to build Orchard:** nearly. Reading only, no agent ran.
+
+| Most effect | What a worker would meet |
+|---|---|
+| Checks | The skill asks for the full check, which cannot pass in a worker's sandbox |
+| Council workflow | The second reviewer gets the first review in its brief, and nobody learns which account wrote what |
+| Read-only phases | Only a short summary reaches the next phase, so options and recommendations get lost |
+| Review | The brief does not name the commit to compare with |
+| Design comparison | A changed Outcome shows no warning |
+
+- **Taking over the code:** readable and well bounded. The documents were the weak part. Several described the time before the MVP. Its [reading order](../handoff.md#reading-order) is in the handoff.

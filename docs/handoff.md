@@ -49,7 +49,7 @@ Drew made the Lead (Claude Opus 5.6) project lead for the night and authorized c
 |---|---|---|
 | Neon (Antigravity) | Its ten security findings, ways around the fixes, new holes | "Recheck · try to break in again (Neon)" |
 | Astra (Codex) | Done: [still hold](reviews/mvp.md#recheck-after-the-fix-round-at-2ad142e). Three must-fix items, being fixed on `mvp/host` since 09:49. | "Recheck · correctness and experience (Astra)" |
-| Fable (Claude) | Packs, whether Orchard can help build itself, code a person can take over | "Review · packs, clarity and building Orchard in Orchard (Fable)" |
+| Fable (Claude) | Done: [packs hold, gaps in what workers are told](reviews/mvp.md#packs-readiness-and-takeover-by-fable-claude-fable-5-2-high). Being fixed on `mvp/packs` and `mvp/host` since 09:55. | "Review · packs, clarity and building Orchard in Orchard (Fable)" |
 
 Fable is from the same family as the builders, so it counts as a fresh read and not as an independent one.
 
@@ -57,11 +57,28 @@ Fable is from the same family as the builders, so it counts as a fresh read and 
 
 **Then, in order:** fix what they find, record the results in [the review record](reviews/mvp.md), do one more small real run (Codex worker, Antigravity Lead, never Claude Code), finish this file, and delete the trial data in `~/Library/Caches/orchard-trial`.
 
-If a builder has to continue: the Host and client thread is "Host · HTTP, sign-in, MCP bridge, then the join", the runner's is "Wave 1 · runner: worktrees, processes and agent adapters".
+If a builder has to continue: packs and texts are in "Wave 1 · packs, workflows and extensions", the Host and client thread is "Host · HTTP, sign-in, MCP bridge, then the join", the runner's is "Wave 1 · runner: worktrees, processes and agent adapters".
 
 **Interruptions:** some hours were lost. No work was.
 
 [First tasks](first-tasks/README.md) for Orchard's own project are written and wait for Drew's approval. They are also good real runs.
+
+## Reading order
+
+Suggested by Fable for a person who takes over the branch:
+
+1. [README](../README.md#try-it), then the [first tasks](first-tasks/README.md)
+2. [MVP plan](proposals/mvp/README.md), then decisions [005](decisions/005-join.md) and [003](decisions/003-dispatch.md)
+3. [Reviews](reviews/mvp.md) and the [first real run](reviews/first-real-run.md)
+4. `crates/host/src/desk.rs`, everything an owner and a run can do, and `tools.rs`
+5. What agents are told: `packs/orchard/skills`, `packs/engineering/workflows`, `brief.rs`
+6. `crates/core`: `phase.rs`, `question.rs`, `lead.rs`, `document.rs`
+7. `crates/store/src/schema.sql`, then `results.rs`, `requests.rs`, `leads.rs`, `workers.rs`
+8. `crates/host/src/orchard`: `mod.rs`, `runs.rs`, `worker.rs`, `owner.rs`, `checks.rs`, `repair.rs`
+9. [Runner notes](../crates/runner/README.md), then `git/`, `sandbox.rs`, `leash.rs` and the adapters
+10. [Journeys](../journeys/README.md): `seven-steps`, `killed-host`, `what-is-told`
+
+Leave for later: Initiative C, slice 1, the engineering pack's reviews, and code that waits for a connector (`stack.rs`, `comments.rs`, parts of `actions.rs` and `events.rs`, stack-watch).
 
 ## Packages added
 
