@@ -32,6 +32,7 @@ const SETTINGS: &[(&str, &str)] = &[
     ("core.bigFileThreshold", "2m"),
     ("core.pager", "cat"),
     ("commit.gpgSign", "false"),
+    ("core.logAllRefUpdates", "false"),
     ("gc.auto", "0"),
     ("maintenance.auto", "false"),
     ("submodule.recurse", "false"),

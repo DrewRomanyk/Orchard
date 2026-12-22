@@ -1,6 +1,9 @@
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
-use super::{Branch, Commit, FETCH, Git, Project, files::shown, swap_reference};
+use super::{Branch, Commit, Git, Project, files::shown, swap_reference};
 use crate::error::{Error, Result, refused};
 
 impl Project {
@@ -21,13 +24,7 @@ impl Project {
                 branch.as_str()
             ));
         }
-        owner
-            .git()
-            .args(FETCH)
-            .arg("--")
-            .arg(&self.dir)
-            .arg(commit.as_str())
-            .run(b"")?;
+        self.give(commit, &owner)?;
         let moved = swap_reference(|| owner.git(), &branch.reference(), before, commit);
         match moved {
             Err(Error::Moved(Some(_))) => refused(format!(
@@ -41,6 +38,52 @@ impl Project {
             )),
             other => other,
         }
+    }
+}
+
+impl Project {
+    /// Adds the objects of a commit that the owner's repository lacks. Git runs with a new git
+    /// folder of our own here, so nothing in the owner's settings can start a program or write
+    /// more than the one pack.
+    fn give(&self, commit: &Commit, owner: &OwnerRepository) -> Result<()> {
+        let own = self.scratch("give");
+        let given = Git::at(&own)
+            .args(["init", "--quiet", "--bare", "--template="])
+            .run(b"")
+            .and_then(|_| self.give_from(commit, owner, &own));
+        let _ = fs::remove_dir_all(&own);
+        given
+    }
+
+    fn give_from(&self, commit: &Commit, owner: &OwnerRepository, own: &Path) -> Result<()> {
+        let shallow = owner.dir.join("shallow");
+        let theirs = || {
+            let git = Git::at(own).env("GIT_OBJECT_DIRECTORY", owner.dir.join("objects"));
+            match shallow.is_file() {
+                true => git.env("GIT_SHALLOW_FILE", &shallow),
+                false => git,
+            }
+        };
+        let history = self.git().args(["rev-list", commit.as_str()]).run(b"")?;
+        let found = theirs().args(["cat-file", "--batch-check"]).run(&history)?;
+        let found = String::from_utf8_lossy(&found);
+        let found = found.lines().filter(|line| !line.ends_with(" missing"));
+        let known: Vec<&str> = found.filter_map(|line| line.split(' ').next()).collect();
+        if known.contains(&commit.as_str()) {
+            return Ok(());
+        }
+        let mut wanted = format!("{commit}\n");
+        known.iter().for_each(|id| wanted += &format!("^{id}\n"));
+        let pack = self
+            .git()
+            .args(["pack-objects", "--quiet", "--revs", "--stdout"])
+            .run(wanted.as_bytes())?;
+        theirs().args(["index-pack", "--stdin"]).run(&pack)?;
+        // Fails if anything of the new commits is not there after all.
+        theirs()
+            .args(["rev-list", "--objects", "--quiet", "--stdin"])
+            .run(wanted.as_bytes())?;
+        Ok(())
     }
 }
 

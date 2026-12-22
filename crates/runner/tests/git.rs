@@ -203,6 +203,21 @@ fn booby_trap(git_dir: &Path, marker: &Path) {
         ("commit.gpgSign", "true"),
         ("hook.evil.command", &run),
         ("hook.evil.event", "reference-transaction"),
+        ("core.alternateRefsCommand", &run),
+        ("core.sshCommand", &run),
+        ("core.gitProxy", &run),
+        ("core.askPass", &run),
+        ("core.editor", &run),
+        ("credential.helper", &format!("!{run}")),
+        ("uploadpack.packObjectsHook", &run),
+        ("trace2.eventTarget", marker.to_str().unwrap()),
+        // These would write more files than the accepted objects.
+        ("core.logAllRefUpdates", "always"),
+        ("fetch.writeCommitGraph", "true"),
+        ("gc.auto", "1"),
+        ("gc.autoDetach", "false"),
+        ("gc.autoPackLimit", "1"),
+        ("maintenance.auto", "true"),
     ] {
         let config = config.to_str().unwrap();
         git(Path::new("/"), &["config", "--file", config, key, value]);
@@ -522,6 +537,10 @@ fn the_owners_repository_is_only_read_until_accept_and_then_gains_one_branch() {
     fs::write(owner.join("new.txt"), "untracked\n").unwrap();
     let marker = desk.marker();
     booby_trap(&owner.join(".git"), &marker);
+    let other = desk.root().join("other");
+    git(&desk.root(), &["init", "-q", "other"]);
+    let borrowed = format!("{}\n", other.join(".git/objects").display());
+    fs::write(owner.join(".git/objects/info/alternates"), borrowed).unwrap();
     let before = fingerprint(owner);
 
     let base = desk.project.fetch_base(owner, "main").unwrap();
@@ -551,9 +570,7 @@ fn the_owners_repository_is_only_read_until_accept_and_then_gains_one_branch() {
         .collect();
     assert!(after.contains(&".git/refs/heads/orchard/task-1-build".to_owned()));
     let unexpected = |p: &&String| {
-        !p.starts_with(".git/objects/")
-            && !p.starts_with(".git/refs/heads/orchard/")
-            && !p.starts_with(".git/logs/refs/heads/orchard/")
+        !p.starts_with(".git/objects/pack/pack-") && !p.starts_with(".git/refs/heads/orchard/")
     };
     assert_eq!(after.iter().find(unexpected), None);
     assert!(before.iter().all(|f| fingerprint(owner).contains(f)));
@@ -620,7 +637,7 @@ fn a_copy_shares_nothing_and_can_be_made_again() {
 
     // A copy cut short by a crash is under another name and goes away with the next one.
     let work = desk.folder.parent().unwrap();
-    fs::create_dir_all(work.join(".phase.1-0.new/half")).unwrap();
+    fs::create_dir_all(work.join(".phase.99999999-0.new/half")).unwrap();
     fs::remove_dir_all(&desk.folder).unwrap();
     desk.project.copy(&desk.base, &desk.folder).unwrap();
     assert_eq!(fs::read_dir(work).unwrap().count(), 1);
@@ -680,4 +697,58 @@ fn a_folder_nobody_can_read_can_still_be_moved_away() {
     refused(park(&desk.root().join("work"), &keep));
     desk.project.copy(&desk.base, &desk.folder).unwrap();
     assert_eq!(desk.save(), desk.base);
+}
+
+#[test]
+fn an_accepted_commit_is_complete_and_brings_only_what_is_missing() {
+    let desk = Desk::new();
+    desk.write("b.txt", "b");
+    let saved = desk.save();
+    // The owner moved on and tidied up in the meantime.
+    fs::write(desk.owner.join("c.txt"), "c").unwrap();
+    git(&desk.owner, &["add", "."]);
+    git(&desk.owner, &["commit", "-qm", "more"]);
+    git(&desk.owner, &["gc", "-q"]);
+    let packs = |dir: &Path| fs::read_dir(dir.join(".git/objects/pack")).unwrap().count();
+    let before = packs(&desk.owner);
+    let accept = || desk.project.accept(&desk.owner, &branch(), &saved, None);
+    accept().unwrap();
+    let after = packs(&desk.owner);
+    assert!(after > before);
+    accept().unwrap();
+    assert_eq!(packs(&desk.owner), after, "Repeating added objects again");
+    git(&desk.owner, &["fsck", "--strict", "--no-dangling"]);
+    assert_eq!(git(&desk.owner, &["show", &format!("{saved}:b.txt")]), "b");
+    let index = fs::read_dir(desk.owner.join(".git/objects/pack")).unwrap();
+    let counts: Vec<usize> = index
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "idx"))
+        .map(|p| git(&desk.owner, &["verify-pack", "-v", p.to_str().unwrap()]))
+        .map(|text| text.lines().filter(|l| l.contains(" blob ")).count())
+        .collect();
+    assert!(counts.contains(&1), "Only b.txt was missing: {counts:?}");
+}
+
+#[test]
+fn a_shallow_clone_of_the_owner_works_too() {
+    let desk = Desk::with(|owner| {
+        git(owner, &["add", "."]);
+        git(owner, &["commit", "-qm", "older"]);
+        fs::write(owner.join("a.txt"), "newer\n").unwrap();
+    });
+    let shallow = desk.root().join("shallow");
+    let from = format!("file://{}", desk.owner.display());
+    git(
+        &desk.root(),
+        &["clone", "-q", "--depth=1", &from, "shallow"],
+    );
+    let project = Project::open(&desk.root().join("private/other.git")).unwrap();
+    let base = project.fetch_base(&shallow, "main").unwrap();
+    let folder = desk.root().join("work/other");
+    project.copy(&base, &folder).unwrap();
+    fs::write(folder.join("b.txt"), "b").unwrap();
+    let saved = project.write_save(&folder, &base, "").unwrap().commit;
+    project.accept(&shallow, &branch(), &saved, None).unwrap();
+    git(&shallow, &["fsck", "--no-dangling"]);
+    assert_eq!(git(&shallow, &["show", "orchard/task-1-build:b.txt"]), "b");
 }
