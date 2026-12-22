@@ -791,7 +791,8 @@ async fn the_program_shows_links_only_where_it_may_and_keeps_no_code() {
     let mut quiet = Serve::start(&data, &[]);
     quiet.line_with("It keeps its data in").await;
     let mut stderr = BufReader::new(quiet.child.stderr.take().unwrap()).lines();
-    let why = stderr.next_line().await.unwrap().unwrap();
+    let why = timeout(Duration::from_secs(5), stderr.next_line()).await;
+    let why = why.expect("it does not explain itself").unwrap().unwrap();
     assert!(why.contains("--print-link"), "{why}");
     quiet
         .child
