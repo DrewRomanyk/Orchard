@@ -100,7 +100,8 @@ function checkDocs() {
 function checkInside() {
   const page = "docs/first-tasks/README.md";
   const text = read(page);
-  const run = new Set([...text.matchAll(/--test ([\w-]+)/g)].map(m => m[1]));
+  const commands = checksOnPage(page).join("\n");
+  const run = new Set([...commands.matchAll(/--test ([\w-]+)/g)].map(m => m[1]));
   const left = new Set([...text.matchAll(/^\| `([\w-]+)` \|/gm)].map(m => m[1]));
   const metadata = JSON.parse(execFileSync("cargo", [
     "metadata", "--format-version=1", "--locked", "--no-deps",
@@ -115,11 +116,16 @@ function checkInside() {
     `docs/handoff.md has to say that ${left.size} files are left out`);
 }
 
+// The commands in the table that the owner copies into the project.
+function checksOnPage(page) {
+  const table = read(page).split(/^## Orchard's own checks/m)[1]?.split(/^\*\*/m)[0] ?? "";
+  return [...table.matchAll(/^\| [^|]+ \| `([^`]+)` \|$/gm)].map(m => m[1]);
+}
+
 // A worker learns the same commands from its skill as the owner does from the page.
 function checkCommands() {
   const [page, skill] = ["docs/first-tasks/README.md", "packs/orchard/skills/work-on-orchard/SKILL.md"];
-  const table = read(page).split(/^## Orchard's own checks/m)[1]?.split(/^\*\*/m)[0] ?? "";
-  const given = [...table.matchAll(/^\| [^|]+ \| `([^`]+)` \|$/gm)].map(m => m[1]);
+  const given = checksOnPage(page);
   const blocks = [...read(skill).matchAll(/^ *```sh\n([\s\S]*?)^ *```$/gm)];
   assert.equal(blocks.length, 1, skill + " needs one block with the commands");
   const told = blocks[0][1].trim().split(/\n\s*/);

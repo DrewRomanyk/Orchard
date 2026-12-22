@@ -4,10 +4,11 @@
 //! Takes minutes and needs the network for the downloads, so by hand:
 //!
 //! ```sh
-//! mise exec -- cargo test -p orchard-runner --test self_check -- --ignored --nocapture
+//! mise exec -- cargo test -p orchard-runner --test self_check as_the_host -- --ignored --nocapture
 //! ```
 //!
-//! `ORCHARD_CHECK="node scripts/check-repo.mjs"` runs that one command instead of the list.
+//! With `as_a_worker` in place of `as_the_host`, it runs the same commands as a worker of Codex would, in the
+//! sandbox of the real Codex, without a model. `ORCHARD_CHECK="node scripts/check-repo.mjs"` runs that one command instead of the list.
 #![cfg(target_os = "macos")]
 
 use std::{
@@ -20,7 +21,8 @@ use std::{
 };
 
 use orchard_runner::{
-    Attempt, CheckRoom, Chosen, Commit, GuardCommand, Project, Repository, Toolbox, Unsandboxed,
+    Adapter, Assignment, Attempt, CheckRoom, Chosen, Codex, Commit, GuardCommand, McpCommand, Name,
+    Project, Repository, RunFolder, Toolbox, Unsandboxed,
 };
 use serde_json::Value;
 
@@ -201,27 +203,24 @@ impl Bench {
     }
 }
 
-#[test]
-#[ignore = "takes minutes and needs the network"]
-fn orchard_passes_its_own_checks() {
-    let dir = tempfile::tempdir().unwrap();
-    // As long as the usual path, and with a space like it.
-    let root = dir.path().canonicalize().unwrap();
-    let bench = Bench::new(&root.join("Library/Application Support/Orchard"));
-    let page = bench.prepare();
+fn wanted(page: &str) -> Vec<(String, String)> {
     let list = match env::var("ORCHARD_CHECK") {
         Ok(command) => vec![("Only this".to_owned(), command)],
-        Err(_) => checks(&page),
+        Err(_) => checks(page),
     };
     assert!(!list.is_empty(), "{PAGE} names no checks");
+    list
+}
+
+/// Runs each, prints all results at the end, and fails if one did not pass.
+fn report(list: &[(String, String)], run: impl Fn(&str, &str) -> (bool, String)) {
     let mut results = Vec::new();
-    for (name, command) in &list {
+    for (name, command) in list {
         println!("\n== {name}: {command}");
         let began = Instant::now();
-        let (passed, said) = bench.run(name, command);
-        let in_time = began.elapsed() < bench.limit();
+        let (passed, said) = run(name, command);
         println!("{said}");
-        results.push((passed && in_time, name, began.elapsed()));
+        results.push((passed, name, began.elapsed()));
     }
     println!("\n== {PAGE} in the sandbox");
     for (passed, name, took) in &results {
@@ -229,4 +228,91 @@ fn orchard_passes_its_own_checks() {
         println!("{result} {name} ({:.1} s)", took.as_secs_f32());
     }
     assert!(results.iter().all(|(passed, ..)| *passed), "Not all passed");
+}
+
+/// As long as the usual path, and with a space like it.
+fn place(dir: &tempfile::TempDir) -> PathBuf {
+    let root = dir.path().canonicalize().unwrap();
+    root.join("Library/Application Support/Orchard")
+}
+
+#[test]
+#[ignore = "takes minutes and needs the network"]
+fn as_the_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let bench = Bench::new(&place(&dir));
+    let page = bench.prepare();
+    report(&wanted(&page), |name, command| {
+        let began = Instant::now();
+        let (passed, said) = bench.run(name, command);
+        (passed && began.elapsed() < bench.limit(), said)
+    });
+}
+
+/// What the skill for workers says to do first.
+const FIRST: &str = "export UV_CACHE_DIR=\"$TMPDIR/uv\"; npm ci --offline --prefix web";
+
+/// The skill leaves this one to the Host, because it needs a download.
+const NOT_FOR_WORKERS: &str = "--locked scripts/check-contracts.py";
+
+#[test]
+#[ignore = "takes minutes and needs Codex"]
+fn as_a_worker() {
+    let dir = tempfile::tempdir().unwrap();
+    let bench = Bench::new(&place(&dir));
+    let make = |name: &str| {
+        let path = bench.root.join(name);
+        fs::create_dir_all(&path).unwrap();
+        path
+    };
+    let folder = make("work").join("phase-1");
+    bench.project.copy(&bench.commit, &folder).unwrap();
+    let home = env::home_dir().unwrap();
+    let path = env::var("PATH").unwrap();
+    let tools = Toolbox::new(&path, &home).for_project(&folder, &home);
+    let page = fs::read_to_string(folder.join(PAGE)).unwrap();
+    let run = RunFolder::open(&bench.private, &Name::new("run-1").unwrap()).unwrap();
+    let assignment = Assignment {
+        folder,
+        scratch: make("scratch"),
+        private: bench.private.clone(),
+        run,
+        generation: 1,
+        readable: tools.readable,
+        task: String::new(),
+        mcp: McpCommand {
+            program: "/usr/bin/true".into(),
+            args: vec![],
+            tools: vec![],
+        },
+        model: None,
+        effort: None,
+        path: tools.path,
+        env: tools.env,
+    };
+    let codex = Codex::installed(&path);
+    let shell = |script: String| {
+        let launch = codex.inside(&assignment, "/bin/zsh".as_ref(), &["-c".into(), script]);
+        let launch = launch.unwrap().unwrap();
+        let output = Command::new(launch.program)
+            .args(launch.args)
+            .env_clear()
+            .envs(launch.env)
+            .current_dir(launch.folder)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let said = [output.stdout, output.stderr].concat();
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&said).into_owned(),
+        )
+    };
+    let (ready, said) = shell(FIRST.into());
+    assert!(ready, "{said}");
+    let mut list = wanted(&page);
+    list.retain(|(_, command)| !command.contains(NOT_FOR_WORKERS));
+    report(&list, |_, command| {
+        shell(format!("export UV_CACHE_DIR=\"$TMPDIR/uv\"; {command}"))
+    });
 }

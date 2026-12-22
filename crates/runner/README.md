@@ -162,7 +162,7 @@ UV_CACHE_DIR=<prepared>/uv uv run --python 3.13.12 --locked scripts/check-contra
 [First tasks](../../docs/first-tasks/README.md) names the checks that Orchard's own project gets, and which test files are left out of them and why. `scripts/check.mjs` as a whole cannot pass in the sandbox, and passing outside proves nothing about the inside. So after a change to the sandbox, the tests or that list, commit it and run:
 
 ```sh
-mise exec -- cargo test -p orchard-runner --test self_check -- --ignored --nocapture
+mise exec -- cargo test -p orchard-runner --test self_check as_the_host -- --ignored --nocapture
 ```
 
 It reads the commands from that page and runs each as the Host does, without `loopback`. It does not start the Host. If the Host changes how it runs a check, change [`tests/self_check.rs`](tests/self_check.rs) too.

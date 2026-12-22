@@ -53,7 +53,7 @@ mise exec -- node scripts/check.mjs
 **After a change to the sandbox, to the tests or to the lists above,** commit it and run the table the way Orchard does. Outside the sandbox everything can pass while a check inside it fails. This takes a few minutes. It prepares its own downloads with the commands below, runs each check in the same sandbox with new folders, and prints a result for each.
 
 ```sh
-mise exec -- cargo test -p orchard-runner --test self_check -- --ignored --nocapture
+mise exec -- cargo test -p orchard-runner --test self_check as_the_host -- --ignored --nocapture
 ```
 
 ### Prepare the downloads once
