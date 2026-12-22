@@ -49,8 +49,8 @@ Three choices to know about:
 
 | PR | Rules broken on purpose | What building it taught us |
 |---|---|---|
-| 1. Deliveries | 23, all noticed | Reading the head from the source is not enough, because a slow reader can save an old one last. A save now names the head version it started from and is refused if another came first. Kinds the Host does not know are held like comments, so a new extension cannot skip the hold. An automated security review pointed out that a pull request can name its own checks, so anything that could be prose is now held too. The first race test was flaky under load and was rewritten. |
-| 2. One worker | 14, all noticed | A fenced worker keeps its place, so nobody can start a second one before the handoff checks run. |
+| 1. Deliveries | 22, all noticed | Reading the head from the source is not enough, because a slow reader can save an old one last. A save now names the head version it started from and is refused if another came first. Kinds the Host does not know are held like comments, so a new extension cannot skip the hold. An automated security review then showed that free text in other fields could skip it too, so the decision now uses every recorded field. The first race test was flaky under load and was rewritten. |
+| 2. One worker | 16, all noticed | A fenced worker keeps its place, so nobody can start a second one before the handoff checks run. A pull request can name its own optional checks. The digest leaves those names out and never merges them with a required check. |
 
 ## Review and stopping
 

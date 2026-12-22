@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use orchard_core::delivery::{Content, Delivery, HEAD_CHANGED, Interest, RESYNC, host_only};
-use sqlx::{Executor, Result, Sqlite, SqliteConnection};
+use sqlx::{Executor, Result, Row, Sqlite, SqliteConnection};
 
 use crate::Store;
 
@@ -203,7 +203,7 @@ impl Store {
         Ok(Watch::FromCursor)
     }
 
-    /// Changes ready for the phase's worker, oldest first.
+    /// Changes ready for the phase's worker, oldest first. For the Host, not for the worker.
     pub async fn waiting(&self, space: &str, phase: &str) -> Result<Vec<Delivery>> {
         deliveries(&self.0, space, phase, "pending", None).await
     }
@@ -221,8 +221,8 @@ pub(crate) async fn deliveries(
     state: &str,
     generation: Option<i64>,
 ) -> Result<Vec<Delivery>> {
-    let rows: Vec<(i64, String, String, String, String, String)> = sqlx::query_as(
-        "SELECT d.id,e.artifact,e.kind,e.revision,e.key,e.value
+    let rows = sqlx::query(
+        "SELECT d.id,e.connection,e.artifact,e.kind,e.revision,e.key,e.value,e.required
         FROM deliveries d JOIN events e USING(space,seq)
         WHERE d.space=? AND d.phase=? AND d.state=? AND d.generation IS ? ORDER BY d.seq",
     )
@@ -232,17 +232,20 @@ pub(crate) async fn deliveries(
     .bind(generation)
     .fetch_all(db)
     .await?;
-    let rows = rows.into_iter();
-    Ok(rows
-        .map(|(id, artifact, kind, revision, key, value)| Delivery {
-            id,
-            artifact,
-            kind,
-            revision,
-            key,
-            value,
+    rows.iter()
+        .map(|row| {
+            Ok(Delivery {
+                id: row.try_get("id")?,
+                connection: row.try_get("connection")?,
+                artifact: row.try_get("artifact")?,
+                kind: row.try_get("kind")?,
+                revision: row.try_get("revision")?,
+                key: row.try_get("key")?,
+                value: row.try_get("value")?,
+                required: row.try_get("required")?,
+            })
         })
-        .collect())
+        .collect()
 }
 
 async fn host_event(
@@ -297,8 +300,8 @@ async fn route(
 
 /// Decide from what was recorded, so every path to a worker applies the same check.
 async fn deliver(tx: &mut SqliteConnection, space: &str, phase: &str, seq: i64) -> Result<()> {
-    let (kind, revision, key, value, required): (String, String, String, String, bool) =
-        sqlx::query_as("SELECT kind,revision,key,value,required FROM events WHERE seq=?")
+    let (kind, revision, key, value): (String, String, String, String) =
+        sqlx::query_as("SELECT kind,revision,key,value FROM events WHERE seq=?")
             .bind(seq)
             .fetch_one(&mut *tx)
             .await?;
@@ -307,7 +310,6 @@ async fn deliver(tx: &mut SqliteConnection, space: &str, phase: &str, seq: i64) 
         revision: &revision,
         key: &key,
         value: &value,
-        required,
     };
     let state = if content.states_a_fact() {
         "pending"
