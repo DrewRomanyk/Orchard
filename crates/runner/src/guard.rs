@@ -6,7 +6,7 @@ use std::{
     fs::File,
     io::{self, BufRead, Read},
     os::unix::process::ExitStatusExt,
-    process::{Child, Command, ExitCode, ExitStatus, Stdio},
+    process::{Child, ExitCode, ExitStatus, Stdio},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -15,12 +15,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rustix::process::{Pid, Signal, kill_process};
+use rustix::process::Signal;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
 use crate::{
-    group::{Seen, Tree, runs, spawning},
-    run::{LEFTOVER_GRACE, Launch},
+    group::{Tree, spawning},
+    limits::limited,
+    run::Launch,
 };
 
 const LONGEST_GO: u64 = 4 * 1024 * 1024;
@@ -83,9 +84,8 @@ fn start(launch: &Launch) -> io::Result<Child> {
         Some(path) => File::open(path)?.into(),
         None => Stdio::null(),
     };
-    let mut command = Command::new(&launch.program);
+    let mut command = limited(&launch.program, &launch.args)?;
     command
-        .args(&launch.args)
         .env_clear()
         .envs(launch.env.iter().map(|(k, v)| (k, v)))
         .current_dir(&launch.folder)
@@ -96,42 +96,16 @@ fn start(launch: &Launch) -> io::Result<Child> {
     })
 }
 
-/// Ends every other process of the group. Not by a signal to the group, which would end the guard
-/// and lose the agent's exit code. That is still better than leaving something behind, so it
-/// comes last, also if the processes cannot be listed.
+/// Ends every other process of the group. If that fails, the whole group goes, with the guard and
+/// the agent's exit code. That is still better than leaving something behind.
 fn stop_leftovers() {
     let mut tree = Tree::new(std::process::id());
-    for (signal, limit) in [(Signal::TERM, LEFTOVER_GRACE), (Signal::KILL, GRACE)] {
-        let end = Instant::now() + limit;
-        let mut told = Vec::new();
-        while Instant::now() < end {
-            let Ok(left) = others(&mut tree) else {
-                thread::sleep(Duration::from_millis(50));
-                continue;
-            };
-            if left.is_empty() {
-                return;
-            }
-            for process in left {
-                // Once is enough for each, but new ones can appear meanwhile.
-                if let Some(id) = Pid::from_raw(process.id.cast_signed())
-                    && !told.contains(&process)
-                {
-                    let _ = kill_process(id, signal);
-                    told.push(process);
-                }
-            }
-            thread::sleep(Duration::from_millis(50));
-        }
+    if !tree
+        .stop_others(&mut || {})
+        .is_ok_and(|left| left.is_empty())
+    {
+        tree.signal(Signal::KILL);
     }
-    tree.signal(Signal::KILL);
-}
-
-/// The program that lists processes is one of ours too, but it has ended by then.
-fn others(tree: &mut Tree) -> io::Result<Vec<Seen>> {
-    let mut all = tree.look()?;
-    all.retain(|process| process.id != std::process::id() && runs(process.id));
-    Ok(all)
 }
 
 fn stop_all(ended: &AtomicBool) -> ! {

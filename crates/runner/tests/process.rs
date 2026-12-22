@@ -239,6 +239,23 @@ fn the_environment_is_only_what_is_listed() {
 }
 
 #[test]
+fn an_agent_and_everything_below_it_has_limits() {
+    let stage = Stage::new();
+    let (adapter, mut launch) = stage.prepare("");
+    launch.program = "/bin/sh".into();
+    let script = "sh -c 'ulimit -f; ulimit -u' > seen; ulimit -f unlimited && echo x > raised";
+    launch.args = vec!["-c".into(), script.into()];
+    let waiting = Waiting::start(&guard()).unwrap();
+    let (_run, events) = waiting.go(&launch, adapter.reader()).unwrap();
+    rest(&events);
+    let seen = fs::read_to_string(stage.path("work/seen")).unwrap();
+    let limits: Vec<u64> = seen.lines().map(|l| l.parse().unwrap()).collect();
+    assert_eq!(limits[0] * 512, 8 << 30);
+    assert!(limits[1] < 10_000);
+    assert!(!stage.path("work/raised").exists());
+}
+
+#[test]
 fn a_crash_is_told_apart_from_a_finish() {
     let stage = Stage::new();
     let (_run, events) = stage.start("say Working\ncrash 7");

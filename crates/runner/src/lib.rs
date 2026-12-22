@@ -2,10 +2,13 @@
 //! Read the README beside this crate for what each tool's sandbox does and does not stop.
 
 mod adapter;
+mod attempt;
 mod error;
 mod git;
 mod group;
 pub mod guard;
+pub mod leash;
+mod limits;
 mod private;
 mod run;
 mod sandbox;
@@ -16,6 +19,7 @@ pub use adapter::{
     Adapter, Antigravity, Assignment, Availability, Claude, Codex, Effort, Ending, Exit, Failure,
     Kind, LineKind, LogLine, McpCommand, Reader, Reset, StandIn, Stream,
 };
+pub use attempt::Attempt;
 pub use error::{Error, Result};
 pub use git::{
     Aside, Branch, Changes, Chosen, Commit, FileChange, Kept, LeftOut, Name, Project, Reason,

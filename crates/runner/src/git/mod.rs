@@ -338,7 +338,7 @@ fn swap_reference(
     Err(Error::Moved(at.map(|c| c.0)))
 }
 
-fn unique() -> String {
+pub(crate) fn unique() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     format!("{}-{n}", std::process::id())
