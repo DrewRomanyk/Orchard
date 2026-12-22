@@ -16,7 +16,7 @@ A journey is a user goal across actions and observable outcomes. Its evidence ca
 | Hear what really happened | [Words on the page and in a worker's messages](what-is-told.rs), above all when something went wrong. Same program and stand-ins. | `mise exec -- cargo test --locked --test what-is-told` |
 | Trust a check, whatever the one before it did | [Checks that leave programs and files behind](held-checks.rs), a Host killed during one, and one that nobody could look after. Same program. | `mise exec -- cargo test --locked --test held-checks` |
 | Connect the repository I mean, and no other | [Folders that lead to another repository](right-repository.rs), before connecting and after. Same program. | `mise exec -- cargo test --locked --test right-repository` |
-| Do the same in a browser | [The main path](../web/tests/host/main-path.spec.ts) at desktop and phone size against the real Host. Needs Chrome, so it is not part of the full check. | `mise exec -- npm run --prefix web test:host` |
+| Do the same in a browser | [The main path](../web/tests/host/main-path.spec.ts) at desktop and phone size against the real Host. Needs Chrome, so it is not part of the full check. | `mise exec -- pnpm --dir web test:host` |
 | See which PRs are prerequisites | [Graph unit tests](../crates/core/src/stack.rs) for the branch and diamond cases | `mise exec -- cargo test --locked -p orchard-core stack::` |
 | Keep a received message from spending my personal subscription | [Routing policy tests](../crates/core/src/lib.rs) with pre-evaluated authority inputs | `mise exec -- cargo test --locked -p orchard-core tests::` |
 

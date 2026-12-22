@@ -14,9 +14,9 @@ const steps = [
   [process.execPath, "web/scripts/check.mjs"],
 ];
 
-const lock = "web/node_modules/.package-lock.json";
+const lock = "web/node_modules/.modules.yaml";
 if (!existsSync(new URL("../" + lock, import.meta.url))) {
-  console.error("The web packages are not installed. Run this once, then check again:\n\n  mise exec -- npm ci --prefix web\n");
+  console.error("The web packages are not installed. Run this once, then check again:\n\n  mise exec -- pnpm --dir web install --frozen-lockfile\n");
   process.exit(1);
 }
 

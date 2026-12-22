@@ -8,7 +8,7 @@ const chrome = [
 ].some(existsSync);
 
 // Without Chrome, a browser is looked for inside node_modules. Get it there with
-// PLAYWRIGHT_BROWSERS_PATH=0 npx playwright install chromium
+// PLAYWRIGHT_BROWSERS_PATH=0 pnpm exec playwright install chromium
 if (!chrome) process.env.PLAYWRIGHT_BROWSERS_PATH ??= "0";
 
 export default defineConfig({

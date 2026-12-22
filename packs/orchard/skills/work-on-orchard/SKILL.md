@@ -46,7 +46,7 @@ Skip this part anywhere else, and follow what that repository says instead.
   node web/scripts/check.mjs
   ```
 
-  First set UV_CACHE_DIR to a folder in $TMPDIR, and run `npm ci --offline --prefix web`. The contract check still needs a download, and so does the last one if npm says ENOTCACHED. Leave those to the Host and name them as not run. While working, one crate is enough, such as `cargo test --locked -p orchard-core`.
+  First set UV_CACHE_DIR to a folder in $TMPDIR, and run `node web/scripts/offline.mjs`, which installs the web packages. The contract check still needs a download, and so does the last one if pnpm says ERR_PNPM_NO_OFFLINE_TARBALL. Leave those to the Host and name them as not run. While working, one crate is enough, such as `cargo test --locked -p orchard-core`.
 - For each rule you add, break it once on purpose and see a test notice.
 - A new package needs a permissive license and a reason. Unsafe code is forbidden.
 - Keep credentials and personal data out of notes and evidence too.

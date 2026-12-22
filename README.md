@@ -13,15 +13,15 @@ An agent can run on a plan or on an API key. Only plans work so far.
 You need
 
 - git, which comes with Apple's command line tools: `xcode-select --install`
-- [mise](https://mise.jdx.dev), for example with `brew install mise`. It installs the exact versions of Rust, Node and uv from [mise.toml](mise.toml), beside any others you have. Read that file first.
+- [mise](https://mise.jdx.dev), for example with `brew install mise`. It installs the exact versions of Rust, Node, pnpm and uv from [mise.toml](mise.toml), beside any others you have. Read that file first. Homebrew's mise has to be 2026.12.2 or newer: an older one [cannot check where pnpm comes from](https://github.com/jdx/mise/issues/16409) and refuses to install it.
 - Chrome, or another browser that opens `orchard.localhost` by itself. We did not try Safari.
 
 Get everything and build it, from this folder. The first time downloads packages and takes a while.
 
 ```sh
 mise install
-mise exec -- npm ci --prefix web
-mise exec -- npm run --prefix web build
+mise exec -- pnpm --dir web install --frozen-lockfile
+mise exec -- pnpm --dir web build
 mise exec -- cargo build --release --locked -p orchard-host
 ```
 

@@ -250,7 +250,7 @@ fn as_the_host() {
 }
 
 /// What the skill for workers says to do first.
-const FIRST: &str = "export UV_CACHE_DIR=\"$TMPDIR/uv\"; npm ci --offline --prefix web";
+const FIRST: &str = "export UV_CACHE_DIR=\"$TMPDIR/uv\"; node web/scripts/offline.mjs";
 
 /// The skill leaves this one to the Host, because it needs a download.
 const NOT_FOR_WORKERS: &str = "--locked scripts/check-contracts.py";

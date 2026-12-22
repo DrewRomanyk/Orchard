@@ -46,7 +46,7 @@ The browser tests are left out too, because they need a browser and a local port
 So before you merge a branch, run everything yourself in that branch:
 
 ```sh
-mise exec -- npm ci --prefix web
+mise exec -- pnpm --dir web install --frozen-lockfile
 mise exec -- node scripts/check.mjs
 ```
 
@@ -60,18 +60,20 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 
 ### Prepare the downloads once
 
-A check cannot download anything. Do this once in your own copy of Orchard, and again when `Cargo.lock`, `web/package-lock.json` or `scripts/check-contracts.py.lock` changes. `<project>` is the ID in the address of the project's page.
+A check cannot download anything. Do this once in your own copy of Orchard, and again when `Cargo.lock`, `web/pnpm-lock.yaml` or `scripts/check-contracts.py.lock` changes. `<project>` is the ID in the address of the project's page.
 
 ```sh
 prepared="$HOME/Library/Application Support/Orchard/prepared/<project>"
 mkdir -p "$prepared"
 mise install
 mise exec -- cargo fetch --locked
-mise exec -- npm ci --prefix web --cache "$prepared/npm"
-mise exec -- npm ci --prefix web
+mise exec -- env XDG_CACHE_HOME="$prepared" pnpm --dir web fetch --store-dir "$prepared/pnpm-store"
+mise exec -- pnpm --dir web install --frozen-lockfile
 UV_CACHE_DIR="$prepared/uv" mise exec -- uv run --python 3.13.12 --locked scripts/check-contracts.py
 ```
 
+`pnpm` holds what pnpm knows about the release ages, so a check can look at them too, and `pnpm-store` the packages.
+
 Orchard copies that folder for each check, so no check can change it for the next one. Cargo reads its downloads from your own `~/.cargo`, without writing there.
 
-A worker does not get that folder. It installs the web packages from npm's usual cache, which is why `npm ci` is there twice. It cannot run the contract check. The [skill](../../packs/orchard/skills/work-on-orchard/SKILL.md) for workers names the same seven commands, and the repository check compares the two lists.
+A worker does not get that folder. It installs the web packages from pnpm's usual store, which the last but one command fills. It can read that store and not write to it. It cannot run the contract check. The [skill](../../packs/orchard/skills/work-on-orchard/SKILL.md) for workers names the same seven commands, and the repository check compares the two lists.

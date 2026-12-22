@@ -100,14 +100,14 @@ Each has a permissive license. In the whole dependency tree, every package offer
 
 ## Drew's answers on 2026-12-22
 
-None of this is built yet.
+Only pnpm is built so far.
 
 - **Decision 1: yes, and without the limit of 10.** The Lead judges when to pass a question or a struggling worker up.
 - **Decision 2: the Lead should handle small edits.** The unreliable comparison has to be solved first.
 - **The first task is fine, but the UI comes first.** Drew finds it not good enough and wants more mocks, with Codex, Claude, T3 Code and Chrome as inspiration. They may change the contracts.
 - **Linux** is needed too.
 - **Agents on an API key count as much as those on a plan.**
-- **pnpm, not npm.** It was pinned at first, removed while there was no JavaScript package, and should have come back with the web client.
+- **pnpm, not npm.** It was pinned at first, removed while there was no JavaScript package, and is back now.
 
 Decisions 3 to 7 were explained again and are still open.
 

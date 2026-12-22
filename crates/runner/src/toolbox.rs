@@ -87,7 +87,7 @@ impl Toolbox {
 /// Where Rust, Node, Python and Homebrew's tools and their downloads usually are, as far as they
 /// exist here. Leaves out what lies beside them and can hold logins or data, such as
 /// `~/.cargo/credentials.toml`, uv's `credentials`, mise's `tracked-configs` with the paths of
-/// other projects, `/opt/homebrew/etc` and `/opt/homebrew/var`.
+/// other projects, the same paths in pnpm's store, `/opt/homebrew/etc` and `/opt/homebrew/var`.
 fn installed(home: &Path) -> Vec<PathBuf> {
     let own = [
         ".cargo/bin",
@@ -98,9 +98,7 @@ fn installed(home: &Path) -> Vec<PathBuf> {
         ".local/share/mise/shims",
         ".local/share/uv/python",
         ".local/share/uv/tools",
-        ".local/share/pnpm",
         ".npm/_cacache",
-        "Library/pnpm",
         "Library/Caches/ms-playwright",
     ];
     let brew = ["bin", "sbin", "opt", "Cellar", "lib", "libexec", "share"];
@@ -113,8 +111,26 @@ fn installed(home: &Path) -> Vec<PathBuf> {
     ];
     let openssl = openssl.map(PathBuf::from);
     let own = own.map(|name| home.join(name));
-    let all = own.into_iter().chain(brew).chain(openssl);
+    let pnpm = [".local/share/pnpm", "Library/pnpm"].map(|name| of_pnpm(&home.join(name)));
+    let all = own.into_iter().chain(pnpm.into_iter().flatten());
+    let all = all.chain(brew).chain(openssl);
     all.filter_map(|path| fs::canonicalize(path).ok()).collect()
+}
+
+/// pnpm's programs and its store, without the store's list of every project that uses it.
+fn of_pnpm(folder: &Path) -> Vec<PathBuf> {
+    let inside = |folder: &Path, without: &str| -> Vec<PathBuf> {
+        let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+        let mut paths: Vec<_> = entries
+            .filter(|entry| entry.file_name() != without)
+            .map(|entry| entry.path())
+            .collect();
+        paths.sort_unstable();
+        paths
+    };
+    let stores = inside(&folder.join("store"), "");
+    let stores = stores.iter().flat_map(|store| inside(store, "projects"));
+    inside(folder, "store").into_iter().chain(stores).collect()
 }
 
 /// Every folder that a toolbox can name on this computer. Asks no program.
@@ -314,7 +330,7 @@ pub enum Where {
 }
 
 /// Starts each program inside the worker's sandbox, without a model, to see what works there.
-/// They run in an empty repository, because files in the project can make `cargo` or `npm` start
+/// They run in an empty repository, because files in the project can make `cargo` or `pnpm` start
 /// something that a worker wrote, and nobody watches over it yet. `None` if this system has no
 /// sandbox to try them in.
 pub fn try_programs(
@@ -392,7 +408,7 @@ fn known(name: &str) -> Option<&'static [&'static str]> {
             "alias.v=!git status --short >&2 && git --version",
             "v",
         ],
-        "npm" | "cargo" => &["--version"],
+        "npm" | "pnpm" | "cargo" => &["--version"],
         _ => return None,
     })
 }
@@ -538,9 +554,13 @@ mod tests {
             ".local/share/uv/tools",
             ".local/share/uv/credentials",
             ".cargo/registry",
+            "Library/pnpm/bin",
+            "Library/pnpm/store/v11/files",
+            "Library/pnpm/store/v11/projects",
         ] {
             fs::create_dir_all(root.join(name)).unwrap();
         }
+        fs::write(root.join("Library/pnpm/store/v11/index.db"), "").unwrap();
         let open = installed(&root);
         let open: Vec<_> = open
             .iter()
@@ -553,6 +573,9 @@ mod tests {
             ".local/share/mise/shims",
             ".local/share/uv/python",
             ".local/share/uv/tools",
+            "Library/pnpm/bin",
+            "Library/pnpm/store/v11/files",
+            "Library/pnpm/store/v11/index.db",
         ];
         assert_eq!(open, tools.map(Path::new));
     }

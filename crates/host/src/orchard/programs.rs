@@ -15,7 +15,7 @@ use super::{Orchard, Reply, blocking, lock, runner, runs};
 use crate::desk::Commands;
 
 /// Tried for every project, besides the programs of its own checks.
-const USUAL: [&str; 5] = ["node", "npm", "cargo", "git", "python3"];
+const USUAL: [&str; 6] = ["node", "npm", "pnpm", "cargo", "git", "python3"];
 
 /// Everything that can change the answer.
 #[derive(Clone, PartialEq, Eq, Hash)]
