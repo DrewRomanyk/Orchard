@@ -1,0 +1,345 @@
+[
+  {
+    "design": {
+      "id": "d-1",
+      "latest": {
+        "number": 1,
+        "text": "# Inbox"
+      },
+      "revisions": [
+        {
+          "at": "2026-12-21T22:20:00Z",
+          "author": "Drew",
+          "number": 1
+        }
+      ],
+      "title": "Inbox"
+    },
+    "id": "t-1",
+    "outcome": "People sleep.",
+    "phaseDetails": [],
+    "phases": [
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "blocked"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "ready"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "working"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "asks"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "stopped"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "continue"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "result"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "done"
+      }
+    ],
+    "projectId": "pr-1",
+    "requests": [],
+    "title": "Quiet hours",
+    "updatedAt": "2026-12-21T22:20:00Z",
+    "workflow": "Build a change"
+  },
+  {
+    "design": {
+      "edit": {
+        "closes": [
+          "q-1"
+        ],
+        "otherSections": [
+          "Notes"
+        ],
+        "protectedSections": [
+          "Acceptance"
+        ]
+      },
+      "id": "d-1",
+      "latest": {
+        "number": 1,
+        "text": "# Inbox"
+      },
+      "publication": {
+        "at": "2026-12-21T22:20:00Z",
+        "by": "Drew",
+        "number": 3,
+        "revision": 1
+      },
+      "revisions": [
+        {
+          "at": "2026-12-21T22:20:00Z",
+          "author": "Drew",
+          "number": 1
+        }
+      ],
+      "title": "Inbox"
+    },
+    "id": "t-1",
+    "outcome": "People sleep.",
+    "phaseDetails": [
+      {
+        "baseMoved": false,
+        "checks": [],
+        "evidence": [],
+        "history": [],
+        "id": "p-1",
+        "name": "Build",
+        "needsReview": false,
+        "proof": "The cases",
+        "purpose": "Make it work",
+        "readOnly": false,
+        "status": "ready",
+        "taskId": "t-1",
+        "waiting": []
+      },
+      {
+        "baseCommit": "c0",
+        "baseMoved": false,
+        "blockedBy": "Its design is not approved.",
+        "branch": "orchard/task-build",
+        "checks": [
+          {
+            "attempt": 2,
+            "commit": "c1",
+            "name": "test",
+            "state": "waiting"
+          },
+          {
+            "attempt": 2,
+            "commit": "c1",
+            "name": "test",
+            "output": "ok",
+            "state": "running"
+          },
+          {
+            "attempt": 2,
+            "commit": "c1",
+            "name": "test",
+            "output": "ok",
+            "state": "pass"
+          },
+          {
+            "attempt": 2,
+            "commit": "c1",
+            "name": "test",
+            "output": "ok",
+            "state": "fail"
+          },
+          {
+            "attempt": 2,
+            "commit": "c1",
+            "name": "test",
+            "output": "ok",
+            "state": "cancelled"
+          },
+          {
+            "attempt": 2,
+            "commit": "c1",
+            "name": "test",
+            "output": "ok",
+            "state": "skipped"
+          },
+          {
+            "attempt": 2,
+            "commit": "c1",
+            "name": "test",
+            "output": "ok",
+            "state": "unknown"
+          }
+        ],
+        "evidence": [
+          {
+            "claim": "It works.",
+            "commit": "c1",
+            "current": true,
+            "method": "cargo test",
+            "observed": "12 passed"
+          }
+        ],
+        "handoffBlocked": "The last worker may still run.",
+        "history": [
+          {
+            "accountId": "codex",
+            "detail": "Usage limit reached until 23:08",
+            "endedAt": "2026-12-21T22:20:00Z",
+            "ending": "stopped",
+            "generation": 2,
+            "publication": 3,
+            "revision": 1,
+            "setAside": {
+              "files": 2,
+              "ref": "refs/orchard/aside/p/1"
+            },
+            "startedAt": "2026-12-21T22:20:00Z"
+          }
+        ],
+        "id": "p-1",
+        "name": "Build",
+        "needsReview": false,
+        "proof": "The cases",
+        "purpose": "Make it work",
+        "readOnly": false,
+        "result": {
+          "at": "2026-12-21T22:20:00Z",
+          "commit": "c1",
+          "gaps": [
+            "Windows"
+          ],
+          "id": "r-1",
+          "publication": 3,
+          "revision": 1,
+          "summary": "Done."
+        },
+        "run": {
+          "accountId": "codex",
+          "generation": 2,
+          "publication": 3,
+          "revision": 1,
+          "startedAt": "2026-12-21T22:20:00Z"
+        },
+        "save": {
+          "at": "2026-12-21T22:20:00Z",
+          "commit": "c1",
+          "note": "Half.",
+          "number": 1
+        },
+        "status": "ready",
+        "taskId": "t-1",
+        "waiting": [
+          {
+            "at": "2026-12-21T22:20:00Z",
+            "id": "m-1",
+            "kind": "decision",
+            "text": "Keep it."
+          },
+          {
+            "at": "2026-12-21T22:20:00Z",
+            "id": "m-1",
+            "kind": "interpretation",
+            "text": "Keep it."
+          },
+          {
+            "at": "2026-12-21T22:20:00Z",
+            "id": "m-1",
+            "kind": "note",
+            "text": "Keep it."
+          },
+          {
+            "at": "2026-12-21T22:20:00Z",
+            "id": "m-1",
+            "kind": "check",
+            "text": "Keep it."
+          },
+          {
+            "at": "2026-12-21T22:20:00Z",
+            "id": "m-1",
+            "kind": "design",
+            "text": "Keep it."
+          }
+        ]
+      }
+    ],
+    "phases": [
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "blocked"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "ready"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "working"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "asks"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "stopped"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "continue"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "result"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "done"
+      }
+    ],
+    "projectId": "pr-1",
+    "requests": [
+      {
+        "account": "Codex",
+        "ask": "Wake a snoozed task?",
+        "askedAt": "2026-12-21T22:20:00Z",
+        "attempts": [
+          "Read the design."
+        ],
+        "blocking": true,
+        "goal": "Quiet hours",
+        "id": "q-1",
+        "kind": "decision",
+        "options": [
+          {
+            "consequence": "Fewer interruptions.",
+            "label": "Keep",
+            "responseId": "a"
+          }
+        ],
+        "phaseId": "p-1",
+        "publication": 3,
+        "revision": 1,
+        "safeDefault": "Keep it snoozed.",
+        "situation": "The design does not say.",
+        "state": "open",
+        "taskId": "t-1",
+        "version": 1,
+        "with": "lead",
+        "wordings": 1
+      }
+    ],
+    "title": "Quiet hours",
+    "updatedAt": "2026-12-21T22:20:00Z",
+    "workflow": "Build a change"
+  }
+]

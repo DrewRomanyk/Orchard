@@ -15,4 +15,4 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 
 No field names a sender, a recipient, a phase or a kind of authority. The Host takes those from the run's token.
 
-The listed schema is simpler than the contract, because model providers refuse references and conditions at the top level. The tool's description names those conditions, and the Host still applies all of them. The [checker](../../crates/host/src/schema.rs) knows only the keywords used here and refuses a schema with another one. It also refuses any list with more than 200 entries.
+The listed schema is simpler than the contract, because model providers refuse references and conditions at the top level. The tool's description names those conditions, and the Host still applies all of them. The [checker](../../crates/host/src/schema.rs) knows only the keywords used here and refuses a schema with another one. Every limit on what a call may contain is in the schemas. Both validators check the same [limits](limits.json).

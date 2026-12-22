@@ -10,6 +10,7 @@ mod door;
 mod feed;
 mod files;
 mod guard;
+pub mod orchard;
 mod owner;
 mod proof;
 mod run_file;
@@ -17,6 +18,7 @@ mod schema;
 mod secret;
 mod server;
 mod tools;
+mod turns;
 pub mod types;
 mod worker;
 

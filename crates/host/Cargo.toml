@@ -20,12 +20,17 @@ hmac = "0.12"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1", features = ["service", "tokio"] }
+orchard-core = { path = "../core" }
+orchard-packs = { path = "../packs" }
+orchard-runner = { path = "../runner" }
+orchard-store = { path = "../store" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 
 [dev-dependencies]
+sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "sqlite"] }
 tempfile = "3"
 tokio = { version = "1", features = ["process"] }
 
@@ -36,3 +41,11 @@ path = "../../journeys/sign-in.rs"
 [[test]]
 name = "worker-tools"
 path = "../../journeys/worker-tools.rs"
+
+[[test]]
+name = "seven-steps"
+path = "../../journeys/seven-steps.rs"
+
+[[test]]
+name = "killed-host"
+path = "../../journeys/killed-host.rs"

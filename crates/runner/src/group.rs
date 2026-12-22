@@ -51,6 +51,16 @@ pub struct Stopped {
     pub confirmed: bool,
     /// Process IDs still there.
     pub left: Vec<u32>,
+    /// Those of them that certainly belong to the worker. Store them, and pass them to
+    /// [`stop_recorded`], because some are no longer in the group and cannot be found again.
+    pub known: Vec<Seen>,
+}
+
+/// A process that belongs to a worker. A reused ID has another start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seen {
+    pub id: u32,
+    pub started: String,
 }
 
 impl Recorded {
@@ -67,19 +77,24 @@ impl Recorded {
     }
 }
 
-/// Stops a worker recorded before a restart. Never signals a process it cannot recognize.
-pub fn stop_recorded(recorded: &Recorded, grace: Duration) -> io::Result<Stopped> {
-    match recorded.state()? {
-        State::Gone | State::Reused => Ok(Stopped {
-            confirmed: true,
-            left: Vec::new(),
-        }),
-        State::Unsure => Ok(Stopped {
-            confirmed: false,
-            left: Table::read()?.members(recorded.group),
-        }),
-        State::Running => Tree::new(recorded.group).stop(grace, &mut || {}),
+/// Stops a worker recorded before a restart, and what an earlier try saw of it and could not
+/// stop. Never signals a process it cannot recognize.
+pub fn stop_recorded(recorded: &Recorded, known: &[Seen], grace: Duration) -> io::Result<Stopped> {
+    let state = recorded.state()?;
+    let mut tree = Tree {
+        group: (state == State::Running).then_some(recorded.group),
+        outside: known.iter().map(|p| (p.id, p.started.clone())).collect(),
+    };
+    let mut stopped = tree.stop(grace, &mut || {})?;
+    if state == State::Unsure {
+        let known: Vec<u32> = stopped.known.iter().map(|p| p.id).collect();
+        let members = Table::read()?.members(recorded.group).into_iter();
+        stopped
+            .left
+            .extend(members.filter(|id| !known.contains(id)));
+        stopped.confirmed = stopped.left.is_empty();
     }
+    Ok(stopped)
 }
 
 struct Process {
@@ -147,19 +162,21 @@ fn parse(line: &str) -> Option<(u32, Process)> {
 /// A worker's group, and processes seen below it that moved to a group of their own. Agent tools
 /// do that for the commands they run.
 pub(crate) struct Tree {
-    group: u32,
+    /// `None` if the group's number may belong to something else by now.
+    group: Option<u32>,
     outside: HashMap<u32, String>,
 }
 
 impl Tree {
     pub fn new(group: u32) -> Self {
         Self {
-            group,
+            group: Some(group),
             outside: HashMap::new(),
         }
     }
 
-    pub fn look(&mut self) -> io::Result<Vec<u32>> {
+    /// What is there now.
+    pub fn look(&mut self) -> io::Result<Vec<Seen>> {
         let table = Table::read()?;
         self.outside
             .retain(|pid, started| table.started(*pid) == Some(started));
@@ -167,13 +184,13 @@ impl Tree {
             let found: Vec<(u32, String)> = table
                 .0
                 .iter()
-                .filter(|(pid, p)| p.group != self.group && !self.outside.contains_key(pid))
+                .filter(|(pid, p)| Some(p.group) != self.group && !self.outside.contains_key(pid))
                 .filter(|(_, p)| {
                     self.outside.contains_key(&p.parent)
                         || table
                             .0
                             .get(&p.parent)
-                            .is_some_and(|q| q.group == self.group)
+                            .is_some_and(|q| Some(q.group) == self.group)
                 })
                 .map(|(pid, p)| (*pid, p.started.clone()))
                 .collect();
@@ -182,9 +199,23 @@ impl Tree {
             }
             self.outside.extend(found);
         }
-        let mut left = table.members(self.group);
-        left.extend(self.outside.keys());
-        Ok(left)
+        let members = self.group.map_or(vec![], |group| table.members(group));
+        let members = members.into_iter().filter_map(|id| {
+            let started = table.started(id)?.to_owned();
+            Some(Seen { id, started })
+        });
+        Ok(members.chain(self.outside()).collect())
+    }
+
+    /// Those seen outside the group so far.
+    pub fn outside(&self) -> Vec<Seen> {
+        let outside = self.outside.iter();
+        outside
+            .map(|(id, started)| Seen {
+                id: *id,
+                started: started.clone(),
+            })
+            .collect()
     }
 
     /// Asks everything to stop, then forces it after `grace`. `reap` collects ended children,
@@ -199,14 +230,18 @@ impl Tree {
         }
         Ok(Stopped {
             confirmed: left.is_empty(),
-            left,
+            left: left.iter().map(|p| p.id).collect(),
+            known: left,
         })
     }
 
     pub fn signal(&self, signal: Signal) {
         // A process that is already gone is what we want, so errors do not matter here.
         // Whether anything is left is always checked separately.
-        if let Some(group) = Pid::from_raw(self.group.cast_signed()) {
+        if let Some(group) = self
+            .group
+            .and_then(|group| Pid::from_raw(group.cast_signed()))
+        {
             let _ = rustix::process::kill_process_group(group, signal);
         }
         self.signal_outside(signal);
@@ -220,7 +255,7 @@ impl Tree {
         }
     }
 
-    fn wait(&mut self, limit: Duration, reap: &mut dyn FnMut()) -> io::Result<Vec<u32>> {
+    fn wait(&mut self, limit: Duration, reap: &mut dyn FnMut()) -> io::Result<Vec<Seen>> {
         let end = Instant::now() + limit;
         loop {
             reap();

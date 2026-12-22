@@ -3,7 +3,7 @@
 
 use axum::{
     body::to_bytes,
-    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
+    http::{HeaderName, HeaderValue, Request, StatusCode, header},
     response::Response,
 };
 use hmac::{Hmac, Mac};
@@ -13,6 +13,8 @@ use crate::secret::{from_hex, hex, random};
 
 /// Chosen anew by the bridge for every request.
 pub const NONCE: HeaderName = HeaderName::from_static("x-orchard-nonce");
+/// The bridge's ID of one tool call, the same on every attempt.
+pub const CALL: HeaderName = HeaderName::from_static("x-orchard-call");
 pub const PROOF: HeaderName = HeaderName::from_static("x-orchard-proof");
 
 /// The Host's own secret. It stays in the private data folder, so a Host that restarted can
@@ -60,33 +62,56 @@ fn keyed(key: &str, parts: &[&[u8]]) -> Hmac<Sha256> {
     mac
 }
 
-fn over(run_key: &str, nonce: &str, status: StatusCode, body: &[u8]) -> Hmac<Sha256> {
-    keyed(
-        run_key,
-        &[nonce.as_bytes(), status.as_str().as_bytes(), body],
-    )
+/// The request an answer is for. Without it, the answer to one request could be passed off as the
+/// answer to another.
+pub struct Question {
+    method: String,
+    path: String,
+    call: String,
+    nonce: String,
 }
 
-pub fn holds(run_key: &str, nonce: &str, status: StatusCode, body: &[u8], proof: &str) -> bool {
-    from_hex(proof).is_some_and(|proof| {
-        let expected = over(run_key, nonce, status, body);
-        expected.verify_slice(&proof).is_ok()
-    })
+impl Question {
+    pub fn of<B>(request: &Request<B>) -> Option<Self> {
+        let text = |name| request.headers().get(name)?.to_str().ok().map(String::from);
+        Some(Self {
+            method: request.method().to_string(),
+            path: request.uri().path().into(),
+            call: text(CALL).unwrap_or_default(),
+            nonce: text(NONCE)?,
+        })
+    }
+
+    fn with(&self, run_key: &str, status: StatusCode, body: &[u8]) -> Hmac<Sha256> {
+        let asked = [&self.method, &self.path, &self.call, &self.nonce].map(|part| part.as_bytes());
+        let answered = [status.as_str().as_bytes(), body];
+        keyed(run_key, &[&asked[..], &answered].concat())
+    }
+
+    pub fn is_answered(&self, run_key: &str, status: StatusCode, body: &[u8], proof: &str) -> bool {
+        from_hex(proof).is_some_and(|proof| {
+            let expected = self.with(run_key, status, body);
+            expected.verify_slice(&proof).is_ok()
+        })
+    }
 }
 
 /// What a bridge asked the Host to prove.
 pub struct Asked {
     run_key: String,
-    nonce: String,
+    question: Question,
 }
 
 impl Asked {
-    pub fn from(headers: &HeaderMap, key: &HostKey) -> Option<Self> {
-        let nonce = headers.get(NONCE)?.to_str().ok()?;
-        let token = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    pub fn from<B>(request: &Request<B>, key: &HostKey) -> Option<Self> {
+        let token = request
+            .headers()
+            .get(header::AUTHORIZATION)?
+            .to_str()
+            .ok()?;
         Some(Self {
             run_key: key.for_run(token.strip_prefix("Bearer ")?),
-            nonce: nonce.into(),
+            question: Question::of(request)?,
         })
     }
 
@@ -96,7 +121,7 @@ impl Asked {
         let Ok(body) = to_bytes(body, usize::MAX).await else {
             return Response::from_parts(head, axum::body::Body::empty());
         };
-        let proof = over(&self.run_key, &self.nonce, head.status, &body);
+        let proof = self.question.with(&self.run_key, head.status, &body);
         let proof = hex(&proof.finalize().into_bytes());
         let proof = HeaderValue::from_str(&proof).expect("hex is a header");
         head.headers.insert(PROOF, proof);
@@ -108,28 +133,36 @@ impl Asked {
 mod tests {
     use super::*;
 
+    fn question(method: &str, path: &str, call: &str, nonce: &str) -> Question {
+        let request = Request::builder().method(method).uri(path);
+        let request = request.header(CALL, call).header(NONCE, nonce);
+        Question::of(&request.body(()).unwrap()).unwrap()
+    }
+
     #[test]
-    fn a_proof_is_for_one_run_nonce_status_and_body() {
+    fn a_proof_is_for_one_run_question_and_answer() {
         let host = HostKey::new();
         let key = host.for_run("token");
-        let proof = hex(&over(&key, "n", StatusCode::OK, b"body")
-            .finalize()
-            .into_bytes());
         let ok = StatusCode::OK;
-        assert!(holds(&key, "n", ok, b"body", &proof));
-        assert!(!holds(&key, "n", ok, b"bodY", &proof));
-        assert!(!holds(&key, "m", ok, b"body", &proof));
-        assert!(!holds(&key, "n", StatusCode::UNAUTHORIZED, b"body", &proof));
-        assert!(!holds(&host.for_run("other"), "n", ok, b"body", &proof));
-        assert!(!holds(
-            &HostKey::new().for_run("token"),
-            "n",
-            ok,
-            b"body",
-            &proof
-        ));
+        let asked = question("POST", "/a", "c", "n");
+        let proof = hex(&asked.with(&key, ok, b"body").finalize().into_bytes());
+        assert!(asked.is_answered(&key, ok, b"body", &proof));
+        assert!(!asked.is_answered(&key, ok, b"bodY", &proof));
+        assert!(!asked.is_answered(&key, StatusCode::UNAUTHORIZED, b"body", &proof));
+        for other in [
+            question("GET", "/a", "c", "n"),
+            question("POST", "/b", "c", "n"),
+            question("POST", "/a", "d", "n"),
+            question("POST", "/a", "c", "m"),
+            question("POST", "/a", "cn", ""),
+        ] {
+            assert!(!other.is_answered(&key, ok, b"body", &proof));
+        }
+        for other in [host.for_run("other"), HostKey::new().for_run("token")] {
+            assert!(!asked.is_answered(&other, ok, b"body", &proof));
+        }
         for wrong in ["", "00", "zz", &proof[2..]] {
-            assert!(!holds(&key, "n", ok, b"body", wrong), "{wrong}");
+            assert!(!asked.is_answered(&key, ok, b"body", wrong), "{wrong}");
         }
     }
 }

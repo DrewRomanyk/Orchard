@@ -1,0 +1,670 @@
+//! What the signed-in owner sees and does.
+//!
+//! The store compares what was on screen and makes the change. What it does not compare yet is
+//! compared here first, and `owner_turn` keeps other changes of the owner out in between.
+
+use orchard_core::{Budget as Spending, handoff::Blocked, phase::Blocker, question::Refused};
+use orchard_packs::Snapshot;
+use orchard_runner::Commit;
+use orchard_store::{
+    self as store, Approve, Choice, Decide, NewPhase, Order, ProjectView, Refusal as No, Shown,
+    Tap, Tapped, TaskView,
+};
+
+use super::{
+    Orchard, Reply, SPACE, brief, fault, nothing_here, places,
+    projects::check_new,
+    runner,
+    runs::Why,
+    show::{self, Around},
+};
+use crate::{desk::OwnerDesk, types::*};
+
+/// The most lines of a log in one answer. The client asks for the rest.
+const LOG_LINES: i64 = 500;
+
+enum Did<T> {
+    Now(T),
+    /// This tap did it before, and it was about this.
+    Before(String),
+}
+
+fn tap<'a>(owner: &'a str, request: &'a RequestId) -> Tap<'a> {
+    Tap {
+        space: SPACE,
+        owner,
+        request: request.as_str(),
+    }
+}
+
+fn did<T>(tapped: Tapped<T>) -> Reply<Did<T>> {
+    match tapped {
+        Tapped::Done(done) => Ok(Did::Now(done)),
+        Tapped::Repeat(about) => Ok(Did::Before(about)),
+        Tapped::Refused(why) => Err(refused(why)),
+    }
+}
+
+fn outdated(what: &str) -> Refusal {
+    Refusal::new(Problem::Outdated, format!("{what} Look at it again."))
+}
+
+fn refused(why: No) -> Refusal {
+    let (problem, words) = match why {
+        No::Conflict => (
+            Problem::Invalid,
+            "This was already sent with something else in it. Reload the page and try again.",
+        ),
+        No::Missing => return nothing_here("thing any more, or it does not belong here"),
+        No::Outdated => return outdated("This has changed since the page showed it."),
+        No::NoteNeeded => (
+            Problem::Invalid,
+            "Write a note, so the next worker knows why.",
+        ),
+        No::PhaseDone => (
+            Problem::Blocked,
+            "This phase is accepted. Reopen it first if something has to change.",
+        ),
+        No::PhaseBlocked(Blocker::NotApproved) => (Problem::Blocked, "Approve the design first."),
+        No::PhaseBlocked(Blocker::PreviousPhase) => {
+            (Problem::Blocked, "Accept the phase before this one first.")
+        }
+        No::Answer(why) => return not_answered(why),
+        No::Handoff(why) => (Problem::Blocked, show::blocked(why)),
+        No::ChecksNotPassed => (
+            Problem::Blocked,
+            "Not every check has passed. Say that you accept it anyway, or wait.",
+        ),
+        No::LaterPhaseRunning => (
+            Problem::Blocked,
+            "A later phase is running. Stop it first, because its work would start over.",
+        ),
+        No::NoLead => (Problem::Blocked, "This project has no Lead."),
+    };
+    Refusal::new(problem, words)
+}
+
+fn not_answered(why: Refused) -> Refusal {
+    let (problem, words) = match why {
+        Refused::Closed => (
+            Problem::Outdated,
+            "This question is closed, because its design was approved again.",
+        ),
+        Refused::Answered => (Problem::Outdated, "This question is answered already."),
+        Refused::Reworded => (
+            Problem::Outdated,
+            "This question changed since the page showed it. Read it again.",
+        ),
+        Refused::DesignChanged => (
+            Problem::Outdated,
+            "The design was approved again since this was asked. Read the question again.",
+        ),
+        Refused::NotOffered => (
+            Problem::Invalid,
+            "This question does not offer that answer.",
+        ),
+        Refused::NoteNeeded => (Problem::Invalid, "Write what your answer is."),
+        Refused::OwnerDecides | Refused::NotWithLead | Refused::BasisNeeded => {
+            (Problem::Forbidden, "This answer is not possible here.")
+        }
+    };
+    Refusal::new(problem, words)
+}
+
+fn needs_words(what: &str, text: &str) -> Reply<()> {
+    if text.trim().is_empty() {
+        let message = format!("{what} is empty.");
+        return Err(Refusal::new(Problem::Invalid, message));
+    }
+    Ok(())
+}
+
+impl Orchard {
+    pub(super) async fn around(&self, project: Option<&ProjectView>) -> Reply<Around> {
+        let head = match project {
+            Some(project) => self.head(project).await,
+            None => None,
+        };
+        Ok(Around {
+            accounts: self.account_names().await?,
+            head,
+        })
+    }
+
+    async fn full_task(&self, task: &str) -> Reply<Task> {
+        let view = self.task_view(task).await?;
+        let project = self.project_view(&view.summary.project).await?;
+        Ok(show::task(&view, &self.around(Some(&project)).await?))
+    }
+
+    async fn full_project(&self, project: &str) -> Reply<Project> {
+        let view = self.project_view(project).await?;
+        let needs_review = self.store.lead_needs_review(SPACE, project).await?;
+        Ok(show::project(&view, needs_review))
+    }
+
+    /// The task of a phase. A Lead's phase has none, and nothing here is about one.
+    async fn task_of(&self, phase: &str) -> Reply<String> {
+        let place = self.store.place(SPACE, phase).await?;
+        let task = place.and_then(|place| place.task);
+        task.ok_or_else(|| nothing_here("phase"))
+    }
+
+    /// The same with the phase's place among the others.
+    async fn phase_in_task(&self, phase: &str) -> Reply<(TaskView, usize)> {
+        let view = self.task_view(&self.task_of(phase).await?).await?;
+        let position = view.phases.iter().position(|p| p.id == phase);
+        let position = position.ok_or_else(|| nothing_here("phase"))?;
+        Ok((view, position))
+    }
+
+    async fn request_view(&self, request: &str) -> Reply<store::RequestView> {
+        let request = self.store.request(SPACE, request).await?;
+        request.ok_or_else(|| nothing_here("question"))
+    }
+
+    async fn lead_phase(&self, project: &str) -> Reply<String> {
+        let lead = self.project_view(project).await?.lead;
+        Ok(lead.ok_or_else(|| nothing_here("Lead"))?.phase)
+    }
+
+    /// Why this account cannot start anything, before anything else is tried.
+    async fn usable(&self, account: &str) -> Reply<store::AccountView> {
+        let view = self.account(account).await?;
+        match self.tools.why_not(account) {
+            Some(why) => Err(Refusal::new(Problem::Blocked, why)),
+            None => Ok(view),
+        }
+    }
+
+    fn order<'a>(&self, account: &'a store::AccountView, publication: i64) -> Order<'a> {
+        Order {
+            account: &account.id,
+            publication,
+            policy: self.tools.policy(account),
+            reach: self.tools.reach(account),
+        }
+    }
+
+    /// The commit the owner saw beside the button has to be where the work starts. The base
+    /// branch is read again for that.
+    async fn same_base(&self, view: &TaskView, position: usize, shown: &str) -> Reply<()> {
+        let now = match &view.phases[position].base {
+            Some(base) => base.clone(),
+            None if position == 0 => {
+                let project = self.project_view(&view.summary.project).await?;
+                self.read_head(&project).await?
+            }
+            None => return Err(refused(No::PhaseBlocked(Blocker::PreviousPhase))),
+        };
+        if now == shown {
+            Ok(())
+        } else {
+            Err(outdated("The commit this would start from has changed."))
+        }
+    }
+
+    async fn log_of(&self, phase: &str, after: i64) -> Reply<Vec<LogLine>> {
+        let lines = self.store.log_after(SPACE, phase, after, LOG_LINES).await?;
+        Ok(lines.into_iter().map(show::log_line).collect())
+    }
+
+    async fn compare(
+        &self,
+        copy: orchard_runner::Project,
+        from: String,
+        to: impl FnOnce(&orchard_runner::Project) -> orchard_runner::Result<Option<Commit>>
+        + Send
+        + 'static,
+    ) -> Reply<Changes> {
+        let changes = runner(move || {
+            let from = Commit::parse(&from)?;
+            let Some(to) = to(&copy)? else {
+                return Ok(None);
+            };
+            let changes = copy.changes(&from, &to)?;
+            Ok(Some((from, to, changes)))
+        });
+        let (from, to, changes) = changes.await?.ok_or_else(|| nothing_here("edits"))?;
+        let count = |n: usize| i64::try_from(n).unwrap_or(i64::MAX);
+        let files = changes.files.into_iter().map(|file| FileChange {
+            path: file.path,
+            added: count(file.added),
+            removed: count(file.removed),
+            patch: file.patch,
+        });
+        Ok(Changes {
+            from: from.as_str().into(),
+            to: to.as_str().into(),
+            files: files.collect(),
+            more: count(changes.more),
+        })
+    }
+}
+
+impl OwnerDesk for Orchard {
+    async fn inbox(&self) -> Reply<Inbox> {
+        let tasks = self.store.tasks(SPACE).await?;
+        let owed = self.store.owed(SPACE).await?;
+        Ok(show::inbox(&tasks, &self.around(None).await?, &owed))
+    }
+
+    async fn projects(&self) -> Reply<Vec<Project>> {
+        let mut projects = Vec::new();
+        for view in self.store.projects(SPACE).await? {
+            let needs_review = self.store.lead_needs_review(SPACE, &view.id).await?;
+            projects.push(show::project(&view, needs_review));
+        }
+        Ok(projects)
+    }
+
+    async fn project_tasks(&self, project: &str) -> Reply<Vec<TaskSummary>> {
+        self.project_view(project).await?;
+        let tasks = self.store.tasks(SPACE).await?;
+        let own = tasks.iter().filter(|task| task.project == project);
+        Ok(own.map(show::summary).collect())
+    }
+
+    async fn task(&self, task: &str) -> Reply<Task> {
+        self.full_task(task).await
+    }
+
+    async fn design_revision(&self, task: &str, revision: i64) -> Reply<DesignRevision> {
+        let text = self.store.revision(SPACE, task, revision).await?;
+        Ok(DesignRevision {
+            number: revision,
+            text: text.ok_or_else(|| nothing_here("revision"))?,
+        })
+    }
+
+    async fn phase_log(&self, phase: &str, after: i64) -> Reply<Vec<LogLine>> {
+        self.task_of(phase).await?;
+        self.log_of(phase, after).await
+    }
+
+    async fn changes(&self, phase: &str, of: &str) -> Reply<Changes> {
+        let task = self.task_view(&self.task_of(phase).await?).await?;
+        // Only what this phase made can be looked at, whatever else is in Orchard's copy.
+        let from = self.store.compared_with(SPACE, phase, of).await?;
+        let from = from.ok_or_else(|| nothing_here("edits"))?;
+        let copy = self.copy_of(&task.summary.project).await?;
+        let (of, phase) = (of.to_owned(), places::name(phase)?);
+        self.compare(copy, from, move |copy| {
+            let run = of.strip_prefix("refs/").and_then(|r| r.rsplit('/').next());
+            match run.and_then(|run| run.parse().ok()) {
+                Some(run) => copy.aside(&phase, run),
+                None => Commit::parse(&of).map(Some),
+            }
+        })
+        .await
+    }
+
+    async fn wordings(&self, request: &str) -> Reply<Vec<HelpRequest>> {
+        let view = self.request_view(request).await?;
+        let wordings = self.store.wordings(SPACE, request).await?;
+        Ok(wordings.iter().map(|w| show::words(&view, w)).collect())
+    }
+
+    async fn lead_log(&self, project: &str, after: i64) -> Reply<Vec<LogLine>> {
+        self.log_of(&self.lead_phase(project).await?, after).await
+    }
+
+    async fn lead_notes(&self, project: &str) -> Reply<Changes> {
+        let phase = self.lead_phase(project).await?;
+        let empty = self.empty_notes(project).await?;
+        let last = self.store.latest_save(SPACE, &phase).await?;
+        let last = last.map_or_else(|| empty.clone(), |(_, commit)| commit);
+        let notes = self.notes_of(project).await?;
+        self.compare(notes, empty, move |_| Commit::parse(&last).map(Some))
+            .await
+    }
+
+    async fn accounts(&self) -> Reply<Vec<Account>> {
+        // The answers of a moment ago will do. New ones reach the page as a change.
+        self.spawn(|orchard| async move { orchard.ask_tools().await });
+        let accounts = self.store.accounts(SPACE).await?;
+        Ok(accounts.iter().map(|a| self.tools.show(a)).collect())
+    }
+
+    async fn packs(&self) -> Reply<Vec<Pack>> {
+        Ok(Self::packs(self).iter().map(show::pack).collect())
+    }
+
+    async fn add_project(&self, owner: &str, new: NewProject) -> Reply<Project> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &new.request_id);
+        let repo = check_new(&new.name, &new.repo, &new.checks)?;
+        let (path, base) = (repo.to_string_lossy().into_owned(), new.base.trim());
+        if !self.store.was_made(tap).await? {
+            let known = self.store.projects(SPACE).await?;
+            if let Some(same) = known.iter().find(|p| p.repo == path && p.base == base) {
+                return Err(Refusal::new(
+                    Problem::Invalid,
+                    format!("The project {} already uses this branch of it.", same.name),
+                ));
+            }
+            self.try_repository(repo, base.into()).await?;
+        }
+        let checks = new.checks.into_iter();
+        let checks: Vec<_> = checks.map(|check| (check.name, check.command)).collect();
+        let project = store::NewProject {
+            name: new.name.trim(),
+            repo: &path,
+            base,
+            checks: &checks,
+        };
+        let id = match did(self.store.create_project(tap, project).await?)? {
+            Did::Now(id) | Did::Before(id) => id,
+        };
+        self.changed();
+        self.full_project(&id).await
+    }
+
+    async fn set_lead(&self, owner: &str, project: &str, set: SetLead) -> Reply<Project> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &set.request_id);
+        let account = set.account_id.as_deref();
+        let was = set.was.as_ref();
+        let was = was.map(|shown| (&*shown.account_id, shown.starts_itself));
+        let done = (self.store).set_lead(tap, project, account, set.starts_itself, was);
+        if let Did::Now(Some(fenced)) = did(done.await?)? {
+            self.halt(&fenced, Why::LeadChanged);
+        }
+        self.changed();
+        self.full_project(project).await
+    }
+
+    async fn stop_lead(&self, owner: &str, project: &str, stop: Stop) -> Reply<Project> {
+        let _turn = self.owner_turn.lock().await;
+        let phase = self.lead_phase(project).await?;
+        let tap = tap(owner, &stop.request_id);
+        let done = self.store.stop(tap, &phase, stop.generation).await?;
+        if let Did::Now(worker) = did(done)? {
+            fault::point("stop recorded");
+            self.halt(&worker, Why::Owner);
+        }
+        self.full_project(project).await
+    }
+
+    async fn add_task(&self, owner: &str, project: &str, new: NewTask) -> Reply<Task> {
+        needs_words("The title", &new.title)?;
+        needs_words("The outcome", &new.outcome)?;
+        needs_words("The design", &new.design)?;
+        let packs = Self::packs(self);
+        let snapshot = packs.iter().find_map(|pack| pack.snapshot(&new.workflow));
+        let mut snapshot = snapshot.ok_or_else(|| nothing_here("workflow"))?;
+        let skills = packs.iter().flat_map(|pack| &pack.skills);
+        snapshot.skills.extend(
+            skills
+                .filter(|skill| skill.name == brief::FOR_WORKERS)
+                .take(1)
+                .cloned(),
+        );
+        let text = serde_json::to_string(&snapshot).expect("a workflow is JSON");
+        let Snapshot { workflow, .. } = &snapshot;
+        let phases: Vec<_> = (workflow.phases.iter())
+            .map(|phase| NewPhase {
+                name: &phase.name,
+                purpose: &phase.purpose,
+                proof: &phase.proof,
+                read_only: phase.read_only,
+                skills: &phase.skills,
+            })
+            .collect();
+        let task = store::NewTask {
+            project,
+            title: new.title.trim(),
+            outcome: new.outcome.trim(),
+            design: &new.design,
+            workflow: &workflow.name,
+            snapshot: &text,
+            phases: &phases,
+        };
+        let _turn = self.owner_turn.lock().await;
+        let done = self.store.create_task(tap(owner, &new.request_id), task);
+        let id = match did(done.await?)? {
+            Did::Now(id) | Did::Before(id) => id,
+        };
+        self.changed();
+        self.full_task(&id).await
+    }
+
+    async fn edit_design(&self, owner: &str, task: &str, new: NewRevision) -> Reply<Task> {
+        needs_words("The design", &new.text)?;
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &new.request_id);
+        did(self.store.revise(tap, task, &new.text, new.after).await?)?;
+        self.changed();
+        self.full_task(task).await
+    }
+
+    async fn approve(&self, owner: &str, task: &str, approval: Approval) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &approval.request_id);
+        let closes = approval.closes.into_iter();
+        let closes: Vec<_> = closes.map(|seen| (seen.id, seen.version)).collect();
+        let shown = Approve {
+            revision: approval.revision,
+            publication: approval.publication,
+            closes: &closes,
+        };
+        if let Did::Now(published) = did(self.store.approve(tap, task, shown).await?)? {
+            fault::point("approve recorded");
+            for worker in &published.fenced {
+                self.halt(worker, Why::NewDesign);
+            }
+        }
+        self.changed();
+        self.full_task(task).await
+    }
+
+    async fn start(&self, owner: &str, phase: &str, start: Start) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &start.request_id);
+        let (view, position) = self.phase_in_task(phase).await?;
+        let account = if self.store.was_made(tap).await? {
+            self.account(&start.account_id).await?
+        } else {
+            let account = self.usable(&start.account_id).await?;
+            if start.generation != 0 {
+                return Err(outdated("This phase has had a worker."));
+            }
+            self.same_base(&view, position, &start.base_commit).await?;
+            account
+        };
+        let order = self.order(&account, start.publication);
+        let done = self.store.start(tap, phase, &start.base_commit, order);
+        if let Did::Now(handed) = did(done.await?)? {
+            self.launch(handed.worker, account.id);
+        }
+        self.full_task(&view.summary.id).await
+    }
+
+    async fn resume(&self, owner: &str, phase: &str, resume: Continue) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &resume.request_id);
+        let task = self.task_of(phase).await?;
+        let account = if self.store.was_made(tap).await? {
+            self.account(&resume.account_id).await?
+        } else {
+            self.usable(&resume.account_id).await?
+        };
+        let shown = Shown {
+            generation: resume.generation,
+            base: &resume.base_commit,
+            save: resume.save,
+            set_aside: resume.set_aside.as_deref(),
+            reviewed: resume.reviewed,
+        };
+        let order = self.order(&account, resume.publication);
+        if let Did::Now(handed) = did(self.store.resume(tap, phase, shown, order).await?)? {
+            self.launch(handed.worker, account.id);
+        }
+        self.full_task(&task).await
+    }
+
+    async fn stop(&self, owner: &str, phase: &str, stop: Stop) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let task = self.task_of(phase).await?;
+        let tap = tap(owner, &stop.request_id);
+        if let Did::Now(worker) = did(self.store.stop(tap, phase, stop.generation).await?)? {
+            fault::point("stop recorded");
+            self.halt(&worker, Why::Owner);
+        }
+        self.full_task(&task).await
+    }
+
+    async fn add_note(&self, owner: &str, phase: &str, note: Note) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let task = self.task_of(phase).await?;
+        let tap = tap(owner, &note.request_id);
+        did((self.store.note(tap, phase, &note.text, note.publication)).await?)?;
+        self.changed();
+        self.full_task(&task).await
+    }
+
+    async fn decide_result(
+        &self,
+        owner: &str,
+        phase: &str,
+        decision: ResultDecision,
+    ) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &decision.request_id);
+        let (view, position) = self.phase_in_task(phase).await?;
+        let result = view.summary.phases[position].result.as_ref();
+        let own = result.is_some_and(|result| result.id == decision.result_id);
+        if !own && !self.store.was_made(tap).await? {
+            return Err(outdated("This phase has another result now."));
+        }
+        let checks = decision.checks.iter();
+        let checks: Vec<_> = checks
+            .map(|check| {
+                (
+                    check.name.clone(),
+                    show::shown_check(check.state),
+                    check.attempt,
+                )
+            })
+            .collect();
+        let accepts = decision.decision == Verdict::Accept;
+        let decide = Decide {
+            result: &decision.result_id,
+            commit: &decision.commit,
+            publication: decision.publication,
+            checks: &checks,
+            verdict: if accepts {
+                store::Verdict::Accept {
+                    despite_checks: decision.despite_checks.unwrap_or(false),
+                }
+            } else {
+                store::Verdict::SendBack
+            },
+            note: decision.note.as_deref().unwrap_or_default(),
+        };
+        did(self.store.decide(tap, decide).await?)?;
+        if accepts {
+            fault::point("accept recorded");
+            // Before anyone hears of it, because the page then says that the branch is there.
+            self.give_accepted().await;
+        }
+        self.changed();
+        self.full_task(&view.summary.id).await
+    }
+
+    async fn reopen(&self, owner: &str, phase: &str, reopen: Reopen) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &reopen.request_id);
+        let task = self.task_of(phase).await?;
+        did((self.store)
+            .reopen(tap, &reopen.result_id, &reopen.undoes, &reopen.note)
+            .await?)?;
+        self.changed();
+        self.full_task(&task).await
+    }
+
+    async fn run_checks(&self, owner: &str, phase: &str, checks: RunChecks) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let task = self.task_of(phase).await?;
+        let tap = tap(owner, &checks.request_id);
+        did(self.store.rerun_checks(tap, phase, &checks.commit).await?)?;
+        self.changed();
+        self.check(&self.task_view(&task).await?.summary.project);
+        self.full_task(&task).await
+    }
+
+    async fn answer(&self, owner: &str, request: &str, answer: Answer) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let view = self.request_view(request).await?;
+        let choice = Choice {
+            request,
+            version: answer.version,
+            publication: answer.publication,
+            response: answer.response_id.as_deref(),
+            note: answer.note.as_deref().unwrap_or_default(),
+        };
+        let tap = tap(owner, &answer.request_id);
+        did(self.store.answer(tap, choice).await?)?;
+        self.changed();
+        self.full_task(&view.task).await
+    }
+
+    async fn take(&self, owner: &str, request: &str, take: Take) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let view = self.request_view(request).await?;
+        let tap = tap(owner, &take.request_id);
+        did(self.store.take(tap, request, take.version).await?)?;
+        self.changed();
+        self.full_task(&view.task).await
+    }
+
+    async fn ask_lead(&self, owner: &str, request: &str, ask: AskLead) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let view = self.request_view(request).await?;
+        let tap = tap(owner, &ask.request_id);
+        let account = if self.store.was_made(tap).await? {
+            self.account(&ask.account_id).await?
+        } else {
+            let account = self.usable(&ask.account_id).await?;
+            let lead = self.project_view(&view.project).await?.lead;
+            let lead = lead.ok_or_else(|| refused(No::NoLead))?;
+            if lead.run.map_or(0, |run| run.generation) != ask.generation {
+                return Err(outdated("The Lead has run again."));
+            }
+            account
+        };
+        let base = self.empty_notes(&view.project).await?;
+        let reviewed = (ask.reviewed && ask.generation > 0).then_some(ask.generation);
+        let order = self.order(&account, 0);
+        let asked = (self.store).ask_lead(tap, request, ask.version, &base, order, reviewed);
+        let asked = did(asked.await?).map_err(|refusal| {
+            // The words for a phase's worker do not fit here.
+            let review = refusal.message == show::blocked(Blocked::NotReviewed);
+            if review {
+                let why = "The Lead's last run did not end normally, and it had its own logins. \
+                           Look at what it did and say so first.";
+                return Refusal::new(Problem::Blocked, why);
+            }
+            refusal
+        })?;
+        if let Did::Now(Some(handed)) = asked {
+            fault::point("lead started");
+            self.launch(handed.worker, account.id);
+        }
+        self.changed();
+        self.full_task(&view.task).await
+    }
+
+    async fn set_budget(&self, owner: &str, account: &str, set: SetBudget) -> Reply<Account> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &set.request_id);
+        let budget = match set.budget {
+            BudgetChoice::NotSet => Spending::NotSet,
+            BudgetChoice::NoLimit => Spending::NoLimit,
+        };
+        let was = show::spending(set.was);
+        did(self.store.set_budget(tap, account, budget, was).await?)?;
+        self.changed();
+        Ok(self.tools.show(&self.account(account).await?))
+    }
+}

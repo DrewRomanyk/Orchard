@@ -1,0 +1,754 @@
+//! What a run can do. A change writes the commit first, then everything about it in one
+//! transaction of the store, then moves the branch.
+
+use orchard_core::question::Refused;
+use orchard_runner::Commit;
+use orchard_store::{
+    Answered, Asked as AskedNow, Asking, Attached as AttachedNow, Begun, Call, Choice, Finished,
+    LogKind, Made, Moved, Progress, Role as Holds, Saving, Standing, Wording, Worker as Holder,
+};
+use serde::{Deserialize, Serialize};
+
+use super::{
+    Orchard, Reply, SPACE, brief, fault, runner,
+    runs::{Why, left_out},
+    show,
+};
+use crate::{
+    Tool,
+    desk::*,
+    types::{HelpKind, HelpState, Id, MessageKind, Problem, Refusal, With},
+};
+
+/// What a save answers beside what the store knows.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Extra {
+    left_out: Vec<String>,
+}
+
+impl Extra {
+    fn of(made: &Made) -> Vec<String> {
+        let extra: Self = serde_json::from_str(&made.extra).unwrap_or_default();
+        extra.left_out
+    }
+}
+
+/// A commit that exists and that the store does not know yet.
+struct Written {
+    standing: Standing,
+    commit: String,
+    left_out: Vec<String>,
+    handled: Vec<i64>,
+}
+
+impl Written {
+    fn saving<'a>(&'a self, note: &'a str) -> Saving<'a> {
+        Saving {
+            after: self.standing.after,
+            files: &self.commit,
+            note,
+            handled: &self.handled,
+        }
+    }
+
+    /// Nothing is new since this worker's own last save.
+    fn is_old(&self) -> bool {
+        let same = self.commit == self.standing.files && self.handled.is_empty();
+        self.standing.has_saved && same
+    }
+}
+
+fn holder(worker: &Worker) -> Holder {
+    Holder {
+        space: worker.space.clone(),
+        phase: worker.phase.clone(),
+        generation: worker.generation,
+    }
+}
+
+fn role(holds: Holds) -> Role {
+    match holds {
+        Holds::Phase => Role::Worker,
+        Holds::Lead => Role::Lead,
+    }
+}
+
+fn over() -> Refusal {
+    Refusal::new(
+        Problem::SignedOut,
+        "This run has ended, so nothing was changed. End your turn.",
+    )
+}
+
+fn refuse(problem: Problem, why: &str) -> Refusal {
+    Refusal::new(problem, why)
+}
+
+fn not_saved(progress: &Progress) -> Refusal {
+    match progress {
+        Progress::Fenced => over(),
+        Progress::OutOfOrder => refuse(
+            Problem::Outdated,
+            "Another save came first. Nothing was changed. Try again.",
+        ),
+        Progress::NotHanded => refuse(
+            Problem::Invalid,
+            "A message in `handled` is not one you were handed. Nothing was saved. Call \
+             take_messages and use its IDs.",
+        ),
+        Progress::UnknownOutcome => refuse(
+            Problem::Blocked,
+            "An outside action may or may not have happened. The owner has to settle it before \
+             anything can be saved.",
+        ),
+        Progress::Unread => refuse(
+            Problem::Outdated,
+            "A message came for you that you have not read. Nothing was proposed, and your run \
+             goes on. Call take_messages, do what the message needs, and then finish.",
+        ),
+        Progress::WrongRole => refuse(Problem::Forbidden, "This run cannot do that."),
+        Progress::Saved(_) => refuse(Problem::Failed, "Orchard could not tell what it saved."),
+    }
+}
+
+/// Something about a call that is there although the store just said it was made.
+fn lost() -> Refusal {
+    refuse(
+        Problem::Failed,
+        "Orchard made the change but lost its answer.",
+    )
+}
+
+fn saved(made: &Made) -> Reply<Saved> {
+    let (save, commit) = made.save.clone().ok_or_else(lost)?;
+    Ok(Saved {
+        save,
+        commit,
+        left_out: Extra::of(made),
+    })
+}
+
+fn asked(made: &Made) -> Reply<Asked> {
+    Ok(Asked {
+        request_id: made.request.clone().ok_or_else(lost)?,
+        with: if made.with_lead {
+            With::Lead
+        } else {
+            With::Owner
+        },
+        left_out: Extra::of(made),
+    })
+}
+
+fn proposed(made: &Made) -> Reply<Proposed> {
+    let (_, commit) = made.save.clone().ok_or_else(lost)?;
+    Ok(Proposed {
+        result_id: made.result.clone().ok_or_else(lost)?,
+        commit,
+        left_out: Extra::of(made),
+    })
+}
+
+fn attached(made: &Made) -> Reply<Attached> {
+    let (_, commit) = made.save.clone().ok_or_else(lost)?;
+    Ok(Attached { commit })
+}
+
+fn settled(made: &Made) -> Reply<Settled> {
+    let answered = made.tool == Tool::AnswerQuestion.name();
+    Ok(Settled {
+        request_id: made.request.clone().ok_or_else(lost)?,
+        state: if answered {
+            HelpState::Answered
+        } else {
+            HelpState::Open
+        },
+        with: if answered { With::Lead } else { With::Owner },
+    })
+}
+
+fn kept(made: &Made) -> Reply<FeedbackKept> {
+    let feedback_id = made.feedback.clone().ok_or_else(lost)?;
+    Ok(FeedbackKept { feedback_id })
+}
+
+/// The answer a call got, made again from what the store knows.
+fn answer(made: &Made) -> Reply<serde_json::Value> {
+    fn json<T: Serialize>(answer: &T) -> serde_json::Value {
+        serde_json::to_value(answer).expect("an answer is JSON")
+    }
+    Ok(match &*made.tool {
+        "save_progress" | "finish" => json(&saved(made)?),
+        "request_help" => json(&asked(made)?),
+        "finish_phase" => json(&proposed(made)?),
+        "attach_evidence" => json(&attached(made)?),
+        "answer_question" | "pass_up" => json(&settled(made)?),
+        "submit_feedback" => json(&kept(made)?),
+        _ => return Err(lost()),
+    })
+}
+
+impl Orchard {
+    async fn made(&self, worker: &Holder, call: &str) -> Reply<Option<Made>> {
+        Ok(self.store.made(worker, call).await?)
+    }
+
+    /// What a call just made. The store wrote it down together with the change.
+    async fn just_made(&self, worker: &Holder, call: &str) -> Reply<Made> {
+        self.made(worker, call).await?.ok_or_else(lost)
+    }
+
+    /// `Some` if this call did its work before.
+    async fn begin_call(
+        &self,
+        worker: &Holder,
+        call: &str,
+        tool: Tool,
+        left_out: Vec<String>,
+    ) -> Reply<Option<Made>> {
+        let named = Call {
+            id: call,
+            tool: tool.name(),
+        };
+        let extra = serde_json::to_string(&Extra { left_out }).expect("a list of words is JSON");
+        match self.store.begin_call(worker, named, &extra).await? {
+            Begun::New => Ok(None),
+            Begun::Before(made) => Ok(Some(made)),
+            Begun::Fenced => Err(over()),
+        }
+    }
+
+    /// The first step of a save.
+    async fn write(&self, worker: &Holder, note: &str, handled: &[Id]) -> Reply<Written> {
+        let standing = self.standing(worker).await?;
+        let handled = self.unhandled(worker, handled).await?;
+        // A read-only phase keeps its files as they are. Its edits are set aside at the end.
+        if standing.task.is_some() && standing.read_only {
+            return Ok(Written {
+                commit: standing.files.clone(),
+                standing,
+                left_out: vec![],
+                handled,
+            });
+        }
+        let copy = self.copy_for(&standing).await?;
+        let last = Commit::parse(&standing.files)?;
+        let (folder, note) = (self.places.work(worker), note.to_owned());
+        let written = runner(move || copy.write_save(&folder, &last, &note)).await?;
+        fault::point("save written");
+        Ok(Written {
+            standing,
+            commit: written.commit.as_str().into(),
+            left_out: left_out(&written.left_out),
+            handled,
+        })
+    }
+
+    /// The deliveries behind the IDs a model names, without those it handled before. A Lead may
+    /// name a question by its own ID.
+    async fn unhandled(&self, worker: &Holder, named: &[Id]) -> Reply<Vec<i64>> {
+        if named.is_empty() {
+            return Ok(vec![]);
+        }
+        let handed = self.store.handling(worker).await?;
+        let mut handled = Vec::new();
+        for name in named {
+            let mut known = false;
+            for one in &handed {
+                if show::message_id(one.delivery) == *name || one.question.as_ref() == Some(name) {
+                    known = true;
+                    if !one.done && !handled.contains(&one.delivery) {
+                        handled.push(one.delivery);
+                    }
+                }
+            }
+            if !known {
+                return Err(Refusal::new(
+                    Problem::Invalid,
+                    format!(
+                        "You were not handed a message {name}. Nothing was saved. Call \
+                         take_messages and use its IDs."
+                    ),
+                ));
+            }
+        }
+        Ok(handled)
+    }
+
+    /// What follows a recorded save. Nothing here can undo it, so a problem goes into the log.
+    async fn after_save(&self, worker: &Holder, written: &Written) {
+        fault::point("save recorded");
+        let moved = self.move_branch(&worker.phase, &written.commit).await;
+        fault::point("branch moved");
+        let mut lines = Vec::new();
+        for name in &written.left_out {
+            lines.push(format!("This save does not hold {name}"));
+        }
+        if let Err(refusal) = moved {
+            lines.push(refusal.message);
+        }
+        let lines: Vec<_> = (lines.iter())
+            .map(|line| (LogKind::Problem, &**line))
+            .collect();
+        self.write_down(worker, &lines).await;
+        self.changed();
+        if written.standing.task.is_some() {
+            self.check(&written.standing.project);
+        }
+    }
+
+    /// Whatever the agent still does no longer counts, so it may only finish its last words.
+    fn over(&self, worker: &Holder, project: &str) {
+        self.live.end(worker, Why::SaidAll);
+        self.changed();
+        let project = project.to_owned();
+        self.spawn(|orchard| async move { orchard.wake_lead(&project).await });
+    }
+
+    async fn asking(&self, standing: &Standing, help: RequestHelp) -> Reply<Asking> {
+        let task = standing.task.as_deref().unwrap_or_default();
+        let current = format!("publication-{}", standing.publication);
+        if let Some(named) = help.subject_revision.as_ref().filter(|r| **r != current) {
+            return Err(Refusal::new(
+                Problem::Outdated,
+                format!(
+                    "`subjectRevision` is {named}, but you work from {current}. Nothing was \
+                     asked. Read the brief again, then ask about that one."
+                ),
+            ));
+        }
+        let section = match &help.design_ref {
+            Some(named) => {
+                let design = self.approved_design(task).await?;
+                let section =
+                    design.and_then(|design| brief::section(&design.text, &named.artifact_ref));
+                Some(section.ok_or_else(|| {
+                    Refusal::new(
+                        Problem::Invalid,
+                        format!(
+                            "The approved design has no section {}. Nothing was asked. Put the \
+                             words of a heading in `artifactRef`, joined by hyphens.",
+                            named.artifact_ref
+                        ),
+                    )
+                })?)
+            }
+            None => None,
+        };
+        let mut attempts = help.attempts;
+        if !help.evidence_refs.is_empty() {
+            attempts.push(format!("Evidence: {}", help.evidence_refs.join(", ")));
+        }
+        Ok(Asking {
+            kind: show::asked_kind(help.kind),
+            blocking: help.blocking,
+            requested_scope: help.requested_scope,
+            section,
+            wording: Wording {
+                goal: help.goal,
+                situation: help.situation,
+                ask: help.ask,
+                safe_default: help.safe_default,
+                recommendation: help.recommendation,
+                can_continue: help.can_continue,
+                attempts,
+                options: choices(help.options),
+            },
+        })
+    }
+
+    /// The questions behind a Lead's messages, with the approval each is about.
+    async fn questions(&self, worker: &Holder) -> Reply<Vec<Question>> {
+        let around = self.around(None).await?;
+        let mut questions = Vec::new();
+        for handed in self.store.handling(worker).await? {
+            let Some(id) = handed.question.filter(|_| !handed.done) else {
+                continue;
+            };
+            let Some(request) = self.store.request(SPACE, &id).await? else {
+                continue;
+            };
+            // Someone else may have settled it since it was handed over.
+            let shown = show::request(&request, &around);
+            if shown.state != HelpState::Open || shown.with != With::Lead {
+                continue;
+            }
+            let design = self.approved_design(&request.task).await?;
+            if let Some(design) = design {
+                questions.push(Question {
+                    request: shown,
+                    design,
+                });
+            }
+        }
+        questions.dedup_by(|a, b| a.request.id == b.request.id);
+        Ok(questions)
+    }
+}
+
+fn choices(options: Vec<crate::desk::Choice>) -> Vec<(String, String)> {
+    let options = options.into_iter();
+    options.map(|one| (one.label, one.consequence)).collect()
+}
+
+/// Why a Lead's answer was refused, with what to do instead.
+fn lead_refused(why: Refused) -> Refusal {
+    let (problem, why) = match why {
+        Refused::OwnerDecides => (
+            Problem::Forbidden,
+            "Only the owner can settle this question. Use pass_up.",
+        ),
+        Refused::NotWithLead | Refused::Closed | Refused::Answered => (
+            Problem::Outdated,
+            "This question is not yours any more. Go on with the next one.",
+        ),
+        Refused::Reworded | Refused::DesignChanged => (
+            Problem::Outdated,
+            "This question changed. Call take_messages and read it again.",
+        ),
+        Refused::NotOffered => (
+            Problem::Invalid,
+            "The question has no such option. Use one of its response IDs, or leave out \
+             `responseId`.",
+        ),
+        Refused::NoteNeeded => (Problem::Invalid, "Say in `note` what your answer is."),
+        Refused::BasisNeeded => (
+            Problem::Invalid,
+            "Name in `basis` what already says this. If nothing does, use pass_up.",
+        ),
+    };
+    refuse(problem, why)
+}
+
+impl WorkerDesk for Orchard {
+    async fn admitted(&self, token_hash: &str) -> Reply<Option<Worker>> {
+        let found = self.store.admitted(token_hash).await?;
+        Ok(found.map(|(worker, holds)| Worker {
+            space: worker.space,
+            phase: worker.phase,
+            generation: worker.generation,
+            role: role(holds),
+        }))
+    }
+
+    async fn receipt(&self, token_hash: &str, call: &str) -> Reply<Option<Receipt>> {
+        let Some((worker, holds)) = self.store.once_admitted(token_hash).await? else {
+            return Ok(None);
+        };
+        let Some(made) = self.made(&worker, call).await? else {
+            return Ok(None);
+        };
+        Ok(Some(Receipt {
+            role: role(holds),
+            answer: answer(&made)?,
+            tool: made.tool,
+        }))
+    }
+
+    async fn brief(&self, worker: &Worker) -> Reply<Brief> {
+        let worker = holder(worker);
+        self.store.reach(&worker).await?;
+        self.write_brief(&worker).await
+    }
+
+    async fn take_messages(&self, worker: &Worker) -> Reply<Digest> {
+        let holder = holder(worker);
+        let account = self.account_of(&holder).await?;
+        let policy = self.tools.policy(&account);
+        let Some(batch) = self.store.lease(&holder, policy).await? else {
+            return Err(over());
+        };
+        if worker.role == Role::Lead {
+            return Ok(Digest {
+                messages: vec![],
+                questions: self.questions(&holder).await?,
+            });
+        }
+        let standing = self.standing(&holder).await?;
+        let task = self.task_view(standing.task.as_deref().unwrap_or_default());
+        let task = task.await?;
+        let phase = task.phases.iter().find(|phase| phase.id == holder.phase);
+        let phase = phase.ok_or_else(|| super::nothing_here("phase"))?;
+        let mut messages = Vec::new();
+        for waiting in (phase.waiting.iter()).filter(|m| batch.ids.contains(&m.id)) {
+            let mut message = show::message(waiting);
+            if message.kind == MessageKind::Check {
+                let check = phase
+                    .checks
+                    .iter()
+                    .find(|check| check.name == waiting.about);
+                if let Some(check) = check.filter(|check| !check.output.is_empty()) {
+                    message.text += &format!(
+                        "\n\nThe end of its output, on the current save:\n{}",
+                        check.output
+                    );
+                }
+            }
+            if batch.outdated.contains(&waiting.id) {
+                message.text += "\n\nThis was said about an earlier approval, so it decides \
+                                 nothing now. If it still matters, ask again.";
+            }
+            messages.push(message);
+        }
+        Ok(Digest {
+            messages,
+            questions: vec![],
+        })
+    }
+
+    async fn save_progress(&self, worker: &Worker, call: &str, save: SaveProgress) -> Reply<Saved> {
+        let worker = holder(worker);
+        if let Some(made) = self.made(&worker, call).await? {
+            return saved(&made);
+        }
+        let written = self.write(&worker, &save.note, &save.handled).await?;
+        let left_out = written.left_out.clone();
+        let begun = self.begin_call(&worker, call, Tool::SaveProgress, left_out);
+        if let Some(made) = begun.await? {
+            return saved(&made);
+        }
+        if written.is_old() {
+            let number = written.standing.after;
+            self.store.repeat_save(&worker, call, number).await?;
+        } else {
+            let progress = self.store.save(&worker, written.saving(&save.note)).await?;
+            if !matches!(progress, Progress::Saved(_)) {
+                return Err(not_saved(&progress));
+            }
+            self.after_save(&worker, &written).await;
+        }
+        saved(&self.just_made(&worker, call).await?)
+    }
+
+    async fn submit_feedback(
+        &self,
+        worker: &Worker,
+        call: &str,
+        feedback: SubmitFeedback,
+    ) -> Reply<FeedbackKept> {
+        let worker = holder(worker);
+        let begun = self.begin_call(&worker, call, Tool::SubmitFeedback, vec![]);
+        if let Some(made) = begun.await? {
+            return kept(&made);
+        }
+        let content = serde_json::to_string(&feedback).expect("feedback is JSON");
+        if self
+            .store
+            .keep_feedback(&worker, call, &content)
+            .await?
+            .is_none()
+        {
+            return Err(over());
+        }
+        kept(&self.just_made(&worker, call).await?)
+    }
+
+    async fn request_help(&self, worker: &Worker, call: &str, help: RequestHelp) -> Reply<Asked> {
+        let worker = holder(worker);
+        if let Some(made) = self.made(&worker, call).await? {
+            return asked(&made);
+        }
+        let note = match help.kind {
+            HelpKind::Failure => "Saved with a report of a failure.",
+            _ => "Saved with a question.",
+        };
+        let standing = self.standing(&worker).await?;
+        let asking = self.asking(&standing, help).await?;
+        let written = self.write(&worker, note, &[]).await?;
+        let left_out = written.left_out.clone();
+        let begun = self.begin_call(&worker, call, Tool::RequestHelp, left_out);
+        if let Some(made) = begun.await? {
+            return asked(&made);
+        }
+        let policy = self.lead_policy(&standing.project).await?;
+        let ask = (self.store).ask(&worker, written.saving(note), &asking, policy);
+        if let AskedNow::NotSaved(progress) = ask.await? {
+            return Err(not_saved(&progress));
+        }
+        fault::point("asked");
+        self.after_save(&worker, &written).await;
+        let made = self.just_made(&worker, call).await?;
+        self.over(&worker, &standing.project);
+        asked(&made)
+    }
+
+    async fn attach_evidence(
+        &self,
+        worker: &Worker,
+        call: &str,
+        evidence: AttachEvidence,
+    ) -> Reply<Attached> {
+        let worker = holder(worker);
+        let begun = self.begin_call(&worker, call, Tool::AttachEvidence, vec![]);
+        if let Some(made) = begun.await? {
+            return attached(&made);
+        }
+        let AttachEvidence {
+            claim,
+            method,
+            observed,
+        } = &evidence;
+        match (self.store.attach(&worker, claim, method, observed)).await? {
+            AttachedNow::Fenced => return Err(over()),
+            AttachedNow::WrongRole => return Err(not_saved(&Progress::WrongRole)),
+            AttachedNow::NothingSaved => {
+                return Err(refuse(
+                    Problem::Blocked,
+                    "Save first. Evidence belongs to one exact save.",
+                ));
+            }
+            _ => {}
+        }
+        self.changed();
+        // The same evidence again adds nothing, so nothing was written down for this call.
+        if self.made(&worker, call).await?.is_none() {
+            let standing = self.standing(&worker).await?;
+            self.store
+                .repeat_save(&worker, call, standing.after)
+                .await?;
+        }
+        attached(&self.just_made(&worker, call).await?)
+    }
+
+    async fn finish_phase(
+        &self,
+        worker: &Worker,
+        call: &str,
+        finish: FinishPhase,
+    ) -> Reply<Proposed> {
+        let worker = holder(worker);
+        if let Some(made) = self.made(&worker, call).await? {
+            return proposed(&made);
+        }
+        let note = "Proposed as the result.";
+        let written = self.write(&worker, note, &finish.handled).await?;
+        let left_out = written.left_out.clone();
+        let begun = self.begin_call(&worker, call, Tool::FinishPhase, left_out);
+        if let Some(made) = begun.await? {
+            return proposed(&made);
+        }
+        let saving = written.saving(note);
+        let finished = self
+            .store
+            .finish(&worker, saving, &finish.summary, &finish.gaps);
+        if let Finished::NotSaved(progress) = finished.await? {
+            return Err(not_saved(&progress));
+        }
+        fault::point("finished");
+        self.after_save(&worker, &written).await;
+        let made = self.just_made(&worker, call).await?;
+        self.over(&worker, &written.standing.project);
+        proposed(&made)
+    }
+
+    async fn answer_question(
+        &self,
+        worker: &Worker,
+        call: &str,
+        answer: AnswerQuestion,
+    ) -> Reply<Settled> {
+        let worker = holder(worker);
+        let begun = self.begin_call(&worker, call, Tool::AnswerQuestion, vec![]);
+        if let Some(made) = begun.await? {
+            return settled(&made);
+        }
+        let id = &answer.request_id;
+        let request = self.store.request(SPACE, id).await?;
+        let request = request.ok_or_else(|| super::nothing_here("question"))?;
+        let choice = Choice {
+            request: id,
+            version: answer.version,
+            publication: request.publication,
+            response: answer.response_id.as_deref(),
+            note: &answer.note,
+        };
+        let policy = self.tools.policy(&self.account_of(&worker).await?);
+        match (self.store.interpret(&worker, choice, &answer.basis, policy)).await? {
+            Answered::Recorded(_) => {}
+            Answered::Already(_) => {
+                return Ok(Settled {
+                    request_id: answer.request_id,
+                    state: HelpState::Answered,
+                    with: With::Lead,
+                });
+            }
+            Answered::Refused(why) => return Err(lead_refused(why)),
+            Answered::PhaseDone => {
+                return Err(refuse(
+                    Problem::Outdated,
+                    "The phase is accepted, so nobody would read this. Go on with the next one.",
+                ));
+            }
+            Answered::Missing => return Err(super::nothing_here("question")),
+            Answered::Fenced => return Err(over()),
+        }
+        fault::point("lead answered");
+        self.changed();
+        settled(&self.just_made(&worker, call).await?)
+    }
+
+    async fn pass_up(&self, worker: &Worker, call: &str, pass: PassUp) -> Reply<Settled> {
+        let worker = holder(worker);
+        let begun = self.begin_call(&worker, call, Tool::PassUp, vec![]);
+        if let Some(made) = begun.await? {
+            return settled(&made);
+        }
+        let id = &pass.request_id;
+        let request = self.store.request(SPACE, id).await?;
+        let request = request.ok_or_else(|| super::nothing_here("question"))?;
+        let before = request.worded.wording;
+        let reworded = pass.reworded.map(|new| Wording {
+            goal: new.goal,
+            situation: new.situation,
+            ask: new.ask,
+            safe_default: new.safe_default,
+            recommendation: new.recommendation,
+            options: choices(new.options),
+            // What the worker did and can do is not the Lead's to change.
+            can_continue: before.can_continue,
+            attempts: before.attempts,
+        });
+        let note = pass.note.unwrap_or_default();
+        let moved = (self.store).pass_up(&worker, id, pass.version, &note, reworded.as_ref());
+        match moved.await? {
+            Moved::Done(_) => {}
+            Moved::Outdated => return Err(lead_refused(Refused::NotWithLead)),
+            Moved::Missing => return Err(super::nothing_here("question")),
+            Moved::Fenced => return Err(over()),
+        }
+        self.changed();
+        match self.made(&worker, call).await? {
+            Some(made) => settled(&made),
+            // An earlier call passed it up in the same words.
+            None => Ok(Settled {
+                request_id: pass.request_id,
+                state: HelpState::Open,
+                with: With::Owner,
+            }),
+        }
+    }
+
+    async fn finish(&self, worker: &Worker, call: &str, finish: Finish) -> Reply<Saved> {
+        let worker = holder(worker);
+        if let Some(made) = self.made(&worker, call).await? {
+            return saved(&made);
+        }
+        let written = self.write(&worker, &finish.note, &finish.handled).await?;
+        let left_out = written.left_out.clone();
+        let begun = self.begin_call(&worker, call, Tool::Finish, left_out);
+        if let Some(made) = begun.await? {
+            return saved(&made);
+        }
+        let saving = written.saving(&finish.note);
+        let progress = self.store.finish_lead(&worker, saving).await?;
+        if !matches!(progress, Progress::Saved(_)) {
+            return Err(not_saved(&progress));
+        }
+        self.after_save(&worker, &written).await;
+        let made = self.just_made(&worker, call).await?;
+        self.live.end(&worker, Why::SaidAll);
+        self.changed();
+        saved(&made)
+    }
+}

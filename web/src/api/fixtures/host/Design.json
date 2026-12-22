@@ -1,0 +1,49 @@
+[
+  {
+    "id": "d-1",
+    "latest": {
+      "number": 1,
+      "text": "# Inbox"
+    },
+    "revisions": [
+      {
+        "at": "2026-12-21T22:20:00Z",
+        "author": "Drew",
+        "number": 1
+      }
+    ],
+    "title": "Inbox"
+  },
+  {
+    "edit": {
+      "closes": [
+        "q-1"
+      ],
+      "otherSections": [
+        "Notes"
+      ],
+      "protectedSections": [
+        "Acceptance"
+      ]
+    },
+    "id": "d-1",
+    "latest": {
+      "number": 1,
+      "text": "# Inbox"
+    },
+    "publication": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "number": 3,
+      "revision": 1
+    },
+    "revisions": [
+      {
+        "at": "2026-12-21T22:20:00Z",
+        "author": "Drew",
+        "number": 1
+      }
+    ],
+    "title": "Inbox"
+  }
+]

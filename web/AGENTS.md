@@ -17,6 +17,7 @@ Run these in `web`, each after `mise exec --`.
 | `npm run dev` | Opens the page and sends `/api` to the Host at `ORCHARD_HOST`, by default `http://orchard.localhost:4777` |
 | `npm run typecheck`, `npm test`, `npm run build` | The checks that `scripts/check.mjs` runs |
 | `npm run test:browser` | Builds, then runs every journey at desktop and phone size against the mock |
+| `npm run test:host` | Builds everything, then walks the main path against the real Host with a stand-in agent |
 
 ## Rules
 
@@ -29,5 +30,5 @@ Run these in `web`, each after `mise exec --`.
 - Ask for changes by one exact commit or set-aside ref, and check that the answer names the same one.
 - Words for states live in [`words.ts`](src/ui/words.ts). People do not know "generation" or "publication". Say worker, approval and revision.
 - The Host serves the page with a strict content policy. No inline styles or scripts, no `style` props, and nothing from another address.
-- [`mock`](mock) runs in a server, never in the page. [`fixtures`](src/api/fixtures) are sample answers that only tests and the type check read. Name each after its type, such as `task-stopped.json`.
+- [`mock`](mock) runs in a server, never in the page. [`fixtures`](src/api/fixtures) are sample answers that only tests and the type check read. Name each after its type, such as `task-stopped.json`. The Host's contract test writes the ones in `fixtures/host`; never edit those.
 - Packages need a permissive license. A test checks the lockfile. This is why Vite stays on 7 (Vite 8 brings in `lightningcss`, MPL-2.0) and why the accessibility check in [`orchard.ts`](tests/browser/orchard.ts) is our own.

@@ -8,7 +8,7 @@
     "requestId": { "$ref": "#/$defs/ref", "description": "The question's id." },
     "version": {
       "description": "The question's version that you read.",
-      "type": "integer", "minimum": 1
+      "type": "integer", "minimum": 1, "maximum": 9007199254740991
     },
     "note": {
       "$ref": "#/$defs/text",

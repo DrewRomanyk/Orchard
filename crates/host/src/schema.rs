@@ -6,9 +6,6 @@ use serde_json::{Map, Value};
 
 type Checked = Result<(), String>;
 
-/// Not every contract limits its lists, and comparing the entries of a huge one takes long.
-const LONGEST_LIST: usize = 200;
-
 pub fn check(schema: &Value, value: &Value) -> Checked {
     Checker { root: schema }.check(schema, value, "")
 }
@@ -22,16 +19,15 @@ impl Checker<'_> {
         let Some(rules) = schema.as_object() else {
             return Err(format!("{}: the contract is broken", place(at)));
         };
-        if list(value).len() > LONGEST_LIST {
-            return Err(format!(
-                "{} must have at most {LONGEST_LIST} entries",
-                place(at)
-            ));
-        }
         // The type first, because the other rules read a value of a wrong type as an empty one.
-        let (kind, others): (Vec<_>, Vec<_>) = rules.iter().partition(|(name, _)| *name == "type");
-        kind.iter()
-            .chain(&others)
+        // Then the length of a list, because comparing the entries of a huge one takes long.
+        let first = ["type", "maxItems"];
+        let ordered = first.iter().filter_map(|name| rules.get_key_value(*name));
+        let others = rules
+            .iter()
+            .filter(|(name, _)| !first.contains(&name.as_str()));
+        ordered
+            .chain(others)
             .try_for_each(|(keyword, rule)| self.apply(rules, keyword, rule, value, at))
     }
 
@@ -64,6 +60,8 @@ impl Checker<'_> {
             },
             "minimum" if value.as_i64() >= rule.as_i64() => Ok(()),
             "minimum" => fail(format!("must be at least {rule}")),
+            "maximum" if value.as_i64() <= rule.as_i64() => Ok(()),
+            "maximum" => fail(format!("must be at most {rule}")),
             "minItems" if list(value).len() >= limit() => Ok(()),
             "minItems" => fail(format!("needs at least {rule} entries")),
             "maxItems" if list(value).len() <= limit() => Ok(()),
@@ -132,6 +130,25 @@ fn inside(at: &str, name: &str) -> String {
         name.into()
     } else {
         format!("{at}.{name}")
+    }
+}
+
+/// JSON Schema counts 1.0 as a whole number, and the types behind the tools do not.
+pub fn whole_numbers(value: Value) -> Value {
+    const EXACT: f64 = 9_007_199_254_740_992.0;
+    match value {
+        Value::Number(number) => match number.as_f64() {
+            Some(n) if number.is_f64() && n.fract() == 0.0 && n.abs() <= EXACT => (n as i64).into(),
+            _ => Value::Number(number),
+        },
+        Value::Array(list) => list.into_iter().map(whole_numbers).collect(),
+        Value::Object(fields) => {
+            let fields = fields.into_iter();
+            fields
+                .map(|(name, field)| (name, whole_numbers(field)))
+                .collect()
+        }
+        other => other,
     }
 }
 
@@ -283,17 +300,103 @@ mod tests {
         }
     }
 
+    fn sized(kind: &str, size: i64) -> Value {
+        let each = 0..size;
+        match kind {
+            "text" => "\u{1f333}".repeat(size as usize).into(),
+            "ref" => "r".repeat(size as usize).into(),
+            "texts" => each.map(|n| format!("t {n}")).collect(),
+            "refs" => each.map(|n| format!("r{n}")).collect(),
+            "options" => each
+                .map(|n| json!({"label": n.to_string(), "consequence": "c"}))
+                .collect(),
+            "number" => size.into(),
+            other => panic!("{other}"),
+        }
+    }
+
+    /// `scripts/check-contracts.py` reads the same list with a complete validator.
+    #[test]
+    fn it_agrees_with_the_full_validator_about_limits() {
+        let shared = contract("worker-tools/limits.json");
+        for limit in list(&shared["limits"]) {
+            let name = text(&limit["schema"]);
+            let schema = contract(name);
+            let most = limit["most"].as_i64().unwrap();
+            let mut sizes = vec![(most, true), (most + 1, false)];
+            if let Some(least) = limit["least"].as_i64() {
+                sizes.extend([(least, true), (least - 1, false)]);
+            }
+            for (size, valid) in sizes {
+                let mut call = shared["examples"][name].clone();
+                let field = format!("/{}", text(&limit["field"]).replace('.', "/"));
+                let (place, last) = field.rsplit_once('/').unwrap();
+                let value = sized(text(&limit["kind"]), size);
+                call.pointer_mut(place).unwrap()[last] = value;
+                let checked = check(&schema, &call);
+                assert_eq!(checked.is_ok(), valid, "{limit} {size}: {checked:?}");
+            }
+        }
+    }
+
+    /// The largest value that a contract allows, with every character as long as JSON can make it.
+    fn largest(schema: &Value) -> usize {
+        let limit = |keyword: &str| schema[keyword].as_u64().map(|limit| limit as usize);
+        match schema["type"].as_str() {
+            Some("object") => fields(&schema["properties"])
+                .map(|(name, field)| name.len() + 4 + largest(field))
+                .sum(),
+            Some("array") => {
+                let entries = limit("maxItems").expect("every list has a limit");
+                assert!(entries <= 200, "comparing the entries takes long");
+                entries * (1 + largest(&schema["items"]))
+            }
+            Some("string") if schema["enum"].is_array() || schema["const"].is_string() => 32,
+            Some("string") if schema["pattern"] == "\\S" => 2 + 12 * limit("maxLength").unwrap(),
+            Some("string") => 2 + 128,
+            Some("integer") => limit("maximum").unwrap().to_string().len(),
+            Some("boolean") => 5,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Nothing the Host refuses for its size alone would pass the published contract.
+    #[test]
+    fn the_largest_call_a_contract_allows_gets_through() {
+        for tool in crate::Tool::ALL {
+            let around = 4096; // The rest of the message: its ID, `_meta` and the tool's name.
+            let largest = around + largest(&for_a_model(&tool.contract()));
+            assert!(
+                largest < crate::bridge::LONGEST_MESSAGE,
+                "{}: {largest}",
+                tool.name()
+            );
+            assert!(largest < crate::Limits::default().body_bytes);
+        }
+    }
+
     #[test]
     fn a_huge_list_is_refused_before_it_is_compared() {
         let help = contract("request-help/input.schema.json");
         let failure = contract("request-help/failure.json");
-        let refs: Vec<_> = (0..200).map(|n| format!("r{n}")).collect();
-        let mut most = failure.clone();
-        most["evidenceRefs"] = json!(refs);
-        assert_eq!(check(&help, &most), Ok(()));
         let refs: Vec<_> = (0..200_000).map(|n| format!("r{n}")).collect();
         let why = refusal(&help, &failure, json!({"evidenceRefs": refs}));
         assert!(why.contains("at most 200"), "{why}");
+    }
+
+    #[test]
+    fn a_whole_number_may_have_a_point() {
+        let pass = contract("worker-tools/pass_up.schema.json");
+        for (version, valid) in [
+            ("1.0", true),
+            ("1.5", false),
+            ("1e30", false),
+            ("-1", false),
+        ] {
+            let call = format!("{{\"requestId\":\"q\",\"version\":{version}}}");
+            let call = whole_numbers(serde_json::from_str(&call).unwrap());
+            assert_eq!(check(&pass, &call).is_ok(), valid, "{version}");
+        }
     }
 
     #[test]

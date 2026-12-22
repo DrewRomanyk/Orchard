@@ -1,0 +1,31 @@
+[
+  {
+    "accountId": "codex",
+    "left": 9,
+    "needsReview": false,
+    "startsItself": true,
+    "status": "idle"
+  },
+  {
+    "accountId": "codex",
+    "detail": "It is busy.",
+    "left": 9,
+    "needsReview": false,
+    "run": {
+      "accountId": "codex",
+      "generation": 2,
+      "publication": 3,
+      "revision": 1,
+      "startedAt": "2026-12-21T22:20:00Z"
+    },
+    "startsItself": true,
+    "status": "working"
+  },
+  {
+    "accountId": "codex",
+    "left": 9,
+    "needsReview": true,
+    "startsItself": true,
+    "status": "stopped"
+  }
+]

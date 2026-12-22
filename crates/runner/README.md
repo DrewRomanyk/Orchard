@@ -25,7 +25,7 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 
 ## Processes
 
-`Waiting::start` starts a guard as the leader of a new process group. Record `Waiting::recorded`, then call `go`. The guard starts nothing without it. When the Host dies, the guard stops the whole group. After a restart, `stop_recorded` stops a group only if its guard still has the recorded start time.
+`Waiting::start` starts a guard as the leader of a new process group. Record `Waiting::recorded`, then call `go`. The guard starts nothing without it. When the Host dies, the guard stops the whole group. When the agent ends, the guard first stops what it left running, so a group never outlasts its guard. After a restart, `stop_recorded` stops a group only if its guard still has the recorded start time, and the processes named in `known`, which an earlier stop returned.
 
 `confirmed` means that nothing of the group is left, nor any process seen below it that moved to a group of its own. The second part is a best effort, checked every two seconds and at the stop. A process that detaches itself in between is not found.
 

@@ -324,7 +324,12 @@ impl Said<'_> {
         if facts.is_some_and(|facts| facts.status == Status::Done) {
             return Ok(Answered::PhaseDone);
         }
-        let label = label.unwrap_or_else(|| "None of these".into());
+        let asked = wording(tx, space, choice.request, found.wording).await?;
+        let label = match label {
+            Some(label) => label,
+            None if asked.options.is_empty() => "In their own words".into(),
+            None => "None of these".into(),
+        };
         sqlx::query(
             "INSERT INTO answers(space,request,kind,version,wording,publication,response,label,
             note,basis,by) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -347,7 +352,6 @@ impl Said<'_> {
             .bind(choice.request)
             .execute(&mut *tx)
             .await?;
-        let asked = wording(tx, space, choice.request, found.wording).await?;
         let mut words = label;
         if !note.is_empty() {
             words += &format!("\n\n{note}");

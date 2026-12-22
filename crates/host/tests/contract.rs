@@ -1,8 +1,9 @@
 //! The Rust types and `web/src/api/types.ts` describe the same JSON.
 //!
-//! This writes one file of samples for each type to `target/tmp/contract`, or to the folder in
-//! `ORCHARD_SAMPLES`. The client's type check can read them. Without that check, this compares
-//! the field names.
+//! `web/src/api/fixtures/host` has one file of samples for each type the Host sends, and the
+//! client's type check reads them. This makes sure that they are what the Host sends now, and
+//! compares the field names. After a change of the contract, write them again with
+//! `ORCHARD_WRITE_SAMPLES=1 cargo test -p orchard-host --test contract`.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -11,334 +12,12 @@ use std::{
 };
 
 use orchard_host::types::*;
+use samples::*;
 use serde::{Serialize, de::DeserializeOwned};
-use serde_json::{Value, json};
+use serde_json::Value;
 
-fn s(text: &str) -> String {
-    text.into()
-}
-
-const AT: &str = "2026-12-21T22:20:00Z";
-
-fn run() -> Run {
-    Run {
-        generation: 2,
-        account_id: s("codex"),
-        started_at: s(AT),
-        publication: 3,
-        revision: 1,
-        ended_at: None,
-        ending: None,
-        detail: None,
-        set_aside: None,
-    }
-}
-
-fn ended(ending: Ending) -> Run {
-    Run {
-        ended_at: Some(s(AT)),
-        ending: Some(ending),
-        detail: Some(s("Usage limit reached until 23:08")),
-        set_aside: Some(SetAside {
-            reference: s("refs/orchard/aside/p/1"),
-            files: 2,
-        }),
-        ..run()
-    }
-}
-
-fn request() -> HelpRequest {
-    HelpRequest {
-        id: s("q-1"),
-        task_id: s("t-1"),
-        phase_id: s("p-1"),
-        kind: HelpKind::Decision,
-        state: HelpState::Open,
-        with: With::Lead,
-        version: 1,
-        wordings: 1,
-        goal: s("Quiet hours"),
-        situation: s("The design does not say."),
-        ask: s("Wake a snoozed task?"),
-        blocking: true,
-        safe_default: s("Keep it snoozed."),
-        attempts: vec![s("Read the design.")],
-        options: vec![HelpOption {
-            response_id: s("a"),
-            label: s("Keep"),
-            consequence: s("Fewer interruptions."),
-        }],
-        publication: 3,
-        revision: 1,
-        account: s("Codex"),
-        asked_at: s(AT),
-        lead_note: None,
-        requested_scope: None,
-        recommendation: None,
-        answer: None,
-        corrected: None,
-        closed_because: None,
-    }
-}
-
-fn answered(kind: AnswerKind) -> HelpRequest {
-    HelpRequest {
-        lead_note: Some(s("I recommend the first.")),
-        requested_scope: Some(s("Read the fixture")),
-        recommendation: Some(s("Keep")),
-        answer: Some(Answered {
-            kind,
-            label: s("Keep"),
-            by: s("Drew"),
-            at: s(AT),
-            response_id: Some(s("a")),
-            note: Some(s("For now.")),
-            basis: Some(s("Publication 3, Scope")),
-        }),
-        corrected: Some(Corrected {
-            label: s("Wake"),
-            at: s(AT),
-            note: Some(s("Wrong section.")),
-        }),
-        closed_because: Some(s("A newer approval.")),
-        ..request()
-    }
-}
-
-fn phase() -> Phase {
-    Phase {
-        id: s("p-1"),
-        task_id: s("t-1"),
-        name: s("Build"),
-        purpose: s("Make it work"),
-        proof: s("The cases"),
-        read_only: false,
-        status: PhaseStatus::Ready,
-        base_moved: false,
-        needs_review: false,
-        history: vec![],
-        checks: vec![],
-        evidence: vec![],
-        waiting: vec![],
-        blocked_by: None,
-        branch: None,
-        base_commit: None,
-        run: None,
-        save: None,
-        result: None,
-        handoff_blocked: None,
-    }
-}
-
-fn result(decision: Option<ResultVerdict>) -> PhaseResult {
-    PhaseResult {
-        id: s("r-1"),
-        commit: s("c1"),
-        publication: 3,
-        revision: 1,
-        summary: s("Done."),
-        gaps: vec![s("Windows")],
-        at: s(AT),
-        decision: decision.map(|kind| Decided {
-            kind,
-            by: s("Drew"),
-            at: s(AT),
-            note: Some(s("Again, please.")),
-        }),
-    }
-}
-
-fn full_phase() -> Phase {
-    Phase {
-        history: vec![ended(Ending::Stopped)],
-        checks: checks(),
-        evidence: vec![Evidence {
-            claim: s("It works."),
-            method: s("cargo test"),
-            observed: s("12 passed"),
-            commit: s("c1"),
-            current: true,
-        }],
-        waiting: all(MessageKind::ALL, |kind| Message {
-            id: s("m-1"),
-            kind,
-            text: s("Keep it."),
-            at: s(AT),
-        }),
-        blocked_by: Some(s("Its design is not approved.")),
-        branch: Some(s("orchard/task-build")),
-        base_commit: Some(s("c0")),
-        run: Some(run()),
-        save: Some(Save {
-            number: 1,
-            commit: s("c1"),
-            note: s("Half."),
-            at: s(AT),
-        }),
-        result: Some(result(None)),
-        handoff_blocked: Some(s("The last worker may still run.")),
-        ..phase()
-    }
-}
-
-fn checks() -> Vec<Check> {
-    all(CheckState::ALL, |state| Check {
-        name: s("test"),
-        state,
-        commit: s("c1"),
-        output: (state != CheckState::Waiting).then(|| s("ok")),
-    })
-}
-
-fn design() -> Design {
-    Design {
-        id: s("d-1"),
-        title: s("Inbox"),
-        revisions: vec![RevisionLine {
-            number: 1,
-            author: s("Drew"),
-            at: s(AT),
-        }],
-        latest: revision(),
-        publication: None,
-        edit: None,
-    }
-}
-
-fn revision() -> DesignRevision {
-    DesignRevision {
-        number: 1,
-        text: s("# Inbox"),
-    }
-}
-
-fn full_design() -> Design {
-    Design {
-        publication: Some(Publication {
-            number: 3,
-            revision: 1,
-            by: s("Drew"),
-            at: s(AT),
-        }),
-        edit: Some(DesignEdit {
-            protected_sections: vec![s("Acceptance")],
-            other_sections: vec![s("Notes")],
-            closes: vec![s("q-1")],
-        }),
-        ..design()
-    }
-}
-
-fn summary() -> TaskSummary {
-    TaskSummary {
-        id: s("t-1"),
-        project_id: s("pr-1"),
-        title: s("Quiet hours"),
-        workflow: s("Build a change"),
-        updated_at: s(AT),
-        phases: all(PhaseStatus::ALL, |status| PhaseLine {
-            id: s("p-1"),
-            name: s("Build"),
-            status,
-        }),
-    }
-}
-
-fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest>) -> Task {
-    Task {
-        summary: summary(),
-        outcome: s("People sleep."),
-        design,
-        phase_details,
-        requests,
-    }
-}
-
-fn project(lead: Option<Lead>) -> Project {
-    Project {
-        id: s("pr-1"),
-        name: s("Orchard"),
-        repo: s("/code/orchard"),
-        base: s("main"),
-        checks: vec![CheckCommand {
-            name: s("test"),
-            command: vec![s("cargo"), s("test")],
-        }],
-        open_tasks: 1,
-        lead,
-    }
-}
-
-fn lead(status: LeadStatus) -> Lead {
-    let working = status == LeadStatus::Working;
-    Lead {
-        account_id: s("codex"),
-        starts_itself: true,
-        status,
-        left: 9,
-        run: working.then(run),
-        detail: working.then(|| s("It is busy.")),
-    }
-}
-
-fn inbox_item(section: Section, kind: InboxKind, full: bool) -> InboxItem {
-    InboxItem {
-        id: s("i-1"),
-        section,
-        kind,
-        title: s("Wake a snoozed task?"),
-        detail: s("Build"),
-        task_id: s("t-1"),
-        project: s("Orchard"),
-        at: s(AT),
-        phase_id: full.then(|| s("p-1")),
-        request_id: full.then(|| s("q-1")),
-    }
-}
-
-fn account(kind: AccountKind, budget: Budget, starts: Starts, available: bool) -> Account {
-    Account {
-        id: s("codex"),
-        name: s("Codex"),
-        kind,
-        available,
-        reach: s("Its worktree"),
-        pays: s("Your plan"),
-        budget,
-        starts,
-        why: (!available).then(|| s("It is signed out.")),
-    }
-}
-
-fn pack() -> Pack {
-    Pack {
-        name: s("engineering"),
-        version: s("0.1.0"),
-        description: s("Skills"),
-        skills: vec![Skill {
-            name: s("review"),
-            description: s("Use when reviewing."),
-        }],
-        workflows: vec![Workflow {
-            id: s("engineering/build"),
-            name: s("Build a change"),
-            version: s("0.1.0"),
-            description: s("From design to review"),
-            design_template: s("# Outcome"),
-            phases: vec![WorkflowPhase {
-                name: s("Build"),
-                purpose: s("Make it work"),
-                proof: s("The cases"),
-                read_only: false,
-                skills: vec![s("review")],
-            }],
-        }],
-    }
-}
-
-fn all<T: Copy, U>(words: &[T], make: impl Fn(T) -> U) -> Vec<U> {
-    words.iter().map(|word| make(*word)).collect()
-}
+#[path = "../../../journeys/host/samples.rs"]
+mod samples;
 
 /// Samples of every type the Host sends, each with and without its optional fields.
 fn samples() -> BTreeMap<&'static str, Vec<Value>> {
@@ -416,30 +95,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Account", accounts.iter().map(json).collect());
     add("Pack", vec![json(&pack())]);
     add("Workflow", vec![json(&pack().workflows[0])]);
-    let line = |kind| LogLine {
-        n: 1,
-        at: s(AT),
-        kind,
-        text: s("cargo test"),
-    };
-    add("LogLine", all(LogKind::ALL, |kind| json(&line(kind))));
-    let change = |patch| FileChange {
-        path: s("src/lib.rs"),
-        added: 1,
-        removed: 0,
-        patch,
-    };
+    add("LogLine", all(LogKind::ALL, |kind| json(&log_line(kind))));
     add(
         "FileChange",
-        vec![json(&change(None)), json(&change(Some(s("+x"))))],
+        vec![json(&file(None)), json(&file(Some(s("+x"))))],
     );
-    let changes = Changes {
-        from: s("c0"),
-        to: s("c1"),
-        files: vec![change(None), change(Some(s("+x")))],
-        more: 3,
-    };
-    add("Changes", vec![json(&changes)]);
+    add("Changes", vec![json(&changes())]);
     add(
         "Refusal",
         all(Problem::ALL, |error| json(&Refusal::new(error, "No."))),
@@ -456,57 +117,6 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
 
 fn json<T: Serialize>(value: &T) -> Value {
     serde_json::to_value(value).unwrap()
-}
-
-/// One example of every body, with all of its fields.
-fn bodies() -> BTreeMap<&'static str, Value> {
-    BTreeMap::from([
-        (
-            "NewProject",
-            json!({"requestId": "1", "name": "n", "repo": "/r", "base": "main",
-            "checks": [{"name": "test", "command": ["true"]}]}),
-        ),
-        (
-            "SetLead",
-            json!({"requestId": "1", "accountId": "a", "startsItself": true}),
-        ),
-        (
-            "NewTask",
-            json!({"requestId": "1", "title": "t", "outcome": "o", "workflow": "w",
-            "design": "# d"}),
-        ),
-        (
-            "NewRevision",
-            json!({"requestId": "1", "text": "# d", "after": 1}),
-        ),
-        (
-            "Approval",
-            json!({"requestId": "1", "revision": 1, "publication": 0, "closes": ["q"]}),
-        ),
-        (
-            "Start",
-            json!({"requestId": "1", "accountId": "a", "publication": 1, "generation": 0}),
-        ),
-        (
-            "Continue",
-            json!({"requestId": "1", "accountId": "a", "publication": 1,
-            "generation": 1, "reviewed": true, "save": 1, "setAside": "refs/x"}),
-        ),
-        (
-            "Reopen",
-            json!({"requestId": "1", "resultId": "r", "note": "n"}),
-        ),
-        (
-            "ResultDecision",
-            json!({"requestId": "1", "resultId": "r", "commit": "c",
-            "publication": 1, "checks": [{"name": "test", "state": "fail"}], "despiteChecks": true, "decision": "send_back", "note": "n"}),
-        ),
-        (
-            "Answer",
-            json!({"requestId": "1", "version": 1, "publication": 1, "responseId": "a",
-            "note": "n"}),
-        ),
-    ])
 }
 
 /// The Host has to take the body with all fields and with only the required ones.
@@ -567,11 +177,9 @@ fn keys(value: &Value) -> BTreeSet<String> {
 
 #[test]
 fn the_host_sends_what_the_client_expects() {
-    let place = env::var_os("ORCHARD_SAMPLES").map_or_else(
-        || PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("contract"),
-        PathBuf::from,
-    );
-    fs::create_dir_all(&place).unwrap();
+    let place = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/src/api/fixtures/host");
+    let writes = env::var_os("ORCHARD_WRITE_SAMPLES").is_some();
+    let mut files = BTreeSet::new();
     let interfaces = interfaces();
     let mut covered: BTreeSet<&str> = bodies().into_keys().collect();
     for (name, values) in samples() {
@@ -585,10 +193,22 @@ fn the_host_sends_what_the_client_expects() {
             !Value::from(values.clone()).to_string().contains("null"),
             "{name}"
         );
-        let text = serde_json::to_string_pretty(&values).unwrap();
-        fs::write(place.join(format!("{name}.json")), text).unwrap();
+        let text = serde_json::to_string_pretty(&values).unwrap() + "\n";
+        let file = format!("{name}.json");
+        if writes {
+            fs::write(place.join(&file), &text).unwrap();
+        }
+        let known = fs::read_to_string(place.join(&file)).unwrap_or_default();
+        assert!(
+            known == text,
+            "{file} is not what the Host sends. See the top of this test."
+        );
+        files.insert(file);
         covered.insert(name);
     }
+    let there = fs::read_dir(&place).unwrap();
+    let there = there.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    assert_eq!(there.collect::<BTreeSet<_>>(), files);
     let missing: Vec<_> = interfaces
         .keys()
         .filter(|n| !covered.contains(n.as_str()))
@@ -608,11 +228,14 @@ fn the_host_reads_what_the_client_sends() {
             "NewTask" => reads::<NewTask>(name, &body, required),
             "NewRevision" => reads::<NewRevision>(name, &body, required),
             "Approval" => reads::<Approval>(name, &body, required),
+            "SeenRequest" => reads::<SeenRequest>(name, &body, required),
             "Start" => reads::<Start>(name, &body, required),
             "Continue" => reads::<Continue>(name, &body, required),
             "Reopen" => reads::<Reopen>(name, &body, required),
             "ResultDecision" => reads::<ResultDecision>(name, &body, required),
             "Answer" => reads::<Answer>(name, &body, required),
+            "AskLead" => reads::<AskLead>(name, &body, required),
+            "SetBudget" => reads::<SetBudget>(name, &body, required),
             other => panic!("{other} is not read"),
         }
     }

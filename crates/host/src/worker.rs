@@ -3,11 +3,11 @@ use axum::{
     extract::{Path, State},
     http::Method,
 };
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::{
-    desk::{Reply, Role, Worker, WorkerDesk},
+    desk::{Receipt, Reply, Role, Worker, WorkerDesk},
     guard::Sent,
     schema,
     server::{Access, App, Route},
@@ -27,16 +27,9 @@ async fn list(Extension(worker): Extension<Worker>) -> Json<Value> {
     Json(json!({ "tools": own.map(Tool::listed).collect::<Vec<_>>() }))
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Call {
-    call_id: RequestId,
-    arguments: Value,
-}
-
 /// What the model reads, and whether its run is over.
 #[derive(Debug, Serialize)]
-struct Said {
+pub(crate) struct Said {
     text: String,
     ended: bool,
 }
@@ -45,7 +38,8 @@ async fn call<D: WorkerDesk>(
     State(app): State<App<D>>,
     Extension(worker): Extension<Worker>,
     Path(name): Path<String>,
-    Sent(Call { call_id, arguments }): Sent<Call>,
+    Extension(call): Extension<RequestId>,
+    Sent(arguments): Sent<Value>,
 ) -> Reply<Json<Said>> {
     let Some(tool) = Tool::named(&name, worker.role) else {
         return Err(Refusal::new(
@@ -53,14 +47,27 @@ async fn call<D: WorkerDesk>(
             "This run has no such tool.",
         ));
     };
+    let arguments = schema::whole_numbers(arguments);
     schema::check(&tool.contract(), &arguments)
         .map_err(|why| Refusal::new(Problem::Invalid, format!("{why}. Nothing was done.")))?;
-    let told = perform(&*app.desk, &worker, call_id.as_str(), tool, arguments).await?;
-    let next = next_step(tool, worker.role);
-    Ok(Json(Said {
+    let told = perform(&*app.desk, &worker, call.as_str(), tool, arguments).await?;
+    Ok(Json(said(told, tool, worker.role)))
+}
+
+fn said(told: String, tool: Tool, role: Role) -> Said {
+    let next = next_step(tool, role);
+    Said {
         text: format!("{told}\n\n{next}"),
         ended: tool.ends_the_run(),
-    }))
+    }
+}
+
+/// The answer from before, if the call at this address is the one it was for.
+pub(crate) fn again(path: &str, receipt: &Receipt) -> Option<Json<Said>> {
+    let tool = Tool::named(&receipt.tool, receipt.role)?;
+    let told = tell(Ok(&receipt.answer)).ok()?;
+    let same = path == format!("/worker/tools/{}", tool.name());
+    same.then(|| Json(said(told, tool, receipt.role)))
 }
 
 async fn perform<D: WorkerDesk>(

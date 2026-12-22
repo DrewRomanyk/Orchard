@@ -1,0 +1,10 @@
+# For anything the demo did not foresee. A stand-in follows a script and thinks nothing.
+say I am a stand-in. I follow a script and read no design.
+call get_brief {}
+call take_messages {}
+write stand-in.md A stand-in worked here. A real agent would have done what the design asks.
+wait 2
+call save_progress {"note": "Wrote a file to show what a save looks like.", "handled": "$ids"}
+wait 2
+call finish_phase {"summary": "A stand-in added one file. Choose a real account to get real work.", "gaps": ["Nothing in the design was done."]}
+finish

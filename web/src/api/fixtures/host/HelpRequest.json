@@ -1,0 +1,444 @@
+[
+  {
+    "account": "Codex",
+    "answer": {
+      "at": "2026-12-21T22:20:00Z",
+      "basis": "Publication 3, Scope",
+      "by": "Drew",
+      "kind": "decision",
+      "label": "Keep",
+      "note": "For now.",
+      "responseId": "a"
+    },
+    "ask": "Wake a snoozed task?",
+    "askedAt": "2026-12-21T22:20:00Z",
+    "attempts": [
+      "Read the design."
+    ],
+    "blocking": true,
+    "closedBecause": "A newer approval.",
+    "corrected": {
+      "at": "2026-12-21T22:20:00Z",
+      "label": "Wake",
+      "note": "Wrong section."
+    },
+    "goal": "Quiet hours",
+    "id": "q-1",
+    "kind": "decision",
+    "leadNote": "I recommend the first.",
+    "options": [
+      {
+        "consequence": "Fewer interruptions.",
+        "label": "Keep",
+        "responseId": "a"
+      }
+    ],
+    "phaseId": "p-1",
+    "publication": 3,
+    "recommendation": "Keep",
+    "requestedScope": "Read the fixture",
+    "revision": 1,
+    "safeDefault": "Keep it snoozed.",
+    "situation": "The design does not say.",
+    "state": "open",
+    "taskId": "t-1",
+    "version": 1,
+    "with": "lead",
+    "wordings": 1
+  },
+  {
+    "account": "Codex",
+    "answer": {
+      "at": "2026-12-21T22:20:00Z",
+      "basis": "Publication 3, Scope",
+      "by": "Drew",
+      "kind": "interpretation",
+      "label": "Keep",
+      "note": "For now.",
+      "responseId": "a"
+    },
+    "ask": "Wake a snoozed task?",
+    "askedAt": "2026-12-21T22:20:00Z",
+    "attempts": [
+      "Read the design."
+    ],
+    "blocking": true,
+    "closedBecause": "A newer approval.",
+    "corrected": {
+      "at": "2026-12-21T22:20:00Z",
+      "label": "Wake",
+      "note": "Wrong section."
+    },
+    "goal": "Quiet hours",
+    "id": "q-1",
+    "kind": "decision",
+    "leadNote": "I recommend the first.",
+    "options": [
+      {
+        "consequence": "Fewer interruptions.",
+        "label": "Keep",
+        "responseId": "a"
+      }
+    ],
+    "phaseId": "p-1",
+    "publication": 3,
+    "recommendation": "Keep",
+    "requestedScope": "Read the fixture",
+    "revision": 1,
+    "safeDefault": "Keep it snoozed.",
+    "situation": "The design does not say.",
+    "state": "open",
+    "taskId": "t-1",
+    "version": 1,
+    "with": "lead",
+    "wordings": 1
+  },
+  {
+    "account": "Codex",
+    "ask": "Wake a snoozed task?",
+    "askedAt": "2026-12-21T22:20:00Z",
+    "attempts": [
+      "Read the design."
+    ],
+    "blocking": true,
+    "goal": "Quiet hours",
+    "id": "q-1",
+    "kind": "decision",
+    "options": [
+      {
+        "consequence": "Fewer interruptions.",
+        "label": "Keep",
+        "responseId": "a"
+      }
+    ],
+    "phaseId": "p-1",
+    "publication": 3,
+    "revision": 1,
+    "safeDefault": "Keep it snoozed.",
+    "situation": "The design does not say.",
+    "state": "open",
+    "taskId": "t-1",
+    "version": 1,
+    "with": "lead",
+    "wordings": 1
+  },
+  {
+    "account": "Codex",
+    "ask": "Wake a snoozed task?",
+    "askedAt": "2026-12-21T22:20:00Z",
+    "attempts": [
+      "Read the design."
+    ],
+    "blocking": true,
+    "goal": "Quiet hours",
+    "id": "q-1",
+    "kind": "clarification",
+    "options": [
+      {
+        "consequence": "Fewer interruptions.",
+        "label": "Keep",
+        "responseId": "a"
+      }
+    ],
+    "phaseId": "p-1",
+    "publication": 3,
+    "revision": 1,
+    "safeDefault": "Keep it snoozed.",
+    "situation": "The design does not say.",
+    "state": "open",
+    "taskId": "t-1",
+    "version": 1,
+    "with": "lead",
+    "wordings": 1
+  },
+  {
+    "account": "Codex",
+    "ask": "Wake a snoozed task?",
+    "askedAt": "2026-12-21T22:20:00Z",
+    "attempts": [
+      "Read the design."
+    ],
+    "blocking": true,
+    "goal": "Quiet hours",
+    "id": "q-1",
+    "kind": "decision",
+    "options": [
+      {
+        "consequence": "Fewer interruptions.",
+        "label": "Keep",
+        "responseId": "a"
+      }
+    ],
+    "phaseId": "p-1",
+    "publication": 3,
+    "revision": 1,
+    "safeDefault": "Keep it snoozed.",
+    "situation": "The design does not say.",
+    "state": "open",
+    "taskId": "t-1",
+    "version": 1,
+    "with": "lead",
+    "wordings": 1
+  },
+  {
+    "account": "Codex",
+    "ask": "Wake a snoozed task?",
+    "askedAt": "2026-12-21T22:20:00Z",
+    "attempts": [
+      "Read the design."
+    ],
+    "blocking": true,
+    "goal": "Quiet hours",
+    "id": "q-1",
+    "kind": "permission",
+    "options": [
+      {
+        "consequence": "Fewer interruptions.",
+        "label": "Keep",
+        "responseId": "a"
+      }
+    ],
+    "phaseId": "p-1",
+    "publication": 3,
+    "revision": 1,
+    "safeDefault": "Keep it snoozed.",
+    "situation": "The design does not say.",
+    "state": "open",
+    "taskId": "t-1",
+    "version": 1,
+    "with": "lead",
+    "wordings": 1
+  },
+  {
+    "account": "Codex",
+    "ask": "Wake a snoozed task?",
+    "askedAt": "2026-12-21T22:20:00Z",
+    "attempts": [
+      "Read the design."
+    ],
+    "blocking": true,
+    "goal": "Quiet hours",
+    "id": "q-1",
+    "kind": "dependency",
+    "options": [
+      {
+        "consequence": "Fewer interruptions.",
+        "label": "Keep",
+        "responseId": "a"
+      }
+    ],
+    "phaseId": "p-1",
+    "publication": 3,
+    "revision": 1,
+    "safeDefault": "Keep it snoozed.",
+    "situation": "The design does not say.",
+    "state": "open",
+    "taskId": "t-1",
+    "version": 1,
+    "with": "lead",
+    "wordings": 1
+  },
+  {
+    "account": "Codex",
+    "ask": "Wake a snoozed task?",
+    "askedAt": "2026-12-21T22:20:00Z",
+    "attempts": [
+      "Read the design."
+    ],
+    "blocking": true,
+    "goal": "Quiet hours",
+    "id": "q-1",
+    "kind": "environment",
+    "options": [
+      {
+        "consequence": "Fewer interruptions.",
+        "label": "Keep",
+        "responseId": "a"
+      }
+    ],
+    "phaseId": "p-1",
+    "publication": 3,
+    "revision": 1,
+    "safeDefault": "Keep it snoozed.",
+    "situation": "The design does not say.",
+    "state": "open",
+    "taskId": "t-1",
+    "version": 1,
+    "with": "lead",
+    "wordings": 1
+  },
+  {
+    "account": "Codex",
+    "ask": "Wake a snoozed task?",
+    "askedAt": "2026-12-21T22:20:00Z",
+    "attempts": [
+      "Read the design."
+    ],
+    "blocking": true,
+    "goal": "Quiet hours",
+    "id": "q-1",
+    "kind": "failure",
+    "options": [
+      {
+        "consequence": "Fewer interruptions.",
+        "label": "Keep",
+        "responseId": "a"
+      }
+    ],
+    "phaseId": "p-1",
+    "publication": 3,
+    "revision": 1,
+    "safeDefault": "Keep it snoozed.",
+    "situation": "The design does not say.",
+    "state": "open",
+    "taskId": "t-1",
+    "version": 1,
+    "with": "lead",
+    "wordings": 1
+  },
+  {
+    "account": "Codex",
+    "ask": "Wake a snoozed task?",
+    "askedAt": "2026-12-21T22:20:00Z",
+    "attempts": [
+      "Read the design."
+    ],
+    "blocking": true,
+    "goal": "Quiet hours",
+    "id": "q-1",
+    "kind": "decision",
+    "options": [
+      {
+        "consequence": "Fewer interruptions.",
+        "label": "Keep",
+        "responseId": "a"
+      }
+    ],
+    "phaseId": "p-1",
+    "publication": 3,
+    "revision": 1,
+    "safeDefault": "Keep it snoozed.",
+    "situation": "The design does not say.",
+    "state": "open",
+    "taskId": "t-1",
+    "version": 1,
+    "with": "lead",
+    "wordings": 1
+  },
+  {
+    "account": "Codex",
+    "ask": "Wake a snoozed task?",
+    "askedAt": "2026-12-21T22:20:00Z",
+    "attempts": [
+      "Read the design."
+    ],
+    "blocking": true,
+    "goal": "Quiet hours",
+    "id": "q-1",
+    "kind": "decision",
+    "options": [
+      {
+        "consequence": "Fewer interruptions.",
+        "label": "Keep",
+        "responseId": "a"
+      }
+    ],
+    "phaseId": "p-1",
+    "publication": 3,
+    "revision": 1,
+    "safeDefault": "Keep it snoozed.",
+    "situation": "The design does not say.",
+    "state": "answered",
+    "taskId": "t-1",
+    "version": 1,
+    "with": "lead",
+    "wordings": 1
+  },
+  {
+    "account": "Codex",
+    "ask": "Wake a snoozed task?",
+    "askedAt": "2026-12-21T22:20:00Z",
+    "attempts": [
+      "Read the design."
+    ],
+    "blocking": true,
+    "goal": "Quiet hours",
+    "id": "q-1",
+    "kind": "decision",
+    "options": [
+      {
+        "consequence": "Fewer interruptions.",
+        "label": "Keep",
+        "responseId": "a"
+      }
+    ],
+    "phaseId": "p-1",
+    "publication": 3,
+    "revision": 1,
+    "safeDefault": "Keep it snoozed.",
+    "situation": "The design does not say.",
+    "state": "closed",
+    "taskId": "t-1",
+    "version": 1,
+    "with": "lead",
+    "wordings": 1
+  },
+  {
+    "account": "Codex",
+    "ask": "Wake a snoozed task?",
+    "askedAt": "2026-12-21T22:20:00Z",
+    "attempts": [
+      "Read the design."
+    ],
+    "blocking": true,
+    "goal": "Quiet hours",
+    "id": "q-1",
+    "kind": "decision",
+    "options": [
+      {
+        "consequence": "Fewer interruptions.",
+        "label": "Keep",
+        "responseId": "a"
+      }
+    ],
+    "phaseId": "p-1",
+    "publication": 3,
+    "revision": 1,
+    "safeDefault": "Keep it snoozed.",
+    "situation": "The design does not say.",
+    "state": "open",
+    "taskId": "t-1",
+    "version": 1,
+    "with": "lead",
+    "wordings": 1
+  },
+  {
+    "account": "Codex",
+    "ask": "Wake a snoozed task?",
+    "askedAt": "2026-12-21T22:20:00Z",
+    "attempts": [
+      "Read the design."
+    ],
+    "blocking": true,
+    "goal": "Quiet hours",
+    "id": "q-1",
+    "kind": "decision",
+    "options": [
+      {
+        "consequence": "Fewer interruptions.",
+        "label": "Keep",
+        "responseId": "a"
+      }
+    ],
+    "phaseId": "p-1",
+    "publication": 3,
+    "revision": 1,
+    "safeDefault": "Keep it snoozed.",
+    "situation": "The design does not say.",
+    "state": "open",
+    "taskId": "t-1",
+    "version": 1,
+    "with": "owner",
+    "wordings": 1
+  }
+]

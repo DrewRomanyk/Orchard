@@ -115,6 +115,9 @@ pub enum Progress {
     NotHanded,
     /// An action may or may not have happened. Settle it first. Nothing changed.
     UnknownOutcome,
+    /// The owner wrote or an answer came, and this worker never got it. It has to read that
+    /// before it can propose a result. Nothing changed.
+    Unread,
     /// A Lead tried what only a phase's worker does, or the other way round.
     WrongRole,
     Fenced,

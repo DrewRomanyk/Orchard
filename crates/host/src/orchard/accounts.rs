@@ -1,0 +1,271 @@
+//! The tools Orchard can run work with, and what the owner is told about each.
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
+};
+
+use orchard_core::{AccountKind as Plan, Budget as Spending, RoutePolicy};
+use orchard_runner::{Adapter, Antigravity, Claude, Codex, StandIn};
+use orchard_store::{AccountView, Reach};
+
+use super::show;
+use crate::types::{Account, AccountKind, Starts};
+
+/// Tools change rarely, and asking one takes up to half a minute.
+const FRESH: Duration = Duration::from_secs(60);
+
+pub const STAND_IN: &str = "stand-in";
+
+pub struct Tools {
+    known: Vec<Tool>,
+    /// Why a tool cannot be used. `None` if it can. A tool that is missing was not asked yet.
+    answers: Mutex<HashMap<&'static str, Option<String>>>,
+    asked: Mutex<Option<Instant>>,
+}
+
+struct Tool {
+    id: &'static str,
+    name: &'static str,
+    kind: Plan,
+    reach: &'static str,
+    pays: &'static str,
+    how: How,
+}
+
+enum How {
+    Installed(Arc<dyn Adapter>),
+    Missing,
+    Script { program: PathBuf, scripts: PathBuf },
+}
+
+const CODEX: &str = "Its own copy of the project. Commands it runs have no network and cannot \
+    read your home folder. Codex itself runs as you, with your sign-in, and sends what it reads \
+    to OpenAI.";
+const ANTIGRAVITY: &str = "Its own copy of the project. Commands it runs have no network and \
+    cannot read your home folder, but they can use the shared temporary folder. Antigravity \
+    itself runs as you, with your sign-in, can search the web, make images and start helpers, \
+    and sends what it reads to Google.";
+const CLAUDE: &str = "Its own copy of the project. By its documentation, commands it runs have \
+    no network and cannot read your home folder, but Orchard has not tested that yet. Claude \
+    Code itself runs as you, with your sign-in, and sends what it reads to Anthropic.";
+
+impl Tools {
+    /// `path` is where to look for them. `scripts` turns on the stand-in.
+    pub fn new(path: &str, stand_in: Option<(&Path, &Path)>) -> Self {
+        // Asking a tool that is not on this path could start another copy of it.
+        let installed = |program: &str, adapter: Arc<dyn Adapter>| {
+            let mut folders = std::env::split_paths(path);
+            match folders.any(|folder| folder.join(program).is_file()) {
+                true => How::Installed(adapter),
+                false => How::Missing,
+            }
+        };
+        let mut known = vec![
+            Tool {
+                id: "codex",
+                name: "Codex",
+                kind: Plan::Codex,
+                reach: CODEX,
+                pays: "Your ChatGPT plan, within its limits.",
+                how: installed("codex", Arc::new(Codex::installed(path))),
+            },
+            Tool {
+                id: "antigravity",
+                name: "Antigravity",
+                kind: Plan::Antigravity,
+                reach: ANTIGRAVITY,
+                pays: "Your Google plan, within its limits. Extra credits stay off.",
+                how: installed("agy", Arc::new(Antigravity::installed(path))),
+            },
+            Tool {
+                id: "claude",
+                name: "Claude Code",
+                kind: Plan::Claude,
+                reach: CLAUDE,
+                pays: "Your Claude plan, within its limits. It never starts by itself.",
+                how: installed("claude", Arc::new(Claude::installed(path))),
+            },
+        ];
+        if let Some((program, scripts)) = stand_in {
+            known.push(Tool {
+                id: STAND_IN,
+                name: "Stand-in",
+                kind: Plan::StandIn,
+                reach: "Its own copy of the project. It follows a script and asks no model.",
+                pays: "Nobody. It costs nothing.",
+                how: How::Script {
+                    program: program.into(),
+                    scripts: scripts.into(),
+                },
+            });
+        }
+        Self {
+            known,
+            answers: Mutex::default(),
+            asked: Mutex::default(),
+        }
+    }
+
+    /// Every tool to register: ID, name, plan and whether it may start by itself at first.
+    pub fn all(&self) -> impl Iterator<Item = (&str, &str, Plan, bool)> {
+        let known = self.known.iter();
+        // Decision 003: a Claude plan never starts by itself, and the others do by default once
+        // the owner sets a budget.
+        known.map(|tool| (tool.id, tool.name, tool.kind, tool.kind != Plan::Claude))
+    }
+
+    /// Asks every tool about itself, unless that was done a moment ago. Makes no model call.
+    /// Returns whether an answer changed. Blocks.
+    pub fn ask(&self) -> bool {
+        {
+            let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+            if asked.is_some_and(|at| at.elapsed() < FRESH) {
+                return false;
+            }
+            *asked = Some(Instant::now());
+        }
+        let answers: Vec<_> = std::thread::scope(|scope| {
+            let asking: Vec<_> = (self.known.iter())
+                .map(|tool| scope.spawn(|| (tool.id, tool.why_not())))
+                .collect();
+            let answers = asking.into_iter().filter_map(|asking| asking.join().ok());
+            answers.collect()
+        });
+        let mut known = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut news = false;
+        for (id, answer) in answers {
+            news |= known.get(id) != Some(&answer);
+            known.insert(id, answer);
+        }
+        news
+    }
+
+    /// Why this account cannot be used now, in plain words.
+    pub fn why_not(&self, id: &str) -> Option<String> {
+        let Some(tool) = self.find(id) else {
+            return Some("This Orchard was started without it.".into());
+        };
+        // It is part of this program, so there is nothing to ask.
+        if matches!(tool.how, How::Script { .. }) {
+            return None;
+        }
+        let answers = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
+        match answers.get(id) {
+            Some(answer) => answer.clone(),
+            None => Some("Orchard is still asking this tool whether it is ready.".into()),
+        }
+    }
+
+    fn find(&self, id: &str) -> Option<&Tool> {
+        self.known.iter().find(|tool| tool.id == id)
+    }
+
+    /// `task` and `phase` choose the stand-in's script.
+    pub fn adapter(&self, id: &str, task: &str, phase: &str) -> Option<Arc<dyn Adapter>> {
+        match &self.find(id)?.how {
+            How::Installed(adapter) => Some(adapter.clone()),
+            How::Missing => None,
+            How::Script { program, scripts } => {
+                let (task, phase) = (show::slug(task, 60), show::slug(phase, 60));
+                let names = [format!("{task}.{phase}.txt"), format!("{phase}.txt")];
+                let script = names
+                    .iter()
+                    .map(|name| scripts.join(name))
+                    .find(|script| script.is_file())
+                    .unwrap_or_else(|| scripts.join("default.txt"));
+                Some(Arc::new(StandIn {
+                    program: program.clone(),
+                    args: vec!["stand-in".into()],
+                    script,
+                }))
+            }
+        }
+    }
+
+    /// What the Host itself allows. The store adds what the owner decided, and the stricter of
+    /// the two holds.
+    pub fn policy(&self, account: &AccountView) -> RoutePolicy {
+        RoutePolicy {
+            route: account.kind.route(),
+            source_allowed: true,
+            provider_allowed: self.why_not(&account.id).is_none(),
+            data_allowed: true,
+            grant_active: true,
+            budget: Spending::NoLimit,
+            balanced: true,
+        }
+    }
+
+    /// Every real tool runs as the owner, so it has to count as able to use the owner's logins.
+    pub fn reach(&self, account: &AccountView) -> Reach {
+        match account.kind {
+            Plan::StandIn => Reach::HostOnly,
+            Plan::Codex | Plan::Antigravity | Plan::Claude => Reach::OwnLogins,
+        }
+    }
+
+    pub fn show(&self, account: &AccountView) -> Account {
+        let why = self.why_not(&account.id);
+        let tool = self.find(&account.id);
+        let kind = show::plan(account.kind);
+        Account {
+            id: account.id.clone(),
+            name: account.name.clone(),
+            kind,
+            available: why.is_none(),
+            reach: tool.map_or("", |tool| tool.reach).into(),
+            pays: tool.map_or("", |tool| tool.pays).into(),
+            budget: show::budget(account.budget),
+            starts: if account.balanced && kind != AccountKind::Claude {
+                Starts::Balanced
+            } else {
+                Starts::Ask
+            },
+            why,
+        }
+    }
+}
+
+impl Tool {
+    fn why_not(&self) -> Option<String> {
+        match &self.how {
+            How::Installed(adapter) => adapter.available().why_not,
+            How::Missing => Some(format!("{} is not installed.", self.name)),
+            How::Script { .. } => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_stand_in_exists_only_when_asked_for() {
+        let ids = |tools: &Tools| tools.all().map(|t| t.0.to_owned()).collect::<Vec<_>>();
+        let plain = Tools::new("/nowhere", None);
+        assert_eq!(ids(&plain), ["codex", "antigravity", "claude"]);
+        assert!(plain.why_not(STAND_IN).is_some());
+        let demo = Tools::new("/nowhere", Some((Path::new("/orchard"), Path::new("/s"))));
+        assert_eq!(demo.why_not(STAND_IN), None);
+    }
+
+    #[test]
+    fn only_a_claude_plan_is_never_balanced() {
+        let tools = Tools::new("/nowhere", None);
+        let balanced = tools.all().filter(|tool| tool.3).map(|tool| tool.0);
+        assert_eq!(balanced.collect::<Vec<_>>(), ["codex", "antigravity"]);
+    }
+
+    #[test]
+    fn a_tool_that_is_missing_says_so_once_it_was_asked() {
+        let tools = Tools::new("/nowhere", None);
+        assert!(tools.why_not("codex").unwrap().contains("still asking"));
+        assert!(tools.ask());
+        assert!(!tools.ask(), "a moment ago");
+        assert!(!tools.why_not("codex").unwrap().contains("still asking"));
+    }
+}

@@ -87,6 +87,7 @@ sent! {
         starts_itself: bool,
         status: LeadStatus,
         left: i64,
+        needs_review: bool,
         ; run: Run, detail: String,
     }
 
@@ -167,7 +168,13 @@ sent! {
 
     struct Save { number: i64, commit: String, note: String, at: String, }
 
-    struct Check { name: String, state: CheckState, commit: String, ; output: String, }
+    struct Check {
+        name: String,
+        state: CheckState,
+        commit: String,
+        attempt: i64,
+        ; output: String,
+    }
 
     struct Evidence {
         claim: String,
@@ -340,7 +347,14 @@ received! {
         checks: Vec<CheckCommand>,
     }
 
-    struct SetLead { request_id: RequestId, account_id: Option<Id>, starts_itself: bool, }
+    struct SetLead {
+        request_id: RequestId,
+        account_id: Option<Id>,
+        starts_itself: bool,
+        was: Option<LeadShown>,
+    }
+
+    struct LeadShown { account_id: Id, starts_itself: bool, }
 
     struct NewTask {
         request_id: RequestId,
@@ -356,14 +370,17 @@ received! {
         request_id: RequestId,
         revision: i64,
         publication: i64,
-        closes: Vec<Id>,
+        closes: Vec<SeenRequest>,
     }
+
+    struct SeenRequest { id: Id, version: i64, }
 
     struct Start {
         request_id: RequestId,
         account_id: Id,
         publication: i64,
         generation: i64,
+        base_commit: String,
     }
 
     struct Continue {
@@ -371,6 +388,7 @@ received! {
         account_id: Id,
         publication: i64,
         generation: i64,
+        base_commit: String,
         reviewed: bool,
         save: i64,
         set_aside: Option<String>,
@@ -391,9 +409,14 @@ received! {
         note: Option<String>,
     }
 
-    struct CheckShown { name: String, state: CheckState, }
+    struct CheckShown { name: String, state: CheckState, attempt: i64, }
 
-    struct Reopen { request_id: RequestId, result_id: Id, note: String, }
+    struct Reopen {
+        request_id: RequestId,
+        result_id: Id,
+        undoes: Vec<Id>,
+        note: String,
+    }
 
     struct RunChecks { request_id: RequestId, commit: String, }
 
@@ -407,7 +430,13 @@ received! {
 
     struct Take { request_id: RequestId, version: i64, }
 
-    struct AskLead { request_id: RequestId, version: i64, account_id: Id, }
+    struct AskLead {
+        request_id: RequestId,
+        version: i64,
+        account_id: Id,
+        generation: i64,
+        reviewed: bool,
+    }
 
-    struct SetBudget { request_id: RequestId, budget: BudgetChoice, }
+    struct SetBudget { request_id: RequestId, budget: BudgetChoice, was: Budget, }
 }

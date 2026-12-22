@@ -1,0 +1,10 @@
+[
+  {
+    "signedIn": false
+  },
+  {
+    "csrf": "c",
+    "owner": "Drew",
+    "signedIn": true
+  }
+]

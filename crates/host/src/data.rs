@@ -56,8 +56,12 @@ impl DataFolder {
 
     /// The Host's secret from earlier, or a new one. A broken file is replaced: only runs that
     /// are over could still ask for it.
+    ///
+    /// It lies where no sandbox lets a worker or a check read.
     pub fn host_key(&self) -> io::Result<HostKey> {
-        let path = self.path.join("host.key");
+        let folder = self.path.join("private");
+        private::make_folder(&folder)?;
+        let path = folder.join("host.key");
         let kept = match read_private(&path) {
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return Err(error),
             kept => kept.ok().and_then(|text| HostKey::from_text(&text)),
@@ -207,7 +211,7 @@ mod tests {
         let data = DataFolder::open(&dir.path().join("orchard")).unwrap();
         let first = data.host_key().unwrap();
         assert_eq!(data.host_key().unwrap().as_text(), first.as_text());
-        let path = data.path().join("host.key");
+        let path = data.path().join("private/host.key");
         fs::write(&path, &first.as_text()[1..]).unwrap();
         let second = data.host_key().unwrap();
         assert_ne!(second.as_text(), first.as_text());

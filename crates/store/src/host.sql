@@ -1,0 +1,114 @@
+-- What only the Host needs, beside the tables in schema.sql.
+
+-- One tool call of a run, and what it made. The Host names the call first. The triggers below
+-- then write down what the call made, in the transaction that makes it, so a receipt exists
+-- exactly if the change does. A run has one call at a time, so the unfinished one is the one
+-- that makes something. `extra` is what the Host adds to the answer, as JSON.
+CREATE TABLE IF NOT EXISTS calls (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    call TEXT NOT NULL CHECK (call <> ''),
+    tool TEXT NOT NULL,
+    extra TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(extra)),
+    save INTEGER,
+    result TEXT,
+    request TEXT,
+    feedback TEXT,
+    PRIMARY KEY (space, phase, generation, call),
+    FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation),
+    FOREIGN KEY (space, phase, save) REFERENCES saves (space, phase, number),
+    FOREIGN KEY (space, result) REFERENCES results (space, id),
+    FOREIGN KEY (space, request) REFERENCES requests (space, id)
+) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS calls_save AFTER INSERT ON saves BEGIN
+    UPDATE calls SET save=new.number WHERE space=new.space AND phase=new.phase
+        AND generation=new.generation AND save IS NULL AND request IS NULL AND feedback IS NULL
+        AND tool IN ('save_progress','request_help','finish_phase','finish');
+END;
+
+-- Evidence belongs to a save, so its receipt names that one.
+CREATE TRIGGER IF NOT EXISTS calls_evidence AFTER INSERT ON evidence BEGIN
+    UPDATE calls SET save=new.save WHERE space=new.space AND phase=new.phase
+        AND save IS NULL AND tool='attach_evidence'
+        AND generation=(SELECT max(generation) FROM workers
+            WHERE space=new.space AND phase=new.phase);
+END;
+
+CREATE TRIGGER IF NOT EXISTS calls_result AFTER INSERT ON results BEGIN
+    UPDATE calls SET result=new.id WHERE space=new.space AND phase=new.phase
+        AND generation=new.generation AND save=new.save AND tool='finish_phase';
+END;
+
+CREATE TRIGGER IF NOT EXISTS calls_question AFTER INSERT ON requests BEGIN
+    UPDATE calls SET request=new.id WHERE space=new.space AND phase=new.phase
+        AND generation=new.generation AND request IS NULL AND tool='request_help';
+END;
+
+-- The project's Lead works on questions of other phases.
+CREATE VIEW IF NOT EXISTS lead_calls AS
+SELECT c.*, r.id AS about FROM requests r
+JOIN tasks t ON t.space=r.space AND t.id=r.task
+JOIN phases p ON p.space=t.space AND p.project=t.project AND p.task IS NULL
+JOIN workers w ON w.space=p.space AND w.phase=p.id AND w.state='active'
+JOIN calls c ON c.space=w.space AND c.phase=w.phase AND c.generation=w.generation
+WHERE c.request IS NULL AND c.tool IN ('answer_question','pass_up');
+
+CREATE TRIGGER IF NOT EXISTS calls_answer AFTER INSERT ON answers
+WHEN new.kind='interpretation' BEGIN
+    UPDATE calls SET request=new.request WHERE rowid IN (SELECT c.rowid FROM calls c
+        JOIN lead_calls l USING(space,phase,generation,call)
+        WHERE l.space=new.space AND l.about=new.request AND l.tool='answer_question');
+END;
+
+-- Only a Lead that passes a question up writes a note on it.
+CREATE TRIGGER IF NOT EXISTS calls_pass_up AFTER UPDATE OF lead_note ON requests
+WHEN new.lead_note IS NOT NULL AND old.with_lead=1 AND new.with_lead=0 BEGIN
+    UPDATE calls SET request=new.id WHERE rowid IN (SELECT c.rowid FROM calls c
+        JOIN lead_calls l USING(space,phase,generation,call)
+        WHERE l.space=new.space AND l.about=new.id AND l.tool='pass_up');
+END;
+
+-- Runs that asked for their brief. One that never did never reached Orchard's tools.
+CREATE TABLE IF NOT EXISTS reached (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    PRIMARY KEY (space, phase, generation),
+    FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS feedback (
+    space TEXT NOT NULL,
+    id TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    content TEXT NOT NULL CHECK (json_valid(content)),
+    at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    PRIMARY KEY (space, id),
+    FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation)
+) STRICT;
+
+-- Accepted commits on their way to the owner's repository. `at` is set once the branch is there.
+-- Until then `problem` says why not.
+CREATE TABLE IF NOT EXISTS given (
+    space TEXT NOT NULL,
+    result TEXT NOT NULL,
+    at TEXT,
+    problem TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (space, result),
+    FOREIGN KEY (space, result) REFERENCES results (space, id)
+) STRICT;
+
+-- Processes of a worker that could not be stopped at the first try. Some are no longer in its
+-- group, so only this finds them again after a restart.
+CREATE TABLE IF NOT EXISTS left_running (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    process INTEGER NOT NULL,
+    started TEXT NOT NULL,
+    PRIMARY KEY (space, phase, generation, process, started),
+    FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation)
+) STRICT;

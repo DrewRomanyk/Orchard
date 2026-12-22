@@ -1,0 +1,30 @@
+[
+  {
+    "error": "signed_out",
+    "message": "No."
+  },
+  {
+    "error": "forbidden",
+    "message": "No."
+  },
+  {
+    "error": "not_found",
+    "message": "No."
+  },
+  {
+    "error": "invalid",
+    "message": "No."
+  },
+  {
+    "error": "outdated",
+    "message": "No."
+  },
+  {
+    "error": "blocked",
+    "message": "No."
+  },
+  {
+    "error": "failed",
+    "message": "No."
+  }
+]

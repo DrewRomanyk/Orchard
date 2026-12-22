@@ -1,0 +1,9 @@
+[
+  {
+    "command": [
+      "cargo",
+      "test"
+    ],
+    "name": "test"
+  }
+]

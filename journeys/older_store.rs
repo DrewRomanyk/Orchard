@@ -69,7 +69,9 @@ impl Host {
         };
         let codex = AccountKind::Codex;
         self.save_account(space, "any", "Any", codex).await?;
-        done(self.set_budget(tap(0), "any", Budget::NoLimit).await?);
+        let accounts = self.accounts(space).await?;
+        let was = accounts.iter().find(|one| one.id == "any").unwrap().budget;
+        done(self.set_budget(tap(0), "any", Budget::NoLimit, was).await?);
         done(self.set_balanced(tap(1), "any", true).await?);
         let project = NewProject {
             name: "Orchard",

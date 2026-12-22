@@ -1,0 +1,388 @@
+//! The seven steps of the MVP over real HTTP, with the real `orchard` program, real git, real
+//! checks in their sandbox and real processes. Only the agents' thinking is a script.
+
+mod program;
+
+use std::{
+    path::PathBuf,
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
+use program::*;
+use serde_json::{Value, json};
+
+/// Asks something routine, then something only the owner decides, proposes a result with a check
+/// that fails, continues after it was sent back, and repairs it after the review.
+const QUIET: &str = r#"
+call get_brief {}
+call take_messages {}
+write quiet.txt At night nothing rings.
+call request_help {"kind": "clarification", "goal": "Test it", "situation": "There is no folder for tests.", "ask": "Where do the new cases live?", "blocking": true, "safeDefault": "No cases yet."}
+finish
+
+== run 2
+call take_messages {}
+append quiet.txt The cases live beside it.
+call save_progress {"note": "Placed the cases", "handled": "$ids"}
+call request_help {"kind": "decision", "goal": "Know when night is", "situation": "People travel.", "ask": "Which time counts?", "subjectRevision": "publication-1", "designRef": {"artifactRef": "scope", "revision": "publication-1"}, "blocking": true, "options": [{"label": "Phone", "consequence": "It follows the traveler."}, {"label": "Home", "consequence": "It stays the same."}], "recommendation": "Phone", "safeDefault": "Nothing is muted."}
+finish
+
+== run 3
+call take_messages {}
+append quiet.txt The time of the phone counts.
+append quiet.txt TODO say when the morning begins
+call save_progress {"note": "Used the decision", "handled": "$ids"}
+call attach_evidence {"claim": "Nothing rings at night", "method": "Read quiet.txt", "observed": "It says so"}
+call finish_phase {"summary": "Quiet at night", "gaps": ["The morning"]}
+finish
+
+== run 4
+call take_messages {}
+append quiet.txt Seven is morning.
+call finish_phase {"summary": "Quiet at night until seven", "gaps": [], "handled": "$ids"}
+finish
+
+== run 5
+call take_messages {}
+write quiet.txt From 22 to 7 of the phone's time nothing rings, except an alarm.
+call finish_phase {"summary": "Alarms ring", "gaps": [], "handled": "$ids"}
+finish
+"#;
+
+const LOUD: &str = r#"
+call get_brief {}
+write loud.txt An alarm is loud.
+wait 3
+call save_progress {"note": "Louder"}
+call finish_phase {"summary": "Louder alarms", "gaps": []}
+finish
+"#;
+
+const LEAD: &str = r#"
+call get_brief {}
+call take_messages {}
+write notes.md New cases live beside the code.
+call answer_question {"requestId": "$id", "version": 1, "note": "Beside the code.", "basis": "Approved design, publication 1, Scope"}
+call finish {"note": "Settled where cases live"}
+finish
+
+== run 2
+call get_brief {}
+call take_messages {}
+call pass_up {"requestId": "$id", "version": 1, "note": "I recommend the phone's time.", "reworded": {"goal": "Know when night is", "situation": "People travel.", "ask": "Whose clock decides when it is night?", "safeDefault": "Nothing is muted.", "recommendation": "The phone's", "options": [{"label": "The phone's", "consequence": "Night follows the traveler."}, {"label": "The one at home", "consequence": "Night stays the same."}]}}
+call finish {"note": "Passed one up"}
+finish
+"#;
+
+const READ_ONLY: &str = r#"
+call get_brief {}
+call take_messages {}
+write scribble.txt This belongs to nobody.
+call save_progress {"note": "Read it"}
+call finish_phase {"summary": "I read it", "gaps": []}
+finish
+"#;
+
+fn runs(phase: &Value) -> usize {
+    phase["history"].as_array().unwrap().len() + usize::from(phase.get("run").is_some())
+}
+
+/// The one message of a kind that waits for the next run.
+fn waits<'a>(phase: &'a Value, kind: &str) -> &'a str {
+    let mut waiting = phase["waiting"].as_array().unwrap().iter();
+    let message = waiting.find(|message| message["kind"] == kind);
+    text(&message.unwrap_or_else(|| panic!("{:#}", phase["waiting"]))["text"])
+}
+
+fn states(phase: &Value) -> Vec<&str> {
+    let checks = phase["checks"].as_array().unwrap().iter();
+    checks.map(|check| text(&check["state"])).collect()
+}
+
+#[test]
+fn a_task_goes_through_all_seven_steps_beside_another_one() {
+    let place = Place::new();
+    place.script("quiet-hours.implement", QUIET);
+    place.script("louder-alarms.implement", LOUD);
+    place.script("lead", LEAD);
+    place.script("verify", READ_ONLY);
+    place.script("review", READ_ONLY);
+    let owners = place.untouched_part();
+    let base = place.git(&["rev-parse", "main"]);
+    let orchard = Orchard::start(&place);
+
+    // 1 and 2: a project, a Lead, and two tasks whose design is approved.
+    let project = orchard.add_project(&place);
+    orchard.add_lead(&project);
+    let quiet = &orchard.add_task(&project, "Quiet hours");
+    let loud = &orchard.add_task(&project, "Louder alarms");
+    let task = orchard.task(quiet);
+    assert_eq!(phase(&task, "Implement")["baseCommit"], *base);
+    assert!(place.git(&["branch", "--list", "orchard/*"]).is_empty());
+
+    // 3: Start, for both at the same time.
+    orchard.start_phase(loud, "Implement");
+    orchard.start_phase(quiet, "Implement");
+
+    // 5: the Lead settles the routine question by itself. That starts no worker.
+    let task = orchard.until_status(quiet, "Implement", "continue");
+    assert_eq!(phase(&orchard.task(loud), "Implement")["status"], "working");
+    let request = &task["requests"][0];
+    assert_eq!(request["answer"]["kind"], "interpretation");
+    assert_eq!(request["answer"]["by"], "Lead");
+    assert_eq!(request["answer"]["note"], "Beside the code.");
+    let implement = phase(&task, "Implement");
+    assert_eq!(runs(implement), 1);
+    assert_eq!(implement["run"]["ending"], "asked");
+    assert_eq!(
+        waits(implement, "interpretation"),
+        "Where do the new cases live?\n\nIn their own words\n\nBeside the code.\n\n\
+         Based on: Approved design, publication 1, Scope"
+    );
+    // The brief had the design, its cases, and how to use Orchard.
+    let log = orchard.log_text(implement);
+    assert!(log.contains("Between 22 and 7 nothing rings."), "{log}");
+    assert!(
+        log.contains("publication\\\": 1") || log.contains("\"publication\": 1"),
+        "{log}"
+    );
+
+    // 6: Continue. The next question is a decision, so the Lead can only pass it up.
+    orchard.resume(quiet, "Implement");
+    let task = orchard.until(quiet, "Implement", |phase| {
+        phase["status"] == "asks" && phase["run"]["generation"] == 2
+    });
+    let _ = task;
+    let task = wait_for_owner(&orchard, quiet);
+    let question = open_question(&task);
+    assert_eq!(question["kind"], "decision");
+    assert_eq!(question["ask"], "Whose clock decides when it is night?");
+    assert_eq!(question["leadNote"], "I recommend the phone's time.");
+    let wordings = orchard.get(&format!("/api/requests/{}/wordings", text(&question["id"])));
+    assert_eq!(wordings[0]["ask"], "Which time counts?");
+    assert_eq!(wordings.as_array().unwrap().len(), 2);
+
+    // The owner answers. That starts nothing either.
+    let (path, body) = answer(question);
+    let mut outdated = body.clone();
+    outdated["version"] = 1.into();
+    assert_eq!(orchard.refused(&path, &outdated).0, 409);
+    orchard.tap(&path, &body);
+    let task = orchard.until_status(quiet, "Implement", "continue");
+    let implement = phase(&task, "Implement");
+    assert_eq!(runs(implement), 2);
+    assert!(waits(implement, "decision").contains("The phone's"));
+
+    // 4 and 7: a result with a failing check, which the owner sends back with a note.
+    orchard.resume(quiet, "Implement");
+    orchard.until_status(quiet, "Implement", "result");
+    let task = orchard.until_checked(quiet, "Implement");
+    let implement = phase(&task, "Implement");
+    assert_eq!(
+        states(implement),
+        ["fail", "pass"],
+        "{:#}",
+        implement["checks"]
+    );
+    assert!(text(&implement["checks"][0]["output"]).contains("TODO say when"));
+    assert_eq!(implement["evidence"][0]["current"], true);
+    let (path, body) = decide(&task, "Implement", "accept");
+    let (status, why) = orchard.refused(&path, &body);
+    assert!(
+        status == 422 && why.contains("Not every check"),
+        "{status} {why}"
+    );
+    let (_, mut back) = decide(&task, "Implement", "send_back");
+    back["note"] = "When is it morning?".into();
+    orchard.tap(&path, &back);
+    let task = orchard.until_status(quiet, "Implement", "continue");
+    let waiting = phase(&task, "Implement")["waiting"].to_string();
+    assert!(waiting.contains("When is it morning?") && waiting.contains("No TODO: fail"));
+
+    // The check still fails, and the owner accepts that on purpose.
+    orchard.resume(quiet, "Implement");
+    orchard.until_status(quiet, "Implement", "result");
+    orchard.until_checked(quiet, "Implement");
+    let task = orchard.accept(quiet, "Implement", true);
+    let implement = phase(&task, "Implement");
+    assert_eq!(implement["status"], "done");
+    assert_eq!(implement["evidence"][0]["current"], false);
+    let branch = text(&implement["branch"]).to_owned();
+    let accepted = text(&implement["result"]["commit"]).to_owned();
+    assert_eq!(place.git(&["rev-parse", &branch]), accepted);
+    assert_eq!(place.git(&["merge-base", &branch, "main"]), base);
+
+    // The other task was never in the way, and has only its own files.
+    orchard.until_status(loud, "Implement", "result");
+    orchard.until_checked(loud, "Implement");
+    let other = orchard.accept(loud, "Implement", false);
+    let other = text(&phase(&other, "Implement")["branch"]).to_owned();
+    let files = place.git(&["diff", "--name-only", "main", &other]);
+    assert_eq!(files, "loud.txt");
+
+    // The read-only phases start from the accepted commit and save no files.
+    orchard.start_phase(quiet, "Verify");
+    orchard.until_status(quiet, "Verify", "result");
+    // What it changed anyway is set aside as soon as its process is gone.
+    let task = orchard.until(quiet, "Verify", |phase| {
+        phase["run"]["setAside"]["files"] == 1
+    });
+    let verify = phase(&task, "Verify");
+    assert_eq!(verify["result"]["commit"], *accepted);
+    orchard.until_checked(quiet, "Verify");
+    let aside = text(&verify["run"]["setAside"]["ref"]);
+    let path = format!("/api/phases/{}/changes?of={aside}", text(&verify["id"]));
+    assert_eq!(orchard.get(&path)["files"][0]["path"], "scribble.txt");
+    orchard.accept(quiet, "Verify", true);
+    let task = orchard.task(quiet);
+    assert_eq!(phase(&task, "Review")["baseCommit"], *accepted);
+    orchard.start_phase(quiet, "Review");
+    let task = orchard.until_status(quiet, "Review", "result");
+    // A note after a result makes it outdated, because the result does not know about it.
+    let review = phase(&task, "Review");
+    let path = format!("/api/phases/{}/notes", text(&review["id"]));
+    let note = json!({ "text": "Look at alarms.", "publication": 1 });
+    let after = orchard.tap(&path, &note);
+    assert_eq!(phase(&after, "Review")["status"], "continue");
+    let (path, body) = decide(&task, "Review", "accept");
+    assert_eq!(orchard.refused(&path, &body).0, 409);
+
+    // The review found something, so the owner takes the first result back.
+    let task = orchard.task(quiet);
+    let implement = phase(&task, "Implement");
+    let path = format!("/api/phases/{}/reopen", text(&implement["id"]));
+    let mut reopen = json!({
+        "resultId": implement["result"]["id"], "undoes": [], "note": "An alarm has to ring.",
+    });
+    assert_eq!(orchard.refused(&path, &reopen).0, 409);
+    reopen["undoes"] = json!([phase(&task, "Verify")["result"]["id"]]);
+    let task = orchard.tap(&path, &reopen);
+    assert_eq!(phase(&task, "Verify")["status"], "blocked");
+    assert_eq!(phase(&task, "Review")["status"], "blocked");
+    orchard.resume(quiet, "Implement");
+    orchard.until_status(quiet, "Implement", "result");
+    let task = orchard.until_checked(quiet, "Implement");
+    assert_eq!(states(phase(&task, "Implement")), ["pass", "pass"]);
+    orchard.accept(quiet, "Implement", false);
+    let again = place.git(&["rev-parse", &branch]);
+    assert_ne!(again, accepted);
+    let text_now = place.git(&["show", &format!("{branch}:quiet.txt")]);
+    assert_eq!(
+        text_now,
+        "From 22 to 7 of the phone's time nothing rings, except an alarm."
+    );
+
+    // Later phases start over from the new commit.
+    for name in ["Verify", "Review"] {
+        orchard.resume(quiet, name);
+        orchard.until_status(quiet, name, "result");
+        let task = orchard.until_checked(quiet, name);
+        assert_eq!(phase(&task, name)["result"]["commit"], *again);
+        orchard.accept(quiet, name, false);
+    }
+    let summary = orchard.task(quiet);
+    let done = summary["phases"].as_array().unwrap();
+    assert!(done.iter().all(|phase| phase["status"] == "done"));
+    let messages = orchard.log_text(phase(&summary, "Implement"));
+    assert!(
+        !messages.contains("Nothing was"),
+        "a tool refused: {messages}"
+    );
+
+    // Nothing is left behind, and the owner's repository has only the new branches.
+    let own = [orchard.id()];
+    assert_eq!(place.processes(&own), Vec::<String>::new());
+    assert!(orchard.stop().success());
+    for folder in ["work", "scratch", "readable", "private/runs"] {
+        let left = std::fs::read_dir(place.data().join(folder))
+            .unwrap()
+            .count();
+        assert_eq!(left, 0, "{folder}");
+    }
+    place.assert_untouched(&owners);
+    let branches = place.git(&["branch", "--list", "--format=%(refname:short)", "orchard/*"]);
+    let mut expected = [branch, other];
+    expected.sort_unstable();
+    assert_eq!(branches.lines().collect::<Vec<_>>(), expected);
+}
+
+fn wait_for_owner(orchard: &Orchard, task: &str) -> Value {
+    loop {
+        let task = orchard.until(task, "Implement", |phase| phase["status"] == "asks");
+        if open_question(&task)["with"] == "owner" {
+            return task;
+        }
+        sleep(Duration::from_millis(40));
+    }
+}
+
+/// A visitor finds something to do at once, and nothing they can click leads nowhere.
+#[test]
+fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
+    let orchard = Orchard::demo();
+    let began = Instant::now();
+    let needs_you = || {
+        let inbox = orchard.get("/api/inbox");
+        let items = inbox["items"].as_array().unwrap().iter();
+        items.filter(|item| item["section"] == "needs_you").count()
+    };
+    while needs_you() < 4 {
+        assert!(began.elapsed().as_secs() < 30, "{}", needs_you());
+        sleep(Duration::from_millis(100));
+    }
+    let project = orchard.get("/api/projects")[0].clone();
+    let repo = PathBuf::from(text(&project["repo"]));
+    let tasks = orchard.get(&format!("/api/projects/{}/tasks", text(&project["id"])));
+    let tasks = tasks.as_array().unwrap();
+    assert!(tasks.len() >= 4);
+    for task in tasks {
+        let id = text(&task["id"]);
+        while let Some(name) = next_phase(&orchard.task(id)) {
+            assert!(began.elapsed().as_secs() < 100, "{id} {name}");
+            if !move_on(&orchard, id, &name) {
+                sleep(Duration::from_millis(100));
+            }
+        }
+    }
+    let branches = git(&repo, &["branch", "--list", "orchard/*"]);
+    assert_eq!(branches.lines().count(), tasks.len(), "{branches}");
+    assert!(orchard.stop().success());
+    assert!(!repo.exists(), "it leaves nothing behind");
+}
+
+fn next_phase(task: &Value) -> Option<String> {
+    let phases = task["phaseDetails"].as_array().unwrap();
+    let next = phases.iter().find(|phase| phase["status"] != "done")?;
+    Some(text(&next["name"]).into())
+}
+
+/// Does what the page offers for a phase. False if there is nothing to do yet.
+fn move_on(orchard: &Orchard, id: &str, name: &str) -> bool {
+    let task = orchard.task(id);
+    let phase = phase(&task, name);
+    let (path, body) = match text(&phase["status"]) {
+        "blocked" => {
+            let design = &task["design"];
+            let published = design["publication"]["number"].as_i64().unwrap_or(0);
+            let latest = &design["latest"]["number"];
+            let body = json!({ "revision": latest, "publication": published, "closes": [] });
+            (format!("/api/tasks/{id}/approve"), body)
+        }
+        _ if phase.get("handoffBlocked").is_some() => return false,
+        "ready" => start(&task, name),
+        "continue" => resume(&task, name),
+        "asks" if open_question(&task)["with"] == "owner" => answer(open_question(&task)),
+        "result" => {
+            let (path, mut body) = decide(&task, name, "accept");
+            body["despiteChecks"] = true.into();
+            (path, body)
+        }
+        "working" | "asks" => return false,
+        other => panic!("{name} of {id} is {other}: {}", orchard.log_text(phase)),
+    };
+    // A check may end between the look and the tap. Then the page asks to look again.
+    let (status, answer) = orchard.try_tap(&path, &body).expect("Orchard answers");
+    assert!([200, 409].contains(&status), "{path} {body}: {answer}");
+    status == 200
+}

@@ -1,0 +1,50 @@
+[
+  {
+    "attempt": 2,
+    "commit": "c1",
+    "name": "test",
+    "state": "waiting"
+  },
+  {
+    "attempt": 2,
+    "commit": "c1",
+    "name": "test",
+    "output": "ok",
+    "state": "running"
+  },
+  {
+    "attempt": 2,
+    "commit": "c1",
+    "name": "test",
+    "output": "ok",
+    "state": "pass"
+  },
+  {
+    "attempt": 2,
+    "commit": "c1",
+    "name": "test",
+    "output": "ok",
+    "state": "fail"
+  },
+  {
+    "attempt": 2,
+    "commit": "c1",
+    "name": "test",
+    "output": "ok",
+    "state": "cancelled"
+  },
+  {
+    "attempt": 2,
+    "commit": "c1",
+    "name": "test",
+    "output": "ok",
+    "state": "skipped"
+  },
+  {
+    "attempt": 2,
+    "commit": "c1",
+    "name": "test",
+    "output": "ok",
+    "state": "unknown"
+  }
+]

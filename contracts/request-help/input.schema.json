@@ -12,8 +12,8 @@
     "blocking": { "type": "boolean" },
     "safeDefault": { "$ref": "#/$defs/text" },
     "canContinue": { "$ref": "#/$defs/text" },
-    "attempts": { "type": "array", "items": { "$ref": "#/$defs/text" } },
-    "evidenceRefs": { "type": "array", "items": { "$ref": "#/$defs/ref" }, "uniqueItems": true },
+    "attempts": { "type": "array", "items": { "$ref": "#/$defs/text" }, "maxItems": 50 },
+    "evidenceRefs": { "type": "array", "items": { "$ref": "#/$defs/ref" }, "maxItems": 200, "uniqueItems": true },
     "subjectRevision": { "$ref": "#/$defs/ref" },
     "textFormat": { "enum": ["plain", "markdown"] },
     "designRef": {
@@ -29,6 +29,7 @@
     "options": {
       "type": "array",
       "minItems": 2,
+      "maxItems": 4,
       "uniqueItems": true,
       "items": {
         "type": "object",

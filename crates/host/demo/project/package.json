@@ -1,0 +1,6 @@
+{
+  "name": "tide",
+  "private": true,
+  "type": "module",
+  "description": "A small kitchen timer. Orchard's demo works on a copy of it."
+}
