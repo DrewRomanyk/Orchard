@@ -6,38 +6,61 @@ use sqlx::Result;
 
 use crate::Store;
 
+/// Whose comments may send themselves on one connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Who<'a> {
+    /// Every account the source names, including bots and strangers on a public repository.
+    Everyone,
+    Account(&'a str),
+}
+
+impl<'a> Who<'a> {
+    fn stored(self) -> (&'a str, bool) {
+        match self {
+            Self::Everyone => ("", true),
+            Self::Account(name) => (name, false),
+        }
+    }
+}
+
 impl Store {
-    /// Let this person's future comments send themselves where policy allows it.
-    pub async fn choose(&self, space: &str, connection: &str, author: &str) -> Result<()> {
+    /// Let their future comments send themselves where policy allows it.
+    pub async fn choose(&self, space: &str, connection: &str, who: Who<'_>) -> Result<()> {
+        let (author, everyone) = who.stored();
         sqlx::query(
-            "INSERT INTO chosen_people(space,connection,author,since)
-            SELECT ?,?,?,coalesce(max(seq),0) FROM events WHERE true ON CONFLICT DO NOTHING",
+            "INSERT INTO chosen_people(space,connection,author,everyone,since)
+            SELECT ?,?,?,?,coalesce(max(seq),0) FROM events WHERE true ON CONFLICT DO NOTHING",
         )
         .bind(space)
         .bind(connection)
         .bind(author)
+        .bind(everyone)
         .execute(&self.0)
         .await?;
         Ok(())
     }
 
-    /// Stop that. Comments no worker has taken yet go back to waiting for the owner.
-    pub async fn unchoose(&self, space: &str, connection: &str, author: &str) -> Result<()> {
+    /// Stop that. Comments no worker has taken yet go back to waiting for the owner, unless
+    /// another choice still covers them.
+    pub async fn unchoose(&self, space: &str, connection: &str, who: Who<'_>) -> Result<()> {
+        let (author, everyone) = who.stored();
         let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
-        sqlx::query("DELETE FROM chosen_people WHERE space=? AND connection=? AND author=?")
-            .bind(space)
-            .bind(connection)
-            .bind(author)
-            .execute(&mut *tx)
-            .await?;
         sqlx::query(
-            "UPDATE deliveries SET state='held', automatic=0
-            WHERE state='pending' AND automatic=1 AND batch IS NULL AND space=?1 AND seq IN (
-                SELECT seq FROM events WHERE space=?1 AND connection=?2 AND author=?3)",
+            "DELETE FROM chosen_people
+            WHERE space=? AND connection=? AND author=? AND everyone=?",
         )
         .bind(space)
         .bind(connection)
         .bind(author)
+        .bind(everyone)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "UPDATE deliveries SET state='held', automatic=0
+            WHERE state='pending' AND automatic=1 AND batch IS NULL AND space=?1
+            AND seq NOT IN (SELECT seq FROM chosen_events WHERE space=?1)",
+        )
+        .bind(space)
         .execute(&mut *tx)
         .await?;
         tx.commit().await
@@ -91,8 +114,7 @@ impl Store {
                     SELECT coalesce(max(seq),0) FROM events h WHERE h.space=e.space
                     AND h.artifact=e.artifact AND h.kind='head_changed'))
             FROM deliveries d JOIN events e USING(space,seq)
-            JOIN chosen_people p ON p.space=e.space AND p.connection=e.connection
-                AND p.author=e.author AND e.seq>p.since
+            JOIN chosen_events USING(space,seq)
             WHERE d.space=? AND d.phase=? AND d.state='held'",
         )
         .bind(space)

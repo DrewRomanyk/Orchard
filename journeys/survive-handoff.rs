@@ -1,12 +1,13 @@
 //! Work survives its worker. Cases named in the slice 1 plan, each over two real connections.
 
 use orchard_core::{
-    ExecutionRoute, RoutePolicy, Subscription, Trigger, delivery::Interest, handoff::Blocked,
+    Budget, ExecutionRoute, RoutePolicy, Subscription, Trigger, delivery::Interest,
+    handoff::Blocked,
 };
 use orchard_store::{
     Act, ActionOutcome, Change, Head, Progress,
     Reach::{HostOnly, OwnLogins},
-    Recorded, Replaced, Saved, Store, Watch, Worker,
+    Recorded, Replaced, Saved, Store, Watch, Who, Worker,
 };
 use sqlx::Result;
 use std::{
@@ -667,7 +668,7 @@ fn on(route: ExecutionRoute) -> RoutePolicy {
         provider_allowed: true,
         data_allowed: true,
         grant_active: true,
-        budget_available: true,
+        budget: Budget::Left,
         balanced: true,
     }
 }
@@ -833,7 +834,7 @@ async fn the_host_replaces_a_worker_by_itself_only_where_it_may() -> Result<()> 
     assert_eq!(unchanged, ask, "it saved the files it was given");
 
     let no_budget = RoutePolicy {
-        budget_available: false,
+        budget: Budget::Spent,
         ..on(CHATGPT)
     };
     hosts.one.fence(&fifth).await?;
@@ -1040,8 +1041,14 @@ async fn only_chosen_people_send_themselves_and_never_on_claude() -> Result<()> 
     hosts.one.record(comment("early", "sam")).await?;
     assert_eq!(send(on(CHATGPT)).await?, 0, "nobody is chosen at first");
 
-    hosts.one.choose("home", "github", "sam").await?;
-    hosts.one.choose("work", "github", "alex").await?;
+    hosts
+        .one
+        .choose("home", "github", Who::Account("sam"))
+        .await?;
+    hosts
+        .one
+        .choose("work", "github", Who::Account("alex"))
+        .await?;
     for (delivery, author) in [("1", "sam"), ("2", "alex"), ("3", "")] {
         hosts.one.record(comment(delivery, author)).await?;
     }
@@ -1061,7 +1068,11 @@ async fn only_chosen_people_send_themselves_and_never_on_claude() -> Result<()> 
         balanced: false,
         ..on(CHATGPT)
     };
-    for policy in [on(CLAUDE), ask_me] {
+    let no_budget = RoutePolicy {
+        budget: Budget::NotSet,
+        ..on(CHATGPT)
+    };
+    for policy in [on(CLAUDE), ask_me, no_budget] {
         assert_eq!(send(policy).await?, 0);
     }
     assert_eq!(
@@ -1077,7 +1088,10 @@ async fn only_chosen_people_send_themselves_and_never_on_claude() -> Result<()> 
     hosts.one.lease(&worker).await?;
     hosts.one.record(comment("7", "sam")).await?;
     assert_eq!(send(on(CHATGPT)).await?, 1);
-    hosts.one.unchoose("home", "github", "sam").await?;
+    hosts
+        .one
+        .unchoose("home", "github", Who::Account("sam"))
+        .await?;
     assert_eq!(send(on(CHATGPT)).await?, 0);
     assert_eq!(queues(&hosts.one, "verify").await?, (6, 0), "not taken yet");
     assert_eq!(hosts.one.lease(&worker).await?.unwrap().ids.len(), 2);
@@ -1089,7 +1103,7 @@ async fn automatic_batches_stop_until_there_is_a_new_commit() -> Result<()> {
     let hosts = Hosts::open().await?;
     let host = &hosts.one;
     watch(host, "verify", &["comment_added"], Some(0)).await?;
-    host.choose("home", "github", "sam").await?;
+    host.choose("home", "github", Who::Account("sam")).await?;
     let send = || hosts.two.send_chosen("home", "verify", on(CHATGPT));
     let mut worker = host.start("home", "verify", HostOnly).await?.unwrap();
     host.record(comment("tapped", "alex")).await?;
@@ -1141,5 +1155,60 @@ async fn automatic_batches_stop_until_there_is_a_new_commit() -> Result<()> {
     host.save_head("home", "pr-b", "h2", 0).await?;
     host.record(comment("on-h2", "sam")).await?;
     assert_eq!(send().await?, 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn everyone_can_be_chosen_but_only_on_purpose() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let host = &hosts.one;
+    watch(host, "verify", &["comment_added", "jira_comment"], Some(0)).await?;
+    let send = |policy| hosts.two.send_chosen("home", "verify", policy);
+    let nameless = host.choose("home", "github", Who::Account("")).await;
+    assert!(nameless.is_err(), "a missing name is not everyone");
+
+    host.choose("home", "github", Who::Account("sam")).await?;
+    host.record(comment("early", "stranger")).await?;
+    host.choose("home", "github", Who::Everyone).await?;
+    for (delivery, author) in [("1", "sam"), ("2", "stranger"), ("3", "")] {
+        host.record(comment(delivery, author)).await?;
+    }
+    for other in [
+        Change {
+            connection: "mirror",
+            ..comment("4", "sam")
+        },
+        Change {
+            kind: "jira_comment",
+            ..comment("5", "sam")
+        },
+    ] {
+        host.record(other).await?;
+    }
+    assert_eq!(send(on(CLAUDE)).await?, 0);
+    let no_limit = RoutePolicy {
+        budget: Budget::NoLimit,
+        ..on(CHATGPT)
+    };
+    assert_eq!(
+        send(no_limit).await?,
+        2,
+        "Sam is covered twice and sent once"
+    );
+    assert_eq!(queues(host, "verify").await?, (4, 2));
+
+    host.unchoose("home", "github", Who::Account("")).await?;
+    assert_eq!(
+        queues(host, "verify").await?,
+        (4, 2),
+        "that changes nothing"
+    );
+    host.unchoose("home", "github", Who::Everyone).await?;
+    let left = host.waiting("home", "verify").await?;
+    assert_eq!(
+        (left.len(), &*left[0].author),
+        (1, "sam"),
+        "Sam is still chosen"
+    );
     Ok(())
 }

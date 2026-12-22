@@ -2,10 +2,12 @@
 //! GitHub and the service that receives comments are stand-ins.
 
 use orchard_core::{
-    ExecutionRoute, RoutePolicy, Subscription, Trigger, delivery::Interest, handoff::Blocked,
+    Budget, ExecutionRoute, RoutePolicy, Subscription, Trigger, delivery::Interest,
+    handoff::Blocked,
 };
 use orchard_store::{
-    Act, ActionOutcome, Change, Progress, Reach::HostOnly, Recorded, Replaced, Saved, Store, Worker,
+    Act, ActionOutcome, Change, Progress, Reach::HostOnly, Recorded, Replaced, Saved, Store, Who,
+    Worker,
 };
 use sqlx::Result;
 use std::{
@@ -25,7 +27,7 @@ const CLAUDE: RoutePolicy = RoutePolicy {
     provider_allowed: true,
     data_allowed: true,
     grant_active: true,
-    budget_available: true,
+    budget: Budget::NoLimit,
     balanced: true,
 };
 
@@ -150,7 +152,7 @@ async fn a_pull_request_keeps_moving_when_its_worker_dies() -> Result<()> {
         ..change("3", "comment_added", "", "Does this cover ramps?")
     };
     host.record(sam).await?;
-    host.choose("home", "github", "sam").await?;
+    host.choose("home", "github", Who::Account("sam")).await?;
     assert_eq!(host.send_chosen("home", "verify", CLAUDE).await?, 0);
     let held = host.held("home", "verify").await?;
     assert_eq!((held.len(), &*held[0].value), (1, "Does this cover ramps?"));

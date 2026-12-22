@@ -23,13 +23,13 @@ Accepted by Drew on 2026-12-21. This covers two things only: sending PR comments
 | ChatGPT plan or Google plan | Balanced | Yes |
 | API key | Balanced | Yes |
 
-Balanced sends comments only from people the owner chose, within a budget, and asks again after 10 automatic batches without a new commit. Nobody is chosen at first. The [comment rules](../proposals/initiative-c/README.md#when-someone-comments-on-a-pr) and [failure rules](../proposals/initiative-c/README.md#when-a-worker-fails) give the details. A shared job never runs on a personal plan under either setting.
+Balanced sends comments only from people the owner chose, and asks again after 10 automatic batches without a new commit. Nobody is chosen at first. The owner can add single accounts or pick Everyone for a connection. The owner also decides on a budget, either a limit or No limit on purpose. Until then nothing starts by itself. A spent budget stops all work on that account. The [comment rules](../proposals/initiative-c/README.md#when-someone-comments-on-a-pr) and [failure rules](../proposals/initiative-c/README.md#when-a-worker-fails) give the details. A shared job never runs on a personal plan under either setting.
 
 **Why a Claude subscription always asks.** This is Orchard's choice. Anthropic's terms do not state this exact rule. Its consumer terms bar automated access unless it uses an API key or Anthropic explicitly permits it. It permits this in its own tools, and we found nothing that extends that to another tool doing the same job. A tap keeps the owner as the one asking.
 
 **Why the others can be automatic.** OpenAI and Google both document a local tool running their agent on the owner's own plan. Neither mentions a run that starts because someone else commented, so the owner chooses whose comments count. API terms are built for automation.
 
-**Why every account needs chosen people.** A comment is untrusted text that can steer an agent, whoever pays.
+**Why every account needs chosen people.** A comment is untrusted text that can steer an agent, whoever pays. Everyone includes bots and, on a public repository, strangers. That is the owner's choice to make, so it is never the default and never assumed from a missing name.
 
 The setting belongs to the account, not the task. Moving a task to another account applies that account's setting.
 

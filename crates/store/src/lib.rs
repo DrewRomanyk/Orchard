@@ -4,6 +4,7 @@ mod events;
 mod workers;
 
 pub use actions::{Act, Outcome as ActionOutcome};
+pub use comments::Who;
 pub use events::{Change, CheckResult, Head, Recorded, Saved, Snapshot, Watch};
 pub use workers::{Batch, Progress, Reach, Replaced, Worker};
 

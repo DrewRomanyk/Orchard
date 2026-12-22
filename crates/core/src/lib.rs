@@ -44,6 +44,17 @@ pub enum Disposition {
     EligibleForDispatch,
 }
 
+/// What the owner decided this account may spend.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Budget {
+    /// Not decided yet. The owner can still start work, but nothing starts by itself.
+    NotSet,
+    /// The owner chose to have no limit.
+    NoLimit,
+    Left,
+    Spent,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct RoutePolicy {
     pub route: ExecutionRoute,
@@ -51,7 +62,7 @@ pub struct RoutePolicy {
     pub provider_allowed: bool,
     pub data_allowed: bool,
     pub grant_active: bool,
-    pub budget_available: bool,
+    pub budget: Budget,
     /// The owner's setting for this account. False means Ask me.
     pub balanced: bool,
 }
@@ -62,7 +73,7 @@ impl RoutePolicy {
             && self.provider_allowed
             && self.data_allowed
             && self.grant_active
-            && self.budget_available)
+            && self.budget != Budget::Spent)
         {
             return Disposition::Block;
         }
@@ -73,6 +84,9 @@ impl RoutePolicy {
         };
         match (self.route, trigger) {
             (ExecutionRoute::PersonalSubscription(_), Trigger::SharedJob) => Disposition::Block,
+            (_, trigger) if self.budget == Budget::NotSet && trigger != Trigger::OwnerRequest => {
+                Disposition::Inbox
+            }
             // Ask me means ask, even where other automatic work is allowed.
             (_, Trigger::Replacement | Trigger::ChosenComment)
                 if !(self.balanced && may_start_itself) =>
@@ -102,7 +116,7 @@ mod tests {
             provider_allowed: true,
             data_allowed: true,
             grant_active: true,
-            budget_available: true,
+            budget: Budget::Left,
             balanced: true,
         }
     }
@@ -135,6 +149,52 @@ mod tests {
             assert!(!asks(key, true));
             assert!(asks(key, false), "Ask me also covers an API key");
         }
+    }
+
+    #[test]
+    fn nothing_starts_itself_until_the_owner_decides_on_a_budget() {
+        let route = ExecutionRoute::Managed {
+            allow_automatic: true,
+        };
+        for (budget, expected) in [
+            (Budget::NotSet, Disposition::Inbox),
+            (Budget::NoLimit, Disposition::EligibleForDispatch),
+            (Budget::Left, Disposition::EligibleForDispatch),
+            (Budget::Spent, Disposition::Block),
+        ] {
+            let policy = RoutePolicy {
+                budget,
+                ..allowed(route)
+            };
+            for trigger in [
+                Trigger::SharedJob,
+                Trigger::ExternalMessage,
+                Trigger::FollowUp,
+                Trigger::Replacement,
+                Trigger::ChosenComment,
+            ] {
+                assert_eq!(policy.evaluate(trigger), expected, "{budget:?} {trigger:?}");
+            }
+            let by_owner = match budget {
+                Budget::Spent => Disposition::Block,
+                _ => Disposition::EligibleForDispatch,
+            };
+            assert_eq!(
+                policy.evaluate(Trigger::OwnerRequest),
+                by_owner,
+                "{budget:?}"
+            );
+        }
+        let claude = RoutePolicy {
+            budget: Budget::NoLimit,
+            ..allowed(ExecutionRoute::PersonalSubscription(Subscription::Claude))
+        };
+        let answer = claude.evaluate(Trigger::ChosenComment);
+        assert_eq!(
+            answer,
+            Disposition::Inbox,
+            "no limit does not unlock Claude"
+        );
     }
 
     #[test]
@@ -199,7 +259,7 @@ mod tests {
                     ..yes
                 },
                 RoutePolicy {
-                    budget_available: false,
+                    budget: Budget::Spent,
                     ..yes
                 },
             ] {

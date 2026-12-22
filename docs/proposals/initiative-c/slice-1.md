@@ -56,6 +56,7 @@ Three choices to know about:
 | 5. Handoff | 26, all noticed | "One automatic revive, then ask" needed a definition. A worker the Host started may be replaced automatically only if it saved changed files. Ask me also covers API accounts. A security check found gaps in both. The Claude rule lives in `core`, so no setting or caller can turn it off. |
 | 6. Comments | 26, all noticed | A comment written before its author was chosen stays with Drew. A batch keeps its number when a new worker takes it over, or a handoff would reset the count. A tapped comment does not use up the 10. |
 | 7. The whole journey | 14 new, all noticed | The random orders and killed processes also catch the ordering and crash rules of PRs 3 and 4 by themselves. They use one space and correct input, so the named cases are still needed for the rest. Each run counts how often it reached a crash, a blocked handoff or a repeat send, and fails if that is rare. |
+| 8. Everyone and budgets | 13 new, all noticed | Drew asked for both on 2026-12-21. Everyone is stored as its own flag, because an empty name could otherwise let everybody in. A budget is not set, no limit, left or spent. Before this, a missing budget also blocked a tap from Drew, which the design never said. |
 
 ## Review and stopping
 

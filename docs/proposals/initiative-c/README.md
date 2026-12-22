@@ -41,7 +41,7 @@ Handling review comments is normal work for a worker. The setting decides whethe
 | **Ask me** | Always on | Optional |
 | **Balanced** | Not available | Default |
 
-**Balanced** sends comments and reviews from people Drew has chosen. Nobody is chosen at first, so it asks until Drew adds someone. Then the size of the request decides who owns it:
+**Balanced** sends comments and reviews from people Drew has chosen. Nobody is chosen at first, so it asks until Drew adds someone or picks Everyone for that connection. Then the size of the request decides who owns it:
 
 | The comment asks for | Who owns it |
 |---|---|
@@ -51,7 +51,7 @@ Handling review comments is normal work for a worker. The setting decides whethe
 
 - After a tap on a Claude subscription, the same ownership rules apply. One tap sends every comment on screen and starts a worker if none is running. Anything that arrives later waits for the next tap.
 - A comment from anyone Drew has not chosen always asks. So does the next batch after 10 automatic batches without a new commit, which stops two bots replying to each other. A batch is everything waiting when the worker next takes messages, so a review with 12 comments counts once.
-- A budget must be set and expiry applies, as in [dispatch policy](../../decisions/003-dispatch.md). Without a budget it asks.
+- Drew sets a budget or picks No limit, and expiry applies, as in [dispatch policy](../../decisions/003-dispatch.md). Until then, it asks.
 - A comment is information, never permission. It cannot approve a design, add a grant or release anything, whoever wrote it.
 - The Host cannot tell from a comment whether it hides a design change. The worker and Lead judge that. What backs them up is the verify phase, which checks the result against the approved acceptance cases, and the Host, which refuses unapproved design edits.
 - The setting follows the account doing the work. If a task moves from Codex to Claude, it goes back to Ask me.
@@ -191,7 +191,7 @@ PostgreSQL would need a different cursor. Its sequence numbers can commit out of
 | Design edits | Approval is a status on the document that real changes revoke. A preference from manual approval to Lead decides, with the Lead handling small changes. | The edit rules above. Drew confirmed them, the two fixed rows and Balanced as the default. |
 | Worker failure | Depends on the error. Revive when that is likely to work and within policy. Do not break Claude's policy. | The failure rules above, confirmed. |
 | Work titles | A setting on the space, titles by default. Personal and work will be separate Orchards. | Done. Several Hosts in one Inbox moves out of the first version. |
-| PR comments | Balanced by default, except on a Claude subscription. Leads own nits. A design change goes to the project Lead, then Drew. Count batches, not comments. Automatic revive follows the same setting. | The comment and failure rules above. **Orchard's addition:** Balanced asks until Drew chooses whose comments count. |
+| PR comments | Balanced by default, except on a Claude subscription. Leads own nits. A design change goes to the project Lead, then Drew. Count batches, not comments. Automatic revive follows the same setting. | The comment and failure rules above. **Orchard's additions, confirmed by Drew:** Balanced asks until Drew chooses whose comments count and decides on a budget. Everyone and No limit are both allowed choices. |
 
 Drew approved building [slice 1](slice-1.md) on 2026-12-21. That does not connect an account, run a real agent or release anything. Until slice 2 the store keeps its stricter rule that any new revision cancels pending work.
 

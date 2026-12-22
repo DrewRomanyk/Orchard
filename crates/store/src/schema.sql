@@ -123,11 +123,18 @@ CREATE TABLE IF NOT EXISTS actions (
     CHECK ((receipt IS NOT NULL) = (state = 'landed'))
 ) STRICT;
 
--- Whose comments may send themselves. Choosing someone covers what they write from then on.
+-- Whose comments may send themselves. Choosing covers what is written from then on.
+-- Everyone is its own flag, so a missing name can never mean everyone.
 CREATE TABLE IF NOT EXISTS chosen_people (
     space TEXT NOT NULL,
     connection TEXT NOT NULL,
-    author TEXT NOT NULL CHECK (author <> ''),
+    author TEXT NOT NULL,
+    everyone INTEGER NOT NULL CHECK (everyone = (author = '')),
     since INTEGER NOT NULL,
     PRIMARY KEY (space, connection, author)
 ) STRICT;
+
+CREATE VIEW IF NOT EXISTS chosen_events AS
+SELECT e.space, e.seq FROM events e WHERE e.author <> '' AND EXISTS (
+    SELECT 1 FROM chosen_people p WHERE p.space = e.space AND p.connection = e.connection
+    AND (p.everyone = 1 OR p.author = e.author) AND e.seq > p.since);
