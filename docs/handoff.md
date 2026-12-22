@@ -107,6 +107,9 @@ None of this is built yet.
 - **The first task is fine, but the UI comes first.** Drew finds it not good enough and wants more mocks, with Codex, Claude, T3 Code and Chrome as inspiration. They may change the contracts.
 - **Linux** is needed too.
 - **Agents on an API key count as much as those on a plan.**
+- **Accounts through a gateway** are missing: the adapters leave out the owner's tool settings and pass no such variables. It needs an account type that names the gateway and how to get its token.
+- **Three [UI mocks](proposals/ui/README.md) are ready to compare.** pnpm and the reminder to read the brief again are being built on a branch.
+- **Open:** whether a Claude Lead that Drew started may start Claude workers. The Lead recommends yes, with limits.
 - **pnpm, not npm.** It was pinned at first, removed while there was no JavaScript package, and should have come back with the web client.
 
 Decisions 3 to 7 were explained again and are still open.

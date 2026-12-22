@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orchard, three directions</title>
+<style>
+/* A disposable mock. Bark, frost, paper, plum, leaf and sky are the whole palette. */
+:root {
+  --bark: light-dark(#20262d, #e8ecf1); --soft: light-dark(#59636f, #a3aebb);
+  --frost: light-dark(#eef1f5, #15191f); --paper: light-dark(#ffffff, #1d232b); --lift: light-dark(#f7f9fb, #242b35);
+  --wire: light-dark(#d5dce4, #353e4a); --edge: light-dark(#8593a2, #718092);
+  --plum: light-dark(#8a2c62, #f09cc8); --plumwash: light-dark(#fbeaf3, #3b2231); --onplum: light-dark(#ffffff, #2a1020);
+  --leaf: light-dark(#26704b, #83d3a8); --leafwash: light-dark(#e3f3ea, #1c3529);
+  --sky: light-dark(#245fa3, #90bff5); --skywash: light-dark(#e3eefa, #1d3048);
+  --red: light-dark(#a4312a, #ffaca4); --redwash: light-dark(#fcebe9, #40211f);
+  --sans: "Avenir Next", Seravek, "Segoe UI", system-ui, sans-serif; --mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.45 var(--sans); color: var(--bark); font-variant-numeric: tabular-nums; }
+h1, h2, h3, p, ul, ol, pre, dl, dd, fieldset { margin: 0; padding: 0; } ul, ol { list-style: none; } fieldset { border: 0; min-width: 0; }
+h2 { font-size: 19px; line-height: 1.25; font-weight: 600; letter-spacing: -.01em; text-wrap: balance; } h3 { font-size: 13px; font-weight: 600; }
+button, input, textarea { font: inherit; color: inherit; } button { cursor: pointer; background: none; border: 0; padding: 0; text-align: left; }
+:focus-visible { outline: 2px solid var(--sky); outline-offset: 1px; } .soft { color: var(--soft); } .mono { font-family: var(--mono); font-size: 12.5px; }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+.pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 4px 0 12px; }
+.pick [role=tablist] { display: flex; gap: 2px; background: var(--frost); padding: 3px; border-radius: 9px; }
+.pick [role=tab] { padding: 6px 12px; border-radius: 7px; font-weight: 600; } .pick [aria-selected=true] { background: var(--paper); box-shadow: 0 0 0 1px var(--wire); }
+.pick p { flex: 1 1 240px; font-size: 13px; color: var(--soft); }
+.full .pick { padding: 8px 14px; border-bottom: 1px solid var(--wire); background: var(--paper); }
+
+.app { container: app / inline-size; height: 700px; background: var(--frost); border: 1px solid var(--wire); border-radius: 12px; overflow: hidden; position: relative; }
+.full .app { border: 0; border-radius: 0; }
+.frame { height: 100%; display: grid; min-height: 0; } .col { min-width: 0; min-height: 0; display: flex; flex-direction: column; } .scroll { overflow: auto; min-height: 0; flex: 1; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 34px; padding: 5px 13px; border-radius: 8px; border: 1px solid var(--edge); background: var(--paper); font-weight: 600; font-size: 13.5px; }
+.btn:hover { background: var(--lift); } .btn.go { background: var(--plum); border-color: var(--plum); color: var(--onplum); } .btn.go:hover { filter: brightness(1.1); } .btn[disabled] { opacity: .5; cursor: default; }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .link { color: var(--sky); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; padding: 4px 0; }
+.g { width: 16px; height: 16px; flex: none; display: block; } .spin { transform-origin: 8px 8px; animation: turn 2.4s linear infinite; } @keyframes turn { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+.count { min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--plum); color: var(--onplum); font-size: 12px; font-weight: 700; text-align: center; line-height: 20px; }
+
+.brand { font-size: 16px; font-weight: 700; letter-spacing: -.02em; }
+.side { background: var(--frost); border-right: 1px solid var(--wire); } .side .head { padding: 12px 14px 8px; display: flex; justify-content: space-between; align-items: center; }
+.group { padding: 10px 8px 2px; } .group > h3 { padding: 0 8px 4px; color: var(--soft); display: flex; justify-content: space-between; align-items: center; }
+.row { width: 100%; display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 1px 9px; align-items: center; padding: 7px 8px; border-radius: 8px; }
+.row:hover { background: color-mix(in srgb, var(--wire) 45%, transparent); } .row.on { background: var(--paper); box-shadow: 0 0 0 1px var(--wire); }
+.row b { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .row small { grid-column: 2; font-size: 12.5px; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row.child { padding-left: 18px; } .row.wants small { color: var(--plum); font-weight: 600; }
+
+/* One task, the same everywhere */
+.detail { padding: 18px 20px 28px; display: grid; gap: 16px; align-content: start; grid-template-columns: minmax(0, 1fr); }
+.says { display: flex; gap: 8px; align-items: center; font-weight: 600; font-size: 13.5px; } .says.plum { color: var(--plum); } .says.sky { color: var(--sky); } .says.leaf { color: var(--leaf); }
+.steps { display: flex; gap: 4px; } .steps li { flex: 1; font-size: 12.5px; color: var(--soft); border-top: 3px solid var(--wire); padding-top: 5px; } .steps .past { border-color: var(--leaf); } .steps .at { border-color: var(--sky); color: var(--bark); font-weight: 600; } .steps .at.plum { border-color: var(--plum); }
+.box { display: grid; gap: 12px; } .opts { display: grid; gap: 6px; }
+.opt { display: grid; grid-template-columns: 18px 1fr; gap: 2px 10px; padding: 10px 12px; border: 1px solid var(--wire); border-radius: 9px; background: var(--paper); cursor: pointer; } .opt:has(:checked) { border-color: var(--plum); box-shadow: inset 0 0 0 1px var(--plum); } .opt input { margin: 3px 0 0; accent-color: var(--plum); } .opt span { grid-column: 2; color: var(--soft); font-size: 13px; }
+.said { border-left: 3px solid var(--edge); padding-left: 12px; } .tabs { display: flex; gap: 16px; border-bottom: 1px solid var(--wire); } .tabs button { padding: 6px 0 8px; color: var(--soft); font-weight: 600; font-size: 13.5px; } .tabs [aria-selected=true] { color: var(--bark); box-shadow: 0 2px 0 var(--bark); }
+.facts { display: grid; gap: 0; } .facts li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid var(--wire); } .facts li:first-child { border: 0; } .ok { color: var(--leaf); font-weight: 600; } .bad { color: var(--red); font-weight: 600; }
+.diff { border: 1px solid var(--wire); border-radius: 9px; overflow: hidden; background: var(--paper); } .diff h3 { padding: 8px 12px; border-bottom: 1px solid var(--wire); display: flex; justify-content: space-between; gap: 10px; } .diff pre { font: 12.5px/1.6 var(--mono); overflow-x: auto; padding: 6px 0; } .diff i { font-style: normal; display: block; padding: 0 12px; white-space: pre; min-width: max-content; } .diff .a { background: var(--leafwash); } .diff .r { background: var(--redwash); }
+.log li { display: grid; grid-template-columns: 46px 1fr; gap: 8px; padding: 4px 0; } .log time { color: var(--soft); }
+.say { display: flex; gap: 8px; align-items: center; background: var(--paper); border: 1px solid var(--edge); border-radius: 11px; padding: 5px 5px 5px 12px; } .say input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; min-height: 32px; } .say:focus-within { outline: 2px solid var(--sky); }
+.field h3 { color: var(--soft); } .field { display: grid; gap: 3px; }
+
+/* A. Lead first */
+.A { grid-template-columns: 216px minmax(0, 1fr) 330px; } .A.open { grid-template-columns: 216px minmax(0, 1fr) minmax(0, 1.15fr); } .A .chat { background: var(--paper); } .A .pane { border-left: 1px solid var(--wire); background: var(--lift); }
+.talk { max-width: 680px; margin: 0 auto; padding: 22px 22px 10px; display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); } .you { justify-self: end; max-width: 82%; background: var(--frost); border-radius: 14px 14px 4px 14px; padding: 9px 14px; } .lead { display: grid; gap: 10px; }
+.card { border: 1px solid var(--wire); border-radius: 11px; padding: 6px; } .card.pad { padding: 14px; } .card.asks { border-color: var(--plum); background: var(--plumwash); }
+.foot { padding: 10px 22px 14px; } .foot .say { max-width: 636px; margin: 0 auto; } .bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 9px 16px; border-bottom: 1px solid var(--wire); min-height: 46px; } .only { display: none; }
+
+/* B. Workspace */
+.B { grid-template-columns: 276px minmax(0, 1fr); } .strip { display: flex; align-items: end; gap: 2px; padding: 7px 8px 0; background: var(--frost); overflow-x: auto; flex: none; } .tab { display: flex; align-items: center; flex: 0 1 210px; min-width: 104px; border-radius: 9px 9px 0 0; } .tab > button:first-child { display: flex; gap: 8px; align-items: center; min-width: 0; flex: 1; padding: 8px 4px 9px 11px; } .tab b { font-weight: 550; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .tab.on { background: var(--paper); } .tab .x { width: 24px; height: 24px; border-radius: 6px; margin-right: 6px; text-align: center; color: var(--soft); } .tab .x:hover { background: var(--wire); }
+.B .main { background: var(--frost); } .split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); background: var(--paper); } .split.one { grid-template-columns: minmax(0, 1fr); } .split .right { border-left: 1px solid var(--wire); background: var(--lift); } .find { margin: 0 10px 4px; display: flex; justify-content: space-between; border: 1px solid var(--wire); background: var(--paper); border-radius: 8px; padding: 6px 10px; color: var(--soft); }
+dialog { border: 1px solid var(--wire); border-radius: 13px; padding: 8px; width: min(520px, 92%); background: var(--paper); color: var(--bark); position: absolute; top: 64px; margin: 0 auto; box-shadow: 0 18px 60px rgb(10 20 40 / .28); } dialog input { width: 100%; border: 0; outline: 0; background: none; padding: 9px 10px; font-size: 16px; border-bottom: 1px solid var(--wire); margin-bottom: 6px; }
+
+/* C. Control room */
+.C { grid-template-rows: auto minmax(0, 1fr); } .C .bar { background: var(--paper); } .limits { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; } .limits span { display: flex; gap: 7px; align-items: center; } .limits meter { width: 54px; height: 8px; }
+.room { overflow: auto; padding: 16px; display: grid; gap: 16px; align-content: start; grid-auto-rows: max-content; grid-template-columns: minmax(0, 1fr); } .desk { display: grid; grid-template-columns: 250px minmax(0, 1fr); background: var(--paper); border: 1px solid var(--wire); border-radius: 12px; overflow: hidden; } .desk .queue { border-right: 1px solid var(--wire); background: var(--lift); padding: 8px; } .desk .queue h3 { padding: 6px 8px; display: flex; justify-content: space-between; }
+.wires { background: var(--paper); border: 1px solid var(--wire); border-radius: 12px; padding: 12px 16px 14px; } .axis, .wire { display: grid; grid-template-columns: 230px minmax(0, 1fr); align-items: center; } .axis { color: var(--soft); font-size: 12.5px; } .axis div { position: relative; height: 20px; } .axis div span { position: absolute; transform: translateX(-50%); } .axis div span:first-child { transform: none; }
+.wire { width: 100%; border-radius: 8px; } .wire:hover, .wire.on { background: var(--frost); } .wire .name { display: flex; gap: 9px; align-items: center; padding: 0 10px 0 6px; min-width: 0; } .wire b { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .run { position: relative; height: 38px; background: linear-gradient(var(--wire), var(--wire)) 0 50% / 100% 1px no-repeat; }
+.seg { position: absolute; top: 8px; height: 22px; border-radius: 6px; font-size: 12px; line-height: 22px; padding: 0 7px; overflow: hidden; white-space: nowrap; background: var(--leafwash); color: var(--leaf); font-weight: 600; } .seg.live { background: var(--sky); color: var(--paper); border-radius: 6px 0 0 6px; } .seg.you { background: repeating-linear-gradient(135deg, var(--plumwash) 0 6px, transparent 6px 9px), var(--paper); color: var(--plum); box-shadow: inset 0 0 0 1px var(--plum); } .seg.idle { background: var(--frost); color: var(--soft); box-shadow: inset 0 0 0 1px var(--wire); } .now { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--bark); opacity: .5; }
+
+@container app (max-width: 1040px) {
+  .A { grid-template-columns: minmax(0, 1fr) 270px; } .A.open { grid-template-columns: minmax(0, 1fr); } .A .side, .A.open .chat { display: none; } .A .only { display: inline-block; } .B { grid-template-columns: 206px minmax(0, 1fr); } .split { grid-template-columns: minmax(0, 1fr); } .split .right { display: none; } .desk { grid-template-columns: 218px minmax(0, 1fr); } .axis, .wire { grid-template-columns: 200px minmax(0, 1fr); }
+}
+@container app (max-width: 600px) {
+  .A { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; } .A .pane { border: 0; border-top: 1px solid var(--wire); max-height: 190px; } .A.open { grid-template-rows: minmax(0, 1fr); } .A.open .pane { max-height: none; } .B { grid-template-columns: minmax(0, 1fr); grid-template-rows: 150px minmax(0, 1fr); } .B .side { border-right: 0; border-bottom: 1px solid var(--wire); } .desk, .axis, .wire { grid-template-columns: minmax(0, 1fr); } .desk .queue { border-right: 0; border-bottom: 1px solid var(--wire); } .axis > span { display: none; } .wire .name { padding-top: 8px; } .detail { padding: 16px 14px 24px; }
+}
+</style>
+</head>
+<body>
+<div class="pick">
+  <div role="tablist" aria-label="Direction" id="pick"></div>
+  <p id="about"></p>
+  <button class="link" data-do="reset">Start over</button>
+</div>
+<div class="app" id="app"></div>
+<script>
+const NOW = 140, END = 160, PHASES = ["Design", "Build", "Verify", "Review"];
+const NEEDS = ["question", "result", "design"];
+const WORDS = { working: "Working", question: "Asks you", result: "Ready to review", design: "Design to approve", paused: "Paused", waiting: "Waiting", done: "Accepted" };
+const TONE = { working: "sky", question: "plum", result: "plum", design: "plum", done: "leaf" };
+const ABOUT = {
+  A: ["Lead first", "You talk to the Lead. It splits the work, starts workers and brings you what only you can decide."],
+  B: ["Workspace", "Every task is a tab. You move between projects and tasks yourself, and the Lead is one of the tabs."],
+  C: ["Control room", "Everything that runs on one screen, over time. What needs you sits on top, one after the other."],
+};
+const fresh = () => ({
+  view: "A", sel: null, focus: "find", tab: "lead", tabs: ["lead", "find", "migrate"], part: "Summary", choice: "ubuntu", draft: "",
+  tasks: {
+    checks: { project: "Orchard", parent: "Run on Linux", title: "Run checks in a Linux sandbox", state: "working", at: 1, by: "Claude Code, Opus 5.6", now: "Testing that a check cannot reach the network", segs: [[0, 20, "Design"], [35, NOW, "Build", "live"]] },
+    find: { project: "Orchard", parent: "Run on Linux", title: "Find programs on Linux", state: "question", at: 1, by: "Antigravity, Gemini 4 Neon", now: "Which Linux versions must work?", segs: [[0, 20, "Design"], [35, 96, "Build"], [96, NOW, "Asks you", "you"]] },
+    ci: { project: "Orchard", parent: "Run on Linux", title: "Build for Linux on every change", state: "waiting", at: 1, by: "Not started", now: "Starts after the sandbox is accepted", segs: [[0, 20, "Design"]] },
+    migrate: { project: "Orchard", title: "Open data from older versions", state: "result", at: 3, by: "Claude Code, Opus 5.6", now: "8 files changed, all checks passed", segs: [[5, 88, "Build"], [88, 118, "Verify"], [118, NOW, "Review", "you"]] },
+    model: { project: "Orchard", title: "Show which model did the work", state: "working", at: 2, by: "Antigravity, Gemini 4 Neon", now: "Comparing the page with three real runs", segs: [[40, 101, "Build"], [101, NOW, "Verify", "live"]] },
+    visitor: { project: "Orchard", title: "Say what a new visitor should do first", state: "design", at: 0, by: "Written by the Lead", now: "Version 1 is ready to read", segs: [[60, 75, "Design"], [75, NOW, "To approve", "you"]] },
+    pnpm: { project: "Orchard", title: "Install web packages with pnpm", state: "done", at: 4, by: "Claude Code, Opus 5.6", now: "On branch orchard/pnpm", segs: [[0, 50, "Build"], [50, 72, "Verify"]] },
+    hours: { project: "Tide", title: "Show hours in long durations", state: "paused", at: 1, by: "Codex, GPT-6.3 Astra", now: "Usage limit, continues at 14:37", segs: [[10, 62, "Build"], [62, NOW, "Limit until 14:37", "idle"]] },
+  },
+  talk: [
+    { you: "Make Orchard run on my Linux boxes at work. Split it up, and keep at most three workers busy." },
+    { lead: "I split it into three tasks. The sandbox comes first, because building on every change needs it. You approved the designs at 9:35, and I started two workers.", show: "plan" },
+    { lead: "I answered two questions from workers with what the design already says. One needs you, because it decides which computers Orchard promises to support.", show: "ask" },
+  ],
+});
+let S = fresh();
+const T = id => S.tasks[id], ids = () => Object.keys(S.tasks), needs = () => ids().filter(id => NEEDS.includes(T(id).state));
+const safe = s => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+function glyph(state) {
+  const c = { working: "--sky", question: "--plum", result: "--plum", design: "--plum", done: "--leaf" }[state] || "--edge";
+  const ring = `<circle cx="8" cy="8" r="6" fill="none" stroke="var(${c})" stroke-width="1.6"`;
+  const full = `<circle cx="8" cy="8" r="7" fill="var(${c})"/>`, on = 'fill="none" stroke="var(--paper)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"';
+  const inside = {
+    working: `${ring} opacity=".3"/><path class="spin" d="M8 2a6 6 0 0 1 6 6" fill="none" stroke="var(${c})" stroke-width="2" stroke-linecap="round"/>`,
+    question: `${full}<path d="M6 6.3a2 2 0 1 1 2.7 1.9c-.5.2-.7.5-.7 1M8 11.6v.1" ${on}/>`,
+    result: `${full}<path d="M8 4.6v4.6M5.8 7.4 8 9.6l2.2-2.2M5.6 11.6h4.8" ${on}/>`,
+    design: `${full}<path d="M5.5 6h5M5.5 8.2h5M5.5 10.4h3" ${on}/>`,
+    done: `${ring}/><path d="m5.4 8.2 1.8 1.8 3.5-3.8" fill="none" stroke="var(${c})" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`,
+    paused: `${ring}/><path d="M6.6 5.8v4.4M9.4 5.8v4.4" stroke="var(${c})" stroke-width="1.6" stroke-linecap="round"/>`,
+    waiting: `${ring} stroke-dasharray="2.4 2.3"/>`,
+  }[state];
+  return `<svg class="g" viewBox="0 0 16 16" aria-hidden="true">${inside}</svg>`;
+}
+const row = (id, on, extra = "") => { const t = T(id); return `<li><button class="row ${on ? "on" : ""} ${NEEDS.includes(t.state) ? "wants" : ""} ${extra}" data-open="${id}" ${on ? 'aria-current="true"' : ""}>${glyph(t.state)}<b>${t.title}</b><small>${NEEDS.includes(t.state) ? WORDS[t.state] : t.now}</small></button></li>`; };
+const say = (where, hint) => `<form class="say" data-say="${where}"><label class="unseen" for="in-${where}">${hint}</label><input id="in-${where}" placeholder="${hint}" autocomplete="off" value="${where === "lead" ? safe(S.draft) : ""}"><button class="btn">Send</button></form>`;
+
+const QUESTION = () => `<div class="box"><fieldset class="opts"><legend class="unseen">Which Linux versions must work?</legend>
+  ${[["ubuntu", "Ubuntu 22.04 and 24.04", "What the Lead recommends, because the sandbox works on both. 24.04 needs one setting."], ["all", "Any Linux from the last four years", "Covers more computers. Adds a second kind of sandbox to build and test."]].map(([v, name, then]) => `<label class="opt"><input type="radio" name="linux" value="${v}" ${S.choice === v ? "checked" : ""}><b>${name}</b><span>${then}</span></label>`).join("")}
+  </fieldset><div class="acts"><button class="btn go" data-do="answer">Send this answer</button><span class="soft">The worker continues with it.</span></div></div>`;
+const DIFF = `<div class="diff"><h3><span class="mono">crates/store/src/upgrade.rs</span><span class="ok">+38</span></h3><pre><i class="a">+ /// Brings an older database to the present version, one step at a time.</i><i class="a">+ pub async fn upgrade(tx: &amp;mut Tx, from: u32) -&gt; Result&lt;()&gt; {</i><i class="a">+     for step in &amp;STEPS[from as usize..] {</i><i class="a">+         step.run(tx).await?;</i><i class="a">+     }</i><i class="a">+     Ok(())</i><i class="a">+ }</i></pre></div>
+<div class="diff"><h3><span class="mono">crates/store/src/lib.rs</span><span><span class="ok">+4</span> <span class="bad">−2</span></span></h3><pre><i>  let pool = options.connect_with(file).await?;</i><i class="r">- sqlx::raw_sql(SCHEMA).execute(&amp;pool).await?;</i><i class="a">+ keep_a_copy(file).await?;</i><i class="a">+ upgrade::run(&amp;pool).await?;</i><i>  Ok(Self(pool))</i></pre></div>`;
+const LOG = { find: [["10:31", "Read how Orchard finds programs on a Mac"], ["10:42", "Saved: programs found in /usr/bin and /usr/local"], ["10:36", "Asked the Lead where the tests belong. It answered from the design."], ["10:36", "Asked which Linux versions must work"]].map((l, i) => [["9:36", "9:58", "10:20", "10:36"][i], l[1]]) };
+const parts = {
+  Changes: t => t.at < 1 || t.state === "waiting" ? '<p class="soft">Nothing has changed yet. The first save will show up here.</p>' : DIFF,
+  Checks: t => t.at < 1 || t.state === "waiting" ? '<p class="soft">Checks run after the first save.</p>' : `<ul class="facts"><li>Rust tests, 512 <span class="ok">Passed</span></li><li>Page in the browser, 324 <span class="ok">Passed</span></li><li>Opens a copy of last week's data ${t.state === "result" || t.state === "done" ? '<span class="ok">Passed</span>' : '<span class="soft">Not run yet</span>'}</li></ul>`,
+  Log: (t, id) => `<ol class="log">${(LOG[id] || [["9:36", "Read the approved design"], ["10:05", "Saved the first working version"], ["11:18", t.now]]).map(([at, what]) => `<li><time>${at}</time><span>${what}</span></li>`).join("")}</ol>`,
+};
+function middle(id) {
+  const t = T(id);
+  if (t.state === "question") return `<div><p class="said">“The way programs are found differs between versions. I can finish for Ubuntu today. Supporting more needs a second way.”</p></div>${QUESTION()}`;
+  if (t.state === "result") return `<div class="box"><p>Orchard now opens data from every earlier version. It keeps a copy of the old file first.</p><p class="said">“Not tested with a database over 1 GB.” <span class="soft">A gap the worker named.</span></p><div class="acts"><button class="btn go" data-do="accept" data-id="${id}">Accept</button><button class="btn" data-do="back" data-id="${id}">Send back</button><span class="soft">Adds a branch. You merge it.</span></div></div>`;
+  if (t.state === "design") return `<div class="box"><div class="field"><h3>Outcome</h3><p>Somebody who opens an empty Orchard knows the first three steps without reading the README.</p></div><div class="field"><h3>Acceptance</h3><p>An empty page names the next step. It disappears once the step is done.</p></div><div class="field"><h3>Scope</h3><p>Only the empty states. No tour and no sample project.</p></div><div class="acts"><button class="btn go" data-do="approve" data-id="${id}">Approve version 1</button><button class="btn" data-do="edit">Edit</button></div></div>`;
+  if (t.state === "paused") return `<div class="box"><p>Codex reached its usage limit. The work so far is saved, and the same worker's task continues at 14:37.</p><div class="acts"><button class="btn" data-do="move" data-id="${id}">Continue with Antigravity now</button></div></div>`;
+  if (t.state === "working") return `<div class="box"><p><b>Now:</b> ${t.now}.</p>${say("worker", "Tell this worker something")}</div>`;
+  if (t.state === "done") return `<p>You accepted this. It is on the branch <span class="mono">orchard/${id === "pnpm" ? "pnpm" : "open-older-data"}</span>.</p>`;
+  return `<p>${t.now}.</p>`;
+}
+function detail(id, { more = true } = {}) {
+  const t = T(id), tone = TONE[t.state] || "";
+  const steps = PHASES.map((p, i) => `<li class="${i < t.at ? "past" : i === t.at ? "at " + tone : ""}" ${i === t.at ? 'aria-current="step"' : ""}>${p}</li>`).join("");
+  const at = S.part === "Summary" ? "Changes" : S.part;
+  return `<article class="detail"><div class="says ${tone}">${glyph(t.state)}${WORDS[t.state]}<span class="soft" style="font-weight:400">${t.by}</span></div><h2>${t.state === "question" ? "Which Linux versions must work?" : t.title}</h2>${t.state === "question" ? `<p class="soft">For the task “${t.title}”</p>` : ""}
+    <ol class="steps">${steps}</ol>${middle(id)}
+    ${more ? `<div class="tabs" role="tablist">${Object.keys(parts).map(p => `<button role="tab" aria-selected="${p === at}" data-part="${p}">${p}</button>`).join("")}</div><div>${parts[at](t, id)}</div>` : ""}</article>`;
+}
+function talk() {
+  const show = {
+    plan: () => `<ul class="card">${["checks", "find", "ci"].map(id => row(id, false)).join("")}</ul>`,
+    ask: () => T("find").state === "question" ? `<div class="card pad asks box"><h2>Which Linux versions must work?</h2>${QUESTION()}</div>` : `<div class="card pad"><p>${glyph("done").replace('class="g"', 'class="g" style="display:inline-block;vertical-align:-3px"')} You chose <b>${S.choice === "ubuntu" ? "Ubuntu 22.04 and 24.04" : "any Linux from the last four years"}</b>.</p></div>`,
+  };
+  return S.talk.map(m => m.you ? `<p class="you">${safe(m.you)}</p>` : `<div class="lead"><p>${m.lead}</p>${m.show ? show[m.show]() : ""}</div>`).join("");
+}
+const chat = () => `<div class="scroll" id="talk"><div class="talk">${talk()}</div></div><div class="foot">${say("lead", "Give the Lead work, or ask it something")}</div>`;
+
+const views = {
+  A() {
+    const open = S.sel, n = needs().length, live = ids().filter(id => ["working", "paused", "waiting"].includes(T(id).state));
+    return `<div class="frame A ${open ? "open" : ""}">
+      <nav class="col side" aria-label="Projects"><div class="head"><span class="brand">Orchard</span></div><div class="scroll">
+        <div class="group"><h3>Leads</h3><ul><li><button class="row on" aria-current="true">${glyph(n ? "question" : "done")}<b>Orchard</b><small>${n ? n + " need you" : "Nothing needs you"}</small></button></li><li><button class="row" data-open="hours">${glyph("paused")}<b>Tide</b><small>Paused until 14:37</small></button></li></ul></div>
+        <div class="group"><h3>Accepted today</h3><ul>${ids().filter(id => T(id).state === "done").map(id => row(id, open === id)).join("")}</ul></div></div></nav>
+      <main class="col chat"><div class="bar"><b>Orchard's Lead</b><span class="soft">Claude Code, up to 3 workers</span></div>${chat()}</main>
+      <aside class="col pane" aria-label="Work">${open ? `<div class="bar"><button class="link" data-do="close">Back to all work</button></div><div class="scroll">${detail(open)}</div>` : `<div class="scroll">
+        <div class="group"><h3>Needs you ${n ? `<span class="count">${n}</span>` : ""}</h3><ul>${needs().map(id => row(id)).join("") || '<li class="soft" style="padding:4px 8px">Nothing right now.</li>'}</ul></div>
+        <div class="group"><h3>Under way</h3><ul>${live.map(id => row(id)).join("")}</ul></div></div>`}</aside></div>`;
+  },
+  B() {
+    const at = S.tab, lead = at === "lead", tree = p => { let last; return ids().filter(id => T(id).project === p).map(id => { const t = T(id), head = t.parent && t.parent !== last ? `<li class="soft" style="padding:6px 8px 2px">${t.parent}</li>` : ""; last = t.parent; return head + row(id, at === id, t.parent ? "child" : ""); }).join(""); };
+    const tab = id => `<div class="tab ${at === id ? "on" : ""}"><button data-open="${id}" ${at === id ? 'aria-current="page"' : ""}>${id === "lead" ? "" : glyph(T(id).state)}<b>${id === "lead" ? "Lead" : T(id).title}</b></button>${id === "lead" ? "" : `<button class="x" data-shut="${id}" aria-label="Close ${T(id).title}">×</button>`}</div>`;
+    return `<div class="frame B"><nav class="col side" aria-label="Projects"><div class="head"><span class="brand">Orchard</span>${needs().length ? `<span class="count" title="Need you">${needs().length}</span>` : ""}</div><button class="find" data-do="find"><span>Find or do</span><span>⌘K</span></button><div class="scroll">
+        <div class="group"><h3>Orchard</h3><ul>${tree("Orchard")}</ul></div><div class="group"><h3>Tide</h3><ul>${tree("Tide")}</ul></div></div></nav>
+      <main class="col main"><div class="strip">${S.tabs.map(tab).join("")}</div><div class="split ${lead ? "one" : ""}">${lead ? `<div class="col">${chat()}</div>` : `<div class="col"><div class="scroll">${wide() ? detail(at, { more: false }) + `<div class="detail" style="padding-top:0"><h3>What happened</h3>${parts.Log(T(at), at)}</div>` : detail(at)}</div></div><div class="col right"><div class="scroll"><div class="detail"><div class="tabs" role="tablist">${["Changes", "Checks"].map(p => `<button role="tab" aria-selected="${p === (S.part === "Checks" ? "Checks" : "Changes")}" data-part="${p}">${p}</button>`).join("")}</div>${parts[S.part === "Checks" ? "Checks" : "Changes"](T(at), at)}</div></div></div>`}</div></main></div>
+      <dialog id="find"><label class="unseen" for="q">Find or do</label><input id="q" placeholder="Find a task, or type what to do" autocomplete="off"><ul id="hits"></ul></dialog>`;
+  },
+  C() {
+    const list = needs(), at = S.focus, pc = m => (m / END * 100).toFixed(2) + "%";
+    const wire = id => { const t = T(id); return `<button class="wire ${at === id ? "on" : ""}" data-open="${id}"><span class="name">${glyph(t.state)}<b>${t.title}</b></span><span class="run">${t.segs.map(([a, b, name, kind = ""]) => `<span class="seg ${kind}" style="left:${pc(a)};width:${pc(b - a)}" title="${name}">${b - a < 8 ? "" : name}</span>`).join("")}<span class="now" style="left:${pc(NOW)}"></span></span></button>`; };
+    return `<div class="frame C"><div class="bar"><span class="brand">Orchard</span><div class="limits"><span>Codex <meter min="0" max="100" low="60" high="90" optimum="0" value="100" aria-label="Codex, all used"></meter> back at 14:37</span><span>Claude <meter min="0" max="100" low="60" high="90" optimum="0" value="46" aria-label="Claude, 46 percent used"></meter> 46%</span><span>Antigravity <meter min="0" max="100" low="60" high="90" optimum="0" value="18" aria-label="Antigravity, 18 percent used"></meter> 18%</span></div></div>
+      <main class="room"><section class="desk"><div class="queue"><h3>Needs you ${list.length ? `<span class="count">${list.length}</span>` : ""}</h3><ul>${list.map(id => row(id, at === id)).join("") || '<li class="soft" style="padding:4px 8px">Nothing right now.</li>'}</ul></div>${detail(at, { more: !NEEDS.includes(T(at).state) || T(at).state === "result" })}</section>
+      <section class="wires" aria-label="Today"><div class="axis"><span>All projects, today</span><div>${[[0, "9:00"], [60, "10:00"], [120, "11:00"]].map(([m, w]) => `<span style="left:${pc(m)}">${w}</span>`).join("")}<span style="left:${pc(NOW)};color:var(--bark);font-weight:600">Now</span></div></div>${ids().map(wire).join("")}</section>
+      ${say("lead", "Give the Lead work, or ask it something")}</main></div>`;
+  },
+};
+const app = document.getElementById("app"), wide = () => app.clientWidth > 1040;
+function draw(keep = true) {
+  const id = document.activeElement?.id, tops = [...app.querySelectorAll(".scroll, .room")].map(e => e.scrollTop);
+  document.getElementById("pick").innerHTML = Object.entries(ABOUT).map(([k, [name]]) => `<button role="tab" aria-selected="${k === S.view}" data-view="${k}">${name}</button>`).join("");
+  document.getElementById("about").textContent = ABOUT[S.view][1];
+  app.innerHTML = views[S.view]();
+  if (keep) app.querySelectorAll(".scroll, .room").forEach((e, i) => { e.scrollTop = tops[i] || 0; });
+  if (id && app.querySelector("#" + CSS.escape(id))) app.querySelector("#" + CSS.escape(id)).focus();
+}
+function open(id) {
+  if (id === "lead") { S.tab = "lead"; return; }
+  if (S.view === "A") S.sel = id;
+  if (S.view === "B") { S.tab = id; if (!S.tabs.includes(id)) S.tabs.push(id); }
+  S.focus = id; S.part = "Summary";
+}
+function change(id, state, now, segs, reply) {
+  Object.assign(T(id), { state, now }); T(id).segs = segs(T(id).segs);
+  if (reply) S.talk.push({ lead: reply });
+  if (S.view === "C" && !NEEDS.includes(state)) S.focus = needs()[0] || id;
+}
+const last = (...seg) => segs => [...segs.slice(0, -1), ...seg];
+const acts = {
+  answer() { change("find", "working", "Continuing with your answer", last([96, 139, "Asked you", "idle"], [139, NOW, "Build", "live"]), "Thanks. I passed it on, and the worker is back at it."); },
+  accept(id) { change(id, "done", "Accepted, on its own branch", last([118, NOW, "Review"]), "You accepted “" + T(id).title + "”. It is on its own branch for you to merge."); T(id).at = 4; },
+  back(id) { change(id, "working", "Working on what you sent back", last([118, NOW, "Build", "live"])); T(id).at = 1; },
+  approve(id) { change(id, "waiting", "Starts when a worker is free", last([75, NOW, "Approved", "idle"]), "You approved “" + T(id).title + "”. I start it as soon as one of the three workers is free."); T(id).at = 1; },
+  move(id) { change(id, "working", "Continuing from the last save", last([62, 139, "Limit", "idle"], [139, NOW, "Build", "live"])); T(id).by = "Antigravity, Gemini 4 Neon"; },
+  close() { S.sel = null; }, reset() { const v = S.view; S = fresh(); S.view = v; }, edit() {}, find() {},
+};
+function hits(q = "") {
+  const all = [...ids().map(id => [T(id).title, WORDS[T(id).state], id]), ["Give the Lead work", "Opens the Lead", "lead"]];
+  document.getElementById("hits").innerHTML = all.filter(([a, b]) => (a + b).toLowerCase().includes(q.toLowerCase())).slice(0, 7).map(([a, b, id]) => `<li><button class="row" data-open="${id}">${glyph(id === "lead" ? "waiting" : T(id).state)}<b>${a}</b><small>${b}</small></button></li>`).join("") || '<li class="soft" style="padding:8px">Nothing by that name.</li>';
+}
+function find() { const d = document.getElementById("find"); if (!d) return; hits(); d.showModal(); document.getElementById("q").focus(); }
+document.addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) { if (e.target.id === "find") e.target.close(); return; }
+  const d = b.dataset;
+  if (d.view) { S.view = d.view; draw(false); }
+  else if (d.open) { open(d.open); draw(); }
+  else if (d.shut) { S.tabs = S.tabs.filter(x => x !== d.shut); if (S.tab === d.shut) S.tab = S.tabs.at(-1); draw(); }
+  else if (d.part) { S.part = d.part; draw(); }
+  else if (d.do === "find") find();
+  else if (d.do) { acts[d.do](d.id); draw(); if (d.do !== "close") toEnd(); }
+});
+const toEnd = () => { const t = document.getElementById("talk"); if (t) t.scrollTop = t.scrollHeight; };
+document.addEventListener("change", e => { if (e.target.name === "linux") S.choice = e.target.value; });
+document.addEventListener("input", e => { if (e.target.id === "q") hits(e.target.value); if (e.target.id === "in-lead") S.draft = e.target.value; });
+document.addEventListener("submit", e => {
+  e.preventDefault(); const i = e.target.querySelector("input"), text = i.value.trim(); if (!text) return;
+  if (e.target.dataset.say === "lead") { S.talk.push({ you: text }, { lead: "This is a mock, so nobody answers here. The real Lead would reply, or show you a plan to approve." }); S.draft = ""; if (S.view === "C") { S.view = "A"; S.sel = null; } draw(); toEnd(); }
+  else { i.value = ""; i.placeholder = "Sent. The worker reads it at its next step."; }
+});
+document.addEventListener("keydown", e => { if ((e.metaKey || e.ctrlKey) && e.key === "k" && S.view === "B") { e.preventDefault(); find(); } });
+if (window === window.top) { document.body.classList.add("full"); document.documentElement.style.colorScheme = "light dark";
+  const fit = () => { document.getElementById("app").style.height = Math.max(420, innerHeight - document.querySelector(".pick").offsetHeight) + "px"; };
+  addEventListener("resize", fit); setTimeout(fit); }
+const want = location.hash.slice(1).toUpperCase(); if (views[want]) S.view = want;
+let was = wide(); new ResizeObserver(() => { if (was !== wide()) { was = wide(); draw(); } }).observe(app);
+draw(); toEnd();
+</script>
+</body>
+</html>
