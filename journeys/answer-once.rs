@@ -1194,10 +1194,24 @@ async fn only_the_newest_of_two_results_for_one_commit_can_be_decided() -> Resul
             .await?,
     );
     let next = team.resume(build).await?;
-    let replaced = team.finish(&next.worker, next.after, "c1").await?;
+    let Progress::Saved(after) = team
+        .one
+        .save(&next.worker, saving(next.after, "c1"))
+        .await?
+    else {
+        panic!("not saved")
+    };
+    let attached = team
+        .one
+        .attach(&next.worker, "It works", "I ran it", "Silence");
+    assert_eq!(attached.await?, Attached::Done);
+    let replaced = team.finish(&next.worker, after, "c1").await?;
     assert_eq!(accept(&sent_back, 1).await?, outdated);
+    let counts = async || Ok::<_, sqlx::Error>(team.phase(build).await?.evidence[0].current);
+    assert!(counts().await?);
 
     done(team.approve(tap(), &team.task, 1, 1, &[]).await?);
+    assert!(!counts().await?, "the new approval overtook its result");
     let next = team.resume(build).await?;
     let newest = team.finish(&next.worker, next.after, "c1").await?;
     for publication in [1, 2] {
