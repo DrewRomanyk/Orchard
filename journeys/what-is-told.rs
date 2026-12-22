@@ -507,8 +507,12 @@ finish
     let second = text(&body["branch"]);
     place.git(&["branch", second, "main"]);
     let view = orchard.tap(&path, &body);
-    assert_eq!(phase(&view, BUILD)["delivery"]["state"], "failed");
-    assert_eq!(phase(&view, BUILD)["branch"], usual.as_str());
+    let delivery = &phase(&view, BUILD)["delivery"];
+    assert_eq!(delivery["state"], "failed");
+    // The reason is about the name that was tried last, and the usual one is still on offer.
+    assert!(text(&delivery["why"]).contains(second), "{delivery}");
+    let names = (&delivery["branch"], &delivery["otherName"]);
+    assert_eq!(names, (&json!(second), &json!(usual)));
     place.git(&["branch", "-m", second, "theirs"]);
     let view = orchard.tap(&path, &body);
     same(&view, second);

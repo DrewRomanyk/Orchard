@@ -172,10 +172,7 @@ impl Orchard {
             accounts: self.account_names().await?,
             head,
             owed: self.store.owed(SPACE).await?,
-            elsewhere: self
-                .store
-                .given_elsewhere(SPACE)
-                .await?
+            given: (self.store.given_branches(SPACE).await?)
                 .into_iter()
                 .collect(),
             kept: self.kept_folders().await?,
@@ -665,7 +662,7 @@ impl OwnerDesk for Orchard {
         if accepts {
             fault::point("accept recorded");
             // Before anyone hears of it, because the page then says that the branch is there.
-            self.give_result(&decision.result_id, None).await;
+            self.give_result(&decision.result_id).await;
         }
         self.changed();
         self.full_task(&view.summary.id).await
@@ -695,18 +692,19 @@ impl OwnerDesk for Orchard {
         let other = add.branch == show::other_name(&own, &add.result_id);
         let shown = result.is_some_and(|r| r.id == add.result_id);
         let tap = tap(owner, &add.request_id);
-        let holder = show::holder(&view.summary, position, &self.around(None).await?);
-        let offered = shown && (other || add.branch == holder);
+        let usual = show::usual(&view.summary, position, &self.around(None).await?);
+        let offered = shown && (other || add.branch == usual);
         if !offered && !self.store.was_made(tap).await? {
             return Err(Refusal::new(
                 Problem::Outdated,
                 "This is not the accepted result any more, or its branch has another name.",
             ));
         }
+        let _turn = self.turn_to_give(&view.summary.project).await;
+        self.look_for(&add.result_id, &add.branch).await?;
         let retry = self.store.retry_branch(tap, &add.result_id, &add.branch);
         if matches!(did(retry.await?)?, Did::Now(())) {
-            let name = other.then_some(&*add.branch);
-            self.give_result(&add.result_id, name).await;
+            self.give(&add.result_id).await;
         }
         self.changed();
         self.full_task(&view.summary.id).await

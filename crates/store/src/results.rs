@@ -237,8 +237,9 @@ impl Store {
         Ok(Tapped::Done(()))
     }
 
-    /// The owner wants this accepted result added to the repository now, as `branch`. Only the
-    /// Host can add it, so a repeat of the tap adds nothing.
+    /// The owner wants this accepted result added to the repository now, as `branch`. If it is not
+    /// there yet, every later try uses that name. Only the Host can add it, so a repeat of the tap
+    /// adds nothing.
     pub async fn retry_branch(
         &self,
         tap: Tap<'_>,
@@ -262,6 +263,17 @@ impl Store {
         let Some(project) = project else {
             return Ok(Refusal::Outdated.into());
         };
+        // Why another name failed says nothing about this one.
+        sqlx::query(
+            "INSERT INTO given(space,result,branch) VALUES (?,?,?)
+            ON CONFLICT(space,result) DO UPDATE SET branch=excluded.branch, problem=''
+            WHERE at IS NULL AND branch<>excluded.branch",
+        )
+        .bind(tap.space)
+        .bind(result)
+        .bind(branch)
+        .execute(&mut *tx)
+        .await?;
         tap.record(&mut tx, &what, result, Some(&project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))

@@ -96,32 +96,23 @@ CREATE TRIGGER IF NOT EXISTS feedback_insert AFTER INSERT ON feedback BEGIN
 END;
 
 -- Accepted commits on their way to the owner's repository. `at` is set once the branch is there.
--- Until then `problem` says why not.
+-- Until then `problem` says why not. `branch` is the name of it, and the owner's choice is written
+-- here before git is touched. So a Host that died in between goes on with the same name.
 CREATE TABLE IF NOT EXISTS given (
     space TEXT NOT NULL,
     result TEXT NOT NULL,
+    branch TEXT NOT NULL,
     at TEXT,
     problem TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (space, result),
     FOREIGN KEY (space, result) REFERENCES results (space, id)
 ) STRICT;
 
--- The accepted commits among them that are there under another name than their phase's branch,
--- because the owner chose that when something was in the way.
-CREATE TABLE IF NOT EXISTS given_elsewhere (
-    space TEXT NOT NULL,
-    result TEXT NOT NULL,
-    branch TEXT NOT NULL,
-    PRIMARY KEY (space, result),
-    FOREIGN KEY (space, result) REFERENCES given (space, result)
-) STRICT;
-
--- The last accepted commit of each phase that got to the owner's repository. `branch` is where it is,
--- or NULL if that is the phase's own branch. The next one goes to the same place.
+-- The last accepted commit of each phase that got to the owner's repository, and the branch it is
+-- on. The next one goes to the same place.
 CREATE VIEW IF NOT EXISTS last_given AS
-SELECT r.space, r.phase, r.files, e.branch FROM results r
+SELECT r.space, r.phase, r.files, g.branch FROM results r
 JOIN given g ON g.space = r.space AND g.result = r.id
-LEFT JOIN given_elsewhere e ON e.space = r.space AND e.result = r.id
 WHERE g.at IS NOT NULL AND NOT EXISTS (
     SELECT 1 FROM results n JOIN given h ON h.space = n.space AND h.result = n.id
     WHERE n.space = r.space AND n.phase = r.phase AND n.generation > r.generation

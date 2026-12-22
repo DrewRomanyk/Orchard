@@ -99,8 +99,10 @@ pub struct Owed {
     pub commit: String,
     /// The phase's last accepted commit that got there, if any.
     pub before: Option<String>,
-    /// The name of the branch with that one, if it is not the phase's own.
+    /// The branch that has that one.
     pub branch: Option<String>,
+    /// The branch that this one is going to be, once a try or a tap of the owner named it.
+    pub chosen: Option<String>,
     /// Why the last try failed. Empty if there was none.
     pub problem: String,
 }
@@ -109,8 +111,6 @@ pub struct Owed {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Given<'a> {
     There,
-    /// There as this branch, because the owner chose it over the phase's own.
-    Elsewhere(&'a str),
     Failed(&'a str),
 }
 
@@ -562,11 +562,12 @@ impl Store {
             String,
             Option<String>,
             Option<String>,
+            Option<String>,
             String,
         );
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT p.project, p.task, r.phase, r.generation, r.id, r.files, l.files, l.branch,
-            coalesce(g.problem,'')
+            g.branch, coalesce(g.problem,'')
             FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
             LEFT JOIN last_given l ON l.space=r.space AND l.phase=r.phase
             LEFT JOIN given g ON g.space=r.space AND g.result=r.id
@@ -579,7 +580,18 @@ impl Store {
         let rows = rows.into_iter();
         Ok(rows
             .map(
-                |(project, task, phase, generation, result, commit, before, branch, problem)| {
+                |(
+                    project,
+                    task,
+                    phase,
+                    generation,
+                    result,
+                    commit,
+                    before,
+                    branch,
+                    chosen,
+                    problem,
+                )| {
                     Owed {
                         project,
                         task,
@@ -589,6 +601,7 @@ impl Store {
                         commit,
                         before,
                         branch,
+                        chosen,
                         problem,
                     }
                 },
@@ -596,43 +609,41 @@ impl Store {
             .collect())
     }
 
-    /// The branch of each phase whose accepted work is not on the phase's own one.
-    pub async fn given_elsewhere(&self, space: &str) -> Result<Vec<(String, String)>> {
-        sqlx::query_as("SELECT phase, branch FROM last_given WHERE space=? AND branch IS NOT NULL")
+    /// The branch that has the last accepted work of each phase, by phase.
+    pub async fn given_branches(&self, space: &str) -> Result<Vec<(String, String)>> {
+        sqlx::query_as("SELECT phase, branch FROM last_given WHERE space=?")
             .bind(space)
             .fetch_all(&self.0)
             .await
     }
 
-    /// Whether the owner's repository has an accepted commit now. True if that is news.
-    pub async fn record_given(&self, space: &str, result: &str, given: Given<'_>) -> Result<bool> {
+    /// Whether the owner's repository has an accepted commit now, as this branch. True if that is
+    /// news.
+    pub async fn record_given(
+        &self,
+        space: &str,
+        result: &str,
+        branch: &str,
+        given: Given<'_>,
+    ) -> Result<bool> {
         let problem = match given {
             Given::Failed(why) => why,
-            Given::There | Given::Elsewhere(_) => "",
+            Given::There => "",
         };
-        let mut tx = self.write().await?;
         let recorded = sqlx::query(
-            "INSERT INTO given(space,result,at,problem)
-            VALUES (?1,?2,iif(?3='',strftime('%Y-%m-%dT%H:%M:%fZ','now'),NULL),?3)
-            ON CONFLICT(space,result) DO UPDATE SET at=excluded.at, problem=excluded.problem
+            "INSERT INTO given(space,result,at,problem,branch)
+            VALUES (?1,?2,iif(?3='',strftime('%Y-%m-%dT%H:%M:%fZ','now'),NULL),?3,?4)
+            ON CONFLICT(space,result) DO UPDATE SET at=excluded.at, problem=excluded.problem,
+                branch=excluded.branch
             WHERE at IS NULL AND (excluded.at IS NOT NULL OR problem<>excluded.problem)",
         )
         .bind(space)
         .bind(result)
         .bind(problem)
-        .execute(&mut *tx)
+        .bind(branch)
+        .execute(&self.0)
         .await?;
-        let news = recorded.rows_affected() == 1;
-        if let (true, Given::Elsewhere(branch)) = (news, given) {
-            sqlx::query("INSERT INTO given_elsewhere(space,result,branch) VALUES (?,?,?)")
-                .bind(space)
-                .bind(result)
-                .bind(branch)
-                .execute(&mut *tx)
-                .await?;
-        }
-        tx.commit().await?;
-        Ok(news)
+        Ok(recorded.rows_affected() == 1)
     }
 
     /// A folder of this run was moved aside as it was. True if that is news.

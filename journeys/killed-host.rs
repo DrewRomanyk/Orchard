@@ -701,3 +701,70 @@ fn a_slow_check_never_outlives_what_it_is_for() {
     gone(&third, "the end of Orchard");
     assert_eq!(place.processes(&[]), Vec::<String>::new());
 }
+
+/// Git has the accepted commit under the name that the owner chose, and the Host dies before it can
+/// write that down. The next one goes on with that name, whatever became of the usual one.
+#[test]
+fn a_branch_name_that_the_owner_chose_outlives_its_host() {
+    for freed in [false, true] {
+        let place = Place::new();
+        place.script(
+            "implement",
+            "write quiet.txt Hush.\ncall finish_phase {\"summary\": \"Quiet\", \"gaps\": []}\nfinish\n",
+        );
+        let host = Orchard::start_and_die_at(&place, Some("branch added"));
+        let project = host.add_project_with(&place, &json!([]));
+        let task = &host.add_task(&project, "Quiet hours");
+        host.start_phase(task, "Implement");
+        let view = host.until_status(task, "Implement", "result");
+        let usual = text(&phase(&view, "Implement")["branch"]);
+        place.git(&["branch", usual, "main"]);
+        let failed = host.accept(task, "Implement", false);
+        let (path, mut body) = retry(&failed, "otherName");
+        body["requestId"] = new_id().into();
+        assert!(host.try_tap(&path, &body).is_none(), "it died");
+        host.died();
+        let chosen = text(&body["branch"]);
+        let commit = text(&phase(&failed, "Implement")["result"]["commit"]);
+        assert_eq!(place.git(&["rev-parse", chosen]), commit);
+        if freed {
+            place.git(&["branch", "-m", usual, "theirs"]);
+        }
+
+        let host = Orchard::start(&place);
+        // Until the Host has looked, it does not say that anything is missing.
+        let first = phase(&host.task(task), "Implement")["delivery"].clone();
+        assert_ne!(first["state"], "failed", "freed {freed}: {first}");
+        let there = json!({ "state": "delivered", "branch": chosen });
+        host.until(task, "Implement", |phase| phase["delivery"] == there);
+        // The answer got lost, so the owner's client sends the same tap again.
+        let view = host.tap(&path, &body);
+        assert_eq!(phase(&view, "Implement")["delivery"], there);
+        let ours = place.git(&["branch", "--list", "--format=%(refname:short)", "orchard*"]);
+        let expected = if freed {
+            vec![chosen]
+        } else {
+            vec![chosen, usual]
+        };
+        assert_eq!(ours.lines().collect::<Vec<_>>(), expected, "freed {freed}");
+        if !freed {
+            assert_eq!(
+                place.git(&["rev-parse", usual]),
+                place.git(&["rev-parse", "main"])
+            );
+        }
+        // As if it had died again, this time with the owner still looking at the old page.
+        place.sql("UPDATE given SET at=NULL");
+        let (_, other) = retry(&failed, "branch");
+        // While nobody can look into the repository, no other name is tried.
+        std::fs::rename(place.repo(), place.path("away")).unwrap();
+        host.refused(&path, &other);
+        let away = phase(&host.task(task), "Implement")["delivery"].clone();
+        assert_eq!(away["branch"], chosen);
+        std::fs::rename(place.path("away"), place.repo()).unwrap();
+        let view = host.tap(&path, &other);
+        assert_eq!(phase(&view, "Implement")["delivery"], there);
+        let now = place.git(&["branch", "--list", "--format=%(refname:short)", "orchard*"]);
+        assert_eq!(now, ours);
+    }
+}

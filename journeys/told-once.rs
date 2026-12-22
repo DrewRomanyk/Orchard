@@ -446,7 +446,7 @@ async fn an_accepted_commit_is_owed_until_the_owner_has_it() -> Result<()> {
     let owed = <[Owed; 1]>::try_from(owed).unwrap();
     assert_eq!((&*owed[0].commit, &owed[0].before), ("c1", &None));
 
-    let given = async |given| desk.one.record_given("home", &result, given).await;
+    let given = async |given| (desk.one.record_given("home", &result, "ours", given)).await;
     assert!(given(Given::Failed("It is gone.")).await?);
     assert!(!given(Given::Failed("It is gone.")).await?, "no news");
     assert_eq!(desk.two.owed("home").await?[0].problem, "It is gone.");
@@ -478,7 +478,23 @@ async fn an_accepted_commit_is_owed_until_the_owner_has_it() -> Result<()> {
     };
     desk.accept(&second, "c2").await?;
     let owed = desk.two.owed("home").await?.remove(0);
-    assert_eq!((owed.before.as_deref(), owed.branch), (Some("c1"), None));
+    let known = [&owed.before, &owed.branch, &owed.chosen].map(Option::as_deref);
+    assert_eq!(known, [Some("c1"), Some("ours"), None]);
+
+    // The owner's choice is kept before anybody tries it, and it stays when that fails.
+    let there = Given::Failed("Theirs is there.");
+    desk.one
+        .record_given("home", &second, "ours", there)
+        .await?;
+    let first = tap();
+    for tap in [first, first] {
+        desk.one.retry_branch(tap, &second, "other").await?;
+        let owed = desk.two.owed("home").await?.remove(0);
+        assert_eq!(
+            (owed.chosen.as_deref(), &*owed.problem),
+            (Some("other"), "")
+        );
+    }
 
     // Everything on the phase compares with where its work began.
     for commit in ["c1", "c2"] {
@@ -494,8 +510,14 @@ async fn an_accepted_commit_is_owed_until_the_owner_has_it() -> Result<()> {
         panic!("not proposed")
     };
     desk.accept(&result, "c2").await?;
-    desk.one.record_given("home", &second, Given::There).await?;
+    desk.one
+        .record_given("home", &second, "other", Given::There)
+        .await?;
     assert_eq!(desk.two.owed("home").await?, []);
+    // A late tap changes nothing about where it is.
+    done(desk.one.retry_branch(tap(), &second, "ours").await?);
+    let there = desk.two.given_branches("home").await?;
+    assert_eq!(there, [(build.clone(), "other".to_owned())]);
     Ok(())
 }
 

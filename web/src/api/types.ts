@@ -152,7 +152,7 @@ export interface Phase {
   status: PhaseStatus;
   blockedBy?: string;
   /**
-   * The branch that has this phase's accepted work in the owner's repository, or will have it, and
+   * The branch that Orchard adds this phase's accepted work to the owner's repository as, and
    * the exact commit the work started from or would start from.
    */
   branch?: string;
@@ -182,11 +182,14 @@ export interface Phase {
 /** Orchard adds the branch itself, after the owner accepted. The worker has no part in it. */
 export interface Delivery {
   state: "waiting" | "delivered" | "failed";
-  /** The same as the phase's `branch`. After the owner chose `otherName`, it is that one, also for later results. */
+  /**
+   * The name that Orchard added it as, or tries. The same as the phase's `branch`. After the owner chose `otherName`, it
+   * is that one, also for later results. Whether the owner renamed or deleted it since is not known.
+   */
   branch: string;
   /** Why it failed, in plain words. */
   why?: string;
-  /** Set when it failed. A name of its own for this result. */
+  /** Set when it failed. A name of its own for this result, or the usual one if that is what failed. */
   otherName?: string;
 }
 

@@ -334,6 +334,27 @@ impl Project {
         }
     }
 
+    /// Whether the owner's repository has this commit as Orchard's branch. Reads only. An error
+    /// means that nobody can tell, because the repository itself cannot be used.
+    pub fn holds<'a>(
+        &self,
+        owner: impl Into<Chosen<'a>>,
+        branch: &Branch,
+        commit: &Commit,
+    ) -> Result<bool> {
+        // Never in the way itself, so only what is wrong with the repository stops here.
+        let owner = Repository::chosen(owner.into(), "refs/heads/orchard-")?;
+        let reference = branch.reference();
+        // Whatever is in the way of the name, the branch is not there.
+        if owner.has_plain_parts(&reference).is_err() {
+            return Ok(false);
+        }
+        self.beside(&owner, |window| {
+            let at = read_reference(Git::at(window), &reference)?;
+            Ok(at.as_ref() == Some(commit))
+        })
+    }
+
     /// Gives `work` a git folder of Orchard's own that shows the owner's branches and objects
     /// through links. Git takes its settings from there, so the owner's are never read: not a
     /// hook, and nothing a later git may add. Locks are the owner's too, because git makes them

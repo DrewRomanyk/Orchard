@@ -540,6 +540,29 @@ fn a_branch_named_orchard_only_blocks_adding_a_branch_below_it() {
         .unwrap_err()
         .to_string();
     assert!(why.contains("has a branch named orchard"), "{why}");
+    let held = desk.project.holds(owner, &branch(), &desk.base);
+    assert!(
+        !held.unwrap(),
+        "what blocks the name also says that it is not there"
+    );
+}
+
+#[test]
+fn looking_for_a_branch_tells_its_commit_and_never_guesses() {
+    let desk = Desk::new();
+    let owner = &desk.owner;
+    let holds = |commit: &Commit| desk.project.holds(owner, &branch(), commit);
+    desk.write("b.txt", "b");
+    let saved = desk.save();
+    assert!(!holds(&saved).unwrap(), "no such branch");
+    desk.project.accept(owner, &branch(), &saved, None).unwrap();
+    git(owner, &["pack-refs", "--all"]);
+    let before = fingerprint(owner);
+    assert!(holds(&saved).unwrap());
+    assert!(!holds(&desk.base).unwrap(), "another commit");
+    assert_eq!(fingerprint(owner), before);
+    fs::rename(owner.join(".git"), owner.join("away")).unwrap();
+    refused(holds(&saved));
 }
 
 #[test]

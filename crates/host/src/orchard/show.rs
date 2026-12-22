@@ -23,8 +23,8 @@ pub struct Around {
     pub head: Option<String>,
     /// Accepted branches that did not get to their repository yet.
     pub owed: Vec<store::Owed>,
-    /// The branches that hold the accepted work of a phase and are not its own, by phase.
-    pub elsewhere: BTreeMap<String, String>,
+    /// The branches that got the last accepted work of a phase, by phase.
+    pub given: BTreeMap<String, String>,
     /// Folders that were moved aside as they were, by phase and generation.
     pub kept: BTreeMap<(String, i64), String>,
 }
@@ -35,10 +35,18 @@ impl Around {
     }
 }
 
-/// Where the accepted work of a phase is in the owner's repository, or will be.
-pub fn holder(task: &store::TaskSummary, position: usize, around: &Around) -> String {
-    let elsewhere = around.elsewhere.get(&task.phases[position].id);
-    elsewhere.map_or_else(|| branch_name(task, position), Clone::clone)
+/// The branch that a phase's accepted work goes to, unless the owner chooses another name.
+pub fn usual(task: &store::TaskSummary, position: usize, around: &Around) -> String {
+    let given = around.given.get(&task.phases[position].id);
+    given.map_or_else(|| branch_name(task, position), Clone::clone)
+}
+
+/// The branch that Orchard added the accepted work of a phase as, or is going to.
+fn holder(task: &store::TaskSummary, position: usize, around: &Around) -> String {
+    let phase = &task.phases[position].id;
+    let owed = around.owed.iter().find(|owed| owed.phase == *phase);
+    let chosen = owed.and_then(|owed| owed.chosen.clone());
+    chosen.unwrap_or_else(|| usual(task, position, around))
 }
 
 fn some(text: &str) -> Option<String> {
@@ -207,16 +215,21 @@ fn delivery(task: &store::TaskSummary, position: usize, around: &Around) -> Deli
     let phase = &task.phases[position].id;
     let owed = around.owed.iter().find(|owed| owed.phase == *phase);
     let why = owed.and_then(|owed| some(&owed.problem));
-    let other_name = owed
-        .filter(|_| why.is_some())
-        .map(|owed| other_name(&branch_name(task, position), &owed.result));
+    let branch = holder(task, position, around);
+    let other_name = owed.filter(|_| why.is_some()).map(|owed| {
+        let other = other_name(&branch_name(task, position), &owed.result);
+        match other == branch {
+            true => usual(task, position, around),
+            false => other,
+        }
+    });
     Delivery {
         state: match (owed, &why) {
             (None, _) => DeliveryState::Delivered,
             (Some(_), None) => DeliveryState::Waiting,
             (Some(_), Some(_)) => DeliveryState::Failed,
         },
-        branch: holder(task, position, around),
+        branch,
         why,
         other_name,
     }
