@@ -108,6 +108,8 @@ export interface Phase {
   name: string;
   /** What this phase must do, from the workflow. */
   purpose: string;
+  /** What must be shown before it counts as finished, from the workflow. */
+  proof: string;
   /** True for a phase that reports findings and must not change files. */
   readOnly: boolean;
   status: PhaseStatus;
@@ -142,8 +144,9 @@ export interface Run {
   ending?: "finished" | "asked" | "stopped" | "failed" | "lost";
   /** One line, such as "Usage limit reached until 23:08". */
   detail?: string;
-  /** The design approval it worked from. */
+  /** The design approval it worked from, and the revision that approved. */
   publication: number;
+  revision: number;
   /** Edits it left after its last save, kept apart. Read them with `changes?of=<ref>`. */
   setAside?: { ref: string; files: number };
 }
@@ -177,6 +180,7 @@ export interface PhaseResult {
   commit: string;
   /** The approval it was made for. It can be accepted only while that is the current one. */
   publication: number;
+  revision: number;
   summary: string;
   gaps: string[];
   at: string;
@@ -217,6 +221,7 @@ export interface HelpRequest {
   options: { responseId: Id; label: string; consequence: string }[];
   /** The design approval this question is about. Older than the current one means outdated. */
   publication: number;
+  revision: number;
   account: string;
   askedAt: string;
   /** An interpretation is the Lead's. It settles a routine question and decides nothing. */
@@ -280,10 +285,11 @@ export interface Pack {
 export interface Workflow {
   id: Id;
   name: string;
+  version: string;
   description: string;
   /** Markdown a new design starts from. */
   designTemplate: string;
-  phases: { name: string; purpose: string; readOnly: boolean; skills: string[] }[];
+  phases: { name: string; purpose: string; proof: string; readOnly: boolean; skills: string[] }[];
 }
 
 export interface LogLine {
@@ -291,6 +297,15 @@ export interface LogLine {
   at: string;
   kind: "said" | "ran" | "edited" | "orchard" | "problem";
   text: string;
+}
+
+/** Says itself what it compares, so files can never be shown under another commit's name. */
+export interface Changes {
+  from: string;
+  to: string;
+  files: FileChange[];
+  /** Files changed beyond the ones listed. */
+  more: number;
 }
 
 export interface FileChange {
@@ -335,7 +350,7 @@ export interface Refusal {
  * POST   /api/phases/:id/reopen  Reopen → Task
  * POST   /api/phases/:id/checks  {commit} → Task     Runs the checks again on that commit
  * GET    /api/phases/:id/log?after=n       LogLine[]
- * GET    /api/phases/:id/changes?of=ref    FileChange[]  From `baseCommit` to the save, or one set-aside ref
+ * GET    /api/phases/:id/changes?of=x      Changes     x is one exact commit or set-aside ref. Never "the latest".
  * POST   /api/requests/:id/answer Answer → Task        Also corrects the Lead's interpretation
  * GET    /api/requests/:id/wordings        HelpRequest[], oldest first
  * POST   /api/requests/:id/take  {version} → Task    The owner takes it over from the Lead
@@ -343,7 +358,7 @@ export interface Refusal {
  * POST   /api/projects/:id/lead  SetLead → Project
  * POST   /api/projects/:id/lead/stop {generation} → Project
  * GET    /api/projects/:id/lead/log?after=n LogLine[]
- * GET    /api/projects/:id/lead/notes      FileChange[]
+ * GET    /api/projects/:id/lead/notes      Changes
  * GET    /api/accounts                     Account[]
  * POST   /api/accounts/:id/budget {budget: "not_set" | "no_limit"} → Account
  * GET    /api/packs                        Pack[]
@@ -354,6 +369,8 @@ export interface Refusal {
  * POST is refused with "outdated" (HTTP 409) if the expected values no longer hold.
  *
  * The event stream without a cursor first sends an empty `Changed`, which means load everything.
+ * It also sends an event named "ping" every 15 seconds. A client that hears nothing for 40 seconds
+ * counts as offline.
  */
 export interface Changed {
   /** Load these again. An empty list means load everything again. */
@@ -424,6 +441,8 @@ export interface ResultDecision extends Command {
   resultId: Id;
   commit: string;
   publication: number;
+  /** Every required check and its state as shown. "outdated" if any of them differs now. */
+  checks: { name: string; state: Check["state"] }[];
   /** Needed to accept while a check failed, is missing or is still running. */
   despiteChecks?: boolean;
   decision: "accept" | "send_back";

@@ -38,7 +38,7 @@ Started 2026-12-21 22:20. Each builder commits only to its own branch and report
 |---|---|---|---|
 | Store and core | `mvp/store` | Claude Opus 5.6 | `2e60663a-c262-4cfb-946b-788f57ec04b5` |
 | Runner and agent adapters | `mvp/runner` at `16f2432` | Claude Opus 5.6. Built and checked. Neon is reviewing it, then merge. | `9ca93e16-f834-4938-88d7-7109363e5e26` |
-| Web client | `mvp/web` at `7aface0` | Claude Opus 5.6. Built on a mock. Astra is reviewing it, then merge. | `677edc4b-5fcd-4d97-b27e-81dd22bc9e92` |
+| Web client | `mvp/web` at `7aface0` | Claude Opus 5.6. Built on a mock. Astra asked for [changes](reviews/mvp.md#web-client-by-astra-gpt-63-astra-high-at-7aface0). The builder is making them. | `677edc4b-5fcd-4d97-b27e-81dd22bc9e92` |
 | Host, stage 1 of 2, started 22:45 | `mvp/host` | Claude Opus 5.6 | see the T3 thread "Host · HTTP, sign-in, MCP bridge, then the join" |
 
 The full thread ID is `thread:delegated-task:command%3Amcp%3Ac5dfad11-ba78-4643-925c-55fb93522f62%3Adelegate-task%3A` followed by the ending.

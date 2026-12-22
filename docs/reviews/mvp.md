@@ -29,3 +29,13 @@ Verdict: request changes. Eleven findings, nine of them tested or reproduced. Al
 - **Fix soon:** council reviewers got the organizer's instructions. The Lead's skill said that work continues while a question waits, which is false. Rust and the schemas disagreed on empty fields. A command given as text ran its first letter. Progress was still passed on after a failure.
 - **Extra rule from the Lead:** the Host runs one check at a time, each on a freshly restored copy, so one check cannot prepare the result of another.
 - **Result:** all eleven fixed at `7a191f9`, each with a failing test first. Extras found on the way: underlined headings and hidden characters are refused too, and a process that leaves its group with its output open now voids the run. Known limit: an edit that a check undoes before it ends is not noticed.
+
+## Web client by Astra (gpt-6.3-astra, high), at `7aface0`
+
+Verdict: request changes. All seven blockers were reproduced in Chrome on the production build.
+
+- **The main one:** a button acted on the newest data, not on what the owner had read. If the screen changed during a tap, Start, Continue, Approve, Answer, Ask the Lead and Accept could apply to something else. The Host could not catch it, because the client sent the new values. The fix is to freeze what was shown for each decision and ask again if anything changes.
+- **Also blocking:** old files shown under a new commit's name, a repeated form creating two projects, and design text after a code block that was not displayed.
+- **Contract changes:** changes are asked for by exact commit and say what they compare. Accepting sends the check states as shown.
+- **Tests:** three important rules could be removed without any test noticing.
+- **Sound:** agent text stayed inert, nothing external loaded, double taps were suppressed, and answering or approving started nothing.
