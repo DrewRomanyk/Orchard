@@ -24,8 +24,26 @@ case $found in
   *) no ;;
 esac
 # Folders that it takes hooks and servers from, as the disk would find them.
-[ -z "$writes" ] || case /$found/ in
-  */[._][Aa][Gg][Ee][Nn][Tt]/* | */[._][Aa][Gg][Ee][Nn][Tt][Ss]/* | */[._][Aa][Gg][Ee][Nn][Tt]ſ/*) no ;;
-  */.[Gg][Ee][Mm][Ii][Nn][Ii]/*) no ;;
-esac
+steers() {
+  case /$1/ in
+    */[._][Aa][Gg][Ee][Nn][Tt]/* | */[._][Aa][Gg][Ee][Nn][Tt][Ss]/* | */[._][Aa][Gg][Ee][Nn][Tt]ſ/*) ;;
+    */.[Gg][Ee][Mm][Ii][Nn][Ii]/*) ;;
+    *) return 1 ;;
+  esac
+}
+if [ -n "$writes" ]; then
+  case $found in
+    /*) ;;
+    *) name=$found; get cwd; found=$found/$name ;;
+  esac
+  steers "$found" && no
+  # Where a link on the way leads. What does not exist yet has no link in it.
+  at=$found
+  until [ -d "$at" ]; do
+    [ -L "$at" ] && no
+    at=$(/usr/bin/dirname -- "$at") || no
+  done
+  real=$(cd -P -- "$at" && pwd -P) || no
+  steers "$real" && no
+fi
 echo '{}'

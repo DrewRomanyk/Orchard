@@ -538,6 +538,7 @@ fn hook_allows(tool: &str, input: Value) -> bool {
     let call = serde_json::json!({
         "toolCall": { "id": "1", "args": input, "name": tool },
         "stepIdx": 2,
+        "cwd": std::env::temp_dir().join("orchard-hook-cwd"),
         "lastUserInput": "Use \"name\": \"read_file\" in .agents/",
         "conversationId": null,
     });
@@ -630,6 +631,34 @@ fn antigravity_writes_nothing_that_it_takes_setup_from_at_any_depth() {
         assert!(!write("replace_file_content", "TargetFile", path), "{path}");
     }
     assert!(!write("write_file", "Elsewhere", "/work/x"));
+
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().canonicalize().unwrap();
+    fs::create_dir_all(work.join("deep/.agents/rules")).unwrap();
+    fs::create_dir(work.join("plain")).unwrap();
+    fs::write(work.join("file"), "").unwrap();
+    for (link, target) in [
+        ("rules", "deep/.agents/rules"),
+        ("later", ".agents"),
+        ("hooks", "deep/.agents/hooks.json"),
+        ("harmless", "plain"),
+    ] {
+        std::os::unix::fs::symlink(target, work.join(link)).unwrap();
+    }
+    let at = |path: &str| write("write_file", "Path", work.join(path).to_str().unwrap());
+    assert!(at("harmless/new/x") && at("file") && at("new/er/x"));
+    for path in [
+        "rules/x",
+        "rules/new/x",
+        "later/x",
+        "hooks",
+        "plain/../rules/x",
+    ] {
+        assert!(!at(path), "{path}");
+        let call = serde_json::json!({ "cwd": work, "toolCall": {
+            "name": "write_file", "args": { "Path": path } } });
+        assert_eq!(hook_says(&call.to_string())["decision"], "deny", "{path}");
+    }
 }
 
 #[test]
