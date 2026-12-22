@@ -25,7 +25,7 @@ export interface World {
 /** The newest commit of every base branch, where new work starts. */
 export const NEWEST = "a4576e12c3d4";
 
-const PROTECTED = ["Acceptance", "Scope", "Money", "Permissions", "Personal data", "Release"];
+const PROTECTED = ["Outcome", "Acceptance", "Scope", "Money", "Permissions", "Personal data", "Release"];
 
 /** Which sections differ, by heading. The real rule lives in the Host. */
 export function editOf(before: string, after: string, closes: string[]): DesignEdit {

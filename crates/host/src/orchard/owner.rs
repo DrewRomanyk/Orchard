@@ -679,7 +679,8 @@ impl OwnerDesk for Orchard {
         let result = view.summary.phases[position].result.as_ref();
         let own = show::branch_name(&view.summary, position);
         let other = add.branch == show::other_name(&own, &add.result_id);
-        if !result.is_some_and(|r| r.id == add.result_id) || !(other || add.branch == own) {
+        let shown = result.is_some_and(|r| r.id == add.result_id);
+        if !(shown && (other || add.branch == own)) {
             return Err(Refusal::new(
                 Problem::Outdated,
                 "This is not the accepted result any more, or its branch has another name.",
