@@ -268,17 +268,27 @@ impl Orchard {
             return;
         };
         for owed in owed.into_iter().filter(|owed| owed.project == project) {
-            self.give(&owed, None).await;
+            self.give_result(&owed.result, None).await;
         }
     }
 
     /// Adds only this result, if it is still missing. It goes where the earlier one of its phase is,
     /// unless the owner chose this other name for it.
     pub(super) async fn give_result(&self, result: &str, name: Option<&str>) {
-        let owed = self.store.owed(SPACE).await.unwrap_or_default();
-        if let Some(owed) = owed.iter().find(|owed| owed.result == result) {
-            self.give(owed, name).await;
+        let Some(project) = self.owes(result).await.map(|owed| owed.project) else {
+            return;
+        };
+        let giving = lock(&self.giving).entry(project).or_default().clone();
+        let _turn = giving.lock().await;
+        // Whoever had the turn before may have added it.
+        if let Some(owed) = self.owes(result).await {
+            self.give(&owed, name).await;
         }
+    }
+
+    async fn owes(&self, result: &str) -> Option<Owed> {
+        let owed = self.store.owed(SPACE).await.unwrap_or_default();
+        owed.into_iter().find(|owed| owed.result == result)
     }
 
     async fn give(&self, owed: &Owed, name: Option<&str>) {

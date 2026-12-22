@@ -417,6 +417,50 @@ fn trying_again_is_one_tap_for_one_result() {
     assert_eq!(there, first);
 }
 
+/// The sweep of a Host that just started and the owner's taps want to add the same results, each
+/// under another name. Whoever comes second finds the work done.
+#[test]
+fn a_tap_and_the_sweep_never_add_one_result_under_two_names() {
+    let place = Place::new();
+    place.script(
+        "implement",
+        "write quiet.txt Hush.\ncall finish_phase {\"summary\": \"Quiet\", \"gaps\": []}\nfinish\n",
+    );
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let tasks = ["One", "Two", "Three", "Four", "Five", "Six"].map(|title| {
+        let task = orchard.add_task(&project, title);
+        orchard.start_phase(&task, BUILD);
+        orchard.until_status(&task, BUILD, "result");
+        task
+    });
+    place.git(&["branch", "orchard", "main"]);
+    let missing = tasks.map(|task| orchard.accept(&task, BUILD, false));
+    orchard.stop();
+    place.git(&["branch", "-D", "orchard"]);
+    let orchard = Orchard::start(&place);
+    std::thread::scope(|scope| {
+        for view in &missing {
+            for name in ["branch", "otherName"] {
+                let (path, body) = retry(view, name);
+                let orchard = &orchard;
+                // One that comes after the other name was used is too late, which is fine.
+                scope.spawn(move || orchard.try_tap(&path, &body).unwrap());
+            }
+        }
+    });
+    for view in &missing {
+        let (usual, other) = (retry(view, "branch").1, retry(view, "otherName").1);
+        let names = [text(&usual["branch"]), text(&other["branch"])];
+        let there =
+            names.map(|name| place.git(&["branch", "--list", "--format=%(refname:short)", name]));
+        let view = orchard.task(text(&view["id"]));
+        let delivery = &phase(&view, BUILD)["delivery"];
+        assert_eq!(delivery["state"], "delivered");
+        assert_eq!(there.concat(), text(&delivery["branch"]), "{there:?}");
+    }
+}
+
 /// The accepted work is where the owner had it put, and what comes after it goes there too.
 #[test]
 fn later_work_goes_to_the_branch_that_holds_the_earlier_one() {

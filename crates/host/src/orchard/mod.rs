@@ -89,6 +89,8 @@ pub struct Parts {
     /// Git locks a file while it makes a copy or reads a branch, and refuses a second one.
     copies: tokio::sync::Mutex<HashMap<PathBuf, orchard_runner::Project>>,
     reading_head: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// A tap and the sweep take turns, so that one result gets one branch.
+    giving: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Set once the Host listens.
     outside: OnceLock<Outside>,
     news: Notify,
@@ -189,6 +191,7 @@ impl Orchard {
             heads: Mutex::default(),
             copies: tokio::sync::Mutex::default(),
             reading_head: Mutex::default(),
+            giving: Mutex::default(),
             outside: OnceLock::new(),
             news: Notify::new(),
             work: watch::Sender::new(()),
