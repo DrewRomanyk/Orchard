@@ -218,7 +218,7 @@ impl Visitor {
             request_id: Self::tap(),
             title: title.into(),
             outcome: outcome.into(),
-            workflow: "build-a-change".into(),
+            workflow: "engineering/build-a-change".into(),
             design: design(outcome, acceptance, scope),
         };
         self.orchard.add_task(&self.owner, project, new).await

@@ -178,7 +178,11 @@ impl Actor<'_> {
         let result = connection.ask("tools/call", &json!({ "name": tool, "arguments": input }))?;
         let text = result["content"][0]["text"].as_str().unwrap_or("");
         self.answer = match &result["structuredContent"] {
-            Value::Null => serde_json::from_str(text).unwrap_or(Value::Null),
+            // Orchard adds a sentence for the model after the answer.
+            Value::Null => {
+                let mut values = serde_json::Deserializer::from_str(text).into_iter();
+                values.next().and_then(Result::ok).unwrap_or(Value::Null)
+            }
             answer => answer.clone(),
         };
         let kind = match result["isError"] == true {
