@@ -3,12 +3,17 @@
 
 mod common;
 
-use std::{env, fs, os::unix::fs::PermissionsExt, path::PathBuf};
+use std::{
+    env, fs,
+    os::unix::fs::PermissionsExt,
+    path::PathBuf,
+    process::{Command, Output},
+};
 
 use common::Desk;
 use orchard_runner::{
-    Adapter, Assignment, Codex, McpCommand, Name, Outcome, RunFolder, StandIn, Toolbox, Tried,
-    Where, try_programs,
+    Adapter, Assignment, Codex, Launch, McpCommand, Name, Outcome, RunFolder, StandIn, Toolbox,
+    Tried, Where, try_programs,
 };
 
 fn assignment(desk: &Desk) -> Assignment {
@@ -125,6 +130,16 @@ fn git_and_node_run_in_the_sandbox_for_checks() {
     all_run(tried(&stand_in(), &assignment(&desk), &["git", "node"]).1);
 }
 
+fn start(launch: Launch) -> Output {
+    Command::new(launch.program)
+        .args(launch.args)
+        .env_clear()
+        .envs(launch.env)
+        .current_dir(launch.folder)
+        .output()
+        .unwrap()
+}
+
 /// By hand, because it needs Codex: `cargo test -p orchard-runner --test programs -- --ignored`.
 /// `codex sandbox` runs a command without a model and without signing in.
 #[test]
@@ -133,20 +148,27 @@ fn the_usual_programs_run_in_the_sandbox_of_codex() {
     let desk = Desk::new();
     let codex = Codex::installed(&env::var("PATH").unwrap());
     let assignment = assignment(&desk);
-    let names = ["node", "npm", "cargo", "git", "python3", "cc"];
+    let names = ["node", "npm", "cargo", "git", "python3", "cc", "uv"];
     let (place, tried) = tried(&codex, &assignment, &names);
     assert_eq!(place, Where::OwnSandbox);
     all_run(tried);
+    // A program that starts others gives up at the first folder on the path that is closed.
+    let find = "const start = require('child_process').spawnSync;\n\
+        const said = ['git', 'uv', 'no-such-program'].map(p => start(p, ['--version']));\n\
+        console.log(said.map(one => one.error?.code ?? one.status).join());";
+    let args = [
+        "-c".into(),
+        "node -e \"$1\"".into(),
+        "sh".into(),
+        find.into(),
+    ];
+    let launch = codex.inside(&assignment, "/bin/zsh".as_ref(), &args);
+    let output = start(launch.unwrap().unwrap());
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(said, "0,0,ENOENT\n", "{}", assignment.path);
     // Complaints of Apple's shims and of git would come here.
     let args = ["-c".into(), "git status --short >&2".into()];
     let launch = codex.inside(&assignment, "/bin/sh".as_ref(), &args);
-    let launch = launch.unwrap().unwrap();
-    let output = std::process::Command::new(launch.program)
-        .args(launch.args)
-        .env_clear()
-        .envs(launch.env)
-        .current_dir(launch.folder)
-        .output()
-        .unwrap();
+    let output = start(launch.unwrap().unwrap());
     assert_eq!(String::from_utf8_lossy(&output.stderr), "");
 }
