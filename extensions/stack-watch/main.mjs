@@ -5,13 +5,15 @@ import { readFileSync } from "node:fs";
 
 const { revision, items } = JSON.parse(readFileSync(0, "utf8"));
 const say = (line) => console.log(JSON.stringify(line));
-const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
+const READ_ONLY = "--no-optional-locks";
+const git = (...args) => execFileSync("git", [READ_ONLY, ...args], { encoding: "utf8" }).trim();
 
 function tip(branch) {
   const ref = `refs/heads/${branch}`;
+  // Refuses a name such as ../HEAD, which would lead out of the branches.
   git("check-ref-format", ref);
   // Needs git 2.43. Exits with 2 for a missing branch and with 1 if it cannot tell.
-  const found = spawnSync("git", ["show-ref", "--exists", ref]);
+  const found = spawnSync("git", [READ_ONLY, "show-ref", "--exists", ref]);
   if (found.status === 2) return null;
   return git("rev-parse", "--verify", `${ref}^{commit}`);
 }
