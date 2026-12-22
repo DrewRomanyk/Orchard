@@ -110,7 +110,7 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 `CheckRoom::wrap` runs a project's checks with `sandbox-exec`. Tested: no network, no writes outside its own three folders, no reads of the home folder, temporary folders or Orchard's private folder, not even names or sizes, no terminals, no shared memory, no signals to other programs, no notifications and no control of other apps. Tested to work: cargo with packages downloaded before, `node --test`, and the [run-checks](../../extensions/run-checks/main.mjs) extension with everything it starts and stops. `npm ci` from its cache worked by hand.
 
 - Give the command pipes for its output. Node ends at once if its output goes to a file that the sandbox closes.
-- **Every check gets folders of its own.** `Attempt::make` gives new ones each time, and no check ever sees what another one built, cached or left running. Prepared downloads are copied in each time. MEASURED
+- **Every check gets folders of its own.** `Attempt::make` gives new ones each time, and no check ever sees what another one built, cached or left running. Prepared downloads are copied in each time, which took 0.1 seconds for the 5 MB of this repository. A Rust project is built from nothing for each check. Measured here on 2026-12-22, with other work on the Mac: building all tests took 24 seconds instead of 4, and clippy 13 instead of 2.4.
 - `loopback` opens this Mac's own network, which tests of a server need. Those tests could then also reach other local services. macOS does not tell a server for this Mac only from one for the whole network, so other computers can reach a check that listens on all addresses.
 - Multiprocessing in Python and other programs that need shared memory do not work. Nothing in this repository needs it.
 - Without `sandbox-exec`, as on Linux, `wrap` refuses unless the owner allowed checks with their full rights.
@@ -138,12 +138,12 @@ UV_CACHE_DIR=<prepared>/uv uv run --python 3.13.12 --locked scripts/check-contra
 
 ### Orchard's own check
 
-Tried on 2026-12-22 on a clean copy of this branch, through run-checks, with prepared downloads and `loopback`. The repository check, both `uv` scripts, formatting, clippy and the build work. So do the tests of every other crate and of the runner's git and adapters. These cannot pass inside the sandbox:
+Tried on 2026-12-22 on a clean copy of this branch, through run-checks, with prepared downloads and `loopback`. The repository check, both `uv` scripts, formatting, clippy and the build work. These cannot pass inside the sandbox, because macOS does not let a sandboxed program start another sandbox, and because `ps` needs rights that a sandboxed program cannot get:
 
-- `tests/sandbox.rs`, because macOS does not let a sandboxed program start another sandbox.
-- `tests/process.rs`, because `ps` needs rights that a sandboxed program cannot get. Its leftovers also make run-checks give no result.
+- `tests/sandbox.rs`, `tests/checks.rs` and `tests/process.rs` of the runner
+- journeys of the Host that start workers or checks, such as `killed-host`
 
-So `scripts/check.mjs` as a whole cannot pass there yet. The owner has to decide where those two run.
+So `scripts/check.mjs` as a whole cannot pass there yet. The owner has to decide where those run.
 
 ## Packages
 
