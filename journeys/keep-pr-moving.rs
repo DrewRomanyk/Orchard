@@ -1,14 +1,16 @@
 //! Steps 1 to 3 of the accepted journey, a worker process killed for real, and random orders.
 //! GitHub and the service that receives comments are stand-ins.
 
+mod older_store;
+
+use older_store::Host;
 use orchard_core::{
     Budget, ExecutionRoute, RoutePolicy, Subscription,
     delivery::Interest,
     handoff::{Asker, Blocked},
 };
 use orchard_store::{
-    Act, ActionOutcome, Change, Progress, Reach::HostOnly, Recorded, Replaced, Saved, Store, Who,
-    Worker,
+    Act, ActionOutcome, Change, Progress, Reach::HostOnly, Recorded, Replaced, Saved, Who, Worker,
 };
 use sqlx::Result;
 use std::{
@@ -52,14 +54,14 @@ fn change<'a>(delivery: &'a str, kind: &'a str, key: &'a str, value: &'a str) ->
     }
 }
 
-async fn watch(host: &Store, phase: &str, kinds: &[&str]) -> Result<()> {
+async fn watch(host: &Host, phase: &str, kinds: &[&str]) -> Result<()> {
     let interests: Vec<_> = kinds.iter().map(|kind| Interest::all(kind)).collect();
     host.watch("home", phase, "pr-b", &interests, Some(0))
         .await?;
     Ok(())
 }
 
-async fn replace(host: &Store, old: &Worker, asker: Asker) -> Result<Replaced> {
+async fn replace(host: &Host, old: &Worker, asker: Asker) -> Result<Replaced> {
     host.replace(old, asker, CLAUDE, HostOnly).await
 }
 
@@ -84,7 +86,7 @@ async fn worker_process() -> Result<()> {
         return Ok(());
     };
     let dir = Path::new(&dir);
-    let host = Store::open(&dir.join("orchard.db")).await?;
+    let host = Host::open(&dir.join("orchard.db")).await?;
     let worker = host.holder("home", "verify").await?.unwrap();
     host.lease(&worker, CLAUDE).await?;
     host.save(&worker, 0, "half of quiet hours", &[]).await?;
@@ -124,7 +126,7 @@ fn run_and_kill_a_worker(dir: &Path, posts: bool) {
 #[tokio::test]
 async fn a_pull_request_keeps_moving_when_its_worker_dies() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let host = Store::open(&dir.path().join("orchard.db")).await?;
+    let host = Host::open(&dir.path().join("orchard.db")).await?;
     watch(
         &host,
         "verify",
@@ -164,7 +166,10 @@ async fn a_pull_request_keeps_moving_when_its_worker_dies() -> Result<()> {
     host.record(sam).await?;
     let elsewhere = host.sends_itself("home", "verify", CHATGPT).await?;
     assert_eq!(elsewhere.len(), 1, "only the Claude plan holds Sam back");
-    assert_eq!(host.sends_itself("home", "verify", CLAUDE).await?, []);
+    assert_eq!(
+        host.sends_itself("home", "verify", CLAUDE).await?,
+        [0_i64; 0]
+    );
     let held = host.held("home", "verify").await?;
     assert_eq!((held.len(), &*held[0].value), (1, "Does this cover ramps?"));
     assert_eq!(
@@ -219,13 +224,13 @@ async fn a_pull_request_keeps_moving_when_its_worker_dies() -> Result<()> {
 #[tokio::test]
 async fn a_worker_killed_before_it_posted_is_followed_by_one_that_does() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let host = Store::open(&dir.path().join("orchard.db")).await?;
+    let host = Host::open(&dir.path().join("orchard.db")).await?;
     host.grant("home", "verify", "comment").await?;
     let old = host.start("home", "verify", HostOnly).await?.unwrap();
     run_and_kill_a_worker(dir.path(), false);
     host.fence(&old).await?;
     // The process is gone and the service has nothing, so it can never land.
-    assert_eq!(posted(dir.path()), []);
+    assert_eq!(posted(dir.path()), [0_i64; 0]);
     let (id, ..) = host.unknown("home", "verify").await?[0];
     host.settle("home", id, ActionOutcome::NeverLanded).await?;
     let Replaced::By(new, _) = replace(&host, &old, Asker::Owner).await? else {
@@ -239,7 +244,7 @@ async fn a_worker_killed_before_it_posted_is_followed_by_one_that_does() -> Resu
 #[tokio::test]
 async fn only_required_results_for_the_current_head_count() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let host = Store::open(&dir.path().join("orchard.db")).await?;
+    let host = Host::open(&dir.path().join("orchard.db")).await?;
     let unit = change("1", "check_changed", "unit", "fail");
     host.record(unit).await?;
     assert_eq!(host.results("home", "pr-b").await?, [], "no head is known");
@@ -397,7 +402,7 @@ impl Expected {
     }
 
     /// The current worker takes its messages. Work out which, then compare.
-    async fn lease(&mut self, host: &Store, reached: &mut Reached) -> Result<Vec<i64>> {
+    async fn lease(&mut self, host: &Host, reached: &mut Reached) -> Result<Vec<i64>> {
         let worker = self.workers.last().unwrap().clone();
         let room = self.batches < 10;
         let mut ids = self.unhandled.clone();
@@ -434,6 +439,7 @@ struct Reached {
     redelivered: usize,
     late: usize,
     resent: usize,
+    held_back: usize,
     crashed: usize,
     by_itself: usize,
     asked: usize,
@@ -441,7 +447,7 @@ struct Reached {
     moved_to_claude: usize,
 }
 
-async fn add_comment(host: &Store, delivery: &str, world: &mut [Expected; 2]) -> Result<()> {
+async fn add_comment(host: &Host, delivery: &str, world: &mut [Expected; 2]) -> Result<()> {
     let comment = Change {
         author: "sam",
         ..change(delivery, "comment_added", "", "Does this cover ramps?")
@@ -461,7 +467,7 @@ async fn add_comment(host: &Store, delivery: &str, world: &mut [Expected; 2]) ->
 async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
     let dir = tempfile::tempdir()?;
     let db = dir.path().join("orchard.db");
-    let hosts = [Store::open(&db).await?, Store::open(&db).await?];
+    let hosts = [Host::open(&db).await?, Host::open(&db).await?];
     let mut pick = Pick(seed + 1);
     let mut world: [Expected; 2] = Default::default();
     hosts[0].choose("home", "github", Who::Everyone).await?;
@@ -586,7 +592,7 @@ async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
                 };
                 match act {
                     Act::Send(id) => {
-                        assert!(active && !expected.open.contains_key(&id));
+                        assert!(active && expected.open.is_empty());
                         let landed = pick.below(2) == 0;
                         if landed {
                             *expected.landed.entry(content.into()).or_default() += 1;
@@ -595,6 +601,11 @@ async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
                         expected.open.insert(id, landed);
                     }
                     Act::Unknown(id) => assert!(active && expected.open.contains_key(&id)),
+                    Act::OutcomeFirst => {
+                        assert!(active && !expected.open.is_empty());
+                        assert!(!expected.landed.contains_key(content));
+                        reached.held_back += 1;
+                    }
                     Act::Landed(..) => assert!(active && expected.landed[content] == 1),
                     Act::Fenced => assert!(!active),
                     other => panic!("{other:?}"),
@@ -674,13 +685,22 @@ async fn random_orders_lose_nothing_and_repeat_nothing() -> Result<()> {
         redelivered,
         late,
         resent,
+        held_back,
         crashed,
         by_itself,
         asked,
         over_limit,
         moved_to_claude,
     } = reached;
-    let handoffs = [replaced, blocked, redelivered, late, resent, crashed];
+    let handoffs = [
+        replaced,
+        blocked,
+        redelivered,
+        late,
+        resent,
+        held_back,
+        crashed,
+    ];
     let comments = [by_itself, asked, over_limit, moved_to_claude];
     for times in handoffs.into_iter().chain(comments) {
         assert!(times >= 20, "{reached:?}");

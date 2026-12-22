@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::delivery::{
-    Content, Delivery, HEAD_CHANGED, Interest, RESYNC, host_only, is_result,
+    Content, Delivery, HEAD_CHANGED, Interest, RESYNC, addressed, host_only, is_result,
 };
 use sqlx::{Executor, Result, Row, Sqlite, SqliteConnection};
 
@@ -75,7 +75,7 @@ impl Store {
         if host_only(change.kind) {
             return Ok(Recorded::HostOnly);
         }
-        let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.write().await?;
         let seq: Option<i64> = sqlx::query_scalar(
             "INSERT INTO events(space,connection,delivery,artifact,kind,revision,key,value,required,author)
             VALUES (?,?,?,?,?,?,?,?,?,?)
@@ -159,7 +159,7 @@ impl Store {
         revision: &str,
         after: i64,
     ) -> Result<Saved> {
-        let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.write().await?;
         let current: Option<(String, i64)> =
             sqlx::query_as("SELECT revision,version FROM heads WHERE space=? AND artifact=?")
                 .bind(space)
@@ -185,13 +185,23 @@ impl Store {
             tx.commit().await?;
             return Ok(Saved::Unchanged);
         }
-        let seq = host_event(&mut tx, space, artifact, HEAD_CHANGED, revision).await?;
+        let event = HostEvent {
+            artifact,
+            kind: HEAD_CHANGED,
+            revision,
+            ..HostEvent::default()
+        };
+        let seq = event.save(&mut tx, space).await?;
         route(&mut tx, space, artifact, seq, HEAD_CHANGED, true).await?;
         tx.commit().await?;
         Ok(Saved::Changed)
     }
 
     /// Subscribe a phase to an artifact, starting from a cursor the Host gave out.
+    ///
+    /// The cursor must come from [`Store::snapshot`] of the same space and artifact. This does
+    /// not check that. One from another snapshot can be later than changes nobody showed here,
+    /// and the phase then misses them.
     pub async fn watch(
         &self,
         space: &str,
@@ -200,7 +210,7 @@ impl Store {
         interests: &[Interest],
         cursor: Option<i64>,
     ) -> Result<Watch> {
-        let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.write().await?;
         for interest in interests {
             sqlx::query(
                 "INSERT INTO subscriptions(space,phase,artifact,kind,required_only)
@@ -226,8 +236,13 @@ impl Store {
                     .fetch_optional(&mut *tx)
                     .await?;
             let head = head.unwrap_or_default();
-            let seq = host_event(&mut tx, space, artifact, RESYNC, &head).await?;
-            deliver(&mut tx, space, phase, seq).await?;
+            let event = HostEvent {
+                artifact,
+                kind: RESYNC,
+                revision: &head,
+                ..HostEvent::default()
+            };
+            event.send(&mut tx, space, phase).await?;
             tx.commit().await?;
             return Ok(Watch::CurrentState);
         };
@@ -295,23 +310,39 @@ pub(crate) async fn deliveries(
         .collect()
 }
 
-async fn host_event(
-    tx: &mut SqliteConnection,
-    space: &str,
-    artifact: &str,
-    kind: &str,
-    revision: &str,
-) -> Result<i64> {
-    sqlx::query_scalar(
-        "INSERT INTO events(space,artifact,kind,revision,key,value,required)
-        VALUES (?,?,?,?,'','',1) RETURNING seq",
-    )
-    .bind(space)
-    .bind(artifact)
-    .bind(kind)
-    .bind(revision)
-    .fetch_one(tx)
-    .await
+/// Something the Host established itself, so no connection vouches for it.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct HostEvent<'a> {
+    pub artifact: &'a str,
+    pub kind: &'a str,
+    pub revision: &'a str,
+    pub key: &'a str,
+    pub value: &'a str,
+    pub author: &'a str,
+}
+
+impl HostEvent<'_> {
+    pub async fn save(self, tx: &mut SqliteConnection, space: &str) -> Result<i64> {
+        sqlx::query_scalar(
+            "INSERT INTO events(space,artifact,kind,revision,key,value,required,author)
+            VALUES (?,?,?,?,?,?,1,?) RETURNING seq",
+        )
+        .bind(space)
+        .bind(self.artifact)
+        .bind(self.kind)
+        .bind(self.revision)
+        .bind(self.key)
+        .bind(self.value)
+        .bind(self.author)
+        .fetch_one(tx)
+        .await
+    }
+
+    /// Save it for one phase only.
+    pub async fn send(self, tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<()> {
+        let seq = self.save(tx, space).await?;
+        deliver(tx, space, phase, seq).await
+    }
 }
 
 async fn route(
@@ -358,7 +389,7 @@ async fn deliver(tx: &mut SqliteConnection, space: &str, phase: &str, seq: i64) 
         key: &key,
         value: &value,
     };
-    let state = if content.states_a_fact() {
+    let state = if addressed(&kind) || content.states_a_fact() {
         "pending"
     } else {
         "held"

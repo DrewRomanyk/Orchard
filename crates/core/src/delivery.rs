@@ -4,7 +4,22 @@
 pub const HEAD_CHANGED: &str = "head_changed";
 /// Sent in place of missed changes when the Host cannot place a cursor.
 pub const RESYNC: &str = "resync";
-const CHECK_CHANGED: &str = "check_changed";
+pub const CHECK_CHANGED: &str = "check_changed";
+
+/// The owner answered a question.
+pub const DECISION: &str = "decision";
+/// The project's Lead settled a routine question. Never a decision.
+pub const INTERPRETATION: &str = "interpretation";
+/// The owner wrote to this phase, or sent its result back.
+pub const NOTE: &str = "note";
+/// The owner approved another revision of the design.
+pub const DESIGN: &str = "design";
+/// A worker asks its project's Lead.
+pub const QUESTION: &str = "question";
+
+/// The Host writes these to one phase, after checking who is speaking. They may hold prose, so
+/// a connector can never claim them and nobody can subscribe to them.
+const ADDRESSED: [&str; 5] = [DECISION, INTERPRETATION, NOTE, DESIGN, QUESTION];
 
 /// After this many automatic batches without a new commit, the owner is asked again. It stops
 /// two bots replying to each other.
@@ -45,8 +60,8 @@ pub struct Delivery {
 /// One line of a digest. Only repeated results of the same check share a line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
-    /// The first delivery on this line.
-    pub id: i64,
+    /// Every delivery on this line, each with its result at the same place in `values`.
+    pub ids: Vec<i64>,
     pub connection: Option<String>,
     pub artifact: String,
     pub kind: String,
@@ -62,18 +77,21 @@ pub struct Line {
 }
 
 pub fn digest(deliveries: &[Delivery]) -> Vec<Line> {
-    let mut lines: Vec<(&Delivery, Vec<String>)> = Vec::new();
+    let mut lines: Vec<(&Delivery, Vec<i64>, Vec<String>)> = Vec::new();
     for d in deliveries {
-        let line = lines.iter_mut().find(|(first, _)| same_check(first, d));
+        let line = lines.iter_mut().find(|(first, ..)| same_check(first, d));
         match line {
-            Some((_, values)) => values.push(d.value.clone()),
-            None => lines.push((d, vec![d.value.clone()])),
+            Some((_, ids, values)) => {
+                ids.push(d.id);
+                values.push(d.value.clone());
+            }
+            None => lines.push((d, vec![d.id], vec![d.value.clone()])),
         }
     }
     let lines = lines.into_iter();
     lines
-        .map(|(first, values)| Line {
-            id: first.id,
+        .map(|(first, ids, values)| Line {
+            ids,
             connection: first.connection.clone(),
             artifact: first.artifact.clone(),
             kind: first.kind.clone(),
@@ -111,13 +129,22 @@ impl Interest {
     }
 
     pub fn wants(&self, kind: &str, required: bool) -> bool {
-        self.kind == kind && (required || !self.required_only || kind != CHECK_CHANGED)
+        // A resync tells one phase that it missed something. It says nothing to another.
+        self.kind == kind
+            && !addressed(kind)
+            && kind != RESYNC
+            && (required || !self.required_only || kind != CHECK_CHANGED)
     }
 }
 
 /// A connector may not claim these. They describe what the Host itself established.
 pub fn host_only(kind: &str) -> bool {
-    [HEAD_CHANGED, RESYNC].contains(&kind)
+    [HEAD_CHANGED, RESYNC].contains(&kind) || addressed(kind)
+}
+
+/// Written by the Host to one phase. It needs no further decision before a worker reads it.
+pub fn addressed(kind: &str) -> bool {
+    ADDRESSED.contains(&kind)
 }
 
 /// Text the owner can let through by choosing its author. Nothing else sends itself.
@@ -185,6 +212,18 @@ mod tests {
         };
         assert!(merged.wants("merged", false));
         assert!(Interest::all("check_changed").wants("check_changed", false));
+        assert!(!Interest::all(RESYNC).wants(RESYNC, true), "it is private");
+    }
+
+    #[test]
+    fn nobody_can_claim_or_subscribe_to_what_the_host_writes_to_one_phase() {
+        for kind in ["decision", "interpretation", "note", "design", "question"] {
+            assert!(host_only(kind) && addressed(kind), "{kind}");
+            assert!(!Interest::all(kind).wants(kind, true), "{kind}");
+        }
+        for kind in ["comment_added", "review_submitted", "merged", "Decision"] {
+            assert!(!host_only(kind) && !addressed(kind), "{kind}");
+        }
     }
 
     fn check(connection: &str, revision: &str, key: &str, value: &str) -> Delivery {
@@ -216,7 +255,7 @@ mod tests {
             required: false,
             ..first.clone()
         };
-        let lines = digest(&[
+        let mut deliveries = [
             comment.clone(),
             first,
             comment,
@@ -226,7 +265,17 @@ mod tests {
             check("ci", "h2", "ui", "fail"),
             check("ci", "h1", "unit", "fail"),
             check("ci", "h1", "ui", "pass"),
-        ]);
+        ];
+        for (id, delivery) in (1..).zip(&mut deliveries) {
+            delivery.id = id;
+        }
+        let lines = digest(&deliveries);
+        let ids: Vec<_> = lines.iter().map(|line| &*line.ids).collect();
+        let alone: [&[i64]; 6] = [&[3], &[4], &[5], &[6], &[7], &[8]];
+        assert_eq!(
+            (&ids[..2], &ids[2..]),
+            (&[&[1][..], &[2, 9]][..], &alone[..])
+        );
         let values: Vec<_> = lines.iter().map(|line| line.values.join(", ")).collect();
         assert_eq!(values[..2], ["fail", "fail, pass"]);
         assert_eq!(values[2..], ["fail"; 6]);
