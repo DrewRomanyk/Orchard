@@ -30,4 +30,4 @@ Left open:
 
 - Checks have no network and no loopback, so a test that opens a port fails there. A project's checks should be separate commands. Then one that cannot run here is visible and does not hide the others.
 - Downloads that a check needs have to be put into `prepared/<project ID>` in the data folder by hand, laid out like `~/.cache`.
-- A question that waited for a Lead when the Host died goes to the owner when its time is up.
+- If a Lead was running when the Host died, the owner has its questions after the next start. A question whose Lead had not started yet stays with the Lead until its time is up, because a start of the Host starts nothing. The owner can answer it or ask the Lead meanwhile.
