@@ -1,5 +1,6 @@
 // Each item is one local branch the requested commit builds on: { name, input: null }.
 // Reads the repository in the working directory. Never fetches or changes anything.
+// Orchard does not run this yet. It waits for a connector that takes its reports.
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 

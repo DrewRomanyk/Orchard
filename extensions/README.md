@@ -1,6 +1,6 @@
 # Extensions
 
-Small programs that help build Orchard, in the [extension format](../contracts/extension/README.md). They need Node and git 2.43 or newer, and no packages. Nothing runs them by itself.
+Small programs that help build Orchard, in the [extension format](../contracts/extension/README.md). They need Node and git 2.43 or newer, and no packages. The Host runs run-checks for each of a project's checks on every new save, one check per call. Nothing runs stack-watch yet: it waits for a connector that takes its reports.
 
 | Extension | Item | Reports |
 |---|---|---|
