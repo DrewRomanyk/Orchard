@@ -438,6 +438,34 @@ fn run_checks_works_in_the_room() {
     outsider.wait().unwrap();
 }
 
+/// The Host writes into these folders between checks, so none may become a link in the meantime.
+#[test]
+fn a_check_cannot_replace_its_own_folders() {
+    let room = Room::new();
+    let outside = room.desk.root().join("elsewhere");
+    fs::create_dir(&outside).unwrap();
+    for place in [&room.room.copy, &room.room.scratch, &room.room.output] {
+        let (place, outside) = (place.display(), outside.display());
+        for attempt in [
+            format!("cd / && mv '{place}' '{place}/../moved'"),
+            format!("cd / && rm -rf '{place}'; ln -s '{outside}' '{place}'"),
+            format!("cd / && rmdir '{place}'"),
+        ] {
+            room.sh(&attempt);
+            let facts = fs::symlink_metadata(place.to_string());
+            assert!(facts.is_ok_and(|f| f.is_dir()), "{attempt}");
+        }
+    }
+    assert!(room.sh("mkdir x && mv x y && rmdir y && touch z && rm z"));
+
+    let mut room = room;
+    let link = room.desk.root().join("link");
+    symlink(&outside, &link).unwrap();
+    room.room.output = link;
+    assert!(room.room.use_prepared(&outside).is_err());
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+}
+
 #[test]
 fn prepared_downloads_are_copied_once_and_stay_as_they_are() {
     let room = Room::new();
