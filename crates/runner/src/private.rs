@@ -45,10 +45,6 @@ impl RunFolder {
         Ok(fs::remove_dir_all(self.dir)?)
     }
 
-    pub(crate) fn secret(&self) -> PathBuf {
-        self.dir.join("secret")
-    }
-
     pub(crate) fn folder(&self, name: &str) -> Result<PathBuf> {
         let path = self.dir.join(name);
         folder(&path)?;
