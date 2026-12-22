@@ -24,13 +24,15 @@ example/
 | `skills` | Skills of this pack to read first |
 | `proof` | What must be shown before the phase can end |
 
-**design.md** needs the headings `## Outcome`, `## Acceptance` and `## Scope`. It may add `## Money`, `## Permissions`, `## Personal data` and `## Release`. These seven are protected: the client says when an edit touches one. Other headings are allowed. Each protected heading is written exactly like this, once, and the template has no code blocks.
+**design.md** needs the headings `## Outcome`, `## Acceptance` and `## Scope`. It may add `## Money`, `## Permissions`, `## Personal data` and `## Release`. These seven are protected: the client says when an edit touches one. Other headings are allowed. Each protected heading is written exactly like this, once, never underlined with `---` or `===`, and the template has no code blocks.
 
 ## Rules
 
 - A task keeps a snapshot of its workflow and the text of the skills it names. Changing or removing the pack does not change the task.
 - A pack is refused as a whole, with the file and the reason. Other packs still load. If two packs have the same name, the first folder given to Orchard keeps it.
-- Refused: an unknown field, a link anywhere inside, a file over 64 KiB, a control character, a list entry that appears twice, and an extra file beside a listed `SKILL.md` or `workflow.json`. Hidden files are ignored.
+- Refused: an unknown field, `null` for a field that is not there, a file over 64 KiB, a control character, and an extra file beside a listed `SKILL.md` or `workflow.json`. Hidden files and folders the pack does not list are ignored.
+- A file Orchard reads, and every folder on the way to it, must not be a link. The pack's own folder may be reached through one. Links in ignored places are neither followed nor refused.
+- Names and other one-line texts have no spaces around them, no line or paragraph separators and no direction marks. Names in one list must differ by more than capitals.
 - At most 64 skills, 32 workflows and 12 phases.
 
 [refused.json](refused.json) lists changes to the example that both the schema and the loader must refuse. The [loader's tests](../../crates/packs/tests/packs.rs) add what a schema cannot see, such as links and missing folders.

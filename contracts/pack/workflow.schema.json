@@ -6,8 +6,8 @@
   "required": ["version", "name", "description", "phases"],
   "properties": {
     "version": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,4})(\\.(0|[1-9][0-9]{0,4})){2}$" },
-    "name": { "type": "string", "pattern": "\\S", "maxLength": 60 },
-    "description": { "type": "string", "pattern": "\\S", "maxLength": 1024 },
+    "name": { "$ref": "#/$defs/text", "maxLength": 60 },
+    "description": { "$ref": "#/$defs/text", "maxLength": 1024 },
     "phases": {
       "type": "array",
       "minItems": 1,
@@ -17,16 +17,23 @@
         "additionalProperties": false,
         "required": ["name", "purpose", "readOnly", "skills", "proof"],
         "properties": {
-          "name": { "type": "string", "pattern": "\\S", "maxLength": 60 },
-          "purpose": { "type": "string", "pattern": "\\S", "maxLength": 2000 },
+          "name": { "$ref": "#/$defs/text", "maxLength": 60 },
+          "purpose": { "$ref": "#/$defs/text", "maxLength": 2000 },
           "readOnly": { "type": "boolean" },
           "skills": {
             "type": "array", "maxItems": 64, "uniqueItems": true,
             "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" }
           },
-          "proof": { "type": "string", "pattern": "\\S", "maxLength": 1000 }
+          "proof": { "$ref": "#/$defs/text", "maxLength": 1000 }
         }
       }
+    }
+  },
+  "$defs": {
+    "text": {
+      "description": "One line, without spaces around it, control characters or direction marks.",
+      "type": "string",
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200e\\u200f\\u2028-\\u202e\\u2066-\\u2069]+$"
     }
   }
 }

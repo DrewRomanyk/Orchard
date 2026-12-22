@@ -19,5 +19,17 @@
   ] } },
   { "why": "a phase that does not say if it may change files", "file": "workflow.json", "change": { "phases": [
     { "name": "Write", "purpose": "Write it.", "skills": [], "proof": "It exists." }
+  ] } },
+  { "why": "a name that ends with a space", "file": "workflow.json", "change": { "name": "Describe a release " } },
+  { "why": "a name that starts with a wide space", "file": "workflow.json", "change": { "name": "\u3000Describe a release" } },
+  { "why": "a name with a line separator", "file": "workflow.json", "change": { "name": "Describe\u2028a release" } },
+  { "why": "a name with a paragraph separator", "file": "workflow.json", "change": { "name": "Describe\u2029a release" } },
+  { "why": "a name that reads backwards", "file": "workflow.json", "change": { "name": "Describe \u202ea release" } },
+  { "why": "a description with a direction mark", "file": "workflow.json", "change": { "description": "Write \u2067notes" } },
+  { "why": "a phase name with a line break", "file": "workflow.json", "change": { "phases": [
+    { "name": "Write\n", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists." }
+  ] } },
+  { "why": "a phase name with a direction mark", "file": "workflow.json", "change": { "phases": [
+    { "name": "Write\u200f", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists." }
   ] } }
 ]

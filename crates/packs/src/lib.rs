@@ -116,9 +116,27 @@ fn check_line(field: &str, text: &str, longest: usize) -> Checked {
     ensure(text.chars().count() <= longest, || {
         format!("{field} is longer than {longest} characters")
     })?;
-    ensure(!text.chars().any(char::is_control), || {
-        format!("{field} has a line break or control character")
+    ensure(text.trim() == text, || {
+        format!("{field} starts or ends with a space")
+    })?;
+    ensure(!text.contains(is_unsafe), || {
+        format!("{field} has a line break, a control character or a direction mark")
     })
+}
+
+/// Can make a line look like two, or like something it is not.
+fn is_unsafe(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}'
+        )
+        || matches!(c, '\u{2066}'..='\u{2069}')
+}
+
+/// Nobody should have to tell two names apart by their capitals.
+fn same_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
 }
 
 fn check_list(field: &str, list: &[String], most: usize) -> Checked {
@@ -126,7 +144,7 @@ fn check_list(field: &str, list: &[String], most: usize) -> Checked {
         format!("{field} has more than {most} entries")
     })?;
     let mut seen = BTreeSet::new();
-    match list.iter().find(|entry| !seen.insert(*entry)) {
+    match list.iter().find(|entry| !seen.insert(entry.to_lowercase())) {
         Some(twice) => Err(format!("{field} lists {twice:?} twice")),
         None => Ok(()),
     }

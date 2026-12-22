@@ -16,7 +16,7 @@ use std::{
 use orchard_core::delivery::is_result;
 use serde::Deserialize;
 
-use crate::{Extension, Request, check_line, ensure, group::Group, not_null, object};
+use crate::{Extension, Request, check_line, ensure, group::Group, is_unsafe, not_null, object};
 
 /// The one kind whose reports count as facts.
 pub const CHECK_CHANGED: &str = "check_changed";
@@ -428,8 +428,8 @@ impl Log {
     }
 }
 
-/// Without control characters, so it cannot steer a terminal.
+/// Cannot steer a terminal, and reads in the order it was written.
 fn inert(text: &str) -> String {
-    let keep = |c: &char| !c.is_control() || matches!(c, '\n' | '\t');
+    let keep = |c: &char| !is_unsafe(*c) || matches!(c, '\n' | '\t');
     text.chars().filter(keep).collect()
 }

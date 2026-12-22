@@ -276,6 +276,10 @@ fn a_workflow_names_things_once() {
     };
     for (phases, expected) in [
         (json!([phase("A", &[]), phase("A", &[])]), "twice"),
+        (
+            json!([phase("\u{c9}tude", &[]), phase("\u{e9}tude", &[])]),
+            "twice",
+        ),
         (json!([phase("A", &["absent"])]), "does not list"),
         (json!(vec![phase("A", &[]); 13]), "more than 12"),
     ] {
@@ -295,6 +299,11 @@ fn a_workflow_names_things_once() {
             "pack.json",
             &json!({"workflows": ["describe-a-release", "again"]}),
         );
+        change(
+            pack,
+            "workflows/again/workflow.json",
+            &json!({"name": "describe A release"}),
+        );
     });
     assert!(why.contains("already called"), "{why}");
 }
@@ -312,12 +321,23 @@ fn a_design_has_each_protected_section_written_one_way() {
         (format!("{GOOD}## personal data\n"), "must be written"),
         (format!("{GOOD} ## Release ##\n"), "must be written"),
         (format!("```\n{GOOD}```\n"), "code block"),
+        (format!("{GOOD}Money\n---\n"), "must be written"),
+        (
+            format!("{GOOD}\n  personal data \n ===== \n"),
+            "must be written",
+        ),
+        (GOOD.replace("## Scope", "Scope\n="), "must be written"),
     ] {
         let why = refusal(expected, |pack| {
             fs::write(pack.join(DESIGN), &text).unwrap()
         });
         assert!(why.contains(expected), "{text:?}: {why}");
     }
+    let folder = example();
+    let pack = folder.path().join("pack");
+    let fine = format!("{GOOD}Money is not involved.\n---\n\nNotes\n-----\n- Money\n");
+    fs::write(pack.join(DESIGN), fine).unwrap();
+    Pack::load(&pack).unwrap();
 }
 
 #[test]

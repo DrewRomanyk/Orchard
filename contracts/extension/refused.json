@@ -22,5 +22,8 @@
   { "why": "output that is null instead of absent", "file": "report", "change": { "output": null } },
   { "why": "null output of a check", "file": "report", "change": { "kind": "check_changed", "value": "pass", "output": null } },
   { "why": "done that is null", "file": "report", "change": { "done": null } },
-  { "why": "no words", "file": "report", "change": { "value": "" } }
+  { "why": "no words", "file": "report", "change": { "value": "" } },
+  { "why": "a description that reads backwards", "file": "extension.json", "change": { "description": "Counts \u202ewords" } },
+  { "why": "a value that ends with a line break", "file": "report", "change": { "value": "412\n" } },
+  { "why": "a value that reads backwards", "file": "report", "change": { "value": "\u202e214" } }
 ]

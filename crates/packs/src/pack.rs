@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Checked, Invalid, Loaded, check_format, check_line, check_list, check_name, check_version,
-    ensure, files::Folder, load_all, not_null, object,
+    ensure, files::Folder, load_all, not_null, object, same_name,
 };
 
 /// Every design has these.
@@ -108,7 +108,7 @@ impl Pack {
         let mut workflows: Vec<Workflow> = Vec::new();
         for id in &file.workflows {
             let new = load_workflow(&folder, &file, id)?;
-            if workflows.iter().any(|old| old.name == new.name) {
+            if workflows.iter().any(|old| same_name(&old.name, &new.name)) {
                 let why = format!("another workflow is already called {:?}", new.name);
                 return Err(folder.invalid(&format!("workflows/{id}"), why));
             }
@@ -245,13 +245,15 @@ fn check_workflow(file: &WorkflowFile, skills: &[String]) -> Checked {
 /// Later edits are compared by section, so a protected heading must be written exactly one way.
 fn check_design(text: &str) -> Checked {
     let mut seen = Vec::new();
-    for line in text.lines() {
+    let mut lines = text.lines().peekable();
+    while let Some(line) = lines.next() {
         let trimmed = line.trim();
         ensure(
             !trimmed.starts_with("```") && !trimmed.starts_with("~~~"),
             || "has a code block, which could hide a heading".into(),
         )?;
-        if !trimmed.starts_with('#') {
+        let underlined = lines.peek().is_some_and(|next| is_underline(next));
+        if !trimmed.starts_with('#') && !underlined {
             continue;
         }
         let title = trimmed.trim_matches('#').trim();
@@ -271,4 +273,11 @@ fn check_design(text: &str) -> Checked {
         Some(missing) => Err(format!("needs a section \"## {missing}\"")),
         None => Ok(()),
     }
+}
+
+/// Markdown also makes a heading of a line with `---` or `===` below it.
+fn is_underline(line: &str) -> bool {
+    let line = line.trim();
+    let only = |c| line.chars().all(|found| found == c);
+    !line.is_empty() && (only('-') || only('='))
 }

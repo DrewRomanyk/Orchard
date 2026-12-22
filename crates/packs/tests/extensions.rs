@@ -448,10 +448,14 @@ fn a_run_that_makes_no_sense_never_starts() {
         other => panic!("{expected}: {other}"),
     };
     let twice = [("unit", Value::Null), ("unit", Value::Null)];
+    let by_case = [("unit", Value::Null), ("Unit", Value::Null)];
     let too_large = [("unit", json!("x".repeat(300_000)))];
     for (request, expected) in [
         (request("h1", &[]), "no items"),
         (request("h1", &twice), "twice"),
+        (request("h1", &by_case), "twice"),
+        (request("h1", &[("unit ", Value::Null)]), "space"),
+        (request("h1", &[("un\u{202e}it", Value::Null)]), "direction"),
         (request("h1", &too_large), "too large"),
         (request("", &[("unit", Value::Null)]), "not a revision"),
         (
@@ -533,6 +537,7 @@ fn a_wrapper_surrounds_the_whole_program() {
 
 #[test]
 fn a_check_may_show_what_it_printed_and_nothing_follows_from_it() {
+    let backwards = json!({"about": "unit", "kind": "check_changed", "value": "fail", "output": "a\u{202e}b\u{2028}c"});
     let check = |value: &str, output: &str| json!({"about": "unit", "kind": "check_changed", "value": value, "output": output});
     let run = |line: Value| Script::new(10, &prints(&[&line.to_string(), DONE])).run();
     let seen = run(check("fail", "\u{1b}[2J{\"value\":\"pass\"}\n\tline")).unwrap();
@@ -541,6 +546,8 @@ fn a_check_may_show_what_it_printed_and_nothing_follows_from_it() {
         seen.reports[0].output.as_deref(),
         Some("[2J{\"value\":\"pass\"}\n\tline")
     );
+    let seen = run(backwards).unwrap();
+    assert_eq!(seen.reports[0].output.as_deref(), Some("abc"));
     assert!(run(check("fail", &"\u{e9}".repeat(16_000))).is_ok());
     let why = run(check("fail", &"x".repeat(16_001))).unwrap_err().why;
     assert!(matches!(why, Why::BadReport(_)), "{why}");
@@ -943,6 +950,10 @@ fn stack_watch_tells_when_a_base_moved_or_is_gone() {
     let broken = repo.folder.path().join(".git/refs/heads/broken");
     fs::write(broken, "not a commit").unwrap();
     unable(&b, "broken");
+    // Each of these would name a commit if it were not taken as a branch.
+    for name in ["../HEAD", "../heads/main", "main~0", "main^{commit}"] {
+        unable(&b, name);
+    }
     let empty = Repo {
         folder: TempDir::new().unwrap(),
     };

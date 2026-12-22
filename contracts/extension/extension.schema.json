@@ -8,14 +8,14 @@
     "format": { "const": 1 },
     "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
     "version": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,4})(\\.(0|[1-9][0-9]{0,4})){2}$" },
-    "description": { "type": "string", "pattern": "\\S", "maxLength": 1024 },
+    "description": { "$ref": "#/$defs/text", "maxLength": 1024 },
     "command": {
       "description": "Program and arguments, never a shell string. ./name is a file in this folder.",
       "type": "array",
       "minItems": 1,
       "maxItems": 16,
       "items": {
-        "type": "string", "pattern": "\\S", "maxLength": 200,
+        "$ref": "#/$defs/text", "maxLength": 200,
         "if": { "pattern": "[/\\\\]" },
         "then": { "pattern": "^\\./", "not": { "pattern": "(^|/)\\.\\.(/|$)" } }
       }
@@ -37,6 +37,11 @@
     "timeLimitSeconds": { "type": "integer", "minimum": 1, "maximum": 3600 }
   },
   "$defs": {
+    "text": {
+      "description": "One line, without spaces around it, control characters or direction marks.",
+      "type": "string",
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200e\\u200f\\u2028-\\u202e\\u2066-\\u2069]+$"
+    },
     "kind": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" }
   }
 }
