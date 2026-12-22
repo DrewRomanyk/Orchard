@@ -1,0 +1,241 @@
+use std::convert::Infallible;
+
+use axum::{
+    Extension, Json,
+    body::Body,
+    extract::{Path, Query, State},
+    handler::Handler,
+    http::{HeaderMap, Method, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use futures_util::stream;
+use serde::Deserialize;
+use tokio::{
+    sync::{OwnedSemaphorePermit, watch},
+    time::{Interval, MissedTickBehavior, interval},
+};
+
+use crate::{
+    Feed,
+    desk::OwnerDesk,
+    door::Visitor,
+    guard::{Sent, cookie_name},
+    server::{Access, App, Route},
+    types::*,
+};
+
+type Host<D> = State<App<D>>;
+type Given = Path<String>;
+
+fn read<D: OwnerDesk, H: Handler<T, App<D>>, T: 'static>(path: &'static str, on: H) -> Route<D> {
+    Route::new(Access::Owner, Method::GET, path, on)
+}
+
+fn change<D: OwnerDesk, H: Handler<T, App<D>>, T: 'static>(path: &'static str, on: H) -> Route<D> {
+    Route::new(Access::Owner, Method::POST, path, on)
+}
+
+/// A change of one thing: its ID is in the path and the rest in the body.
+macro_rules! tap {
+    ($path:literal, $operation:ident) => {
+        change(
+            $path,
+            async |State(app): Host<D>,
+                   Path(id): Given,
+                   Extension(by): Extension<Visitor>,
+                   Sent(body)| {
+                app.desk.$operation(&by.owner, &id, body).await.map(Json)
+            },
+        )
+    };
+}
+
+/// A read of everything of one kind, or of one thing by its ID.
+macro_rules! show {
+    ($path:literal, $operation:ident) => {
+        read($path, async |State(app): Host<D>| {
+            app.desk.$operation().await.map(Json)
+        })
+    };
+    ($path:literal, $operation:ident, id) => {
+        read($path, async |State(app): Host<D>, Path(id): Given| {
+            app.desk.$operation(&id).await.map(Json)
+        })
+    };
+}
+
+#[derive(Deserialize)]
+struct After {
+    #[serde(default)]
+    after: i64,
+}
+
+#[derive(Deserialize)]
+struct Of {
+    of: String,
+}
+
+pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
+    vec![
+        Route::new(Access::Anyone, Method::GET, "/api/session", who),
+        Route::new(Access::Anyone, Method::POST, "/api/session", sign_in),
+        Route::new(Access::Owner, Method::DELETE, "/api/session", sign_out),
+        read("/api/events", events),
+        show!("/api/inbox", inbox),
+        show!("/api/projects", projects),
+        show!("/api/projects/{id}/tasks", project_tasks, id),
+        show!("/api/projects/{id}/lead/notes", lead_notes, id),
+        show!("/api/tasks/{id}", task, id),
+        show!("/api/requests/{id}/wordings", wordings, id),
+        show!("/api/accounts", accounts),
+        show!("/api/packs", packs),
+        read(
+            "/api/tasks/{id}/design/{revision}",
+            async |State(app): Host<D>, Path((id, revision)): Path<(String, i64)>| {
+                app.desk.design_revision(&id, revision).await.map(Json)
+            },
+        ),
+        read(
+            "/api/phases/{id}/log",
+            async |State(app): Host<D>, Path(id): Given, Query(from): Query<After>| {
+                app.desk.phase_log(&id, from.after).await.map(Json)
+            },
+        ),
+        read(
+            "/api/projects/{id}/lead/log",
+            async |State(app): Host<D>, Path(id): Given, Query(from): Query<After>| {
+                app.desk.lead_log(&id, from.after).await.map(Json)
+            },
+        ),
+        read(
+            "/api/phases/{id}/changes",
+            async |State(app): Host<D>, Path(id): Given, Query(edits): Query<Of>| {
+                app.desk.changes(&id, &edits.of).await.map(Json)
+            },
+        ),
+        change(
+            "/api/projects",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(new)| {
+                app.desk.add_project(&by.owner, new).await.map(Json)
+            },
+        ),
+        tap!("/api/projects/{id}/tasks", add_task),
+        tap!("/api/projects/{id}/lead", set_lead),
+        tap!("/api/projects/{id}/lead/stop", stop_lead),
+        tap!("/api/tasks/{id}/design", edit_design),
+        tap!("/api/tasks/{id}/approve", approve),
+        tap!("/api/phases/{id}/start", start),
+        tap!("/api/phases/{id}/continue", resume),
+        tap!("/api/phases/{id}/stop", stop),
+        tap!("/api/phases/{id}/notes", add_note),
+        tap!("/api/phases/{id}/result", decide_result),
+        tap!("/api/phases/{id}/reopen", reopen),
+        tap!("/api/phases/{id}/checks", run_checks),
+        tap!("/api/requests/{id}/answer", answer),
+        tap!("/api/requests/{id}/take", take),
+        tap!("/api/requests/{id}/ask-lead", ask_lead),
+        tap!("/api/accounts/{id}/budget", set_budget),
+    ]
+}
+
+fn session(visitor: Option<&Visitor>) -> Json<Session> {
+    Json(Session {
+        signed_in: visitor.is_some(),
+        owner: visitor.map(|v| v.owner.clone()),
+        csrf: visitor.map(|v| v.csrf.clone()),
+    })
+}
+
+async fn who(visitor: Option<Extension<Visitor>>) -> Json<Session> {
+    session(visitor.as_deref())
+}
+
+async fn sign_in<D: OwnerDesk>(
+    State(app): Host<D>,
+    Sent(SignIn { code }): Sent<SignIn>,
+) -> Result<Response, Refusal> {
+    let (token, visitor) = app.door.sign_in(&code)?;
+    let cookie = set_cookie(app.port, &token);
+    Ok(([(header::SET_COOKIE, cookie)], session(Some(&visitor))).into_response())
+}
+
+async fn sign_out<D: OwnerDesk>(
+    State(app): Host<D>,
+    Extension(visitor): Extension<Visitor>,
+) -> impl IntoResponse {
+    app.door.sign_out(&visitor);
+    let gone = set_cookie(app.port, "") + "; Max-Age=0";
+    (StatusCode::NO_CONTENT, [(header::SET_COOKIE, gone)])
+}
+
+fn set_cookie(port: u16, token: &str) -> String {
+    let name = cookie_name(port);
+    format!("{name}={token}; HttpOnly; SameSite=Strict; Path=/")
+}
+
+async fn events<D: OwnerDesk>(
+    State(app): Host<D>,
+    Extension(visitor): Extension<Visitor>,
+    headers: HeaderMap,
+) -> Response {
+    let Ok(place) = app.streams.clone().try_acquire_owned() else {
+        let message = "Too many Orchard pages are open. Close one and try again.";
+        let refusal = Json(Refusal::new(Problem::Blocked, message));
+        return (StatusCode::TOO_MANY_REQUESTS, refusal).into_response();
+    };
+    let mut beat = interval(app.limits.heartbeat);
+    beat.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let cursor = headers.get("last-event-id").and_then(|id| id.to_str().ok());
+    let page = Page {
+        news: app.feed.listen(),
+        feed: app.feed,
+        cursor: cursor.map(String::from),
+        visitor,
+        beat,
+        _place: place,
+    };
+    let events = stream::unfold(page, Page::next);
+    (
+        [(header::CONTENT_TYPE, "text/event-stream")],
+        Body::from_stream(events),
+    )
+        .into_response()
+}
+
+/// One open page that follows what changes.
+struct Page {
+    feed: std::sync::Arc<Feed>,
+    news: watch::Receiver<u64>,
+    cursor: Option<String>,
+    visitor: Visitor,
+    beat: Interval,
+    _place: OwnedSemaphorePermit,
+}
+
+impl Page {
+    /// The next piece of the stream, or its end once the session is over. The beat also finds a
+    /// session that ran out of time and a page that is gone.
+    async fn next(mut self) -> Option<(Result<String, Infallible>, Self)> {
+        let mut beat = false;
+        loop {
+            if self.visitor.is_over() {
+                return None;
+            }
+            self.news.mark_unchanged();
+            if let Some((cursor, changed)) = self.feed.since(self.cursor.as_deref()) {
+                let data = serde_json::to_string(&changed).expect("lists of text are JSON");
+                let event = format!("id: {cursor}\ndata: {data}\n\n");
+                self.cursor = Some(cursor);
+                return Some((Ok(event), self));
+            }
+            if beat {
+                return Some((Ok("event: ping\ndata: {}\n\n".into()), self));
+            }
+            tokio::select! {
+                () = self.visitor.ended() => {}
+                _ = self.news.changed() => {}
+                _ = self.beat.tick() => beat = true,
+            }
+        }
+    }
+}
