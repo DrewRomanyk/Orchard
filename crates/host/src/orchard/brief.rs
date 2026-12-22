@@ -1,6 +1,8 @@
 //! What a worker reads first.
 
 use orchard_core::AccountKind;
+use std::path::Path;
+
 use orchard_packs::{Pack, Skill, Snapshot, Workflow, load_packs};
 use orchard_store::{AccountView, TaskView, Worker};
 
@@ -219,6 +221,25 @@ fn earlier(
     results.collect()
 }
 
+/// Orchard's own pack. Skills of the same name in other packs say nothing about Orchard.
+fn own_pack(folder: &Path) -> Reply<Pack> {
+    let refuse = |why: String| {
+        let folder = folder.display();
+        let message = format!("Orchard's own pack in {folder} {why} Nothing starts without it.");
+        Err(Refusal::new(Problem::Failed, message))
+    };
+    let loaded = load_packs(&[folder.to_owned()]);
+    let Some(pack) = loaded.ready.into_iter().next() else {
+        return refuse("cannot be read.".into());
+    };
+    if !pack.skills.iter().any(|skill| skill.name == FOR_WORKERS) {
+        return refuse(format!(
+            "lacks the skill {FOR_WORKERS}, which every worker needs."
+        ));
+    }
+    Ok(pack)
+}
+
 impl Orchard {
     /// Read again every time, so an edited pack counts for the next task. One that is broken is
     /// left out, and the terminal says why.
@@ -242,16 +263,8 @@ impl Orchard {
         loaded.ready
     }
 
-    /// Orchard's own pack. Skills of the same name in other packs say nothing about Orchard.
     pub(super) fn own_pack(&self) -> Reply<Pack> {
-        let loaded = load_packs(std::slice::from_ref(&self.options.own_pack));
-        loaded.ready.into_iter().next().ok_or_else(|| {
-            let message = format!(
-                "Orchard's own pack in {} cannot be read. Nothing starts without it.",
-                self.options.own_pack.display()
-            );
-            Refusal::new(Problem::Failed, message)
-        })
+        own_pack(&self.options.own_pack)
     }
 
     pub(super) async fn task_view(&self, task: &str) -> Reply<TaskView> {
@@ -358,6 +371,23 @@ mod tests {
         let plain = acceptance("## Acceptance cases\n\nIt rings\nonce.\n\nNever twice.\n");
         assert_eq!(plain, ["It rings once.", "Never twice."]);
         assert!(acceptance("## Outcome\n\n- It rings.\n").is_empty());
+    }
+
+    #[test]
+    fn orchards_own_pack_has_the_skill_for_workers() {
+        let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs/orchard");
+        assert!(own_pack(&real).is_ok());
+        let place = tempfile::tempdir().unwrap();
+        let skill = place.path().join("skills/another");
+        std::fs::create_dir_all(&skill).unwrap();
+        let text =
+            "---\nname: another\ndescription: \"Use when nothing else fits.\"\n---\n\nWork.\n";
+        std::fs::write(skill.join("SKILL.md"), text).unwrap();
+        let pack = r#"{"format": 1, "name": "orchard", "version": "0.1.0",
+            "description": "Lacks one.", "skills": ["another"], "workflows": []}"#;
+        std::fs::write(place.path().join("pack.json"), pack).unwrap();
+        let why = own_pack(place.path()).unwrap_err().message;
+        assert!(why.contains(FOR_WORKERS), "{why}");
     }
 
     #[test]
