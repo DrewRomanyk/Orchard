@@ -355,6 +355,7 @@ pub fn pack() -> Pack {
             name: s("Build a change"),
             version: s("0.1.0"),
             description: s("From design to review"),
+            fingerprint: s("f1"),
             design_template: s("# Outcome"),
             phases: vec![WorkflowPhase {
                 name: s("Build"),
@@ -390,7 +391,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "NewTask",
-            json!({"requestId": "1", "title": "t", "outcome": "o", "workflow": "w",
+            json!({"requestId": "1", "title": "t", "outcome": "o", "workflow": "w", "fingerprint": "f",
             "design": "# d"}),
         ),
         (
@@ -399,7 +400,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "Approval",
-            json!({"requestId": "1", "revision": 1, "publication": 0, "closes": [{"id": "q", "version": 2}],
+            json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"]}),
         ),
         ("SeenRequest", json!({"id": "q", "version": 2})),
@@ -417,7 +418,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "Reopen",
-            json!({"requestId": "1", "resultId": "r", "undoes": ["r2"],
+            json!({"requestId": "1", "resultId": "r", "publication": 1, "undoes": ["r2"],
             "closes": [{"id": "q", "version": 2}], "saves": [{"phaseId": "p", "number": 3}],
             "note": "n"}),
         ),
@@ -429,7 +430,20 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "Answer",
             json!({"requestId": "1", "version": 1, "publication": 1, "wording": 1, "responseId": "a",
-            "note": "n", "outdates": "r"}),
+            "note": "n", "generation": 1, "working": false, "outdates": "r"}),
+        ),
+        (
+            "Note",
+            json!({"requestId": "1", "text": "n", "publication": 1, "generation": 1,
+            "working": true, "outdates": "r"}),
+        ),
+        (
+            "RunChecks",
+            json!({"requestId": "1", "commit": "c", "checks": [{"name": "test", "state": "fail", "attempt": 2}]}),
+        ),
+        (
+            "SeenCheck",
+            json!({"name": "test", "state": "fail", "attempt": 2}),
         ),
         (
             "AskLead",

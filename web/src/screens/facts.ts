@@ -22,6 +22,15 @@ export function designChanged(was: Approved | undefined, now: Approved | undefin
 export const undecided = ({ status, result }: Phase) =>
   (status === "result" && result && !result.decision ? { id: result.id, commit: result.commit } : undefined);
 
+/** The newest worker of a phase, who gets what the owner writes if it is at work. */
+export const worker = ({ run, status }: Phase) => ({ generation: run?.generation ?? 0, working: status === "working" });
+type Worker = ReturnType<typeof worker>;
+
+export function workerChanged(was: Worker, now: Worker): string {
+  if (was.generation !== now.generation) return now.working ? `who gets it: worker ${now.generation} is at work now` : `the worker, and ${now.generation} is the last one now`;
+  return now.working ? `who gets it: worker ${now.generation} is at work` : `who gets it: worker ${now.generation} is not at work any more`;
+}
+
 /** What the next worker gets, as shown. Results of checks may still come in and change nothing. */
 export const instructions = (waiting: Message[]) =>
   waiting.filter((m) => m.kind !== "check").map(({ id, kind, text }) => ({ id, kind, text }));

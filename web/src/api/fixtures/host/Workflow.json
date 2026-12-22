@@ -2,6 +2,7 @@
   {
     "description": "From design to review",
     "designTemplate": "# Outcome",
+    "fingerprint": "f1",
     "id": "engineering/build",
     "name": "Build a change",
     "phases": [

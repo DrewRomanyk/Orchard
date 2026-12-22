@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   Account, Answer, Approval, AskLead, Changed, Changes, Continue, HelpRequest, InboxItem, LogLine, Message, NewProject, NewRevision,
-  NewTask, Phase, Project, Refusal, Repository, Reopen, ResultDecision, SetBudget, SetLead, Start, Task, TaskSummary,
+  NewTask, Note, Phase, Project, Receiver, Refusal, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, Start, Task, TaskSummary,
 } from "../src/api/types.ts";
 import { NEWEST, editOf, story, type World } from "./story.ts";
 
@@ -358,6 +358,7 @@ export class Mock {
   #newTask(projectId: string, body: NewTask): Task {
     const project = this.project(projectId);
     const flow = found(this.world.packs.flatMap((p) => p.workflows).find((f) => f.id === body.workflow));
+    if (body.fingerprint !== flow.fingerprint) throw outdated("The pack of this workflow has changed.");
     const id = `t-${randomUUID()}`;
     const task: Task = {
       id, projectId, title: body.title, outcome: body.outcome, workflow: flow.name, updatedAt: iso(), phases: [], requests: [],
@@ -397,7 +398,7 @@ export class Mock {
     const { design } = task;
     const before = design.publication;
     if ((before?.number ?? 0) !== body.publication) throw outdated("The design was approved again after this was shown.");
-    if (body.revision !== design.latest.number) throw outdated(`r${design.latest.number} is newer than what was on your screen.`);
+    if (body.newest !== design.latest.number) throw outdated(`r${design.latest.number} is newer than what was on your screen.`);
     const open = task.requests.filter((r) => r.state === "open");
     const seen = (all: Approval["closes"]) => all.map((r) => `${r.id} ${r.version}`).join();
     if (before && seen(open) !== seen(body.closes)) throw outdated("The open questions changed after this was shown.");
@@ -449,7 +450,7 @@ export class Mock {
     if (r.state !== "open" && !corrects) throw outdated("This question already has an answer.");
     if (body.version !== r.version) throw outdated("Your answer was not recorded. The question changed after this was shown. Read it again.");
     if (body.publication !== task.design.publication?.number) throw outdated("Your answer was not recorded. The design changed after this was shown.");
-    if (corrects) mayOutdate(found(task.phaseDetails.find((p) => p.id === r.phaseId)), body.outdates);
+    sameReceiver(found(task.phaseDetails.find((p) => p.id === r.phaseId)), body);
     const number = body.wording ?? r.wordings;
     if (number !== r.wordings && number !== 1) throw outdated("The question has other words now.");
     const options = (number === r.wordings ? r : found(r.original)).options;
@@ -559,8 +560,9 @@ export class Mock {
       return;
     }
     if (what === "notes") {
-      const b = body as { text: string; outdates?: string };
-      mayOutdate(phase, b.outdates);
+      const b = body as Note;
+      if (b.publication !== publication) throw outdated("The design was approved again after this was shown.");
+      sameReceiver(phase, b);
       return this.#deliver(task, phase.id, "note", b.text);
     }
     if (what === "branch") {
@@ -569,8 +571,9 @@ export class Mock {
       return;
     }
     if (what === "checks") {
-      const { commit } = body as { commit: string };
+      const { commit, checks } = body as RunChecks;
       if (commit !== phase.save?.commit) throw outdated("There is a newer save than the one on your screen.");
+      if (seenAs(checks) !== seenAs(this.#required(phase, task, commit))) throw outdated("The checks changed after this was shown.");
       const before = phase.checks;
       phase.checks = before.map(({ name, attempt }) => ({ name, state: "running", commit, attempt: attempt + 1 }));
       this.#later(5, () => {
@@ -582,6 +585,7 @@ export class Mock {
     if (what === "reopen") {
       const b = body as Reopen;
       if (phase.status !== "done" || phase.result?.id !== b.resultId) throw outdated("This phase is already open.");
+      if (b.publication !== publication) throw outdated("The design was approved again after this was shown.");
       const later = task.phaseDetails.slice(task.phaseDetails.indexOf(phase) + 1);
       const running = later.find((p) => p.status === "working");
       if (running) throw new Refused("blocked", `Stop ${running.name} first. It works from the commit you are reopening.`);
@@ -601,11 +605,8 @@ export class Mock {
       const result = phase.result;
       if (!result || result.decision || phase.status !== "result" || result.id !== b.resultId || result.commit !== b.commit) throw outdated("This is not the newest result any more.");
       if (b.publication !== publication) throw outdated("The design was approved again after this result was made.");
-      const now = this.project(task.projectId).checks.map(({ name }) => ({
-        name, state: "waiting" as const, attempt: 0, ...phase.checks.find((c) => c.name === name && c.commit === b.commit),
-      }));
-      const key = (checks: ResultDecision["checks"]) => checks.map((c) => `${c.name}\n${c.state}\n${c.attempt}`).sort().join("\n");
-      if (!Array.isArray(b.checks) || key(b.checks) !== key(now)) throw outdated("The checks changed after this was shown.");
+      const now = this.#required(phase, task, b.commit);
+      if (seenAs(b.checks) !== seenAs(now)) throw outdated("The checks changed after this was shown.");
       const passed = now.every((c) => c.state === "pass");
       if (b.decision === "send_back") {
         result.decision = { kind: "sent_back", by: this.world.owner, at: iso(), note: b.note ?? "" };
@@ -618,6 +619,12 @@ export class Mock {
       return this.#unblock(task);
     }
     throw new Refused("not_found", "There is nothing at this address.");
+  }
+
+  #required(phase: Phase, task: Task, commit: string): SeenCheck[] {
+    return this.project(task.projectId).checks.map(({ name }) => ({
+      name, state: "waiting" as const, attempt: 0, ...phase.checks.find((c) => c.name === name && c.commit === commit),
+    }));
   }
 
   #delivery(): NonNullable<Phase["delivery"]> {
@@ -661,10 +668,14 @@ function unseen(waiting: Message[], shown: string[]): void {
   if (waiting.some((m) => m.kind !== "check" && !shown.includes(m.id))) throw outdated("Something else waits for the next worker than the page showed.");
 }
 
-function mayOutdate(phase: Phase, shown: string | undefined): void {
+/** The owner's words are for whoever was on their screen. */
+function sameReceiver(phase: Phase, shown: Receiver): void {
+  if (shown.generation !== (phase.run?.generation ?? 0) || shown.working !== (phase.status === "working")) throw outdated("Another worker would get this than the page showed.");
   const waits = phase.status === "result" ? phase.result?.id : undefined;
-  if (waits !== shown) throw outdated("Another result waits for you than the page showed.");
+  if (waits !== shown.outdates) throw outdated("Another result waits for you than the page showed.");
 }
+
+const seenAs = (checks: SeenCheck[]) => checks.map((c) => `${c.name}\n${c.state}\n${c.attempt}`).sort().join("\n");
 
 /** A set-aside ref names a commit, and the Host says which one. */
 const commitOf = (ref: string) => createHash("sha1").update(ref).digest("hex");

@@ -23,6 +23,8 @@ use tempfile::TempDir;
 pub const STAND_IN: &str = "stand-in";
 const PATIENCE: Duration = Duration::from_secs(30);
 
+pub const BUILD_A_CHANGE: &str = "engineering/build-a-change";
+
 pub const DESIGN: &str = "## Outcome\n\nAt night nothing rings.\n\n## Acceptance\n\n- Between 22 \
     and 7 nothing rings.\n- An alarm still does.\n\n## Scope\n\nNew cases live beside the code.\n";
 
@@ -409,19 +411,28 @@ impl Orchard {
         );
     }
 
+    /// What the page shows of a workflow before a task is made from it.
+    pub fn fingerprint(&self, workflow: &str) -> Value {
+        let packs = self.get("/api/packs");
+        let flows = packs.as_array().unwrap().iter();
+        let mut flows = flows.flat_map(|pack| pack["workflows"].as_array().unwrap());
+        flows.find(|flow| flow["id"] == workflow).unwrap()["fingerprint"].clone()
+    }
+
     /// An approved task.
     pub fn add_task(&self, project: &str, title: &str) -> String {
         let task = json!({
             "title": title,
             "outcome": "At night nothing rings.",
-            "workflow": "engineering/build-a-change",
+            "workflow": BUILD_A_CHANGE,
+            "fingerprint": self.fingerprint(BUILD_A_CHANGE),
             "design": DESIGN,
         });
         let task = self.tap(&format!("/api/projects/{project}/tasks"), &task);
         let id = task["id"].as_str().unwrap();
         assert_eq!(phase(&task, "Implement")["status"], "blocked");
         let approval = json!({
-            "revision": 1, "publication": 0, "closes": [], "stops": [], "outdates": [],
+            "revision": 1, "newest": 1, "publication": 0, "closes": [], "stops": [], "outdates": [],
         });
         let task = self.tap(&format!("/api/tasks/{id}/approve"), &approval);
         assert_eq!(phase(&task, "Implement")["status"], "ready");
@@ -547,6 +558,27 @@ pub fn open_question(task: &Value) -> &Value {
     question
 }
 
+/// Who gets the owner's words now, for a note or an answer.
+pub fn receiver(phase: &Value) -> Value {
+    let mut receiver = json!({
+        "generation": phase["run"]["generation"].as_i64().unwrap_or(0),
+        "working": phase["status"] == "working",
+    });
+    if phase["status"] == "result" {
+        receiver["outdates"] = phase["result"]["id"].clone();
+    }
+    receiver
+}
+
+/// A note as the page sends it, with the approval and the worker on screen.
+pub fn note(task: &Value, name: &str, words: &str) -> (String, Value) {
+    let phase = phase(task, name);
+    let mut note = receiver(phase);
+    note["text"] = words.into();
+    note["publication"] = task["design"]["publication"]["number"].clone();
+    (format!("/api/phases/{}/notes", text(&phase["id"])), note)
+}
+
 /// How a tap on Start would look, with everything that is on screen.
 pub fn start(task: &Value, name: &str) -> (String, Value) {
     let phase = phase(task, name);
@@ -575,6 +607,7 @@ pub fn approval(task: &Value) -> Value {
     let open = open.filter(|request| request["state"] == "open");
     json!({
         "revision": task["design"]["latest"]["number"],
+        "newest": task["design"]["latest"]["number"],
         "publication": task["design"]["publication"]["number"].as_i64().unwrap_or(0),
         "closes": open.map(|r| json!({ "id": r["id"], "version": r["version"] }))
             .collect::<Vec<_>>(),
@@ -596,32 +629,32 @@ pub fn resume(task: &Value, name: &str) -> (String, Value) {
     (format!("/api/phases/{}/continue", text(&phase["id"])), body)
 }
 
+pub fn seen_checks(phase: &Value) -> Vec<Value> {
+    let checks = phase["checks"].as_array().unwrap().iter();
+    let seen = |check: &Value| json!({ "name": check["name"], "state": check["state"], "attempt": check["attempt"] });
+    checks.map(seen).collect()
+}
+
 pub fn decide(task: &Value, name: &str, decision: &str) -> (String, Value) {
     let phase = phase(task, name);
-    let checks = phase["checks"].as_array().unwrap().iter();
-    let checks: Vec<_> = checks
-        .map(|check| {
-            json!({
-                "name": check["name"], "state": check["state"], "attempt": check["attempt"],
-            })
-        })
-        .collect();
     let body = json!({
         "resultId": phase["result"]["id"],
         "commit": phase["result"]["commit"],
         "publication": phase["result"]["publication"],
-        "checks": checks,
+        "checks": seen_checks(phase),
         "decision": decision,
     });
     (format!("/api/phases/{}/result", text(&phase["id"])), body)
 }
 
-pub fn answer(question: &Value) -> (String, Value) {
-    let body = json!({
-        "version": question["version"],
-        "publication": question["publication"],
-        "responseId": question["options"][0]["responseId"],
-    });
+/// The first option of a task's question.
+pub fn answer(task: &Value, question: &Value) -> (String, Value) {
+    let phases = task["phaseDetails"].as_array().unwrap();
+    let asks = phases.iter().find(|p| p["id"] == question["phaseId"]);
+    let mut body = receiver(asks.unwrap());
+    body["version"] = question["version"].clone();
+    body["publication"] = question["publication"].clone();
+    body["responseId"] = question["options"][0]["responseId"].clone();
     let id = text(&question["id"]);
     (format!("/api/requests/{id}/answer"), body)
 }

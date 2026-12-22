@@ -7,7 +7,7 @@ import { go, href, returnTo } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useSeenEnd, useWords } from "../ui/use.ts";
 import { accountName, count, howItEnded, requestWord } from "../ui/words.ts";
-import { instructions, terms, undecided } from "./facts.ts";
+import { instructions, terms, undecided, worker, workerChanged } from "./facts.ts";
 import { Log, logOf } from "./Log.tsx";
 import type { TaskView } from "./Task.tsx";
 
@@ -51,7 +51,7 @@ export function Question({ request: r, phase, view, focus = false, correct = fal
         <p><Inert text={r.situation} /></p>
         {r.requestedScope && <p><b>Asks to be allowed:</b> <Quote text={r.requestedScope} /></p>}
       </Said>
-      {r.leadNote && <Said by="The Lead says"><p><Quote text={r.leadNote} /></p></Said>}
+      {r.leadNote && <p><b>The Lead says:</b> <Quote text={r.leadNote} /></p>}
       {r.ownerBecause && r.state === "open" && <p className="quiet"><b>Why it is with you:</b> <Inert text={r.ownerBecause} /></p>}
       {!canAnswer && <Reading asked={r} byLead={reworded} open={r.state === "open"} />}
       {r.original && <Original own={r.original} open={r.state === "open"} />}
@@ -186,7 +186,7 @@ function Form({ request: r, phase, view, replaces, cancel }: {
   const [words, set, drop] = useWords(key, JSON.stringify([r.wordings, asked.ask, asked.situation, asked.options]));
   const change = useChange(`question ${r.id}`);
   const outdates = replaces ? undecided(phase) : undefined;
-  const shown = useShown({ question: wording(r), outdates }, { question: questionChanged, outdates: "the result that waits for you" });
+  const shown = useShown({ question: wording(r), receiver: worker(phase), outdates }, { question: questionChanged, receiver: workerChanged, outdates: "the result that waits for you" });
   const free = asked.options.length === 0;
   const none = free || words.choice === NONE;
   const lead = view.project?.lead;
@@ -238,14 +238,14 @@ function Form({ request: r, phase, view, replaces, cancel }: {
       <OldWords words={words} set={set} />
       {none ? text("Your answer in your own words", 2) : words.choice !== undefined && text("Add a note (optional)", 1)}
       <div className="btns">
-        <Act look="go" change={change} shown={shown} off={off} onAct={({ question: was, outdates }) => {
+        <Act look="go" change={change} shown={shown} off={off} onAct={({ question: was, receiver, outdates }) => {
           const note = words.text.trim();
           const wasAsked = own && was.original ? was.original : was;
           const option = none ? undefined : wasAsked.options[words.choice!];
           if (!none && !option) return;
           void change.send<Task, Answer>(paths.request(r.id) + "/answer", {
             version: was.version, publication: was.publication, ...(wasAsked === was ? {} : { wording: 1 }), ...(option ? { responseId: option.responseId } : {}), ...(note ? { note } : {}),
-            ...(outdates ? { outdates: outdates.id } : {}),
+            ...receiver, ...(outdates ? { outdates: outdates.id } : {}),
           }, {
             say: "Answer recorded. Nothing has started.", shows: paths.read.task(view.task.id), sent: key, focus: `a-${r.id}`,
             next: () => go(href(["tasks", view.task.id], { phase: phase.id, question: r.id }), { replace: true }),

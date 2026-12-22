@@ -104,6 +104,7 @@ export function story(now = Date.now()): World {
     workflows: [
       {
         id: "flow-build", name: "Build and review", version: "3", description: "One worker builds. Another, on any account, looks for what was missed.",
+        fingerprint: "flow-build-1",
         designTemplate: TEMPLATE,
         phases: [
           { name: "Build", purpose: "Make the approved design work, with proof for every acceptance case.", proof: "Every acceptance case has evidence on the exact commit, and the checks pass.", readOnly: false, skills: ["implement", "verify"] },
@@ -112,6 +113,7 @@ export function story(now = Date.now()): World {
       },
       {
         id: "flow-look", name: "Investigate", version: "1", description: "One worker reads and reports. Nothing changes.",
+        fingerprint: "flow-look-1",
         designTemplate: "# Question\n\nWhat do you want to know?\n\n## Scope\n\n- Look at:\n\n## Acceptance\n\n1. The report names its evidence.\n",
         phases: [{ name: "Investigate", purpose: "Find the answer and show the evidence.", proof: "The report answers the question and links what it rests on.", readOnly: true, skills: ["design"] }],
       },

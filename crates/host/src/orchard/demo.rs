@@ -13,6 +13,8 @@ use tokio::time::sleep;
 use super::{Orchard, Reply, accounts::STAND_IN};
 use crate::{desk::OwnerDesk, secret, types::*};
 
+const WORKFLOW: &str = "engineering/build-a-change";
+
 macro_rules! files {
     ($folder:literal: $($name:literal)*) => {
         &[$(($name, include_str!(concat!("../../demo/", $folder, "/", $name)))),*]
@@ -221,11 +223,15 @@ impl Visitor {
         acceptance: &[&str],
         scope: &str,
     ) -> Reply<Task> {
+        let packs = OwnerDesk::packs(&self.orchard).await?;
+        let mut flows = packs.into_iter().flat_map(|pack| pack.workflows);
+        let flow = flows.find(|flow| flow.id == WORKFLOW);
         let new = NewTask {
             request_id: Self::tap(),
             title: title.into(),
             outcome: outcome.into(),
-            workflow: "engineering/build-a-change".into(),
+            workflow: WORKFLOW.into(),
+            fingerprint: flow.map(|flow| flow.fingerprint).unwrap_or_default(),
             design: design(outcome, acceptance, scope),
         };
         self.orchard.add_task(&self.owner, project, new).await
@@ -235,6 +241,7 @@ impl Visitor {
         let approval = Approval {
             request_id: Self::tap(),
             revision: 1,
+            newest: 1,
             publication: 0,
             closes: vec![],
             stops: vec![],

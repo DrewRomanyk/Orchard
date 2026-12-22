@@ -4,11 +4,10 @@
 //! compared here first, and `owner_turn` keeps other changes of the owner out in between.
 
 use orchard_core::{Budget as Spending, handoff::Blocked, phase::Blocker, question::Refused};
-use orchard_packs::Snapshot;
 use orchard_runner::Commit;
 use orchard_store::{
-    self as store, Approve, Choice, Decide, LeadShown, NewPhase, Order, ProjectView, Refusal as No,
-    Shown, Tap, Tapped, TaskView, Undoes,
+    self as store, Approve, Choice, Decide, LeadShown, NewPhase, Order, ProjectView, Receiver,
+    Refusal as No, Shown, Tap, Tapped, TaskView, Undoes,
 };
 
 use super::{
@@ -117,6 +116,13 @@ fn not_answered(why: Refused) -> Refusal {
 fn seen(requests: Vec<SeenRequest>) -> Vec<(String, i64)> {
     let requests = requests.into_iter();
     requests.map(|seen| (seen.id, seen.version)).collect()
+}
+
+fn seen_checks(checks: Vec<CheckShown>) -> Vec<store::CheckShown> {
+    let checks = checks.into_iter();
+    checks
+        .map(|check| (check.name, show::shown_check(check.state), check.attempt))
+        .collect()
 }
 
 fn messages(shown: &[Id]) -> Reply<Vec<i64>> {
@@ -360,7 +366,9 @@ impl OwnerDesk for Orchard {
     }
 
     async fn packs(&self) -> Reply<Vec<Pack>> {
-        Ok(Self::packs(self).iter().map(show::pack).collect())
+        let own = self.own_pack()?;
+        let packs = Self::packs(self);
+        Ok(packs.iter().map(|pack| show::pack(pack, &own)).collect())
     }
 
     async fn repository(&self, folder: &str) -> Reply<Repository> {
@@ -448,15 +456,15 @@ impl OwnerDesk for Orchard {
         needs_words("The title", &new.title)?;
         needs_words("The outcome", &new.outcome)?;
         needs_words("The design", &new.design)?;
+        let tap = tap(owner, &new.request_id);
+        let own = self.own_pack()?;
         let packs = Self::packs(self);
-        let snapshot = packs.iter().find_map(|pack| pack.snapshot(&new.workflow));
-        let mut snapshot = snapshot.ok_or_else(|| nothing_here("workflow"))?;
-        let own = self.own_pack()?.skills.into_iter();
-        let own = own.filter(|skill| skill.name == brief::FOR_WORKERS);
-        snapshot.skills.retain(|s| s.name != brief::FOR_WORKERS);
-        snapshot.skills.extend(own);
-        let text = serde_json::to_string(&snapshot).expect("a workflow is JSON");
-        let Snapshot { workflow, .. } = &snapshot;
+        let kept = (packs.iter()).find_map(|pack| brief::kept(pack, &new.workflow, &own));
+        let kept = kept.ok_or_else(|| nothing_here("workflow"))?;
+        if kept.fingerprint != new.fingerprint && !self.store.was_made(tap).await? {
+            return Err(outdated("The pack of this workflow has changed."));
+        }
+        let workflow = &kept.workflow;
         let phases: Vec<_> = (workflow.phases.iter())
             .map(|phase| NewPhase {
                 name: &phase.name,
@@ -472,11 +480,11 @@ impl OwnerDesk for Orchard {
             outcome: new.outcome.trim(),
             design: &new.design,
             workflow: &workflow.name,
-            snapshot: &text,
+            snapshot: &kept.text,
             phases: &phases,
         };
         let _turn = self.owner_turn.lock().await;
-        let done = self.store.create_task(tap(owner, &new.request_id), task);
+        let done = self.store.create_task(tap, task);
         let id = match did(done.await?)? {
             Did::Now(id) | Did::Before(id) => id,
         };
@@ -501,6 +509,7 @@ impl OwnerDesk for Orchard {
         let stops: Vec<_> = stops.map(|w| (w.phase_id, w.generation)).collect();
         let shown = Approve {
             revision: approval.revision,
+            newest: approval.newest,
             publication: approval.publication,
             closes: &closes,
             stops: &stops,
@@ -588,8 +597,12 @@ impl OwnerDesk for Orchard {
         let _turn = self.owner_turn.lock().await;
         let task = self.task_of(phase).await?;
         let tap = tap(owner, &note.request_id);
-        let outdates = note.outdates.as_deref();
-        let done = (self.store).note(tap, phase, &note.text, note.publication, outdates);
+        let receiver = Receiver {
+            generation: note.generation,
+            working: note.working,
+            outdates: note.outdates.as_deref(),
+        };
+        let done = (self.store).note(tap, phase, &note.text, note.publication, receiver);
         did(done.await?)?;
         self.changed();
         self.full_task(&task).await
@@ -609,16 +622,7 @@ impl OwnerDesk for Orchard {
         if !own && !self.store.was_made(tap).await? {
             return Err(outdated("This phase has another result now."));
         }
-        let checks = decision.checks.iter();
-        let checks: Vec<_> = checks
-            .map(|check| {
-                (
-                    check.name.clone(),
-                    show::shown_check(check.state),
-                    check.attempt,
-                )
-            })
-            .collect();
+        let checks = seen_checks(decision.checks);
         let accepts = decision.decision == Verdict::Accept;
         let decide = Decide {
             result: &decision.result_id,
@@ -651,6 +655,7 @@ impl OwnerDesk for Orchard {
         let task = self.task_of(phase).await?;
         let saves = reopen.saves.into_iter();
         let undoes = Undoes {
+            publication: reopen.publication,
             results: &reopen.undoes,
             closes: &seen(reopen.closes),
             saves: &saves.map(|s| (s.phase_id, s.number)).collect::<Vec<_>>(),
@@ -681,7 +686,9 @@ impl OwnerDesk for Orchard {
         let _turn = self.owner_turn.lock().await;
         let task = self.task_of(phase).await?;
         let tap = tap(owner, &checks.request_id);
-        did(self.store.rerun_checks(tap, phase, &checks.commit).await?)?;
+        let shown = seen_checks(checks.checks);
+        let done = (self.store).rerun_checks(tap, phase, &checks.commit, &shown);
+        did(done.await?)?;
         self.changed();
         self.check(&self.task_view(&task).await?.summary.project);
         self.full_task(&task).await
@@ -699,10 +706,12 @@ impl OwnerDesk for Orchard {
             note: answer.note.as_deref().unwrap_or_default(),
         };
         let tap = tap(owner, &answer.request_id);
-        did(self
-            .store
-            .answer(tap, choice, answer.outdates.as_deref())
-            .await?)?;
+        let receiver = Receiver {
+            generation: answer.generation,
+            working: answer.working,
+            outdates: answer.outdates.as_deref(),
+        };
+        did(self.store.answer(tap, choice, receiver).await?)?;
         self.changed();
         self.full_task(&view.task).await
     }

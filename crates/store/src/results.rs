@@ -4,6 +4,7 @@ use orchard_core::{
     delivery::{DECISION, DESIGN, INTERPRETATION, NOTE},
     phase::Status,
 };
+use serde::Serialize;
 use sqlx::{Result, Row, SqliteConnection};
 
 use crate::{
@@ -37,21 +38,50 @@ pub enum Verdict {
     SendBack,
 }
 
+/// A required check with its state and attempt. Several of them come in any order.
+pub type CheckShown = (String, CheckState, i64);
+
 /// The owner's decision, with the result that was on screen.
 #[derive(Clone, Copy, Debug)]
 pub struct Decide<'a> {
     pub result: &'a str,
     pub commit: &'a str,
     pub publication: i64,
-    /// Every required check with its state and attempt, in any order.
-    pub checks: &'a [(String, CheckState, i64)],
+    pub checks: &'a [CheckShown],
     pub verdict: Verdict,
     pub note: &'a str,
+}
+
+/// Whoever gets the owner's words, as it was on screen. The same words can mean something else to
+/// the next worker, so they are for this one only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Receiver<'a> {
+    /// The newest worker's, or 0.
+    pub generation: i64,
+    pub working: bool,
+    /// The result that nobody decided yet, if the phase has one. The words make it outdated.
+    pub outdates: Option<&'a str>,
+}
+
+impl Receiver<'_> {
+    pub(crate) async fn is_there(
+        &self,
+        tx: &mut SqliteConnection,
+        space: &str,
+        phase: &str,
+    ) -> Result<bool> {
+        let facts = PhaseFacts::read(tx, space, phase).await?;
+        let now = facts.map(|facts| (facts.generation, facts.status == Status::Working));
+        let outdates = undecided(tx, space, phase).await?;
+        Ok(now == Some((self.generation, self.working)) && outdates.as_deref() == self.outdates)
+    }
 }
 
 /// What reopening discards of the later phases, as it was on screen. All in any order.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Undoes<'a> {
+    /// The current approval, for which the next worker redoes the phase.
+    pub publication: i64,
     /// The accepted results.
     pub results: &'a [String],
     /// The open questions, each with its version.
@@ -221,8 +251,12 @@ impl Store {
         let note = note.trim();
         let closes: BTreeSet<_> = undoes.closes.iter().map(|(id, v)| (&**id, *v)).collect();
         let saves: BTreeSet<_> = undoes.saves.iter().map(|(id, n)| (&**id, *n)).collect();
-        let undoes: BTreeSet<_> = undoes.results.iter().map(String::as_str).collect();
-        let what = json(&("reopen", result, (&undoes, &closes, &saves), note));
+        let results: BTreeSet<_> = undoes.results.iter().map(String::as_str).collect();
+        let what = json(&(
+            ("reopen", result, undoes.publication),
+            (&results, &closes, &saves),
+            note,
+        ));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
             return Ok(earlier.into());
@@ -230,7 +264,7 @@ impl Store {
         let Some(found) = Proposal::read(&mut tx, space, result).await? else {
             return Ok(Refusal::Missing.into());
         };
-        if !found.is_accepted {
+        if !found.is_accepted || found.facts.publication != undoes.publication {
             return Ok(Refusal::Outdated.into());
         }
         if note.is_empty() {
@@ -267,7 +301,7 @@ impl Store {
             .iter()
             .filter_map(|(phase, _, save, _)| Some((&**phase, (*save)?)));
         let now = (accepted.collect(), open, saved.collect());
-        if now != (undoes, closes, saves) {
+        if now != (results, closes, saves) {
             return Ok(Refusal::Outdated.into());
         }
         let phases = later.iter().map(|(phase, ..)| phase);
@@ -308,17 +342,16 @@ impl Store {
     }
 
     /// The owner tells the phase something. `publication` is the approval on screen, or 0.
-    /// `outdates` is the result that nobody decided yet, if the phase has one.
     pub async fn note(
         &self,
         tap: Tap<'_>,
         phase: &str,
         text: &str,
         publication: i64,
-        outdates: Option<&str>,
+        receiver: Receiver<'_>,
     ) -> Result<Tapped<()>> {
         let text = text.trim();
-        let what = json(&("note", phase, text, publication, outdates));
+        let what = json(&("note", phase, text, publication, receiver));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
             return Ok(earlier.into());
@@ -333,7 +366,7 @@ impl Store {
         if facts.status == Status::Done {
             return Ok(Refusal::PhaseDone.into());
         }
-        if undecided(&mut tx, tap.space, phase).await?.as_deref() != outdates {
+        if !receiver.is_there(&mut tx, tap.space, phase).await? {
             return Ok(Refusal::Outdated.into());
         }
         if text.is_empty() {
@@ -434,11 +467,7 @@ impl Proposal {
 }
 
 /// The result of a phase that the owner can still accept.
-pub(crate) async fn undecided(
-    tx: &mut SqliteConnection,
-    space: &str,
-    phase: &str,
-) -> Result<Option<String>> {
+async fn undecided(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<Option<String>> {
     sqlx::query_scalar(
         "SELECT r.id FROM results r JOIN phase_facts f USING(space,phase)
         WHERE r.space=? AND r.phase=? AND r.publication=f.publication

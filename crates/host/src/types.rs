@@ -302,6 +302,7 @@ sent! {
         name: String,
         version: String,
         description: String,
+        fingerprint: String,
         design_template: String,
         phases: Vec<WorkflowPhase>,
     }
@@ -402,6 +403,7 @@ received! {
         title: String,
         outcome: String,
         workflow: Id,
+        fingerprint: String,
         design: String,
     }
 
@@ -410,6 +412,7 @@ received! {
     struct Approval {
         request_id: RequestId,
         revision: i64,
+        newest: i64,
         publication: i64,
         closes: Vec<SeenRequest>,
         stops: Vec<SeenWorker>,
@@ -449,6 +452,8 @@ received! {
         request_id: RequestId,
         text: String,
         publication: i64,
+        generation: i64,
+        working: bool,
         outdates: Option<Id>,
     }
 
@@ -468,6 +473,7 @@ received! {
     struct Reopen {
         request_id: RequestId,
         result_id: Id,
+        publication: i64,
         undoes: Vec<Id>,
         closes: Vec<SeenRequest>,
         saves: Vec<SeenSave>,
@@ -476,7 +482,7 @@ received! {
 
     struct AddBranch { request_id: RequestId, result_id: Id, }
 
-    struct RunChecks { request_id: RequestId, commit: String, }
+    struct RunChecks { request_id: RequestId, commit: String, checks: Vec<CheckShown>, }
 
     struct Answer {
         request_id: RequestId,
@@ -485,6 +491,8 @@ received! {
         wording: Option<i64>,
         response_id: Option<Id>,
         note: Option<String>,
+        generation: i64,
+        working: bool,
         outdates: Option<Id>,
     }
 

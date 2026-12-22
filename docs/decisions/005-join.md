@@ -16,6 +16,31 @@ A start of the Host finishes these for the last one and starts no agent. It list
 
 **One change of the owner at a time.** The store compares what was on screen in its own transaction. The Host still takes these one after another, so that a worker the store just made is looked after before anyone can stop it.
 
+**A tap means what was on screen.** Every tap of the owner carries what it rests on, and the store compares that with the present in the transaction that makes the change. If any of it differs, nothing happens and the page says so. Three councils found a tap without this, so the rule is a table now. A test compares it with the router and with the body of each route, and [a journey](../../journeys/what-is-told.rs) sends every field of the second column wrong once.
+
+| Tap | Compared | The owner's own words and choices |
+|---|---|---|
+| `POST /api/projects` | `git` | `name` `repo` `base` `checks` |
+| `POST /api/projects/:id/tasks` | `fingerprint` | `title` `outcome` `workflow` `design` |
+| `POST /api/projects/:id/lead` | `was` `working` | `accountId` `startsItself` |
+| `POST /api/projects/:id/lead/stop` | `generation` | |
+| `POST /api/tasks/:id/design` | `after` | `text` |
+| `POST /api/tasks/:id/approve` | `newest` `publication` `closes` `stops` `outdates` | `revision` |
+| `POST /api/phases/:id/start` | `publication` `generation` `baseCommit` `waiting` | `accountId` |
+| `POST /api/phases/:id/continue` | `publication` `generation` `baseCommit` `waiting` `save` `setAside` | `accountId` `reviewed` |
+| `POST /api/phases/:id/stop` | `generation` | |
+| `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text` |
+| `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` | `decision` `despiteChecks` `note` |
+| `POST /api/phases/:id/reopen` | `resultId` `publication` `undoes` `closes` `saves` | `note` |
+| `POST /api/phases/:id/branch` | `resultId` | |
+| `POST /api/phases/:id/checks` | `commit` `checks` | |
+| `POST /api/requests/:id/answer` | `version` `publication` `generation` `working` `outdates` | `wording` `responseId` `note` |
+| `POST /api/requests/:id/take` | `version` | |
+| `POST /api/requests/:id/ask-lead` | `version` `accountId` `generation` `working` `waiting` | `reviewed` |
+| `POST /api/accounts/:id/budget` | `was` | `budget` |
+
+Three of these are compared by the Host and not by the store: `git` and the first phase's `baseCommit` with the repository itself, and `fingerprint` with the pack on disk. The owner's words go to one worker, so a note and an answer name the one on screen and whether it was at work. What an account may spend is not on the list, because the store applies the present setting to every start. `waiting` leaves out the results of checks, which may come in at any time and never refuse a tap. Signing in and out carry nothing.
+
 **The guard ends last.** An agent can leave programs running. If the guard ended with the agent and the Host died at that moment, the next Host could not tell those programs from strangers. So the guard stops them itself. If it cannot see them, it ends its whole group and itself. What the Host saw outside the group and could not stop is kept in the store and tried again. A program that detaches itself between two looks is not found.
 
 **A worker cannot finish past a message it never got.** A note, an answer or a new approval that arrived a moment ago counts before the result. Saving is never refused for this.

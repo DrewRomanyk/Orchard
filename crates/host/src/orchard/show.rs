@@ -12,6 +12,7 @@ use orchard_core::{
 use orchard_packs as packs;
 use orchard_store as store;
 
+use super::brief;
 use crate::types::*;
 
 /// What a view needs beside the store's answer.
@@ -515,7 +516,7 @@ pub fn plan(kind: Plan) -> AccountKind {
     }
 }
 
-pub fn pack(pack: &packs::Pack) -> Pack {
+pub fn pack(pack: &packs::Pack, own: &packs::Pack) -> Pack {
     let skills = pack.skills.iter().map(|skill| Skill {
         name: skill.name.clone(),
         description: skill.description.clone(),
@@ -525,6 +526,9 @@ pub fn pack(pack: &packs::Pack) -> Pack {
         name: workflow.name.clone(),
         version: workflow.version.clone(),
         description: workflow.description.clone(),
+        fingerprint: brief::kept(pack, &workflow.id, own)
+            .expect("the pack has its own workflows")
+            .fingerprint,
         design_template: workflow.design_template.clone(),
         phases: (workflow.phases.iter())
             .map(|phase| WorkflowPhase {

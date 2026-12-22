@@ -1,11 +1,12 @@
 //! What a worker reads first.
 
-use orchard_packs::{Pack, Skill, Snapshot, load_packs};
+use orchard_packs::{Pack, Skill, Snapshot, Workflow, load_packs};
 use orchard_store::{TaskView, Worker};
 
 use super::{Orchard, Reply, SPACE, nothing_here, show};
 use crate::{
     desk::{ApprovedDesign, Brief, BriefTask, EarlierResult, SkillToRead},
+    secret::hash,
     types::{Problem, Refusal, Save},
 };
 
@@ -90,6 +91,27 @@ fn to_read(skill: &Skill) -> SkillToRead {
         description: skill.description.clone(),
         text: skill.text.clone(),
     }
+}
+
+/// What a task keeps of its workflow. `fingerprint` differs as soon as anything in `text` does.
+pub struct Kept {
+    pub workflow: Workflow,
+    pub text: String,
+    pub fingerprint: String,
+}
+
+/// `None` if the pack has no such workflow. The skill for workers is always Orchard's `own`.
+pub fn kept(pack: &Pack, workflow: &str, own: &Pack) -> Option<Kept> {
+    let mut snapshot = pack.snapshot(workflow)?;
+    let for_workers = own.skills.iter().filter(|skill| skill.name == FOR_WORKERS);
+    snapshot.skills.retain(|skill| skill.name != FOR_WORKERS);
+    snapshot.skills.extend(for_workers.cloned());
+    let text = serde_json::to_string(&snapshot).expect("a workflow is JSON");
+    Some(Kept {
+        fingerprint: hash(&text),
+        workflow: snapshot.workflow,
+        text,
+    })
 }
 
 impl Orchard {

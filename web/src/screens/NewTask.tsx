@@ -44,11 +44,12 @@ function Form({ projectId, workflows }: { projectId: string; workflows: Workflow
     : !design.trim() ? "Write a design, even a short one."
     : undefined;
   const shown = useShown({ workflows }, { workflows: "the workflows you can choose from" });
-  const save = () => {
+  const save = (was: { workflows: Workflow[] }) => {
     setAsked(true);
     if (missing || !chosen) return;
     void change.send<Task, NewTask>(path, {
       title: draft.title.trim(), outcome: draft.outcome.trim(), workflow: chosen.id, design,
+      fingerprint: was.workflows.find((w) => w.id === chosen.id)?.fingerprint ?? "",
     }, {
       say: "Task created. Nothing has started.", sent: `new-task ${projectId}`,
       next: (task) => go(href(["tasks", task.id], { show: "design" })),

@@ -5,6 +5,7 @@ use crate::{
     Store,
     commands::{Refusal, Tap, Tapped},
     events::HostEvent,
+    results::CheckShown,
     values::{PhaseFacts, json, last},
 };
 
@@ -149,8 +150,12 @@ impl Store {
         tap: Tap<'_>,
         phase: &str,
         commit: &str,
+        shown: &[CheckShown],
     ) -> Result<Tapped<()>> {
-        let what = json(&("checks", phase, commit));
+        let mut shown = shown.to_vec();
+        shown.sort();
+        let named = (shown.iter()).map(|(name, state, attempt)| (name, state.name(), attempt));
+        let what = json(&("checks", phase, commit, named.collect::<Vec<_>>()));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
             return Ok(earlier.into());
@@ -159,7 +164,9 @@ impl Store {
         let Some(facts) = facts.filter(|facts| facts.task.is_some()) else {
             return Ok(Refusal::Missing.into());
         };
-        if facts.files.as_deref() != Some(commit) {
+        let mut checks = required_checks(&mut tx, tap.space, &facts.project, commit).await?;
+        checks.sort();
+        if facts.files.as_deref() != Some(commit) || checks != shown {
             return Ok(Refusal::Outdated.into());
         }
         expect_checks(&mut tx, tap.space, phase, commit).await?;

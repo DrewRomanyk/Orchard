@@ -101,6 +101,7 @@ impl Host {
         let task = done(self.create_task(tap(3), task).await?);
         let approve = Approve {
             revision: 1,
+            newest: 1,
             publication: 0,
             closes: &[],
             stops: &[],

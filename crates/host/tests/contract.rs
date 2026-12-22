@@ -222,7 +222,7 @@ fn the_host_sends_what_the_client_expects() {
         .keys()
         .filter(|n| !covered.contains(n.as_str()))
         .collect();
-    assert_eq!(missing, ["Command"], "Add samples for these");
+    assert_eq!(missing, ["Command", "Receiver"], "Add samples for these");
 }
 
 #[test]
@@ -245,6 +245,9 @@ fn the_host_reads_what_the_client_sends() {
             "Reopen" => reads::<Reopen>(name, &body, required),
             "ResultDecision" => reads::<ResultDecision>(name, &body, required),
             "Answer" => reads::<Answer>(name, &body, required),
+            "Note" => reads::<Note>(name, &body, required),
+            "RunChecks" => reads::<RunChecks>(name, &body, required),
+            "SeenCheck" => reads::<CheckShown>(name, &body, required),
             "AskLead" => reads::<AskLead>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),
             other => panic!("{other} is not read"),

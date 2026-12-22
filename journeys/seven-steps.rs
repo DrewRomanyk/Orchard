@@ -173,7 +173,7 @@ fn a_task_goes_through_all_seven_steps_beside_another_one() {
     assert_eq!(question["original"]["ask"], "Which time counts?");
 
     // The owner answers. That starts nothing either.
-    let (path, body) = answer(question);
+    let (path, body) = answer(&task, question);
     let mut outdated = body.clone();
     outdated["version"] = 1.into();
     assert_eq!(orchard.refused(&path, &outdated).0, 409);
@@ -250,10 +250,8 @@ fn a_task_goes_through_all_seven_steps_beside_another_one() {
     let task = orchard.until_status(quiet, "Review", "result");
     // A note after a result makes it outdated, because the result does not know about it.
     let review = phase(&task, "Review");
-    let path = format!("/api/phases/{}/notes", text(&review["id"]));
-    let note = json!({
-        "text": "Look at alarms.", "publication": 1, "outdates": review["result"]["id"],
-    });
+    let (path, note) = note(&task, "Review", "Look at alarms.");
+    assert_eq!(note["outdates"], review["result"]["id"]);
     let after = orchard.tap(&path, &note);
     assert_eq!(phase(&after, "Review")["status"], "continue");
     let (path, body) = decide(&task, "Review", "accept");
@@ -268,7 +266,7 @@ fn a_task_goes_through_all_seven_steps_beside_another_one() {
         json!({ "phaseId": phase["id"], "number": phase["save"]["number"] })
     });
     let mut reopen = json!({
-        "resultId": implement["result"]["id"], "undoes": [], "closes": [],
+        "resultId": implement["result"]["id"], "publication": 1, "undoes": [], "closes": [],
         "saves": saves, "note": "An alarm has to ring.",
     });
     assert_eq!(orchard.refused(&path, &reopen).0, 409);
@@ -439,7 +437,7 @@ fn demo_after(orchard: &Orchard, option: Option<usize>, own: &Value, code: &str)
     };
     let asks = orchard.until_status(&id, "Implement", "asks");
     let question = open_question(&asks).clone();
-    let (path, mut body) = answer(&question);
+    let (path, mut body) = answer(&asks, &question);
     match option {
         Some(n) => body["responseId"] = question["options"][n]["responseId"].clone(),
         None => {
@@ -493,7 +491,7 @@ fn move_on(orchard: &Orchard, id: &str, name: &str) -> bool {
         _ if phase.get("handoffBlocked").is_some() => return false,
         "ready" => start(&task, name),
         "continue" => resume(&task, name),
-        "asks" if open_question(&task)["with"] == "owner" => answer(open_question(&task)),
+        "asks" if open_question(&task)["with"] == "owner" => answer(&task, open_question(&task)),
         "result" => {
             let (path, mut body) = decide(&task, name, "accept");
             body["despiteChecks"] = true.into();

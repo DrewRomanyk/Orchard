@@ -352,6 +352,8 @@ export interface Workflow {
   name: string;
   version: string;
   description: string;
+  /** Names exactly these phases and skills. Another one means that the pack was edited. */
+  fingerprint: string;
   /** Markdown a new design starts from. */
   designTemplate: string;
   phases: { name: string; purpose: string; proof: string; readOnly: boolean; skills: string[] }[];
@@ -432,10 +434,10 @@ export interface Refusal {
  * POST   /api/phases/:id/start   Start → Task
  * POST   /api/phases/:id/continue Continue → Task
  * POST   /api/phases/:id/stop    {generation} → Task
- * POST   /api/phases/:id/notes   {text, publication, outdates?} → Task
+ * POST   /api/phases/:id/notes   Note → Task
  * POST   /api/phases/:id/result  ResultDecision → Task
  * POST   /api/phases/:id/reopen  Reopen → Task
- * POST   /api/phases/:id/checks  {commit} → Task     Runs the checks again on that commit
+ * POST   /api/phases/:id/checks  RunChecks → Task    Runs the checks again on that commit
  * POST   /api/phases/:id/branch  {resultId} → Task   Tries again now to add the accepted branch
  * GET    /api/phases/:id/log               LogLine[]   The newest 500, oldest first. See below.
  * GET    /api/phases/:id/changes?of=x      Changes     x is one exact commit or set-aside ref. Never "the latest".
@@ -454,7 +456,8 @@ export interface Refusal {
  *
  * Every POST body except the sign-in also carries `requestId`, made by the client for one tap.
  * A repeat with the same ID changes nothing and answers with the current state. Otherwise a
- * POST is refused with "outdated" (HTTP 409) if the expected values no longer hold.
+ * POST is refused with "outdated" (HTTP 409) if the expected values no longer hold. The table in
+ * docs/decisions/005-join.md names them for every route.
  *
  * `outdates` names a result that waits for the owner and that the change makes outdated. `waiting`
  * names the messages that the next worker or the Lead gets. A result of a check never refuses a tap.
@@ -498,7 +501,7 @@ export interface SetLead extends Command {
   startsItself: boolean;
   /** The setting on screen before the change, or absent if there was no Lead. */
   was?: { accountId: Id; startsItself: boolean };
-  /** The generation of the Lead's run if one was going on. A change that would stop another one is refused. */
+  /** The generation of the Lead's run if one was going on. */
   working?: number;
 }
 
@@ -506,6 +509,8 @@ export interface NewTask extends Command {
   title: string;
   outcome: string;
   workflow: Id;
+  /** `Workflow.fingerprint` as it was on screen. */
+  fingerprint: string;
   design: string;
 }
 
@@ -517,6 +522,8 @@ export interface NewRevision extends Command {
 
 export interface Approval extends Command {
   revision: number;
+  /** The newest revision on screen. Approving an older one is possible, but never by accident. */
+  newest: number;
   /** The publication number on screen, or 0. */
   publication: number;
   closes: SeenRequest[];
@@ -558,6 +565,8 @@ export interface AskLead extends Command {
 export interface Reopen extends Command {
   /** The accepted result being reopened. */
   resultId: Id;
+  /** The approval on screen, for which the next worker redoes the phase. */
+  publication: number;
   /** Accepted results of later phases that this undoes, as shown. */
   undoes: Id[];
   /** Open questions and newest saves of later phases that this discards, as shown. */
@@ -566,19 +575,45 @@ export interface Reopen extends Command {
   note: string;
 }
 
+/** A check of the project as it was on screen. One that did not run yet waits, with attempt 0. */
+export interface SeenCheck {
+  name: string;
+  state: Check["state"];
+  attempt: number;
+}
+
+export interface RunChecks extends Command {
+  /** The newest save, and what every required check said about it. */
+  commit: string;
+  checks: SeenCheck[];
+}
+
 export interface ResultDecision extends Command {
   resultId: Id;
   commit: string;
   publication: number;
   /** Every required check and its state as shown. "outdated" if any of them differs now. */
-  checks: { name: string; state: Check["state"]; attempt: number }[];
+  checks: SeenCheck[];
   /** Needed to accept while a check failed, is missing or is still running. */
   despiteChecks?: boolean;
   decision: "accept" | "send_back";
   note?: string;
 }
 
-export interface Answer extends Command {
+/** Who gets the owner's words, as shown. Refused if someone else would get them now. */
+export interface Receiver extends Command {
+  /** The phase's newest worker, or 0, and whether it was at work. */
+  generation: number;
+  working: boolean;
+  outdates?: Id;
+}
+
+export interface Note extends Receiver {
+  text: string;
+  publication: number;
+}
+
+export interface Answer extends Receiver {
   version: number;
   publication: number;
   /** 1 answers what the worker asked in its own words. Absent for the newest wording. */
@@ -586,5 +621,4 @@ export interface Answer extends Command {
   /** Absent for "none of these", which needs a note. */
   responseId?: Id;
   note?: string;
-  outdates?: Id;
 }

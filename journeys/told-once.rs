@@ -111,6 +111,7 @@ impl Desk {
         let task = done(one.create_task(tap(), task).await?);
         let shown = Approve {
             revision: 1,
+            newest: 1,
             publication: 0,
             closes: &[],
             stops: &[],
@@ -410,11 +411,11 @@ async fn an_accepted_commit_is_owed_until_the_owner_has_it() -> Result<()> {
     assert_eq!(desk.two.owed("home").await?, []);
 
     // Accepted again after a reopen, it follows the commit that is there.
-    done(
-        desk.one
-            .reopen(tap(), &result, Undoes::default(), "Louder")
-            .await?,
-    );
+    let undoes = Undoes {
+        publication: 1,
+        ..Undoes::default()
+    };
+    done(desk.one.reopen(tap(), &result, undoes, "Louder").await?);
     let shown = Shown {
         generation: 1,
         base: "base",
