@@ -145,7 +145,7 @@ function Checks({ phase, view }: { phase: Phase; view: TaskView }) {
           <ul className="plain claims">
             {phase.evidence.map((e, i) => (
               <li key={i} className={e.current ? "" : "old"}>
-                <p className="src"><b>{e.current ? "Claim" : "Outdated claim"}</b><span>{e.current ? "For" : "For the older commit"} <code>{short(e.commit)}</code></span></p>
+                <p className="src"><b>{e.current ? "Claim" : "Outdated claim"}</b><span>{e.current ? "For" : e.commit === phase.save?.commit ? "For an earlier result of" : "For the older commit"} <code>{short(e.commit)}</code></span></p>
                 <p><Inert text={e.claim} /></p>
                 <p className="quiet"><b>How:</b> <Inert text={e.method} /></p>
                 <p className="quiet"><b>Seen:</b> <Inert text={e.observed} /></p>

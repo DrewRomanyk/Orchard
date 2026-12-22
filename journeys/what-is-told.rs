@@ -512,6 +512,84 @@ fn a_start_is_for_the_earlier_results_on_screen() {
     assert_eq!(third["earlier"], json!([result(&three)]));
 }
 
+/// What a worker claimed for a result that the owner took back says nothing about the next one,
+/// also if both have the same commit.
+#[test]
+fn evidence_of_a_withdrawn_result_does_not_count_for_its_replacement() {
+    // Its last save is the withdrawn one until it saves itself. Then it asks a question.
+    let asks = format!(
+        "{}call take_messages {{}}\ncall save_progress {{\"note\": \"Again\", \"handled\": \
+         \"$ids\"}}\n{}call request_help {{\"kind\": \"clarification\", \"goal\": \"Check it\", \
+         \"situation\": \"Two notes differ.\", \"ask\": \"Which one counts?\", \"blocking\": true, \
+         \"safeDefault\": \"Wait.\"}}\nfinish\n",
+        claims_now("Too early"),
+        claims_now("Safe"),
+    );
+    let (place, orchard, task) = a_review(&[
+        reviews(&["Unsafe", "Read twice"]),
+        asks,
+        reviews(&["Read twice"]),
+        reviews(&["Sent back"]),
+        reviews(&["Overtaken"]),
+        reviews(&["Safe"]),
+    ]);
+    let result = || orchard.until_status(&task, EVIDENCE, "result");
+    let go_on = || {
+        orchard.until_status(&task, EVIDENCE, "continue");
+        orchard.resume(&task, EVIDENCE);
+    };
+    let accept = || {
+        result();
+        orchard.accept(&task, EVIDENCE, false)
+    };
+    let current = |view: &Value| -> Vec<String> {
+        let all = phase(view, EVIDENCE)["evidence"].as_array().unwrap().iter();
+        let current = all.filter(|one| one["current"] == true);
+        current.map(|one| text(&one["claim"]).into()).collect()
+    };
+
+    orchard.start_phase(&task, EVIDENCE);
+    let view = accept();
+    assert_eq!(current(&view), ["Unsafe", "Read twice"]);
+    let view = reopen(&orchard, &view, EVIDENCE);
+    assert_eq!(current(&view), [""; 0]);
+    go_on();
+    let view = orchard.until_status(&task, EVIDENCE, "asks");
+    assert_eq!(current(&view), ["Safe"]);
+    let (path, mut body) = answer(&view, open_question(&view));
+    body.as_object_mut().unwrap().remove("responseId");
+    body["note"] = "The newer one.".into();
+    orchard.tap(&path, &body);
+
+    // What was found before the question is about the same attempt. The rest is attached again.
+    go_on();
+    let view = accept();
+    assert_eq!(current(&view), ["Safe", "Read twice"]);
+    let all = phase(&view, EVIDENCE)["evidence"].as_array().unwrap();
+    assert_eq!(all.len(), 4, "the refused one is not there: {all:?}");
+
+    // The same for a result that was sent back, and for one that a note from the owner overtook.
+    reopen(&orchard, &view, EVIDENCE);
+    go_on();
+    let view = result();
+    assert_eq!(current(&view), ["Sent back"]);
+    let (path, mut body) = decide(&view, EVIDENCE, "send_back");
+    body["note"] = "Look closer.".into();
+    assert_eq!(current(&orchard.tap(&path, &body)), [""; 0]);
+    go_on();
+    let view = result();
+    assert_eq!(current(&view), ["Overtaken"]);
+    let (path, body) = note(&view, EVIDENCE, "Read the last page too.");
+    assert_eq!(current(&orchard.tap(&path, &body)), [""; 0]);
+    go_on();
+    assert_eq!(current(&accept()), ["Safe"]);
+
+    let view = orchard.start_phase(&task, BEHAVIOR);
+    let brief = call(&place, phase(&view, BEHAVIOR), "get_brief", &json!({})).unwrap();
+    let handed_on = json!([{ "claim": "Safe", "method": "Read it", "observed": "One case" }]);
+    assert_eq!(brief["earlier"][0]["evidence"], handed_on);
+}
+
 /// Calls a tool as the agent of a phase's newest worker would. The agent itself hangs.
 fn call(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<Value, String> {
     let (id, generation) = (text(&phase["id"]), &phase["run"]["generation"]);

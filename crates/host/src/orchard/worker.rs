@@ -631,7 +631,7 @@ impl WorkerDesk for Orchard {
             AttachedNow::NothingSaved => {
                 return Err(refuse(
                     Problem::Blocked,
-                    "Save first. Evidence belongs to one exact save.",
+                    "Save first. Evidence belongs to one exact save of the work you do now.",
                 ));
             }
             AttachedNow::TooMany => {

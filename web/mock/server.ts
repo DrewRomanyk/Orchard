@@ -564,6 +564,7 @@ export class Mock {
       const b = body as Note;
       if (b.publication !== publication) throw outdated("The design was approved again after this was shown.");
       sameReceiver(phase, b);
+      if (phase.status === "result") withdraw(phase);
       return this.#deliver(task, phase.id, "note", b.text);
     }
     if (what === "branch") {
@@ -600,6 +601,7 @@ export class Mock {
       if (open.map((r) => `${r.id} ${r.version}`).sort().join() !== b.closes.map((r) => `${r.id} ${r.version}`).sort().join()) throw outdated("The later phases ask something else than the page showed.");
       for (const p of undone) delete p.result;
       for (const p of [phase, ...undone]) delete p.delivery;
+      for (const p of [phase, ...later]) withdraw(p);
       this.#deliver(task, phase.id, "note", b.note);
       return this.#unblock(task);
     }
@@ -613,6 +615,7 @@ export class Mock {
       const passed = now.every((c) => c.state === "pass");
       if (b.decision === "send_back") {
         result.decision = { kind: "sent_back", by: this.world.owner, at: iso(), note: b.note ?? "" };
+        withdraw(phase);
         return this.#deliver(task, phase.id, "note", b.note ?? "");
       }
       if (!passed && !b.despiteChecks) throw new Refused("blocked", "A check failed or has no result for this commit. Confirm that you accept it anyway.");
@@ -674,6 +677,11 @@ function unseen(waiting: Message[], shown: string[]): void {
 
 /** A name for the accepted result that nothing in the owner's repository has. */
 const otherName = (phase: Phase) => `${phase.branch!.replace("/", "-")}-${phase.result!.id}`;
+
+/** What a worker claimed for a result that no longer stands does not count for the next one. */
+function withdraw(phase: Phase): void {
+  for (const claim of phase.evidence) claim.current = false;
+}
 
 /** The owner's words are for whoever was on their screen. */
 function sameReceiver(phase: Phase, shown: Receiver): void {

@@ -227,7 +227,7 @@ export interface Evidence {
   method: string;
   observed: string;
   commit: string;
-  /** Evidence for an older commit is shown as outdated. */
+  /** False if it is for an older commit, or for a result that was sent back, reopened or overtaken. */
   current: boolean;
 }
 

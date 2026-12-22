@@ -94,7 +94,7 @@ pub struct Undoes<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Attached {
     Done,
-    /// Save first. Evidence belongs to exact files.
+    /// Save first. Evidence belongs to exact files, and those of an earlier attempt do not count.
     NothingSaved,
     /// This save has as much as it can hold.
     TooMany,
@@ -425,7 +425,15 @@ impl Store {
         let Some(facts) = facts.filter(|facts| facts.task.is_some()) else {
             return Ok(Attached::WrongRole);
         };
-        if facts.save == 0 {
+        let saved: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM attempt_saves WHERE space=? AND phase=? AND number=?)",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(facts.save)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !saved {
             return Ok(Attached::NothingSaved);
         }
         let others: i64 = sqlx::query_scalar(

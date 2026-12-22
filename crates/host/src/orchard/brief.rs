@@ -205,7 +205,7 @@ fn earlier(
 ) -> Vec<EarlierResult> {
     let results = told_about(view, position, snapshot).map(|(line, full, result)| {
         let run = full.runs.iter().find(|r| r.generation == result.generation);
-        let about = full.evidence.iter().filter(|e| e.commit == result.commit);
+        let about = full.evidence.iter().filter(|e| e.current);
         let claims = about.map(|one| Claim {
             claim: one.claim.clone(),
             method: one.method.clone(),

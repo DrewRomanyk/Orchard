@@ -1043,7 +1043,9 @@ const CHECKS: &str = "SELECT f.phase, json_extract(c.value,'$[0]') AS name, k.st
         AND k.files=f.files AND k.name=json_extract(c.value,'$[0]')
     WHERE f.space=?1 AND f.task=?2 AND f.files IS NOT NULL ORDER BY c.key";
 
-const EVIDENCE: &str = "SELECT e.*, s.files, f.files IS s.files AS current
+const EVIDENCE: &str = "SELECT e.*, s.files, f.files IS s.files AND EXISTS (
+        SELECT 1 FROM attempt_saves a WHERE a.space=e.space AND a.phase=e.phase
+        AND a.number=e.save) AS current
     FROM evidence e JOIN phase_facts f ON f.space=e.space AND f.phase=e.phase
     JOIN saves s ON s.space=e.space AND s.phase=e.phase AND s.number=e.save
     WHERE e.space=?1 AND f.task=?2 ORDER BY e.id";
