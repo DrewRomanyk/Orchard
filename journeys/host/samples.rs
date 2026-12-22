@@ -179,6 +179,7 @@ pub fn checks() -> Vec<Check> {
         name: s("test"),
         state,
         commit: s("c1"),
+        attempt: 2,
         output: (state != CheckState::Waiting).then(|| s("ok")),
     })
 }
@@ -362,25 +363,27 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "Approval",
-            json!({"requestId": "1", "revision": 1, "publication": 0, "closes": ["q"]}),
+            json!({"requestId": "1", "revision": 1, "publication": 0, "closes": [{"id": "q", "version": 2}]}),
         ),
+        ("SeenRequest", json!({"id": "q", "version": 2})),
         (
             "Start",
-            json!({"requestId": "1", "accountId": "a", "publication": 1, "generation": 0}),
+            json!({"requestId": "1", "accountId": "a", "publication": 1, "generation": 0,
+            "baseCommit": "c0"}),
         ),
         (
             "Continue",
             json!({"requestId": "1", "accountId": "a", "publication": 1,
-            "generation": 1, "reviewed": true, "save": 1, "setAside": "refs/x"}),
+            "generation": 1, "baseCommit": "c0", "reviewed": true, "save": 1, "setAside": "refs/x"}),
         ),
         (
             "Reopen",
-            json!({"requestId": "1", "resultId": "r", "note": "n"}),
+            json!({"requestId": "1", "resultId": "r", "undoes": ["r2"], "note": "n"}),
         ),
         (
             "ResultDecision",
             json!({"requestId": "1", "resultId": "r", "commit": "c",
-            "publication": 1, "checks": [{"name": "test", "state": "fail"}], "despiteChecks": true, "decision": "send_back", "note": "n"}),
+            "publication": 1, "checks": [{"name": "test", "state": "fail", "attempt": 2}], "despiteChecks": true, "decision": "send_back", "note": "n"}),
         ),
         (
             "Answer",
