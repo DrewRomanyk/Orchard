@@ -61,6 +61,8 @@ pub struct LeadView {
     pub starts_itself: bool,
     pub status: LeadStatus,
     pub run: Option<RunView>,
+    /// The questions it has not handled, oldest first. A next run gets those that are left.
+    pub waiting: Vec<MessageView>,
     /// Questions it may still take before the owner does something in the project.
     pub left: i64,
     /// Why a question would skip it now, as far as the store knows.
@@ -228,7 +230,8 @@ pub struct MessageView {
     pub id: i64,
     /// One of the kinds in `orchard_core::delivery`.
     pub kind: String,
-    /// The question it answers, or the check's name. Empty for the others.
+    /// The question it answers, the check's name, or the ID of a question for the Lead. Empty for
+    /// the others.
     pub about: String,
     pub text: String,
     pub author: String,
@@ -305,7 +308,7 @@ pub struct Repair {
     pub checks: Vec<LooseCheck>,
     /// The commit each phase's branch has to point at, by phase.
     pub branches: Vec<(String, String)>,
-    /// Questions a Lead has had for too long. See [`Store::hand_up_overdue`].
+    /// Questions that were with a Lead for too long. See [`Store::hand_up_overdue`].
     pub overdue: Vec<String>,
     /// Projects whose Lead has questions it did not take yet. See [`Store::start_lead`].
     pub leads: Vec<String>,
@@ -674,9 +677,22 @@ async fn lead(
     )
     .bind(space)
     .bind(&lead.phase)
-    .fetch_optional(tx)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let waiting = sqlx::query(
+        "SELECT d.id, e.kind, e.artifact AS key, e.value, e.author, e.at FROM lead_queue q
+        JOIN events e USING(space,seq) JOIN deliveries d USING(space,seq)
+        WHERE q.space=? AND q.lead=? AND d.phase=q.lead ORDER BY q.seq",
+    )
+    .bind(space)
+    .bind(&lead.phase)
+    .fetch_all(&mut *tx)
     .await?;
     Ok(Some(LeadView {
+        waiting: waiting
+            .iter()
+            .map(MessageView::from)
+            .collect::<Result<_>>()?,
         starts_itself: lead.allowed,
         status: match lead.last {
             LastRun::Working => LeadStatus::Working,

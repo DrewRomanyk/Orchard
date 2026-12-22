@@ -246,7 +246,7 @@ impl Story {
             match &*status {
                 "blocked" => {
                     let path = format!("/api/tasks/{}/approve", self.task);
-                    let body = json!({ "revision": 1, "publication": 0, "closes": [] });
+                    let body = approval(&task);
                     self.tap(&path, body);
                 }
                 "ready" | "continue" | "stopped" if !settling => {
@@ -604,7 +604,7 @@ fn a_question_that_waited_too_long_is_handed_up_at_the_start() {
     let mut story = Story::new(Kind::Routine, None);
     story.place.script("lead", "call get_brief {}\nhang\n");
     let host = story.host();
-    let approval = json!({ "revision": 1, "publication": 0, "closes": [] });
+    let approval = approval(&host.task(&story.task));
     let task = host.tap(&format!("/api/tasks/{}/approve", story.task), &approval);
     story.write_script(&task, 1);
     host.start_phase(&story.task, "Implement");

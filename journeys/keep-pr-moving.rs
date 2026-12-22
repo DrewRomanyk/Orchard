@@ -424,9 +424,14 @@ impl Expected {
         }
         self.batches += i64::from(new_batch);
         let batch = host.lease(&worker, self.policy()).await?.unwrap();
-        assert_eq!(BTreeSet::from_iter(batch.ids.iter().copied()), ids);
+        // As lists, so that one handed out twice does not look like one.
+        let mut got = batch.ids.clone();
+        got.sort_unstable();
+        assert_eq!(got, Vec::from_iter(ids));
         let held = host.held("home", &worker.phase).await?;
-        assert_eq!(held.iter().map(|d| d.id).collect::<BTreeSet<_>>(), asks);
+        let mut held: Vec<_> = held.iter().map(|d| d.id).collect();
+        held.sort_unstable();
+        assert_eq!(held, Vec::from_iter(asks));
         Ok(batch.ids)
     }
 }

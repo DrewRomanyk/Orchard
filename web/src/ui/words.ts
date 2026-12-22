@@ -50,6 +50,7 @@ export const messageWord: Record<Message["kind"], string> = {
   note: "Your note",
   check: "Check result",
   design: "Design change",
+  question: "A worker’s question",
 };
 
 export const requestWord: Record<HelpRequest["kind"], string> = {

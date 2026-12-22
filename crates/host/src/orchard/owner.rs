@@ -7,8 +7,8 @@ use orchard_core::{Budget as Spending, handoff::Blocked, phase::Blocker, questio
 use orchard_packs::Snapshot;
 use orchard_runner::Commit;
 use orchard_store::{
-    self as store, Approve, Choice, Decide, NewPhase, Order, ProjectView, Refusal as No, Shown,
-    Tap, Tapped, TaskView,
+    self as store, Approve, Choice, Decide, LeadShown, NewPhase, Order, ProjectView, Refusal as No,
+    Shown, Tap, Tapped, TaskView, Undoes,
 };
 
 use super::{
@@ -112,6 +112,16 @@ fn not_answered(why: Refused) -> Refusal {
         }
     };
     Refusal::new(problem, words)
+}
+
+fn seen(requests: Vec<SeenRequest>) -> Vec<(String, i64)> {
+    let requests = requests.into_iter();
+    requests.map(|seen| (seen.id, seen.version)).collect()
+}
+
+fn messages(shown: &[Id]) -> Reply<Vec<i64>> {
+    let why = "The page named a message that Orchard does not know.";
+    show::deliveries(shown).ok_or_else(|| Refusal::new(Problem::Invalid, why))
 }
 
 fn needs_words(what: &str, text: &str) -> Reply<()> {
@@ -394,7 +404,8 @@ impl OwnerDesk for Orchard {
         let account = set.account_id.as_deref();
         let was = set.was.as_ref();
         let was = was.map(|shown| (&*shown.account_id, shown.starts_itself));
-        let done = (self.store).set_lead(tap, project, account, set.starts_itself, was);
+        let done =
+            (self.store).set_lead(tap, project, account, set.starts_itself, was, set.working);
         if let Did::Now(Some(fenced)) = did(done.await?)? {
             self.halt(&fenced, Why::LeadChanged);
         }
@@ -469,12 +480,15 @@ impl OwnerDesk for Orchard {
     async fn approve(&self, owner: &str, task: &str, approval: Approval) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &approval.request_id);
-        let closes = approval.closes.into_iter();
-        let closes: Vec<_> = closes.map(|seen| (seen.id, seen.version)).collect();
+        let closes = seen(approval.closes);
+        let stops = approval.stops.into_iter();
+        let stops: Vec<_> = stops.map(|w| (w.phase_id, w.generation)).collect();
         let shown = Approve {
             revision: approval.revision,
             publication: approval.publication,
             closes: &closes,
+            stops: &stops,
+            outdates: &approval.outdates,
         };
         if let Did::Now(published) = did(self.store.approve(tap, task, shown).await?)? {
             fault::point("approve recorded");
@@ -501,7 +515,8 @@ impl OwnerDesk for Orchard {
             account
         };
         let order = self.order(&account, start.publication);
-        let done = self.store.start(tap, phase, &start.base_commit, order);
+        let waiting = messages(&start.waiting)?;
+        let done = (self.store).start(tap, phase, &start.base_commit, &waiting, order);
         if let Did::Now(handed) = did(done.await?)? {
             self.launch(handed.worker, account.id);
         }
@@ -517,12 +532,14 @@ impl OwnerDesk for Orchard {
         } else {
             self.usable(&resume.account_id).await?
         };
+        let waiting = messages(&resume.waiting)?;
         let shown = Shown {
             generation: resume.generation,
             base: &resume.base_commit,
             save: resume.save,
             set_aside: resume.set_aside.as_deref(),
             reviewed: resume.reviewed,
+            waiting: &waiting,
         };
         let order = self.order(&account, resume.publication);
         if let Did::Now(handed) = did(self.store.resume(tap, phase, shown, order).await?)? {
@@ -546,7 +563,9 @@ impl OwnerDesk for Orchard {
         let _turn = self.owner_turn.lock().await;
         let task = self.task_of(phase).await?;
         let tap = tap(owner, &note.request_id);
-        did((self.store.note(tap, phase, &note.text, note.publication)).await?)?;
+        let outdates = note.outdates.as_deref();
+        let done = (self.store).note(tap, phase, &note.text, note.publication, outdates);
+        did(done.await?)?;
         self.changed();
         self.full_task(&task).await
     }
@@ -604,9 +623,14 @@ impl OwnerDesk for Orchard {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &reopen.request_id);
         let task = self.task_of(phase).await?;
-        did((self.store)
-            .reopen(tap, &reopen.result_id, &reopen.undoes, &reopen.note)
-            .await?)?;
+        let saves = reopen.saves.into_iter();
+        let undoes = Undoes {
+            results: &reopen.undoes,
+            closes: &seen(reopen.closes),
+            saves: &saves.map(|s| (s.phase_id, s.number)).collect::<Vec<_>>(),
+        };
+        let done = (self.store).reopen(tap, &reopen.result_id, undoes, &reopen.note);
+        did(done.await?)?;
         self.changed();
         self.full_task(&task).await
     }
@@ -648,7 +672,10 @@ impl OwnerDesk for Orchard {
             note: answer.note.as_deref().unwrap_or_default(),
         };
         let tap = tap(owner, &answer.request_id);
-        did(self.store.answer(tap, choice).await?)?;
+        did(self
+            .store
+            .answer(tap, choice, answer.outdates.as_deref())
+            .await?)?;
         self.changed();
         self.full_task(&view.task).await
     }
@@ -669,18 +696,17 @@ impl OwnerDesk for Orchard {
         let account = if self.store.was_made(tap).await? {
             self.account(&ask.account_id).await?
         } else {
-            let account = self.usable(&ask.account_id).await?;
-            let lead = self.project_view(&view.project).await?.lead;
-            let lead = lead.ok_or_else(|| refused(No::NoLead))?;
-            if lead.run.map_or(0, |run| run.generation) != ask.generation {
-                return Err(outdated("The Lead has run again."));
-            }
-            account
+            self.usable(&ask.account_id).await?
         };
         let base = self.empty_notes(&view.project).await?;
-        let reviewed = (ask.reviewed && ask.generation > 0).then_some(ask.generation);
+        let shown = LeadShown {
+            generation: ask.generation,
+            working: ask.working,
+            reviewed: ask.reviewed,
+            waiting: &messages(&ask.waiting)?,
+        };
         let order = self.order(&account, 0);
-        let asked = (self.store).ask_lead(tap, request, ask.version, &base, order, reviewed);
+        let asked = (self.store).ask_lead(tap, request, ask.version, shown, &base, order);
         let asked = did(asked.await?).map_err(|refusal| {
             // The words for a phase's worker do not fit here.
             let review = refusal.message == show::blocked(Blocked::NotReviewed);

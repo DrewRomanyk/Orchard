@@ -94,8 +94,9 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
   const [itself, setItself] = useState(now?.startsItself ?? false);
   const shown = useShown({
     lead: now && { accountId: now.accountId, startsItself: now.startsItself },
+    working: now?.status === "working" ? now.run?.generation : undefined,
     accounts: accounts.map(terms),
-  }, { lead: "the Lead of this project", accounts: accountsChanged });
+  }, { lead: "the Lead of this project", working: "whether the Lead is at work", accounts: accountsChanged });
   const account = accounts.find((a) => a.id === chosen);
   const never = account?.starts === "ask";
   const startsItself = Boolean(account) && !never && itself;
@@ -142,11 +143,15 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
           )}
         </>
       )}
+      {now?.status === "working" && chosen !== now.accountId && (
+        <p className="note"><b>Saving this stops the Lead,</b> which is at work now. Its open questions come to you.</p>
+      )}
       <div className="btns">
         <Act look="go" change={change} shown={shown} off={account && !account.available && "This account is not available."} onAct={(was) => {
           const next = was.accounts.find((a) => a.id === chosen);
           void change.send<Project, SetLead>(paths.project(project.id) + "/lead", {
             ...(next ? { accountId: next.id } : {}), startsItself, ...(was.lead ? { was: was.lead } : {}),
+            ...(was.working === undefined ? {} : { working: was.working }),
           }, { say: next ? "Lead saved" : "Lead turned off", done: close });
         }}>
           {!account ? "Save without a Lead" : startsItself ? "Save and let questions start it" : "Save this Lead"}

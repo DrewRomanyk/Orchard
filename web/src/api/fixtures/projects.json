@@ -33,6 +33,7 @@
       "status": "working",
       "left": 7,
       "needsReview": false,
+      "waiting": [],
       "run": {
         "generation": 4,
         "accountId": "acc-codex",
@@ -64,7 +65,8 @@
       "startsItself": false,
       "status": "idle",
       "left": 10,
-      "needsReview": false
+      "needsReview": false,
+      "waiting": []
     }
   }
 ]

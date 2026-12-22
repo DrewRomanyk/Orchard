@@ -251,7 +251,9 @@ fn a_task_goes_through_all_seven_steps_beside_another_one() {
     // A note after a result makes it outdated, because the result does not know about it.
     let review = phase(&task, "Review");
     let path = format!("/api/phases/{}/notes", text(&review["id"]));
-    let note = json!({ "text": "Look at alarms.", "publication": 1 });
+    let note = json!({
+        "text": "Look at alarms.", "publication": 1, "outdates": review["result"]["id"],
+    });
     let after = orchard.tap(&path, &note);
     assert_eq!(phase(&after, "Review")["status"], "continue");
     let (path, body) = decide(&task, "Review", "accept");
@@ -261,8 +263,13 @@ fn a_task_goes_through_all_seven_steps_beside_another_one() {
     let task = orchard.task(quiet);
     let implement = phase(&task, "Implement");
     let path = format!("/api/phases/{}/reopen", text(&implement["id"]));
+    let saves = ["Verify", "Review"].map(|name| {
+        let phase = phase(&task, name);
+        json!({ "phaseId": phase["id"], "number": phase["save"]["number"] })
+    });
     let mut reopen = json!({
-        "resultId": implement["result"]["id"], "undoes": [], "note": "An alarm has to ring.",
+        "resultId": implement["result"]["id"], "undoes": [], "closes": [],
+        "saves": saves, "note": "An alarm has to ring.",
     });
     assert_eq!(orchard.refused(&path, &reopen).0, 409);
     reopen["undoes"] = json!([phase(&task, "Verify")["result"]["id"]]);
@@ -473,13 +480,7 @@ fn move_on(orchard: &Orchard, id: &str, name: &str) -> bool {
     let task = orchard.task(id);
     let phase = phase(&task, name);
     let (path, body) = match text(&phase["status"]) {
-        "blocked" => {
-            let design = &task["design"];
-            let published = design["publication"]["number"].as_i64().unwrap_or(0);
-            let latest = &design["latest"]["number"];
-            let body = json!({ "revision": latest, "publication": published, "closes": [] });
-            (format!("/api/tasks/{id}/approve"), body)
-        }
+        "blocked" => (format!("/api/tasks/{id}/approve"), approval(&task)),
         _ if phase.get("handoffBlocked").is_some() => return false,
         "ready" => start(&task, name),
         "continue" => resume(&task, name),

@@ -70,9 +70,10 @@ impl Host {
         let codex = AccountKind::Codex;
         self.save_account(space, "any", "Any", codex).await?;
         let accounts = self.accounts(space).await?;
-        let was = accounts.iter().find(|one| one.id == "any").unwrap().budget;
-        done(self.set_budget(tap(0), "any", Budget::NoLimit, was).await?);
-        done(self.set_balanced(tap(1), "any", true).await?);
+        let was = accounts.iter().find(|one| one.id == "any").unwrap();
+        let no_limit = Budget::NoLimit;
+        done(self.set_budget(tap(0), "any", no_limit, was.budget).await?);
+        done(self.set_balanced(tap(1), "any", true, was.balanced).await?);
         let project = NewProject {
             name: "Orchard",
             repo: "/repo",
@@ -101,6 +102,8 @@ impl Host {
             revision: 1,
             publication: 0,
             closes: &[],
+            stops: &[],
+            outdates: &[],
         };
         done(self.approve(tap(4), &task, approve).await?);
         let raw = sqlx::SqlitePool::connect(&format!("sqlite://{}", self.file.display())).await?;
@@ -132,7 +135,9 @@ impl Host {
             budget: Budget::NoLimit,
             balanced: true,
         };
-        let started = self.store.start(tap, phase, "base", order(policy, reach));
+        let started = self
+            .store
+            .start(tap, phase, "base", &[], order(policy, reach));
         Ok(match started.await? {
             Tapped::Done(handed) => Some(handed.worker),
             Tapped::Repeat(_) | Tapped::Refused(_) => None,

@@ -5,13 +5,8 @@ use orchard_core::{AccountKind, delivery::QUESTION};
 use sqlx::{Result, Row as _, SqliteConnection};
 
 use crate::{
-    Store,
-    commands::Tap,
-    projects::kind_name,
-    read::SaveView,
-    sessions::Role,
-    values::new_id,
-    workers::{Worker, is_active},
+    Store, commands::Tap, leads::may_act, projects::kind_name, read::SaveView, sessions::Role,
+    values::new_id, workers::Worker,
 };
 
 /// One tool call of a run. The bridge makes the ID and sends it again if it lost the reply.
@@ -203,7 +198,8 @@ impl Store {
         if let Some(made) = made(&mut tx, worker, call.id).await? {
             return Ok(Begun::Before(made));
         }
-        if !is_active(&mut tx, worker).await? {
+        if !may_act(&mut tx, worker).await? {
+            tx.commit().await?;
             return Ok(Begun::Fenced);
         }
         // An earlier call that made nothing can no longer make anything.
@@ -415,7 +411,8 @@ impl Store {
         content: &str,
     ) -> Result<Option<String>> {
         let mut tx = self.write().await?;
-        if !is_active(&mut tx, worker).await? {
+        if !may_act(&mut tx, worker).await? {
+            tx.commit().await?;
             return Ok(None);
         }
         let id = new_id(&mut tx, "f").await?;
@@ -636,8 +633,7 @@ impl Store {
             "SELECT EXISTS (SELECT 1 FROM phases p JOIN workers w ON w.space=p.space
                 AND w.phase=p.id AND w.state='fenced' AND w.own_logins=1 AND w.reviewed_by IS NULL
             JOIN runs r USING(space,phase,generation)
-            WHERE p.space=? AND p.project=? AND p.task IS NULL AND r.ending IS NOT 'finished'
-            AND r.limited_until IS NULL)",
+            WHERE p.space=? AND p.project=? AND p.task IS NULL AND r.ending IS NOT 'finished')",
         )
         .bind(space)
         .bind(project)

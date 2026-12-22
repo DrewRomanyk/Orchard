@@ -300,6 +300,17 @@ CREATE TABLE IF NOT EXISTS runs (
     CHECK ((aside_ref IS NOT NULL) = (coalesce(aside_files, 0) > 0))
 ) STRICT;
 
+-- When a Lead's run has to be over, in Unix seconds, whether or not it still has a question. A
+-- run from before this table has none, and then its start decides.
+CREATE TABLE IF NOT EXISTS run_deadlines (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (space, phase, generation),
+    FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation)
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS log_lines (
     space TEXT NOT NULL,
     phase TEXT NOT NULL,

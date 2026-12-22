@@ -237,6 +237,8 @@ fn the_host_reads_what_the_client_sends() {
             "NewRevision" => reads::<NewRevision>(name, &body, required),
             "Approval" => reads::<Approval>(name, &body, required),
             "SeenRequest" => reads::<SeenRequest>(name, &body, required),
+            "SeenWorker" => reads::<SeenWorker>(name, &body, required),
+            "SeenSave" => reads::<SeenSave>(name, &body, required),
             "Start" => reads::<Start>(name, &body, required),
             "Continue" => reads::<Continue>(name, &body, required),
             "Reopen" => reads::<Reopen>(name, &body, required),

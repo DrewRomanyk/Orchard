@@ -49,7 +49,7 @@ words! {
     enum Ending { Finished, Asked, Stopped, Failed, Lost, }
     enum CheckState { Waiting, Running, Pass, Fail, Cancelled, Skipped, Unknown, }
     enum ResultVerdict { Accepted, SentBack, }
-    enum MessageKind { Decision, Interpretation, Note, Check, Design, }
+    enum MessageKind { Decision, Interpretation, Note, Check, Design, Question, }
     enum HelpKind { Clarification, Decision, Permission, Dependency, Environment, Failure, }
     enum HelpState { Open, Answered, Closed, }
     enum With { Lead, Owner, }
@@ -89,6 +89,7 @@ sent! {
         status: LeadStatus,
         left: i64,
         needs_review: bool,
+        waiting: Vec<Message>,
         ; run: Run, detail: String,
     }
 
@@ -373,6 +374,7 @@ received! {
         account_id: Option<Id>,
         starts_itself: bool,
         was: Option<LeadShown>,
+        working: Option<i64>,
     }
 
     struct LeadShown { account_id: Id, starts_itself: bool, }
@@ -392,9 +394,15 @@ received! {
         revision: i64,
         publication: i64,
         closes: Vec<SeenRequest>,
+        stops: Vec<SeenWorker>,
+        outdates: Vec<Id>,
     }
 
     struct SeenRequest { id: Id, version: i64, }
+
+    struct SeenWorker { phase_id: Id, generation: i64, }
+
+    struct SeenSave { phase_id: Id, number: i64, }
 
     struct Start {
         request_id: RequestId,
@@ -402,6 +410,7 @@ received! {
         publication: i64,
         generation: i64,
         base_commit: String,
+        waiting: Vec<Id>,
     }
 
     struct Continue {
@@ -410,6 +419,7 @@ received! {
         publication: i64,
         generation: i64,
         base_commit: String,
+        waiting: Vec<Id>,
         reviewed: bool,
         save: i64,
         set_aside: Option<String>,
@@ -417,7 +427,12 @@ received! {
 
     struct Stop { request_id: RequestId, generation: i64, }
 
-    struct Note { request_id: RequestId, text: String, publication: i64, }
+    struct Note {
+        request_id: RequestId,
+        text: String,
+        publication: i64,
+        outdates: Option<Id>,
+    }
 
     struct ResultDecision {
         request_id: RequestId,
@@ -436,6 +451,8 @@ received! {
         request_id: RequestId,
         result_id: Id,
         undoes: Vec<Id>,
+        closes: Vec<SeenRequest>,
+        saves: Vec<SeenSave>,
         note: String,
     }
 
@@ -449,6 +466,7 @@ received! {
         publication: i64,
         response_id: Option<Id>,
         note: Option<String>,
+        outdates: Option<Id>,
     }
 
     struct Take { request_id: RequestId, version: i64, }
@@ -458,6 +476,8 @@ received! {
         version: i64,
         account_id: Id,
         generation: i64,
+        working: bool,
+        waiting: Vec<Id>,
         reviewed: bool,
     }
 

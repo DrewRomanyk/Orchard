@@ -128,8 +128,9 @@ fn a_long_log_opens_at_its_end_and_goes_back_to_its_start() {
     let n = |line: &Value| line["n"].as_i64().unwrap();
     let mut lines = page("");
     assert_eq!(lines.len(), 500);
+    // The end of the run can still add a line.
+    lines.append(&mut page(&format!("?after={}", n(lines.last().unwrap()))));
     let last = n(lines.last().unwrap());
-    assert!(page(&format!("?after={last}")).is_empty());
     let says = |lines: &[Value], words: &str| lines.iter().any(|l| l["text"] == words);
     assert!(says(&lines, "The very last words."));
     while n(&lines[0]) > 1 {
@@ -139,6 +140,7 @@ fn a_long_log_opens_at_its_end_and_goes_back_to_its_start() {
         lines = older;
     }
     assert!(says(&lines, "The very first words."));
+    assert!(page(&format!("?after={}", last + 9)).is_empty());
     let numbers: Vec<_> = lines.iter().map(n).collect();
     assert_eq!(numbers, (1..=last).collect::<Vec<_>>());
     assert!(page("?before=1").is_empty());
@@ -209,4 +211,61 @@ finish
     assert_eq!(feedback[1]["taskTitle"], "Quiet hours");
     assert_eq!(feedback[1]["phaseName"], BUILD);
     assert_eq!(feedback.as_array().unwrap().len(), 2);
+}
+
+/// Each tap was made before the page showed the newest state. It has to change nothing.
+#[test]
+fn a_tap_from_an_old_screen_changes_nothing() {
+    let (place, orchard, _, task) = a_task("call get_brief {}\nhang\n");
+    let task = &task;
+    let approve = format!("/api/tasks/{task}/approve");
+    let edit = json!({ "text": "## Scope\n\nBells only.\n", "after": 1 });
+    orchard.tap(&format!("/api/tasks/{task}/design"), &edit);
+
+    // The page showed no worker that approving would stop.
+    let old = approval(&orchard.task(task));
+    let view = orchard.start_phase(task, BUILD);
+    assert_eq!(orchard.refused(&approve, &old).0, 409);
+    let now = orchard.task(task);
+    assert_eq!(phase(&now, BUILD)["status"], "working");
+    assert_eq!(now["design"]["publication"]["revision"], 1);
+
+    // The page showed no result that a note would make outdated.
+    let implement = phase(&view, BUILD);
+    let stop = json!({ "generation": implement["run"]["generation"] });
+    orchard.tap(&at(implement, "stop"), &stop);
+    orchard.until_status(task, BUILD, "stopped");
+    let note = json!({ "text": "Quieter, please.", "publication": 1 });
+    let build = "call take_messages {}\ncall finish_phase {\"summary\": \"Quiet\", \"gaps\": [], \
+                 \"handled\": \"$ids\"}\nfinish\n";
+    place.script("implement", build);
+    orchard.resume(task, BUILD);
+    let view = orchard.until_status(task, BUILD, "result");
+    let old = approval(&view);
+    assert_eq!(orchard.refused(&at(implement, "notes"), &note).0, 409);
+    let view = orchard.task(task);
+    assert_eq!(phase(&view, BUILD)["status"], "result");
+    assert_eq!(phase(&view, BUILD)["waiting"], json!([]));
+
+    // With the result named, the same note arrives. Then the approval is the old one.
+    let mut named = note.clone();
+    named["outdates"] = phase(&view, BUILD)["result"]["id"].clone();
+    orchard.tap(&at(implement, "notes"), &named);
+    assert_eq!(orchard.refused(&approve, &old).0, 409);
+
+    // The page showed one message for the next worker, and there are two.
+    let view = orchard.until_status(task, BUILD, "continue");
+    let (path, old) = resume(&view, BUILD);
+    let mut second = note.clone();
+    second["text"] = "And softer.".into();
+    orchard.tap(&at(implement, "notes"), &second);
+    assert_eq!(orchard.refused(&path, &old).0, 409);
+    let view = orchard.task(task);
+    assert_eq!(phase(&view, BUILD)["status"], "continue");
+    let waits = phase(&view, BUILD)["waiting"].to_string();
+    assert!(waits.contains("Quieter, please.") && waits.contains("And softer."));
+    orchard.resume(task, BUILD);
+    let done = orchard.until_status(task, BUILD, "result");
+    let heard = orchard.log_text(phase(&done, BUILD));
+    assert!(heard.contains("Quieter, please.") && heard.contains("And softer."));
 }

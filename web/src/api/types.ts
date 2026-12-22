@@ -47,6 +47,8 @@ export interface Lead {
   left: number;
   /** Asking it needs the owner to say they looked at what its last run did. */
   needsReview: boolean;
+  /** Questions it has not settled yet. Its next run gets them. */
+  waiting: Message[];
   /** Why a question would skip the Lead now, in plain words. */
   detail?: string;
 }
@@ -110,6 +112,18 @@ export interface DesignEdit {
 export interface SeenRequest {
   id: Id;
   version: number;
+}
+
+/** A worker exactly as it was on screen. */
+export interface SeenWorker {
+  phaseId: Id;
+  generation: number;
+}
+
+/** A phase's newest save as it was on screen. */
+export interface SeenSave {
+  phaseId: Id;
+  number: number;
 }
 
 export interface Phase {
@@ -213,7 +227,7 @@ export interface PhaseResult {
 export interface Message {
   id: Id;
   /** A decision is the owner's. An interpretation is the Lead's and never overrides the design. */
-  kind: "decision" | "interpretation" | "note" | "check" | "design";
+  kind: "decision" | "interpretation" | "note" | "check" | "design" | "question";
   text: string;
   at: string;
 }
@@ -397,7 +411,7 @@ export interface Refusal {
  * POST   /api/phases/:id/start   Start → Task
  * POST   /api/phases/:id/continue Continue → Task
  * POST   /api/phases/:id/stop    {generation} → Task
- * POST   /api/phases/:id/notes   {text, publication} → Task
+ * POST   /api/phases/:id/notes   {text, publication, outdates?} → Task
  * POST   /api/phases/:id/result  ResultDecision → Task
  * POST   /api/phases/:id/reopen  Reopen → Task
  * POST   /api/phases/:id/checks  {commit} → Task     Runs the checks again on that commit
@@ -421,6 +435,9 @@ export interface Refusal {
  * Every POST body except the sign-in also carries `requestId`, made by the client for one tap.
  * A repeat with the same ID changes nothing and answers with the current state. Otherwise a
  * POST is refused with "outdated" (HTTP 409) if the expected values no longer hold.
+ *
+ * `outdates` names a result that waits for the owner and that the change makes outdated. `waiting`
+ * names the messages that the next worker or the Lead gets. A result of a check never refuses a tap.
  *
  * A log answers with at most 500 lines at a time. `?after=n` asks for the ones after line n, and
  * `?before=n` for the ones right before it. Line 1 is the first one.
@@ -459,6 +476,8 @@ export interface SetLead extends Command {
   startsItself: boolean;
   /** The setting on screen before the change, or absent if there was no Lead. */
   was?: { accountId: Id; startsItself: boolean };
+  /** The generation of the Lead's run if one was going on. A change that would stop another one is refused. */
+  working?: number;
 }
 
 export interface NewTask extends Command {
@@ -479,6 +498,9 @@ export interface Approval extends Command {
   /** The publication number on screen, or 0. */
   publication: number;
   closes: SeenRequest[];
+  /** The workers this stops, and the undecided results it makes outdated. */
+  stops: SeenWorker[];
+  outdates: Id[];
 }
 
 export interface Start extends Command {
@@ -488,6 +510,7 @@ export interface Start extends Command {
   generation: number;
   /** The commit it would start from, as shown. */
   baseCommit: string;
+  waiting: Id[];
 }
 
 export interface Continue extends Start {
@@ -503,6 +526,9 @@ export interface AskLead extends Command {
   accountId: Id;
   /** The Lead's newest generation on screen, or 0. */
   generation: number;
+  /** That run was still going on, so the question goes to it and nothing starts. */
+  working: boolean;
+  waiting: Id[];
   /** The owner looked at what the Lead's last run did. */
   reviewed: boolean;
 }
@@ -512,6 +538,9 @@ export interface Reopen extends Command {
   resultId: Id;
   /** Accepted results of later phases that this undoes, as shown. */
   undoes: Id[];
+  /** Open questions and newest saves of later phases that this discards, as shown. */
+  closes: SeenRequest[];
+  saves: SeenSave[];
   note: string;
 }
 
@@ -533,4 +562,5 @@ export interface Answer extends Command {
   /** Absent for "none of these", which needs a note. */
   responseId?: Id;
   note?: string;
+  outdates?: Id;
 }

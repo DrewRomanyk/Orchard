@@ -476,9 +476,12 @@ fn body_of(route: &str, about: &str) -> String {
     let named = about.split('→').next().unwrap().trim();
     let body = if let Some(fields) = named.strip_prefix('{') {
         let all = json!({"generation": 1, "version": 1, "publication": 1, "text": "n",
-            "commit": "c1", "accountId": "codex", "resultId": "r1"});
+            "outdates": "r1", "commit": "c1", "accountId": "codex", "resultId": "r1"});
         let fields = fields.trim_end_matches('}').split(", ");
-        let mut body: Value = fields.map(|f| (f.to_string(), all[f].clone())).collect();
+        let mut body: Value = fields
+            .map(|f| f.trim_end_matches('?'))
+            .map(|f| (f.to_string(), all[f].clone()))
+            .collect();
         body["requestId"] = "1".into();
         body
     } else if route.starts_with("POST") {

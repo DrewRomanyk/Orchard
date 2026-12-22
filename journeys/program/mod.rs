@@ -414,7 +414,9 @@ impl Orchard {
         let task = self.tap(&format!("/api/projects/{project}/tasks"), &task);
         let id = task["id"].as_str().unwrap();
         assert_eq!(phase(&task, "Implement")["status"], "blocked");
-        let approval = json!({ "revision": 1, "publication": 0, "closes": [] });
+        let approval = json!({
+            "revision": 1, "publication": 0, "closes": [], "stops": [], "outdates": [],
+        });
         let task = self.tap(&format!("/api/tasks/{id}/approve"), &approval);
         assert_eq!(phase(&task, "Implement")["status"], "ready");
         id.into()
@@ -543,8 +545,34 @@ pub fn start(task: &Value, name: &str) -> (String, Value) {
         "publication": task["design"]["publication"]["number"],
         "generation": phase["run"]["generation"].as_i64().unwrap_or(0),
         "baseCommit": phase["baseCommit"],
+        "waiting": waiting(phase),
     });
     (format!("/api/phases/{}/start", text(&phase["id"])), body)
+}
+
+/// The messages on screen that the next worker gets.
+pub fn waiting(phase: &Value) -> Vec<&Value> {
+    let waiting = phase["waiting"].as_array().unwrap().iter();
+    waiting.map(|message| &message["id"]).collect()
+}
+
+/// The approval of the newest revision, with everything on screen that it ends.
+pub fn approval(task: &Value) -> Value {
+    let phases = task["phaseDetails"].as_array().unwrap();
+    let working = phases.iter().filter(|phase| phase["status"] == "working");
+    let results = phases.iter().filter(|phase| phase["status"] == "result");
+    let open = task["requests"].as_array().unwrap().iter();
+    let open = open.filter(|request| request["state"] == "open");
+    json!({
+        "revision": task["design"]["latest"]["number"],
+        "publication": task["design"]["publication"]["number"].as_i64().unwrap_or(0),
+        "closes": open.map(|r| json!({ "id": r["id"], "version": r["version"] }))
+            .collect::<Vec<_>>(),
+        "stops": working
+            .map(|p| json!({ "phaseId": p["id"], "generation": p["run"]["generation"] }))
+            .collect::<Vec<_>>(),
+        "outdates": results.map(|p| &p["result"]["id"]).collect::<Vec<_>>(),
+    })
 }
 
 pub fn resume(task: &Value, name: &str) -> (String, Value) {

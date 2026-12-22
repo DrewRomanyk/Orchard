@@ -386,6 +386,12 @@ export class Mock {
     const open = task.requests.filter((r) => r.state === "open");
     const seen = (all: Approval["closes"]) => all.map((r) => `${r.id} ${r.version}`).join();
     if (before && seen(open) !== seen(body.closes)) throw outdated("The open questions changed after this was shown.");
+    if (before) {
+      const all = (now: string[], shown: string[]) => now.sort().join() === [...shown].sort().join();
+      const stops = task.phaseDetails.filter((p) => p.status === "working").map((p) => `${p.id} ${p.run?.generation}`);
+      if (!all(stops, body.stops.map((w) => `${w.phaseId} ${w.generation}`))) throw outdated("Another worker is at work than the page showed.");
+      if (!all(task.phaseDetails.filter((p) => p.status === "result").map((p) => p.result!.id), body.outdates)) throw outdated("Another result waits for you than the page showed.");
+    }
     design.publication = { number: body.publication + 1, revision: body.revision, by: this.world.owner, at: iso() };
     delete design.edit;
     for (const r of open) Object.assign(r, { state: "closed", closedBecause: `You approved r${body.revision}. If it still matters, the next worker asks again.` });
@@ -430,6 +436,7 @@ export class Mock {
     if (r.state !== "open" && !corrects) throw outdated("This question already has an answer.");
     if (body.version !== r.version) throw outdated("Your answer was not recorded. The question changed after this was shown. Read it again.");
     if (body.publication !== task.design.publication?.number) throw outdated("Your answer was not recorded. The design changed after this was shown.");
+    if (corrects) mayOutdate(found(task.phaseDetails.find((p) => p.id === r.phaseId)), body.outdates);
     const option = body.responseId === undefined ? undefined : found(r.options.find((o) => o.responseId === body.responseId));
     if (!option && !body.note) throw new Refused("invalid", "Write what you want instead.");
     if (corrects) {
@@ -457,7 +464,14 @@ export class Mock {
     }
     if (lead?.accountId !== body.accountId) throw outdated("The project has another Lead now.");
     if ((lead?.run?.generation ?? 0) !== body.generation) throw outdated("The Lead ran again after this was shown.");
-    if (!lead || lead.status === "working") throw new Refused("blocked", "The Lead is looking at another question.");
+    if (body.working !== (lead?.status === "working")) throw outdated("The Lead began or ended after this was shown.");
+    unseen(lead?.waiting ?? [], body.waiting ?? []);
+    if (!lead) throw new Refused("blocked", "This project has no Lead.");
+    if (lead.status === "working") {
+      Object.assign(r, { with: "lead", version: r.version + 1 });
+      lead.waiting.push({ id: `m-${r.id}`, kind: "question", text: r.ask, at: iso() });
+      return;
+    }
     if (lead.needsReview && !body.reviewed) throw new Refused("blocked", "Look at what the Lead did first.");
     r.with = "lead";
     r.version++;
@@ -484,11 +498,12 @@ export class Mock {
   #setLead(project: Project, body: SetLead): void {
     const { lead } = project;
     if (lead?.accountId !== body.was?.accountId || lead?.startsItself !== body.was?.startsItself) throw outdated("The Lead was changed after this was shown.");
+    if (lead?.status === "working" && lead.accountId !== body.accountId && lead.run?.generation !== body.working) throw outdated("The Lead began after this was shown.");
     if (!body.accountId) delete project.lead;
     else {
       const account = this.#account(body.accountId);
       if (body.startsItself && account.starts === "ask") throw new Refused("forbidden", `${account.name} never starts by itself.`);
-      const { detail: _, ...before } = project.lead ?? { status: "idle" as const, left: 10, needsReview: false };
+      const { detail: _, ...before } = project.lead ?? { status: "idle" as const, left: 10, needsReview: false, waiting: [] };
       project.lead = { ...before, accountId: account.id, startsItself: body.startsItself };
     }
     this.changed([], [project.id]);
@@ -503,6 +518,7 @@ export class Mock {
       if (b.generation !== (phase.run?.generation ?? 0)) throw outdated("Another worker already took this over.");
       if (b.baseCommit !== phase.baseCommit) throw outdated("It would start from another commit now.");
       if (!["ready", "stopped", "continue"].includes(phase.status)) throw outdated("This phase is already past that.");
+      unseen(phase.waiting, b.waiting);
       if ("reviewed" in b) {
         if (b.save !== (phase.save?.number ?? 0) || b.setAside !== phase.run?.setAside?.ref) throw outdated("The last worker left something newer than what was on your screen.");
         if (phase.needsReview && !b.reviewed) throw new Refused("blocked", "Look at what the last worker did first.");
@@ -526,7 +542,11 @@ export class Mock {
       this.#log(phase.id, "orchard", "You stopped the worker.");
       return;
     }
-    if (what === "notes") return this.#deliver(task, phase.id, "note", (body as { text: string }).text);
+    if (what === "notes") {
+      const b = body as { text: string; outdates?: string };
+      mayOutdate(phase, b.outdates);
+      return this.#deliver(task, phase.id, "note", b.text);
+    }
     if (what === "branch") {
       if (phase.status !== "done" || phase.result?.id !== (body as { resultId: string }).resultId) throw outdated("This is not the accepted result any more.");
       phase.delivery = this.#delivery();
@@ -551,6 +571,10 @@ export class Mock {
       if (running) throw new Refused("blocked", `Stop ${running.name} first. It works from the commit you are reopening.`);
       const undone = later.filter((p) => p.result?.decision?.kind === "accepted");
       if (undone.map((p) => p.result!.id).join() !== b.undoes.join()) throw outdated("The later phases changed after this was shown.");
+      const key = (saves: Reopen["saves"]) => saves.map((s) => `${s.phaseId} ${s.number}`).sort().join();
+      if (key(later.flatMap((p) => (p.save ? [{ phaseId: p.id, number: p.save.number }] : []))) !== key(b.saves)) throw outdated("The later phases saved something after this was shown.");
+      const open = task.requests.filter((r) => r.state === "open" && later.some((p) => p.id === r.phaseId));
+      if (open.map((r) => `${r.id} ${r.version}`).sort().join() !== b.closes.map((r) => `${r.id} ${r.version}`).sort().join()) throw outdated("The later phases ask something else than the page showed.");
       for (const p of undone) delete p.result;
       for (const p of [phase, ...undone]) delete p.delivery;
       this.#deliver(task, phase.id, "note", b.note);
@@ -614,6 +638,16 @@ export class Mock {
     phase.waiting = [];
     phase.status = "result";
   }
+}
+
+/** A tap may only pass on what its screen showed. Results of checks are no instructions. */
+function unseen(waiting: Message[], shown: string[]): void {
+  if (waiting.some((m) => m.kind !== "check" && !shown.includes(m.id))) throw outdated("Something else waits for the next worker than the page showed.");
+}
+
+function mayOutdate(phase: Phase, shown: string | undefined): void {
+  const waits = phase.status === "result" ? phase.result?.id : undefined;
+  if (waits !== shown) throw outdated("Another result waits for you than the page showed.");
 }
 
 /** A set-aside ref names a commit, and the Host says which one. */

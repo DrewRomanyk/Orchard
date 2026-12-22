@@ -74,6 +74,8 @@ const looked = async (page: Page) => {
   await box.check();
 };
 
+const note = (text: string) => ({ id: "m-new", kind: "note" as const, text, at: "2026-12-21T09:00:00Z" });
+
 const CASES: Record<string, Case> = {
   start: {
     at: "tasks/t-logs", ready: pick(/Codex/), button: "Start on Codex",
@@ -223,8 +225,67 @@ const CASES: Record<string, Case> = {
     button: "Leave this note", change: (o) => approveAgain(o, "t-pays"), says: /design.*r1.*r2/,
     then: { ready: (page) => page.getByRole("button", { name: "Use it here" }).click() }, sends: { publication: 2 },
   },
+  "start, when a message arrives": {
+    at: "tasks/t-logs", ready: pick(/Codex/), button: "Start on Codex",
+    change: (o) => o.mock.phase("t-logs-build")[0].waiting.push(note("Start with the newest lines.")), says: /what the next worker is told/,
+    sends: { waiting: ["m-new"] },
+  },
+  "continue, when a message arrives": {
+    at: "tasks/t-drafts", before: (o) => (o.mock.phase("t-drafts-build")[0].needsReview = false), button: "Continue on Codex",
+    change: (o) => o.mock.phase("t-drafts-build")[0].waiting.push(note("Leave the drafts alone.")), says: /what the next worker is told/,
+    sends: { generation: 1, waiting: ["m-new"] },
+  },
+  "approve, when it would stop a worker": {
+    at: "tasks/t-replay?show=design", button: "Approve r4",
+    change: (o) => {
+      const [phase] = o.mock.phase("t-replay-build");
+      phase.status = "working";
+      phase.run!.generation = 9;
+    },
+    within: (page) => page.getByRole("region", { name: "Approve r4" }), says: /work that this stops/, sends: { stops: [{ phaseId: "t-replay-build", generation: 9 }], outdates: [] },
+  },
+  "approve, when a result arrives": {
+    at: "tasks/t-replay?show=design", button: "Approve r4",
+    change: (o) => o.mock.finish(...o.mock.phase("t-replay-build")),
+    within: (page) => page.getByRole("region", { name: "Approve r4" }), says: /results that this makes outdated/, sends: { stops: [] },
+  },
+  "reopen, when a later phase saves": {
+    at: "tasks/t-index?phase=t-index-build",
+    ready: async (page) => {
+      await page.getByText("Reopen this phase").click();
+      await page.getByLabel("What should change?").fill("Add the new journey.");
+    },
+    button: "Reopen Build",
+    change: (o) => (o.mock.phase("t-index-review")[0].save = { number: 7, commit: "777777712345", note: "More", at: "2026-12-21T09:00:00Z" }),
+    says: /saves that no longer count/, sends: { closes: [], saves: [{ phaseId: "t-index-review", number: 7 }] },
+  },
+  "ask the Lead, when another question waits for it": {
+    at: "tasks/t-council", button: "Ask the Lead",
+    change: (o) => o.mock.project("prj-pack").lead!.waiting.push({ ...note("Where do tests live?"), kind: "question" }), says: /other questions/,
+    sends: { working: false, waiting: ["m-new"] },
+  },
+  "ask the Lead, when it begins to work": {
+    at: "tasks/t-council", button: "Ask the Lead",
+    change: (o) => {
+      const at = "2026-12-21T09:00:00Z";
+      Object.assign(o.mock.project("prj-pack").lead!, { status: "working", run: { generation: 1, accountId: "acc-claude", startedAt: at, publication: 1, revision: 1 } });
+    },
+    says: /whether the Lead is at work/, sends: { working: true, generation: 1 },
+  },
   "stop the Lead": {
     at: "projects/prj-orchard", button: "Stop the Lead", change: (o) => o.mock.project("prj-orchard").lead!.run!.generation++, says: /run/, sends: { generation: 5 },
+  },
+  "turn a Lead off, when it begins to work": {
+    at: "projects/prj-pack", ready: async (page) => {
+      await page.getByRole("button", { name: "Change the Lead" }).click();
+      await page.getByRole("radio", { name: /^Nobody/ }).check();
+    },
+    button: "Save without a Lead",
+    change: (o) => {
+      const at = "2026-12-21T09:00:00Z";
+      Object.assign(o.mock.project("prj-pack").lead!, { status: "working", run: { generation: 1, accountId: "acc-claude", startedAt: at, publication: 1, revision: 1 } });
+    },
+    says: /whether the Lead is at work/, sends: { working: 1, was: { accountId: "acc-claude", startsItself: false } },
   },
   "choose a Lead": {
     at: "projects/prj-pack", ready: async (page) => {
@@ -313,6 +374,30 @@ test("a Lead that needs no look asks for no confirmation", async ({ page, orchar
   const card = page.getByRole("article", { name: /Is a change to a public contract/ });
   await expect(card.getByRole("button", { name: "Ask the Lead" })).toHaveAttribute("aria-disabled", "false");
   await expect(card.getByRole("checkbox")).toHaveCount(0);
+});
+
+test("a check that ends does not stop the owner from continuing", async ({ page, orchard }) => {
+  const [phase] = orchard.mock.phase("t-drafts-build");
+  phase.needsReview = false;
+  await orchard.open("tasks/t-drafts");
+  phase.waiting.push({ ...note("Repository checks: fail"), kind: "check" });
+  orchard.mock.changed();
+  const panel = page.getByRole("region", { name: "Continue Build" });
+  await expect(panel).toContainText("Repository checks: fail");
+  await page.getByRole("button", { name: "Continue on Codex" }).click();
+  await expect.poll(() => orchard.sent().length).toBe(1);
+  await expect(page.getByText("is working on Codex")).toBeAttached();
+});
+
+test("what the owner writes names the result that it makes outdated", async ({ page, orchard }) => {
+  const [phase] = orchard.mock.phase("t-late-build");
+  await orchard.open("tasks/t-late");
+  await page.getByText("Leave a note for the worker").click();
+  await page.getByLabel("Note", { exact: true }).fill("Look at Continue too.");
+  await page.getByRole("button", { name: "Leave this note" }).click();
+  await expect.poll(() => orchard.sent().length).toBe(1);
+  expect(orchard.sent()[0]!.body.outdates).toBe(phase.result!.id);
+  await expect(page.getByText("Outdated.", { exact: true })).toBeVisible();
 });
 
 test("a change that was undone again still has to be read", async ({ page, orchard }) => {

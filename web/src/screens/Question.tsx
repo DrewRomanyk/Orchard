@@ -6,8 +6,8 @@ import { Act, Field, More, OldWords, Place, Quote, Wait, When } from "../ui/part
 import { go, href, returnTo } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { useChange, useRead, useSeenEnd, useWords } from "../ui/use.ts";
-import { accountName, howItEnded, requestWord } from "../ui/words.ts";
-import { terms, undecided } from "./facts.ts";
+import { accountName, count, howItEnded, requestWord } from "../ui/words.ts";
+import { instructions, terms, undecided } from "./facts.ts";
 import { Log, logOf } from "./Log.tsx";
 import type { TaskView } from "./Task.tsx";
 
@@ -215,12 +215,13 @@ function Form({ request: r, phase, view, passedUp, replaces, cancel }: {
       <OldWords words={words} set={set} />
       {none ? text("Your answer in your own words", 2) : words.choice !== undefined && text("Add a note (optional)", 1)}
       <div className="btns">
-        <Act look="go" change={change} shown={shown} off={off} onAct={({ question: was }) => {
+        <Act look="go" change={change} shown={shown} off={off} onAct={({ question: was, outdates }) => {
           const note = words.text.trim();
           const option = none ? undefined : was.options[words.choice!];
           if (!none && !option) return;
           void change.send<Task, Answer>(paths.request(r.id) + "/answer", {
             version: was.version, publication: was.publication, ...(option ? { responseId: option.responseId } : {}), ...(note ? { note } : {}),
+            ...(outdates ? { outdates: outdates.id } : {}),
           }, {
             say: "Answer recorded. Nothing has started.", shows: paths.read.task(view.task.id), sent: key, focus: `a-${r.id}`,
             next: () => go(href(["tasks", view.task.id], { phase: phase.id, question: r.id }), { replace: true }),
@@ -249,12 +250,13 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
   const log = paths.read.leadLog(view.task.projectId);
   const seen = useSeenEnd(run && logOf(log, run));
   const shown = useShown(account && {
-    question: wording(r), lead: terms(account), needsReview: lead.needsReview,
+    question: wording(r), lead: terms(account), needsReview: lead.needsReview, working: lead.status === "working", waiting: instructions(lead.waiting),
     run: run && { generation: run.generation, startedAt: run.startedAt, endedAt: run.endedAt, ending: run.ending, detail: run.detail },
   }, {
     question: questionChanged,
     lead: (was, now) => (was.id === now.id ? `what ${now.name} costs or may do` : `the Lead’s account, from ${was.name} to ${now.name}`),
     needsReview: "whether you have to look at the Lead’s log",
+    working: "whether the Lead is at work", waiting: "the other questions that the Lead gets",
     run: "the last run of the Lead",
   });
   const [reviewed, setReviewed] = useConfirmed(shown);
@@ -264,7 +266,17 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
     : undefined;
   return (
     <div className="with-lead">
-      <p className="quiet">Or ask the project’s Lead, which waits for your tap. Asking starts it on <Inert text={account?.name ?? lead.accountId} />. {account && <>Who pays: <Inert text={account.pays} /></>}</p>
+      <p className="quiet">
+        Or ask the project’s Lead, which waits for your tap. {lead.status === "working"
+          ? "It is at work now and gets this question too. Nothing else starts."
+          : <>Asking starts it on <Inert text={account?.name ?? lead.accountId} />.</>} {account && <>Who pays: <Inert text={account.pays} /></>}
+      </p>
+      {lead.waiting.length > 0 && (
+        <>
+          <p className="quiet">It also has {count(lead.waiting.length, "other question")} that {lead.waiting.length === 1 ? "waits" : "wait"}:</p>
+          <ul>{lead.waiting.map((m) => <li key={m.id}><Quote text={m.text} /></li>)}</ul>
+        </>
+      )}
       {lead.needsReview && (
         <>
           <p>
@@ -281,7 +293,8 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
       )}
       <Act change={change} shown={shown} off={off} onAct={(was) =>
         void change.send<Task, Ask>(paths.request(r.id) + "/ask-lead", {
-          version: was.question.version, accountId: was.lead.id, generation: was.run?.generation ?? 0, reviewed,
+          version: was.question.version, accountId: was.lead.id, generation: was.run?.generation ?? 0,
+          working: was.working, waiting: was.waiting.map((m) => m.id), reviewed,
         }, {
           say: "The Lead is looking at it", shows: paths.read.task(view.task.id), focus: `phase-${r.phaseId}`,
         })}>Ask the Lead</Act>

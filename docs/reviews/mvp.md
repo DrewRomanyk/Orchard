@@ -85,3 +85,25 @@ Astra generated 42 phase histories. All of them could move on, and none started 
 **Web client, result:** all findings fixed at `3589b6e`. The builder broke 55 rules on purpose, and a test catches each one. 119 browser tests pass at each of two sizes. A second look by another model comes with the joined program.
 
 **Store and core, result:** all six blockers and the smaller findings are fixed at `b3b522f`. The builder broke 247 rules on purpose and every one is caught now.
+
+## Final council on the joined program, at `a86d3fa`
+
+### Correctness and experience by Astra (gpt-6.3-astra, high)
+
+Verdict: **hold before owner use.** The full suite and both browser journeys passed. Seven of its twelve own probes against the real program failed.
+
+| Must fix | Owner of the fix |
+|---|---|
+| The worker still cannot tell two options with the same name apart. The store kept the difference and the Host dropped it. | Host |
+| A tap from an old screen can stop a worker, cancel a result or pass on a message that the owner never saw | Store, Host and client |
+| Set-aside edits cannot be opened in the real client | Host and client |
+| After a crash at one point, edits that were kept in a folder are no longer mentioned | Host |
+| A Lead that never takes its question keeps running after the deadline | Store |
+| The page says that the accepted commit is in the repository although adding it failed | Host and client |
+| The log shows only the first 500 lines of a finished run | Client |
+
+Fix soon: Orchard's own project cannot pass the checks we listed for it. The demo offers real accounts, and its script ignores the owner's answer. The README promises Windows.
+
+Astra also corrected two of our own claims. The 33 kill points did not prove that each action happened exactly once, because the test compared sets. And a Lead does not only have its notes: it can read a copy of the project, and on Antigravity it can search the web.
+
+What held up: approving and answering started nothing, a moved base was refused, the Lead could not decide, late saves were refused, and signing out cleared both tabs.

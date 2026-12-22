@@ -6,8 +6,8 @@ import { Act, Facts, Field, More, OldWords, Place, Quote, Title, Wait, When } fr
 import { back, go, href, type Params } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead, useWide, useWords } from "../ui/use.ts";
-import { accountName, count, isRunning, list, messageWord, phaseTone, phaseWord, runWord, short } from "../ui/words.ts";
-import { Begin, Stop } from "./Begin.tsx";
+import { accountName, count, isRunning, list, phaseTone, phaseWord, runWord, short } from "../ui/words.ts";
+import { Begin, Stop, Waiting } from "./Begin.tsx";
 import { approved, designChanged, undecided } from "./facts.ts";
 import { Inspector, type Show } from "./Inspector.tsx";
 import { Outdates, Question } from "./Question.tsx";
@@ -156,14 +156,7 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
       {named && <Question key={named.id} request={named} phase={phase} view={view} focus correct={correct} />}
       {phase.result && <Result result={phase.result} phase={phase} view={view} />}
 
-      {phase.waiting.length > 0 && (
-        <section className="waiting">
-          <h4>{isRunning(phase) ? "On its way to the worker" : "Waiting for the next worker"}</h4>
-          <ul className="plain">
-            {phase.waiting.map((m) => <li key={m.id}><b>{messageWord[m.kind]}:</b> <Quote text={m.text} /></li>)}
-          </ul>
-        </section>
-      )}
+      {!begins && <Waiting phase={phase} title={isRunning(phase) ? "On its way to the worker" : "Waiting for the next worker"} />}
 
       {begins && <Begin phase={phase} view={view} />}
       {isRunning(phase) && <Stop phase={phase} view={view} />}
@@ -229,7 +222,9 @@ function Note({ phase, task }: { phase: Phase; task: Task }) {
       </Field>
       {outdates && <Outdates />}
       <Act change={change} shown={shown} off={!words.text.trim() && "Write the note first."} onAct={(was) =>
-        void change.send<Task, { requestId: string; text: string; publication: number }>(paths.phase(phase.id) + "/notes", { text: words.text.trim(), publication: was.design.number }, {
+        void change.send<Task, { requestId: string; text: string; publication: number; outdates?: string }>(paths.phase(phase.id) + "/notes", {
+          text: words.text.trim(), publication: was.design.number, ...(was.outdates ? { outdates: was.outdates.id } : {}),
+        }, {
           say: "Note left for the worker", shows: paths.read.task(task.id), sent: key,
         })}>Leave this note</Act>
     </>
@@ -243,9 +238,14 @@ function Reopen({ phase, task, resultId }: { phase: Phase; task: Task; resultId:
   const later = task.phaseDetails.slice(task.phaseDetails.findIndex((p) => p.id === phase.id) + 1);
   const running = later.filter(isRunning);
   const undoes = later.flatMap((p) => (p.result?.decision?.kind === "accepted" ? [{ id: p.result.id, name: p.name, commit: p.result.commit }] : []));
+  const closes = task.requests.filter((r) => r.state === "open" && later.some((p) => p.id === r.phaseId)).map((r) => ({ id: r.id, version: r.version, ask: r.ask }));
+  const saves = later.flatMap((p) => (p.save ? [{ phaseId: p.id, name: p.name, number: p.save.number }] : []));
   const shown = useShown(
-    { undoes, resultId, commit: phase.result?.commit, later: later.map((p) => ({ name: p.name, running: isRunning(p) })) },
-    { undoes: "what this undoes", resultId: "the accepted result", commit: "the accepted commit", later: "what the later phases are doing" },
+    { undoes, closes, saves, resultId, commit: phase.result?.commit, later: later.map((p) => ({ name: p.name, running: isRunning(p) })) },
+    {
+      undoes: "what this undoes", closes: "the open questions that this closes", saves: "the saves that no longer count",
+      resultId: "the accepted result", commit: "the accepted commit", later: "what the later phases are doing",
+    },
   );
   return (
     <>
@@ -258,12 +258,19 @@ function Reopen({ phase, task, resultId }: { phase: Phase; task: Task; resultId:
       {undoes.length > 0 && (
         <p className="note"><b>This undoes what you accepted:</b> <Inert text={list(undoes.map((r) => `${r.name} at ${short(r.commit)}`))} />.</p>
       )}
+      {closes.length > 0 && (
+        <>
+          <p>It closes {count(closes.length, "open question")} without an answer:</p>
+          <ul>{closes.map((r) => <li key={r.id}><Quote text={r.ask} /></li>)}</ul>
+        </>
+      )}
+      {saves.length > 0 && <p className="note">What <Inert text={list(saves.map((s) => `${s.name} saved up to save ${s.number}`))} /> no longer counts. It started from the commit you are reopening.</p>}
       <OldWords words={words} set={set} />
       <Field label="What should change?" hint="The next worker gets this note. Reopening starts nothing.">
         {(ids) => <textarea {...ids} rows={3} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
       </Field>
       <Act change={change} shown={shown} off={!words.text.trim() && "Write the note first."} onAct={(was) =>
-        void change.send<Task, ReopenBody>(paths.phase(phase.id) + "/reopen", { resultId: was.resultId, undoes: was.undoes.map((r) => r.id), note: words.text.trim() }, {
+        void change.send<Task, ReopenBody>(paths.phase(phase.id) + "/reopen", { resultId: was.resultId, undoes: was.undoes.map((r) => r.id), closes: was.closes.map(({ id, version }) => ({ id, version })), saves: was.saves.map(({ phaseId, number }) => ({ phaseId, number })), note: words.text.trim() }, {
           say: `${phase.name} is open again. Nothing has started.`, shows: paths.read.task(task.id), sent: key, focus: `phase-${phase.id}`,
         })}>Reopen <Inert text={phase.name} /></Act>
     </>

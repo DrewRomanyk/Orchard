@@ -42,6 +42,10 @@ pub struct Approve<'a> {
     pub publication: i64,
     /// The open questions this closes, each with its version, in any order.
     pub closes: &'a [(String, i64)],
+    /// The workers this stops, each phase with its generation, in any order.
+    pub stops: &'a [(String, i64)],
+    /// The results nobody decided yet, which this makes outdated, in any order.
+    pub outdates: &'a [String],
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -161,7 +165,12 @@ impl Store {
     ) -> Result<Tapped<Published>> {
         let space = tap.space;
         let closes: BTreeSet<_> = shown.closes.iter().map(|(id, v)| (&**id, *v)).collect();
-        let what = json(&("approve", task, shown.revision, shown.publication, &closes));
+        let stops: BTreeSet<_> = shown.stops.iter().map(|(id, g)| (&**id, *g)).collect();
+        let outdates: BTreeSet<_> = shown.outdates.iter().map(String::as_str).collect();
+        let what = json(&(
+            ("approve", task, shown.revision, shown.publication),
+            (&closes, &stops, &outdates),
+        ));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
             return Ok(earlier.into());
@@ -189,7 +198,28 @@ impl Store {
         .fetch_all(&mut *tx)
         .await?;
         let open: BTreeSet<_> = open.iter().map(|(id, v)| (&**id, *v)).collect();
-        if latest != shown.publication || open != closes {
+        let working: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT w.phase,w.generation FROM workers w JOIN phases p
+            ON p.space=w.space AND p.id=w.phase
+            WHERE w.space=? AND p.task=? AND w.state='active'",
+        )
+        .bind(space)
+        .bind(task)
+        .fetch_all(&mut *tx)
+        .await?;
+        let working: BTreeSet<_> = working.iter().map(|(id, g)| (&**id, *g)).collect();
+        let undecided: Vec<String> = sqlx::query_scalar(
+            "SELECT r.id FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
+            WHERE r.space=? AND p.task=? AND r.publication=?
+            AND r.decision IS NULL AND r.superseded=0",
+        )
+        .bind(space)
+        .bind(task)
+        .bind(latest)
+        .fetch_all(&mut *tx)
+        .await?;
+        let undecided: BTreeSet<_> = undecided.iter().map(String::as_str).collect();
+        if latest != shown.publication || (open, working, undecided) != (closes, stops, outdates) {
             return Ok(Refusal::Outdated.into());
         }
         let number = latest + 1;

@@ -156,6 +156,7 @@ impl Visitor {
             account_id: Some(STAND_IN.into()),
             starts_itself: true,
             was: None,
+            working: None,
         };
         desk.set_lead(owner, &project, lead).await?;
 
@@ -232,6 +233,8 @@ impl Visitor {
             revision: 1,
             publication: 0,
             closes: vec![],
+            stops: vec![],
+            outdates: vec![],
         };
         let task = (self.orchard).approve(&self.owner, &task.summary.id, approval);
         let task = task.await?;
@@ -242,6 +245,7 @@ impl Visitor {
             publication: 1,
             generation: 0,
             base_commit: phase.base_commit.clone().unwrap_or_default(),
+            waiting: vec![],
         };
         self.orchard.start(&self.owner, &phase.id, start).await?;
         Ok(())

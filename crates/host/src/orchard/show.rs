@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use orchard_core::{
     AccountKind as Plan, Budget as Spending,
-    delivery::{CHECK_CHANGED, DECISION, DESIGN, INTERPRETATION},
+    delivery::{CHECK_CHANGED, DECISION, DESIGN, INTERPRETATION, QUESTION},
     handoff::Blocked,
     phase::{Blocker, Status},
     question::{Kind, State},
@@ -247,6 +247,12 @@ pub fn message_id(delivery: i64) -> String {
     format!("m{delivery}")
 }
 
+/// The deliveries that these messages on the page are.
+pub fn deliveries(shown: &[Id]) -> Option<Vec<i64>> {
+    let number = |id: &Id| id.strip_prefix('m')?.parse().ok();
+    shown.iter().map(number).collect()
+}
+
 pub fn message(message: &store::MessageView) -> Message {
     let text = &message.text;
     let (kind, text) = match &*message.kind {
@@ -263,6 +269,7 @@ pub fn message(message: &store::MessageView) -> Message {
             MessageKind::Design,
             format!("The owner approved the design again. Approval {text} is the current one."),
         ),
+        QUESTION => (MessageKind::Question, text.clone()),
         _ => (MessageKind::Note, text.clone()),
     };
     Message {
@@ -481,6 +488,7 @@ pub fn project(project: &store::ProjectView, needs_review: bool) -> Project {
             },
             left: lead.left,
             needs_review,
+            waiting: lead.waiting.iter().map(message).collect(),
             run: lead.run.as_ref().map(run),
             detail: lead.skip.map(|skip| skip.words().into()),
         }),

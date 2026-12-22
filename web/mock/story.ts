@@ -127,14 +127,14 @@ export function story(now = Date.now()): World {
         { name: "Recovery journey", command: ["cargo", "test", "--locked", "--test", "recovery"] },
       ],
       lead: {
-        accountId: "acc-codex", startsItself: true, status: "working", left: 7, needsReview: false,
+        accountId: "acc-codex", startsItself: true, status: "working", left: 7, needsReview: false, waiting: [],
         run: { generation: 4, accountId: "acc-codex", startedAt: ago(2), publication: 1, revision: 2 },
       },
     },
     {
       id: "prj-pack", name: "Engineering pack", repo: "/Users/drew/programming/orchard-pack", base: "main", openTasks: 1,
       checks: [{ name: "Pack builds", command: ["uv", "run", "scripts/pack-engineering.py", "--check"] }],
-      lead: { accountId: "acc-claude", startsItself: false, status: "idle", left: 10, needsReview: false },
+      lead: { accountId: "acc-claude", startsItself: false, status: "idle", left: 10, needsReview: false, waiting: [] },
     },
   ];
 

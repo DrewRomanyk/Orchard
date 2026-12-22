@@ -75,39 +75,38 @@ impl Store {
         Ok(Tapped::Done(()))
     }
 
-    /// The owner lets an account start by itself where policy allows it, or stops that.
+    /// The owner lets an account start by itself where policy allows it, or stops that. `was` is
+    /// what the screen showed.
     pub async fn set_balanced(
         &self,
         tap: Tap<'_>,
         account: &str,
         balanced: bool,
+        was: bool,
     ) -> Result<Tapped<()>> {
-        let sql = "UPDATE accounts SET balanced=(?='balanced') WHERE space=? AND id=?";
-        let starts = if balanced { "balanced" } else { "ask" };
-        self.change_account(tap, account, sql, starts).await
-    }
-
-    async fn change_account(
-        &self,
-        tap: Tap<'_>,
-        account: &str,
-        sql: &'static str,
-        value: &str,
-    ) -> Result<Tapped<()>> {
-        let what = json(&("account", account, value));
+        let what = json(&("balanced", account, balanced, was));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
             return Ok(earlier.into());
         }
-        let changed = sqlx::query(sql)
-            .bind(value)
+        let now: Option<bool> =
+            sqlx::query_scalar("SELECT balanced FROM accounts WHERE space=? AND id=?")
+                .bind(tap.space)
+                .bind(account)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let Some(now) = now else {
+            return Ok(Refusal::Missing.into());
+        };
+        if now != was {
+            return Ok(Refusal::Outdated.into());
+        }
+        sqlx::query("UPDATE accounts SET balanced=? WHERE space=? AND id=?")
+            .bind(balanced)
             .bind(tap.space)
             .bind(account)
             .execute(&mut *tx)
             .await?;
-        if changed.rows_affected() == 0 {
-            return Ok(Refusal::Missing.into());
-        }
         tap.record(&mut tx, &what, account, None).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -145,6 +144,9 @@ impl Store {
     /// Turning it off or choosing another account fences the current one and gives its open
     /// questions to the owner. The Host must stop the worker this returns. `starts_itself` is
     /// the owner's consent. It is not kept for a plan that may never start by itself.
+    ///
+    /// `was` and `working` are what the screen showed: the setting, and the generation of the
+    /// Lead's run if one was going on. The run matters only to a change that would stop it.
     pub async fn set_lead(
         &self,
         tap: Tap<'_>,
@@ -152,9 +154,10 @@ impl Store {
         account: Option<&str>,
         starts_itself: bool,
         was: Option<(&str, bool)>,
+        working: Option<i64>,
     ) -> Result<Tapped<Option<Worker>>> {
         let space = tap.space;
-        let what = json(&("lead", project, account, starts_itself, was));
+        let what = json(&("lead", project, account, starts_itself, was, working));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
             return Ok(earlier.into());
@@ -185,7 +188,7 @@ impl Store {
             let answer = decided.evaluate(Trigger::LeadQuestion);
             may_ever = answer == Disposition::EligibleForDispatch;
         }
-        let mut fenced = None;
+        let mut fenced: Option<(String, i64)> = None;
         if before.is_some() && before.as_deref() != account {
             let turned_off = Skip::TurnedOff;
             hand_up(&mut tx, space, project, Which::All, turned_off).await?;
@@ -198,6 +201,9 @@ impl Store {
             .bind(project)
             .fetch_optional(&mut *tx)
             .await?;
+            if fenced.as_ref().map(|(_, generation)| *generation) != working {
+                return Ok(Refusal::Outdated.into());
+            }
         }
         sqlx::query(
             "UPDATE projects SET lead_account=?, lead_starts_itself=? WHERE space=? AND id=?",

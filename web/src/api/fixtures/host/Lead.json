@@ -4,7 +4,15 @@
     "left": 9,
     "needsReview": false,
     "startsItself": true,
-    "status": "idle"
+    "status": "idle",
+    "waiting": [
+      {
+        "at": "2026-12-21T22:20:00Z",
+        "id": "m-3",
+        "kind": "question",
+        "text": "Where do tests live?"
+      }
+    ]
   },
   {
     "accountId": "codex",
@@ -19,13 +27,29 @@
       "startedAt": "2026-12-21T22:20:00Z"
     },
     "startsItself": true,
-    "status": "working"
+    "status": "working",
+    "waiting": [
+      {
+        "at": "2026-12-21T22:20:00Z",
+        "id": "m-3",
+        "kind": "question",
+        "text": "Where do tests live?"
+      }
+    ]
   },
   {
     "accountId": "codex",
     "left": 9,
     "needsReview": true,
     "startsItself": true,
-    "status": "stopped"
+    "status": "stopped",
+    "waiting": [
+      {
+        "at": "2026-12-21T22:20:00Z",
+        "id": "m-3",
+        "kind": "question",
+        "text": "Where do tests live?"
+      }
+    ]
   }
 ]

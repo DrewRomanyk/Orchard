@@ -49,6 +49,18 @@ pub struct Decide<'a> {
     pub note: &'a str,
 }
 
+/// What reopening discards of the later phases, as it was on screen. All in any order.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Undoes<'a> {
+    /// The accepted results.
+    pub results: &'a [String],
+    /// The open questions, each with its version.
+    pub closes: &'a [(String, i64)],
+    /// The newest save of each phase that has one, by its number. A result that nobody decided
+    /// comes with a save of its own.
+    pub saves: &'a [(String, i64)],
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Attached {
     Done,
@@ -192,18 +204,20 @@ impl Store {
 
     /// The owner takes back an accepted result. The note goes to that phase. Later phases lose
     /// their results and open questions, wait until this one is accepted again and then start from
-    /// its new commit. `undoes` are the accepted results of later phases, as shown.
+    /// its new commit.
     pub async fn reopen(
         &self,
         tap: Tap<'_>,
         result: &str,
-        undoes: &[String],
+        undoes: Undoes<'_>,
         note: &str,
     ) -> Result<Tapped<()>> {
         let space = tap.space;
         let note = note.trim();
-        let undoes: BTreeSet<&str> = undoes.iter().map(String::as_str).collect();
-        let what = json(&("reopen", result, &undoes, note));
+        let closes: BTreeSet<_> = undoes.closes.iter().map(|(id, v)| (&**id, *v)).collect();
+        let saves: BTreeSet<_> = undoes.saves.iter().map(|(id, n)| (&**id, *n)).collect();
+        let undoes: BTreeSet<_> = undoes.results.iter().map(String::as_str).collect();
+        let what = json(&("reopen", result, (&undoes, &closes, &saves), note));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
             return Ok(earlier.into());
@@ -218,8 +232,9 @@ impl Store {
             return Ok(Refusal::NoteNeeded.into());
         }
         // Read again and in order, so each later phase is looked at in this transaction.
-        let later: Vec<(String, bool, Option<String>)> = sqlx::query_as(
-            "SELECT l.phase, l.active, (SELECT id FROM results r WHERE r.space=l.space
+        type Later = (String, bool, Option<i64>, Option<String>);
+        let later: Vec<Later> = sqlx::query_as(
+            "SELECT l.phase, l.active, l.save, (SELECT id FROM results r WHERE r.space=l.space
                 AND r.phase=l.phase AND r.decision='accepted' AND r.superseded=0)
             FROM phase_facts l JOIN phase_facts p
             ON p.space=l.space AND p.task=l.task AND l.position>p.position
@@ -229,11 +244,25 @@ impl Store {
         .bind(&found.phase)
         .fetch_all(&mut *tx)
         .await?;
-        if later.iter().any(|(_, active, _)| *active) {
+        if later.iter().any(|(_, active, ..)| *active) {
             return Ok(Refusal::LaterPhaseRunning.into());
         }
         let accepted = later.iter().filter_map(|(.., result)| result.as_deref());
-        if accepted.collect::<BTreeSet<_>>() != undoes {
+        let open: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT q.id, q.version FROM requests q JOIN phases l ON l.space=q.space
+                AND l.id=q.phase JOIN phases p ON p.space=l.space AND p.task=l.task
+            WHERE p.space=? AND p.id=? AND l.position>p.position AND q.state='open'",
+        )
+        .bind(space)
+        .bind(&found.phase)
+        .fetch_all(&mut *tx)
+        .await?;
+        let open: BTreeSet<_> = open.iter().map(|(id, v)| (&**id, *v)).collect();
+        let saved = later
+            .iter()
+            .filter_map(|(phase, _, save, _)| Some((&**phase, (*save)?)));
+        let now = (accepted.collect(), open, saved.collect());
+        if now != (undoes, closes, saves) {
             return Ok(Refusal::Outdated.into());
         }
         let phases = later.iter().map(|(phase, ..)| phase);
@@ -273,17 +302,18 @@ impl Store {
         Ok(Tapped::Done(()))
     }
 
-    /// The owner tells the phase something. `publication` is the approval on screen, or 0. A
-    /// result that nobody decided yet is outdated by that.
+    /// The owner tells the phase something. `publication` is the approval on screen, or 0.
+    /// `outdates` is the result that nobody decided yet, if the phase has one.
     pub async fn note(
         &self,
         tap: Tap<'_>,
         phase: &str,
         text: &str,
         publication: i64,
+        outdates: Option<&str>,
     ) -> Result<Tapped<()>> {
         let text = text.trim();
-        let what = json(&("note", phase, text, publication));
+        let what = json(&("note", phase, text, publication, outdates));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
             return Ok(earlier.into());
@@ -297,6 +327,9 @@ impl Store {
         }
         if facts.status == Status::Done {
             return Ok(Refusal::PhaseDone.into());
+        }
+        if undecided(&mut tx, tap.space, phase).await?.as_deref() != outdates {
+            return Ok(Refusal::Outdated.into());
         }
         if text.is_empty() {
             return Ok(Refusal::NoteNeeded.into());
@@ -378,6 +411,23 @@ impl Proposal {
             facts: facts.expect("a result belongs to a phase"),
         }))
     }
+}
+
+/// The result of a phase that the owner can still accept.
+pub(crate) async fn undecided(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+) -> Result<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT r.id FROM results r JOIN phase_facts f USING(space,phase)
+        WHERE r.space=? AND r.phase=? AND r.publication=f.publication
+        AND r.decision IS NULL AND r.superseded=0",
+    )
+    .bind(space)
+    .bind(phase)
+    .fetch_optional(tx)
+    .await
 }
 
 /// The owner said something that a result nobody decided does not take into account.

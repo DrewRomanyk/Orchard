@@ -279,6 +279,12 @@ pub fn lead(status: LeadStatus) -> Lead {
         status,
         left: 9,
         needs_review: status == LeadStatus::Stopped,
+        waiting: vec![Message {
+            id: s("m-3"),
+            kind: MessageKind::Question,
+            text: s("Where do tests live?"),
+            at: s(AT),
+        }],
         run: working.then(run),
         detail: working.then(|| s("It is busy.")),
     }
@@ -358,7 +364,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "SetLead",
             json!({"requestId": "1", "accountId": "a", "startsItself": true,
-            "was": {"accountId": "codex", "startsItself": true}}),
+            "was": {"accountId": "codex", "startsItself": true}, "working": 2}),
         ),
         (
             "NewTask",
@@ -371,22 +377,27 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "Approval",
-            json!({"requestId": "1", "revision": 1, "publication": 0, "closes": [{"id": "q", "version": 2}]}),
+            json!({"requestId": "1", "revision": 1, "publication": 0, "closes": [{"id": "q", "version": 2}],
+            "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"]}),
         ),
         ("SeenRequest", json!({"id": "q", "version": 2})),
+        ("SeenWorker", json!({"phaseId": "p", "generation": 3})),
+        ("SeenSave", json!({"phaseId": "p", "number": 3})),
         (
             "Start",
             json!({"requestId": "1", "accountId": "a", "publication": 1, "generation": 0,
-            "baseCommit": "c0"}),
+            "baseCommit": "c0", "waiting": ["m1"]}),
         ),
         (
             "Continue",
             json!({"requestId": "1", "accountId": "a", "publication": 1,
-            "generation": 1, "baseCommit": "c0", "reviewed": true, "save": 1, "setAside": "refs/x"}),
+            "generation": 1, "baseCommit": "c0", "waiting": ["m1"], "reviewed": true, "save": 1, "setAside": "refs/x"}),
         ),
         (
             "Reopen",
-            json!({"requestId": "1", "resultId": "r", "undoes": ["r2"], "note": "n"}),
+            json!({"requestId": "1", "resultId": "r", "undoes": ["r2"],
+            "closes": [{"id": "q", "version": 2}], "saves": [{"phaseId": "p", "number": 3}],
+            "note": "n"}),
         ),
         (
             "ResultDecision",
@@ -396,12 +407,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "Answer",
             json!({"requestId": "1", "version": 1, "publication": 1, "responseId": "a",
-            "note": "n"}),
+            "note": "n", "outdates": "r"}),
         ),
         (
             "AskLead",
             json!({"requestId": "1", "version": 1, "accountId": "codex", "generation": 2,
-            "reviewed": true}),
+            "working": false, "waiting": ["m1"], "reviewed": true}),
         ),
     ])
 }

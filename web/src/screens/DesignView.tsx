@@ -6,8 +6,8 @@ import { compare, condense, type Row } from "../ui/lines.ts";
 import { Act, Field, More, Place, Wait, When } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
-import { accountName, count, isRunning, list } from "../ui/words.ts";
-import { approved as approvedOf, designChanged } from "./facts.ts";
+import { accountName, count, list } from "../ui/words.ts";
+import { approved as approvedOf, designChanged, undecided } from "./facts.ts";
 import type { TaskView } from "./Task.tsx";
 
 interface Draft {
@@ -138,8 +138,8 @@ function Approve({ task, accounts, shown: revision, off }: {
     revision, text: latest.text, publication: approvedOf(task),
     sections: edit && [edit.protectedSections, edit.otherSections],
     closes: (edit?.closes ?? []).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
-    running: publication ? task.phaseDetails.filter(isRunning).map((p) => ({ id: p.id, name: p.name, accountId: p.run!.accountId, generation: p.run!.generation })) : [],
-    results: publication ? task.phaseDetails.filter((p) => p.result && !p.result.decision).map((p) => ({ id: p.result!.id, name: p.name })) : [],
+    running: publication ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: p.name, accountId: p.run!.accountId, generation: p.run!.generation })) : [],
+    results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: p.name }] : []; }) : [],
   };
   const { closes, running, results } = now;
   const shown = useShown(now, {
@@ -164,6 +164,7 @@ function Approve({ task, accounts, shown: revision, off }: {
       <Act look="go" change={change} shown={shown} off={closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : off} onAct={(was) =>
         void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
           revision: was.revision, publication: was.publication?.number ?? 0, closes: was.closes.map(({ id, version }) => ({ id, version })),
+          stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id),
         }, { say: `Approved r${was.revision}. Nothing has started.`, shows: paths.read.task(task.id), focus: "inspector" })}>Approve r{revision}</Act>
       <p className="quiet">Approving starts nothing.</p>
     </section>

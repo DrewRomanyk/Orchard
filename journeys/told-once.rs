@@ -83,7 +83,7 @@ impl Desk {
             one.set_budget(tap(), "codex", Budget::NoLimit, Budget::NotSet)
                 .await?,
         );
-        done(one.set_balanced(tap(), "codex", true).await?);
+        done(one.set_balanced(tap(), "codex", true, false).await?);
         let project = NewProject {
             name: "Radio",
             repo: "/repo",
@@ -112,6 +112,8 @@ impl Desk {
             revision: 1,
             publication: 0,
             closes: &[],
+            stops: &[],
+            outdates: &[],
         };
         done(one.approve(tap(), &task, shown).await?);
         let phases = one.task("home", &task).await?.unwrap().phases;
@@ -136,8 +138,19 @@ impl Desk {
 
     async fn start(&self, phase: usize, base: &str) -> Result<Worker> {
         let phase = &self.phases[phase];
-        let started = self.one.start(tap(), phase, base, Self::order(1)).await?;
+        let started = self
+            .one
+            .start(tap(), phase, base, &[], Self::order(1))
+            .await?;
         Ok(done(started).worker)
+    }
+
+    /// The messages the page shows as waiting for the next worker.
+    async fn waiting(&self, phase: &str) -> Result<Vec<i64>> {
+        let place = self.two.place("home", phase).await?.unwrap();
+        let task = self.two.task("home", &place.task.unwrap()).await?.unwrap();
+        let phase = task.phases.into_iter().find(|p| p.id == phase).unwrap();
+        Ok(phase.waiting.iter().map(|message| message.id).collect())
     }
 
     async fn made(&self, worker: &Worker, id: &str) -> Result<Made> {
@@ -247,19 +260,21 @@ async fn a_lead_hears_what_became_of_each_question() -> Result<()> {
     let desk = Desk::open().await?;
     let lead = desk
         .one
-        .set_lead(tap(), &desk.project, Some("codex"), true, None);
+        .set_lead(tap(), &desk.project, Some("codex"), true, None, None);
     done(lead.await?);
     for (tool, passes) in [("answer_question", false), ("pass_up", true)] {
         let phase = &desk.phases[0];
         let worker = match desk.one.holder("home", phase).await? {
             None => desk.start(0, "base").await?,
             Some(old) => {
+                let waiting = desk.waiting(phase).await?;
                 let shown = Shown {
                     generation: old.generation,
                     base: "base",
                     save: 1,
                     set_aside: None,
                     reviewed: false,
+                    waiting: &waiting,
                 };
                 let order = Desk::order(1);
                 done(desk.one.resume(tap(), phase, shown, order).await?).worker
@@ -386,13 +401,18 @@ async fn an_accepted_commit_is_owed_until_the_owner_has_it() -> Result<()> {
     assert_eq!(desk.two.owed("home").await?, []);
 
     // Accepted again after a reopen, it follows the commit that is there.
-    done(desk.one.reopen(tap(), &result, &[], "Louder").await?);
+    done(
+        desk.one
+            .reopen(tap(), &result, Undoes::default(), "Louder")
+            .await?,
+    );
     let shown = Shown {
         generation: 1,
         base: "base",
         save: 1,
         set_aside: None,
         reviewed: false,
+        waiting: &desk.waiting(&build).await?,
     };
     let next = desk.one.resume(tap(), &build, shown, Desk::order(1));
     let worker = done(next.await?).worker;
@@ -420,5 +440,40 @@ async fn an_accepted_commit_is_owed_until_the_owner_has_it() -> Result<()> {
     desk.accept(&result, "c2").await?;
     desk.one.record_given("home", &second, None).await?;
     assert_eq!(desk.two.owed("home").await?, []);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lead_with_its_own_logins_needs_a_look_after_every_bad_end() -> Result<()> {
+    for (ending, limited_until, needs) in [
+        (Ending::Finished, None, false),
+        (Ending::Failed, None, true),
+        (Ending::Failed, Some(1), true),
+        (Ending::Lost, None, true),
+    ] {
+        let desk = Desk::open().await?;
+        let (one, project) = (&desk.one, &desk.project);
+        done(
+            one.set_lead(tap(), project, Some("codex"), true, None, None)
+                .await?,
+        );
+        let worker = desk.start(0, "base").await?;
+        one.ask(&worker, saving(0, "c1"), &asking(), OPEN).await?;
+        let reach = Reach::OwnLogins;
+        let started = one.start_lead("home", project, "empty", OPEN, reach);
+        let LeadStarted::New(lead) = started.await? else {
+            panic!("no Lead")
+        };
+        let lead = lead.worker;
+        if ending == Ending::Finished {
+            one.finish_lead(&lead, saving(0, "notes")).await?;
+        }
+        one.end_run(&lead, ending, "", limited_until).await?;
+        one.confirm_stopped(&lead).await?;
+        let review = desk.two.lead_needs_review("home", project).await?;
+        assert_eq!(review, needs, "{ending:?} {limited_until:?}");
+        one.confirm_reviewed(&lead, "Drew").await?;
+        assert!(!desk.two.lead_needs_review("home", project).await?);
+    }
     Ok(())
 }

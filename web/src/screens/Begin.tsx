@@ -6,8 +6,8 @@ import { Act, Facts, Quote, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useSeenEnd } from "../ui/use.ts";
-import { accountName, count, howItEnded, short } from "../ui/words.ts";
-import { accountsChanged, approved, designChanged, terms } from "./facts.ts";
+import { accountName, count, howItEnded, messageWord, short } from "../ui/words.ts";
+import { accountsChanged, approved, designChanged, instructions, terms } from "./facts.ts";
 import { logOf } from "./Log.tsx";
 import type { TaskView } from "./Task.tsx";
 
@@ -18,6 +18,18 @@ function what(account: Account | undefined, task: Task, phase?: Phase): [string,
     ["Works from", publication ? <>Design r{publication.revision}, approved <When at={publication.at} /></> : "Nothing approved yet"],
     ...(account ? [["Who pays", <Inert text={account.pays} />], ["Can reach", <Inert text={account.reach} />]] as [string, ReactNode][] : []),
   ];
+}
+
+/** The messages that a phase's worker has not dealt with yet. */
+export function Waiting({ phase, title }: { phase: Phase; title: string }) {
+  return phase.waiting.length > 0 && (
+    <section className="waiting">
+      <h4>{title}</h4>
+      <ul className="plain">
+        {phase.waiting.map((m) => <li key={m.id}><b>{messageWord[m.kind]}:</b> <Quote text={m.text} /></li>)}
+      </ul>
+    </section>
+  );
 }
 
 /** Start the first worker of a phase, or continue with the next one. */
@@ -34,6 +46,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     aside: last?.setAside,
     kept: last?.kept,
     needsReview: phase.needsReview,
+    waiting: instructions(phase.waiting),
     accounts: accounts.map(terms),
   }, {
     design: designChanged,
@@ -43,6 +56,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     aside: "the edits that were set aside",
     kept: "the folder that was kept",
     needsReview: "whether you have to look at its log",
+    waiting: "what the next worker is told",
     accounts: accountsChanged,
   });
   const [reviewed, setReviewed] = useConfirmed(shown);
@@ -89,6 +103,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           )}
         </>
       )}
+      <Waiting phase={phase} title="The next worker gets this first" />
       <fieldset>
         <legend>Account</legend>
         {!accounts ? <p className="quiet">The accounts have not loaded.</p> : (
@@ -118,7 +133,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       <Act look="go" change={change} shown={shown} off={off} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === chosen);
         if (!was.design || !was.base || !on) return;
-        const start = { accountId: on.id, publication: was.design.number, generation: was.worker?.generation ?? 0, baseCommit: was.base };
+        const start = { accountId: on.id, publication: was.design.number, generation: was.worker?.generation ?? 0, baseCommit: was.base, waiting: was.waiting.map((m) => m.id) };
         const then = { say: `${phase.name} is working on ${on.name}`, shows: paths.read.task(task.id), focus: `phase-${phase.id}` };
         if (!was.worker) return void change.send<Task, Start>(paths.phase(phase.id) + "/start", start, then);
         void change.send<Task, Continue>(paths.phase(phase.id) + "/continue", {
