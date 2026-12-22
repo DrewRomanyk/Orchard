@@ -29,6 +29,19 @@ export interface Project {
   base: string;
   checks: CheckCommand[];
   openTasks: number;
+  /** Absent means every question goes to the owner. */
+  lead?: Lead;
+}
+
+/** Questions go to the project's Lead first. It cannot decide a design or give permission. */
+export interface Lead {
+  accountId: Id;
+  /** A worker's question may start it. Always false on a Claude plan. */
+  startsItself: boolean;
+  status: "idle" | "working" | "stopped";
+  run?: Run;
+  /** Why the last question skipped the Lead, in plain words. */
+  detail?: string;
 }
 
 export interface CheckCommand {
@@ -167,6 +180,10 @@ export interface HelpRequest {
   phaseId: Id;
   kind: "clarification" | "decision" | "permission" | "dependency" | "environment" | "failure";
   state: "open" | "answered" | "closed";
+  /** Who is expected to answer now. The owner can take it over from the Lead. */
+  with: "lead" | "owner";
+  /** The Lead's words when it passed the question up. */
+  leadNote?: string;
   /** Goes up when the wording changes. Older wordings stay readable. */
   version: number;
   wordings: number;
@@ -182,7 +199,17 @@ export interface HelpRequest {
   publication: number;
   account: string;
   askedAt: string;
-  answer?: { responseId?: Id; label: string; note?: string; by: string; at: string };
+  /** An interpretation is the Lead's. It settles a routine question and decides nothing. */
+  answer?: {
+    kind: "decision" | "interpretation";
+    responseId?: Id;
+    label: string;
+    note?: string;
+    /** What the Lead based it on. */
+    basis?: string;
+    by: string;
+    at: string;
+  };
   /** Why it closed without an answer. */
   closedBecause?: string;
 }
@@ -190,7 +217,7 @@ export interface HelpRequest {
 export interface InboxItem {
   id: Id;
   section: "needs_you" | "working" | "waiting" | "settled";
-  kind: "question" | "result" | "stopped" | "approve_design" | "start" | "working" | "waiting" | "done";
+  kind: "question" | "result" | "stopped" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done";
   title: string;
   detail: string;
   taskId: Id;
@@ -207,7 +234,7 @@ export interface Inbox {
 export interface Account {
   id: Id;
   name: string;
-  kind: "stand_in" | "codex" | "claude";
+  kind: "stand_in" | "codex" | "antigravity" | "claude";
   /** False with `why` when the tool is missing or signed out. */
   available: boolean;
   why?: string;
@@ -215,7 +242,7 @@ export interface Account {
   reach: string;
   pays: string;
   budget: "not_set" | "no_limit" | "left" | "spent";
-  /** "ask" for every account in the MVP. */
+  /** "ask" means this account never starts by itself, not even as a Lead. */
   starts: "ask" | "balanced";
 }
 
@@ -285,6 +312,9 @@ export interface Refusal {
  * GET    /api/phases/:id/log?after=n       LogLine[]
  * GET    /api/phases/:id/changes           FileChange[]
  * POST   /api/requests/:id/answer Answer → Task
+ * POST   /api/requests/:id/take  {version} → Task    The owner takes it over from the Lead
+ * POST   /api/requests/:id/ask-lead {version} → Task Starts the Lead for it, on the owner's tap
+ * POST   /api/projects/:id/lead  SetLead → Project
  * GET    /api/accounts                     Account[]
  * POST   /api/accounts/:id/budget {budget: "not_set" | "no_limit"} → Account
  * GET    /api/packs                        Pack[]
@@ -303,6 +333,12 @@ export interface NewProject {
   repo: string;
   base: string;
   checks: CheckCommand[];
+}
+
+export interface SetLead {
+  /** Absent turns the Lead off. */
+  accountId?: Id;
+  startsItself: boolean;
 }
 
 export interface NewTask {
