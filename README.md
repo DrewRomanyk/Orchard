@@ -71,7 +71,7 @@ See the [glossary](docs/glossary.md) for how work, people and execution fit toge
 
 ## Current scope
 
-- The [Host](crates/host/src/lib.rs) of the [MVP](docs/proposals/mvp/README.md) joins the store, git, agent processes, checks, packs and the web client. All [seven steps](journeys/seven-steps.rs) work with stand-in agents. [One real run](docs/reviews/first-real-run.md) used Codex and Antigravity.
+- The [Host](crates/host/src/lib.rs) of the [MVP](docs/proposals/mvp/README.md) joins the store, git, agent processes, checks, packs and the web client. All [seven steps](journeys/seven-steps.rs) work with stand-in agents. [Two](docs/reviews/first-real-run.md) [real runs](docs/reviews/second-real-run.md) used Codex and Antigravity.
 - The [store](crates/store/src/lib.rs) keeps one worker per phase, ordered saves, actions that are never sent twice, and comments held until you send them. The first part of it is [slice 1](docs/proposals/initiative-c/slice-1.md).
 - The [core](crates/core/src/lib.rs) decides which account may start work and why. It can also order stacked pull requests, which the program does not use yet.
 - [Fourteen engineering skills](packs/engineering/skills) with [isolated Codex acceptance](packs/engineering/reviews/initiative-a/acceptance.md). Build a local ZIP with `mise exec -- uv run --no-project scripts/pack-engineering.py`. No automatic install.

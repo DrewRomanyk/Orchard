@@ -22,8 +22,8 @@ The Lead agent read the change, corrected one comment that the verifier had name
 
 | Observation | Impact | Next |
 |---|---|---|
-| Orchard's own Rust check was red inside Orchard for every task. Three new tests need rights that a check does not have. | Each result had to be accepted "despite the checks" | Being fixed, with a test that runs the documented checks as the Host does |
-| `git`, `uv` and tests that start Node did not work at once in Codex's sandbox | Retries. The workers reported all three through the feedback tool, with what each cost. | Being fixed |
+| Orchard's own Rust check was red inside Orchard for every task. Three new tests need rights that a check does not have. | Each result had to be accepted "despite the checks" | Fixed. A test that is started by hand runs the seven documented checks as the Host does, and all pass. |
+| `git`, `uv` and tests that start Node did not work at once in Codex's sandbox | Retries. The workers reported all three through the feedback tool, with what each cost. | Fixed. The same checks pass in Codex's sandbox, except the one that needs a download. |
 | The Lead repeated its advice and explained its rules | One question filled two screens | The skill asks for less |
 | The page said that Antigravity can search the web, which was blocked by then | Wrong information for the owner | Fixed |
 
