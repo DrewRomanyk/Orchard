@@ -221,3 +221,20 @@ It reproduced four problems:
 It also found a finished phase confusing that still said "Waiting for the next worker".
 
 **Not checked:** real agents, other browsers, a real phone.
+
+## Second look at those four fixes, at `690456b`
+
+**Reviewer:** Gemini 4 Neon, high. Astra was asked first and could not: OpenAI's usage limit was reached.
+
+**Verdict:** all four problems are closed. Nothing new must be fixed before the owner uses it on their own trusted repositories. Neon ran the check messages in seven orders of events, the interrupted accept with both names, and the page at desktop and phone size.
+
+| Severity | Finding | State |
+|---|---|---|
+| Medium | A failed check that passes on a re-run after the phase was accepted is still shown as failed there, and told to the next worker after a reopen | Fixed, with a test that failed before |
+| Medium | A database from before the fix opens, then answers with an error | Open. Data of older versions is not supported yet. |
+| Low | After a crash during "Try again" with the same name, the page can say "failed" until the restarted Host has looked | Open |
+| Low | If two phases save the same commit, the second worker is not told a check result that already exists. The page shows it. | Open |
+| Low | Replaced check messages stay in the database, and one `take_messages` can miss a result that arrives at that very moment. The next one has it. | Open |
+| Low | A branch folder named `orchard-` in the owner's repository blocks choosing the other name | Open |
+
+**Not checked:** real agents, other browsers, a real phone, the full suite.

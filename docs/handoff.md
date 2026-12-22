@@ -22,7 +22,7 @@ Drew made the Lead (Claude Opus 5.6) project lead for the night and authorized c
 | Branch | What | State |
 |---|---|---|
 | `main` | Untouched since before this work | |
-| `next` | Everything. Review this one. | All checks pass at `690456b`: 511 Rust tests, 324 browser tests, 2 of the page against the real Host |
+| `next` | Everything. Review this one. | All checks pass at `ec31365`: 512 Rust tests, 324 browser tests, 2 of the page against the real Host |
 | `slice-1/*` | Nine stacked branches, one small PR each | Done and reviewed. All in `next`. |
 
 **Try it:** follow [README](../README.md#try-it). The demo needs no account.
@@ -60,11 +60,11 @@ Drew made the Lead (Claude Opus 5.6) project lead for the night and authorized c
 | Orchard's own checks inside Orchard | One was red there. All seven documented checks pass now. |
 | Astra's last look | [Ended without a verdict](reviews/mvp.md#last-look-at-4e66398), stopped by OpenAI's safety filter. The three problems it left are fixed. |
 | Astra's final check | [Yes, for small, supervised tasks](reviews/mvp.md#final-check-of-what-an-owner-sees-at-9d11378). Its four findings are fixed. |
-| Second look at those four fixes | Astra could not: OpenAI's usage limit was reached at about 12:05. **In progress:** Neon does it instead ("Recheck of Astra's four findings (Neon)" in T3). |
+| Second look at those four fixes | Astra could not: OpenAI's usage limit was reached. [Neon did it](reviews/mvp.md#second-look-at-those-four-fixes-at-690456b): all four are closed, no must-fix. One of its findings is fixed, five smaller ones are open. |
 
 **Fixed by the Lead since `2ad142e`:** the demo no longer stays half empty on a very busy computer, a branch named `orchard` in your repository no longer keeps the first phase from starting, closing the terminal window ends Orchard cleanly, and the page no longer says that a design is "not approved by" its author. No other model was asked about these four in particular.
 
-**Left to do:** record Neon's answer. The trial data is deleted.
+**Nothing is running any more.** The trial data is deleted. The next step is yours: the decisions below, and the first task to approve.
 
 If a builder has to continue: packs and texts are in "Wave 1 · packs, workflows and extensions", the Host and client thread is "Host · HTTP, sign-in, MCP bridge, then the join", the runner's is "Wave 1 · runner: worktrees, processes and agent adapters".
 
