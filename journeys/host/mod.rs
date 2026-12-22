@@ -8,11 +8,14 @@ use std::{
     time::Duration,
 };
 
-use orchard_host::{Door, Feed, Files, Host, Limits, RunFile, Settings, desk::*, hash, types::*};
+use orchard_host::{
+    Door, Feed, Files, Host, HostKey, Limits, RunFile, Settings, desk::*, hash, own_name, types::*,
+};
 use serde_json::Value;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
+    sync::oneshot,
     time::timeout,
 };
 
@@ -28,6 +31,8 @@ pub struct Desk {
     pub calls: Mutex<Vec<String>>,
     /// While set, saving waits this long.
     pub slow: Mutex<Duration>,
+    /// What a real Host keeps in its folder, so it survives a restart as this desk does.
+    pub key: HostKey,
 }
 
 impl Desk {
@@ -56,6 +61,12 @@ impl OwnerDesk for Desk {
     }
 
     async fn set_budget(&self, owner: &str, account: &str, set: SetBudget) -> Reply<Account> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(set.request_id.as_str().into());
+        let slow = *self.slow.lock().unwrap();
+        tokio::time::sleep(slow).await;
         self.note(format!(
             "{owner} budget {account} {}",
             set.request_id.as_str()
@@ -155,6 +166,8 @@ pub struct Running {
     pub desk: Arc<Desk>,
     pub door: Arc<Door>,
     pub feed: Arc<Feed>,
+    stop: Option<oneshot::Sender<()>>,
+    stopped: mpsc::Receiver<bool>,
     runtime: Option<tokio::runtime::Runtime>,
 }
 
@@ -168,6 +181,8 @@ impl Running {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let web = web.to_path_buf();
         let (tell, started) = mpsc::channel();
+        let (stop, stopping) = oneshot::channel::<()>();
+        let (done, stopped) = mpsc::channel();
         let behind = desk.clone();
         runtime.spawn(async move {
             let settings = || Settings {
@@ -175,6 +190,7 @@ impl Running {
                 owner: "Drew".into(),
                 files: Files::read(&web).unwrap(),
                 limits: limits.clone(),
+                key: behind.key.clone(),
             };
             // A Host that was just stopped may hold its port a moment longer.
             let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -186,7 +202,12 @@ impl Running {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             };
             tell.send((host.port(), host.door(), host.feed())).unwrap();
-            host.run().await;
+            let told = async {
+                if stopping.await.is_err() {
+                    std::future::pending().await
+                }
+            };
+            let _ = done.send(host.run(told).await);
         });
         let (port, door, feed) = started.recv().unwrap();
         Self {
@@ -194,24 +215,37 @@ impl Running {
             desk,
             door,
             feed,
+            stop: Some(stop),
+            stopped,
             runtime: Some(runtime),
         }
     }
 
+    /// Asks it to stop as Ctrl-C does.
+    pub fn tell_to_stop(&mut self) {
+        self.stop.take().unwrap().send(()).unwrap();
+    }
+
+    /// Whether everything in progress was finished when it stopped.
+    pub fn stopped(&self) -> bool {
+        self.stopped.recv_timeout(Duration::from_secs(20)).unwrap()
+    }
+
     pub fn run_file(&self, token: &str) -> RunFile {
-        RunFile::new(self.port, token.into())
+        RunFile::new(self.port, token.into(), &self.desk.key)
     }
 
     /// What a browser on Orchard's own page sends with a change.
     pub fn page(&self) -> Vec<(&'static str, String)> {
         vec![
-            ("Host", self.address()),
-            ("Origin", format!("http://{}", self.address())),
+            ("Host", own_name(self.port)),
+            ("Origin", format!("http://{}", own_name(self.port))),
             ("Sec-Fetch-Site", "same-origin".into()),
             ("Content-Type", "application/json".into()),
         ]
     }
 
+    /// Where a worker's bridge finds it.
     pub fn address(&self) -> String {
         format!("127.0.0.1:{}", self.port)
     }

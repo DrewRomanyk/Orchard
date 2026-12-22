@@ -1,7 +1,7 @@
 use std::{io, time::Duration};
 
 use axum::body::Bytes;
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, Limited};
 use hyper::{Method, Request, StatusCode, client::conn::http1, header};
 use hyper_util::rt::TokioIo;
 use serde::Deserialize;
@@ -11,7 +11,11 @@ use tokio::{
     time::{Instant, sleep, timeout},
 };
 
-use crate::{RunFile, secret::random};
+use crate::{
+    RunFile,
+    proof::{NONCE, PROOF, holds},
+    secret::random,
+};
 
 /// Why the Host did not do something, in words for the model.
 #[derive(Debug, PartialEq, Eq)]
@@ -45,6 +49,9 @@ struct Listed {
 const PATIENCE: Duration = Duration::from_secs(5);
 /// A save of a large folder takes a while.
 const LONGEST_ANSWER: Duration = Duration::from_secs(5 * 60);
+
+/// Far more than any answer of the Host. It only stops a program that never ends.
+const LARGEST_ANSWER: usize = 16 * 1024 * 1024;
 
 /// The bridge's only way to the Host. It has the run's token and no other authority.
 pub struct Link {
@@ -116,6 +123,7 @@ impl Link {
         }
     }
 
+    /// An answer without proof is no answer, because another program may have taken the port.
     async fn exchange(
         &self,
         stream: TcpStream,
@@ -123,11 +131,13 @@ impl Link {
         path: &str,
         body: String,
     ) -> io::Result<(StatusCode, Bytes)> {
+        let nonce = random::<16>();
         let request = Request::builder()
             .method(method)
             .uri(path)
             .header(header::HOST, self.run.host.to_string())
             .header(header::AUTHORIZATION, format!("Bearer {}", self.run.token))
+            .header(NONCE, &nonce)
             .header(header::CONTENT_TYPE, "application/json")
             .body(Full::new(Bytes::from(body)))
             .map_err(io::Error::other)?;
@@ -135,16 +145,27 @@ impl Link {
             .await
             .map_err(io::Error::other)?;
         let talk = async {
-            let response = sender.send_request(request).await?;
-            let status = response.status();
-            let body = response.into_body().collect().await?.to_bytes();
-            Ok::<_, hyper::Error>((status, body))
+            let response = sender.send_request(request).await;
+            let response = response.map_err(io::Error::other)?;
+            let (head, body) = response.into_parts();
+            let body = Limited::new(body, LARGEST_ANSWER).collect().await;
+            let body = body.map_err(io::Error::other)?.to_bytes();
+            let proof = head
+                .headers
+                .get(PROOF)
+                .and_then(|proof| proof.to_str().ok());
+            let key = &self.run.proof_key;
+            let proven = proof.is_some_and(|p| holds(key, &nonce, head.status, &body, p));
+            if !proven {
+                return Err(io::Error::other("this is not the Host"));
+            }
+            Ok((head.status, body))
         };
         tokio::pin!(talk);
         // The connection only makes progress while it is polled too.
         tokio::select! {
-            answer = &mut talk => answer.map_err(io::Error::other),
-            _ = connection => talk.await.map_err(io::Error::other),
+            answer = &mut talk => answer,
+            _ = connection => talk.await,
         }
     }
 }

@@ -4,12 +4,14 @@ use std::{
     path::PathBuf,
     process::ExitCode,
     sync::Arc,
+    time::Duration,
 };
 
 use orchard_host::{
     Door, Files, Host, Limits, RunFile, Settings, bridge,
     data::DataFolder,
     desk::{OwnerDesk, WorkerDesk},
+    own_name,
 };
 
 const USAGE: &str = "\
@@ -108,12 +110,20 @@ fn port(text: &str) -> Result<u16, Stop> {
     port.ok_or_else(|| Stop::Usage(format!("{text} is not a port Orchard can use.")))
 }
 
-#[tokio::main]
-async fn serve(serve: Serve) -> Result<(), Stop> {
-    let place = serve.data.ok_or_else(|| {
+fn serve(serve: Serve) -> Result<(), Stop> {
+    let place = serve.data.as_ref().ok_or_else(|| {
         Stop::Usage("There is no home folder, so say where to keep data with --data.".into())
     })?;
-    let data = DataFolder::open(&place)?;
+    let data = DataFolder::open(place)?;
+    let runtime = tokio::runtime::Runtime::new()?;
+    let outcome = runtime.block_on(host(&serve, &data));
+    // Before the folder is given back, so nothing of this Host can still write to it.
+    runtime.shutdown_timeout(Duration::from_secs(1));
+    drop(data);
+    outcome
+}
+
+async fn host(serve: &Serve, data: &DataFolder) -> Result<(), Stop> {
     let files = match &serve.web {
         Some(folder) => Files::read(folder),
         None => Files::standard(),
@@ -123,9 +133,11 @@ async fn serve(serve: Serve) -> Result<(), Stop> {
         owner: env::var("USER").unwrap_or_else(|_| "Owner".into()),
         files: files?,
         limits: Limits::default(),
+        key: data.host_key()?,
     };
     let host = Host::bind(settings, Arc::new(NotConnected)).await?;
-    println!("Orchard runs at http://127.0.0.1:{}", host.port());
+    let stop = told_to_stop()?;
+    println!("Orchard runs at http://{}", own_name(host.port()));
     println!("It keeps its data in {}", data.path().display());
     if serve.print_link || io::stdout().is_terminal() {
         offer_links(host.door(), host.port());
@@ -136,8 +148,31 @@ async fn serve(serve: Serve) -> Result<(), Stop> {
              terminal, or add --print-link if only you can read the output."
         );
     }
-    host.run().await;
+    if !host.run(stop).await {
+        eprintln!("Orchard stopped before everything in progress was finished.");
+    }
     Ok(())
+}
+
+/// Ready when someone presses Ctrl-C or the system asks Orchard to end.
+#[cfg(unix)]
+fn told_to_stop() -> io::Result<impl Future<Output = ()>> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    Ok(async move {
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
+    })
+}
+
+#[cfg(not(unix))]
+fn told_to_stop() -> io::Result<impl Future<Output = ()>> {
+    Ok(async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
 }
 
 /// Shows a link now and another one for each Enter. Nothing else ever contains a code.
@@ -152,7 +187,8 @@ fn offer_links(door: Arc<Door>, port: u16) {
 
 fn show_link(door: &Door, port: u16) {
     println!(
-        "\nSign in: http://127.0.0.1:{port}/#code={}",
+        "\nSign in: http://{}/#code={}",
+        own_name(port),
         door.new_code()
     );
     println!("It works once, for 10 minutes. Press Enter for a new link.");

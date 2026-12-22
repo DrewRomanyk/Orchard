@@ -7,6 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::HostKey;
+
 /// The data folder, held by this process alone for as long as this value lives.
 #[derive(Debug)]
 pub struct DataFolder {
@@ -52,6 +54,22 @@ impl DataFolder {
         Ok(Self { path, _lock: lock })
     }
 
+    /// The Host's secret from earlier, or a new one. A broken file is replaced: only runs that
+    /// are over could still ask for it.
+    pub fn host_key(&self) -> io::Result<HostKey> {
+        let path = self.path.join("host.key");
+        let kept = match read_private(&path) {
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return Err(error),
+            kept => kept.ok().and_then(|text| HostKey::from_text(&text)),
+        };
+        if let Some(key) = kept {
+            return Ok(key);
+        }
+        let key = HostKey::new();
+        private::replace(&path, key.as_text())?;
+        Ok(key)
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -93,7 +111,7 @@ pub(crate) fn read_private(path: &Path) -> io::Result<String> {
 mod private {
     use std::{
         fs::{DirBuilder, File, Metadata, OpenOptions},
-        io,
+        io::{self, Write},
         os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
         path::Path,
     };
@@ -103,6 +121,12 @@ mod private {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
             made => made,
         }
+    }
+
+    pub fn replace(path: &Path, text: &str) -> io::Result<()> {
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(true).mode(0o600);
+        options.open(path)?.write_all(text.as_bytes())
     }
 
     pub fn open_lock(path: &Path) -> io::Result<File> {
@@ -141,6 +165,10 @@ mod private {
         ))
     }
 
+    pub fn replace(_: &Path, _: &str) -> io::Result<()> {
+        make_folder(Path::new(""))
+    }
+
     pub fn open_lock(path: &Path) -> io::Result<File> {
         File::create(path)
     }
@@ -171,6 +199,21 @@ mod tests {
         assert!(second.contains("already runs"), "{second}");
         drop(held);
         DataFolder::open(&path).unwrap();
+    }
+
+    #[test]
+    fn the_host_keeps_its_key_and_replaces_only_a_broken_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = DataFolder::open(&dir.path().join("orchard")).unwrap();
+        let first = data.host_key().unwrap();
+        assert_eq!(data.host_key().unwrap().as_text(), first.as_text());
+        let path = data.path().join("host.key");
+        fs::write(&path, &first.as_text()[1..]).unwrap();
+        let second = data.host_key().unwrap();
+        assert_ne!(second.as_text(), first.as_text());
+        assert_eq!(data.host_key().unwrap().as_text(), second.as_text());
+        mode(&path, 0o644);
+        assert!(data.host_key().is_err());
     }
 
     #[test]
