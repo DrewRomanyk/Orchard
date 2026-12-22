@@ -8,12 +8,58 @@ Each file is a design in the shape the workflows expect. Create a task in Orchar
 | 2 | [Compare design sections safely](compare-sections.md) | Build a change | Needed before the Lead may pass small edits |
 | 3 | [Bring in pull request comments](pull-request-comments.md) | Decide a design | Your comment rules are built in the store and wait for a connector |
 
-For Orchard's own project use these checks. The full `scripts/check.mjs` cannot run inside the check sandbox, because the runner's own sandbox and process tests cannot. Run it yourself before you merge.
+## Orchard's own checks, inside Orchard
+
+Give Orchard's own project these checks.
 
 | Name | Command |
 |---|---|
 | Repository | `node scripts/check-repo.mjs` |
+| Contracts | `uv run --python 3.13.12 --locked scripts/check-contracts.py` |
+| Skill pack | `uv run --python 3.13.12 --no-project scripts/pack-engineering.py --check` |
 | Format | `cargo fmt --all -- --check` |
-| Lint | `cargo clippy --offline --workspace --all-targets --all-features -- -D warnings -F unsafe-code` |
-| Rust tests, without the runner | `cargo test --offline --workspace --exclude orchard-runner` |
-| Web | `npm run typecheck --prefix web` |
+| Lint | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -F unsafe-code` |
+| Rust tests, 13 files left out | `cargo test --locked --workspace --all-features --lib --test adapters --test git --test contract --test extensions --test packs --test recover-approval --test survive-handoff --test keep-pr-moving --test answer-once --test told-once` |
+| Web, without a browser | `node web/scripts/check.mjs` |
+
+**A pass here is not the whole suite.** A check runs in a sandbox without a network. These files cannot pass there, so the command above does not start them. None of them is skipped in silence: started there, each one fails.
+
+| Left out | What it needs that a check does not get |
+|---|---|
+| `sandbox` | To start a sandbox. macOS allows none inside another. |
+| `programs` | The same |
+| `checks` | The same, and `ps` |
+| `process` | `ps`, which needs rights that no program in a sandbox gets |
+| `sign-in` | A local port |
+| `worker-tools` | A local port |
+| `seven-steps` | A local port, and to start a sandbox for a project's checks |
+| `what-is-told` | The same |
+| `killed-host` | The same, and `ps` |
+| `held-checks` | The same, and `ps` |
+| `right-repository` | The same |
+| `real` | A real agent tool. Only started by hand. |
+| `self_check` | Minutes, and prepared downloads. Only started by hand. |
+
+The browser tests are left out too, because they need a browser and a local port.
+
+So before you merge a branch, run everything yourself in that branch:
+
+```sh
+mise exec -- npm ci --prefix web
+mise exec -- node scripts/check.mjs
+```
+
+### Prepare the downloads once
+
+A check cannot download anything. Do this once in your own copy of Orchard, and again when `Cargo.lock`, `web/package-lock.json` or `scripts/check-contracts.py.lock` changes. `<project>` is the ID in the address of the project's page.
+
+```sh
+prepared="$HOME/Library/Application Support/Orchard/prepared/<project>"
+mkdir -p "$prepared"
+mise install
+mise exec -- cargo fetch --locked
+mise exec -- npm ci --prefix web --cache "$prepared/npm"
+UV_CACHE_DIR="$prepared/uv" mise exec -- uv run --python 3.13.12 --locked scripts/check-contracts.py
+```
+
+Orchard copies that folder for each check, so no check can change it for the next one. Cargo reads its downloads from your own `~/.cargo`, without writing there.

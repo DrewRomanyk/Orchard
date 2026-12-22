@@ -158,7 +158,7 @@ Tried on 2026-12-22 on a clean copy of this branch, through run-checks, with pre
 - `tests/sandbox.rs`, `tests/programs.rs`, `tests/checks.rs` and `tests/process.rs` of the runner
 - journeys of the Host that start workers or checks, such as `killed-host`
 
-So `scripts/check.mjs` as a whole cannot pass there yet. The owner has to decide where those run.
+So `scripts/check.mjs` as a whole cannot pass there. [First tasks](../../docs/first-tasks/README.md) names what runs there and what is left out.
 
 ## Packages
 

@@ -10,6 +10,8 @@ What is left: another local server receives the cookie if the owner opens that s
 
 **Answers carry a proof.** If the Host is gone, another program can take its port. Each run file therefore has a key that the Host derives from its own secret in the data folder. The bridge sends a new nonce with each attempt and believes only an answer with a keyed hash over the method, the path, the call's ID, the nonce, the status and the body. Anything else counts as a lost reply. What is left: such a program still sees the request, with the run's token and what the worker wrote. The token is useless as long as a Host that starts cuts off every earlier run, so keep that rule. A socket inside the private folder would hide the request too.
 
+**Strangers have their own room.** Connections that have not shown a session or a run's token share 32 places, and a new one closes the oldest. The owner and the runs have 96. So no program or web page can lock them out by opening connections. A wrong code never ends the right one. The terminal shows how many there were. They are not slowed down, because a code has 128 random bits and a delay would only hit the owner.
+
 **Stopping.** On Ctrl-C or SIGTERM the Host takes no new connection, ends the event streams and gives changes in progress 5 seconds. It says so if that was not enough.
 
 **Two eras of MCP.** Revision 2026-07-28 dropped the handshake. The two revisions before it need one. The bridge answers both kinds of client. It remembers only whether there was a handshake and whether the run is over.

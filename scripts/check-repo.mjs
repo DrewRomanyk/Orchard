@@ -95,7 +95,25 @@ function checkDocs() {
   }
 }
 
+// Inside Orchard only a part of the tests can run. The owner reads there which ones, so every
+// one of them has to be named, as run or as left out.
+function checkInside() {
+  const page = "docs/first-tasks/README.md";
+  const text = read(page);
+  const run = new Set([...text.matchAll(/--test ([\w-]+)/g)].map(m => m[1]));
+  const left = new Set([...text.matchAll(/^\| `([\w-]+)` \|/gm)].map(m => m[1]));
+  const metadata = JSON.parse(execFileSync("cargo", [
+    "metadata", "--format-version=1", "--locked", "--no-deps",
+  ]));
+  const tests = metadata.packages.flatMap(p => p.targets)
+    .filter(t => t.kind.includes("test")).map(t => t.name).sort();
+  const wrong = tests.filter(name => run.has(name) === left.has(name));
+  assert.deepEqual(wrong, [], page + " has to name each of these once, as run or as left out");
+  assert.deepEqual([...run, ...left].sort(), tests, page + " names a test that does not exist");
+}
+
 checkSkills();
 checkBoundaries();
 checkDocs();
+checkInside();
 console.log("Workspace boundaries, context shims and local documentation links checked");
