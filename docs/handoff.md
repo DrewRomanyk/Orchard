@@ -36,7 +36,7 @@ Started 2026-12-21 22:20. Each builder commits only to its own branch and report
 
 | Piece | Branch | Builder | T3 thread ID ends in |
 |---|---|---|---|
-| Store and core | `mvp/store`, merged at `6194034` | Claude Opus 5.6. Astra is reviewing it on `next`. | `2e60663a-c262-4cfb-946b-788f57ec04b5` |
+| Store and core | `mvp/store`, merged at `6194034` | Claude Opus 5.6. Astra found [six blockers](reviews/mvp.md#store-and-core-by-astra-gpt-63-astra-high-at-3fb856f). The builder is fixing them. | `2e60663a-c262-4cfb-946b-788f57ec04b5` |
 | Runner and agent adapters | `mvp/runner` at `16f2432` | Claude Opus 5.6. Neon asked for [changes](reviews/mvp.md#runner-by-neon-gemini-4-neon-high-at-16f2432). The builder is making them. | `9ca93e16-f834-4938-88d7-7109363e5e26` |
 | Web client | `mvp/web` at `7aface0` | Claude Opus 5.6. Built on a mock. Astra asked for [changes](reviews/mvp.md#web-client-by-astra-gpt-63-astra-high-at-7aface0). The builder is making them. | `677edc4b-5fcd-4d97-b27e-81dd22bc9e92` |
 | Host | `mvp/host`, stage 1 merged | Claude Opus 5.6. Finishing Astra's stage 1 findings, then stage 2: joining everything. | `09c824fc-02ee-4e79-aeb8-dd11483703db`, under a different prefix: search T3 for "Host · HTTP" |
@@ -82,7 +82,10 @@ Astra is available again since 23:08. Its late slice 1 findings went to the stor
 4. **Accepting a result adds a branch to your repository**, `orchard/<task>-<phase>`, and touches nothing else. You merge it yourself.
 5. **A worker's question ends its run.** Continuing takes a tap, because an answer must never start work.
 
+6. **No automatic revive of a worker in the MVP**, not even once. You had agreed to one on ChatGPT and Google plans. The store could not yet prove who had started the failed worker, so for tonight every restart is your tap. The rule stays in the design.
+
 ## Known limits
 
 - Before any outside connector such as GitHub: revision and connection names must be checked more strictly, because a worker sees them.
+- The comparison of design sections only informs. It missed reordered sections and headings inside comments, so it must be rewritten and reviewed before a Lead may pass small edits.
 - See also [slice 1](proposals/initiative-c/slice-1.md) and the [MVP limits](proposals/mvp/README.md#limits).
