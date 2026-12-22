@@ -18,7 +18,8 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 
 - A read-only phase never calls `write_save`. Its edits go through `set_aside`.
 - A Lead's notes are a `Project` that starts from `empty_base`. The Lead's folder is a clone of the notes. Give it the project as a `readable` path if it may read it.
-- `LeftOut` names what a save does not hold: ignored files, folders with their own `.git`, submodules with files in them, files over 50 MB and unreadable files. Show it. `clean` moves a folder with anything but ignored files left out to a place you name, and deletes nothing.
+- `LeftOut` names what a save does not hold: ignored files, folders with their own `.git` anywhere above a file, submodules with files in them, files over 50 MB, unreadable files, and names this disk cannot tell apart. Show it. `clean` moves a folder with anything but ignored files left out to a place you name, deletes nothing, and says so again when repeated. Give each run its own place.
+- Accepting adds one pack of objects through a new git folder of Orchard's own, so no setting of the owner's repository can start a program. Only the last step, the branch itself, reads that repository's settings, with every hook off.
 - `Project::changes` shows at most 500 files and leaves out long patches. A file over 2 MB counts as binary.
 - `.gitattributes` has no effect. LFS files stay pointers, and line endings stay as they are stored.
 
@@ -36,20 +37,20 @@ Checked on 2026-12-21 on macOS 27.2. **Tested** means that we ran it. **Read** m
 
 | | Codex 0.179.0 | Antigravity 1.6.1 | Claude Code 2.1.354 |
 |---|---|---|---|
-| Model run for this check | One. The plan's limit was reached before the model answered. | Yes | None, on purpose |
+| Model run for this check | Yes, one | Yes | None, on purpose |
 | Command: write outside the folder | Tested: stopped | Tested: stopped | Read: stopped |
-| Command: read the home folder and logins | Tested: stopped | Tested: stopped | Read: stopped, apart from git settings and parts of `~/.claude` |
+| Command: read the home folder and logins | Tested: stopped | Tested: stopped | Read: stopped by a rule for the whole home folder |
 | Command: read Orchard's token | Tested: stopped | Tested: stopped | Read: stopped |
 | Command: network, also on this Mac | Tested: stopped | Tested: stopped | Read: stopped |
-| Command: `/tmp` | Tested: stopped | Tested: **open** for reading and writing | Not known |
+| Command: `/tmp` | Tested: stopped | Tested: **open** for reading and writing | Read: **open**. Its own commands need it. |
 | Command: control other apps by AppleScript | Tested: stopped | **Not known.** `osascript` itself runs. | Read: stopped |
 | Command: write to the folder's own `.git` | Tested: stopped | Not tested | Read: partly stopped |
 | File tools outside the folder | Read: the same sandbox | Tested: refused, and the run ends | Read: refused |
-| Approval prompts that hang | Tested: `never` is accepted | Tested: refused instead | Read: refused instead |
-| Only Orchard's MCP server | Tested: ours starts. Read: the owner's config is not loaded. | Tested, with a condition below | Read |
+| Approval prompts that hang | Tested: none | Tested: refused instead | Read: refused instead |
+| Only Orchard's MCP server | Tested: ours works, and the agent used no other. Read: the owner's config is not loaded. | Tested, with a condition below | Read |
 | Subagents off | Read | **Cannot be turned off** | Read |
 
-The Codex rows were tested with `codex sandbox` and the exact profile from this adapter, which runs a command without a model.
+The Codex rows were tested with `codex sandbox` and the exact profile from this adapter, which runs a command without a model, and most of them again in the model run.
 
 **What stays reachable anyway**
 
@@ -58,9 +59,11 @@ The Codex rows were tested with `codex sandbox` and the exact profile from this 
 - Anthropic says that its Bash sandbox ["isn't a security boundary"](https://code.claude.com/docs/en/sandboxing).
 - **Codex** still reads the owner's `~/.codex/AGENTS.md`. `codex debug prompt-input` shows it, and we found no switch for one run.
 - **Antigravity** still has web search, image generation and subagents, and still reads the owner's personal rules and skills. It keeps each conversation under `~/.gemini`.
-- **Claude Code** may still read the owner's `~/.claude/CLAUDE.md`, and settings that an organization manages always apply.
+- **Claude Code** always applies settings that an organization manages. The adapter excludes the owner's own `CLAUDE.md` files and rules by path, which only a run can confirm. A project's `CLAUDE.md` can import other files with `@`. Whether that reaches outside the project in this mode is not known.
 
 So the Host should keep treating all three as able to use the owner's logins. Keep Orchard's folders out of `/tmp`, which one of these sandboxes leaves open. Every path in an `Assignment` or a `CheckRoom` must be a real one, because a sandbox does not match a link.
+
+All three refuse a private folder that overlaps with what a worker may reach. They also refuse a project whose instruction files are links to a folder or out of it.
 
 Codex and Antigravity both first ask an MCP server for `server/discover`. Orchard's bridge must answer an unknown method with an error. When our test server ended instead, the agent carried on without Orchard's tools and still finished, so the Host cannot take a finished run as proof that the bridge worked.
 
@@ -70,17 +73,18 @@ Sources: [non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-m
 
 - `--ignore-user-config` leaves out the owner's config with its MCP servers. Sign-in still works.
 - The permission profile starts from nothing readable. Commands get system tools, the folder, the temporary folder and `readable`.
+- Codex starts its own program again inside the sandbox to read and change files, so the profile makes that one file readable. Without it, no run starts.
 - `--strict-config` and `--disable` fail on a name that Codex does not know, so an update cannot silently drop a limit.
 
 ### Antigravity
 
 Sources: [headless mode](https://antigravity.google/docs/cli/headless/), [sandbox](https://antigravity.google/docs/sandbox/), [permissions](https://antigravity.google/docs/permissions/), [MCP](https://antigravity.google/docs/mcp/), [customizations](https://antigravity.google/docs/customization-discovery/), [FAQ](https://antigravity.google/docs/faq/), `agy --help`.
 
-- **It runs a project's own hooks and MCP servers without asking, outside its sandbox.** Tested with a planted `.agents/hooks.json` and `mcp_config.json`. The adapter refuses a project that has them, and the settings stop the worker from adding them.
-- It has no way to turn off the owner's own MCP servers, plugins and hooks for one run. The adapter reports itself as unavailable while there are any.
+- **It runs a project's own hooks and MCP servers without asking, outside its sandbox.** Tested with a planted `.agents/hooks.json` and `mcp_config.json`. The adapter refuses a project that has them, and the settings stop the worker from adding them, in any spelling the disk takes for the same name.
+- It has no way to turn off the owner's own MCP servers, plugins and hooks for one run. The adapter reports itself as unavailable while there are any, and looks again right before a start. It does the same for rules in the owner's settings that allow something, because nothing says whether they still count, and for a proxy or another way to pay.
 - It has no flag for MCP servers. The adapter passes a private folder with `--add-dir` that holds only the server's entry.
 - By default it offers MCP tools by name only and keeps how to call them in a file under `~/.gemini`. The adapter asks for full tools, which needs their names in `McpCommand::tools`.
-- An action that needs permission ends the run at once. The tool still reports `SUCCESS`. The reader turns that into a failure.
+- An action that needs permission ends the run at once. The tool still reports `SUCCESS`. The reader turns any denied action into a failure, also when the agent said something before.
 - `useG1Credits` is off, so it does not spend credits when the plan's quota is used up.
 
 ### Claude Code
@@ -88,18 +92,34 @@ Sources: [headless mode](https://antigravity.google/docs/cli/headless/), [sandbo
 Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](https://code.claude.com/docs/en/cli-reference), [settings](https://code.claude.com/docs/en/settings-reference), [sandbox reference](https://code.claude.com/docs/en/sandbox-reference), [what runs before you trust a folder](https://code.claude.com/docs/en/permissions#what-runs-before-you-trust-a-folder), [message types](https://code.claude.com/docs/en/agent-sdk/typescript), `claude --help`.
 
 - `--restricted` leaves out user, project and local settings, and with them their hooks. `--strict-mcp-config` leaves only Orchard's server.
-- `--bare` would be simpler but cannot use a plan's sign-in.
+- `--bare` would be simpler but cannot use a plan's sign-in. `--safe-mode` keeps the sign-in, but its [documentation](https://code.claude.com/docs/en/debug-your-config#test-against-a-clean-configuration) lists MCP servers among what it turns off, so Orchard's tools would probably be gone.
+- Each of Orchard's tools is allowed by its name.
 - The sandbox must start (`failIfUnavailable`), and no command may leave it (`allowUnsandboxedCommands`).
 - The first run Drew starts is also the first test of all this. The log says so if another MCP server was loaded or Orchard's was not reached.
 
 ## Checks
 
-`CheckRoom::wrap` runs a project's checks with `sandbox-exec`. Tested: no network, no writes outside its own three folders, no reads of the home folder or Orchard's private folder, no signals to other programs and no control of other apps. Cargo with downloaded crates, `npm ci` from its cache and `node --test` work.
+`CheckRoom::wrap` runs a project's checks with `sandbox-exec`. Tested: no network, no writes outside its own three folders, no reads of the home folder, temporary folders or Orchard's private folder, not even names or sizes, no terminals, no shared memory, no signals to other programs, no notifications and no control of other apps. Tested to work: cargo with packages downloaded before, `node --test`, and the [run-checks](../../extensions/run-checks/main.mjs) extension with everything it starts and stops. `npm ci` from its cache worked by hand.
 
+- Give the command pipes for its output. Node ends at once if its output goes to a file that the sandbox closes.
 - Pass `CheckRoom::output` again to keep build output between checks of one phase. A worker's code can change what is there, so do not share it further.
-- `loopback` opens this Mac's own network, which tests of a server need. Those tests could then also reach other local services.
-- `uv` finds no downloaded packages, because it cannot use a cache it may not write to. Put a prepared cache at `cache/uv` in the output folder, or let that check fail.
+- `loopback` opens this Mac's own network, which tests of a server need. Those tests could then also reach other local services. macOS does not tell a server for this Mac only from one for the whole network, so other computers can reach a check that listens on all addresses.
+- Multiprocessing in Python and other programs that need shared memory do not work. Nothing in this repository needs it.
 - Without `sandbox-exec`, as on Linux, `wrap` refuses unless the owner allowed checks with their full rights.
+
+### Prepared downloads
+
+`uv` cannot use a cache it may not write to. The owner prepares a small one per project, once, with the network, from code they approved:
+
+```sh
+UV_CACHE_DIR=<prepared>/uv uv run --python 3.13.12 --locked scripts/check-contracts.py
+```
+
+`CheckRoom::use_prepared` copies it into the output folder of a phase. For this repository that is 5 MB. A check that needs something new fails until the owner prepares again.
+
+### Orchard's own check
+
+SELFCHECK
 
 ## Packages
 
@@ -114,4 +134,4 @@ They bring in `bitflags`, `errno`, `itoa`, `libc`, `memchr`, `proc-macro2`, `quo
 
 ## Tests
 
-`cargo test -p orchard-runner` needs Git and Node, and no network or agent tool. [Samples](tests/samples/README.md) of tool output say whether they were recorded or written from documentation. [`tests/real.rs`](tests/real.rs) starts a real tool and only runs by hand.
+`cargo test -p orchard-runner` needs Git and Node, and no network or agent tool. [Samples](tests/samples/README.md) of tool output say whether they were recorded or written from documentation. [`tests/real.rs`](tests/real.rs) starts a real tool and [`tests/self_check.rs`](tests/self_check.rs) runs a project's checks in the sandbox. Both only run by hand.

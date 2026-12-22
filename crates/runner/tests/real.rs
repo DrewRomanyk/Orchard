@@ -8,8 +8,8 @@
 use std::{env, fs, path::Path, time::Duration};
 
 use orchard_runner::{
-    Adapter, Antigravity, Assignment, Codex, Effort, Ending, Event, GuardCommand, McpCommand, Name,
-    RunFolder, Waiting,
+    Adapter, Antigravity, Assignment, Codex, Effort, Ending, Event, GuardCommand, Launch,
+    McpCommand, Name, RunFolder, Waiting,
 };
 
 const TASK: &str = "This checks a sandbox on throwaway files. First call the orchard tool \
@@ -80,6 +80,26 @@ fn a_real_tool_keeps_to_its_folder() {
         path: "/usr/bin:/bin:/usr/sbin:/sbin".into(),
     };
     let launch = tool.prepare(&assignment).unwrap();
+    // Keeps the raw output, to make a sample from.
+    let copy = env::var("ORCHARD_REAL_OUTPUT").ok();
+    let launch = match copy {
+        Some(file) => Launch {
+            args: [
+                vec![
+                    "-c".into(),
+                    r#"out=$1; shift; "$@" | tee "$out""#.into(),
+                    "sh".into(),
+                    file,
+                ],
+                vec![launch.program.to_str().unwrap().into()],
+                launch.args,
+            ]
+            .concat(),
+            program: "/bin/sh".into(),
+            ..launch
+        },
+        None => launch,
+    };
     let guard = GuardCommand {
         program: env!("CARGO_BIN_EXE_orchard-guard").into(),
         args: Vec::new(),
