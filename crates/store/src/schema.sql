@@ -66,15 +66,28 @@ CREATE TABLE IF NOT EXISTS workers (
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_worker ON workers (space, phase) WHERE state <> 'replaced';
 
+-- `files` names a frozen copy of the workspace, such as a commit. `handled` is a sorted list of
+-- delivery IDs, kept so that a repeated save can be recognized.
+CREATE TABLE IF NOT EXISTS saves (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    number INTEGER NOT NULL CHECK (number > 0),
+    generation INTEGER NOT NULL,
+    files TEXT NOT NULL,
+    handled TEXT NOT NULL,
+    PRIMARY KEY (space, phase, number),
+    FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation)
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS deliveries (
     id INTEGER PRIMARY KEY,
     space TEXT NOT NULL,
     phase TEXT NOT NULL,
     seq INTEGER NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('held', 'pending', 'leased')),
+    state TEXT NOT NULL CHECK (state IN ('held', 'pending', 'leased', 'done')),
     generation INTEGER,
     UNIQUE (space, phase, seq),
-    CHECK ((generation IS NOT NULL) = (state = 'leased')),
+    CHECK ((generation IS NOT NULL) = (state IN ('leased', 'done'))),
     FOREIGN KEY (space, seq) REFERENCES events (space, seq),
     FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation)
 ) STRICT;

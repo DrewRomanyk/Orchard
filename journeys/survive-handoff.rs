@@ -1,14 +1,17 @@
 //! Work survives its worker. Cases named in the slice 1 plan, each over two real connections.
 
 use orchard_core::delivery::Interest;
-use orchard_store::{Change, Head, Recorded, Saved, Store, Watch, Worker};
+use orchard_store::{Change, Head, Progress, Recorded, Saved, Store, Watch, Worker};
 use sqlx::Result;
 use std::{
     collections::BTreeMap,
+    future::{Future, poll_fn},
+    pin::pin,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    task::Poll,
 };
 
 /// Two independent connections to one file, as two processes would have.
@@ -391,5 +394,102 @@ async fn a_worker_gets_one_digest_for_its_own_phase() -> Result<()> {
     assert_eq!(hosts.two.waiting("home", "merge").await?.len(), 4);
     assert_eq!(hosts.two.waiting("work", "verify").await?.len(), 1);
     assert_eq!(hosts.two.held("home", "verify").await?.len(), 1);
+    Ok(())
+}
+
+/// A worker holding one message, about an artifact only its phase watches.
+async fn busy(host: &Store, phase: &str) -> Result<(Worker, Vec<i64>)> {
+    host.watch("home", phase, phase, &all(&["merged"]), Some(0))
+        .await?;
+    host.record(change(phase, phase, "merged")).await?;
+    let worker = host.start("home", phase).await?.unwrap();
+    let ids = host.lease(&worker).await?.unwrap().ids;
+    Ok((worker, ids))
+}
+
+/// Drop the work after it has paused `pauses` times, as a crash would. `None` if it was cut short.
+async fn cut_short<T>(pauses: usize, work: impl Future<Output = T>) -> Option<T> {
+    let mut work = pin!(work);
+    let mut left = pauses;
+    poll_fn(|cx| match work.as_mut().poll(cx) {
+        Poll::Ready(value) => Poll::Ready(Some(value)),
+        Poll::Pending if left == 0 => Poll::Ready(None),
+        Poll::Pending => {
+            left -= 1;
+            Poll::Pending
+        }
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_worker_cannot_handle_another_phases_message() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    watch(&hosts.one, "a", &["merged"], Some(0)).await?;
+    let a = hosts.one.start("home", "a").await?.unwrap();
+    let (b, ids) = busy(&hosts.one, "b").await?;
+    let own = hosts.one.lease(&a).await?.unwrap().ids;
+    let mixed = [own.clone(), ids.clone()].concat();
+    for wrong in [&ids, &mixed, &vec![999]] {
+        assert_eq!(
+            hosts.two.save(&a, 0, "x", wrong).await?,
+            Progress::NotHanded
+        );
+    }
+    assert_eq!(hosts.two.latest_save("home", "a").await?, None);
+    assert_eq!(hosts.two.lease(&a).await?.unwrap().ids, own);
+    assert_eq!(hosts.two.lease(&b).await?.unwrap().ids, ids);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_crash_while_saving_leaves_all_or_nothing() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let mut cuts = 0;
+    for pauses in 0..200 {
+        let phase = format!("p{pauses}");
+        let (worker, ids) = busy(&hosts.one, &phase).await?;
+        let finished = cut_short(pauses, hosts.one.save(&worker, 0, "x", &ids)).await;
+        // Leasing takes the write lock, so whatever was in flight has now settled.
+        let left = hosts.two.lease(&worker).await?.unwrap().ids;
+        let saved = hosts.two.latest_save("home", &phase).await?.is_some();
+        assert_eq!(saved, left.is_empty(), "cut after {pauses} pauses");
+        let again = hosts.two.save(&worker, 0, "x", &ids).await?;
+        assert_eq!(again, Progress::Saved(1), "cut after {pauses} pauses");
+        if finished.is_some() {
+            break;
+        }
+        cuts += 1;
+    }
+    assert!(cuts >= 5, "only {cuts} cuts");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_late_or_repeated_save_cannot_undo_a_newer_one() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let (worker, ids) = busy(&hosts.one, "verify").await?;
+    let save = |after, files, handled| hosts.one.save(&worker, after, files, handled);
+    assert_eq!(save(0, "before", &[]).await?, Progress::Saved(1));
+    assert_eq!(save(1, "after", &ids).await?, Progress::Saved(2));
+
+    assert_eq!(save(0, "before", &[]).await?, Progress::Saved(1));
+    assert_eq!(save(1, "after", &ids).await?, Progress::Saved(2));
+    for (after, files, handled) in [
+        (0, "different", &[][..]),
+        (0, "before", &ids),
+        (1, "after", &[]),
+        (3, "skipped one", &[]),
+        (-1, "before", &[]),
+    ] {
+        assert_eq!(save(after, files, handled).await?, Progress::OutOfOrder);
+    }
+    assert_eq!(save(2, "again", &ids).await?, Progress::NotHanded);
+    let latest = hosts.two.latest_save("home", "verify").await?;
+    assert_eq!(latest, Some((2, "after".into())));
+    assert_eq!(hosts.two.lease(&worker).await?.unwrap().ids, []);
+
+    hosts.two.fence(&worker).await?;
+    assert_eq!(save(2, "too late", &[]).await?, Progress::Fenced);
     Ok(())
 }

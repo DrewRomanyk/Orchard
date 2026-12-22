@@ -2,13 +2,13 @@ mod events;
 mod workers;
 
 pub use events::{Change, Head, Recorded, Saved, Snapshot, Watch};
-pub use workers::{Batch, Worker};
+pub use workers::{Batch, Progress, Worker};
 
 use std::path::Path;
 
 use sqlx::{
-    Result, SqlitePool,
-    sqlite::{SqliteConnectOptions, SqliteJournalMode},
+    Connection, Result, SqliteConnection, SqlitePool,
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
 };
 
 pub struct Store(SqlitePool);
@@ -38,7 +38,10 @@ impl Store {
             .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal)
             .foreign_keys(true);
-        let pool = SqlitePool::connect_with(options).await?;
+        let pool = SqlitePoolOptions::new()
+            .after_release(|conn, _| Box::pin(holds_no_lock(conn)))
+            .connect_with(options)
+            .await?;
         sqlx::raw_sql(include_str!("schema.sql"))
             .execute(&pool)
             .await?;
@@ -133,4 +136,15 @@ impl Store {
         .await?;
         Ok(changed.rows_affected() == 1)
     }
+}
+
+/// False closes the connection instead of returning it to the pool.
+///
+/// In sqlx 0.8.6 a caller cancelled just after `begin_with` takes the write lock leaves the
+/// transaction open, and every later write then fails as locked. Remove this once
+/// `a_crash_while_saving_leaves_all_or_nothing` passes without it on a newer sqlx.
+async fn holds_no_lock(conn: &mut SqliteConnection) -> Result<bool> {
+    // Lets an ordinary rollback that is already queued finish first.
+    conn.ping().await?;
+    Ok(!conn.is_in_transaction())
 }
