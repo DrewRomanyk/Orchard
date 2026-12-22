@@ -41,7 +41,7 @@ export function DesignView({ task, accounts, revision, show }: {
   const old = before.value?.text;
   const rows = useMemo(() => (since === undefined || old === undefined || text === undefined ? undefined : condense(compare(old, text))), [since, old, text]);
   const mode = picked === "changes" || !picked ? (since === undefined ? "all" : "changes") : picked;
-  const at = design.revisions.find((r) => r.number === shown);
+  const written = design.revisions.find((r) => r.number === shown);
   const read = (n: number) => {
     setReading(n);
     setFull(0);
@@ -68,8 +68,8 @@ export function DesignView({ task, accounts, revision, show }: {
         <div>
           <p className="doc-title"><Inert text={design.title} /></p>
           <p className="quiet">
-            {approved ? <b className="ok">Approved r{shown}</b> : <b>r{shown}, {isLatest ? "not approved" : publication && shown < publication.revision ? "an older revision" : "not the newest"}</b>}
-            {at && <> by <Inert text={at.author} />, <When at={at.at} /></>}
+            {approved ? <b className="ok">Approved r{shown}</b> : <b>r{shown}, {isLatest ? "not approved yet" : publication && shown < publication.revision ? "an older revision" : "not the newest"}</b>}
+            {approved ? <> by <Inert text={publication.by} />, <When at={publication.at} /></> : written && <>, written by <Inert text={written.author} />, <When at={written.at} /></>}
           </p>
         </div>
         <label className="pick">

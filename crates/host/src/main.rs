@@ -249,16 +249,18 @@ async fn host(
     Ok(())
 }
 
-/// Ready when someone presses Ctrl-C or the system asks Orchard to end.
+/// Ready when someone presses Ctrl-C or closes the terminal, or the system asks Orchard to end.
 #[cfg(unix)]
 fn told_to_stop() -> io::Result<impl Future<Output = ()>> {
     use tokio::signal::unix::{SignalKind, signal};
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut terminate = signal(SignalKind::terminate())?;
+    let mut hangup = signal(SignalKind::hangup())?;
     Ok(async move {
         tokio::select! {
             _ = interrupt.recv() => {}
             _ = terminate.recv() => {}
+            _ = hangup.recv() => {}
         }
     })
 }

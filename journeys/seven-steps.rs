@@ -5,7 +5,7 @@ mod program;
 
 use std::{
     os::unix::fs::PermissionsExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -391,25 +391,32 @@ fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
     assert!(!repo.exists(), "it leaves nothing behind");
 }
 
-/// The other option, the owner's own words, and a result that goes back twice.
+/// The other option, the owner's own words, and a result that goes back twice. Each ends in
+/// another way: a closed terminal, a request of the system and Ctrl-C. None leaves anything.
 #[test]
 fn the_demo_does_what_the_owner_answered() {
     let own = json!({ "note": "Show tenths of a second." });
     let answers = [
-        (Some(1), "Math.floor("),
-        (Some(0), "Math.ceil("),
-        (None, "timer.endsAt - now)"),
+        (Some(1), "Math.floor(", "-HUP"),
+        (Some(0), "Math.ceil(", "-TERM"),
+        (None, "timer.endsAt - now)", "-INT"),
     ];
     std::thread::scope(|scope| {
-        for (option, code) in answers {
+        for (option, code, signal) in answers {
             let own = &own;
-            scope.spawn(move || demo_after(option, own, code));
+            scope.spawn(move || {
+                let orchard = Orchard::demo();
+                demo_after(&orchard, option, own, code);
+                let repo = orchard.get("/api/projects")[0]["repo"].clone();
+                assert!(orchard.stop_with(signal).success(), "{signal}");
+                let folder = Path::new(text(&repo)).parent().unwrap();
+                assert!(!folder.exists(), "{signal} leaves {}", folder.display());
+            });
         }
     });
 }
 
-fn demo_after(option: Option<usize>, own: &Value, code: &str) {
-    let orchard = Orchard::demo();
+fn demo_after(orchard: &Orchard, option: Option<usize>, own: &Value, code: &str) {
     let project = || {
         orchard.get("/api/projects")[0]["id"]
             .as_str()

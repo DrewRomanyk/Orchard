@@ -508,8 +508,12 @@ impl Orchard {
     }
 
     /// Asks it to stop, as Ctrl-C does.
-    pub fn stop(mut self) -> ExitStatus {
-        self.signal("-INT");
+    pub fn stop(self) -> ExitStatus {
+        self.stop_with("-INT")
+    }
+
+    pub fn stop_with(mut self, signal: &str) -> ExitStatus {
+        self.signal(signal);
         self.program.wait().unwrap()
     }
 

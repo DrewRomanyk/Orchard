@@ -53,6 +53,8 @@ Drew made the Lead (Claude Opus 5.6) project lead for the night and authorized c
 
 Fable is from the same family as the builders, so it counts as a fresh read and not as an independent one.
 
+**Fixed by the Lead since `2ad142e`, not reviewed by anyone else:** closing the terminal window now ends Orchard cleanly, and the page no longer says that a design is "not approved by" its author.
+
 **Then, in order:** fix what they find, record the results in [the review record](reviews/mvp.md), do one more small real run (Codex worker, Antigravity Lead, never Claude Code), finish this file, and delete the trial data in `~/Library/Caches/orchard-trial`.
 
 If a builder has to continue: the Host and client thread is "Host · HTTP, sign-in, MCP bridge, then the join", the runner's is "Wave 1 · runner: worktrees, processes and agent adapters".
