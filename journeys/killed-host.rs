@@ -762,6 +762,14 @@ fn a_branch_name_that_the_owner_chose_outlives_its_host() {
         let away = phase(&host.task(task), "Implement")["delivery"].clone();
         assert_eq!(away["branch"], chosen);
         std::fs::rename(place.path("away"), place.repo()).unwrap();
+        // Nor while what it found there cannot be written down.
+        place.rows(
+            "CREATE TRIGGER full BEFORE UPDATE ON given WHEN new.at IS NOT NULL
+            BEGIN SELECT RAISE(ABORT, 'full'); END",
+        );
+        host.refused(&path, &other);
+        assert_eq!(place.rows("SELECT branch FROM given"), [chosen]);
+        place.rows("DROP TRIGGER full");
         let view = host.tap(&path, &other);
         assert_eq!(phase(&view, "Implement")["delivery"], there);
         let now = place.git(&["branch", "--list", "--format=%(refname:short)", "orchard*"]);

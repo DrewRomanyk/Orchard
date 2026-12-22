@@ -22,7 +22,7 @@ Drew made the Lead (Claude Opus 5.6) project lead for the night and authorized c
 | Branch | What | State |
 |---|---|---|
 | `main` | Untouched since before this work | |
-| `next` | Everything. Review this one. | All checks pass at `ec31365`: 512 Rust tests, 324 browser tests, 2 of the page against the real Host |
+| `next` | Everything. Review this one. | All checks pass: 515 Rust tests, 324 browser tests, 2 of the page against the real Host |
 | `slice-1/*` | Nine stacked branches, one small PR each | Done and reviewed. All in `next`. |
 
 **Try it:** follow [README](../README.md#try-it). The demo needs no account.
@@ -61,6 +61,7 @@ Drew made the Lead (Claude Opus 5.6) project lead for the night and authorized c
 | Astra's last look | [Ended without a verdict](reviews/mvp.md#last-look-at-4e66398), stopped by OpenAI's safety filter. The three problems it left are fixed. |
 | Astra's final check | [Yes, for small, supervised tasks](reviews/mvp.md#final-check-of-what-an-owner-sees-at-9d11378). Its four findings are fixed. |
 | Second look at those four fixes | Astra could not: OpenAI's usage limit was reached. [Neon did it](reviews/mvp.md#second-look-at-those-four-fixes-at-690456b): all four are closed, no must-fix. One of its findings is fixed, five smaller ones are open. |
+| Astra's own second look | It came in after the limit had reset: [still yes](reviews/mvp.md#astras-own-second-look-at-690456b), all closed. One of its two smaller findings was fixed already, the other is now. |
 
 **Fixed by the Lead since `2ad142e`:** the demo no longer stays half empty on a very busy computer, a branch named `orchard` in your repository no longer keeps the first phase from starting, closing the terminal window ends Orchard cleanly, and the page no longer says that a design is "not approved by" its author. No other model was asked about these four in particular.
 

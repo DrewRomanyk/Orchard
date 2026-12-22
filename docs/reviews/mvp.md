@@ -238,3 +238,16 @@ It also found a finished phase confusing that still said "Waiting for the next w
 | Low | A branch folder named `orchard-` in the owner's repository blocks choosing the other name | Open |
 
 **Not checked:** real agents, other browsers, a real phone, the full suite.
+
+## Astra's own second look, at `690456b`
+
+**Reviewer:** GPT-6.3 Astra, high. It came in after OpenAI's limit had reset, so Neon's look above stays as it was.
+
+**Verdict:** still yes, for small, supervised tasks, with more confidence. Its four findings and the confusing finished phase all passed their original tests. It ran them in Chrome at desktop and phone size, and read the whole change.
+
+| Severity | Finding | State |
+|---|---|---|
+| Medium | A check run again after the phase was accepted could leave the earlier result waiting for the next worker | Was fixed at `ec31365`, after the commit it read. The test now covers both directions. |
+| Low | If the Host finds the branch of an interrupted accept and cannot write that down, a second name could still be chosen | Fixed. A test reproduced it first. |
+
+**Not checked:** real agents, the full suite.

@@ -310,11 +310,13 @@ impl Orchard {
         }
         let problem = given.err().map(|refusal| refusal.message);
         let given = problem.as_deref().map_or(Given::There, Given::Failed);
-        self.record_given(&owed, name, given).await;
+        // Without the record it is still owed, so it is tried again.
+        let _ = self.record_given(&owed, name, given).await;
     }
 
     /// Before a result gets another name than `name`: the Host may have died after git had it and
-    /// before that was written down. Then it is recorded, and it needs no other name.
+    /// before that was written down. Then it is recorded, and it needs no other name. If that cannot
+    /// be recorded, it gets no other name either.
     pub(super) async fn look_for(&self, result: &str, name: &str) -> Reply<()> {
         let Some(owed) = self.owes(result).await else {
             return Ok(());
@@ -329,15 +331,15 @@ impl Orchard {
         let copy = self.copy_of(&owed.project).await?;
         let (branch, commit) = (branch_named(&own, last)?, Commit::parse(&owed.commit)?);
         if runner(move || copy.holds(connected(&repo, &git)?, &branch, &commit)).await? {
-            self.record_given(&owed, last, Given::There).await;
+            self.record_given(&owed, last, Given::There).await?;
         }
         Ok(())
     }
 
-    async fn record_given(&self, owed: &Owed, branch: &str, given: Given<'_>) {
+    async fn record_given(&self, owed: &Owed, branch: &str, given: Given<'_>) -> Reply<()> {
         let recorded = (self.store).record_given(SPACE, &owed.result, branch, given);
-        if !recorded.await.unwrap_or(false) {
-            return;
+        if !recorded.await? {
+            return Ok(());
         }
         let worker = Worker {
             space: SPACE.into(),
@@ -359,6 +361,7 @@ impl Orchard {
             ),
         };
         self.write_down(&worker, &[(kind, &line)]).await;
+        Ok(())
     }
 
     async fn add_to_repository(&self, owed: &Owed, own: &Branch, name: &str) -> Reply<()> {
