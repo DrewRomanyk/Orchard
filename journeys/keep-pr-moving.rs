@@ -1,0 +1,556 @@
+//! Steps 1 to 3 of the accepted journey, a worker process killed for real, and random orders.
+//! GitHub and the service that receives comments are stand-ins.
+
+use orchard_core::{
+    ExecutionRoute, RoutePolicy, Subscription, Trigger, delivery::Interest, handoff::Blocked,
+};
+use orchard_store::{
+    Act, ActionOutcome, Change, Progress, Reach::HostOnly, Recorded, Replaced, Saved, Store, Worker,
+};
+use sqlx::Result;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    future::{Future, poll_fn},
+    io::{BufRead, BufReader},
+    path::Path,
+    pin::pin,
+    process::{Command, Stdio},
+    task::Poll,
+};
+
+const CLAUDE: RoutePolicy = RoutePolicy {
+    route: ExecutionRoute::PersonalSubscription(Subscription::Claude),
+    source_allowed: true,
+    provider_allowed: true,
+    data_allowed: true,
+    grant_active: true,
+    budget_available: true,
+    balanced: true,
+};
+
+fn change<'a>(delivery: &'a str, kind: &'a str, key: &'a str, value: &'a str) -> Change<'a> {
+    Change {
+        space: "home",
+        connection: "github",
+        delivery,
+        artifact: "pr-b",
+        kind,
+        revision: "h1",
+        key,
+        value,
+        required: true,
+        author: "",
+    }
+}
+
+async fn watch(host: &Store, phase: &str, kinds: &[&str]) -> Result<()> {
+    let interests: Vec<_> = kinds.iter().map(|kind| Interest::all(kind)).collect();
+    host.watch("home", phase, "pr-b", &interests, Some(0))
+        .await?;
+    Ok(())
+}
+
+async fn replace(host: &Store, old: &Worker, trigger: Trigger) -> Result<Replaced> {
+    host.replace(old, trigger, CLAUDE, HostOnly).await
+}
+
+/// The stand-in service. Each line is one comment that was posted, as its action ID.
+fn posted(dir: &Path) -> Vec<i64> {
+    let lines = fs::read_to_string(dir.join("posted")).unwrap_or_default();
+    lines.lines().map(|id| id.parse().unwrap()).collect()
+}
+
+fn post(dir: &Path, id: i64) {
+    let mut all = posted(dir);
+    all.push(id);
+    let lines: Vec<_> = all.iter().map(i64::to_string).collect();
+    fs::write(dir.join("posted"), lines.join("\n")).unwrap();
+}
+
+/// Not a test. The cases below run it as a separate process and kill it.
+#[tokio::test]
+#[ignore = "started by the other cases"]
+async fn worker_process() -> Result<()> {
+    let Ok(dir) = std::env::var("ORCHARD_JOURNEY") else {
+        return Ok(());
+    };
+    let dir = Path::new(&dir);
+    let host = Store::open(&dir.join("orchard.db")).await?;
+    let worker = host.holder("home", "verify").await?.unwrap();
+    host.lease(&worker).await?;
+    host.save(&worker, 0, "half of quiet hours", &[]).await?;
+    let Act::Send(id) = host.act(&worker, "comment", "Looks right").await? else {
+        panic!("not sent")
+    };
+    if std::env::var("ORCHARD_POSTS").is_ok() {
+        post(dir, id);
+    }
+    println!("\nmarked sent");
+    loop {
+        std::thread::park();
+    }
+}
+
+/// Run the worker until its action is marked sent, then kill it.
+fn run_and_kill_a_worker(dir: &Path, posts: bool) {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--exact", "worker_process", "--ignored", "--nocapture"])
+        .env("ORCHARD_JOURNEY", dir)
+        .env_remove("ORCHARD_POSTS")
+        .stdout(Stdio::piped());
+    if posts {
+        command.env("ORCHARD_POSTS", "1");
+    }
+    let mut child = command.spawn().unwrap();
+    let lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let marked = lines
+        .map_while(|l| l.ok())
+        .any(|line| line == "marked sent");
+    child.kill().unwrap();
+    let status = child.wait().unwrap();
+    assert!(marked && !status.success(), "{status}");
+}
+
+#[tokio::test]
+async fn a_pull_request_keeps_moving_when_its_worker_dies() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let host = Store::open(&dir.path().join("orchard.db")).await?;
+    watch(
+        &host,
+        "verify",
+        &["check_changed", "head_changed", "comment_added"],
+    )
+    .await?;
+    watch(&host, "merge", &["merged"]).await?;
+    host.grant("home", "verify", "comment").await?;
+    host.start("home", "verify", HostOnly).await?;
+
+    // 1. Noise. CI reports on h1, a new commit arrives and Sam comments.
+    host.save_head("home", "pr-b", "h1", 0).await?;
+    host.record(change("1", "check_changed", "ui", "fail"))
+        .await?;
+    host.record(change("2", "check_changed", "ui", "pass"))
+        .await?;
+    let results = host.results("home", "pr-b").await?;
+    assert_eq!((results.len(), &*results[0].value), (1, "pass"));
+    let now = host.snapshot("home", "pr-b").await?.head.version;
+    assert_eq!(
+        host.save_head("home", "pr-b", "h2", now).await?,
+        Saved::Changed
+    );
+    assert_eq!(
+        host.results("home", "pr-b").await?,
+        [],
+        "proof for h1 stopped counting"
+    );
+    let sam = Change {
+        author: "sam",
+        ..change("3", "comment_added", "", "Does this cover ramps?")
+    };
+    host.record(sam).await?;
+    host.choose("home", "github", "sam").await?;
+    assert_eq!(host.send_chosen("home", "verify", CLAUDE).await?, 0);
+    let held = host.held("home", "verify").await?;
+    assert_eq!((held.len(), &*held[0].value), (1, "Does this cover ramps?"));
+    assert_eq!(
+        host.waiting("home", "merge").await?,
+        [],
+        "the merge phase stays asleep"
+    );
+
+    // 2. Crash, right after the comment was marked sent and posted.
+    run_and_kill_a_worker(dir.path(), true);
+    let old = host.holder("home", "verify").await?.unwrap();
+    let before = host.lease(&old).await?.unwrap();
+    let lines: Vec<_> = before
+        .digest
+        .iter()
+        .map(|l| (&*l.revision, l.values.join(", ")))
+        .collect();
+    let expected = [("h1", ""), ("h1", "fail, pass"), ("h2", "")];
+    assert_eq!(lines, expected.map(|(head, values)| (head, values.into())));
+    host.fence(&old).await?;
+    let blocked = replace(&host, &old, Trigger::OwnerRequest).await?;
+    assert_eq!(blocked, Replaced::Blocked(Blocked::UnknownOutcome));
+
+    // 3. Handoff. The Host finds the comment by its ID, and Drew taps Continue.
+    let [(id, ..)] = host.unknown("home", "verify").await?[..] else {
+        panic!("expected one unknown action")
+    };
+    assert_eq!(posted(dir.path()), [id]);
+    host.settle("home", id, ActionOutcome::Landed("c-1"))
+        .await?;
+    let by_itself = replace(&host, &old, Trigger::Replacement).await?;
+    assert_eq!(by_itself, Replaced::Blocked(Blocked::AskOwner));
+    let Replaced::By(new, save) = replace(&host, &old, Trigger::OwnerRequest).await? else {
+        panic!("not replaced")
+    };
+    assert_eq!(save, Some((1, "half of quiet hours".into())));
+    assert_eq!(host.lease(&new).await?.as_ref(), Some(&before));
+    let again = host.act(&new, "comment", "Looks right").await?;
+    assert_eq!(again, Act::Landed(id, "c-1".into()));
+    assert_eq!(posted(dir.path()).len(), 1);
+
+    host.save(&new, 1, "quiet hours", &before.ids).await?;
+    assert_eq!(host.waiting("home", "verify").await?, []);
+    assert_eq!(
+        host.held("home", "verify").await?.len(),
+        1,
+        "Sam still waits for Drew"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_worker_killed_before_it_posted_is_followed_by_one_that_does() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let host = Store::open(&dir.path().join("orchard.db")).await?;
+    host.grant("home", "verify", "comment").await?;
+    let old = host.start("home", "verify", HostOnly).await?.unwrap();
+    run_and_kill_a_worker(dir.path(), false);
+    host.fence(&old).await?;
+    // The process is gone and the service has nothing, so it can never land.
+    assert_eq!(posted(dir.path()), []);
+    let (id, ..) = host.unknown("home", "verify").await?[0];
+    host.settle("home", id, ActionOutcome::NeverLanded).await?;
+    let Replaced::By(new, _) = replace(&host, &old, Trigger::OwnerRequest).await? else {
+        panic!("not replaced")
+    };
+    let sent = host.act(&new, "comment", "Looks right").await?;
+    assert!(matches!(sent, Act::Send(new) if new > id), "{sent:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_required_results_for_the_current_head_count() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let host = Store::open(&dir.path().join("orchard.db")).await?;
+    let unit = change("1", "check_changed", "unit", "fail");
+    host.record(unit).await?;
+    assert_eq!(host.results("home", "pr-b").await?, [], "no head is known");
+    host.save_head("home", "pr-b", "h1", 0).await?;
+    for other in [
+        Change {
+            delivery: "2",
+            required: false,
+            value: "pass",
+            ..unit
+        },
+        Change {
+            delivery: "3",
+            connection: "mirror",
+            value: "pass",
+            ..unit
+        },
+        Change {
+            delivery: "4",
+            artifact: "pr-c",
+            value: "pass",
+            ..unit
+        },
+        Change {
+            delivery: "5",
+            space: "work",
+            value: "pass",
+            ..unit
+        },
+        Change {
+            delivery: "6",
+            revision: "h2",
+            value: "pass",
+            ..unit
+        },
+        Change {
+            delivery: "7",
+            kind: "closed",
+            value: "",
+            ..unit
+        },
+        Change {
+            delivery: "8",
+            key: "lint",
+            value: "running",
+            ..unit
+        },
+        Change {
+            delivery: "9",
+            key: "lint",
+            value: "pass",
+            ..unit
+        },
+        Change {
+            delivery: "10",
+            key: "extra",
+            required: false,
+            ..unit
+        },
+    ] {
+        assert_eq!(host.record(other).await?, Recorded::New);
+    }
+    let results = async |artifact| -> Result<Vec<String>> {
+        let results = host.results("home", artifact).await?.into_iter();
+        Ok(results
+            .map(|r| format!("{} {} {}", r.connection, r.key, r.value))
+            .collect())
+    };
+    let expected = ["github lint pass", "github unit fail", "mirror unit pass"];
+    assert_eq!(results("pr-b").await?, expected);
+    assert_eq!(results("pr-c").await?, [""; 0], "its head is unknown");
+    host.save_head("home", "pr-b", "h2", 1).await?;
+    assert_eq!(results("pr-b").await?, ["github unit pass"]);
+    Ok(())
+}
+
+/// A small fixed generator (xorshift), so a seed always gives the same order.
+struct Pick(u64);
+
+impl Pick {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n as u64) as usize
+    }
+}
+
+/// Drop the work after it has paused `pauses` times, as a crash would.
+async fn cut_short<T>(pauses: usize, work: impl Future<Output = T>) -> Option<T> {
+    let mut work = pin!(work);
+    let mut left = pauses;
+    poll_fn(|cx| match work.as_mut().poll(cx) {
+        Poll::Ready(value) => Poll::Ready(Some(value)),
+        Poll::Pending if left == 0 => Poll::Ready(None),
+        Poll::Pending => {
+            left -= 1;
+            Poll::Pending
+        }
+    })
+    .await
+}
+
+const PHASES: [&str; 2] = ["verify", "merge"];
+
+/// What must be true, tracked apart from the store.
+#[derive(Default)]
+struct Expected {
+    unhandled: BTreeSet<i64>,
+    handled: BTreeSet<i64>,
+    saves: Vec<String>,
+    /// Comments that were sent at least once, whatever came of it.
+    sent: BTreeSet<String>,
+    /// How often each comment reached the outside service.
+    landed: BTreeMap<String, usize>,
+    /// IDs whose result the Host still has to find out, and whether each one landed.
+    open: BTreeMap<i64, bool>,
+    /// Every worker so far. Only the last can be active.
+    workers: Vec<Worker>,
+    fenced: bool,
+}
+
+/// How often the runs reached the interesting cases. Random orders that never do prove nothing.
+#[derive(Default, Debug)]
+struct Reached {
+    replaced: usize,
+    blocked: usize,
+    redelivered: usize,
+    late: usize,
+    resent: usize,
+    crashed: usize,
+}
+
+async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("orchard.db");
+    let hosts = [Store::open(&db).await?, Store::open(&db).await?];
+    let mut pick = Pick(seed + 1);
+    let mut world: [Expected; 2] = Default::default();
+    for (phase, expected) in PHASES.iter().zip(&mut world) {
+        watch(&hosts[0], phase, &["merged"]).await?;
+        hosts[0].grant("home", phase, "comment").await?;
+        let worker = hosts[0].start("home", phase, HostOnly).await?.unwrap();
+        expected.workers.push(worker);
+    }
+    for step in 0..80 {
+        let host = &hosts[pick.below(2)];
+        let at = pick.below(2);
+        let phase = PHASES[at];
+        let crash = pick.below(4) == 0;
+        let pauses = if crash { pick.below(12) } else { usize::MAX };
+        // Often the current worker, sometimes one that was replaced long ago.
+        let current = world[at].workers.len() - 1;
+        let chosen = if pick.below(4) == 0 {
+            pick.below(current + 1)
+        } else {
+            current
+        };
+        let worker = world[at].workers[chosen].clone();
+        let active = chosen == current && !world[at].fenced;
+        reached.late += usize::from(!active);
+        match pick.below(10) {
+            0 | 1 => {
+                let delivery = step.to_string();
+                let event = change(&delivery, "merged", "", "");
+                let first = cut_short(pauses, host.record(event)).await.transpose()?;
+                // A connector repeats what it got no answer for.
+                let repeated = hosts[0].record(event).await?;
+                match first {
+                    Some(first) => {
+                        assert_eq!((first, repeated), (Recorded::New, Recorded::Duplicate));
+                    }
+                    None => reached.crashed += 1,
+                }
+                for (phase, expected) in PHASES.iter().zip(&mut world) {
+                    let waiting = host.waiting("home", phase).await?;
+                    let new = waiting.iter().map(|d| d.id);
+                    let new: Vec<_> = new.filter(|id| !expected.unhandled.contains(id)).collect();
+                    assert!(new.len() <= 1, "delivered twice");
+                    expected.unhandled.extend(new);
+                }
+            }
+            2 | 3 => {
+                let batch = host.lease(&worker).await?;
+                assert_eq!(batch.is_some(), active);
+                if let Some(batch) = batch {
+                    let ids: BTreeSet<_> = batch.ids.into_iter().collect();
+                    assert_eq!(ids, world[at].unhandled);
+                    reached.redelivered += usize::from(current > 0 && !ids.is_empty());
+                }
+            }
+            4 | 5 => {
+                let expected = &mut world[at];
+                let after = expected.saves.len() as i64 - i64::from(pick.below(4) == 0);
+                let files = format!("files {step}");
+                let ids: Vec<i64> = if active {
+                    host.lease(&worker).await?.unwrap().ids
+                } else {
+                    expected.unhandled.iter().copied().collect()
+                };
+                let some = &ids[..pick.below(ids.len() + 1)];
+                let save = || host.save(&worker, after.max(0), &files, some);
+                let first = cut_short(pauses, save()).await.transpose()?;
+                reached.crashed += usize::from(first.is_none());
+                // The worker repeats a save it got no answer for.
+                let progress = match first {
+                    Some(progress) => progress,
+                    None => save().await?,
+                };
+                if !active {
+                    assert_eq!(progress, Progress::Fenced);
+                } else if after.max(0) < expected.saves.len() as i64 {
+                    assert_eq!(progress, Progress::OutOfOrder);
+                } else if expected.open.is_empty() {
+                    expected.saves.push(files.clone());
+                    assert_eq!(progress, Progress::Saved(expected.saves.len() as i64));
+                    for id in some {
+                        assert!(expected.unhandled.remove(id));
+                        assert!(expected.handled.insert(*id), "handled twice");
+                    }
+                } else {
+                    assert_eq!(progress, Progress::UnknownOutcome);
+                }
+            }
+            6 | 7 => {
+                let expected = &mut world[at];
+                let content = ["a", "b", "c", "d"][pick.below(4)];
+                let act = cut_short(pauses, host.act(&worker, "comment", content)).await;
+                let Some(act) = act.transpose()? else {
+                    reached.crashed += 1;
+                    // It stopped before posting. This write waits until the store has settled.
+                    hosts[0].grant("home", phase, "comment").await?;
+                    for (id, ..) in host.unknown("home", phase).await? {
+                        expected.open.entry(id).or_insert(false);
+                    }
+                    continue;
+                };
+                match act {
+                    Act::Send(id) => {
+                        assert!(active && !expected.open.contains_key(&id));
+                        let landed = pick.below(2) == 0;
+                        if landed {
+                            *expected.landed.entry(content.into()).or_default() += 1;
+                        }
+                        reached.resent += usize::from(!expected.sent.insert(content.into()));
+                        expected.open.insert(id, landed);
+                    }
+                    Act::Unknown(id) => assert!(active && expected.open.contains_key(&id)),
+                    Act::Landed(..) => assert!(active && expected.landed[content] == 1),
+                    Act::Fenced => assert!(!active),
+                    other => panic!("{other:?}"),
+                }
+            }
+            8 => {
+                // Sometimes the answer about an earlier send arrives, always a true one.
+                if let Some((id, landed)) = world[at].open.pop_first() {
+                    let outcome = if landed {
+                        ActionOutcome::Landed("receipt")
+                    } else {
+                        ActionOutcome::NeverLanded
+                    };
+                    assert!(host.settle("home", id, outcome).await?);
+                    assert!(
+                        !hosts[0].settle("home", id, outcome).await?,
+                        "settled twice"
+                    );
+                }
+            }
+            _ => {
+                let expected = &mut world[at];
+                assert_eq!(host.fence(&worker).await?, active);
+                if chosen != current {
+                    let late = replace(host, &worker, Trigger::OwnerRequest).await?;
+                    assert_eq!(late, Replaced::NotFenced);
+                    continue;
+                }
+                expected.fenced = true;
+                match replace(host, &worker, Trigger::OwnerRequest).await? {
+                    Replaced::By(new, save) => {
+                        assert!(expected.open.is_empty());
+                        let last = expected.saves.last().cloned();
+                        assert_eq!(save, last.map(|files| (expected.saves.len() as i64, files)));
+                        expected.workers.push(new);
+                        expected.fenced = false;
+                        reached.replaced += 1;
+                    }
+                    Replaced::Blocked(Blocked::UnknownOutcome) => {
+                        assert!(!expected.open.is_empty());
+                        reached.blocked += 1;
+                    }
+                    other => panic!("{other:?}"),
+                }
+            }
+        }
+        for (phase, expected) in PHASES.iter().zip(&world) {
+            assert!(
+                expected.landed.values().all(|times| *times == 1),
+                "sent twice"
+            );
+            let current = expected.workers.last();
+            assert_eq!(hosts[1].holder("home", phase).await?.as_ref(), current);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn random_orders_lose_nothing_and_repeat_nothing() -> Result<()> {
+    let mut reached = Reached::default();
+    for seed in 0..60 {
+        println!("seed {seed}"); // The last one printed is the one that failed.
+        random_order(seed, &mut reached).await?;
+    }
+    println!("{reached:?}");
+    let Reached {
+        replaced,
+        blocked,
+        redelivered,
+        late,
+        resent,
+        crashed,
+    } = reached;
+    for times in [replaced, blocked, redelivered, late, resent, crashed] {
+        assert!(times >= 20, "{reached:?}");
+    }
+    Ok(())
+}

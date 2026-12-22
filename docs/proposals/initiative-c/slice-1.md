@@ -55,6 +55,7 @@ Three choices to know about:
 | 4. Outside actions | 19, all noticed | An unknown result needs three ways out, not one. It landed, it can never land, or a person accepts not knowing. Only the second allows sending it again. |
 | 5. Handoff | 26, all noticed | "One automatic revive, then ask" needed a definition. A worker the Host started may be replaced automatically only if it saved changed files. Ask me also covers API accounts. A security check found gaps in both. The Claude rule lives in `core`, so no setting or caller can turn it off. |
 | 6. Comments | 26, all noticed | A comment written before its author was chosen stays with Drew. A batch keeps its number when a new worker takes it over, or a handoff would reset the count. A tapped comment does not use up the 10. |
+| 7. The whole journey | 14 new, all noticed | The random orders and killed processes also catch the ordering and crash rules of PRs 3 and 4 by themselves. They use one space and correct input, so the named cases are still needed for the rest. Each run counts how often it reached a crash, a blocked handoff or a repeat send, and fails if that is rare. |
 
 ## Review and stopping
 

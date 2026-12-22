@@ -57,6 +57,14 @@ pub struct Snapshot {
     pub cursor: i64,
 }
 
+/// Two connections can report a check with the same name. They stay apart.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckResult {
+    pub connection: String,
+    pub key: String,
+    pub value: String,
+}
+
 impl Store {
     /// Save a change once and hand it to every phase that asked for it.
     pub async fn record(&self, change: Change<'_>) -> Result<Recorded> {
@@ -108,6 +116,35 @@ impl Store {
             head: Head { revision, version },
             cursor,
         })
+    }
+
+    /// The latest reported result of each required check on the current head.
+    ///
+    /// Results for any other head are left out, so a new commit starts with none. These are
+    /// reports like any event. Ask the source again before relying on them.
+    pub async fn results(&self, space: &str, artifact: &str) -> Result<Vec<CheckResult>> {
+        let rows: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT connection,key,value FROM events e WHERE space=?1 AND artifact=?2
+            AND revision=(SELECT revision FROM heads WHERE space=?1 AND artifact=?2)
+            AND kind='check_changed' AND required=1 AND NOT EXISTS (
+                SELECT 1 FROM events later WHERE later.space=e.space
+                AND later.artifact=e.artifact AND later.revision=e.revision
+                AND later.kind=e.kind AND later.required=1
+                AND later.connection=e.connection AND later.key=e.key AND later.seq>e.seq)
+            ORDER BY connection,key",
+        )
+        .bind(space)
+        .bind(artifact)
+        .fetch_all(&self.0)
+        .await?;
+        let results = rows.into_iter();
+        Ok(results
+            .map(|(connection, key, value)| CheckResult {
+                connection,
+                key,
+                value,
+            })
+            .collect())
     }
 
     /// Save the head just read from the source. `after` is the version from a snapshot taken

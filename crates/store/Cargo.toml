@@ -23,3 +23,7 @@ path = "../../journeys/recover-approval.rs"
 [[test]]
 name = "survive-handoff"
 path = "../../journeys/survive-handoff.rs"
+
+[[test]]
+name = "keep-pr-moving"
+path = "../../journeys/keep-pr-moving.rs"
