@@ -1,0 +1,432 @@
+use std::{
+    io::{Read, Write},
+    os::{
+        fd::{AsFd, BorrowedFd},
+        unix::process::{CommandExt, ExitStatusExt},
+    },
+    path::PathBuf,
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::{
+        Arc, Condvar, Mutex, PoisonError,
+        mpsc::{Receiver, Sender, channel},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    io::Errno,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    adapter::{Ending, Exit, LineKind, LogLine, Reader, Stream},
+    error::{Result, failed},
+    group::{Recorded, Stopped, Table, Tree, spawning},
+    text::plain,
+};
+
+/// A longer line of output is skipped, and the log says so.
+const LONGEST_LINE: usize = 1024 * 1024;
+/// Later lines are read, so the ending is still found, but not kept.
+const MOST_LINES: usize = 5_000;
+const LONGEST_TEXT: usize = 4_000;
+const TICK: Timespec = Timespec {
+    tv_sec: 0,
+    tv_nsec: 50_000_000,
+};
+/// How often to look for processes that leave the group.
+const LOOK: Duration = Duration::from_secs(2);
+/// How long output may still arrive once the agent has ended.
+const DRAIN: Duration = Duration::from_secs(1);
+const LEFTOVER_GRACE: Duration = Duration::from_secs(2);
+
+/// Everything needed to start one program. The environment is exactly what is listed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Launch {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub folder: PathBuf,
+    /// A file to read as input. Without one there is no input.
+    pub stdin: Option<PathBuf>,
+}
+
+/// How to run [`crate::guard::main`], such as `orchard guard`.
+#[derive(Debug, Clone)]
+pub struct GuardCommand {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+}
+
+#[derive(Debug)]
+pub enum Event {
+    Line(LogLine),
+    /// Always the last event, and always sent.
+    Ended(Ended),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+    pub ending: Ending,
+    pub stopped: Stopped,
+}
+
+/// A guard that has started nothing yet. Dropping this ends it.
+pub struct Waiting {
+    child: Child,
+    stdin: ChildStdin,
+    recorded: Recorded,
+}
+
+impl Waiting {
+    pub fn start(guard: &GuardCommand) -> Result<Self> {
+        let mut command = Command::new(&guard.program);
+        command
+            .args(&guard.args)
+            .env_clear()
+            .current_dir("/")
+            .process_group(0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = spawning(&mut command)?;
+        let group = child.id();
+        let started = Table::read().map(|t| t.started(group).map(str::to_owned));
+        match (child.stdin.take(), started) {
+            (Some(stdin), Ok(Some(started))) => Ok(Self {
+                child,
+                stdin,
+                recorded: Recorded { group, started },
+            }),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                failed("The guard process did not start")
+            }
+        }
+    }
+
+    /// Store this before calling [`Waiting::go`].
+    pub fn recorded(&self) -> &Recorded {
+        &self.recorded
+    }
+
+    /// Starts the program. Events arrive until [`Event::Ended`].
+    pub fn go(
+        mut self,
+        launch: &Launch,
+        reader: Box<dyn Reader>,
+    ) -> Result<(Run, Receiver<Event>)> {
+        let mut line = serde_json::to_vec(launch)
+            .or_else(|_| failed("Every path and argument must be plain text"))?;
+        line.push(b'\n');
+        self.stdin.write_all(&line)?;
+        let (events, received) = channel();
+        let shared = Arc::new(Shared::default());
+        let run = Run {
+            shared: Arc::clone(&shared),
+            recorded: self.recorded.clone(),
+        };
+        let watcher = Watcher {
+            tree: Tree::new(self.recorded.group),
+            child: self.child,
+            _stdin: self.stdin,
+            log: Log::new(reader, events),
+            shared,
+        };
+        thread::spawn(move || watcher.watch());
+        Ok((run, received))
+    }
+}
+
+/// A started agent. Dropping this asks it to stop.
+pub struct Run {
+    shared: Arc<Shared>,
+    recorded: Recorded,
+}
+
+#[derive(Default)]
+struct Shared {
+    state: Mutex<Progress>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct Progress {
+    stop: Option<Duration>,
+    ended: Option<Stopped>,
+}
+
+impl Run {
+    pub fn recorded(&self) -> &Recorded {
+        &self.recorded
+    }
+
+    /// Asks the whole group to stop, forces it after `grace`, and waits for the outcome.
+    /// Only a confirmed stop means that nothing of the group is left.
+    pub fn stop(&self, grace: Duration) -> Stopped {
+        let mut state = self.ask(grace);
+        loop {
+            if let Some(stopped) = &state.ended {
+                return stopped.clone();
+            }
+            let waited = self.shared.changed.wait(state);
+            state = waited.unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    fn ask(&self, grace: Duration) -> std::sync::MutexGuard<'_, Progress> {
+        let mut state = lock(&self.shared.state);
+        state.stop.get_or_insert(grace);
+        state
+    }
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        drop(self.ask(Duration::from_secs(5)));
+    }
+}
+
+fn lock(state: &Mutex<Progress>) -> std::sync::MutexGuard<'_, Progress> {
+    state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Owns the process. One thread reads, waits and stops, so these cannot get in each other's way.
+struct Watcher {
+    child: Child,
+    /// Held open: the guard takes its end as the end of the Host.
+    _stdin: ChildStdin,
+    tree: Tree,
+    log: Log,
+    shared: Arc<Shared>,
+}
+
+impl Watcher {
+    fn watch(mut self) {
+        let mut out = Pipe::new(self.child.stdout.take(), Stream::Out);
+        let mut err = Pipe::new(self.child.stderr.take(), Stream::Err);
+        let mut looked = Instant::now();
+        let mut exit = None;
+        let mut asked = None;
+        while exit.is_none() && asked.is_none() {
+            pump(&mut out, &mut err, &mut self.log);
+            if looked.elapsed() >= LOOK {
+                // Missing one look only delays noticing a process that left the group.
+                let _ = self.tree.look();
+                looked = Instant::now();
+            }
+            exit = self.child.try_wait().ok().flatten();
+            asked = lock(&self.shared.state).stop;
+        }
+        // Whatever the agent left running goes too, so the next worker has the folder alone.
+        let stopped = self.stop(
+            asked.unwrap_or(LEFTOVER_GRACE),
+            &mut out,
+            &mut err,
+            &mut exit,
+        );
+        let end = Instant::now() + DRAIN;
+        while !(out.done() && err.done()) && Instant::now() < end {
+            pump(&mut out, &mut err, &mut self.log);
+        }
+        out.finish(&mut self.log);
+        err.finish(&mut self.log);
+
+        let ending = match asked {
+            Some(_) => Ending::Stopped,
+            None => self.log.reader.end(Exit {
+                code: exit.and_then(|e| e.code()),
+                signal: exit.and_then(|e| e.signal()),
+            }),
+        };
+        lock(&self.shared.state).ended = Some(stopped.clone());
+        self.shared.changed.notify_all();
+        self.log.send(Event::Ended(Ended { ending, stopped }));
+    }
+
+    fn stop(
+        &mut self,
+        grace: Duration,
+        out: &mut Pipe,
+        err: &mut Pipe,
+        exit: &mut Option<std::process::ExitStatus>,
+    ) -> Stopped {
+        let (child, log) = (&mut self.child, &mut self.log);
+        // Reading goes on meanwhile: a program can hang on a full pipe while it tries to end.
+        let mut reap = || {
+            pump(out, err, log);
+            if exit.is_none() {
+                *exit = child.try_wait().ok().flatten();
+            }
+        };
+        self.tree.stop(grace, &mut reap).unwrap_or(Stopped {
+            confirmed: false,
+            left: vec![self.tree_group()],
+        })
+    }
+
+    fn tree_group(&self) -> u32 {
+        self.child.id()
+    }
+}
+
+/// Waits a moment for output and takes what is there, without ever blocking on one pipe.
+fn pump(out: &mut Pipe, err: &mut Pipe, log: &mut Log) {
+    let ready = {
+        let fds = [out.fd(), err.fd()];
+        let mut polled: Vec<PollFd<'_>> = fds
+            .iter()
+            .flatten()
+            .map(|fd| PollFd::from_borrowed_fd(*fd, PollFlags::IN))
+            .collect();
+        if polled.is_empty() {
+            thread::sleep(Duration::from_millis(50));
+        }
+        match poll(&mut polled, Some(&TICK)) {
+            Ok(_) | Err(Errno::INTR) => {}
+            Err(_) => thread::sleep(Duration::from_millis(50)),
+        }
+        let mut flags = polled.iter().map(|p| !p.revents().is_empty());
+        fds.map(|fd| fd.is_some() && flags.next().unwrap_or(false))
+    };
+    for (pipe, ready) in [out, err].into_iter().zip(ready) {
+        if ready {
+            pipe.read(log);
+        }
+    }
+}
+
+struct Pipe {
+    from: Option<Source>,
+    stream: Stream,
+    line: Vec<u8>,
+    skipped: usize,
+}
+
+enum Source {
+    Out(std::process::ChildStdout),
+    Err(std::process::ChildStderr),
+}
+
+impl Pipe {
+    fn new(from: Option<impl Into<Source>>, stream: Stream) -> Self {
+        Self {
+            from: from.map(Into::into),
+            stream,
+            line: Vec::new(),
+            skipped: 0,
+        }
+    }
+
+    fn fd(&self) -> Option<BorrowedFd<'_>> {
+        self.from.as_ref().map(|from| match from {
+            Source::Out(out) => out.as_fd(),
+            Source::Err(err) => err.as_fd(),
+        })
+    }
+
+    fn done(&self) -> bool {
+        self.from.is_none()
+    }
+
+    fn read(&mut self, log: &mut Log) {
+        let mut buffer = [0; 64 * 1024];
+        let read = match &mut self.from {
+            Some(Source::Out(out)) => out.read(&mut buffer),
+            Some(Source::Err(err)) => err.read(&mut buffer),
+            None => return,
+        };
+        match read {
+            Ok(0) | Err(_) => self.from = None,
+            Ok(n) => self.take(&buffer[..n], log),
+        }
+    }
+
+    fn take(&mut self, mut bytes: &[u8], log: &mut Log) {
+        while let Some(end) = bytes.iter().position(|b| *b == b'\n') {
+            self.add(&bytes[..end]);
+            self.finish(log);
+            bytes = &bytes[end + 1..];
+        }
+        self.add(bytes);
+    }
+
+    fn add(&mut self, bytes: &[u8]) {
+        if self.skipped > 0 || self.line.len() + bytes.len() > LONGEST_LINE {
+            self.skipped += self.line.len() + bytes.len();
+            self.line.clear();
+        } else {
+            self.line.extend_from_slice(bytes);
+        }
+    }
+
+    fn finish(&mut self, log: &mut Log) {
+        let line = std::mem::take(&mut self.line);
+        match std::mem::take(&mut self.skipped) {
+            0 if line.is_empty() => {}
+            0 => log.read(self.stream, &line),
+            n => log.write(
+                LineKind::Problem,
+                &format!("A line of {n} bytes was skipped"),
+            ),
+        }
+    }
+}
+
+impl From<std::process::ChildStdout> for Source {
+    fn from(out: std::process::ChildStdout) -> Self {
+        Self::Out(out)
+    }
+}
+
+impl From<std::process::ChildStderr> for Source {
+    fn from(err: std::process::ChildStderr) -> Self {
+        Self::Err(err)
+    }
+}
+
+struct Log {
+    reader: Box<dyn Reader>,
+    events: Sender<Event>,
+    kept: usize,
+}
+
+impl Log {
+    fn new(reader: Box<dyn Reader>, events: Sender<Event>) -> Self {
+        Self {
+            reader,
+            events,
+            kept: 0,
+        }
+    }
+
+    fn read(&mut self, stream: Stream, line: &[u8]) {
+        for line in self.reader.line(stream, line) {
+            self.write(line.kind, &line.text);
+        }
+    }
+
+    fn write(&mut self, kind: LineKind, text: &str) {
+        let text = plain(text.trim_end().as_bytes(), LONGEST_TEXT);
+        if text.is_empty() || self.kept > MOST_LINES {
+            return;
+        }
+        self.kept += 1;
+        let line = match self.kept > MOST_LINES {
+            true => LogLine::new(
+                LineKind::Orchard,
+                "The log is full. Later output is not kept.",
+            ),
+            false => LogLine { kind, text },
+        };
+        self.send(Event::Line(line));
+    }
+
+    fn send(&self, event: Event) {
+        // The Host may have stopped listening. The agent is watched all the same.
+        let _ = self.events.send(event);
+    }
+}

@@ -1,0 +1,528 @@
+//! Real processes and real kills. The program that plays the Host is this test file itself,
+//! started again with a role, so that it can be killed at each point.
+
+use std::{
+    env, fs,
+    io::{BufRead, BufReader, Write},
+    os::unix::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::mpsc::Receiver,
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
+use orchard_runner::{
+    Adapter, Assignment, Ended, Ending, Event, Failure, GuardCommand, Launch, LineKind, McpCommand,
+    Name, Recorded, Run, RunFolder, StandIn, State, Waiting, stop_recorded,
+};
+use tempfile::TempDir;
+
+const SECOND: Duration = Duration::from_secs(1);
+
+fn guard() -> GuardCommand {
+    GuardCommand {
+        program: env!("CARGO_BIN_EXE_orchard-guard").into(),
+        args: Vec::new(),
+    }
+}
+
+/// The checks need Node anyway, so it can play Orchard's MCP server here.
+fn node() -> PathBuf {
+    env::split_paths(&env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("node"))
+        .find_map(|program| program.canonicalize().ok())
+        .expect("Node is needed")
+}
+
+struct Stage {
+    dir: TempDir,
+}
+
+impl Stage {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        Self { dir }
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.path().canonicalize().unwrap().join(name)
+    }
+
+    fn prepare(&self, script: &str) -> (StandIn, Launch) {
+        self.prepare_run(script, 1)
+    }
+
+    fn prepare_run(&self, script: &str, generation: u64) -> (StandIn, Launch) {
+        for name in ["work", "scratch", "private"] {
+            fs::create_dir_all(self.path(name)).unwrap();
+        }
+        fs::write(self.path("script"), script).unwrap();
+        let adapter = StandIn {
+            program: env!("CARGO_BIN_EXE_orchard-stand-in").into(),
+            args: Vec::new(),
+            script: self.path("script"),
+        };
+        let private = self.path("private");
+        let run = RunFolder::open(&private, &Name::new("run-1").unwrap()).unwrap();
+        let token = run.write_token("a-secret-token").unwrap();
+        let assignment = Assignment {
+            folder: self.path("work"),
+            scratch: self.path("scratch"),
+            private,
+            run,
+            generation,
+            readable: Vec::new(),
+            task: "The task".into(),
+            mcp: McpCommand {
+                program: node(),
+                args: [
+                    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/orchard-mcp.mjs"),
+                    token.to_str().unwrap(),
+                    self.path("asked").to_str().unwrap(),
+                ]
+                .map(Into::into)
+                .into(),
+                tools: Vec::new(),
+            },
+            model: None,
+            effort: None,
+            path: "/usr/bin:/bin".into(),
+        };
+        let launch = adapter.prepare(&assignment).unwrap();
+        (adapter, launch)
+    }
+
+    fn start(&self, script: &str) -> (Run, Receiver<Event>) {
+        let (adapter, launch) = self.prepare(script);
+        let waiting = Waiting::start(&guard()).unwrap();
+        waiting.go(&launch, adapter.reader()).unwrap()
+    }
+}
+
+fn rest(events: &Receiver<Event>) -> (Vec<(LineKind, String)>, Ended) {
+    let mut lines = Vec::new();
+    loop {
+        match events.recv_timeout(20 * SECOND).expect("No ending arrived") {
+            Event::Line(line) => lines.push((line.kind, line.text)),
+            Event::Ended(ended) => return (lines, ended),
+        }
+    }
+}
+
+fn until(events: &Receiver<Event>, text: &str) {
+    loop {
+        match events
+            .recv_timeout(20 * SECOND)
+            .expect("The line did not arrive")
+        {
+            Event::Line(line) if line.text.contains(text) => return,
+            Event::Line(_) => {}
+            Event::Ended(ended) => panic!("Ended early: {ended:?}"),
+        }
+    }
+}
+
+fn wait_for(what: &str, done: impl Fn() -> bool) {
+    let end = Instant::now() + 15 * SECOND;
+    while !done() {
+        assert!(Instant::now() < end, "Waited too long: {what}");
+        sleep(Duration::from_millis(30));
+    }
+}
+
+/// A program that no other test, and no other copy of these tests, starts.
+fn nap(seconds: u32) -> String {
+    format!("/bin/sleep {seconds}.{}", std::process::id())
+}
+
+/// Whether exactly this command runs somewhere.
+fn alive(command: &str) -> bool {
+    let output = Command::new("/bin/ps")
+        .args(["-A", "-o", "stat=,command="])
+        .output();
+    String::from_utf8_lossy(&output.unwrap().stdout)
+        .lines()
+        .filter_map(|l| l.trim().split_once(char::is_whitespace))
+        .any(|(stat, running)| !stat.starts_with('Z') && running.trim() == command)
+}
+
+#[test]
+fn a_finished_run_reports_what_it_did() {
+    let stage = Stage::new();
+    let (_run, events) = stage.start("say Hello\nwrite a.txt text\nrun ls\nfinish");
+    let (lines, ended) = rest(&events);
+    assert_eq!(
+        lines,
+        [
+            (LineKind::Said, "Hello".into()),
+            (LineKind::Edited, "a.txt".into()),
+            (LineKind::Ran, "ls\nEnded with code 0".into()),
+        ]
+    );
+    assert_eq!(ended.ending, Ending::Finished);
+    assert!(ended.stopped.confirmed);
+    assert_eq!(
+        fs::read_to_string(stage.path("work/a.txt")).unwrap(),
+        "text\n"
+    );
+}
+
+/// Runs one of the scripts for the demo and returns its log, ending and tool calls.
+fn play(stage: &Stage, script: &str, generation: u64) -> (Vec<(LineKind, String)>, Ended, String) {
+    let _ = fs::remove_file(stage.path("asked"));
+    let (adapter, launch) = stage.prepare_run(script, generation);
+    let waiting = Waiting::start(&guard()).unwrap();
+    let (_run, events) = waiting.go(&launch, adapter.reader()).unwrap();
+    let (lines, ended) = rest(&events);
+    (
+        lines,
+        ended,
+        fs::read_to_string(stage.path("asked")).unwrap(),
+    )
+}
+
+#[test]
+fn the_demo_scripts_speak_to_orchard() {
+    let stage = Stage::new();
+    let (lines, ended, asked) = play(&stage, include_str!("../scripts/finish.txt"), 1);
+    assert_eq!(ended.ending, Ending::Finished, "{lines:?}");
+    assert!(asked.starts_with("token a-secret-token\nget_brief {}\n"));
+    assert!(asked.contains(r#""handled":["m1","m2"]"#), "{asked}");
+    assert!(asked.contains("finish_phase"));
+    assert!(lines.iter().any(|(kind, _)| *kind == LineKind::Edited));
+
+    let ask = include_str!("../scripts/ask.txt");
+    let (_, ended, asked) = play(&stage, ask, 1);
+    assert_eq!(ended.ending, Ending::Finished);
+    assert!(asked.contains("request_help") && !asked.contains("finish_phase"));
+    let (_, ended, asked) = play(&stage, ask, 3);
+    assert_eq!(ended.ending, Ending::Finished);
+    assert!(asked.contains("finish_phase") && !asked.contains("request_help"));
+
+    let (_, ended, _) = play(&stage, include_str!("../scripts/crash.txt"), 1);
+    assert!(format!("{:?}", ended.ending).contains("code 9"));
+    assert!(stage.path("work/unfinished.md").exists());
+}
+
+#[test]
+fn the_hanging_demo_can_only_be_forced() {
+    let stage = Stage::new();
+    let (run, events) = stage.start(include_str!("../scripts/hang.txt"));
+    until(&events, "not answer any more");
+    assert!(run.stop(SECOND).confirmed);
+}
+
+#[test]
+fn an_unknown_tool_or_step_shows_as_a_problem() {
+    let stage = Stage::new();
+    let (lines, ended, _) = play(&stage, "call approve {}\ndance", 1);
+    assert!(lines.contains(&(LineKind::Problem, "orchard approve: no such tool".into())));
+    assert!(format!("{:?}", ended.ending).contains("unknown step: dance"));
+}
+
+#[test]
+fn the_environment_is_only_what_is_listed() {
+    let stage = Stage::new();
+    let (adapter, mut launch) = stage.prepare("");
+    launch.program = "/bin/sh".into();
+    launch.args = vec!["-c".into(), "env > seen".into()];
+    let waiting = Waiting::start(&guard()).unwrap();
+    let (_run, events) = waiting.go(&launch, adapter.reader()).unwrap();
+    rest(&events);
+    let seen = fs::read_to_string(stage.path("work/seen")).unwrap();
+    let mut names: Vec<&str> = seen.lines().filter_map(|l| l.split('=').next()).collect();
+    names.retain(|n| !["PWD", "SHLVL", "_", "OLDPWD", "__CF_USER_TEXT_ENCODING"].contains(n));
+    let allowed = ["HOME", "USER", "LOGNAME", "LANG", "PATH", "TMPDIR"];
+    assert!(names.contains(&"PATH"));
+    assert!(names.iter().all(|n| allowed.contains(n)), "{names:?}");
+}
+
+#[test]
+fn a_crash_is_told_apart_from_a_finish() {
+    let stage = Stage::new();
+    let (_run, events) = stage.start("say Working\ncrash 7");
+    let (_, ended) = rest(&events);
+    let Ending::Failed { failure, detail } = ended.ending else {
+        panic!("{:?}", ended.ending)
+    };
+    assert_eq!(failure, Failure::Unknown);
+    assert!(detail.contains("code 7"), "{detail}");
+    assert!(ended.stopped.confirmed);
+}
+
+#[test]
+fn a_program_that_does_not_exist_is_a_failure() {
+    let stage = Stage::new();
+    let (adapter, mut launch) = stage.prepare("");
+    launch.program = "/does/not/exist".into();
+    let waiting = Waiting::start(&guard()).unwrap();
+    let (_run, events) = waiting.go(&launch, adapter.reader()).unwrap();
+    let (_, ended) = rest(&events);
+    assert!(format!("{:?}", ended.ending).contains("cannot start /does/not/exist"));
+}
+
+#[test]
+fn a_hanging_agent_that_ignores_signals_is_forced() {
+    let stage = Stage::new();
+    let (run, events) = stage.start(&format!("ignore-signals\nleave {}\nhang", nap(7101)));
+    until(&events, "left running");
+    assert!(alive(&nap(7101)));
+    let began = Instant::now();
+    let stopped = run.stop(SECOND);
+    assert!(stopped.confirmed, "{stopped:?}");
+    assert!(
+        began.elapsed() >= SECOND,
+        "It was forced without being asked first"
+    );
+    assert!(began.elapsed() < 8 * SECOND);
+    let (_, ended) = rest(&events);
+    assert_eq!((ended.ending, ended.stopped), (Ending::Stopped, stopped));
+    assert_eq!(run.recorded().state().unwrap(), State::Gone);
+    assert!(!alive(&nap(7101)));
+    assert_eq!(run.stop(SECOND), run.stop(SECOND));
+}
+
+#[test]
+fn a_leftover_that_holds_the_output_open_goes_with_the_agent() {
+    let stage = Stage::new();
+    let (_run, events) = stage.start(&format!("leave {}\nsay Bye\nfinish", nap(7202)));
+    let began = Instant::now();
+    let (_, ended) = rest(&events);
+    assert_eq!(ended.ending, Ending::Finished);
+    assert!(ended.stopped.confirmed);
+    assert!(began.elapsed() < 8 * SECOND);
+    assert!(!alive(&nap(7202)));
+}
+
+#[test]
+fn a_command_in_a_group_of_its_own_is_found_too() {
+    let stage = Stage::new();
+    let (adapter, mut launch) = stage.prepare("");
+    // Job control gives a background command its own group, as agent tools do.
+    launch.program = "/bin/bash".into();
+    let started = r#"echo '{"kind":"said","text":"started"}'"#;
+    let script = format!("set -m; {} & {started}; wait", nap(7303));
+    launch.args = vec!["-c".into(), script];
+    let waiting = Waiting::start(&guard()).unwrap();
+    let (run, events) = waiting.go(&launch, adapter.reader()).unwrap();
+    until(&events, "started");
+    assert!(alive(&nap(7303)));
+    assert!(run.stop(SECOND).confirmed);
+    assert!(!alive(&nap(7303)));
+}
+
+#[test]
+fn a_flood_and_garbage_are_bounded_and_the_ending_is_still_found() {
+    let stage = Stage::new();
+    let (_run, events) = stage.start("garbage 3000000\nsay \nflood 60000\nfinish");
+    let (lines, ended) = rest(&events);
+    assert_eq!(ended.ending, Ending::Finished);
+    assert_eq!(lines.len(), 5_001);
+    assert!(lines[0].1.contains("bytes was skipped"), "{}", lines[0].1);
+    assert_eq!(lines[5_000].0, LineKind::Orchard);
+}
+
+#[test]
+fn nothing_starts_without_go() {
+    let waiting = Waiting::start(&guard()).unwrap();
+    let recorded = waiting.recorded().clone();
+    assert_eq!(recorded.state().unwrap(), State::Running);
+    drop(waiting);
+    wait_for("the guard ends", || {
+        recorded.state().unwrap() == State::Gone
+    });
+}
+
+#[test]
+fn a_reused_number_is_never_stopped() {
+    let mut stranger = Command::new("/bin/sleep")
+        .arg("7404")
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let recorded = Recorded {
+        group: stranger.id(),
+        started: "Mon Jan 1 00:00:00 2024".into(),
+    };
+    assert_eq!(recorded.state().unwrap(), State::Reused);
+    assert!(stop_recorded(&recorded, SECOND).unwrap().confirmed);
+    assert!(
+        stranger.try_wait().unwrap().is_none(),
+        "A stranger was stopped"
+    );
+    stranger.kill().unwrap();
+    stranger.wait().unwrap();
+}
+
+#[test]
+fn a_group_without_its_guard_is_left_for_a_person() {
+    let mut leader = Command::new("/bin/sh")
+        .args(["-c", &format!("{} & echo ready; read x", nap(7505))])
+        .process_group(0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(leader.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let recorded = Recorded {
+        group: leader.id(),
+        started: "unknown".into(),
+    };
+    leader.kill().unwrap();
+    leader.wait().unwrap();
+    assert_eq!(recorded.state().unwrap(), State::Unsure);
+    let stopped = stop_recorded(&recorded, SECOND).unwrap();
+    assert!(!stopped.confirmed);
+    assert_eq!(stopped.left.len(), 1);
+    assert!(alive(&nap(7505)));
+    Command::new("/bin/kill")
+        .arg(stopped.left[0].to_string())
+        .status()
+        .unwrap();
+}
+
+/// Not a test. The Host in the tests below, which kill it.
+#[test]
+#[ignore = "started by other tests"]
+fn host_role() {
+    let Ok(role) = env::var("HOST_ROLE") else {
+        return;
+    };
+    let launch: Launch = serde_json::from_str(&env::var("HOST_LAUNCH").unwrap()).unwrap();
+    let record = PathBuf::from(env::var("HOST_RECORD").unwrap());
+    let waiting = Waiting::start(&guard()).unwrap();
+    let recorded = serde_json::to_string(waiting.recorded()).unwrap();
+    fs::write(record.with_extension("new"), recorded).unwrap();
+    fs::rename(record.with_extension("new"), &record).unwrap();
+    if role == "before-go" {
+        sleep(60 * SECOND);
+    }
+    let adapter = StandIn {
+        program: "/".into(),
+        args: Vec::new(),
+        script: "/".into(),
+    };
+    let (_run, events) = waiting.go(&launch, adapter.reader()).unwrap();
+    for _ in events {}
+    sleep(60 * SECOND);
+}
+
+struct Host {
+    child: Child,
+    recorded: Recorded,
+}
+
+impl Host {
+    fn start(role: &str, launch: &Launch, record: &Path) -> Self {
+        let child = Command::new(env::current_exe().unwrap())
+            .args(["host_role", "--exact", "--ignored", "--nocapture"])
+            .env("HOST_ROLE", role)
+            .env("HOST_LAUNCH", serde_json::to_string(launch).unwrap())
+            .env("HOST_RECORD", record)
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        wait_for("the Host records the guard", || record.exists());
+        let recorded = serde_json::from_slice(&fs::read(record).unwrap()).unwrap();
+        Self { child, recorded }
+    }
+
+    /// The hardest way to die: nothing of the Host's own can run.
+    fn kill(&mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+    }
+}
+
+#[test]
+fn a_host_killed_before_go_starts_nothing() {
+    let stage = Stage::new();
+    let (_, launch) = stage.prepare("write started.txt x\nhang");
+    let mut host = Host::start("before-go", &launch, &stage.path("record"));
+    host.kill();
+    wait_for("the guard ends", || {
+        host.recorded.state().unwrap() == State::Gone
+    });
+    assert!(!stage.path("work/started.txt").exists());
+}
+
+#[test]
+fn a_host_that_dies_while_saying_go_starts_nothing() {
+    let stage = Stage::new();
+    let (_, launch) = stage.prepare("write started.txt x\nfinish");
+    let line = serde_json::to_string(&launch).unwrap();
+    // The whole message without its end, and half of it.
+    for sent in [&line[..], &line[..line.len() / 2]] {
+        let mut child = Command::new(guard().program)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(sent.as_bytes()).unwrap();
+        drop(stdin);
+        assert!(child.wait().unwrap().success());
+        assert!(!stage.path("work/started.txt").exists());
+    }
+}
+
+#[test]
+fn a_host_killed_while_an_agent_works_takes_the_agent_with_it() {
+    let stage = Stage::new();
+    let (_, launch) = stage.prepare(&format!("leave {}\nwrite started.txt x\nhang", nap(7606)));
+    let mut host = Host::start("run", &launch, &stage.path("record"));
+    wait_for("the agent starts", || {
+        stage.path("work/started.txt").exists()
+    });
+    assert_eq!(host.recorded.state().unwrap(), State::Running);
+    host.kill();
+    wait_for("the group ends", || {
+        host.recorded.state().unwrap() == State::Gone
+    });
+    assert!(!alive(&nap(7606)));
+}
+
+#[test]
+fn a_host_killed_with_a_stubborn_agent_still_ends_it() {
+    let stage = Stage::new();
+    let (_, launch) = stage.prepare("ignore-signals\nwrite started.txt x\nhang");
+    let mut host = Host::start("run", &launch, &stage.path("record"));
+    wait_for("the agent starts", || {
+        stage.path("work/started.txt").exists()
+    });
+    host.kill();
+    // The next Host does not wait for the guard. It stops the recorded group itself.
+    let stopped = stop_recorded(&host.recorded, SECOND).unwrap();
+    assert!(stopped.confirmed, "{stopped:?}");
+    assert_eq!(host.recorded.state().unwrap(), State::Gone);
+}
+
+#[test]
+fn a_dropped_run_is_stopped() {
+    let stage = Stage::new();
+    let (run, events) = stage.start("say Here\nhang");
+    until(&events, "Here");
+    let recorded = run.recorded().clone();
+    drop((run, events));
+    wait_for("the group ends", || {
+        recorded.state().unwrap() == State::Gone
+    });
+}
+
+#[test]
+fn the_token_is_private_and_nowhere_else() {
+    use std::os::unix::fs::PermissionsExt;
+    let stage = Stage::new();
+    let run = RunFolder::open(&stage.path("private"), &Name::new("run-9").unwrap()).unwrap();
+    let token = run.write_token("a-secret-token").unwrap();
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&token), 0o600);
+    for folder in [token.parent().unwrap(), run.path(), &stage.path("private")] {
+        assert_eq!(mode(folder), 0o700);
+    }
+    run.write_token("another").unwrap();
+    assert_eq!(fs::read_to_string(&token).unwrap(), "another");
+}

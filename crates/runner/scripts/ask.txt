@@ -1,0 +1,16 @@
+# The first worker asks and ends its turn. The next one uses the answer and finishes.
+say I will read the brief first.
+call get_brief {}
+write notes.md Waiting for a name.
+call request_help {"kind": "clarification", "goal": "Write the notes", "situation": "The brief does not say how the file is called.", "ask": "Should the file be called notes.md?", "blocking": true, "safeDefault": "Keep notes.md"}
+say I asked a question. I stop here.
+finish
+
+== run 2
+say I continue with the answer.
+call get_brief {}
+call take_messages {}
+append notes.md The name is settled.
+call save_progress {"note": "Used the answer", "handled": "$ids"}
+call finish_phase {"summary": "Added notes.md under the agreed name", "gaps": []}
+finish

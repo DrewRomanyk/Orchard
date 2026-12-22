@@ -12,3 +12,8 @@ pub fn plain(bytes: &[u8], limit: usize) -> String {
     }
     kept
 }
+
+pub fn one_line(text: &str, limit: usize) -> String {
+    let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+    plain(line.trim().as_bytes(), limit)
+}

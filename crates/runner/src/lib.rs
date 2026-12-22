@@ -1,13 +1,23 @@
 //! Git, processes and agent tools for the Host. It keeps no state and knows no store.
 
+mod adapter;
 mod error;
 mod git;
 mod group;
+pub mod guard;
 mod private;
+mod run;
+pub mod stand_in;
 mod text;
 
+pub use adapter::{
+    Adapter, Assignment, Availability, Effort, Ending, Exit, Failure, Kind, LineKind, LogLine,
+    McpCommand, Reader, Reset, StandIn, Stream,
+};
 pub use error::{Error, Result};
 pub use git::{
     Aside, Branch, Changes, Commit, FileChange, Kept, LeftOut, Name, Project, Reason, Written, park,
 };
 pub use group::{Recorded, State, Stopped, stop_recorded};
+pub use private::RunFolder;
+pub use run::{Ended, Event, GuardCommand, Launch, Run, Waiting};
