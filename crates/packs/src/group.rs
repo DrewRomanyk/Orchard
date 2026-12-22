@@ -3,41 +3,41 @@
 use std::{
     io,
     process::{Child, Command, ExitStatus},
-    thread,
     time::{Duration, Instant},
 };
-
-/// Longer than Orchard's leash takes at most to end what a check left running, which is 13 seconds
-/// and the time to list processes.
-const PATIENCE: Duration = Duration::from_secs(25);
 
 pub(crate) struct Group {
     pub child: Child,
     ended: bool,
+    patience: Duration,
 }
 
 impl Group {
-    pub fn start(command: &mut Command) -> io::Result<Self> {
+    /// `patience` is how long it gets to end after it was asked to.
+    pub fn start(command: &mut Command, patience: Duration) -> io::Result<Self> {
         own_group(command);
         let child = command.spawn()?;
         Ok(Self {
             child,
             ended: false,
+            patience,
         })
     }
 
     /// Stop whatever is left of the group, then collect the program's exit status. A program that
     /// still runs is asked first, because a wrapper may have to end processes that only it knows.
+    /// `wait` is called again and again meanwhile. It has to read the output, or a program that
+    /// writes would wait for a reader, and to take a moment if there is none.
     ///
     /// The order matters. Until its status is collected, no other process can get the
     /// program's ID, so this cannot stop a stranger.
-    pub fn end(&mut self) -> io::Result<ExitStatus> {
+    pub fn end(&mut self, wait: &mut dyn FnMut()) -> io::Result<ExitStatus> {
         if !self.ended {
             if !self.has_exited() {
                 ask(&mut self.child);
-                let end = Instant::now() + PATIENCE;
+                let end = Instant::now() + self.patience;
                 while !self.has_exited() && Instant::now() < end {
-                    thread::sleep(Duration::from_millis(20));
+                    wait();
                 }
             }
             stop(&mut self.child);
@@ -54,7 +54,8 @@ impl Group {
 
 impl Drop for Group {
     fn drop(&mut self) {
-        let _ = self.end();
+        // Nobody holds the output any more, so writing to it fails instead of waiting.
+        let _ = self.end(&mut || std::thread::sleep(Duration::from_millis(20)));
     }
 }
 

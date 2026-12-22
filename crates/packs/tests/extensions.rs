@@ -327,7 +327,21 @@ fn nothing_it_started_survives_it() {
     let good = Script::new(10, &(child.to_owned() + &prints(&[PASS, DONE])));
     assert_eq!(values(&good.run().unwrap()), [("unit", "pass")]);
     let hung = Script::new(1, &(child.to_owned() + "trap '' TERM; sleep 300"));
-    assert!(matches!(hung.run().unwrap_err().why, Why::TimeLimit(_)));
+    let job = Job {
+        folder: hung.folder.path(),
+        request: &unit(),
+        wrapper: &[],
+        env: &[path()],
+        stop: &AtomicBool::new(false),
+    };
+    let started = Instant::now();
+    let patience = Duration::from_secs(2);
+    let result = hung
+        .extension
+        .run_with_patience(&job, patience, &mut |_| {});
+    assert!(matches!(result.unwrap_err().why, Why::TimeLimit(_)));
+    let took = started.elapsed().as_secs();
+    assert!((3..10).contains(&took), "killed after {took} seconds");
     for script in [good, hung] {
         let pid = fs::read_to_string(script.folder.path().join("child")).unwrap();
         assert!(ends(pid.trim()), "process {pid} is still there");
@@ -381,6 +395,19 @@ fn the_caller_can_end_a_run() {
     });
     assert_eq!(result.unwrap_err().why, Why::Stopped);
     assert!(started.elapsed() < Duration::from_secs(20));
+}
+
+/// A program that has much to say while it cleans up would wait for a reader.
+#[test]
+fn a_stopped_program_can_say_everything_and_end() {
+    let much = "trap 'yes ending | head -c 1000000 >&2; yes | head -c 1000000; exit 0' TERM\n\
+        while :; do sleep 0.05; done";
+    let script = Script::new(1, much);
+    let started = Instant::now();
+    let problem = script.run().unwrap_err();
+    assert_eq!(problem.why, Why::TimeLimit(Duration::from_secs(1)));
+    assert!(problem.log.contains("ending"));
+    assert!(started.elapsed() < Duration::from_secs(8));
 }
 
 /// More output is waiting when the run fails. Nobody hears of it any more.
