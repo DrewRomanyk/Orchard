@@ -2,16 +2,11 @@
 //! next and which accepted commits the owner's repository does not have yet.
 
 use orchard_core::{AccountKind, delivery::QUESTION};
-use sqlx::{Result, SqliteConnection};
+use sqlx::{Result, Row as _, SqliteConnection};
 
 use crate::{
-    Store,
-    commands::Tap,
-    projects::kind_name,
-    read::SaveView,
-    sessions::Role,
-    values::new_id,
-    workers::{Worker, is_active},
+    Store, commands::Tap, leads::may_act, projects::kind_name, read::SaveView, sessions::Role,
+    values::new_id, workers::Worker,
 };
 
 /// One tool call of a run. The bridge makes the ID and sends it again if it lost the reply.
@@ -78,6 +73,21 @@ pub struct NextCheck {
     pub name: String,
 }
 
+/// What a worker or a Lead reported about its own work.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FeedbackView {
+    pub id: String,
+    /// As JSON, in the form of the contract.
+    pub content: String,
+    pub at: String,
+    pub account: String,
+    pub phase: String,
+    pub phase_name: String,
+    /// Absent for a Lead, which works for the whole project.
+    pub task: Option<String>,
+    pub task_title: Option<String>,
+}
+
 /// An accepted commit that the owner's repository does not have yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Owed {
@@ -92,6 +102,18 @@ pub struct Owed {
     /// Why the last try failed. Empty if there was none.
     pub problem: String,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reported {
+    /// Kept, with this ID.
+    Kept(String),
+    /// This run has reported as much as it may.
+    TooMany,
+    Fenced,
+}
+
+/// The most feedback from one run.
+pub const MOST_FEEDBACK: i64 = 20;
 
 const MADE: &str = "SELECT c.tool, c.extra, c.save, s.files, c.result, c.request,
     coalesce(q.with_lead,0) AS with_lead, c.feedback
@@ -188,7 +210,8 @@ impl Store {
         if let Some(made) = made(&mut tx, worker, call.id).await? {
             return Ok(Begun::Before(made));
         }
-        if !is_active(&mut tx, worker).await? {
+        if !may_act(&mut tx, worker).await? {
+            tx.commit().await?;
             return Ok(Begun::Fenced);
         }
         // An earlier call that made nothing can no longer make anything.
@@ -391,17 +414,28 @@ impl Store {
         .await
     }
 
-    /// Keep feedback, as JSON, under the call that was begun for it. `None` if the worker is
-    /// fenced.
+    /// Keep feedback, as JSON, under the call that was begun for it.
     pub async fn keep_feedback(
         &self,
         worker: &Worker,
         call: &str,
         content: &str,
-    ) -> Result<Option<String>> {
+    ) -> Result<Reported> {
         let mut tx = self.write().await?;
-        if !is_active(&mut tx, worker).await? {
-            return Ok(None);
+        if !may_act(&mut tx, worker).await? {
+            tx.commit().await?;
+            return Ok(Reported::Fenced);
+        }
+        let earlier: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM feedback WHERE space=? AND phase=? AND generation=?",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_one(&mut *tx)
+        .await?;
+        if earlier >= MOST_FEEDBACK {
+            return Ok(Reported::TooMany);
         }
         let id = new_id(&mut tx, "f").await?;
         sqlx::query("INSERT INTO feedback(space,id,phase,generation,content) VALUES (?,?,?,?,?)")
@@ -423,7 +457,37 @@ impl Store {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(Some(id))
+        Ok(Reported::Kept(id))
+    }
+
+    /// Everything that was reported in a project, newest first.
+    pub async fn feedback(&self, space: &str, project: &str) -> Result<Vec<FeedbackView>> {
+        let rows = sqlx::query(
+            "SELECT f.id, f.content, f.at, w.account, p.id AS phase, p.name AS phase_name, p.task,
+                t.title AS task_title
+            FROM feedback f JOIN phases p ON p.space=f.space AND p.id=f.phase
+            JOIN runs w ON w.space=f.space AND w.phase=f.phase AND w.generation=f.generation
+            LEFT JOIN tasks t ON t.space=p.space AND t.id=p.task
+            WHERE f.space=? AND p.project=? ORDER BY f.at DESC, f.rowid DESC",
+        )
+        .bind(space)
+        .bind(project)
+        .fetch_all(&self.0)
+        .await?;
+        rows.iter()
+            .map(|row| {
+                Ok(FeedbackView {
+                    id: row.try_get("id")?,
+                    content: row.try_get("content")?,
+                    at: row.try_get("at")?,
+                    account: row.try_get("account")?,
+                    phase: row.try_get("phase")?,
+                    phase_name: row.try_get("phase_name")?,
+                    task: row.try_get("task")?,
+                    task_title: row.try_get("task_title")?,
+                })
+            })
+            .collect()
     }
 
     /// The oldest check of a project that waits, on a commit that is some phase's current save.
@@ -541,14 +605,57 @@ impl Store {
         Ok(recorded.rows_affected() == 1)
     }
 
+    /// A folder of this run was moved aside as it was. True if that is news.
+    pub async fn record_kept(&self, worker: &Worker) -> Result<bool> {
+        let recorded = sqlx::query(
+            "INSERT INTO kept(space,phase,generation) VALUES (?,?,?) ON CONFLICT DO NOTHING",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .execute(&self.0)
+        .await?;
+        Ok(recorded.rows_affected() == 1)
+    }
+
+    /// Every run whose folder was moved aside, as its phase and generation.
+    pub async fn kept(&self, space: &str) -> Result<Vec<(String, i64)>> {
+        sqlx::query_as("SELECT phase, generation FROM kept WHERE space=?")
+            .bind(space)
+            .fetch_all(&self.0)
+            .await
+    }
+
+    /// The last `limit` lines of a phase's log before one of them, or of all, oldest first.
+    pub async fn log_before(
+        &self,
+        space: &str,
+        phase: &str,
+        before: Option<i64>,
+        limit: i64,
+    ) -> Result<Vec<crate::LogLine>> {
+        let last: i64 = sqlx::query_scalar(
+            "SELECT coalesce(max(n),0) FROM (SELECT n FROM log_lines
+            WHERE space=?1 AND phase=?2 AND n<?3 ORDER BY n DESC LIMIT -1 OFFSET ?4)",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(before.unwrap_or(i64::MAX))
+        .bind(limit.max(0))
+        .fetch_one(&self.0)
+        .await?;
+        let mut lines = self.log_after(space, phase, last, limit).await?;
+        lines.retain(|line| before.is_none_or(|before| line.n < before));
+        Ok(lines)
+    }
+
     /// The Lead's newest run ended badly with logins of its own, and nobody looked at it yet.
     pub async fn lead_needs_review(&self, space: &str, project: &str) -> Result<bool> {
         sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM phases p JOIN workers w ON w.space=p.space
                 AND w.phase=p.id AND w.state='fenced' AND w.own_logins=1 AND w.reviewed_by IS NULL
             JOIN runs r USING(space,phase,generation)
-            WHERE p.space=? AND p.project=? AND p.task IS NULL AND r.ending IS NOT 'finished'
-            AND r.limited_until IS NULL)",
+            WHERE p.space=? AND p.project=? AND p.task IS NULL AND r.ending IS NOT 'finished')",
         )
         .bind(space)
         .bind(project)

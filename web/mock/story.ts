@@ -1,5 +1,5 @@
 import type {
-  Account, Design, DesignEdit, FileChange, HelpRequest, LogLine, Pack, Phase, PhaseStatus, Project, Run, Task,
+  Account, Design, DesignEdit, Feedback, FileChange, HelpRequest, LogLine, Pack, Phase, PhaseStatus, Project, Run, Task,
 } from "../src/api/types.ts";
 
 // A made-up evening of building Orchard with Orchard. Only the mock uses it.
@@ -15,8 +15,9 @@ export interface World {
   logs: Map<string, LogLine[]>;
   /** By exact commit or set-aside ref, or by phase for whatever its newest save is. */
   changes: Map<string, FileChange[]>;
-  wordings: Map<string, HelpRequest[]>;
   leadNotes: Map<string, FileChange[]>;
+  /** By project, newest first. */
+  feedback: Map<string, Feedback[]>;
   /** The first answer to this question finds that its wording has just changed. */
   trap?: string;
 }
@@ -119,27 +120,26 @@ export function story(now = Date.now()): World {
 
   const projects: Project[] = [
     {
-      id: "prj-orchard", name: "Orchard", repo: "/Users/drew/programming/orchard", base: "next", openTasks: 7,
+      id: "prj-orchard", name: "Orchard", repo: "/Users/drew/programming/orchard", git: "/Users/drew/programming/orchard/.git", base: "next", openTasks: 7,
       checks: [
         { name: "Repository checks", command: ["mise", "exec", "--", "node", "scripts/check.mjs"] },
         { name: "Recovery journey", command: ["cargo", "test", "--locked", "--test", "recovery"] },
       ],
       lead: {
-        accountId: "acc-codex", startsItself: true, status: "working", left: 7, needsReview: false,
+        accountId: "acc-codex", startsItself: true, status: "working", left: 7, needsReview: false, waiting: [],
         run: { generation: 4, accountId: "acc-codex", startedAt: ago(2), publication: 1, revision: 2 },
       },
     },
     {
-      id: "prj-pack", name: "Engineering pack", repo: "/Users/drew/programming/orchard-pack", base: "main", openTasks: 1,
+      id: "prj-pack", name: "Engineering pack", repo: "/Users/drew/programming/orchard-pack", git: "/Users/drew/programming/orchard/.git", base: "main", openTasks: 1,
       checks: [{ name: "Pack builds", command: ["uv", "run", "scripts/pack-engineering.py", "--check"] }],
-      lead: { accountId: "acc-claude", startsItself: false, status: "idle", left: 10, needsReview: false },
+      lead: { accountId: "acc-claude", startsItself: false, status: "idle", left: 10, needsReview: false, waiting: [] },
     },
   ];
 
   const texts: World["texts"] = new Map();
   const logs: World["logs"] = new Map();
   const changes: World["changes"] = new Map();
-  const wordings: World["wordings"] = new Map();
   const leadNotes: World["leadNotes"] = new Map();
   const tasks: Task[] = [];
 
@@ -216,6 +216,17 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
 `;
   const keepQuestion = ask({
     id: "req-keep", taskId: "t-aside", phaseId: "t-aside-build", version: 2, wordings: 2, revision: 2,
+    original: {
+      goal: "Finish the cleanup so set-aside edits do not pile up forever.",
+      ask: "aside refs retention?", situation: "refs/orchard/aside grows without bound. No TTL in r2. Need a policy before gc.",
+      recommendation: "TTL 30d", safeDefault: "Nothing is deleted, and this phase stays unfinished.",
+      attempts: ["Looked for a rule in the approved design", "Looked for an earlier answer in this project"],
+      options: [
+        { responseId: "keep-1a", label: "Drop on accept", consequence: "gc after the phase is accepted" },
+        { responseId: "keep-1b", label: "TTL 30d", consequence: "gc by age" },
+        { responseId: "keep-1c", label: "Move to object storage", consequence: "needs a service" },
+      ],
+    },
     goal: "Finish the cleanup so set-aside edits do not pile up forever.",
     situation: "Set-aside edits now survive a crash. The approved design does not say when they may be deleted. About 40 MB has collected in two weeks.",
     ask: "How long should set-aside edits be kept?",
@@ -228,20 +239,6 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     safeDefault: "Nothing is deleted, and this phase stays unfinished.",
     attempts: ["Looked for a rule in the approved design", "Looked for an earlier answer in this project"],
   });
-  const { leadNote: _, ...firstWording } = keepQuestion;
-  wordings.set("req-keep", [
-    {
-      ...firstWording, version: 1, with: "lead",
-      ask: "aside refs retention?", situation: "refs/orchard/aside grows without bound. No TTL in r2. Need a policy before gc.",
-      recommendation: "TTL 30d",
-      options: [
-        { responseId: "keep-1a", label: "Drop on accept", consequence: "gc after the phase is accepted" },
-        { responseId: "keep-1b", label: "TTL 30d", consequence: "gc by age" },
-        { responseId: "keep-1c", label: "Move to object storage", consequence: "needs a service" },
-      ],
-    },
-    keepQuestion,
-  ]);
   add({
     id: "t-aside", title: "Keep unfinished edits when a worker stops", age: 190, revisions: [aside.replace("\n- Name them by phase and worker.", ""), aside], approved: 2,
     outcome: "Nothing a stopped worker wrote is lost, and nothing half done slips into the next save.",
@@ -489,7 +486,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
       ],
       recommendation: "Sort by folder next.", safeDefault: "The phase waits.",
       answer: {
-        kind: "interpretation", responseId: "sort-1", label: "Sort by folder next", by: "Lead", at: ago(556),
+        kind: "interpretation", wording: 1, responseId: "sort-1", label: "Sort by folder next", by: "Lead", at: ago(556),
         note: "Same order on every computer.", basis: "Design r1, Acceptance 2: “Journeys are sorted by name.”",
       },
     })],
@@ -550,5 +547,14 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     patch: "--- /dev/null\n+++ b/notes/decisions.md\n@@ -0,0 +1,3 @@\n+Drew prefers a stable order over a fast one.\n+Deleting anything is Drew’s decision.\n+Branch names: orchard/<task>-<phase>.\n",
   }]);
 
-  return { owner: "Drew", projects, accounts, packs, tasks, texts, logs, changes, wordings, leadNotes, trap: "req-cost" };
+  const feedback: World["feedback"] = new Map([["prj-orchard", [
+    {
+      id: "fb-2", expected: "The brief names the programs that run here.", observed: "cargo was missing and nothing said so.",
+      impact: "Two tries and a workaround.", hypothesis: "The path of the sandbox is shorter than mine.", reproduction: "Run cargo --version as a worker.",
+      account: "Codex", at: ago(30), taskId: "t-late", taskTitle: "Refuse late saves", phaseId: "t-late-build", phaseName: "Build",
+    },
+    { id: "fb-1", expected: "A question names its task.", observed: "It named only the phase.", impact: "I had to look it up.", account: "Codex", at: ago(550) },
+  ]]]);
+
+  return { owner: "Drew", projects, accounts, packs, tasks, texts, logs, changes, leadNotes, feedback, trap: "req-cost" };
 }

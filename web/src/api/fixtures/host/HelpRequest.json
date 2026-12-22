@@ -5,10 +5,12 @@
       "at": "2026-12-21T22:20:00Z",
       "basis": "Publication 3, Scope",
       "by": "Drew",
+      "consequence": "Fewer interruptions.",
       "kind": "decision",
       "label": "Keep",
       "note": "For now.",
-      "responseId": "a"
+      "responseId": "a",
+      "wording": 1
     },
     "ask": "Wake a snoozed task?",
     "askedAt": "2026-12-21T22:20:00Z",
@@ -33,6 +35,23 @@
         "responseId": "a"
       }
     ],
+    "original": {
+      "ask": "Wake it?",
+      "attempts": [
+        "Read the design."
+      ],
+      "goal": "Quiet hours",
+      "options": [
+        {
+          "consequence": "Fewer interruptions.",
+          "label": "Keep",
+          "responseId": "a"
+        }
+      ],
+      "recommendation": "Keep",
+      "safeDefault": "Keep it snoozed.",
+      "situation": "The design does not say."
+    },
     "phaseId": "p-1",
     "publication": 3,
     "recommendation": "Keep",
@@ -44,7 +63,7 @@
     "taskId": "t-1",
     "version": 1,
     "with": "lead",
-    "wordings": 1
+    "wordings": 2
   },
   {
     "account": "Codex",
@@ -52,10 +71,12 @@
       "at": "2026-12-21T22:20:00Z",
       "basis": "Publication 3, Scope",
       "by": "Drew",
+      "consequence": "Fewer interruptions.",
       "kind": "interpretation",
       "label": "Keep",
       "note": "For now.",
-      "responseId": "a"
+      "responseId": "a",
+      "wording": 1
     },
     "ask": "Wake a snoozed task?",
     "askedAt": "2026-12-21T22:20:00Z",
@@ -80,6 +101,23 @@
         "responseId": "a"
       }
     ],
+    "original": {
+      "ask": "Wake it?",
+      "attempts": [
+        "Read the design."
+      ],
+      "goal": "Quiet hours",
+      "options": [
+        {
+          "consequence": "Fewer interruptions.",
+          "label": "Keep",
+          "responseId": "a"
+        }
+      ],
+      "recommendation": "Keep",
+      "safeDefault": "Keep it snoozed.",
+      "situation": "The design does not say."
+    },
     "phaseId": "p-1",
     "publication": 3,
     "recommendation": "Keep",
@@ -91,7 +129,7 @@
     "taskId": "t-1",
     "version": 1,
     "with": "lead",
-    "wordings": 1
+    "wordings": 2
   },
   {
     "account": "Codex",

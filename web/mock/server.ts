@@ -1,8 +1,8 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   Account, Answer, Approval, AskLead, Changed, Changes, Continue, HelpRequest, InboxItem, LogLine, Message, NewProject, NewRevision,
-  NewTask, Phase, Project, Refusal, Reopen, ResultDecision, SetBudget, SetLead, Start, Task, TaskSummary,
+  NewTask, Phase, Project, Refusal, Repository, Reopen, ResultDecision, SetBudget, SetLead, Start, Task, TaskSummary,
 } from "../src/api/types.ts";
 import { NEWEST, editOf, story, type World } from "./story.ts";
 
@@ -18,7 +18,14 @@ class Refused extends Error {
   }
 }
 
+/** Like the Host, never more lines than this at once. */
+const LOG_PAGE = 500;
+
 const outdated = (message: string) => new Refused("outdated", message);
+/** A question's words, as they were before the Lead changed them. */
+const asked = ({ goal, situation, ask, safeDefault, recommendation, attempts, options }: HelpRequest): HelpRequest["original"] =>
+  structuredClone({ goal, situation, ask, safeDefault, attempts, options, ...(recommendation === undefined ? {} : { recommendation }) });
+
 const found = <T>(value: T | undefined): T => {
   if (value === undefined) throw new Refused("not_found", "This is not here any more.");
   return value;
@@ -32,8 +39,14 @@ export class Mock {
   up = true;
   /** Drops every connection after its change was made, so the answer never arrives. */
   loseAnswers = false;
+  /** Folders that belong to a repository somewhere else. */
+  readonly elsewhere = new Map<string, string>();
   /** Holds every change for this long. */
   slow = 0;
+  /** Why the owner's repository takes no branch, as Git would say it. */
+  noBranch: string | undefined;
+  /** Whether it says that it is a demo. */
+  demo = false;
   /** What arrived, for tests. */
   readonly posts: { path: string; body: Record<string, unknown> }[] = [];
   readonly cursors: (string | undefined)[] = [];
@@ -100,7 +113,7 @@ export class Mock {
     const [r, task] = this.request(id);
     const option = found(r.options.find((o) => o.responseId === responseId));
     r.state = "answered";
-    r.answer = { kind: "interpretation", responseId, label: option.label, basis, by: "Lead", at: iso(), ...(note ? { note } : {}) };
+    r.answer = { kind: "interpretation", wording: r.wordings, responseId, label: option.label, consequence: option.consequence, basis, by: "Lead", at: iso(), ...(note ? { note } : {}) };
     this.#deliver(task, r.phaseId, "interpretation", `${r.ask} ${option.label}.`);
     this.#leadRests(task.projectId, "Answered a question.");
     this.changed([task.id], [task.projectId]);
@@ -108,9 +121,7 @@ export class Mock {
 
   leadPassesUp(id: string, next: Partial<HelpRequest> & { leadNote: string }): void {
     const [r, task] = this.request(id);
-    if (!this.world.wordings.has(id)) this.world.wordings.set(id, [structuredClone(r)]);
-    Object.assign(r, next, { with: "owner", version: r.version + 1, wordings: r.wordings + 1 });
-    this.world.wordings.get(id)!.push(structuredClone(r));
+    Object.assign(r, { original: r.original ?? asked(r) }, next, { with: "owner", version: r.version + 1, wordings: r.wordings + 1 });
     this.#leadRests(task.projectId, "Passed a question to you.");
     this.changed([task.id], [task.projectId]);
   }
@@ -164,12 +175,14 @@ export class Mock {
           add({ ...at, section: "needs_you", kind: "continue", title: name, detail: phase.waiting.at(-1)?.text ?? "Something waits for the next worker.", at: task.updatedAt });
         } else if (phase.status === "ready" && !edit) {
           add({ ...at, section: "needs_you", kind: "start", title: name, detail: `Design r${publication?.revision} is approved.`, at: task.updatedAt });
+        } else if (phase.delivery?.state === "failed") {
+          add({ ...at, section: "needs_you", kind: "branch", title: name, detail: phase.delivery.why!, at: task.updatedAt });
         } else if (phase.status === "working") {
           add({ ...at, section: "working", kind: "working", title: name, detail: `On ${this.#account(phase.run!.accountId).name}`, at: phase.run!.startedAt });
         }
       }
       for (const r of task.requests.filter((r) => r.answer?.kind === "interpretation")) {
-        add({ section: "settled", kind: "lead_answered", phaseId: r.phaseId, requestId: r.id, title: r.ask, detail: `${r.answer!.label}. ${task.title}`, at: r.answer!.at });
+        add({ section: "settled", kind: "lead_answered", phaseId: r.phaseId, requestId: r.id, title: r.ask, detail: r.answer!.label, at: r.answer!.at });
       }
       if (task.phaseDetails.every((p) => p.status === "done")) {
         add({ section: "settled", kind: "done", detail: "Every phase is accepted.", at: task.updatedAt });
@@ -195,17 +208,18 @@ export class Mock {
       const cookie = /(?:^|;\s*)orchard=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
       const csrf = cookie === undefined ? undefined : this.#sessions.get(cookie);
       if (url.pathname === "/api/session") {
-        if (method === "GET") return reply(200, csrf ? { signedIn: true, owner: this.world.owner, csrf } : { signedIn: false });
+        if (method === "GET") return reply(200, csrf ? { signedIn: true, owner: this.world.owner, csrf, ...(this.demo && { demo: true }) } : { signedIn: false });
         if (method === "DELETE") {
           if (cookie) this.#sessions.delete(cookie);
           return reply(200, { signedIn: false }, { "set-cookie": "orchard=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" });
         }
         const { code } = (await read(req)) as { code?: string };
+        if (csrf) return reply(200, { signedIn: true, owner: this.world.owner, csrf, ...(this.demo && { demo: true }) });
         if (code !== this.code) throw new Refused("forbidden", "That code does not work. It may be used up or older than 10 minutes.");
         const session = randomUUID();
         const token = randomUUID();
         this.#sessions.set(session, token);
-        return reply(200, { signedIn: true, owner: this.world.owner, csrf: token }, { "set-cookie": `orchard=${session}; Path=/; HttpOnly; SameSite=Strict` });
+        return reply(200, { signedIn: true, owner: this.world.owner, csrf: token, ...(this.demo && { demo: true }) }, { "set-cookie": `orchard=${session}; Path=/; HttpOnly; SameSite=Strict` });
       }
       if (!csrf) throw new Refused("signed_out", "Your session ended. Sign in again.");
       if (url.pathname === "/api/events") return this.#open(req, res);
@@ -243,7 +257,13 @@ export class Mock {
   #read(path: string[], query: URLSearchParams): unknown {
     const [kind, id = "", part, more] = path;
     const w = this.world;
-    const lines = (key: string) => (w.logs.get(key) ?? []).filter((l) => l.n > Number(query.get("after") ?? 0));
+    const lines = (key: string) => {
+      const all = w.logs.get(key) ?? [];
+      const after = query.get("after");
+      if (after !== null) return all.filter((l) => l.n > Number(after)).slice(0, LOG_PAGE);
+      return all.filter((l) => l.n < Number(query.get("before") ?? Infinity)).slice(-LOG_PAGE);
+    };
+    if (kind === "repository") return this.#repository(query.get("folder") ?? "");
     if (kind === "inbox") return { items: this.inbox() };
     if (kind === "accounts") return w.accounts;
     if (kind === "packs") return w.packs;
@@ -251,8 +271,9 @@ export class Mock {
       if (!id) return w.projects;
       this.project(id);
       if (part === "tasks") return w.tasks.filter((t) => t.projectId === id).map(summary);
+      if (part === "feedback") return w.feedback.get(id) ?? [];
       if (part === "lead" && more === "log") return lines(`lead ${id}`);
-      if (part === "lead" && more === "notes") return { from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: 0 } satisfies Changes;
+      if (part === "lead" && more === "notes") return { of: "now", from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: 0 } satisfies Changes;
     }
     if (kind === "tasks") {
       const task = this.task(id);
@@ -264,7 +285,6 @@ export class Mock {
       if (part === "log") return lines(id);
       if (part === "changes") return this.#changes(phase, query.get("of"));
     }
-    if (kind === "requests" && part === "wordings") return w.wordings.get(id) ?? [this.request(id)[0]];
     throw new Refused("not_found", "There is nothing at this address.");
   }
 
@@ -272,7 +292,7 @@ export class Mock {
     if (!of) throw new Refused("invalid", "Say which commit.");
     const aside = [phase.run, ...phase.history].some((run) => run?.setAside?.ref === of);
     const files = this.world.changes.get(of) ?? (of === phase.save?.commit ? (this.world.changes.get(phase.id) ?? []) : aside ? [] : undefined);
-    return { from: (aside ? phase.save?.commit : phase.baseCommit) ?? "nothing", to: of, files: found(files), more: 0 };
+    return { of, from: (aside ? phase.save?.commit : phase.baseCommit) ?? "nothing", to: aside ? commitOf(of) : of, files: found(files), more: 0 };
   }
 
   /** Makes one change and answers with the new state. A repeat only answers. */
@@ -317,9 +337,16 @@ export class Mock {
     return full(task);
   }
 
+  #repository(folder: string): Repository {
+    if (folder.includes("nowhere")) throw new Refused("invalid", `There is no folder ${folder}.`);
+    const git = this.elsewhere.get(folder);
+    return { git: git ?? `${folder}/.git`, inside: !git };
+  }
+
   #newProject(body: NewProject): Project {
     if (!body.repo.startsWith("/")) throw new Refused("invalid", "Enter the full path of the repository, starting with “/”.");
-    const project: Project = { id: `prj-${randomUUID()}`, name: body.name, repo: body.repo, base: body.base, checks: body.checks, openTasks: 0 };
+    if (body.git !== this.#repository(body.repo).git) throw outdated("This folder belongs to another repository than the one the page showed.");
+    const project: Project = { id: `prj-${randomUUID()}`, name: body.name, repo: body.repo, git: body.git, base: body.base, checks: body.checks, openTasks: 0 };
     this.world.projects.push(project);
     this.changed([], [project.id]);
     return project;
@@ -371,6 +398,12 @@ export class Mock {
     const open = task.requests.filter((r) => r.state === "open");
     const seen = (all: Approval["closes"]) => all.map((r) => `${r.id} ${r.version}`).join();
     if (before && seen(open) !== seen(body.closes)) throw outdated("The open questions changed after this was shown.");
+    if (before) {
+      const all = (now: string[], shown: string[]) => now.sort().join() === [...shown].sort().join();
+      const stops = task.phaseDetails.filter((p) => p.status === "working").map((p) => `${p.id} ${p.run?.generation}`);
+      if (!all(stops, body.stops.map((w) => `${w.phaseId} ${w.generation}`))) throw outdated("Another worker is at work than the page showed.");
+      if (!all(task.phaseDetails.filter((p) => p.status === "result").map((p) => p.result!.id), body.outdates)) throw outdated("Another result waits for you than the page showed.");
+    }
     design.publication = { number: body.publication + 1, revision: body.revision, by: this.world.owner, at: iso() };
     delete design.edit;
     for (const r of open) Object.assign(r, { state: "closed", closedBecause: `You approved r${body.revision}. If it still matters, the next worker asks again.` });
@@ -401,13 +434,11 @@ export class Mock {
   #answer(r: HelpRequest, task: Task, body: Answer): void {
     if (this.world.trap === r.id) {
       delete this.world.trap;
-      this.world.wordings.set(r.id, [structuredClone(r)]);
-      Object.assign(r, {
+      Object.assign(r, { original: asked(r) }, {
         version: 2, wordings: 2, leadNote: "I added what “breaks” means. The question is the same.",
         situation: r.situation + " “Breaks” means that something written for the old contract stops working.",
         options: r.options.map((o) => ({ ...o, responseId: o.responseId + "-v2" })),
       });
-      this.world.wordings.get(r.id)!.push(structuredClone(r));
       this.changed([task.id]);
       throw outdated("Your answer was not recorded. The question changed after this was shown. Read it again.");
     }
@@ -415,7 +446,11 @@ export class Mock {
     if (r.state !== "open" && !corrects) throw outdated("This question already has an answer.");
     if (body.version !== r.version) throw outdated("Your answer was not recorded. The question changed after this was shown. Read it again.");
     if (body.publication !== task.design.publication?.number) throw outdated("Your answer was not recorded. The design changed after this was shown.");
-    const option = body.responseId === undefined ? undefined : found(r.options.find((o) => o.responseId === body.responseId));
+    if (corrects) mayOutdate(found(task.phaseDetails.find((p) => p.id === r.phaseId)), body.outdates);
+    const number = body.wording ?? r.wordings;
+    if (number !== r.wordings && number !== 1) throw outdated("The question has other words now.");
+    const options = (number === r.wordings ? r : found(r.original)).options;
+    const option = body.responseId === undefined ? undefined : found(options.find((o) => o.responseId === body.responseId));
     if (!option && !body.note) throw new Refused("invalid", "Write what you want instead.");
     if (corrects) {
       const { label, note, at } = r.answer!;
@@ -424,8 +459,8 @@ export class Mock {
     r.state = "answered";
     r.with = "owner";
     r.answer = {
-      kind: "decision", label: option?.label ?? "None of these", by: this.world.owner, at: iso(),
-      ...(option ? { responseId: option.responseId } : {}), ...(body.note ? { note: body.note } : {}),
+      kind: "decision", wording: number, label: option?.label ?? body.note!, by: this.world.owner, at: iso(),
+      ...(option ? { responseId: option.responseId, consequence: option.consequence, ...(body.note ? { note: body.note } : {}) } : {}),
     };
     const phase = found(task.phaseDetails.find((p) => p.id === r.phaseId));
     if (phase.status !== "done") this.#deliver(task, r.phaseId, "decision", `${r.ask} ${option?.label ?? body.note}`);
@@ -442,7 +477,14 @@ export class Mock {
     }
     if (lead?.accountId !== body.accountId) throw outdated("The project has another Lead now.");
     if ((lead?.run?.generation ?? 0) !== body.generation) throw outdated("The Lead ran again after this was shown.");
-    if (!lead || lead.status === "working") throw new Refused("blocked", "The Lead is looking at another question.");
+    if (body.working !== (lead?.status === "working")) throw outdated("The Lead began or ended after this was shown.");
+    unseen(lead?.waiting ?? [], body.waiting ?? []);
+    if (!lead) throw new Refused("blocked", "This project has no Lead.");
+    if (lead.status === "working") {
+      Object.assign(r, { with: "lead", version: r.version + 1 });
+      lead.waiting.push({ id: `m-${r.id}`, kind: "question", text: r.ask, at: iso() });
+      return;
+    }
     if (lead.needsReview && !body.reviewed) throw new Refused("blocked", "Look at what the Lead did first.");
     r.with = "lead";
     r.version++;
@@ -469,11 +511,12 @@ export class Mock {
   #setLead(project: Project, body: SetLead): void {
     const { lead } = project;
     if (lead?.accountId !== body.was?.accountId || lead?.startsItself !== body.was?.startsItself) throw outdated("The Lead was changed after this was shown.");
+    if (lead?.status === "working" && lead.accountId !== body.accountId && lead.run?.generation !== body.working) throw outdated("The Lead began after this was shown.");
     if (!body.accountId) delete project.lead;
     else {
       const account = this.#account(body.accountId);
       if (body.startsItself && account.starts === "ask") throw new Refused("forbidden", `${account.name} never starts by itself.`);
-      const { detail: _, ...before } = project.lead ?? { status: "idle" as const, left: 10, needsReview: false };
+      const { detail: _, ...before } = project.lead ?? { status: "idle" as const, left: 10, needsReview: false, waiting: [] };
       project.lead = { ...before, accountId: account.id, startsItself: body.startsItself };
     }
     this.changed([], [project.id]);
@@ -488,6 +531,7 @@ export class Mock {
       if (b.generation !== (phase.run?.generation ?? 0)) throw outdated("Another worker already took this over.");
       if (b.baseCommit !== phase.baseCommit) throw outdated("It would start from another commit now.");
       if (!["ready", "stopped", "continue"].includes(phase.status)) throw outdated("This phase is already past that.");
+      unseen(phase.waiting, b.waiting);
       if ("reviewed" in b) {
         if (b.save !== (phase.save?.number ?? 0) || b.setAside !== phase.run?.setAside?.ref) throw outdated("The last worker left something newer than what was on your screen.");
         if (phase.needsReview && !b.reviewed) throw new Refused("blocked", "Look at what the last worker did first.");
@@ -511,7 +555,16 @@ export class Mock {
       this.#log(phase.id, "orchard", "You stopped the worker.");
       return;
     }
-    if (what === "notes") return this.#deliver(task, phase.id, "note", (body as { text: string }).text);
+    if (what === "notes") {
+      const b = body as { text: string; outdates?: string };
+      mayOutdate(phase, b.outdates);
+      return this.#deliver(task, phase.id, "note", b.text);
+    }
+    if (what === "branch") {
+      if (phase.status !== "done" || phase.result?.id !== (body as { resultId: string }).resultId) throw outdated("This is not the accepted result any more.");
+      phase.delivery = this.#delivery();
+      return;
+    }
     if (what === "checks") {
       const { commit } = body as { commit: string };
       if (commit !== phase.save?.commit) throw outdated("There is a newer save than the one on your screen.");
@@ -531,7 +584,12 @@ export class Mock {
       if (running) throw new Refused("blocked", `Stop ${running.name} first. It works from the commit you are reopening.`);
       const undone = later.filter((p) => p.result?.decision?.kind === "accepted");
       if (undone.map((p) => p.result!.id).join() !== b.undoes.join()) throw outdated("The later phases changed after this was shown.");
+      const key = (saves: Reopen["saves"]) => saves.map((s) => `${s.phaseId} ${s.number}`).sort().join();
+      if (key(later.flatMap((p) => (p.save ? [{ phaseId: p.id, number: p.save.number }] : []))) !== key(b.saves)) throw outdated("The later phases saved something after this was shown.");
+      const open = task.requests.filter((r) => r.state === "open" && later.some((p) => p.id === r.phaseId));
+      if (open.map((r) => `${r.id} ${r.version}`).sort().join() !== b.closes.map((r) => `${r.id} ${r.version}`).sort().join()) throw outdated("The later phases ask something else than the page showed.");
       for (const p of undone) delete p.result;
+      for (const p of [phase, ...undone]) delete p.delivery;
       this.#deliver(task, phase.id, "note", b.note);
       return this.#unblock(task);
     }
@@ -552,10 +610,15 @@ export class Mock {
       }
       if (!passed && !b.despiteChecks) throw new Refused("blocked", "A check failed or has no result for this commit. Confirm that you accept it anyway.");
       result.decision = { kind: "accepted", by: this.world.owner, at: iso() };
+      if (!phase.readOnly) phase.delivery = this.#delivery();
       phase.status = "done";
       return this.#unblock(task);
     }
     throw new Refused("not_found", "There is nothing at this address.");
+  }
+
+  #delivery(): NonNullable<Phase["delivery"]> {
+    return this.noBranch ? { state: "failed", why: this.noBranch } : { state: "delivered" };
   }
 
   #later(seconds: number, act: () => void): void {
@@ -590,6 +653,18 @@ export class Mock {
   }
 }
 
+/** A tap may only pass on what its screen showed. Results of checks are no instructions. */
+function unseen(waiting: Message[], shown: string[]): void {
+  if (waiting.some((m) => m.kind !== "check" && !shown.includes(m.id))) throw outdated("Something else waits for the next worker than the page showed.");
+}
+
+function mayOutdate(phase: Phase, shown: string | undefined): void {
+  const waits = phase.status === "result" ? phase.result?.id : undefined;
+  if (waits !== shown) throw outdated("Another result waits for you than the page showed.");
+}
+
+/** A set-aside ref names a commit, and the Host says which one. */
+const commitOf = (ref: string) => createHash("sha1").update(ref).digest("hex");
 const iso = () => new Date().toISOString();
 
 function summary(task: Task): TaskSummary {

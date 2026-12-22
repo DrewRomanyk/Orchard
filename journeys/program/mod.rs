@@ -170,16 +170,31 @@ impl Place {
 
     /// Changes Orchard's database while no Host runs, to make time pass.
     pub fn sql(&self, change: &str) {
+        self.in_database(async |database| {
+            let done = sqlx::query(change).execute(database).await.unwrap();
+            assert!(done.rows_affected() > 0);
+        });
+    }
+
+    /// What the database says, one text for each row.
+    pub fn rows(&self, question: &str) -> Vec<String> {
+        self.in_database(async |database| {
+            let rows = sqlx::query_scalar(question).fetch_all(database);
+            rows.await.unwrap()
+        })
+    }
+
+    fn in_database<T>(&self, work: impl AsyncFnOnce(&mut sqlx::SqliteConnection) -> T) -> T {
+        use sqlx::{ConnectOptions, Connection};
         let database = self.data().join("private/orchard.db");
         let runtime = tokio::runtime::Runtime::new().unwrap();
         runtime.block_on(async {
-            use sqlx::{ConnectOptions, Connection};
             let options = sqlx::sqlite::SqliteConnectOptions::new().filename(database);
             let mut database = options.connect().await.unwrap();
-            let done = sqlx::query(change).execute(&mut database);
-            assert!(done.await.unwrap().rows_affected() > 0);
+            let done = work(&mut database).await;
             database.close().await.unwrap();
-        });
+            done
+        })
     }
 }
 
@@ -238,12 +253,17 @@ impl Orchard {
     /// `point` names a place in the program where it kills itself with SIGKILL.
     pub fn start_and_die_at(place: &Place, point: Option<&str>) -> Self {
         let (data, scripts) = (place.data(), place.scripts());
-        let own = [
+        let packs = place.path("packs");
+        let mut own = vec![
             "--data".as_ref(),
             data.as_os_str(),
             "--stand-in".as_ref(),
             scripts.as_os_str(),
         ];
+        // Packs of the owner's own, if a case wrote any.
+        if packs.is_dir() {
+            own.extend(["--packs".as_ref(), packs.as_os_str()]);
+        }
         Self::serve(&own, point)
     }
 
@@ -369,6 +389,7 @@ impl Orchard {
         let project = json!({
             "name": "Bells",
             "repo": place.repo(),
+            "git": place.repo().join(".git"),
             "base": "main",
             "checks": checks,
         });
@@ -399,7 +420,9 @@ impl Orchard {
         let task = self.tap(&format!("/api/projects/{project}/tasks"), &task);
         let id = task["id"].as_str().unwrap();
         assert_eq!(phase(&task, "Implement")["status"], "blocked");
-        let approval = json!({ "revision": 1, "publication": 0, "closes": [] });
+        let approval = json!({
+            "revision": 1, "publication": 0, "closes": [], "stops": [], "outdates": [],
+        });
         let task = self.tap(&format!("/api/tasks/{id}/approve"), &approval);
         assert_eq!(phase(&task, "Implement")["status"], "ready");
         id.into()
@@ -528,8 +551,34 @@ pub fn start(task: &Value, name: &str) -> (String, Value) {
         "publication": task["design"]["publication"]["number"],
         "generation": phase["run"]["generation"].as_i64().unwrap_or(0),
         "baseCommit": phase["baseCommit"],
+        "waiting": waiting(phase),
     });
     (format!("/api/phases/{}/start", text(&phase["id"])), body)
+}
+
+/// The messages on screen that the next worker gets.
+pub fn waiting(phase: &Value) -> Vec<&Value> {
+    let waiting = phase["waiting"].as_array().unwrap().iter();
+    waiting.map(|message| &message["id"]).collect()
+}
+
+/// The approval of the newest revision, with everything on screen that it ends.
+pub fn approval(task: &Value) -> Value {
+    let phases = task["phaseDetails"].as_array().unwrap();
+    let working = phases.iter().filter(|phase| phase["status"] == "working");
+    let results = phases.iter().filter(|phase| phase["status"] == "result");
+    let open = task["requests"].as_array().unwrap().iter();
+    let open = open.filter(|request| request["state"] == "open");
+    json!({
+        "revision": task["design"]["latest"]["number"],
+        "publication": task["design"]["publication"]["number"].as_i64().unwrap_or(0),
+        "closes": open.map(|r| json!({ "id": r["id"], "version": r["version"] }))
+            .collect::<Vec<_>>(),
+        "stops": working
+            .map(|p| json!({ "phaseId": p["id"], "generation": p["run"]["generation"] }))
+            .collect::<Vec<_>>(),
+        "outdates": results.map(|p| &p["result"]["id"]).collect::<Vec<_>>(),
+    })
 }
 
 pub fn resume(task: &Value, name: &str) -> (String, Value) {

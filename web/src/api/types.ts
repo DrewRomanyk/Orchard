@@ -19,6 +19,8 @@ export interface Session {
   owner?: string;
   /** Send as `X-Orchard-CSRF` with every change. */
   csrf?: string;
+  /** Only stand-ins work here, and everything is gone when Orchard stops. */
+  demo?: boolean;
 }
 
 export interface Project {
@@ -26,12 +28,25 @@ export interface Project {
   name: string;
   /** Absolute path of a local git repository. */
   repo: string;
+  /**
+   * The repository that folder belonged to when the owner connected it. Orchard uses no other one,
+   * even if the folder leads to another one later.
+   */
+  git: string;
   /** Branch that new work starts from. */
   base: string;
   checks: CheckCommand[];
   openTasks: number;
   /** Absent means every question goes to the owner. */
   lead?: Lead;
+}
+
+/** Where a folder's branches really are. A `.git` file or link can name any repository. */
+export interface Repository {
+  /** Absolute real path. */
+  git: string;
+  /** If not, the owner has to confirm `git` before the folder is connected. */
+  inside: boolean;
 }
 
 /** Questions go to the project's Lead first. It cannot decide a design or give permission. */
@@ -45,6 +60,8 @@ export interface Lead {
   left: number;
   /** Asking it needs the owner to say they looked at what its last run did. */
   needsReview: boolean;
+  /** Questions it has not settled yet. Its next run gets them. */
+  waiting: Message[];
   /** Why a question would skip the Lead now, in plain words. */
   detail?: string;
 }
@@ -110,6 +127,18 @@ export interface SeenRequest {
   version: number;
 }
 
+/** A worker exactly as it was on screen. */
+export interface SeenWorker {
+  phaseId: Id;
+  generation: number;
+}
+
+/** A phase's newest save as it was on screen. */
+export interface SeenSave {
+  phaseId: Id;
+  number: number;
+}
+
 export interface Phase {
   id: Id;
   taskId: Id;
@@ -137,10 +166,19 @@ export interface Phase {
   checks: Check[];
   evidence: Evidence[];
   result?: PhaseResult;
+  /** Whether the owner's repository has `branch` with the accepted result. Absent before one is. */
+  delivery?: Delivery;
   /** Messages the next or current worker has not handled yet. */
   waiting: Message[];
   /** Set while a new worker cannot start, in plain words. */
   handoffBlocked?: string;
+}
+
+/** Orchard adds the branch itself, after the owner accepted. The worker has no part in it. */
+export interface Delivery {
+  state: "waiting" | "delivered" | "failed";
+  /** Why it failed, in plain words. */
+  why?: string;
 }
 
 export interface Run {
@@ -157,6 +195,8 @@ export interface Run {
   revision: number;
   /** Edits it left after its last save, kept apart. Read them with `changes?of=<ref>`. */
   setAside?: { ref: string; files: number };
+  /** A folder on this computer with everything it left, because no save could take all of it. */
+  kept?: string;
 }
 
 export interface Save {
@@ -200,7 +240,7 @@ export interface PhaseResult {
 export interface Message {
   id: Id;
   /** A decision is the owner's. An interpretation is the Lead's and never overrides the design. */
-  kind: "decision" | "interpretation" | "note" | "check" | "design";
+  kind: "decision" | "interpretation" | "note" | "check" | "design" | "question";
   text: string;
   at: string;
 }
@@ -218,10 +258,13 @@ export interface HelpRequest {
   leadNote?: string;
   /**
    * Goes up when anything about the question changes: its wording, its recommendation or who it is
-   * with. Send it back with every action on the question. Older wordings stay readable.
+   * with. Send it back with every action on the question.
    */
   version: number;
+  /** Counts from 1, which is the worker's own. */
   wordings: number;
+  /** The worker's own words, if the Lead put others in their place. */
+  original?: Pick<HelpRequest, "goal" | "situation" | "ask" | "safeDefault" | "recommendation" | "attempts" | "options">;
   /** What a permission question asks for. The Lead can never answer one that has this. */
   requestedScope?: string;
   goal: string;
@@ -240,8 +283,15 @@ export interface HelpRequest {
   /** An interpretation is the Lead's. It settles a routine question and decides nothing. */
   answer?: {
     kind: "decision" | "interpretation";
+    /** Which of the wordings it answers. */
+    wording: number;
+    /** Absent if none of the options was chosen, or there were none. */
     responseId?: Id;
+    /** The chosen option, or without one the words themselves. */
     label: string;
+    /** What the chosen option said would follow. */
+    consequence?: string;
+    /** What was said beside a chosen option. */
     note?: string;
     /** What the Lead based it on. */
     basis?: string;
@@ -257,7 +307,7 @@ export interface HelpRequest {
 export interface InboxItem {
   id: Id;
   section: "needs_you" | "working" | "waiting" | "settled";
-  kind: "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done";
+  kind: "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch";
   title: string;
   detail: string;
   taskId: Id;
@@ -305,6 +355,24 @@ export interface Workflow {
   phases: { name: string; purpose: string; proof: string; readOnly: boolean; skills: string[] }[];
 }
 
+/** What a worker or the Lead reported about its tools, its skills or Orchard itself. */
+export interface Feedback {
+  id: Id;
+  expected: string;
+  observed: string;
+  /** What it cost. */
+  impact: string;
+  reproduction?: string;
+  hypothesis?: string;
+  account: string;
+  at: string;
+  /** Where it came from. Absent if the Lead said it. */
+  taskId?: Id;
+  taskTitle?: string;
+  phaseId?: Id;
+  phaseName?: string;
+}
+
 export interface LogLine {
   n: number;
   at: string;
@@ -314,7 +382,10 @@ export interface LogLine {
 
 /** Says itself what it compares, so files can never be shown under another commit's name. */
 export interface Changes {
+  /** The commit or set-aside ref that was asked for, exactly as asked. */
+  of: string;
   from: string;
+  /** The commit that `of` names. */
   to: string;
   files: FileChange[];
   /** Files changed beyond the ones listed. */
@@ -349,6 +420,7 @@ export interface Refusal {
  * GET    /api/inbox                        Inbox
  * GET    /api/projects                     Project[]
  * POST   /api/projects           NewProject → Project
+ * GET    /api/repository?folder=x          Repository  To look at before connecting that folder
  * GET    /api/projects/:id/tasks           TaskSummary[]
  * POST   /api/projects/:id/tasks NewTask → Task
  * GET    /api/tasks/:id                    Task
@@ -358,20 +430,21 @@ export interface Refusal {
  * POST   /api/phases/:id/start   Start → Task
  * POST   /api/phases/:id/continue Continue → Task
  * POST   /api/phases/:id/stop    {generation} → Task
- * POST   /api/phases/:id/notes   {text, publication} → Task
+ * POST   /api/phases/:id/notes   {text, publication, outdates?} → Task
  * POST   /api/phases/:id/result  ResultDecision → Task
  * POST   /api/phases/:id/reopen  Reopen → Task
  * POST   /api/phases/:id/checks  {commit} → Task     Runs the checks again on that commit
- * GET    /api/phases/:id/log?after=n       LogLine[]
+ * POST   /api/phases/:id/branch  {resultId} → Task   Tries again now to add the accepted branch
+ * GET    /api/phases/:id/log               LogLine[]   The newest 500, oldest first. See below.
  * GET    /api/phases/:id/changes?of=x      Changes     x is one exact commit or set-aside ref. Never "the latest".
  * POST   /api/requests/:id/answer Answer → Task        Also corrects the Lead's interpretation
- * GET    /api/requests/:id/wordings        HelpRequest[], oldest first
  * POST   /api/requests/:id/take  {version} → Task    The owner takes it over from the Lead
  * POST   /api/requests/:id/ask-lead AskLead → Task     Starts the Lead for it, on the owner's tap
  * POST   /api/projects/:id/lead  SetLead → Project
  * POST   /api/projects/:id/lead/stop {generation} → Project
- * GET    /api/projects/:id/lead/log?after=n LogLine[]
+ * GET    /api/projects/:id/lead/log        LogLine[]   The same for the Lead
  * GET    /api/projects/:id/lead/notes      Changes
+ * GET    /api/projects/:id/feedback        Feedback[], newest first
  * GET    /api/accounts                     Account[]
  * POST   /api/accounts/:id/budget SetBudget → Account
  * GET    /api/packs                        Pack[]
@@ -380,6 +453,12 @@ export interface Refusal {
  * Every POST body except the sign-in also carries `requestId`, made by the client for one tap.
  * A repeat with the same ID changes nothing and answers with the current state. Otherwise a
  * POST is refused with "outdated" (HTTP 409) if the expected values no longer hold.
+ *
+ * `outdates` names a result that waits for the owner and that the change makes outdated. `waiting`
+ * names the messages that the next worker or the Lead gets. A result of a check never refuses a tap.
+ *
+ * A log answers with at most 500 lines at a time. `?after=n` asks for the ones after line n, and
+ * `?before=n` for the ones right before it. Line 1 is the first one.
  *
  * The event stream without a cursor first sends an empty `Changed`, which means load everything.
  * It also sends an event named "ping" every 15 seconds. A client that hears nothing for 40 seconds
@@ -399,6 +478,8 @@ export interface Command {
 export interface NewProject extends Command {
   name: string;
   repo: string;
+  /** `Repository.git` as it was on screen. Refused as outdated if the folder leads elsewhere now. */
+  git: string;
   base: string;
   checks: CheckCommand[];
 }
@@ -415,6 +496,8 @@ export interface SetLead extends Command {
   startsItself: boolean;
   /** The setting on screen before the change, or absent if there was no Lead. */
   was?: { accountId: Id; startsItself: boolean };
+  /** The generation of the Lead's run if one was going on. A change that would stop another one is refused. */
+  working?: number;
 }
 
 export interface NewTask extends Command {
@@ -435,6 +518,9 @@ export interface Approval extends Command {
   /** The publication number on screen, or 0. */
   publication: number;
   closes: SeenRequest[];
+  /** The workers this stops, and the undecided results it makes outdated. */
+  stops: SeenWorker[];
+  outdates: Id[];
 }
 
 export interface Start extends Command {
@@ -444,6 +530,7 @@ export interface Start extends Command {
   generation: number;
   /** The commit it would start from, as shown. */
   baseCommit: string;
+  waiting: Id[];
 }
 
 export interface Continue extends Start {
@@ -459,6 +546,9 @@ export interface AskLead extends Command {
   accountId: Id;
   /** The Lead's newest generation on screen, or 0. */
   generation: number;
+  /** That run was still going on, so the question goes to it and nothing starts. */
+  working: boolean;
+  waiting: Id[];
   /** The owner looked at what the Lead's last run did. */
   reviewed: boolean;
 }
@@ -468,6 +558,9 @@ export interface Reopen extends Command {
   resultId: Id;
   /** Accepted results of later phases that this undoes, as shown. */
   undoes: Id[];
+  /** Open questions and newest saves of later phases that this discards, as shown. */
+  closes: SeenRequest[];
+  saves: SeenSave[];
   note: string;
 }
 
@@ -486,7 +579,10 @@ export interface ResultDecision extends Command {
 export interface Answer extends Command {
   version: number;
   publication: number;
+  /** 1 answers what the worker asked in its own words. Absent for the newest wording. */
+  wording?: number;
   /** Absent for "none of these", which needs a note. */
   responseId?: Id;
   note?: string;
+  outdates?: Id;
 }

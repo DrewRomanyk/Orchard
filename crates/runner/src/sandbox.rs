@@ -5,9 +5,12 @@ use std::{
 };
 
 use crate::{
+    attempt::Attempt,
     error::{Result, failed, refused},
+    git::{remove, unique},
     group::spawning,
-    run::Launch,
+    leash::{ALONE, AROUND, INSIDE},
+    run::{GuardCommand, Launch},
 };
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
@@ -24,23 +27,25 @@ pub enum Unsandboxed {
 /// gets no network and can write to its own folders only.
 #[derive(Debug, Clone)]
 pub struct CheckRoom {
-    /// A clean copy of the exact commit, made for this check by [`crate::Project::copy`].
+    /// A clean copy of the exact commit, made for this check by [`crate::Project::copy`]. Take
+    /// this and the next two from a new [`crate::Attempt`].
     pub copy: PathBuf,
     /// Temporary files. Remove it with the copy.
     pub scratch: PathBuf,
-    /// Build output. Keep it between checks of one phase to save time. An earlier check can
-    /// change what a later one finds here, so never share it between phases.
+    /// Build output and caches. Only for this check: an earlier one could have put anything here.
     pub output: PathBuf,
     /// Orchard's private folder.
     pub private: PathBuf,
-    /// The only readable folders in the owner's home, such as [`toolchains`].
+    /// The only readable folders in the owner's home, such as those of a [`crate::Toolbox`].
     pub readable: Vec<PathBuf>,
     /// Lets a check talk to servers on this computer, which tests of a server need. It can then
     /// also reach other local services, so ask the owner. macOS cannot tell a server on this
     /// computer's own address from one on all addresses, so other computers in the same network
     /// can reach a check that listens on all of them while it runs.
     pub loopback: bool,
+    /// Both from a [`crate::Toolbox`].
     pub path: String,
+    pub env: Vec<(String, String)>,
 }
 
 impl CheckRoom {
@@ -64,22 +69,15 @@ impl CheckRoom {
         })
     }
 
-    /// Copies downloads the owner prepared for this project into the output folder, unless it has
-    /// some. For tools like `uv` that cannot use a cache they may not write to. Checks change
-    /// only the copy. `prepared` is laid out like `~/.cache`. Keep it small: it is copied for
-    /// every phase.
+    /// Copies downloads the owner prepared for this project into the output folder, in place of
+    /// whatever is there. For tools like `uv` that cannot use a cache they may not write to.
+    /// `prepared` is laid out like `~/.cache`. Keep it small: it is copied for every check.
     pub fn use_prepared(&self, prepared: &Path) -> Result<()> {
         if fs::canonicalize(&self.output).ok().as_ref() != Some(&self.output) {
             return refused("The output folder is missing or leads elsewhere");
         }
-        let cache = self.output.join("cache");
-        if fs::symlink_metadata(&cache).is_ok() {
-            return Ok(());
-        }
-        let new = self.output.join("cache.new");
-        if fs::symlink_metadata(&new).is_ok() {
-            fs::remove_dir_all(&new)?;
-        }
+        let new = self.output.join(format!("cache-{}", unique()));
+        remove(&new)?;
         let mut command = Command::new("/bin/cp");
         // Shares the blocks on disk where the file system can.
         command.arg(if cfg!(target_os = "macos") {
@@ -92,7 +90,54 @@ impl CheckRoom {
         if !spawning(output)?.wait()?.success() {
             return failed("The prepared downloads could not be copied");
         }
+        let cache = self.output.join("cache");
+        remove(&cache)?;
         Ok(fs::rename(new, cache)?)
+    }
+
+    /// The command, wrapped like [`CheckRoom::wrap`] and held by [`crate::leash`], so that nothing
+    /// it starts outlives it. `leash` is how to run [`crate::leash::main`], such as
+    /// `orchard leash`. Start it as the leader of a new group. To end it early, send SIGTERM to
+    /// that group and wait. Any exit code but the command's own means that there is no result.
+    pub fn leashed(
+        &self,
+        attempt: &Attempt,
+        leash: &GuardCommand,
+        program: &Path,
+        args: &[String],
+        without: Unsandboxed,
+    ) -> Result<Launch> {
+        let words = |half: &str, rest: &[&Path], args: &[String]| -> Result<Vec<String>> {
+            let mut all = leash.args.clone();
+            all.push(half.into());
+            for path in rest {
+                match path.to_str() {
+                    Some(path) => all.push(path.into()),
+                    None => return refused("Every path must be plain text"),
+                }
+            }
+            all.extend_from_slice(args);
+            Ok(all)
+        };
+        let has_sandbox = Path::new(SANDBOX_EXEC).is_file();
+        let (inside, half) = match has_sandbox {
+            true => {
+                let mut room = self.clone();
+                // It starts in the sandbox too, and is the only file there of its folder.
+                room.readable.push(leash.program.canonicalize()?);
+                let args = words(INSIDE, &[program], args)?;
+                (
+                    room.wrap(&room.readable[self.readable.len()], &args, without)?,
+                    AROUND,
+                )
+            }
+            false => (self.wrap(program, args, without)?, ALONE),
+        };
+        Ok(Launch {
+            program: leash.program.clone(),
+            args: words(half, &[&attempt.record(), &inside.program], &inside.args)?,
+            ..inside
+        })
     }
 
     fn sandboxed(&self, program: &Path, args: &[String]) -> Result<Vec<String>> {
@@ -181,33 +226,16 @@ impl CheckRoom {
             ("XDG_CONFIG_HOME", text(&self.output.join("config"))),
         ];
         list.extend(own.map(|(k, v)| (k.to_owned(), v)));
+        list.extend(self.env.iter().cloned());
         list
     }
-}
-
-/// Where Rust, Node and Python tools and their downloads usually are, as far as they exist here.
-/// Leaves out files beside them that hold logins, such as `~/.cargo/credentials.toml`.
-pub fn toolchains(home: &Path) -> Vec<PathBuf> {
-    [
-        ".cargo/bin",
-        ".cargo/registry",
-        ".cargo/git",
-        ".rustup",
-        ".local/share/mise",
-        ".local/share/uv",
-        ".local/share/pnpm",
-        ".npm/_cacache",
-        "Library/pnpm",
-        "Library/Caches/ms-playwright",
-    ]
-    .iter()
-    .filter_map(|name| fs::canonicalize(home.join(name)).ok())
-    .collect()
 }
 
 const PROFILE: &str = r#"(version 1)
 (deny default)
 (allow process-exec process-fork)
+; The leash tries every process there is. Each refusal would fill the owner's system log.
+(deny signal (with no-log))
 (allow process-info* signal (target same-sandbox))
 (allow sysctl-read)
 (allow system-socket (require-all (socket-domain AF_SYSTEM) (socket-protocol 2)))

@@ -4,8 +4,8 @@ use serde_json::{Map, Value, json};
 
 use super::{
     Adapter, Assignment, Availability, Ending, Exit, Failure, Kind, LineKind, LogLine, Reader,
-    Stream, Trouble, at, check, environment, failure, installed, instructions_stay_inside, probe,
-    ran, text,
+    Stream, Trouble, at, check, environment, failure, folded, installed, instructions_stay_inside,
+    probe, ran, reached_out, spellings, text,
 };
 use crate::{
     error::{Result, refused},
@@ -24,6 +24,50 @@ const CUSTOM: &[&str] = &[".agents", ".agent", "_agents", "_agent"];
 /// What may be in one of them. Hooks, MCP servers, plugins and lists that point to other
 /// folders can start programs outside the sandbox, and it runs them without asking.
 const HARMLESS: &[&str] = &["skills", "rules", "AGENTS.md", "GEMINI.md", ".DS_Store"];
+
+/// Tools that reach past the folder: to the web, to other agents, to the browser, or to a time
+/// after the run. The tool has no setting that leaves them out, but it asks a hook first.
+const OFF: &[&str] = &[
+    "browser_.*",
+    "capture_browser_.*",
+    "click_browser_pixel",
+    "define_subagent",
+    "delete_knowledge",
+    "execute_browser_javascript",
+    "generate_image",
+    "invoke_subagent",
+    "list_browser_pages",
+    "list_plugin_accounts",
+    "manage_inbox",
+    "manage_subagents",
+    "open_browser_url",
+    "read_browser_page",
+    "read_url_content",
+    "run_workflow",
+    "schedule",
+    "search_marketplace",
+    "search_web",
+    "send_message",
+];
+/// A hook that fails lets the tool run, so this needs nothing but the shell itself.
+const DENY: &str =
+    r#"echo '{"decision":"deny","reason":"Orchard does not allow this. Go on without it."}'"#;
+
+/// Tools that stay in the folder and need no more than their name in the log.
+const LOCAL: &[&str] = &[
+    "read_file",
+    "view_file",
+    "list_dir",
+    "find_by_name",
+    "grep_search",
+    "command_status",
+    "manage_task",
+    "send_command_input",
+    "wait",
+    "wait_5_seconds",
+    "finish",
+    "list_permissions",
+];
 
 impl Antigravity {
     pub fn installed(path: &str) -> Self {
@@ -159,6 +203,14 @@ impl Adapter for Antigravity {
             "antigravity/.agents/mcp_config.json",
             mcp.to_string().as_bytes(),
         )?;
+        let hooks = json!({ "orchard": { "PreToolUse": [{
+            "matcher": OFF.join("|"),
+            "hooks": [{ "type": "command", "command": DENY, "timeout": 10 }],
+        }]}});
+        run.write(
+            "antigravity/.agents/hooks.json",
+            hooks.to_string().as_bytes(),
+        )?;
         let settings = Self::settings(assignment).to_string();
         let settings = run.write("antigravity-settings.json", settings.as_bytes())?;
         let message = json!({ "event": "user", "message": { "content": assignment.task } });
@@ -202,18 +254,6 @@ impl Adapter for Antigravity {
     }
 }
 
-/// Every way to write a name that the disk takes for the same one.
-fn spellings(name: &str) -> Vec<String> {
-    name.chars().fold(vec![String::new()], |all, c| {
-        let mut same = vec![c, c.to_ascii_uppercase()];
-        // An old way to write s, which counts as the same letter. The names have no k.
-        same.extend((c == 's').then_some('\u{17f}'));
-        same.dedup();
-        let with = |c: char| all.iter().map(move |start| format!("{start}{c}"));
-        same.into_iter().flat_map(with).collect()
-    })
-}
-
 /// It has no command that only says whether it is signed in. Listing models needs a sign-in and
 /// asks no model anything.
 fn signed_out(program: &Path) -> Option<&'static str> {
@@ -227,30 +267,55 @@ fn signed_out(program: &Path) -> Option<&'static str> {
     }
 }
 
+/// It says that it only looks at the top of a project. This looks everywhere, in case it does more.
 fn customized(folder: &Path) -> Result<()> {
-    if fs::symlink_metadata(folder.join(".gemini")).is_ok() {
-        return refused("The project has a .gemini folder, which Antigravity could run code from");
-    }
-    for name in CUSTOM {
-        let custom = folder.join(name);
-        let Ok(facts) = fs::symlink_metadata(&custom) else {
-            continue;
-        };
-        if !facts.is_dir() {
-            return refused(format!("{name} in the project is not a plain folder"));
-        }
-        for entry in fs::read_dir(&custom)? {
-            let entry = entry?.file_name();
-            if !HARMLESS.iter().any(|ok| entry == *ok) {
+    fn walk(root: &Path, at: &Path) -> Result<()> {
+        for entry in fs::read_dir(at)? {
+            let entry = entry?;
+            let path = entry.path();
+            let shown = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .display()
+                .to_string();
+            let name = folded(&entry.file_name());
+            if name == ".git" {
+                continue;
+            }
+            if name == ".gemini" {
                 return refused(format!(
-                    "The project has {name}/{}. Antigravity would run what it names outside its \
-                     sandbox, without asking.",
-                    entry.to_string_lossy()
+                    "The project has {shown}, which Antigravity could run code from"
                 ));
             }
+            let is_folder = entry.file_type()?.is_dir();
+            if CUSTOM.contains(&&*name) {
+                if !is_folder {
+                    return refused(format!("{shown} in the project is not a plain folder"));
+                }
+                harmless(&path, &shown)?;
+            }
+            if is_folder {
+                walk(root, &path)?;
+            }
+        }
+        Ok(())
+    }
+    walk(folder, folder)?;
+    instructions_stay_inside(folder, &[CUSTOM, &["agents.md", "gemini.md"]].concat())
+}
+
+fn harmless(custom: &Path, shown: &str) -> Result<()> {
+    for entry in fs::read_dir(custom)? {
+        let entry = entry?.file_name();
+        if !HARMLESS.iter().any(|ok| entry == *ok) {
+            return refused(format!(
+                "The project has {shown}/{}. Antigravity would run what it names outside its \
+                 sandbox, without asking.",
+                entry.to_string_lossy()
+            ));
         }
     }
-    instructions_stay_inside(folder, &[CUSTOM, &["agents.md", "gemini.md"]].concat())
+    Ok(())
 }
 
 #[derive(Default)]
@@ -296,41 +361,51 @@ impl AntigravityReader {
                 let said = std::mem::take(&mut self.saying);
                 vec![LogLine::new(LineKind::Said, said)]
             }
-            "tool" if !active => vec![tool(step)],
+            "tool" if !active => tool(step),
             _ => Vec::new(),
         }
     }
 }
 
-fn tool(step: &Value) -> LogLine {
+fn tool(step: &Value) -> Vec<LogLine> {
     let name = at(step, "/tool_name");
     let input = &step["tool_info"]["parameters"];
     let error = at(step, "/tool_info/error/message");
-    if !error.is_empty() {
-        return LogLine::new(LineKind::Problem, format!("{name}: {error}"));
-    }
-    if let Some(tool) = name.strip_prefix("mcp_orchard_") {
-        return LogLine::new(LineKind::Orchard, format!("orchard {tool}"));
-    }
-    match name {
-        "run_command" => {
-            let output = at(step, "/tool_info/output");
-            ran(at(input, "/CommandLine"), code(output), output)
-        }
+    let own = name.strip_prefix("mcp_orchard_");
+    let line = match name {
+        _ if own.is_some() || name == "run_command" || LOCAL.contains(&name) => None,
         "write_file"
+        | "edit_file"
         | "write_to_file"
         | "replace_file_content"
         | "multi_replace_file_content"
-        | "sed_file" => {
+        | "sed_file"
+        | "notebook_edit" => None,
+        // Everything else counts as reaching out, also what a later version adds.
+        _ if error.is_empty() => Some(format!("It used {name}, which Orchard turns off")),
+        _ => Some(format!("It tried {name} and was refused: {error}")),
+    };
+    if let Some(what) = line {
+        return reached_out(&what, input);
+    }
+    if !error.is_empty() {
+        return vec![LogLine::new(LineKind::Problem, format!("{name}: {error}"))];
+    }
+    vec![match (own, name) {
+        (Some(tool), _) => LogLine::new(LineKind::Orchard, format!("orchard {tool}")),
+        (_, "run_command") => {
+            let output = at(step, "/tool_info/output");
+            ran(at(input, "/CommandLine"), code(output), output)
+        }
+        _ if LOCAL.contains(&name) => LogLine::new(LineKind::Ran, name),
+        _ => {
             let path = match at(input, "/Path") {
                 "" => at(input, "/TargetFile"),
                 path => path,
             };
             LogLine::new(LineKind::Edited, path)
         }
-        "invoke_subagent" => LogLine::new(LineKind::Problem, "It used a subagent"),
-        _ => LogLine::new(LineKind::Ran, name),
-    }
+    }]
 }
 
 /// The code is only given in words, on a line of its own.

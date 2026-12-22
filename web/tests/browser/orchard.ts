@@ -40,6 +40,16 @@ export const test = base.extend<{ orchard: Orchard }>({
   },
 });
 
+/** Opens the last worker's log and goes to its end, as the owner has to before they say they looked. */
+export async function readWorkerLog(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Open its log" }).click();
+  const log = page.getByRole("complementary");
+  await log.getByRole("button", { name: "Go to the end" }).click();
+  await expect(log.getByText(/The log of worker \d+ ends here/)).toBeInViewport();
+  const back = page.getByRole("button", { name: "Back to the task" });
+  if (await back.isVisible()) await back.click();
+}
+
 /** Finds what automated checks can find: names, headings, contrast, touch size and sideways scroll. */
 export async function audit(page: Page): Promise<void> {
   const found = await page.evaluate(() => {

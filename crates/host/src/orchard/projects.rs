@@ -1,12 +1,16 @@
 //! Orchard's own copy of each project, and the owner's repository beside it.
 
 use std::{
+    collections::BTreeSet,
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
-use orchard_runner::{Branch, Commit, Error, Project};
+use orchard_runner::{Branch, Chosen, Commit, Error, Project, Repository};
 use orchard_store::{LogKind, ProjectView, Worker};
+
+use tokio::time::timeout;
 
 use super::{Orchard, Reply, SPACE, fault, lock, places, runner, sentence, show};
 use crate::types::{CheckCommand, Problem, Refusal};
@@ -15,6 +19,9 @@ use crate::types::{CheckCommand, Problem, Refusal};
 /// is always read again.
 const FRESH: Duration = Duration::from_secs(3);
 
+/// How long a page waits for it.
+const SOON: Duration = Duration::from_secs(5);
+
 pub struct Head {
     read: Instant,
     commit: Option<String>,
@@ -22,24 +29,41 @@ pub struct Head {
 
 const MOST_CHECKS: usize = 32;
 
-/// What the owner typed, with the repository as a real path. Refuses odd cases in plain words.
-pub fn check_new(name: &str, repo: &str, checks: &[CheckCommand]) -> Reply<PathBuf> {
-    let refuse = |why: String| Err(Refusal::new(Problem::Invalid, why));
-    if name.trim().is_empty() || name.chars().count() > 100 {
-        return refuse("Give the project a name of at most 100 characters.".into());
-    }
+fn refuse<T>(why: impl Into<String>) -> Reply<T> {
+    Err(Refusal::new(Problem::Invalid, why))
+}
+
+/// The real path of a folder the owner typed. Refuses odd cases in plain words.
+pub fn real_folder(repo: &str) -> Reply<PathBuf> {
     let path = Path::new(repo);
     if !path.is_absolute() {
-        return refuse("Enter the full path of the repository, starting with \"/\".".into());
+        return refuse("Enter the full path of the repository, starting with \"/\".");
     }
     let Ok(real) = path.canonicalize() else {
         return refuse(format!("There is no folder {repo}."));
     };
     if real.to_str().is_none() {
-        return refuse("The repository's path has characters Orchard cannot keep.".into());
+        return refuse("The repository's path has characters Orchard cannot keep.");
     }
     if !real.join(".git").exists() && !real.join("HEAD").is_file() {
         return refuse(format!("{repo} is not the top folder of a git repository."));
+    }
+    Ok(real)
+}
+
+/// The repository a folder belongs to. Runs nothing of it.
+pub fn repository_of(folder: &Path) -> Reply<Repository> {
+    let found = Repository::of(folder)
+        .map_err(|error| Refusal::new(Problem::Invalid, sentence(&error.to_string())))?;
+    match found.git.to_str() {
+        Some(_) => Ok(found),
+        None => refuse("The repository's path has characters Orchard cannot keep."),
+    }
+}
+
+pub fn check_new(name: &str, checks: &[CheckCommand]) -> Reply<()> {
+    if name.trim().is_empty() || name.chars().count() > 100 {
+        return refuse("Give the project a name of at most 100 characters.");
     }
     if checks.len() > MOST_CHECKS {
         return refuse(format!("A project has at most {MOST_CHECKS} checks."));
@@ -47,7 +71,7 @@ pub fn check_new(name: &str, repo: &str, checks: &[CheckCommand]) -> Reply<PathB
     for (n, check) in checks.iter().enumerate() {
         let plain = |text: &str| !text.trim().is_empty() && !text.chars().any(char::is_control);
         if !plain(&check.name) || check.name.chars().count() > 100 {
-            return refuse("Each check needs a name of at most 100 characters.".into());
+            return refuse("Each check needs a name of at most 100 characters.");
         }
         if checks[..n].iter().any(|other| other.name == check.name) {
             return refuse(format!("Two checks are called {}.", check.name));
@@ -59,7 +83,27 @@ pub fn check_new(name: &str, repo: &str, checks: &[CheckCommand]) -> Reply<PathB
             ));
         }
     }
-    Ok(real)
+    Ok(())
+}
+
+/// The owner's repository, unless the folder leads to another one than they connected.
+fn connected<'a>(repo: &'a Path, git: &'a Path) -> orchard_runner::Result<Chosen<'a>> {
+    let now = Repository::of(repo)?.git;
+    if now != git {
+        return Err(Error::Refused(format!(
+            "{} belongs to the repository at {} now. You connected the one at {}, so Orchard \
+             neither reads this one nor adds anything to it. Put the folder back as it was, or \
+             add it as a new project",
+            repo.display(),
+            now.display(),
+            git.display()
+        )));
+    }
+    // The runner looks once more, and accepts only this path.
+    Ok(Chosen {
+        folder: repo,
+        confirmed: Some(git),
+    })
 }
 
 impl Orchard {
@@ -86,12 +130,18 @@ impl Orchard {
 
     /// Tries the repository and its branch in a copy that is thrown away, so a mistake leaves
     /// nothing behind.
-    pub(super) async fn try_repository(&self, repo: PathBuf, base: String) -> Reply<()> {
+    pub(super) async fn try_repository(
+        &self,
+        repo: PathBuf,
+        git: PathBuf,
+        base: String,
+    ) -> Reply<()> {
         let trial = format!("trial-{}", crate::secret::random::<8>());
         let folder = self.places.project(&trial);
         runner(move || {
-            let tried = Project::open(&folder).and_then(|trial| trial.fetch_base(&repo, &base));
-            places::remove(&folder)?;
+            let tried = Project::open(&folder)
+                .and_then(|trial| trial.fetch_base(connected(&repo, &git)?, &base));
+            orchard_runner::remove(&folder)?;
             tried.map(|_| ())
         })
         .await
@@ -100,14 +150,22 @@ impl Orchard {
 
     /// Reads the newest commit of the base branch from the owner's repository, now.
     pub(super) async fn read_head(&self, project: &ProjectView) -> Reply<String> {
-        let _reading = self.reading_head.lock().await;
+        let reading = self.reading(&project.id);
+        let _reading = reading.lock().await;
         self.read_head_now(project).await
+    }
+
+    /// Git refuses to read a branch twice at once. Other projects never wait for this one.
+    fn reading(&self, project: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut reading = lock(&self.reading_head);
+        reading.entry(project.into()).or_default().clone()
     }
 
     async fn read_head_now(&self, project: &ProjectView) -> Reply<String> {
         let copy = self.copy_of(&project.id).await?;
-        let (repo, base) = (PathBuf::from(&project.repo), project.base.clone());
-        let read = runner(move || copy.fetch_base(&repo, &base)).await;
+        let (repo, git) = (PathBuf::from(&project.repo), PathBuf::from(&project.git));
+        let base = project.base.clone();
+        let read = runner(move || copy.fetch_base(connected(&repo, &git)?, &base)).await;
         let commit = read.map(|commit| commit.as_str().to_owned());
         let head = Head {
             read: Instant::now(),
@@ -117,8 +175,17 @@ impl Orchard {
         commit
     }
 
-    /// The same for showing it, at most a few seconds old. `None` if it cannot be read.
+    /// The same for showing it, at most a few seconds old. `None` if it cannot be read, or not
+    /// soon. It is then shown when it is there.
     pub(super) async fn head(&self, project: &ProjectView) -> Option<String> {
+        let read = {
+            let (project, orchard) = (project.clone(), self.clone());
+            tokio::spawn(async move { orchard.shown_head(&project).await })
+        };
+        timeout(SOON, read).await.ok()?.ok()?
+    }
+
+    async fn shown_head(&self, project: &ProjectView) -> Option<String> {
         let known = || {
             let heads = lock(&self.heads);
             let head = heads.get(&project.id)?;
@@ -127,7 +194,8 @@ impl Orchard {
         if let Some(head) = known() {
             return head;
         }
-        let _reading = self.reading_head.lock().await;
+        let reading = self.reading(&project.id);
+        let _reading = reading.lock().await;
         // Another page may have read it meanwhile.
         if let Some(head) = known() {
             return head;
@@ -140,9 +208,9 @@ impl Orchard {
         let tasks = self.store.tasks(SPACE).await?;
         let task = tasks.into_iter().find(|t| t.id == task);
         let task = task.ok_or_else(|| super::nothing_here("task"))?;
-        let phase = task.phases.iter().find(|p| p.id == phase);
-        let phase = phase.ok_or_else(|| super::nothing_here("phase"))?;
-        let (task, phase) = show::branch_parts(&task.id, &task.title, &phase.name);
+        let position = task.phases.iter().position(|p| p.id == phase);
+        let position = position.ok_or_else(|| super::nothing_here("phase"))?;
+        let (task, phase) = show::branch_parts(&task, position);
         Ok(Branch::new(&places::name(&task)?, &places::name(&phase)?))
     }
 
@@ -181,12 +249,25 @@ impl Orchard {
         runner(move || copy.move_branch(&branch, Some(&Commit::parse(&at)?), &to)).await
     }
 
-    /// Adds every accepted commit that is still missing to the owner's repository, as a branch.
-    pub(super) async fn give_accepted(&self) {
+    /// Adds every accepted commit that is still missing to the owners' repositories, as branches.
+    pub(super) async fn give_all_accepted(&self) {
+        let owed = self.store.owed(SPACE).await.unwrap_or_default();
+        let projects: BTreeSet<_> = owed.into_iter().map(|owed| owed.project).collect();
+        let giving = projects.into_iter().map(|project| {
+            // One slow repository keeps no other project waiting.
+            self.spawn(|orchard| async move { orchard.give_accepted(&project).await })
+        });
+        for one in giving.collect::<Vec<_>>() {
+            let _ = one.await;
+        }
+    }
+
+    /// The same for one project.
+    pub(super) async fn give_accepted(&self, project: &str) {
         let Ok(owed) = self.store.owed(SPACE).await else {
             return;
         };
-        for owed in owed {
+        for owed in owed.into_iter().filter(|owed| owed.project == project) {
             let given = self.give(&owed).await;
             fault::point("accept given");
             let problem = given.err().map(|refusal| refusal.message);
@@ -227,8 +308,9 @@ impl Orchard {
         let copy = self.copy_of(&owed.project).await?;
         let commit = Commit::parse(&owed.commit)?;
         let before = owed.before.as_deref().map(Commit::parse).transpose()?;
-        let repo = PathBuf::from(project.repo);
-        runner(move || copy.accept(&repo, &branch, &commit, before.as_ref())).await
+        let (repo, git) = (PathBuf::from(project.repo), PathBuf::from(project.git));
+        runner(move || copy.accept(connected(&repo, &git)?, &branch, &commit, before.as_ref()))
+            .await
     }
 }
 
@@ -254,12 +336,15 @@ mod tests {
             command: command.iter().map(|word| (*word).into()).collect(),
         };
         let test = check("test", &["true"]);
+        let try_new = |name: &str, repo: &str, checks: &[CheckCommand]| {
+            check_new(name, checks).and_then(|()| real_folder(repo))
+        };
         let refused = |name: &str, repo: &str, checks: &[CheckCommand], why: &str| {
-            let refusal = check_new(name, repo, checks).unwrap_err();
+            let refusal = try_new(name, repo, checks).unwrap_err();
             assert_eq!(refusal.error, Problem::Invalid);
             assert!(refusal.message.contains(why), "{}", refusal.message);
         };
-        assert!(check_new("Radio", repo, std::slice::from_ref(&test)).is_ok());
+        assert!(try_new("Radio", repo, std::slice::from_ref(&test)).is_ok());
         refused(" ", repo, &[], "a name");
         refused("Radio", "repo", &[], "full path");
         refused("Radio", "/no/such/folder", &[], "no folder");

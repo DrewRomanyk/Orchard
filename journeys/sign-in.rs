@@ -62,7 +62,10 @@ async fn the_owner_signs_in_acts_and_signs_out() {
     );
     assert_eq!(
         host.desk.done(),
-        ["phase_log p 7", "Drew set_budget a tap-1"]
+        [
+            "phase_log p LogPart { after: Some(7), before: None }",
+            "Drew set_budget a tap-1"
+        ]
     );
 
     let bye = host.ask("DELETE", "/api/session", &signed, "").await;
@@ -127,22 +130,60 @@ async fn a_code_works_once_and_only_the_newest_one() {
 }
 
 #[tokio::test]
-async fn guessing_locks_the_code() {
+async fn wrong_codes_never_cost_the_owner_theirs() {
     let host = host();
+    let wrong = host.door.wrong_codes();
     let code = host.door.new_code();
-    for _ in 0..4 {
+    for _ in 0..50 {
         assert_eq!(host.try_code("0").await.refusal(), "signed_out");
     }
+    assert_eq!(*wrong.borrow(), 50);
     assert_eq!(host.try_code(&code).await.status, 200);
+}
 
+#[tokio::test]
+async fn a_link_opened_while_signed_in_is_used_up_and_changes_nothing() {
+    let host = host();
+    let owner = host.sign_in().await;
+    let signed = host.signed(&owner);
     let code = host.door.new_code();
-    let wrong = host.try_code("0").await.body;
-    for _ in 0..4 {
-        host.try_code("0").await;
+    let body = json!({ "code": code }).to_string();
+    let again = host.ask("POST", "/api/session", &signed, &body).await;
+    assert_eq!((again.status, again.header("set-cookie")), (200, None));
+    assert_eq!(again.json()["csrf"], owner.csrf);
+    assert_eq!(host.try_code(&code).await.status, 401);
+    assert_eq!(host.ask("GET", "/api/inbox", &signed, "").await.status, 200);
+}
+
+#[tokio::test]
+async fn strangers_cannot_keep_the_owner_or_a_worker_out() {
+    let host = Running::start(Limits {
+        strangers: 4,
+        connections: 6,
+        ..Limits::default()
+    });
+    let signed = host.signed(&host.sign_in().await);
+    let bearer = format!("Bearer {WORKER}");
+    let worker = [("Host", host.address()), ("Authorization", bearer)];
+    let mut stream = Events::open(&host, &signed, None).await;
+    // Someone opens many connections and never says anything.
+    let mut silent = vec![];
+    for _ in 0..40 {
+        silent.push(host.connect().await);
     }
-    let locked = host.try_code(&code).await;
-    assert_eq!((locked.status, &locked.body), (401, &wrong));
-    host.sign_in().await;
+    let first = silent.remove(0);
+    let closed = timeout(Duration::from_secs(5), read_answer_of_nobody(first)).await;
+    assert_eq!(closed.expect("the oldest one stayed"), 0);
+    assert_eq!(host.ask("GET", "/api/inbox", &signed, "").await.status, 200);
+    let tools = host.ask("GET", "/worker/tools", &worker, "");
+    assert_eq!(tools.await.status, 200);
+    // The owner's open page stayed through all of it.
+    host.feed.changed(task("t1"));
+    stream.until(r#""tasks":["t1"]"#).await;
+}
+
+async fn read_answer_of_nobody(mut stream: TcpStream) -> usize {
+    stream.read(&mut [0; 16]).await.unwrap_or(0)
 }
 
 #[tokio::test]
@@ -429,19 +470,26 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 28] = [
+const DOES: [(&str, &str); 30] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
     ("GET /api/packs", ""),
+    ("GET /api/repository", "repository c1"),
     ("GET /api/projects/:id/tasks", "project_tasks x"),
-    ("GET /api/projects/:id/lead/log", "lead_log x 7"),
+    (
+        "GET /api/projects/:id/lead/log",
+        "lead_log x LogPart { after: None, before: None }",
+    ),
     ("GET /api/projects/:id/lead/notes", "lead_notes x"),
+    ("GET /api/projects/:id/feedback", "feedback x"),
     ("GET /api/tasks/:id", "task x"),
     ("GET /api/tasks/:id/design/:revision", "design_revision x 1"),
-    ("GET /api/phases/:id/log", "phase_log x 7"),
+    (
+        "GET /api/phases/:id/log",
+        "phase_log x LogPart { after: None, before: None }",
+    ),
     ("GET /api/phases/:id/changes", "changes x c1"),
-    ("GET /api/requests/:id/wordings", "wordings x"),
     ("POST /api/projects", "Drew add_project 1"),
     ("POST /api/projects/:id/tasks", "Drew add_task x 1"),
     ("POST /api/projects/:id/lead", "Drew set_lead x 1"),
@@ -454,6 +502,7 @@ const DOES: [(&str, &str); 28] = [
     ("POST /api/phases/:id/notes", "Drew add_note x 1"),
     ("POST /api/phases/:id/result", "Drew decide_result x 1"),
     ("POST /api/phases/:id/reopen", "Drew reopen x 1"),
+    ("POST /api/phases/:id/branch", "Drew add_branch x 1"),
     ("POST /api/phases/:id/checks", "Drew run_checks x 1"),
     ("POST /api/requests/:id/answer", "Drew answer x 1"),
     ("POST /api/requests/:id/take", "Drew take x 1"),
@@ -465,9 +514,12 @@ fn body_of(route: &str, about: &str) -> String {
     let named = about.split('→').next().unwrap().trim();
     let body = if let Some(fields) = named.strip_prefix('{') {
         let all = json!({"generation": 1, "version": 1, "publication": 1, "text": "n",
-            "commit": "c1", "accountId": "codex"});
+            "outdates": "r1", "commit": "c1", "accountId": "codex", "resultId": "r1"});
         let fields = fields.trim_end_matches('}').split(", ");
-        let mut body: Value = fields.map(|f| (f.to_string(), all[f].clone())).collect();
+        let mut body: Value = fields
+            .map(|f| f.trim_end_matches('?'))
+            .map(|f| (f.to_string(), all[f].clone()))
+            .collect();
         body["requestId"] = "1".into();
         body
     } else if route.starts_with("POST") {
@@ -482,6 +534,7 @@ fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
         "Inbox" => json!({"items": []}),
         "Project" => json!(samples::project(None)),
+        "Repository" => json!(samples::repository()),
         "TaskSummary" => json!(samples::summary()),
         "Task" => json!(samples::full_task()),
         "DesignRevision" => json!(samples::revision()),
@@ -490,6 +543,7 @@ fn sample_of(answer: &str) -> Value {
         "HelpRequest" => json!(samples::request()),
         "Account" => json!(samples::an_account()),
         "Pack" => json!(samples::pack()),
+        "Feedback" => json!(samples::feedback()),
         other => panic!("no sample of {other}"),
     };
     if answer.ends_with("[]") {
@@ -528,7 +582,6 @@ async fn every_route_does_its_own_work_for_the_owner() {
         let (path, about) = (
             path.replace(":id", "x")
                 .replace(":revision", "1")
-                .replace("=n", "=7")
                 .replace("=x", "=c1"),
             about,
         );
@@ -978,7 +1031,10 @@ async fn the_program_shows_links_only_where_it_may_and_keeps_no_code() {
         .unwrap();
     let (_, second) = serve.link().await;
     assert_ne!(first, second);
-    assert_eq!(sign_in_at(port, &first).await, 401);
+    for _ in 0..5 {
+        assert_eq!(sign_in_at(port, &first).await, 401);
+    }
+    serve.line_with("5 wrong sign-in codes").await;
     assert_eq!(sign_in_at(port, &second).await, 200);
     let (mut folders, mut files) = (vec![data.clone()], 0);
     while let Some(folder) = folders.pop() {
@@ -1022,6 +1078,42 @@ async fn the_program_shows_links_only_where_it_may_and_keeps_no_code() {
     assert!(more.is_err(), "{more:?}");
 }
 
+#[test]
+fn the_program_says_how_to_use_it_and_which_one_it_is() {
+    let said = |args: &[&str]| {
+        let ended = std::process::Command::new(env!("CARGO_BIN_EXE_orchard"))
+            .args(args)
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .unwrap();
+        (
+            ended.status.code(),
+            String::from_utf8(ended.stdout).unwrap(),
+            String::from_utf8(ended.stderr).unwrap(),
+        )
+    };
+    for args in [
+        &["--help"][..],
+        &["-h"],
+        &["help"],
+        &["serve", "--help"],
+        &["serve", "-h"],
+        &["mcp", "--help"],
+    ] {
+        let (code, out, errors) = said(args);
+        assert_eq!((code, errors.as_str()), (Some(0), ""), "{args:?}");
+        assert!(out.contains("orchard serve") && out.contains("--data"));
+    }
+    let (code, out, _) = said(&["--version"]);
+    assert_eq!(code, Some(0));
+    assert_eq!(out, format!("orchard {}\n", env!("CARGO_PKG_VERSION")));
+
+    // A mistake is still a mistake.
+    let (code, out, errors) = said(&["serve", "--hlep"]);
+    assert_ne!(code, Some(0));
+    assert!(out.is_empty() && errors.contains("--hlep"));
+}
+
 #[tokio::test]
 async fn the_program_refuses_a_data_folder_that_is_not_private() {
     let dir = tempfile::tempdir().unwrap();
@@ -1041,6 +1133,7 @@ fn settings(port: u16) -> Settings {
         files: Files::read(Path::new("/nowhere")).unwrap(),
         limits: Limits::default(),
         key: HostKey::new(),
+        demo: false,
     }
 }
 

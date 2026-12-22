@@ -5,9 +5,10 @@ import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Quote, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
-import { focusOn, useChange } from "../ui/use.ts";
-import { accountName, count, howItEnded, short } from "../ui/words.ts";
-import { accountsChanged, approved, designChanged, terms } from "./facts.ts";
+import { focusOn, useChange, useSeenEnd } from "../ui/use.ts";
+import { accountName, count, howItEnded, messageWord, short } from "../ui/words.ts";
+import { accountsChanged, approved, designChanged, instructions, terms } from "./facts.ts";
+import { logOf } from "./Log.tsx";
 import type { TaskView } from "./Task.tsx";
 
 function what(account: Account | undefined, task: Task, phase?: Phase): [string, ReactNode][] {
@@ -17,6 +18,18 @@ function what(account: Account | undefined, task: Task, phase?: Phase): [string,
     ["Works from", publication ? <>Design r{publication.revision}, approved <When at={publication.at} /></> : "Nothing approved yet"],
     ...(account ? [["Who pays", <Inert text={account.pays} />], ["Can reach", <Inert text={account.reach} />]] as [string, ReactNode][] : []),
   ];
+}
+
+/** The messages that a phase's worker has not dealt with yet. */
+export function Waiting({ phase, title }: { phase: Phase; title: string }) {
+  return phase.waiting.length > 0 && (
+    <section className="waiting">
+      <h4>{title}</h4>
+      <ul className="plain">
+        {phase.waiting.map((m) => <li key={m.id}><b>{messageWord[m.kind]}:</b> <Quote text={m.text} /></li>)}
+      </ul>
+    </section>
+  );
 }
 
 /** Start the first worker of a phase, or continue with the next one. */
@@ -31,7 +44,9 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     worker: last && { generation: last.generation, ending: last.ending, endedAt: last.endedAt, detail: last.detail },
     save: phase.save && { number: phase.save.number, commit: phase.save.commit, note: phase.save.note },
     aside: last?.setAside,
+    kept: last?.kept,
     needsReview: phase.needsReview,
+    waiting: instructions(phase.waiting),
     accounts: accounts.map(terms),
   }, {
     design: designChanged,
@@ -39,12 +54,15 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     worker: "the last worker",
     save: (was, now) => (was && now ? `the newest save, from save ${was.number} to save ${now.number}` : "what is saved"),
     aside: "the edits that were set aside",
+    kept: "the folder that was kept",
     needsReview: "whether you have to look at its log",
+    waiting: "what the next worker is told",
     accounts: accountsChanged,
   });
   const [reviewed, setReviewed] = useConfirmed(shown);
   const account = accounts?.find((a) => a.id === chosen);
   const aside = last?.setAside;
+  const seen = useSeenEnd(last && logOf(paths.read.log(phase.id), last));
   const verb = last ? "Continue" : "Start";
   const off =
     phase.handoffBlocked ? "Not possible yet. The reason is above."
@@ -78,8 +96,14 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
               <button type="button" className="link" onClick={() => view.show("changes", { of: aside.ref })}>See what was set aside</button>
             </p>
           )}
+          {last.kept && (
+            <p className="note">
+              Something it left could not be saved. Everything is kept as it was in <code><Inert text={last.kept} /></code>, and the next worker does not get it.
+            </p>
+          )}
         </>
       )}
+      <Waiting phase={phase} title="The next worker gets this first" />
       <fieldset>
         <legend>Account</legend>
         {!accounts ? <p className="quiet">The accounts have not loaded.</p> : (
@@ -100,15 +124,16 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           <p>The last worker may have used your own logins, and Orchard cannot see everything it did there. Read its log before you go on.</p>
           <button type="button" className="btn plain" onClick={() => view.show("log")}>Open its log</button>
           <label className="tick">
-            <input type="checkbox" checked={reviewed} disabled={shown.changed.length > 0} onChange={(e) => setReviewed(e.target.checked)} />
+            <input type="checkbox" checked={reviewed} disabled={!seen || shown.changed.length > 0} onChange={(e) => setReviewed(e.target.checked)} />
             <span>I looked at what the last worker did</span>
           </label>
+          {!seen && <p className="hint">Open its log and go to the end first.</p>}
         </div>
       )}
       <Act look="go" change={change} shown={shown} off={off} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === chosen);
         if (!was.design || !was.base || !on) return;
-        const start = { accountId: on.id, publication: was.design.number, generation: was.worker?.generation ?? 0, baseCommit: was.base };
+        const start = { accountId: on.id, publication: was.design.number, generation: was.worker?.generation ?? 0, baseCommit: was.base, waiting: was.waiting.map((m) => m.id) };
         const then = { say: `${phase.name} is working on ${on.name}`, shows: paths.read.task(task.id), focus: `phase-${phase.id}` };
         if (!was.worker) return void change.send<Task, Start>(paths.phase(phase.id) + "/start", start, then);
         void change.send<Task, Continue>(paths.phase(phase.id) + "/continue", {

@@ -1,4 +1,4 @@
-import type { Account, Phase, Task } from "../api/types.ts";
+import type { Account, Message, Phase, Task } from "../api/types.ts";
 import { list } from "../ui/words.ts";
 
 // Facts that several decisions rest on, and how to say that they changed.
@@ -21,6 +21,10 @@ export function designChanged(was: Approved | undefined, now: Approved | undefin
 /** The result that waits for the owner's decision. Anything they write to the worker makes it outdated. */
 export const undecided = ({ status, result }: Phase) =>
   (status === "result" && result && !result.decision ? { id: result.id, commit: result.commit } : undefined);
+
+/** What the next worker gets, as shown. Results of checks may still come in and change nothing. */
+export const instructions = (waiting: Message[]) =>
+  waiting.filter((m) => m.kind !== "check").map(({ id, kind, text }) => ({ id, kind, text }));
 
 /** What an account costs and may do, as shown before a start. */
 export type Terms = Pick<Account, "id" | "name" | "available" | "why" | "pays" | "reach" | "budget" | "starts">;

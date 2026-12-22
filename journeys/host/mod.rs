@@ -153,20 +153,29 @@ macro_rules! samples {
 }
 
 impl OwnerDesk for Desk {
+    async fn phase_log(&self, phase: &str, part: LogPart) -> Reply<Vec<LogLine>> {
+        self.note(format!("phase_log {phase} {part:?}"));
+        Ok(samples::log())
+    }
+
+    async fn lead_log(&self, project: &str, part: LogPart) -> Reply<Vec<LogLine>> {
+        self.note(format!("lead_log {project} {part:?}"));
+        Ok(samples::log())
+    }
+
     samples! {
         show projects() -> Vec<Project> = vec![samples::project(None)];
         show inbox() -> Inbox = Inbox { items: vec![] };
         show accounts() -> Vec<Account> = vec![samples::an_account()];
         show packs() -> Vec<Pack> = vec![samples::pack()];
 
+        read repository(folder: &str) -> Repository = samples::repository();
         read project_tasks(project: &str) -> Vec<TaskSummary> = vec![samples::summary()];
         read task(task: &str) -> Task = samples::full_task();
         read design_revision(task: &str, revision: i64) -> DesignRevision = samples::revision();
-        read phase_log(phase: &str, after: i64) -> Vec<LogLine> = samples::log();
         read changes(phase: &str, of: &str) -> Changes = samples::changes();
-        read wordings(request: &str) -> Vec<HelpRequest> = vec![samples::request()];
-        read lead_log(project: &str, after: i64) -> Vec<LogLine> = samples::log();
         read lead_notes(project: &str) -> Changes = samples::changes();
+        read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
 
         tap stop_lead(Stop) -> Project = samples::project(None);
         tap add_task(NewTask) -> Task = samples::full_task();
@@ -178,6 +187,7 @@ impl OwnerDesk for Desk {
         tap add_note(Note) -> Task = samples::full_task();
         tap decide_result(ResultDecision) -> Task = samples::full_task();
         tap reopen(Reopen) -> Task = samples::full_task();
+        tap add_branch(AddBranch) -> Task = samples::full_task();
         tap run_checks(RunChecks) -> Task = samples::full_task();
         tap answer(orchard_host::types::Answer) -> Task = samples::full_task();
         tap take(Take) -> Task = samples::full_task();
@@ -256,6 +266,7 @@ impl WorkerDesk for Desk {
             design: None,
             last_save: None,
             earlier: vec![],
+            commands: None,
             project_files: None,
             skills: vec![],
         })
@@ -263,7 +274,12 @@ impl WorkerDesk for Desk {
 
     async fn take_messages(&self, _: &Worker) -> Reply<Digest> {
         Ok(Digest {
-            messages: samples::full_phase().waiting,
+            messages: (samples::full_phase().waiting.into_iter())
+                .map(|message| Handed {
+                    message,
+                    chosen: None,
+                })
+                .collect(),
             questions: vec![],
         })
     }
@@ -410,6 +426,7 @@ impl Running {
                 files: Files::read(&web).unwrap(),
                 limits: limits.clone(),
                 key: behind.key.clone(),
+                demo: false,
             };
             // A Host that was just stopped may hold its port a moment longer.
             let deadline = tokio::time::Instant::now() + Duration::from_secs(5);

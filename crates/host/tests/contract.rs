@@ -30,15 +30,18 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
                 signed_in: false,
                 owner: None,
                 csrf: None,
+                demo: None,
             }),
             json(&Session {
                 signed_in: true,
                 owner: Some(s("Drew")),
                 csrf: Some(s("c")),
+                demo: Some(true),
             }),
         ],
     );
     let leads = all(LeadStatus::ALL, |status| project(Some(lead(status))));
+    add("Repository", vec![json(&samples::repository())]);
     add(
         "Project",
         [vec![project(None)], leads]
@@ -67,6 +70,11 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Evidence", vec![json(&full_phase().evidence[0])]);
     let decided = all(ResultVerdict::ALL, |kind| json(&result(Some(kind))));
     add("PhaseResult", [vec![json(&result(None))], decided].concat());
+    let deliveries = |state| {
+        let why = (state == DeliveryState::Failed).then(|| "The folder is not there.".into());
+        json(&Delivery { state, why })
+    };
+    add("Delivery", all(DeliveryState::ALL, deliveries));
     add("Message", full_phase().waiting.iter().map(json).collect());
     let mut requests = all(AnswerKind::ALL, answered);
     requests.push(request());
@@ -95,6 +103,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Account", accounts.iter().map(json).collect());
     add("Pack", vec![json(&pack())]);
     add("Workflow", vec![json(&pack().workflows[0])]);
+    add("Feedback", vec![json(&feedback()), json(&lead_feedback())]);
     add("LogLine", all(LogKind::ALL, |kind| json(&log_line(kind))));
     add(
         "FileChange",
@@ -229,6 +238,8 @@ fn the_host_reads_what_the_client_sends() {
             "NewRevision" => reads::<NewRevision>(name, &body, required),
             "Approval" => reads::<Approval>(name, &body, required),
             "SeenRequest" => reads::<SeenRequest>(name, &body, required),
+            "SeenWorker" => reads::<SeenWorker>(name, &body, required),
+            "SeenSave" => reads::<SeenSave>(name, &body, required),
             "Start" => reads::<Start>(name, &body, required),
             "Continue" => reads::<Continue>(name, &body, required),
             "Reopen" => reads::<Reopen>(name, &body, required),

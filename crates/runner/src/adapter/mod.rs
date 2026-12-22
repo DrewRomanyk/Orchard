@@ -5,13 +5,16 @@ mod probe;
 mod stand_in;
 
 use std::{
-    env, fs,
+    env,
+    ffi::OsStr,
+    fs,
     path::{Path, PathBuf},
 };
 
 pub use antigravity::Antigravity;
 pub use claude::Claude;
 pub use codex::Codex;
+pub(crate) use probe::{answer, ask as asked};
 pub use stand_in::StandIn;
 
 use crate::{
@@ -37,6 +40,11 @@ pub trait Adapter: Send + Sync {
     fn available(&self) -> Availability;
     fn prepare(&self, assignment: &Assignment) -> Result<Launch>;
     fn reader(&self) -> Box<dyn Reader>;
+    /// A command inside the sandbox that this tool puts around the worker's commands, started
+    /// without a model. `None` if the tool has no way to do that.
+    fn inside(&self, _: &Assignment, _: &Path, _: &[String]) -> Result<Option<Launch>> {
+        Ok(None)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,7 +84,7 @@ pub struct Assignment {
     pub run: RunFolder,
     /// Goes up with every worker of the phase. Only the stand-in looks at it.
     pub generation: u64,
-    /// Also readable: toolchains, or the project for a Lead.
+    /// Also readable: the folders of a [`crate::Toolbox`], or the project for a Lead.
     pub readable: Vec<PathBuf>,
     /// The whole task, never a single model prompt.
     pub task: String,
@@ -84,8 +92,10 @@ pub struct Assignment {
     /// The tool's own default when absent.
     pub model: Option<String>,
     pub effort: Option<Effort>,
-    /// `PATH` for the tool and its commands.
+    /// `PATH` for the tool and its commands, and what their programs need besides, both from a
+    /// [`crate::Toolbox`].
     pub path: String,
+    pub env: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,12 +134,22 @@ pub enum LineKind {
 pub struct LogLine {
     pub kind: LineKind,
     pub text: String,
+    /// Kept even when the log is full, because it says what left this computer.
+    pub always: bool,
 }
 
 impl LogLine {
     pub fn new(kind: LineKind, text: impl Into<String>) -> Self {
         let text = text.into();
-        Self { kind, text }
+        let always = false;
+        Self { kind, text, always }
+    }
+
+    pub fn must_see(text: impl Into<String>) -> Self {
+        Self {
+            always: true,
+            ..Self::new(LineKind::Problem, text)
+        }
     }
 }
 
@@ -299,7 +319,15 @@ fn environment(assignment: &Assignment, own: &[&str]) -> Vec<(String, String)> {
     list.push(("LANG".into(), "en_US.UTF-8".into()));
     list.push(("PATH".into(), assignment.path.clone()));
     list.push(("TMPDIR".into(), text(&assignment.scratch)));
+    list.extend(for_commands(assignment));
     list
+}
+
+/// What the worker's commands need. The owner's git settings cannot be read in a sandbox, and git
+/// stops without this.
+fn for_commands(assignment: &Assignment) -> impl Iterator<Item = (String, String)> {
+    let git = ("GIT_CONFIG_GLOBAL".to_owned(), "/dev/null".to_owned());
+    [git].into_iter().chain(assignment.env.iter().cloned())
 }
 
 /// Paths go into settings and arguments as text, so an unusual one is refused up front.
@@ -344,12 +372,7 @@ fn instructions_stay_inside(folder: &Path, names: &[&str]) -> Result<()> {
         for entry in fs::read_dir(at)? {
             let entry = entry?;
             let kind = entry.file_type()?;
-            // The disk may take other spellings for the same name.
-            let name = entry
-                .file_name()
-                .to_string_lossy()
-                .to_uppercase()
-                .to_lowercase();
+            let name = folded(&entry.file_name());
             if name == ".git" {
                 continue;
             }
@@ -377,6 +400,11 @@ fn instructions_stay_inside(folder: &Path, names: &[&str]) -> Result<()> {
     walk(folder, folder, names, false)
 }
 
+/// One spelling for all names that the disk may take for the same.
+fn folded(name: &OsStr) -> String {
+    name.to_string_lossy().to_uppercase().to_lowercase()
+}
+
 /// Characters that mean something in one of the tools' rules.
 fn unusual(c: char) -> bool {
     c.is_control() || "*?[]{}()\"'\\,".contains(c)
@@ -385,6 +413,42 @@ fn unusual(c: char) -> bool {
 /// Only for paths that passed [`check`] or that Orchard named.
 fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
+}
+
+/// A tool that can reach further than the worker's folder, with everything it was given, however
+/// long that is.
+fn reached_out(what: &str, given: &serde_json::Value) -> Vec<LogLine> {
+    let mut parts = vec![what.to_owned()];
+    fn texts(value: &serde_json::Value, parts: &mut Vec<String>) {
+        match value {
+            serde_json::Value::String(text) => parts.push(text.clone()),
+            serde_json::Value::Array(list) => list.iter().for_each(|v| texts(v, parts)),
+            serde_json::Value::Object(map) => map.values().for_each(|v| texts(v, parts)),
+            _ => {}
+        }
+    }
+    texts(given, &mut parts);
+    let all: Vec<char> = parts.join("\n").chars().collect();
+    let pieces = all.chunks(crate::run::LONGEST_TEXT);
+    pieces
+        .map(|piece| LogLine::must_see(piece.iter().collect::<String>()))
+        .collect()
+}
+
+/// Every way to write a name that the disk takes for the same one.
+fn spellings(name: &str) -> Vec<String> {
+    name.chars().fold(vec![String::new()], |all, c| {
+        let mut same = vec![c, c.to_ascii_uppercase()];
+        // Old ways to write two letters, which count as the same.
+        same.extend(match c {
+            's' => Some('\u{17f}'),
+            'k' => Some('\u{212a}'),
+            _ => None,
+        });
+        same.dedup();
+        let with = |c: char| all.iter().map(move |start| format!("{start}{c}"));
+        same.into_iter().flat_map(with).collect()
+    })
 }
 
 /// The program's full path if it is on this `PATH`, or the bare name, which then does not exist.

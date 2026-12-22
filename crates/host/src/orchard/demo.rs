@@ -24,6 +24,8 @@ const PROJECT: &[(&str, &str)] = files!("project":
     "scripts/readme.js");
 const SCRIPTS: &[(&str, &str)] = files!("scripts":
     "show-hours-in-long-durations.implement.txt" "say-how-long-is-left.implement.txt"
+    "say-how-long-is-left.implement.round-up.txt" "say-how-long-is-left.implement.cut-off.txt"
+    "say-how-long-is-left.implement.own-words.txt"
     "sort-timers-by-their-end.implement.txt" "lead.txt" "verify.txt" "review.txt" "default.txt");
 
 /// Where the demo lives. Dropping it removes everything.
@@ -34,6 +36,8 @@ impl Demo {
     pub fn new(path: &str) -> io::Result<Self> {
         let name = format!("orchard-demo-{}", &secret::random::<8>()[..8]);
         let demo = Self(std::env::temp_dir().canonicalize()?.join(name));
+        // The computer's folder for temporary files may be open to everyone.
+        crate::data::private_folder(&demo.0)?;
         write(&demo.repository(), PROJECT)?;
         write(&demo.scripts(), SCRIPTS)?;
         let git = |args: &[&str]| {
@@ -73,7 +77,7 @@ impl Demo {
 
 impl Drop for Demo {
     fn drop(&mut self) {
-        let _ = super::places::remove(&self.0);
+        let _ = orchard_runner::remove(&self.0);
     }
 }
 
@@ -135,10 +139,12 @@ impl Visitor {
             was: Budget::NotSet,
         };
         desk.set_budget(owner, STAND_IN, budget).await?;
+        let found = desk.repository(&repository.to_string_lossy()).await?;
         let project = NewProject {
             request_id: Self::tap(),
             name: "Tide".into(),
             repo: repository.to_string_lossy().into(),
+            git: found.git,
             base: "main".into(),
             checks: vec![
                 check("Tests", &["node", "--test"]),
@@ -154,6 +160,7 @@ impl Visitor {
             account_id: Some(STAND_IN.into()),
             starts_itself: true,
             was: None,
+            working: None,
         };
         desk.set_lead(owner, &project, lead).await?;
 
@@ -230,6 +237,8 @@ impl Visitor {
             revision: 1,
             publication: 0,
             closes: vec![],
+            stops: vec![],
+            outdates: vec![],
         };
         let task = (self.orchard).approve(&self.owner, &task.summary.id, approval);
         let task = task.await?;
@@ -240,6 +249,7 @@ impl Visitor {
             publication: 1,
             generation: 0,
             base_commit: phase.base_commit.clone().unwrap_or_default(),
+            waiting: vec![],
         };
         self.orchard.start(&self.owner, &phase.id, start).await?;
         Ok(())

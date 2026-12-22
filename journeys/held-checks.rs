@@ -1,0 +1,233 @@
+//! No check reaches the next one, whatever it leaves behind, and nobody calls it a result when
+//! Orchard cannot say how a check ended. All through the real program.
+
+mod program;
+
+use std::{
+    fs,
+    path::PathBuf,
+    process::Command,
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
+use program::*;
+use serde_json::{Value, json};
+
+const BUILD: &str = "Implement";
+const FINISH: &str = "\
+call take_messages {}
+append quiet.txt x
+call finish_phase {\"summary\": \"Quiet\", \"gaps\": [], \"handled\": \"$ids\"}
+finish
+";
+
+fn wait_for(what: &str, is: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !is() {
+        assert!(Instant::now() < deadline, "waited too long: {what}");
+        sleep(Duration::from_millis(30));
+    }
+}
+
+/// `(process, its parent, command)` of everything that runs and names `what`.
+fn running(what: &str) -> Vec<(String, String, String)> {
+    let ps = Command::new("/bin/ps")
+        .args(["-A", "-ww", "-o", "pid=,ppid=,stat=,command="])
+        .output();
+    let text = String::from_utf8_lossy(&ps.unwrap().stdout).into_owned();
+    let lines = text.lines().filter_map(|line| {
+        let mut words = line.split_whitespace();
+        let (id, parent, stat) = (words.next()?, words.next()?, words.next()?);
+        let found = line.contains(what) && !stat.starts_with('Z');
+        found.then(|| (id.into(), parent.into(), line.into()))
+    });
+    lines.collect()
+}
+
+fn kill(id: &str) {
+    let killed = Command::new("/bin/kill").args(["-KILL", "--", id]).status();
+    assert!(killed.unwrap().success());
+}
+
+/// A shell line that does `work` over and over in a session of its own, with all its output
+/// closed. The leash looks a few times a second, so its parent stays that long. It ends by itself
+/// in the end, so a failing case leaves nothing running.
+fn away(name: &str, work: &str) -> String {
+    format!(
+        "/usr/bin/perl -MPOSIX -e 'if (!fork) {{ setsid; close $_ for *STDIN, *STDOUT, *STDERR; \
+         exec @ARGV }} sleep 1' /bin/sh -c 'for n in $(seq 600); do {work}; sleep 0.1; done' {name}"
+    )
+}
+
+/// The process of [`away`] itself, without the programs around it that also name it.
+fn escaped(name: &str) -> Vec<String> {
+    let all = running(name).into_iter();
+    let own =
+        all.filter(|(_, _, line)| line.contains("/bin/sh -c for n in") && !line.contains("perl"));
+    own.map(|(id, ..)| id).collect()
+}
+
+struct Checked {
+    place: Place,
+    host: Option<Orchard>,
+    task: String,
+}
+
+impl Checked {
+    fn new(checks: &Value) -> Self {
+        let place = Place::new();
+        place.script("implement", FINISH);
+        let host = Orchard::start(&place);
+        let project = host.add_project_with(&place, checks);
+        let task = host.add_task(&project, "Quiet hours");
+        host.start_phase(&task, BUILD);
+        let host = Some(host);
+        Self { place, host, task }
+    }
+
+    fn host(&self) -> &Orchard {
+        self.host.as_ref().unwrap()
+    }
+
+    /// The folders of every try that is there now.
+    fn attempts(&self) -> Vec<PathBuf> {
+        let entries = fs::read_dir(self.place.data().join("checks"));
+        let entries = entries.into_iter().flatten();
+        entries.map(|entry| entry.unwrap().path()).collect()
+    }
+
+    /// Waits until the leash has written down this process.
+    fn until_noted(&self, id: &str) {
+        let noted = |folder: &PathBuf| {
+            let record = fs::read_to_string(folder.join("processes"));
+            record.is_ok_and(|text| text.contains(&format!("\"id\":{id},")))
+        };
+        wait_for("the leash notes it", || self.attempts().iter().any(noted));
+    }
+}
+
+fn unique(name: &str) -> String {
+    format!("{name}-{}", std::process::id())
+}
+
+#[test]
+fn a_check_leaves_nothing_to_the_next_one() {
+    let name = unique("poisoner");
+    let spoil = "for own in \"$TMPDIR\"/../../*; do for part in copy scratch output; do \
+                 echo x > \"$own/$part/poison\"; done; done 2>/dev/null";
+    let leave = "mkdir -p \"$CARGO_TARGET_DIR\"; echo x > \"$CARGO_TARGET_DIR/built\"; \
+                 echo x > \"$CARGO_TARGET_DIR/../cache.new\"; echo x > \"$TMPDIR/left\"";
+    let clean = "test -z \"$(ls -A \"$TMPDIR\" \"$CARGO_TARGET_DIR/..\" | grep -v :)\" \
+                 && test ! -e poison";
+    let first = format!("{clean} || exit 1; {leave}; {}", away(&name, spoil));
+    let second = format!("{clean} && sleep 1 && {clean}");
+    let checks = json!([
+        { "name": "First", "command": ["sh", "-c", first] },
+        { "name": "Second", "command": ["sh", "-c", second] },
+    ]);
+    let story = Checked::new(&checks);
+    for save in 1..=2 {
+        wait_for("it gets away", || !escaped(&name).is_empty());
+        let host = story.host();
+        // It is gone before anyone hears of a result, and so before the next check.
+        host.until(&story.task, BUILD, |phase| {
+            let ended = phase["checks"][0]["state"] == "pass";
+            assert_ne!(phase["checks"][0]["state"], "fail", "{phase:#}");
+            assert!(!ended || escaped(&name).is_empty(), "it outlived its check");
+            ended
+        });
+        host.until_status(&story.task, BUILD, "result");
+        let task = host.until_checked(&story.task, BUILD);
+        for check in phase(&task, BUILD)["checks"].as_array().unwrap() {
+            assert_eq!(check["state"], "pass", "save {save}: {check:#}");
+        }
+        assert_eq!(story.attempts(), Vec::<PathBuf>::new());
+        if save == 1 {
+            let (path, mut back) = decide(&task, BUILD, "send_back");
+            back["note"] = "Quieter".into();
+            host.tap(&path, &back);
+            host.until_status(&story.task, BUILD, "continue");
+            host.resume(&story.task, BUILD);
+        }
+    }
+}
+
+/// The Host and both halves of the leash end by force, so only the next Host can clean up.
+#[test]
+fn a_restarted_host_ends_an_old_check_before_a_new_one_starts() {
+    let name = unique("survivor");
+    let script = format!("{}; sleep 60", away(&name, ":"));
+    let checks = json!([{ "name": "Slow", "command": ["sh", "-c", script] }]);
+    let mut story = Checked::new(&checks);
+    wait_for("it gets away", || !escaped(&name).is_empty());
+    let old = escaped(&name);
+    story.until_noted(&old[0]);
+    let folder = story.attempts();
+    assert_eq!(folder.len(), 1);
+
+    let host = story.host.take().unwrap();
+    host.signal("-STOP");
+    let leash = running(" around ").into_iter();
+    let mut leash = leash.filter(|(_, _, line)| line.contains(folder[0].to_str().unwrap()));
+    let (leash, ..) = leash.next().expect("a leash holds the check");
+    kill(&format!("-{leash}"));
+    host.signal("-KILL");
+    host.died();
+    assert_eq!(escaped(&name), old, "it was not away");
+
+    let host = Orchard::start(&story.place);
+    assert!(!escaped(&name).contains(&old[0]), "it outlived the restart");
+    assert!(!folder[0].exists());
+    host.until(&story.task, BUILD, |phase| {
+        let check = &phase["checks"][0];
+        check["state"] == "running" && check["attempt"] == 2 && !escaped(&name).is_empty()
+    });
+    assert!(host.stop().success());
+    assert_eq!(escaped(&name), Vec::<String>::new());
+    assert_eq!(story.place.processes(&[]), Vec::<String>::new());
+}
+
+/// Something ends the half of the leash that could look. What the check says then counts for
+/// nothing, and the next check is as good as ever.
+#[test]
+fn a_check_nobody_could_look_after_has_no_result() {
+    let name = unique("hidden");
+    let script = format!("{}; sleep 60", away(&name, ":"));
+    let checks = json!([
+        { "name": "Odd", "command": ["sh", "-c", script] },
+        { "name": "Good", "command": ["test", "-s", "README.md"] },
+    ]);
+    let story = Checked::new(&checks);
+    wait_for("it gets away", || !escaped(&name).is_empty());
+    story.until_noted(&escaped(&name)[0]);
+    let folder = story.attempts();
+    let of_ours = |line: &str| line.contains(folder[0].to_str().unwrap());
+    let around = running(" around ").into_iter();
+    let around: Vec<_> = around.filter(|(_, _, line)| of_ours(line)).collect();
+    let inside = running(" inside ").into_iter();
+    let inside = inside.filter(|(_, parent, _)| around.iter().any(|(id, ..)| id == parent));
+    let inside: Vec<_> = inside
+        .filter(|(id, ..)| around.iter().all(|(o, ..)| o != id))
+        .collect();
+    assert_eq!(inside.len(), 1, "{inside:#?}\n{around:#?}");
+    kill(&inside[0].0);
+
+    let host = story.host();
+    let task = host.until_checked(&story.task, BUILD);
+    let implement = phase(&task, BUILD);
+    let (odd, good) = (&implement["checks"][0], &implement["checks"][1]);
+    assert_eq!(odd["state"], "unknown", "{odd:#}");
+    let said = text(&odd["output"]);
+    assert!(said.starts_with("This check has no result."), "{said}");
+    assert!(said.contains("may still be running"), "{said}");
+    assert_eq!(good["state"], "pass", "{good:#}");
+    assert_eq!(story.attempts(), Vec::<PathBuf>::new());
+
+    // Nobody accepts it by mistake.
+    let task = host.until_status(&story.task, BUILD, "result");
+    let (path, body) = decide(&task, BUILD, "accept");
+    assert_ne!(host.refused(&path, &body).0, 200);
+    let accepted = host.accept(&story.task, BUILD, true);
+    assert_eq!(phase(&accepted, BUILD)["status"], "done");
+}

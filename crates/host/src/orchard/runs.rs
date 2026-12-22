@@ -6,14 +6,18 @@
 //! After a crash [`super::repair`] does what is missing of the second part.
 
 use std::{
-    collections::HashMap, fs, os::unix::fs::PermissionsExt, path::PathBuf, sync::Mutex,
+    collections::{BTreeMap, HashMap},
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::PathBuf,
+    sync::Mutex,
     time::Duration,
 };
 
 use orchard_runner::{
     Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, LeftOut, LineKind,
     McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Seen, Waiting, park,
-    stop_recorded, toolchains,
+    stop_recorded,
 };
 use orchard_store::{Ending, LogKind, Process, SetAside, Standing, Worker};
 use tokio::{
@@ -71,7 +75,7 @@ impl Why {
     }
 }
 
-type Key = (String, i64);
+pub type Key = (String, i64);
 /// A run's process group, and what was seen of it when it could not be stopped.
 pub type Remains = (Recorded, Vec<Seen>);
 
@@ -79,7 +83,7 @@ pub type Remains = (Recorded, Vec<Seen>);
 #[derive(Default)]
 pub struct Live(Mutex<HashMap<Key, watch::Sender<Option<Why>>>>);
 
-fn key(worker: &Worker) -> Key {
+pub fn key(worker: &Worker) -> Key {
     (worker.phase.clone(), worker.generation)
 }
 
@@ -192,6 +196,7 @@ impl Orchard {
             self.write_down(&worker, &line).await;
         }
         self.live.remove(&worker);
+        self.programs.forget(&worker);
         self.changed();
         self.after_run(&worker).await;
     }
@@ -205,14 +210,19 @@ impl Orchard {
     ) -> Reply<Option<(Ended, Recorded)>> {
         let stopped = |told: &watch::Receiver<Option<Why>>| told.borrow().is_some();
         let standing = self.standing(worker).await?;
-        let (task, phase) = self.names(&standing, worker).await?;
-        let adapter = self.tools.adapter(account, &task, &phase);
+        let (task, phase, answer) = self.names(&standing, worker).await?;
+        let adapter = (self.tools).adapter(account, &task, &phase, answer.as_deref());
         let adapter = adapter.ok_or_else(|| {
             let why = self.tools.why_not(account).unwrap_or_default();
             Refusal::new(Problem::Blocked, why)
         })?;
         let mut assignment = self.assignment(worker, &standing).await?;
         fault::point("copied");
+        if standing.task.is_some() {
+            let project = self.project_view(&standing.project).await?;
+            self.try_programs(worker, account, &project, adapter.clone(), &assignment)
+                .await?;
+        }
         if stopped(told) {
             return Ok(None);
         }
@@ -275,13 +285,13 @@ impl Orchard {
             tools: tools.map(|tool| tool.name().to_owned()).collect(),
         };
         let generation = worker.generation.unsigned_abs();
-        let path = self.options.path.clone();
+        let orchard = self.clone();
         runner(move || {
             copy.copy(&commit, &folder)?;
             fs::create_dir_all(&scratch)?;
             fs::set_permissions(&scratch, fs::Permissions::from_mode(0o700))?;
-            let home = std::env::home_dir().unwrap_or_default();
-            let mut read = toolchains(&home);
+            let tools = orchard.programs.of(&orchard.options.path, &folder);
+            let mut read = tools.readable;
             if let Some((project, head)) = project {
                 project.copy(&head, &readable)?;
                 read.push(readable);
@@ -297,7 +307,8 @@ impl Orchard {
                 mcp,
                 model: None,
                 effort: None,
-                path,
+                path: tools.path,
+                env: tools.env,
             })
         })
         .await
@@ -554,9 +565,8 @@ impl Orchard {
                     park(&folder, &keep)?;
                     Ok(Edits {
                         unreadable: Some(format!(
-                            "Its folder could not be read: {} It is kept as it was in {}.",
+                            "Its folder could not be read or saved: {}",
                             sentence(&error.to_string()),
-                            keep.display()
                         )),
                         ..Edits::default()
                     })
@@ -565,11 +575,43 @@ impl Orchard {
         };
         let edits = runner(work).await?;
         fault::point("aside kept");
+        // Also after a crash, when nothing else remembers that the folder was moved.
+        self.note_kept(worker).await?;
         if self.store.set_aside(worker, edits.aside.as_ref()).await? {
             self.say_what_was_kept(worker, &edits).await;
         }
         fault::point("aside recorded");
         Ok(())
+    }
+
+    /// Records a folder that was moved aside, so that the owner sees it with the run.
+    async fn note_kept(&self, worker: &Worker) -> Reply<()> {
+        let folder = self.places.kept(worker);
+        if fs::symlink_metadata(&folder).is_err() || !self.store.record_kept(worker).await? {
+            return Ok(());
+        }
+        let line = format!(
+            "Something in its folder could not be saved. The folder is kept as it was in {}.",
+            folder.display()
+        );
+        self.write_down(worker, &[(LogKind::Problem, &line)]).await;
+        Ok(())
+    }
+
+    /// Where each folder is that was moved aside, by phase and generation.
+    pub(super) async fn kept_folders(&self) -> Reply<BTreeMap<Key, String>> {
+        let kept = self.store.kept(SPACE).await?.into_iter();
+        Ok(kept
+            .map(|(phase, generation)| {
+                let worker = Worker {
+                    space: SPACE.into(),
+                    phase,
+                    generation,
+                };
+                let folder = self.places.kept(&worker).display().to_string();
+                (key(&worker), folder)
+            })
+            .collect())
     }
 
     async fn say_what_was_kept(&self, worker: &Worker, edits: &Edits) {
@@ -602,43 +644,50 @@ impl Orchard {
             let copy = self.copy_for(&standing).await?;
             let last = Commit::parse(&standing.files)?;
             let keep = self.places.kept(worker);
-            let shown = keep.clone();
             let phase = places::name(&worker.phase)?;
             let run = worker.generation.unsigned_abs();
-            let kept = runner(move || {
-                let kept = copy.clean(&folder, &last, &phase, run, &keep)?;
-                copy.discard(&folder, &last)?;
-                Ok(kept)
+            runner(move || {
+                copy.clean(&folder, &last, &phase, run, &keep)?;
+                copy.discard(&folder, &last)
             })
             .await?;
-            if kept {
-                let line = format!(
-                    "The folder with what no save can hold is kept in {}.",
-                    shown.display()
-                );
-                self.write_down(worker, &[(LogKind::Orchard, &line)]).await;
-            }
         }
+        self.note_kept(worker).await?;
         let used: [PathBuf; 3] = [
             self.places.scratch(worker),
             self.places.readable(worker),
             self.places.runs().join(places::run_name(worker)),
         ];
-        blocking(move || used.iter().try_for_each(|folder| places::remove(folder))).await??;
+        blocking(move || {
+            used.iter()
+                .try_for_each(|folder| orchard_runner::remove(folder))
+        })
+        .await??;
         Ok(())
     }
 
-    /// The task's title and the phase's name, or "lead".
-    async fn names(&self, standing: &Standing, worker: &Worker) -> Reply<(String, String)> {
+    /// The task's title, the phase's name or "lead", and the option that the owner chose last in
+    /// this phase. An answer without an option is "own words".
+    async fn names(
+        &self,
+        standing: &Standing,
+        worker: &Worker,
+    ) -> Reply<(String, String, Option<String>)> {
         let Some(task) = &standing.task else {
-            return Ok((String::new(), "lead".into()));
+            return Ok((String::new(), "lead".into(), None));
         };
         let tasks = self.store.tasks(SPACE).await?;
         let task = tasks.into_iter().find(|t| t.id == *task);
         let task = task.ok_or_else(|| super::nothing_here("task"))?;
         let phase = task.phases.iter().find(|p| p.id == worker.phase);
         let phase = phase.ok_or_else(|| super::nothing_here("phase"))?;
-        Ok((task.title.clone(), phase.name.clone()))
+        let asked = task.requests.iter().filter(|r| r.phase == worker.phase);
+        let answer = asked.filter_map(|r| r.decision.as_ref()).next_back();
+        let answer = answer.map(|receipt| match receipt.response {
+            Some(_) => receipt.label.clone(),
+            None => "own words".into(),
+        });
+        Ok((task.title.clone(), phase.name.clone(), answer))
     }
 }
 

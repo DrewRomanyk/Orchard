@@ -18,6 +18,9 @@ pub struct Door {
     code_life: Duration,
     session_life: Duration,
     code: Mutex<Option<Code>>,
+    /// How many wrong codes there were. They never cost the owner a code: a code has 128 random
+    /// bits, so guessing gets nowhere, but any program here could send wrong ones.
+    wrong: watch::Sender<u64>,
     /// By the hash of the session's token.
     sessions: Mutex<HashMap<String, Session>>,
 }
@@ -25,7 +28,6 @@ pub struct Door {
 struct Code {
     hash: String,
     until: Deadline,
-    wrong: u32,
 }
 
 struct Session {
@@ -57,7 +59,6 @@ impl Visitor {
     }
 }
 
-const WRONG_TRIES: u32 = 5;
 const MOST_SESSIONS: usize = 8;
 
 impl Door {
@@ -67,6 +68,7 @@ impl Door {
             code_life: limits.code_life,
             session_life: limits.session_life,
             code: Mutex::default(),
+            wrong: watch::Sender::new(0),
             sessions: Mutex::default(),
         }
     }
@@ -77,7 +79,6 @@ impl Door {
         *lock(&self.code) = Some(Code {
             hash: hash(&code),
             until: Deadline::after(self.code_life),
-            wrong: 0,
         });
         code
     }
@@ -113,15 +114,22 @@ impl Door {
         Ok((token, visitor))
     }
 
+    /// Whoever is signed in already keeps that session. The code still stops working.
+    pub fn spend(&self, code: &str) {
+        self.use_up(code);
+    }
+
+    /// Changes with every wrong code, so the terminal can say so.
+    pub fn wrong_codes(&self) -> watch::Receiver<u64> {
+        self.wrong.subscribe()
+    }
+
     fn use_up(&self, given: &str) -> bool {
         let mut slot = lock(&self.code);
-        let Some(code) = slot.as_mut() else {
-            return false;
-        };
-        let right = hash(given) == code.hash && !code.until.passed();
-        code.wrong += u32::from(!right);
-        if right || code.wrong >= WRONG_TRIES || code.until.passed() {
-            *slot = None;
+        slot.take_if(|code| code.until.passed());
+        let right = slot.take_if(|code| hash(given) == code.hash).is_some();
+        if !right {
+            self.wrong.send_modify(|wrong| *wrong += 1);
         }
         right
     }

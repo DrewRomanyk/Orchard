@@ -4,6 +4,7 @@
 mod program;
 
 use std::{
+    os::unix::fs::PermissionsExt,
     path::PathBuf,
     thread::sleep,
     time::{Duration, Instant},
@@ -80,6 +81,7 @@ call get_brief {}
 call take_messages {}
 write scribble.txt This belongs to nobody.
 call save_progress {"note": "Read it"}
+call attach_evidence {"claim": "I read it", "method": "Reading", "observed": "Words"}
 call finish_phase {"summary": "I read it", "gaps": []}
 finish
 "#;
@@ -131,13 +133,18 @@ fn a_task_goes_through_all_seven_steps_beside_another_one() {
     let request = &task["requests"][0];
     assert_eq!(request["answer"]["kind"], "interpretation");
     assert_eq!(request["answer"]["by"], "Lead");
-    assert_eq!(request["answer"]["note"], "Beside the code.");
+    assert_eq!(request["answer"]["label"], "Beside the code.");
+    assert!(request["answer"].get("note").is_none(), "{request}");
+    let inbox = orchard.get("/api/inbox");
+    let mut items = inbox["items"].as_array().unwrap().iter();
+    let settled = items.find(|item| item["kind"] == "lead_answered").unwrap();
+    assert_eq!(settled["detail"], "Beside the code.");
     let implement = phase(&task, "Implement");
     assert_eq!(runs(implement), 1);
     assert_eq!(implement["run"]["ending"], "asked");
     assert_eq!(
         waits(implement, "interpretation"),
-        "Where do the new cases live?\n\nIn their own words\n\nBeside the code.\n\n\
+        "Where do the new cases live?\n\nBeside the code.\n\n\
          Based on: Approved design, publication 1, Scope"
     );
     // The brief had the design, its cases, and how to use Orchard.
@@ -147,6 +154,9 @@ fn a_task_goes_through_all_seven_steps_beside_another_one() {
         log.contains("publication\\\": 1") || log.contains("\"publication\": 1"),
         "{log}"
     );
+    // It also said what runs in the sandbox, which was tried before the worker started.
+    assert!(log.contains("node v"), "{log}");
+    assert!(log.contains("cargo: not found"), "{log}");
 
     // 6: Continue. The next question is a decision, so the Lead can only pass it up.
     orchard.resume(quiet, "Implement");
@@ -159,9 +169,8 @@ fn a_task_goes_through_all_seven_steps_beside_another_one() {
     assert_eq!(question["kind"], "decision");
     assert_eq!(question["ask"], "Whose clock decides when it is night?");
     assert_eq!(question["leadNote"], "I recommend the phone's time.");
-    let wordings = orchard.get(&format!("/api/requests/{}/wordings", text(&question["id"])));
-    assert_eq!(wordings[0]["ask"], "Which time counts?");
-    assert_eq!(wordings.as_array().unwrap().len(), 2);
+    assert_eq!(question["wordings"], 2);
+    assert_eq!(question["original"]["ask"], "Which time counts?");
 
     // The owner answers. That starts nothing either.
     let (path, body) = answer(question);
@@ -242,7 +251,9 @@ fn a_task_goes_through_all_seven_steps_beside_another_one() {
     // A note after a result makes it outdated, because the result does not know about it.
     let review = phase(&task, "Review");
     let path = format!("/api/phases/{}/notes", text(&review["id"]));
-    let note = json!({ "text": "Look at alarms.", "publication": 1 });
+    let note = json!({
+        "text": "Look at alarms.", "publication": 1, "outdates": review["result"]["id"],
+    });
     let after = orchard.tap(&path, &note);
     assert_eq!(phase(&after, "Review")["status"], "continue");
     let (path, body) = decide(&task, "Review", "accept");
@@ -252,8 +263,13 @@ fn a_task_goes_through_all_seven_steps_beside_another_one() {
     let task = orchard.task(quiet);
     let implement = phase(&task, "Implement");
     let path = format!("/api/phases/{}/reopen", text(&implement["id"]));
+    let saves = ["Verify", "Review"].map(|name| {
+        let phase = phase(&task, name);
+        json!({ "phaseId": phase["id"], "number": phase["save"]["number"] })
+    });
     let mut reopen = json!({
-        "resultId": implement["result"]["id"], "undoes": [], "note": "An alarm has to ring.",
+        "resultId": implement["result"]["id"], "undoes": [], "closes": [],
+        "saves": saves, "note": "An alarm has to ring.",
     });
     assert_eq!(orchard.refused(&path, &reopen).0, 409);
     reopen["undoes"] = json!([phase(&task, "Verify")["result"]["id"]]);
@@ -333,6 +349,29 @@ fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
     }
     let project = orchard.get("/api/projects")[0].clone();
     let repo = PathBuf::from(text(&project["repo"]));
+    assert_eq!(orchard.get("/api/session")["demo"], true);
+    let about = std::fs::metadata(repo.parent().unwrap()).unwrap();
+    assert_eq!(about.permissions().mode() & 0o777, 0o700);
+    let accounts = orchard.get("/api/accounts");
+    let names: Vec<_> = accounts
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| &a["id"])
+        .collect();
+    assert_eq!(
+        names,
+        [STAND_IN],
+        "a demo offers nothing that costs something"
+    );
+    let mine = Place::new();
+    let untouched = mine.untouched_part();
+    let mine_too = json!({
+        "name": "Mine", "repo": mine.repo(), "git": "/x/.git", "base": "main", "checks": [],
+    });
+    let (status, why) = orchard.refused("/api/projects", &mine_too);
+    assert_eq!(status, 422, "{why}");
+    assert!(why.contains("demo"), "{why}");
     let tasks = orchard.get(&format!("/api/projects/{}/tasks", text(&project["id"])));
     let tasks = tasks.as_array().unwrap();
     assert!(tasks.len() >= 4);
@@ -347,8 +386,89 @@ fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
     }
     let branches = git(&repo, &["branch", "--list", "orchard/*"]);
     assert_eq!(branches.lines().count(), tasks.len(), "{branches}");
+    mine.assert_untouched(&untouched);
     assert!(orchard.stop().success());
     assert!(!repo.exists(), "it leaves nothing behind");
+}
+
+/// The other option, the owner's own words, and a result that goes back twice.
+#[test]
+fn the_demo_does_what_the_owner_answered() {
+    let own = json!({ "note": "Show tenths of a second." });
+    let answers = [
+        (Some(1), "Math.floor("),
+        (Some(0), "Math.ceil("),
+        (None, "timer.endsAt - now)"),
+    ];
+    std::thread::scope(|scope| {
+        for (option, code) in answers {
+            let own = &own;
+            scope.spawn(move || demo_after(option, own, code));
+        }
+    });
+}
+
+fn demo_after(option: Option<usize>, own: &Value, code: &str) {
+    let orchard = Orchard::demo();
+    let project = || {
+        orchard.get("/api/projects")[0]["id"]
+            .as_str()
+            .map(str::to_owned)
+    };
+    let began = Instant::now();
+    let id = loop {
+        assert!(began.elapsed().as_secs() < 30, "the task never came");
+        let tasks = project().map(|id| orchard.get(&format!("/api/projects/{id}/tasks")));
+        let tasks = tasks
+            .as_ref()
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten();
+        let mut found = tasks.filter(|task| task["title"] == "Say how long is left");
+        if let Some(task) = found.next() {
+            break text(&task["id"]).to_owned();
+        }
+        sleep(Duration::from_millis(100));
+    };
+    let asks = orchard.until_status(&id, "Implement", "asks");
+    let question = open_question(&asks).clone();
+    let (path, mut body) = answer(&question);
+    match option {
+        Some(n) => body["responseId"] = question["options"][n]["responseId"].clone(),
+        None => {
+            body.as_object_mut().unwrap().remove("responseId");
+            body["note"] = own["note"].clone();
+        }
+    }
+    orchard.tap(&path, &body);
+    orchard.until_status(&id, "Implement", "continue");
+    orchard.resume(&id, "Implement");
+    for again in [false, true] {
+        let done = orchard.until_status(&id, "Implement", "result");
+        let implement = phase(&done, "Implement").clone();
+        let commit = text(&implement["result"]["commit"]);
+        let changes = format!("/api/phases/{}/changes?of={commit}", text(&implement["id"]));
+        let changes = orchard.get(&changes)["files"].to_string();
+        assert!(changes.contains(code), "{option:?}: {changes}");
+        let gaps = implement["result"]["gaps"].to_string();
+        // It says so when it cannot do what was asked.
+        assert_eq!(
+            gaps.contains("stand-in"),
+            again || option.is_none(),
+            "{gaps}"
+        );
+        let done = orchard.until_checked(&id, "Implement");
+        for check in phase(&done, "Implement")["checks"].as_array().unwrap() {
+            assert_eq!(check["state"], "pass", "{option:?}: {check:#}");
+        }
+        if !again {
+            let (path, mut back) = decide(&done, "Implement", "send_back");
+            back["note"] = "Say it in the README too.".into();
+            orchard.tap(&path, &back);
+            orchard.until_status(&id, "Implement", "continue");
+            orchard.resume(&id, "Implement");
+        }
+    }
 }
 
 fn next_phase(task: &Value) -> Option<String> {
@@ -362,13 +482,7 @@ fn move_on(orchard: &Orchard, id: &str, name: &str) -> bool {
     let task = orchard.task(id);
     let phase = phase(&task, name);
     let (path, body) = match text(&phase["status"]) {
-        "blocked" => {
-            let design = &task["design"];
-            let published = design["publication"]["number"].as_i64().unwrap_or(0);
-            let latest = &design["latest"]["number"];
-            let body = json!({ "revision": latest, "publication": published, "closes": [] });
-            (format!("/api/tasks/{id}/approve"), body)
-        }
+        "blocked" => (format!("/api/tasks/{id}/approve"), approval(&task)),
         _ if phase.get("handoffBlocked").is_some() => return false,
         "ready" => start(&task, name),
         "continue" => resume(&task, name),

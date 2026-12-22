@@ -26,3 +26,21 @@ call attach_evidence {"claim": "Shorter times look as before", "method": "node -
 call finish_phase {"summary": "Times from one hour on show hours, such as 1:02:05. Shorter ones look as before.", "gaps": ["The README does not mention the new helper twoDigits."]}
 say The result is proposed. I stop here.
 finish
+
+== run 2
+say The result came back. The README check failed, so I start there.
+call get_brief {}
+call take_messages {}
+append README.md - `twoDigits(number)` writes a number below ten with a zero in front.
+run node scripts/readme.js
+call save_progress {"note": "The README names twoDigits.", "handled": "$ids"}
+call finish_phase {"summary": "The README names every function now.", "gaps": ["I am a stand-in, so this is all my script can do after a result came back. A real agent would read your note."]}
+finish
+
+== run 3
+say You want something else now. I can only follow my script, so I change nothing.
+call get_brief {}
+call take_messages {}
+call save_progress {"note": "Read what you wrote. Changed nothing.", "handled": "$ids"}
+call finish_phase {"summary": "The same as before.", "gaps": ["I am a stand-in and cannot do what your note asks. A real agent would."]}
+finish

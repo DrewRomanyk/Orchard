@@ -20,12 +20,14 @@ pub use checks::{CheckOn, CheckState};
 pub use commands::{Refusal, Tap, Tapped};
 pub use comments::Who;
 pub use events::{Change, CheckResult, Head, Recorded, Saved, Snapshot, Watch};
-pub use host::{Begun, Call, Handling, Made, NextCheck, Owed, Standing};
-pub use leads::{LeadStarted, Moved, Rewording};
+pub use host::{
+    Begun, Call, FeedbackView, Handling, MOST_FEEDBACK, Made, NextCheck, Owed, Reported, Standing,
+};
+pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use projects::NewProject;
 pub use read::*;
 pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
-pub use results::{Attached, Decide, Finished, Verdict};
+pub use results::{Attached, Decide, Finished, MOST_EVIDENCE, Undoes, Verdict};
 pub use runs::{Ending, LogKind, Process, SetAside};
 pub use sessions::Role;
 pub use sqlx::Error;

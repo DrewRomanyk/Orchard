@@ -11,7 +11,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped},
     events::HostEvent,
     leads::route_question,
-    results::outdate_proposal,
+    results::{outdate_proposal, undecided},
     runs::{Ending, close_run},
     values::{PhaseFacts, from_json, json, new_id},
     workers::{Progress, Saving, Worker, ended_with, save_in},
@@ -60,6 +60,9 @@ pub struct Choice<'a> {
     /// The question's, which also changes when someone else has it.
     pub version: i64,
     pub publication: i64,
+    /// Which wording this answers. The owner may also answer the first one, which is the worker's
+    /// own. Everyone else answers the newest one.
+    pub wording: i64,
     /// `None` means none of these, which needs a note.
     pub response: Option<&'a str>,
     pub note: &'a str,
@@ -164,11 +167,18 @@ impl Store {
     }
 
     /// The owner answers, or replaces what the Lead answered. The phase gets the decision in the
-    /// same step, for its next worker. This starts nothing and permits nothing else.
-    pub async fn answer(&self, tap: Tap<'_>, choice: Choice<'_>) -> Result<Tapped<Receipt>> {
+    /// same step, for its next worker. This starts nothing and permits nothing else. `outdates` is
+    /// the result that nobody decided yet, if the phase has one.
+    pub async fn answer(
+        &self,
+        tap: Tap<'_>,
+        choice: Choice<'_>,
+        outdates: Option<&str>,
+    ) -> Result<Tapped<Receipt>> {
         let what = json(&(
             ("answer", choice.request, choice.version),
             (choice.publication, choice.response, choice.note),
+            outdates,
         ));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
@@ -183,6 +193,7 @@ impl Store {
             basis: "",
             choice,
         };
+        let undecided = undecided(&mut tx, tap.space, &found.phase).await?;
         let receipt = match said.record(&mut tx, tap.space, &found).await? {
             Answered::Recorded(receipt) => receipt,
             Answered::Refused(why) => return Ok(Refusal::Answer(why).into()),
@@ -191,6 +202,9 @@ impl Store {
             Answered::Already(_) => return Ok(Refusal::Answer(Refused::Answered).into()),
             Answered::Missing | Answered::Fenced => return Ok(Refusal::Missing.into()),
         };
+        if undecided.as_deref() != outdates {
+            return Ok(Refusal::Outdated.into());
+        }
         tap.record(&mut tx, &what, choice.request, Some(&found.project))
             .await?;
         tx.commit().await?;
@@ -206,8 +220,6 @@ pub(crate) struct Found {
     /// The newest wording's number, and the question's version that it came with.
     pub wording: i64,
     pub worded_at: i64,
-    /// The Lead has had it for too long.
-    pub overdue: bool,
     pub lead_note: Option<String>,
 }
 
@@ -219,7 +231,6 @@ impl Found {
     ) -> Result<Option<Self>> {
         let row = sqlx::query(
             "SELECT r.*, t.project, w.number AS wording, w.version AS worded_at,
-            coalesce(r.lead_deadline<=unixepoch(),0) AS overdue,
             (SELECT max(number) FROM publications b WHERE b.space=r.space AND b.task=r.task) current,
             EXISTS (SELECT 1 FROM answers a WHERE a.space=r.space AND a.request=r.id
                 AND a.kind='decision') decided
@@ -253,7 +264,6 @@ impl Found {
             },
             wording: row.try_get("wording")?,
             worded_at: row.try_get("worded_at")?,
-            overdue: row.try_get("overdue")?,
             lead_note: row.try_get("lead_note")?,
         }))
     }
@@ -285,15 +295,24 @@ impl Said<'_> {
         let decision = self.speaker == Speaker::Owner;
         let kind = if decision { DECISION } else { INTERPRETATION };
         if let Some(first) = receipt(tx, space, choice.request, kind).await? {
-            let given = (first.version, first.publication, first.response.as_deref());
+            let given = (
+                (first.version, first.wording),
+                (first.publication, first.response.as_deref()),
+            );
             let words = (&*first.note, &*first.basis, &*first.by);
-            let same = given == (choice.version, choice.publication, choice.response)
-                && words == (note, self.basis, self.by);
+            let asked = (
+                (choice.version, choice.wording),
+                (choice.publication, choice.response),
+            );
+            let same = given == asked && words == (note, self.basis, self.by);
             return Ok(if same {
                 Answered::Already(first)
             } else {
                 Answered::Refused(Refused::Answered)
             });
+        }
+        if choice.wording != found.wording && !(decision && choice.wording == 1) {
+            return Ok(Answered::Refused(Refused::Reworded));
         }
         // A response counts only for the wording it was offered with.
         let label: Option<String> = sqlx::query_scalar(
@@ -302,7 +321,7 @@ impl Said<'_> {
         .bind(space)
         .bind(choice.response)
         .bind(choice.request)
-        .bind(found.wording)
+        .bind(choice.wording)
         .fetch_optional(&mut *tx)
         .await?;
         let answer = Answer {
@@ -324,7 +343,7 @@ impl Said<'_> {
         if facts.is_some_and(|facts| facts.status == Status::Done) {
             return Ok(Answered::PhaseDone);
         }
-        let asked = wording(tx, space, choice.request, found.wording).await?;
+        let asked = wording(tx, space, choice.request, choice.wording).await?;
         let label = match label {
             Some(label) => label,
             None if asked.options.is_empty() => "In their own words".into(),
@@ -338,7 +357,7 @@ impl Said<'_> {
         .bind(choice.request)
         .bind(kind)
         .bind(choice.version)
-        .bind(found.wording)
+        .bind(choice.wording)
         .bind(choice.publication)
         .bind(choice.response)
         .bind(&label)
@@ -352,10 +371,13 @@ impl Said<'_> {
             .bind(choice.request)
             .execute(&mut *tx)
             .await?;
-        let mut words = label;
-        if !note.is_empty() {
-            words += &format!("\n\n{note}");
-        }
+        // Without an option to choose, the note is the whole answer.
+        let mut words = match (choice.response, asked.options.is_empty()) {
+            (None, true) => String::new(),
+            _ => label + "\n\n",
+        };
+        words += note;
+        words.truncate(words.trim_end().len());
         if !self.basis.is_empty() {
             words += &format!("\n\nBased on: {}", self.basis);
         }

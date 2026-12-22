@@ -1,11 +1,12 @@
 import * as paths from "../api/paths.ts";
 import type { InboxItem, Task } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
-import { Quote, Title, Wait, When } from "../ui/parts.tsx";
+import { Place, Quote, Title, Wait, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { count, list } from "../ui/words.ts";
-import { TakeOver } from "./Question.tsx";
+import { NotDelivered } from "./Delivery.tsx";
+import { Chosen, TakeOver } from "./Question.tsx";
 
 const SECTIONS = [
   ["needs_you", "Needs you"],
@@ -25,6 +26,7 @@ const KIND: Record<InboxItem["kind"], [label: string, verb: string]> = {
   waiting: ["Waiting", ""],
   lead_answered: ["The Lead answered", ""],
   done: ["Done", ""],
+  branch: ["Branch missing", ""],
 };
 
 function link(item: InboxItem): string {
@@ -116,6 +118,7 @@ function Item({ item, under }: { item: InboxItem; under?: string }) {
       </p>
       <a className="cover oneline" href={link(item)}><Inert text={bare ? item.detail : item.title} /></a>
       {item.kind === "lead_answered" ? <LeadAnswered item={item} />
+        : item.kind === "branch" ? <BranchMissing item={item} />
         : item.kind === "result" ? <p className="quiet">The worker says: <Quote text={item.detail} /></p>
         : !bare && item.detail !== under && <p className="quiet oneline"><Inert text={item.detail} /></p>}
       {withLead && <Take item={item} />}
@@ -132,13 +135,21 @@ function LeadAnswered({ item }: { item: InboxItem }) {
   if (!answer) return <p className="quiet"><Inert text={item.detail} /></p>;
   return (
     <>
-      <p><Quote text={answer.label} /></p>
+      <Chosen answer={answer} />
+      {answer.note && <p>Its note: <Quote text={answer.note} /></p>}
       {answer.basis && <p className="quiet">Based on: <Quote text={answer.basis} /></p>}
       <p className="above"><a href={href(["tasks", item.taskId], { phase: item.phaseId, question: item.requestId, correct: 1 })}>
         Correct this
       </a></p>
     </>
   );
+}
+
+/** Orchard's own problem, so the reason is never shown as something a worker said. */
+function BranchMissing({ item }: { item: InboxItem }) {
+  const phase = useRead(paths.read.task(item.taskId)).value?.phaseDetails.find((p) => p.id === item.phaseId);
+  if (phase?.delivery?.state !== "failed") return null;
+  return <div className="above"><Place id={`phase ${phase.id}`} /><NotDelivered phase={phase} /></div>;
 }
 
 function Take({ item }: { item: InboxItem }) {

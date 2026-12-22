@@ -90,6 +90,11 @@ CREATE TABLE IF NOT EXISTS feedback (
     FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation)
 ) STRICT;
 
+CREATE TRIGGER IF NOT EXISTS feedback_insert AFTER INSERT ON feedback BEGIN
+    INSERT INTO changes (space, project) SELECT space, project FROM phases
+        WHERE space = new.space AND id = new.phase;
+END;
+
 -- Accepted commits on their way to the owner's repository. `at` is set once the branch is there.
 -- Until then `problem` says why not.
 CREATE TABLE IF NOT EXISTS given (
@@ -112,3 +117,31 @@ CREATE TABLE IF NOT EXISTS left_running (
     PRIMARY KEY (space, phase, generation, process, started),
     FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation)
 ) STRICT;
+
+-- Folders of runs that hold something no save could take. The Host moved each one aside as it
+-- was, to a place that follows from the run.
+CREATE TABLE IF NOT EXISTS kept (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    PRIMARY KEY (space, phase, generation),
+    FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation)
+) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS kept_insert AFTER INSERT ON kept BEGIN
+    INSERT INTO changes (space, project, task)
+        SELECT space, iif(task IS NULL, project, ''), coalesce(task, '') FROM phases
+        WHERE space = new.space AND id = new.phase;
+END;
+
+CREATE TRIGGER IF NOT EXISTS given_insert AFTER INSERT ON given BEGIN
+    INSERT INTO changes (space, task) SELECT p.space, p.task FROM phases p
+        JOIN results r ON r.space = p.space AND r.phase = p.id
+        WHERE r.space = new.space AND r.id = new.result;
+END;
+
+CREATE TRIGGER IF NOT EXISTS given_update AFTER UPDATE ON given BEGIN
+    INSERT INTO changes (space, task) SELECT p.space, p.task FROM phases p
+        JOIN results r ON r.space = p.space AND r.phase = p.id
+        WHERE r.space = new.space AND r.id = new.result;
+END;

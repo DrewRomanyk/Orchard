@@ -11,9 +11,7 @@ const steps = [
   ["cargo", "fmt", "--all", "--", "--check"],
   ["cargo", "clippy", "--locked", "--workspace", "--all-targets", "--all-features", "--", "-D", "warnings", "-F", "unsafe-code"],
   ["cargo", "test", "--locked", "--workspace", "--all-features"],
-  [process.execPath, "web/scripts/typecheck.mjs"],
-  [process.execPath, "--test", "--test-reporter=dot", "web/tests/unit/*.test.ts"],
-  [process.execPath, "web/node_modules/vite/bin/vite.js", "build", "web", "--logLevel", "warn"],
+  [process.execPath, "web/scripts/check.mjs"],
 ];
 
 const lock = "web/node_modules/.package-lock.json";

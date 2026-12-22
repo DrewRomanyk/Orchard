@@ -15,7 +15,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped},
     comments::take_chosen,
     events::deliveries,
-    leads::{withdraw_refused, withdraw_settled},
+    leads::{allow_time, may_act, withdraw_refused, withdraw_settled},
     projects::dispatch,
     runs::fence,
     values::{PhaseFacts, json},
@@ -61,6 +61,8 @@ pub struct Shown<'a> {
     pub set_aside: Option<&'a str>,
     /// They say they looked at what it did with its own logins.
     pub reviewed: bool,
+    /// The messages that waited for the next worker. See [`crate::PhaseView::waiting`].
+    pub waiting: &'a [i64],
 }
 
 /// A new worker and where it starts. It does not run until the Host launches it.
@@ -126,6 +128,7 @@ pub enum Progress {
 impl Store {
     /// Start the phase's first worker, on the owner's tap. `base` is the exact commit it starts
     /// from. After the first phase that has to be the one the previous phase was accepted at.
+    /// `waiting` are the messages it will get, as shown. See [`crate::PhaseView::waiting`].
     ///
     /// Only this, [`Store::resume`], [`Store::replace`] and the project's Lead make a worker.
     pub async fn start(
@@ -133,9 +136,15 @@ impl Store {
         tap: Tap<'_>,
         phase: &str,
         base: &str,
+        waiting: &[i64],
         order: Order<'_>,
     ) -> Result<Tapped<Handed>> {
-        let what = json(&("start", phase, base, order.account, order.publication));
+        let waiting: BTreeSet<_> = waiting.iter().copied().collect();
+        let what = json(&(
+            ("start", phase, base),
+            (order.account, order.publication),
+            &waiting,
+        ));
         // RETURNING answers before the commit, so commit here. Otherwise a worker whose commit
         // failed would look real.
         let mut tx = self.write().await?;
@@ -147,7 +156,8 @@ impl Store {
             Err(refusal) => return Ok(refusal.into()),
         };
         let expected = facts.base.as_deref().unwrap_or(base);
-        if facts.status != Status::Ready || expected != base {
+        let seen = sees_waiting(&mut tx, tap.space, phase, &waiting).await?;
+        if facts.status != Status::Ready || expected != base || !seen {
             return Ok(Refusal::Outdated.into());
         }
         let by_owner = Trigger::OwnerRequest;
@@ -182,6 +192,7 @@ impl Store {
         shown: Shown<'_>,
         order: Order<'_>,
     ) -> Result<Tapped<Handed>> {
+        let waiting: BTreeSet<_> = shown.waiting.iter().copied().collect();
         let what = json(&(
             ("resume", phase, order.account, order.publication),
             (
@@ -190,6 +201,7 @@ impl Store {
                 shown.save,
                 shown.set_aside,
                 shown.reviewed,
+                &waiting,
             ),
         ));
         let mut tx = self.write().await?;
@@ -216,7 +228,8 @@ impl Store {
         // An older generation is no longer fenced, which `hand_over` refuses.
         let current = facts.save == shown.save
             && facts.started_from.as_deref() == Some(shown.base)
-            && aside.flatten().as_deref() == shown.set_aside;
+            && aside.flatten().as_deref() == shown.set_aside
+            && sees_waiting(&mut tx, tap.space, phase, &waiting).await?;
         if !current {
             return Ok(Refusal::Outdated.into());
         }
@@ -313,7 +326,8 @@ impl Store {
     /// gets only questions that it may still have. The owner gets the others here.
     pub async fn lease(&self, worker: &Worker, policy: RoutePolicy) -> Result<Option<Batch>> {
         let mut tx = self.write().await?;
-        if !is_active(&mut tx, worker).await? {
+        if !may_act(&mut tx, worker).await? {
+            tx.commit().await?;
             return Ok(None);
         }
         let Worker {
@@ -333,6 +347,7 @@ impl Store {
         .bind(phase)
         .execute(&mut *tx)
         .await?;
+        allow_time(&mut tx, worker).await?;
         let leased = deliveries(&mut *tx, space, phase, "leased", Some(*generation)).await?;
         let outdated = sqlx::query_scalar(
             "SELECT d.id FROM deliveries d JOIN events e USING(space,seq)
@@ -362,7 +377,11 @@ impl Store {
     /// returns its number.
     pub async fn save(&self, worker: &Worker, saving: Saving<'_>) -> Result<Progress> {
         let mut tx = self.write().await?;
-        if let Some(number) = repeated(&mut tx, worker, saving).await? {
+        if !may_act(&mut tx, worker).await? {
+            tx.commit().await?;
+            return Ok(Progress::Fenced);
+        }
+        if let Some(number) = made(&mut tx, worker, saving).await? {
             return Ok(Progress::Saved(number));
         }
         let progress = save_in(&mut tx, worker, saving).await?;
@@ -378,18 +397,7 @@ impl Store {
     }
 }
 
-/// The number of this exact save, if this worker made it before and is still active.
-async fn repeated(
-    tx: &mut SqliteConnection,
-    worker: &Worker,
-    saving: Saving<'_>,
-) -> Result<Option<i64>> {
-    if !is_active(tx, worker).await? {
-        return Ok(None);
-    }
-    made(tx, worker, saving).await
-}
-
+/// The number of this exact save, if this worker made it before.
 async fn made(
     tx: &mut SqliteConnection,
     worker: &Worker,
@@ -496,6 +504,38 @@ pub(crate) async fn save_in(
     }
     expect_checks(tx, space, phase, files).await?;
     Ok(Progress::Saved(number))
+}
+
+/// Whether the owner saw every message from a person or the Lead that the next worker will get.
+///
+/// Check results and what connectors send do not count. They come by themselves, so they could
+/// refuse one tap after another, and the owner's own settings decide who may send comments.
+async fn sees_waiting(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+    shown: &BTreeSet<i64>,
+) -> Result<bool> {
+    let rows: Vec<(i64, bool, bool)> = sqlx::query_as(
+        "SELECT d.id, e.connection IS NULL
+            AND e.kind IN ('decision','interpretation','note','design'),
+        d.state IN ('pending','leased')
+        FROM deliveries d JOIN events e USING(space,seq) WHERE d.space=? AND d.phase=?",
+    )
+    .bind(space)
+    .bind(phase)
+    .fetch_all(tx)
+    .await?;
+    let mut messages = BTreeSet::new();
+    let mut named = shown.clone();
+    for (id, message, waits) in rows {
+        if !message {
+            named.remove(&id);
+        } else if waits {
+            messages.insert(id);
+        }
+    }
+    Ok(named == messages)
 }
 
 /// The phase an order is for, if it is still what was on screen and work may go on there.

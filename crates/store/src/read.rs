@@ -38,6 +38,8 @@ pub struct ProjectView {
     pub id: String,
     pub name: String,
     pub repo: String,
+    /// The repository the owner connected. Not used if the folder leads to another one now.
+    pub git: String,
     pub base: String,
     pub checks: Vec<(String, Vec<String>)>,
     /// Tasks with a phase that is not done.
@@ -61,6 +63,8 @@ pub struct LeadView {
     pub starts_itself: bool,
     pub status: LeadStatus,
     pub run: Option<RunView>,
+    /// The questions it has not handled, oldest first. A next run gets those that are left.
+    pub waiting: Vec<MessageView>,
     /// Questions it may still take before the owner does something in the project.
     pub left: i64,
     /// Why a question would skip it now, as far as the store knows.
@@ -228,7 +232,8 @@ pub struct MessageView {
     pub id: i64,
     /// One of the kinds in `orchard_core::delivery`.
     pub kind: String,
-    /// The question it answers, or the check's name. Empty for the others.
+    /// The question it answers, the check's name, or the ID of a question for the Lead. Empty for
+    /// the others.
     pub about: String,
     pub text: String,
     pub author: String,
@@ -272,6 +277,8 @@ pub struct RequestView {
     pub asked_at: String,
     /// The newest wording. Its number is also how many there are.
     pub worded: Worded,
+    /// The worker's own words, if the Lead reworded them.
+    pub original: Option<Worded>,
     /// The owner's answer. It holds whatever the Lead said.
     pub decision: Option<Receipt>,
     /// The Lead's answer, also after the owner replaced it. It decides nothing.
@@ -305,7 +312,7 @@ pub struct Repair {
     pub checks: Vec<LooseCheck>,
     /// The commit each phase's branch has to point at, by phase.
     pub branches: Vec<(String, String)>,
-    /// Questions a Lead has had for too long. See [`Store::hand_up_overdue`].
+    /// Questions that were with a Lead for too long. See [`Store::hand_up_overdue`].
     pub overdue: Vec<String>,
     /// Projects whose Lead has questions it did not take yet. See [`Store::start_lead`].
     pub leads: Vec<String>,
@@ -382,6 +389,7 @@ impl Store {
             projects.push(ProjectView {
                 name: row.try_get("name")?,
                 repo: row.try_get("repo")?,
+                git: row.try_get("git")?,
                 base: row.try_get("base")?,
                 checks: from_json(row.try_get("checks")?)?,
                 open_tasks: row.try_get("open_tasks")?,
@@ -674,9 +682,22 @@ async fn lead(
     )
     .bind(space)
     .bind(&lead.phase)
-    .fetch_optional(tx)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let waiting = sqlx::query(
+        "SELECT d.id, e.kind, e.artifact AS key, e.value, e.author, e.at FROM lead_queue q
+        JOIN events e USING(space,seq) JOIN deliveries d USING(space,seq)
+        WHERE q.space=? AND q.lead=? AND d.phase=q.lead ORDER BY q.seq",
+    )
+    .bind(space)
+    .bind(&lead.phase)
+    .fetch_all(&mut *tx)
     .await?;
     Ok(Some(LeadView {
+        waiting: waiting
+            .iter()
+            .map(MessageView::from)
+            .collect::<Result<_>>()?,
         starts_itself: lead.allowed,
         status: match lead.last {
             LastRun::Working => LeadStatus::Working,
@@ -895,7 +916,8 @@ async fn requests(
     let requests = rows.iter().map(|row| {
         let id: String = row.try_get("id")?;
         let decision = decisions.remove(&id);
-        let newest = words.remove(&id).and_then(|mut all| all.pop());
+        let mut all = words.remove(&id).unwrap_or_default();
+        let newest = all.pop();
         Ok(RequestView {
             project: row.try_get("project")?,
             task: row.try_get("task")?,
@@ -919,6 +941,7 @@ async fn requests(
             account: row.try_get("account")?,
             asked_at: row.try_get("asked_at")?,
             worded: newest.expect("a question is saved with its wording"),
+            original: all.into_iter().next(),
             decision,
             interpretation: interpretations.remove(&id),
             closed_by: row.try_get("closed_by")?,

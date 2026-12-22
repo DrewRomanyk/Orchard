@@ -3,6 +3,7 @@
     "id": "prj-orchard",
     "name": "Orchard",
     "repo": "/Users/drew/programming/orchard",
+    "git": "/Users/drew/programming/orchard/.git",
     "base": "next",
     "openTasks": 7,
     "checks": [
@@ -33,6 +34,7 @@
       "status": "working",
       "left": 7,
       "needsReview": false,
+      "waiting": [],
       "run": {
         "generation": 4,
         "accountId": "acc-codex",
@@ -46,6 +48,7 @@
     "id": "prj-pack",
     "name": "Engineering pack",
     "repo": "/Users/drew/programming/orchard-pack",
+    "git": "/Users/drew/programming/orchard/.git",
     "base": "main",
     "openTasks": 1,
     "checks": [
@@ -64,7 +67,8 @@
       "startsItself": false,
       "status": "idle",
       "left": 10,
-      "needsReview": false
+      "needsReview": false,
+      "waiting": []
     }
   }
 ]

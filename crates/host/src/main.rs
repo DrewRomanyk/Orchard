@@ -10,7 +10,7 @@ use std::{
 use orchard_host::{
     Door, Files, Host, Limits, RunFile, Settings, bridge,
     data::DataFolder,
-    orchard::{Demo, Options, Orchard, leash},
+    orchard::{Demo, Options, Orchard},
     own_name,
     types::Refusal,
 };
@@ -32,22 +32,38 @@ Usage:
       --print-link   shows the link even if the output is not a terminal
 
   orchard mcp --run <file>
-      Offer the tools of one run to a model over MCP. Orchard starts this itself.";
+      Offer the tools of one run to a model over MCP. Orchard starts this itself.
+
+  orchard --help
+  orchard --version";
+
+fn asks_for_help(word: &str) -> bool {
+    matches!(word, "help" | "--help" | "-h")
+}
 
 fn main() -> ExitCode {
-    let mut args = env::args().skip(1);
-    let outcome = match args.next().as_deref() {
+    let mut args = env::args().skip(1).peekable();
+    let command = args.next();
+    // Only for the commands that people type. The others pass on what follows as it is.
+    let help = matches!(command.as_deref(), Some("serve" | "mcp"))
+        && args.peek().is_some_and(|word| asks_for_help(word));
+    let outcome = match command.as_deref() {
+        _ if help => {
+            println!("{USAGE}");
+            Ok(())
+        }
         Some("serve") => Serve::from_args(args).and_then(serve),
         Some("mcp") => mcp(args),
         // Orchard starts these itself.
         Some("guard") => return orchard_runner::guard::main(),
         Some("stand-in") => return orchard_runner::stand_in::main(),
-        Some("leash") => match leash::main(&args.collect::<Vec<_>>()) {
-            Ok(code) => return code,
-            Err(error) => Err(error.into()),
-        },
-        Some("help" | "--help" | "-h") => {
+        Some("leash") => return orchard_runner::leash::main(&args.collect::<Vec<_>>()),
+        Some(word) if asks_for_help(word) => {
             println!("{USAGE}");
+            Ok(())
+        }
+        Some("--version" | "-V") => {
+            println!("orchard {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         _ => Err(Stop::Usage("Say what to do.".into())),
@@ -185,14 +201,17 @@ async fn host(
         files: files?,
         limits: Limits::default(),
         key: key.clone(),
+        demo: demo.is_some(),
     };
     let options = Options {
         data: data.path().into(),
         program: env::current_exe()?.canonicalize()?,
         packs: serve.packs.clone(),
+        own_pack: in_checkout("packs/orchard"),
         run_checks: in_checkout("extensions/run-checks"),
         path,
         stand_in: serve.stand_in.clone(),
+        demo: demo.map(Demo::repository),
     };
     let stop = told_to_stop()?;
     let orchard = Orchard::open(options).await?;
@@ -254,6 +273,20 @@ fn told_to_stop() -> io::Result<impl Future<Output = ()>> {
 /// Shows a link now and another one for each Enter. Nothing else ever contains a code.
 fn offer_links(door: Arc<Door>, port: u16) {
     show_link(&door, port);
+    let mut wrong = door.wrong_codes();
+    tokio::spawn(async move {
+        let mut tell_at = 5;
+        while wrong.changed().await.is_ok() {
+            let count = *wrong.borrow_and_update();
+            if count >= tell_at {
+                tell_at = count * 10;
+                println!(
+                    "\nOrchard got {count} wrong sign-in codes. Your link still works. If this was \
+                     not you, another program on this computer is trying."
+                );
+            }
+        }
+    });
     std::thread::spawn(move || {
         for _ in io::stdin().lock().lines().map_while(Result::ok) {
             show_link(&door, port);

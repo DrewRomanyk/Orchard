@@ -203,6 +203,7 @@
       "safeDefault": "The phase waits.",
       "answer": {
         "kind": "interpretation",
+        "wording": 1,
         "responseId": "sort-1",
         "label": "Sort by folder next",
         "by": "Lead",

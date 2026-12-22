@@ -69,6 +69,7 @@ time { white-space: nowrap; }
 .who { margin-top: auto; padding: 0 10px; display: grid; justify-items: start; }
 .stage { min-width: 0; }
 .offline { min-height: 64px; padding: 9px 24px; background: var(--blush); border-bottom: 1px solid var(--red); }
+.demo { padding: 9px 32px; background: var(--sand); border-bottom: 1px solid var(--line); font-size: 15px; }
 .stage > div[role="status"] { position: sticky; top: 0; z-index: 5; }
 .stage:has(.offline) .inspector:not(.covers) { top: 64px; height: calc(100dvh - 64px); }
 .warning { position: fixed; z-index: 12; left: 196px; right: 0; top: 14px; display: grid; justify-items: center; pointer-events: none; padding: 0 16px; }
@@ -288,6 +289,7 @@ ins, del { text-decoration: none; }
 .claims .old { border-left: 3px solid var(--ochre); padding-left: 12px; }
 .claims .old .src b { color: var(--ochre); }
 .log { list-style: none; width: 100%; font-size: 14px; display: grid; grid-template-columns: auto auto minmax(0, 1fr); column-gap: 14px; }
+.end { display: block; height: 1px; }
 .log li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; padding: 7px 0; border-top: 1px solid var(--line); }
 .log .when { white-space: nowrap; color: var(--sub); }
 .log b { font-weight: 600; color: var(--sub); }

@@ -2,30 +2,72 @@
 
 An early local experiment in design-led engineering. One approval should survive retries, client changes and agent handoffs.
 
-## Run locally
+You describe an outcome and approve a design. Agents on your own subscriptions do the work in phases, each in its own copy of your repository. You answer their questions, read the result with its checks, and accept it. Orchard then adds a branch to your repository. It never pushes, merges or publishes.
 
-Review [mise.toml](mise.toml) and use mise to install the pinned tools. From the repository root run
+## Try it
+
+**Only macOS is supported now.** Checks and stand-ins run in a sandbox that comes with macOS, and there is no other one yet. We tried it on macOS 27 with Apple silicon and Chrome.
+
+You need
+
+- git, which comes with Apple's command line tools: `xcode-select --install`
+- [mise](https://mise.jdx.dev), for example with `brew install mise`. It installs the exact versions of Rust, Node and uv from [mise.toml](mise.toml), beside any others you have. Read that file first.
+- Chrome, or another browser that opens `orchard.localhost` by itself. We did not try Safari.
+
+Get everything and build it, from this folder. The first time downloads packages and takes a while.
 
 ```sh
 mise install
 mise exec -- npm ci --prefix web
+mise exec -- npm run --prefix web build
+mise exec -- cargo build --release --locked -p orchard-host
+```
+
+Then look at the demo. It needs no account and leaves nothing behind:
+
+```sh
+mise exec -- target/release/orchard serve --demo
+```
+
+Open the link it prints. The link works once. A made-up project fills with work in every state within seconds, and all of it can be clicked through. Scripts play the agents, and no model is asked. Ctrl-C ends it.
+
+## Use it on a project of yours
+
+1. **Start it without `--demo`:** `mise exec -- target/release/orchard serve`. Keep this folder, because the program reads its page and packs from here. Orchard keeps its data in `~/Library/Application Support/Orchard`, and `--data` picks another folder.
+2. **Look at Accounts.** Orchard asks each agent tool it finds whether it is signed in. That uses no model. Set a budget for those you want to use.
+3. **Add the project:** its folder, the branch that work starts from, and your check commands. If the folder belongs to a repository somewhere else, as with `git worktree`, Orchard names that one and asks again.
+4. **Write a task, approve its design and start the first phase.** Nothing starts before you tap, unless you allow a project's Lead to start by itself for a question.
+5. **Accept the result.** The branch `orchard/<task>-<phase>` is then in your repository. Nothing else there changes: not your files, your branches or your settings.
+
+A check runs in a fresh copy of the exact commit, without a network and without your files. Everything it needs has to be installed or [prepared](docs/first-tasks/README.md#prepare-the-downloads-once) before. Each check builds from nothing, so nothing that one leaves behind can reach the next.
+
+### What to expect from each account
+
+| Account | Who pays | What we know |
+|---|---|---|
+| Codex | Your ChatGPT plan | Worked in real runs. Commands run in its sandbox, without a network. |
+| Antigravity | Your Google plan | Worked in real runs. Commands can read and write `/tmp`. |
+| Claude Code | Your Claude plan | **Never run through Orchard so far.** Built from its documentation. It never starts by itself, only when you tap. |
+
+Every tool sends what it reads to its provider, and runs with your own sign-in. The [runner's notes](crates/runner/README.md#what-each-tools-sandbox-stops) say what each sandbox stops and which of that we tested. Use projects whose code you trust.
+
+### Not built yet
+
+- Linux, Windows and use from a phone or another computer
+- An installer, updates, and moving the data of an older version. If the format changes, start with a new data folder.
+- GitHub, pull requests, comments and deploys
+- More than one person, or accounts with an API key
+- Starting a next worker by itself after a usage limit or a failure
+
+## Work on Orchard
+
+```sh
 mise exec -- ./scripts/check
 ```
 
-The first build downloads dependencies. Checks use temporary databases and require no model credentials or external accounts. The [journey index](journeys/README.md) lists individual commands.
-
-Try it without any account. This needs no setup and leaves nothing behind:
-
-```sh
-mise exec -- npm run --prefix web build
-mise exec -- cargo run -p orchard-host -- serve --demo
-```
-
-Open the link it shows. A made-up project fills within seconds, and scripts play the agents. Without `--demo`, Orchard keeps its data in your home folder and asks each agent tool it finds whether it is signed in. No agent starts until you start one, or let a project's Lead start.
+This runs the locked contract tests, the skill package check, Rust formatting, lint and tests, and the page's types, unit tests and build. It uses temporary folders, no account and no network once the packages are there. Some tests start sandboxes, so it runs only on macOS and not inside another sandbox. The [journey index](journeys/README.md) lists individual commands, and [first tasks](docs/first-tasks/README.md) has the checks for building Orchard in Orchard.
 
 See the [glossary](docs/glossary.md) for how work, people and execution fit together.
-
-On any platform, including Windows, run `mise exec -- node scripts/check.mjs`. The shell entry point above calls the same checks. This includes the locked contract tests, reproducible skill package check, Rust formatting, lint and tests.
 
 ## Current scope
 

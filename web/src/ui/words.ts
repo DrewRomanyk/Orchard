@@ -50,6 +50,7 @@ export const messageWord: Record<Message["kind"], string> = {
   note: "Your note",
   check: "Check result",
   design: "Design change",
+  question: "A worker’s question",
 };
 
 export const requestWord: Record<HelpRequest["kind"], string> = {
@@ -91,6 +92,8 @@ export function runWord(run: Run): string {
   if (!run.endedAt) return "Working now";
   return run.ending ? endingWord[run.ending] : "Ended";
 }
+
+export const isOver = (run: Run) => run.endedAt !== undefined;
 
 export const isRunning = (phase: Phase) => phase.run !== undefined && phase.run.endedAt === undefined;
 

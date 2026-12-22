@@ -17,7 +17,7 @@ use tokio::{
 
 use crate::{
     Feed,
-    desk::OwnerDesk,
+    desk::{LogPart, OwnerDesk},
     door::Visitor,
     guard::{Sent, cookie_name},
     server::{Access, App, Route},
@@ -65,14 +65,13 @@ macro_rules! show {
 }
 
 #[derive(Deserialize)]
-struct After {
-    #[serde(default)]
-    after: i64,
+struct Of {
+    of: String,
 }
 
 #[derive(Deserialize)]
-struct Of {
-    of: String,
+struct Folder {
+    folder: String,
 }
 
 pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
@@ -85,10 +84,16 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/projects", projects),
         show!("/api/projects/{id}/tasks", project_tasks, id),
         show!("/api/projects/{id}/lead/notes", lead_notes, id),
+        show!("/api/projects/{id}/feedback", feedback, id),
         show!("/api/tasks/{id}", task, id),
-        show!("/api/requests/{id}/wordings", wordings, id),
         show!("/api/accounts", accounts),
         show!("/api/packs", packs),
+        read(
+            "/api/repository",
+            async |State(app): Host<D>, Query(Folder { folder }): Query<Folder>| {
+                app.desk.repository(&folder).await.map(Json)
+            },
+        ),
         read(
             "/api/tasks/{id}/design/{revision}",
             async |State(app): Host<D>, Path((id, revision)): Path<(String, i64)>| {
@@ -97,14 +102,14 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         ),
         read(
             "/api/phases/{id}/log",
-            async |State(app): Host<D>, Path(id): Given, Query(from): Query<After>| {
-                app.desk.phase_log(&id, from.after).await.map(Json)
+            async |State(app): Host<D>, Path(id): Given, Query(part): Query<LogPart>| {
+                app.desk.phase_log(&id, part).await.map(Json)
             },
         ),
         read(
             "/api/projects/{id}/lead/log",
-            async |State(app): Host<D>, Path(id): Given, Query(from): Query<After>| {
-                app.desk.lead_log(&id, from.after).await.map(Json)
+            async |State(app): Host<D>, Path(id): Given, Query(part): Query<LogPart>| {
+                app.desk.lead_log(&id, part).await.map(Json)
             },
         ),
         read(
@@ -130,6 +135,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/phases/{id}/notes", add_note),
         tap!("/api/phases/{id}/result", decide_result),
         tap!("/api/phases/{id}/reopen", reopen),
+        tap!("/api/phases/{id}/branch", add_branch),
         tap!("/api/phases/{id}/checks", run_checks),
         tap!("/api/requests/{id}/answer", answer),
         tap!("/api/requests/{id}/take", take),
@@ -138,25 +144,38 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
     ]
 }
 
-fn session(visitor: Option<&Visitor>) -> Json<Session> {
+fn session(visitor: Option<&Visitor>, demo: bool) -> Json<Session> {
     Json(Session {
         signed_in: visitor.is_some(),
         owner: visitor.map(|v| v.owner.clone()),
         csrf: visitor.map(|v| v.csrf.clone()),
+        demo: visitor.filter(|_| demo).map(|_| true),
     })
 }
 
-async fn who(visitor: Option<Extension<Visitor>>) -> Json<Session> {
-    session(visitor.as_deref())
+async fn who<D: OwnerDesk>(
+    State(app): Host<D>,
+    visitor: Option<Extension<Visitor>>,
+) -> Json<Session> {
+    session(visitor.as_deref(), app.demo)
 }
 
 async fn sign_in<D: OwnerDesk>(
     State(app): Host<D>,
+    visitor: Option<Extension<Visitor>>,
     Sent(SignIn { code }): Sent<SignIn>,
 ) -> Result<Response, Refusal> {
+    if let Some(visitor) = visitor {
+        app.door.spend(&code);
+        return Ok(session(Some(&visitor), app.demo).into_response());
+    }
     let (token, visitor) = app.door.sign_in(&code)?;
     let cookie = set_cookie(app.port, &token);
-    Ok(([(header::SET_COOKIE, cookie)], session(Some(&visitor))).into_response())
+    Ok((
+        [(header::SET_COOKIE, cookie)],
+        session(Some(&visitor), app.demo),
+    )
+        .into_response())
 }
 
 async fn sign_out<D: OwnerDesk>(

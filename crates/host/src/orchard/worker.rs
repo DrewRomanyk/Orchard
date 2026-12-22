@@ -5,7 +5,8 @@ use orchard_core::question::Refused;
 use orchard_runner::Commit;
 use orchard_store::{
     Answered, Asked as AskedNow, Asking, Attached as AttachedNow, Begun, Call, Choice, Finished,
-    LogKind, Made, Moved, Progress, Role as Holds, Saving, Standing, Wording, Worker as Holder,
+    LogKind, Made, Moved, Progress, Reported, Role as Holds, Saving, Standing, Wording,
+    Worker as Holder,
 };
 use serde::{Deserialize, Serialize};
 
@@ -358,6 +359,32 @@ impl Orchard {
         })
     }
 
+    /// The option that an answer chose, as its question offered it.
+    async fn offered(
+        &self,
+        question: &str,
+        chosen: &orchard_core::delivery::Chosen,
+    ) -> Reply<Option<crate::desk::Chosen>> {
+        let Some(response) = &chosen.response else {
+            return Ok(None);
+        };
+        let wordings = self.store.wordings(SPACE, question).await?;
+        let label = wordings
+            .into_iter()
+            .find(|worded| worded.number == chosen.wording)
+            .and_then(|worded| {
+                let position = worded.responses.iter().position(|id| id == response)?;
+                worded.wording.options.into_iter().nth(position)
+            });
+        let (label, consequence) = label.ok_or_else(|| super::nothing_here("option"))?;
+        Ok(Some(crate::desk::Chosen {
+            response_id: response.clone(),
+            wording: chosen.wording,
+            label,
+            consequence,
+        }))
+    }
+
     /// The questions behind a Lead's messages, with the approval each is about.
     async fn questions(&self, worker: &Holder) -> Reply<Vec<Question>> {
         let around = self.around(None).await?;
@@ -489,7 +516,15 @@ impl WorkerDesk for Orchard {
                 message.text += "\n\nThis was said about an earlier approval, so it decides \
                                  nothing now. If it still matters, ask again.";
             }
-            messages.push(message);
+            let line = batch
+                .digest
+                .iter()
+                .find(|line| line.ids.contains(&waiting.id));
+            let chosen = match line.and_then(|line| Some((line, line.chosen.as_ref()?))) {
+                Some((line, chosen)) => self.offered(&line.artifact, chosen).await?,
+                None => None,
+            };
+            messages.push(Handed { message, chosen });
         }
         Ok(Digest {
             messages,
@@ -533,13 +568,14 @@ impl WorkerDesk for Orchard {
             return kept(&made);
         }
         let content = serde_json::to_string(&feedback).expect("feedback is JSON");
-        if self
-            .store
-            .keep_feedback(&worker, call, &content)
-            .await?
-            .is_none()
-        {
-            return Err(over());
+        match self.store.keep_feedback(&worker, call, &content).await? {
+            Reported::Kept(_) => {}
+            Reported::Fenced => return Err(over()),
+            Reported::TooMany => {
+                let why =
+                    "This run has sent as much feedback as one run may. Go on with your work.";
+                return Err(refuse(Problem::Blocked, why));
+            }
         }
         kept(&self.just_made(&worker, call).await?)
     }
@@ -598,7 +634,13 @@ impl WorkerDesk for Orchard {
                     "Save first. Evidence belongs to one exact save.",
                 ));
             }
-            _ => {}
+            AttachedNow::TooMany => {
+                return Err(refuse(
+                    Problem::Blocked,
+                    "This save has as much evidence as one save may. Say the rest in your summary.",
+                ));
+            }
+            AttachedNow::Done => {}
         }
         self.changed();
         // The same evidence again adds nothing, so nothing was written down for this call.
@@ -660,6 +702,7 @@ impl WorkerDesk for Orchard {
             request: id,
             version: answer.version,
             publication: request.publication,
+            wording: request.worded.number,
             response: answer.response_id.as_deref(),
             note: &answer.note,
         };

@@ -25,6 +25,9 @@ pub(crate) fn runs(pid: u32) -> bool {
     pid.is_some_and(|pid| rustix::process::test_kill_process(pid) != Err(rustix::io::Errno::SRCH))
 }
 
+const TERM_GRACE: Duration = Duration::from_secs(2);
+const KILL_GRACE: Duration = Duration::from_secs(5);
+
 /// What the Host stores to find a worker again after a restart.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Recorded {
@@ -57,7 +60,7 @@ pub struct Stopped {
 }
 
 /// A process that belongs to a worker. A reused ID has another start.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seen {
     pub id: u32,
     pub started: String,
@@ -124,6 +127,14 @@ impl Table {
         }
         let text = String::from_utf8_lossy(&output.stdout);
         Ok(Self(text.lines().filter_map(parse).collect()))
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn group_of(&self, pid: u32) -> Option<u32> {
+        self.0.get(&pid).map(|p| p.group)
     }
 
     pub fn started(&self, pid: u32) -> Option<&str> {
@@ -233,6 +244,40 @@ impl Tree {
             left: left.iter().map(|p| p.id).collect(),
             known: left,
         })
+    }
+
+    /// Ends everything but the process that calls this, which leads the group. Not by a signal to
+    /// the group, which would end the caller too. Returns what is left. An error means that nobody
+    /// knows, because the processes could not be listed.
+    pub fn stop_others(&mut self, reap: &mut dyn FnMut()) -> io::Result<Vec<Seen>> {
+        let own = std::process::id();
+        let mut left = Err(io::Error::other("the processes were never listed"));
+        for (signal, limit) in [(Signal::TERM, TERM_GRACE), (Signal::KILL, KILL_GRACE)] {
+            let end = Instant::now() + limit;
+            let mut told = Vec::new();
+            while Instant::now() < end {
+                reap();
+                left = self.look().map(|mut found| {
+                    // The program that lists processes is one of ours too, but has ended by then.
+                    found.retain(|process| process.id != own && runs(process.id));
+                    found
+                });
+                if left.as_ref().is_ok_and(Vec::is_empty) {
+                    return left;
+                }
+                for process in left.iter().flatten() {
+                    // Once is enough for each, but new ones can appear meanwhile.
+                    if let Some(id) = Pid::from_raw(process.id.cast_signed())
+                        && !told.contains(process)
+                    {
+                        let _ = rustix::process::kill_process(id, signal);
+                        told.push(process.clone());
+                    }
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+        left
     }
 
     pub fn signal(&self, signal: Signal) {

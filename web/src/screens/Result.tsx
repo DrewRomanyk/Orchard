@@ -3,9 +3,10 @@ import * as paths from "../api/paths.ts";
 import type { Check, Phase, PhaseResult, Project, ResultDecision, Task } from "../api/types.ts";
 import { Inert, Said } from "../text/Text.tsx";
 import { Act, Field, OldWords, Quote, When } from "../ui/parts.tsx";
-import { useConfirmed, useShown } from "../ui/shown.ts";
+import { same, useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useWords } from "../ui/use.ts";
 import { checkWord, count, list, short } from "../ui/words.ts";
+import { Delivery } from "./Delivery.tsx";
 import { approved, designChanged } from "./facts.ts";
 import type { TaskView } from "./Task.tsx";
 
@@ -80,9 +81,7 @@ function Decided({ result, phase }: { result: PhaseResult; phase: Phase }) {
     <div className="answered">
       <p><b>{d.kind === "accepted" ? "Accepted" : "Sent back"}</b> <span className="quiet">by <Inert text={d.by} />, <When at={d.at} /></span></p>
       {d.note && <p>With the note <Quote text={d.note} /></p>}
-      {d.kind === "accepted" && phase.branch && (
-        <p className="quiet">Your repository has it as the branch <code><Inert text={phase.branch} /></code>. Merging is up to you.</p>
-      )}
+      {d.kind === "accepted" && phase.delivery && <Delivery phase={phase} />}
     </div>
   );
 }
@@ -99,6 +98,15 @@ function checksChanged(was: States, now: States): string {
   })) || "the order of the checks";
 }
 
+/** Whether checks only went on or passed. Any other end is news, and so is a check that ran again. */
+function onlyPassed(was: States, now: States): boolean {
+  return was.length === now.length && was.every((a, n) => {
+    const b = now[n]!;
+    const goesOn = a.state === "waiting" ? b.attempt - a.attempt <= 1 : a.state === "running" && b.attempt === a.attempt;
+    return same(a, b) || (a.name === b.name && goesOn && (b.state === "running" || b.state === "pass"));
+  });
+}
+
 function Decide({ result, phase, task, checks }: { result: PhaseResult; phase: Phase; task: Task; checks: Check[] | undefined }) {
   const key = `back ${phase.id}`;
   const [words, set] = useWords(key, result.id);
@@ -113,7 +121,7 @@ function Decide({ result, phase, task, checks }: { result: PhaseResult; phase: P
   }, {
     result: (was, now) => (was.id === now.id ? "the words of the result" : `the result, from commit ${short(was.commit)} to ${short(now.commit)}`),
     design: designChanged, checks: checksChanged, claims: "the worker’s claims", branch: "the branch",
-  });
+  }, (was, now) => same({ ...was, checks: [] }, { ...now, checks: [] }) && onlyPassed(was.checks, now.checks));
   // Looking at the failed checks counts for exactly these states. A note counts for exactly this result.
   const [despite, setDespite] = useConfirmed(shown);
   const back = returning === result.id;

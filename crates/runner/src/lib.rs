@@ -2,25 +2,32 @@
 //! Read the README beside this crate for what each tool's sandbox does and does not stop.
 
 mod adapter;
+mod attempt;
 mod error;
 mod git;
 mod group;
 pub mod guard;
+pub mod leash;
+mod limits;
 mod private;
 mod run;
 mod sandbox;
 pub mod stand_in;
 mod text;
+mod toolbox;
 
 pub use adapter::{
     Adapter, Antigravity, Assignment, Availability, Claude, Codex, Effort, Ending, Exit, Failure,
     Kind, LineKind, LogLine, McpCommand, Reader, Reset, StandIn, Stream,
 };
+pub use attempt::Attempt;
 pub use error::{Error, Result};
 pub use git::{
-    Aside, Branch, Changes, Commit, FileChange, Kept, LeftOut, Name, Project, Reason, Written, park,
+    Aside, Branch, Changes, Chosen, Commit, FileChange, Kept, LeftOut, Name, Project, Reason,
+    Repository, Written, park, remove,
 };
 pub use group::{Recorded, Seen, State, Stopped, stop_recorded};
 pub use private::RunFolder;
 pub use run::{Ended, Event, GuardCommand, Launch, Run, Waiting};
-pub use sandbox::{CheckRoom, Unsandboxed, toolchains};
+pub use sandbox::{CheckRoom, Unsandboxed};
+pub use toolbox::{Outcome, Toolbox, Tried, Where, try_programs};

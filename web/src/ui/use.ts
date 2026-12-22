@@ -23,12 +23,25 @@ export function useStatus() {
   return useSyncExternalStore(host.subscribe, host.status, host.status);
 }
 
+/** Whether this is a demo, which must not look like real work. */
+export function useDemo(): boolean {
+  const { phase } = useStatus();
+  return phase.kind === "signed_in" && phase.demo;
+}
+
 export function useRead<T>(path: Read<T> | undefined): Loaded<T> {
   const host = useHost();
   const snapshot = () => host.peek(path);
   const loaded = useSyncExternalStore(host.subscribe, snapshot, snapshot);
   useEffect(() => (path === undefined ? undefined : host.watch(path)), [host, path]);
   return loaded;
+}
+
+/** Whether the end of this run's log was on screen. */
+export function useSeenEnd(run: string | undefined): boolean {
+  const host = useHost();
+  const snapshot = () => run !== undefined && host.hasSeenEnd(run);
+  return useSyncExternalStore(host.subscribe, snapshot, snapshot);
 }
 
 /** Text the owner is writing. Kept by the Host connection, so leaving the page does not lose it. */

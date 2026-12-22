@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 
 use crate::{desk::Role, schema};
@@ -81,7 +83,9 @@ impl Tool {
                     neither. Call this whenever something works and before anything slow or risky, \
                     because another worker continues from the last save if you stop. Orchard makes \
                     the commit and then runs the project's checks, so do not commit yourself. The \
-                    results arrive with take_messages. Your run continues.",
+                    results arrive with take_messages. In a read-only phase the save holds the \
+                    files you were given, without your edits, and you still need one before \
+                    attach_evidence. Your run continues.",
                 schema: contract!("worker-tools/save_progress.schema.json"),
             },
             Self::RequestHelp => About {
@@ -193,12 +197,38 @@ impl Tool {
     /// As MCP describes a tool.
     pub fn listed(self) -> Value {
         let about = self.about();
+        let schema = schema::for_a_model(&self.contract());
         json!({
             "name": about.name,
-            "description": about.description,
-            "inputSchema": schema::for_a_model(&self.contract()),
+            "description": format!("{}{}", about.description, limits(&schema)),
+            "inputSchema": schema,
         })
     }
+}
+
+/// How long each text may be, in words, because models often miss it in a schema.
+fn limits(schema: &Value) -> String {
+    let mut by_limit: BTreeMap<u64, Vec<String>> = BTreeMap::new();
+    for (name, field) in schema["properties"].as_object().into_iter().flatten() {
+        if let Some(most) = field["maxLength"].as_u64() {
+            by_limit.entry(most).or_default().push(format!("`{name}`"));
+        }
+        if let Some(most) = field["items"]["maxLength"].as_u64() {
+            let entry = format!("each entry of `{name}`");
+            by_limit.entry(most).or_default().push(entry);
+        }
+        for (part, inner) in field["properties"].as_object().into_iter().flatten() {
+            if let Some(most) = inner["maxLength"].as_u64() {
+                let part = format!("`{name}.{part}`");
+                by_limit.entry(most).or_default().push(part);
+            }
+        }
+    }
+    // The longest first, because those are the texts a model writes itself.
+    let limits = by_limit.into_iter().rev();
+    limits
+        .map(|(most, names)| format!(" At most {most} characters: {}.", names.join(", ")))
+        .collect()
 }
 
 #[cfg(test)]
@@ -255,6 +285,19 @@ mod tests {
             for (name, field) in schema["properties"].as_object().into_iter().flatten() {
                 assert!(field["type"].is_string(), "{} {name}", tool.name());
             }
+        }
+    }
+
+    #[test]
+    fn the_description_says_how_long_a_text_may_be() {
+        let said = |tool: Tool| tool.listed()["description"].as_str().unwrap().to_owned();
+        let finish = said(Tool::FinishPhase);
+        let texts = "At most 1200 characters: each entry of `gaps`, `summary`.";
+        assert!(finish.contains(texts), "{finish}");
+        assert!(said(Tool::PassUp).contains("`reworded.situation`"));
+        for tool in Tool::ALL {
+            let long = tool.contract().to_string().contains("\"maxLength\":1200");
+            assert_eq!(said(tool).contains("At most 1200"), long, "{}", tool.name());
         }
     }
 

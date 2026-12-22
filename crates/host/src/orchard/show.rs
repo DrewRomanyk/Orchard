@@ -1,10 +1,10 @@
 //! What the store knows, in the words of the contract. Nothing here decides anything.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
     AccountKind as Plan, Budget as Spending,
-    delivery::{CHECK_CHANGED, DECISION, DESIGN, INTERPRETATION},
+    delivery::{CHECK_CHANGED, DECISION, DESIGN, INTERPRETATION, QUESTION},
     handoff::Blocked,
     phase::{Blocker, Status},
     question::{Kind, State},
@@ -20,6 +20,10 @@ pub struct Around {
     pub accounts: BTreeMap<String, String>,
     /// The newest commit of the project's base branch, if it could be read.
     pub head: Option<String>,
+    /// Accepted branches that did not get to their repository yet.
+    pub owed: Vec<store::Owed>,
+    /// Folders that were moved aside as they were, by phase and generation.
+    pub kept: BTreeMap<(String, i64), String>,
 }
 
 impl Around {
@@ -110,7 +114,10 @@ pub fn base(view: &store::TaskView, position: usize, around: &Around) -> Option<
 fn phase(view: &store::TaskView, position: usize, around: &Around) -> Phase {
     let (line, full) = (&view.summary.phases[position], &view.phases[position]);
     let first = view.phases[0].base.as_ref();
-    let mut runs = full.runs.iter().map(run);
+    let mut runs = full.runs.iter().map(|one| Run {
+        kept: around.kept.get(&(line.id.clone(), one.generation)).cloned(),
+        ..run(one)
+    });
     let base_commit = base(view, position, around);
     let commit = full.save.as_ref().map(|save| &save.commit);
     Phase {
@@ -131,7 +138,7 @@ fn phase(view: &store::TaskView, position: usize, around: &Around) -> Phase {
             _ => None,
         },
         branch: (!full.read_only && !full.runs.is_empty())
-            .then(|| branch_name(&view.summary.id, &view.summary.title, &line.name)),
+            .then(|| branch_name(&view.summary, position)),
         base_moved: first
             .zip(around.head.as_ref())
             .is_some_and(|(first, head)| base_commit.is_some() && first != head),
@@ -169,8 +176,23 @@ fn phase(view: &store::TaskView, position: usize, around: &Around) -> Phase {
             })
             .collect(),
         result: line.result.as_ref().map(result),
+        delivery: (line.status == Status::Done && !full.read_only)
+            .then(|| delivery(&line.id, &around.owed)),
         waiting: full.waiting.iter().map(message).collect(),
         handoff_blocked: full.blocked.map(|why| blocked(why).into()),
+    }
+}
+
+fn delivery(phase: &str, owed: &[store::Owed]) -> Delivery {
+    let owed = owed.iter().find(|owed| owed.phase == phase);
+    let why = owed.and_then(|owed| some(&owed.problem));
+    Delivery {
+        state: match (owed, &why) {
+            (None, _) => DeliveryState::Delivered,
+            (Some(_), None) => DeliveryState::Waiting,
+            (Some(_), Some(_)) => DeliveryState::Failed,
+        },
+        why,
     }
 }
 
@@ -194,6 +216,7 @@ pub fn run(run: &store::RunView) -> Run {
             reference: aside.reference.clone(),
             files: aside.files,
         }),
+        kept: None,
     }
 }
 
@@ -224,6 +247,12 @@ pub fn message_id(delivery: i64) -> String {
     format!("m{delivery}")
 }
 
+/// The deliveries that these messages on the page are.
+pub fn deliveries(shown: &[Id]) -> Option<Vec<i64>> {
+    let number = |id: &Id| id.strip_prefix('m')?.parse().ok();
+    shown.iter().map(number).collect()
+}
+
 pub fn message(message: &store::MessageView) -> Message {
     let text = &message.text;
     let (kind, text) = match &*message.kind {
@@ -240,6 +269,7 @@ pub fn message(message: &store::MessageView) -> Message {
             MessageKind::Design,
             format!("The owner approved the design again. Approval {text} is the current one."),
         ),
+        QUESTION => (MessageKind::Question, text.clone()),
         _ => (MessageKind::Note, text.clone()),
     };
     Message {
@@ -295,13 +325,25 @@ fn help_kind(kind: Kind) -> HelpKind {
 
 pub fn request(request: &store::RequestView, around: &Around) -> HelpRequest {
     let worded = &request.worded;
+    // Without a chosen option, the note is what they said, and the label only stands for it.
+    let said = |receipt: &store::Receipt| match receipt.response {
+        None if !receipt.note.is_empty() => (receipt.note.clone(), None),
+        _ => (receipt.label.clone(), some(&receipt.note)),
+    };
+    let consequence = |response: &String| {
+        let offered = [Some(worded), request.original.as_ref()];
+        let mut options = offered.into_iter().flatten().flat_map(options);
+        let chosen = options.find(|option| option.response_id == *response)?;
+        Some(chosen.consequence)
+    };
     let answer = |receipt: &store::Receipt| Answered {
         kind: if receipt.decision {
             AnswerKind::Decision
         } else {
             AnswerKind::Interpretation
         },
-        label: receipt.label.clone(),
+        label: said(receipt).0,
+        wording: receipt.wording,
         by: if receipt.decision {
             receipt.by.clone()
         } else {
@@ -309,7 +351,8 @@ pub fn request(request: &store::RequestView, around: &Around) -> HelpRequest {
         },
         at: receipt.at.clone(),
         response_id: receipt.response.clone(),
-        note: some(&receipt.note),
+        consequence: receipt.response.as_ref().and_then(consequence),
+        note: said(receipt).1,
         basis: some(&receipt.basis),
     };
     let given = request
@@ -341,54 +384,64 @@ pub fn request(request: &store::RequestView, around: &Around) -> HelpRequest {
         asked_at: request.asked_at.clone(),
         answer: given.map(answer),
         corrected: corrected.map(|lead| Corrected {
-            label: lead.label.clone(),
+            label: said(lead).0,
             at: lead.at.clone(),
-            note: some(&lead.note),
+            note: said(lead).1,
         }),
         closed_because: request.closed_by.map(|_| {
             "You approved the design again. If it still matters, the next worker asks again.".into()
         }),
-        ..words(request, worded)
+        original: request.original.as_ref().map(|own| Original {
+            goal: own.wording.goal.clone(),
+            situation: own.wording.situation.clone(),
+            ask: own.wording.ask.clone(),
+            safe_default: own.wording.safe_default.clone(),
+            attempts: own.wording.attempts.clone(),
+            options: options(own),
+            recommendation: own.wording.recommendation.clone(),
+        }),
+        kind: help_kind(request.kind),
+        version: request.version,
+        wordings: worded.number,
+        goal: worded.wording.goal.clone(),
+        situation: worded.wording.situation.clone(),
+        ask: worded.wording.ask.clone(),
+        blocking: request.blocking,
+        safe_default: worded.wording.safe_default.clone(),
+        attempts: worded.wording.attempts.clone(),
+        options: options(worded),
+        recommendation: worded.wording.recommendation.clone(),
     }
 }
 
-/// A question in one of its wordings, without what happened to it since.
-pub fn words(request: &store::RequestView, worded: &store::Worded) -> HelpRequest {
-    let wording = &worded.wording;
-    let options = wording.options.iter().zip(&worded.responses);
-    HelpRequest {
-        id: request.id.clone(),
-        task_id: request.task.clone(),
-        phase_id: request.phase.clone(),
-        kind: help_kind(request.kind),
-        state: HelpState::Open,
-        with: With::Owner,
-        version: request.version,
-        wordings: request.worded.number,
-        goal: wording.goal.clone(),
-        situation: wording.situation.clone(),
-        ask: wording.ask.clone(),
-        blocking: request.blocking,
-        safe_default: wording.safe_default.clone(),
-        attempts: wording.attempts.clone(),
-        options: options
-            .map(|((label, consequence), id)| HelpOption {
-                response_id: id.clone(),
-                label: label.clone(),
-                consequence: consequence.clone(),
-            })
-            .collect(),
-        publication: request.publication,
-        revision: request.revision,
-        account: request.account.clone(),
-        asked_at: request.asked_at.clone(),
-        lead_note: None,
-        requested_scope: request.requested_scope.clone(),
-        recommendation: wording.recommendation.clone(),
-        answer: None,
-        corrected: None,
-        closed_because: None,
-    }
+fn options(worded: &store::Worded) -> Vec<HelpOption> {
+    let options = worded.wording.options.iter().zip(&worded.responses);
+    let options = options.map(|((label, consequence), id)| HelpOption {
+        response_id: id.clone(),
+        label: label.clone(),
+        consequence: consequence.clone(),
+    });
+    options.collect()
+}
+
+/// `None` if the worker's words are not in the form of the contract.
+pub fn feedback(given: store::FeedbackView, around: &Around) -> Option<Feedback> {
+    let said: crate::desk::SubmitFeedback = serde_json::from_str(&given.content).ok()?;
+    let of_task = given.task.is_some();
+    Some(Feedback {
+        id: given.id,
+        expected: said.expected,
+        observed: said.observed,
+        impact: said.impact,
+        reproduction: said.reproduction,
+        hypothesis: said.hypothesis,
+        account: around.account(&given.account),
+        at: given.at,
+        task_id: given.task,
+        task_title: given.task_title,
+        phase_id: of_task.then_some(given.phase),
+        phase_name: of_task.then_some(given.phase_name),
+    })
 }
 
 pub fn log_line(line: store::LogLine) -> LogLine {
@@ -415,6 +468,7 @@ pub fn project(project: &store::ProjectView, needs_review: bool) -> Project {
         id: project.id.clone(),
         name: project.name.clone(),
         repo: project.repo.clone(),
+        git: project.git.clone(),
         base: project.base.clone(),
         checks: checks.collect(),
         open_tasks: project.open_tasks,
@@ -428,6 +482,7 @@ pub fn project(project: &store::ProjectView, needs_review: bool) -> Project {
             },
             left: lead.left,
             needs_review,
+            waiting: lead.waiting.iter().map(message).collect(),
             run: lead.run.as_ref().map(run),
             detail: lead.skip.map(|skip| skip.words().into()),
         }),
@@ -521,42 +576,52 @@ pub fn slug(text: &str, most: usize) -> String {
 }
 
 /// The two parts of a phase's branch. The task's ID comes first, because titles repeat.
-pub fn branch_parts(task: &str, title: &str, phase: &str) -> (String, String) {
-    let title = slug(title, 40);
-    let task = if title.is_empty() {
-        task.into()
-    } else {
-        format!("{task}-{title}")
-    };
-    let phase = slug(phase, 40);
-    let phase = if phase.is_empty() {
-        "phase".into()
-    } else {
-        phase
-    };
-    (task, phase)
+pub fn branch_parts(task: &store::TaskSummary, position: usize) -> (String, String) {
+    let names = task.phases.iter().map(|phase| &*phase.name);
+    let phase = phase_parts(names).swap_remove(position);
+    (task_part(&task.id, &task.title), phase)
 }
 
-fn branch_name(task: &str, title: &str, phase: &str) -> String {
-    let (task, phase) = branch_parts(task, title, phase);
+fn task_part(id: &str, title: &str) -> String {
+    let title = slug(title, 40);
+    if title.is_empty() {
+        id.into()
+    } else {
+        format!("{id}-{title}")
+    }
+}
+
+/// Two names can look the same without their signs. Then all of them get their position too.
+fn phase_parts<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut names: Vec<_> = names.map(|name| slug(name, 40)).collect();
+    for name in names.iter_mut().filter(|name| name.is_empty()) {
+        *name = "phase".into();
+    }
+    let alone = names.iter().collect::<BTreeSet<_>>().len() == names.len();
+    if !alone {
+        for (position, name) in (1..).zip(&mut names) {
+            *name = format!("{name}-{position}");
+        }
+    }
+    names
+}
+
+fn branch_name(task: &store::TaskSummary, position: usize) -> String {
+    let (task, phase) = branch_parts(task, position);
     format!("orchard/{task}-{phase}")
 }
 
 /// Everything that waits for the owner or goes on without them, newest first.
-pub fn inbox(tasks: &[store::TaskSummary], around: &Around, owed: &[store::Owed]) -> Inbox {
+pub fn inbox(tasks: &[store::TaskSummary], around: &Around) -> Inbox {
     let mut items: Vec<_> = tasks.iter().flat_map(|task| about(task, around)).collect();
-    for given in owed.iter().filter(|given| !given.problem.is_empty()) {
+    for given in around.owed.iter().filter(|given| !given.problem.is_empty()) {
         let Some(task) = tasks.iter().find(|task| task.id == given.task) else {
             continue;
         };
         items.push(InboxItem {
             id: format!("{}:branch", given.result),
             section: Section::NeedsYou,
-            kind: InboxKind::Result,
-            title: format!(
-                "The branch of an accepted result is missing: {}",
-                task.title
-            ),
+            kind: InboxKind::Branch,
             detail: given.problem.clone(),
             phase_id: Some(given.phase.clone()),
             at: task.updated_at.clone(),
@@ -616,7 +681,10 @@ fn about(task: &store::TaskSummary, around: &Around) -> Vec<InboxItem> {
             id: format!("{}:answered", request.id),
             kind: InboxKind::LeadAnswered,
             title: request.worded.wording.ask.clone(),
-            detail: format!("{}. {}", answer.label, task.title),
+            detail: match &answer.response {
+                None if !answer.note.is_empty() => answer.note.clone(),
+                _ => answer.label.clone(),
+            },
             phase_id: Some(request.phase.clone()),
             request_id: Some(request.id.clone()),
             at: answer.at.clone(),
@@ -718,10 +786,23 @@ mod tests {
             ("  Ünïcode & more!  ", "t4-n-code-more"),
             ("日本語", "t4"),
         ] {
-            assert_eq!(branch_parts("t4", title, "Build").0, expected);
+            assert_eq!(task_part("t4", title), expected);
         }
-        let long = branch_parts("t4", &"word ".repeat(40), "???");
-        assert!(long.0.len() < 60 && !long.0.ends_with('-'), "{long:?}");
-        assert_eq!(long.1, "phase");
+        let long = task_part("t4", &"word ".repeat(40));
+        assert!(long.len() < 60 && !long.ends_with('-'), "{long:?}");
+    }
+
+    #[test]
+    fn no_two_phases_of_a_task_share_a_branch() {
+        let parts = |names: &[&str]| phase_parts(names.iter().copied());
+        assert_eq!(parts(&["Build", "???"]), ["build", "phase"]);
+        let alike = parts(&["Build!", "Build 2", "Build?", "建てる", "見る"]);
+        let expected = ["build-1", "build-2-2", "build-3", "phase-4", "phase-5"];
+        assert_eq!(alike, expected);
+        let long = "word ".repeat(40);
+        let [one, two] = &parts(&[&long, &format!("{long}!")])[..] else {
+            panic!("two names")
+        };
+        assert_ne!(one, two);
     }
 }

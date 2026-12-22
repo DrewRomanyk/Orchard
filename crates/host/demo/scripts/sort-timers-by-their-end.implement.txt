@@ -21,3 +21,11 @@ call save_progress {"note": "Tested in tests/tide.test.js, as the Lead read the 
 call attach_evidence {"claim": "The next timer is on top", "method": "node --test", "observed": "Two timers in the wrong order come back in the right one"}
 call finish_phase {"summary": "Timers are sorted by their end.", "gaps": []}
 finish
+
+== run 3
+say You want something else now. I can only follow my script, so I change nothing.
+call get_brief {}
+call take_messages {}
+call save_progress {"note": "Read what you wrote. Changed nothing.", "handled": "$ids"}
+call finish_phase {"summary": "The same as before.", "gaps": ["I am a stand-in and cannot do what your note asks. A real agent would."]}
+finish

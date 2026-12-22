@@ -10,9 +10,9 @@ mod checks;
 mod demo;
 mod fault;
 mod lead;
-pub mod leash;
 mod owner;
 mod places;
+mod programs;
 mod projects;
 mod repair;
 mod runs;
@@ -58,12 +58,16 @@ pub struct Options {
     pub program: PathBuf,
     /// Each is a pack or a folder of packs.
     pub packs: Vec<PathBuf>,
+    /// The pack that comes with Orchard. How to work in a run is only ever read from here.
+    pub own_pack: PathBuf,
     /// The folder of the `run-checks` extension.
     pub run_checks: PathBuf,
     /// `PATH` for agents and checks.
     pub path: String,
     /// Offers the stand-in, which follows the scripts in this folder.
     pub stand_in: Option<PathBuf>,
+    /// The one repository of a demo. It takes no other, and has no account but the stand-in.
+    pub demo: Option<PathBuf>,
 }
 
 /// Everything behind the Host. Copies share it.
@@ -75,6 +79,7 @@ pub struct Parts {
     places: Places,
     options: Options,
     tools: Tools,
+    programs: programs::Programs,
     /// One change of the owner at a time, so what the Host compared still holds when the store
     /// makes the change.
     owner_turn: tokio::sync::Mutex<()>,
@@ -83,7 +88,7 @@ pub struct Parts {
     heads: Mutex<HashMap<String, projects::Head>>,
     /// Git locks a file while it makes a copy or reads a branch, and refuses a second one.
     copies: tokio::sync::Mutex<HashMap<PathBuf, orchard_runner::Project>>,
-    reading_head: tokio::sync::Mutex<()>,
+    reading_head: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Set once the Host listens.
     outside: OnceLock<Outside>,
     news: Notify,
@@ -164,10 +169,11 @@ impl Orchard {
         let places = Places::open(&options.data)?;
         let store = Store::open(&places.database()).await?;
         let stand_in = options.stand_in.as_deref();
-        let tools = Tools::new(
-            &options.path,
-            stand_in.map(|scripts| (&*options.program, scripts)),
-        );
+        let stand_in = stand_in.map(|scripts| (&*options.program, scripts));
+        let tools = match stand_in.filter(|_| options.demo.is_some()) {
+            Some((program, scripts)) => Tools::of_demo(program, scripts),
+            None => Tools::new(&options.path, stand_in),
+        };
         for (id, name, plan, balanced) in tools.all() {
             store.know_account(SPACE, id, name, plan, balanced).await?;
         }
@@ -176,12 +182,13 @@ impl Orchard {
             places,
             options,
             tools,
+            programs: programs::Programs::default(),
             owner_turn: tokio::sync::Mutex::default(),
             live: runs::Live::default(),
             checks: checks::Checks::default(),
             heads: Mutex::default(),
             copies: tokio::sync::Mutex::default(),
-            reading_head: tokio::sync::Mutex::default(),
+            reading_head: Mutex::default(),
             outside: OnceLock::new(),
             news: Notify::new(),
             work: watch::Sender::new(()),
@@ -283,10 +290,14 @@ impl Orchard {
     async fn look_after(self) {
         let mut closing = self.closing.subscribe();
         let mut round = 0_u32;
+        let mut giving: Option<JoinHandle<()>> = None;
         loop {
             self.stop_overdue_leads().await;
             if round.is_multiple_of(12) {
-                self.give_accepted().await;
+                if giving.as_ref().is_none_or(JoinHandle::is_finished) {
+                    let give = |orchard: Self| async move { orchard.give_all_accepted().await };
+                    giving = Some(self.spawn(give));
+                }
                 if let Err(refusal) = self.settle_loose().await {
                     eprintln!(
                         "Unfinished runs could not be looked up: {}",

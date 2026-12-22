@@ -16,19 +16,24 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{MethodFilter, MethodRouter, on},
 };
-use hyper::server::conn::http1;
+use hyper::{
+    body::Incoming,
+    server::conn::http1,
+    service::{Service, service_fn},
+};
 use hyper_util::{
     rt::{TokioIo, TokioTimer},
     service::TowerToHyperService,
 };
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::{Semaphore, watch},
+    sync::{Semaphore, oneshot, watch},
     time::timeout,
 };
 
 use crate::{
     Door, Feed, Files, HostKey, Limits,
+    crowd::{Caller, Crowd},
     desk::{OwnerDesk, WorkerDesk},
     guard, owner,
     turns::Turns,
@@ -82,6 +87,7 @@ pub(crate) struct App<D> {
     pub limits: Arc<Limits>,
     pub streams: Arc<Semaphore>,
     pub key: HostKey,
+    pub demo: bool,
     pub turns: Arc<Turns>,
     /// Each change in progress holds a receiver of this.
     pub changes: watch::Sender<()>,
@@ -100,6 +106,7 @@ impl<D> Clone for App<D> {
             limits: self.limits.clone(),
             streams: self.streams.clone(),
             key: self.key.clone(),
+            demo: self.demo,
             turns: self.turns.clone(),
             changes: self.changes.clone(),
             stopping: self.stopping.clone(),
@@ -166,6 +173,8 @@ pub struct Settings {
     pub files: Files,
     pub limits: Limits,
     pub key: HostKey,
+    /// Whether the page says that this is a demo.
+    pub demo: bool,
 }
 
 pub struct Host<D> {
@@ -188,6 +197,7 @@ impl<D: OwnerDesk + WorkerDesk> Host<D> {
             streams: Arc::new(Semaphore::new(limits.event_streams)),
             limits: Arc::new(limits),
             key: settings.key,
+            demo: settings.demo,
             turns: Arc::default(),
             changes: watch::Sender::new(()),
             stopping,
@@ -214,37 +224,45 @@ impl<D: OwnerDesk + WorkerDesk> Host<D> {
     /// in progress get a few seconds. False means that something was still running after that.
     pub async fn run(self, stop: impl Future<Output = ()>) -> bool {
         let limits = self.app.limits.clone();
-        let most = u32::try_from(limits.connections).expect("a small number");
-        let places = Arc::new(Semaphore::new(limits.connections));
+        let crowd = Crowd::new(limits.connections, limits.strangers);
+        // Each connection holds a receiver of this.
+        let connections = watch::Sender::new(());
         let changes = self.app.changes.clone();
         let stopping = self.app.stopping.clone();
         let router = router(self.app);
         let mut stop = pin!(stop);
         loop {
-            let next = async {
-                let place = places.clone().acquire_owned().await;
-                (place, self.doors.accept().await)
-            };
-            let (place, stream) = tokio::select! {
+            let stream = tokio::select! {
                 () = &mut stop => break,
-                (place, stream) = next => (place, stream),
+                stream = self.doors.accept() => stream,
             };
             let Ok(stream) = stream else {
                 // Out of file handles, for example. Trying again at once would only spin.
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 continue;
             };
-            let talk = talk(stream, router.clone(), limits.clone(), stopping.clone());
+            let (caller, go) = crowd.enter();
+            let talk = talk(
+                stream,
+                router.clone(),
+                limits.clone(),
+                caller,
+                stopping.clone(),
+            );
+            let open = connections.subscribe();
             tokio::spawn(async move {
-                talk.await;
-                drop(place);
+                tokio::select! {
+                    () = talk => {}
+                    () = sent_away(go) => {}
+                }
+                drop(open);
             });
         }
         drop(self.doors);
         self.stop.send_replace(true);
         let finished = async {
             // Connections first, because each can still begin the change it was sending.
-            let _ = places.acquire_many(most).await;
+            connections.closed().await;
             changes.closed().await;
         };
         timeout(limits.last_changes, finished).await.is_ok()
@@ -306,18 +324,31 @@ fn explain(error: io::Error, address: &str, port: u16) -> io::Error {
     io::Error::new(error.kind(), why)
 }
 
+/// Ready when a stranger has to make room for a newer one. Never for the owner or a run.
+async fn sent_away(go: oneshot::Receiver<()>) {
+    if go.await.is_ok() {
+        pending::<()>().await;
+    }
+}
+
 async fn talk(
     stream: TcpStream,
     router: Router,
     limits: Arc<Limits>,
+    caller: Arc<Caller>,
     mut stopping: watch::Receiver<bool>,
 ) {
+    let router = TowerToHyperService::new(router);
+    let service = service_fn(move |mut request: hyper::Request<Incoming>| {
+        request.extensions_mut().insert(caller.clone());
+        router.call(request)
+    });
     let mut connection = pin!(
         http1::Builder::new()
             .timer(TokioTimer::new())
             .header_read_timeout(limits.receive_time)
             .max_buf_size(64 * 1024)
-            .serve_connection(TokioIo::new(stream), TowerToHyperService::new(router))
+            .serve_connection(TokioIo::new(stream), service)
     );
     // A broken connection concerns nobody but its client.
     tokio::select! {

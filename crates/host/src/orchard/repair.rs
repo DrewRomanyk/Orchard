@@ -2,11 +2,11 @@
 
 use std::time::Duration;
 
-use orchard_runner::Recorded;
+use orchard_runner::{Attempt, Recorded};
 use orchard_store::{Ending, LogKind, Loose};
 use tokio::{task::JoinHandle, time::timeout};
 
-use super::{Orchard, Reply, SPACE, blocking, places, runs::End};
+use super::{Orchard, Reply, SPACE, blocking, checks, places, runs::End};
 
 /// How long the start waits for runs of the last Host to end. Longer ones go on in the
 /// background, and the store lets nobody take their place meanwhile.
@@ -19,6 +19,7 @@ impl Orchard {
         // Listed first, so nothing of this Host is in it, and removed last, when the processes
         // of the last one are gone.
         let unused = self.places.unused();
+        self.end_old_checks().await?;
         for settling in self.settle_loose().await? {
             let _ = timeout(PATIENCE, settling).await;
         }
@@ -43,12 +44,34 @@ impl Orchard {
         }
         blocking(move || {
             for folder in unused {
-                if let Err(error) = places::remove(&folder) {
-                    eprintln!("{} is left over: {error}", folder.display());
+                if let Err(error) = orchard_runner::remove(&folder) {
+                    eprintln!("{error}");
                 }
             }
         })
         .await
+    }
+
+    /// Checks of the last Host. None of this one starts before they are gone.
+    async fn end_old_checks(&self) -> Reply<()> {
+        let folder = self.places.checks();
+        blocking(move || {
+            for attempt in Attempt::left(&folder)? {
+                match checks::end(attempt) {
+                    Ok(true) => {}
+                    Ok(false) => eprintln!(
+                        "Something of a check that ran when Orchard was killed may still be \
+                         running. It has no folder and no network any more. If your computer \
+                         stays busy, restart it."
+                    ),
+                    // No other check ever uses it.
+                    Err(error) => eprintln!("A folder of an old check is still there: {error}"),
+                }
+            }
+            Ok::<_, orchard_runner::Error>(())
+        })
+        .await??;
+        Ok(())
     }
 
     /// Takes up every run that nobody in this process looks after.

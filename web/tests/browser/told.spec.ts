@@ -1,0 +1,149 @@
+import { expect, readWorkerLog, test } from "./orchard.ts";
+
+// What the page says is what happened, also when it went wrong.
+
+const wide = () => test.info().project.name === "desktop";
+const LOCKED = "fatal: cannot lock ref 'refs/heads/orchard/refuse-late-saves-build'";
+
+test("a branch that Git refused is never said to be there, and can be tried again", async ({ page, orchard }) => {
+  orchard.mock.noBranch = LOCKED;
+  orchard.mock.phase("t-late-build")[0].checks.forEach((c) => (c.state = "pass"));
+  await orchard.open("tasks/t-late?phase=t-late-build");
+  await page.getByRole("button", { name: /^Accept commit/ }).click();
+  const card = page.getByRole("article", { name: "Result of Build" });
+  await expect(card).toContainText("Your repository does not have the branch");
+  await expect(card).toContainText(LOCKED);
+  await expect(card).toContainText("the worker did nothing wrong");
+  await expect(card).not.toContainText("Your repository has it");
+
+  await page.goto(`${orchard.url}#/`);
+  const item = page.getByRole("listitem").filter({ hasText: "Branch missing" }).last();
+  await expect(item).toContainText(LOCKED);
+  await expect(item).not.toContainText("The worker says");
+  await item.getByRole("button", { name: "Try again" }).click();
+  await expect(item).toContainText(LOCKED);
+  orchard.mock.noBranch = undefined;
+  await item.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("Branch missing")).toHaveCount(0);
+  const { result, delivery } = orchard.mock.phase("t-late-build")[0];
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/phases/t-late-build/branch", body: { resultId: result!.id } });
+  expect(delivery).toEqual({ state: "delivered" });
+  await page.goto(`${orchard.url}#/tasks/t-late?phase=t-late-build`);
+  await expect(card).toContainText("Your repository has it as the branch");
+});
+
+test("a branch on its way is not said to be there", async ({ page, orchard }) => {
+  orchard.mock.phase("t-index-build")[0].delivery = { state: "waiting" };
+  await orchard.open("tasks/t-index?phase=t-index-build");
+  await expect(page.getByText("Orchard is adding the branch")).toBeVisible();
+  await expect(page.getByText("Your repository has it")).toHaveCount(0);
+});
+
+test("the owner's receipt says what the chosen option means", async ({ page, orchard }) => {
+  const [r] = orchard.mock.request("req-cut");
+  Object.assign(r, { with: "owner" });
+  r.options = [{ responseId: "a", label: "Same", consequence: "At home." }, { responseId: "b", label: "Same", consequence: "On the phone." }];
+  await orchard.open(`tasks/${r.taskId}?phase=${r.phaseId}&question=req-cut`);
+  const card = page.getByRole("article", { name: r.ask });
+  await card.getByRole("radio").nth(1).check();
+  await card.getByRole("button", { name: /^Record for/ }).click();
+  await expect(card.locator(".answered")).toContainText("On the phone.");
+  await expect(card.locator(".answered")).not.toContainText("At home.");
+});
+
+test("an answer without an option shows its words, on the question and in the Inbox", async ({ page, orchard }) => {
+  const [r] = orchard.mock.request("req-sort");
+  Object.assign(r.answer!, { label: "Newest first, always.", responseId: undefined, consequence: undefined, note: undefined });
+  await orchard.open();
+  const item = page.getByRole("listitem").filter({ hasText: "The Lead answered" }).last();
+  await expect(item).toContainText("“Newest first, always.”");
+  await page.goto(`${orchard.url}#/tasks/t-index?phase=t-index-build&question=req-sort`);
+  await expect(page.locator("#a-req-sort")).toContainText("None of the options. “Newest first, always.”");
+});
+
+test("a long log opens at its end, goes back on request, and counts as read only at its end", async ({ page, orchard }) => {
+  const at = "2026-12-22T09:00:00Z";
+  orchard.mock.world.logs.set("t-drafts-build", Array.from({ length: 1301 }, (_, i) => ({ n: i + 1, at, kind: "said" as const, text: `Line ${i + 1}.` })));
+  await orchard.open("tasks/t-drafts");
+  const next = page.getByRole("region", { name: "Continue Build" });
+  const looked = next.getByRole("checkbox", { name: "I looked at what the last worker did" });
+  await expect(looked).toBeDisabled();
+  await next.getByRole("button", { name: "Open its log" }).click();
+  const log = page.getByRole("complementary");
+  await expect(log.getByText("Line 1301.", { exact: true })).toBeAttached();
+  await expect(looked).toBeDisabled();
+  await log.getByRole("button", { name: "Show 500 of 1001 earlier lines" }).click();
+  await expect(log.getByText("Line 502.", { exact: true })).toBeAttached();
+  await log.getByRole("button", { name: "Show 500 of 501 earlier lines" }).click();
+  await log.getByRole("button", { name: "Show 1 earlier line" }).click();
+  await expect(log.getByRole("listitem")).toHaveCount(1301);
+  await expect(log.getByRole("listitem").first()).toContainText("Line 1.");
+  await expect(looked).toBeDisabled();
+  await log.getByRole("button", { name: "Go to the end" }).click();
+  await expect(log.getByText("The log of worker 1 ends here.")).toBeInViewport();
+  if (!wide()) await page.getByRole("button", { name: "Back to the task" }).click();
+  await looked.check();
+});
+
+test("a new worker's log has to be read again", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-drafts");
+  await readWorkerLog(page);
+  const looked = page.getByRole("checkbox", { name: "I looked at what the last worker did" });
+  await looked.check();
+  const [phase] = orchard.mock.phase("t-drafts-build");
+  if (!wide()) phase.run!.generation = 2;
+  else {
+    // The log is open beside the task, so the end of the newer one has to be out of sight.
+    orchard.mock.world.logs.set("t-drafts-build", Array.from({ length: 200 }, (_, i) => ({ n: i + 1, at: phase.run!.startedAt, kind: "said" as const, text: `Line ${i + 1}.` })));
+    phase.run!.generation = 2;
+    await page.reload();
+  }
+  orchard.mock.changed();
+  await expect(looked).not.toBeChecked();
+  await expect(looked).toBeDisabled();
+});
+
+test("a folder that was kept is named before a new worker starts", async ({ page, orchard }) => {
+  orchard.mock.phase("t-drafts-build")[0].run!.kept = "/Users/drew/Orchard/kept/p7-1";
+  await orchard.open("tasks/t-drafts");
+  await expect(page.getByRole("region", { name: "Continue Build" })).toContainText("/Users/drew/Orchard/kept/p7-1");
+});
+
+test("what workers reported stands under the project, newest first, with where it came from", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard");
+  const area = page.getByRole("region", { name: "What workers reported" });
+  const reports = area.locator("li.item");
+  await expect(reports).toHaveCount(2);
+  await expect(reports.first()).toContainText("cargo was missing and nothing said so.");
+  await expect(reports.last()).toContainText("The Lead");
+  await area.getByText("How to see it, and why it may happen").click();
+  await expect(area).toContainText("Run cargo --version as a worker.");
+  await reports.first().getByRole("link", { name: "Build: Refuse late saves" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Refuse late saves");
+});
+
+test("many reports are shown a few at a time", async ({ page, orchard }) => {
+  const [one] = orchard.mock.world.feedback.get("prj-orchard")!;
+  orchard.mock.world.feedback.set("prj-orchard", Array.from({ length: 7 }, (_, i) => ({ ...one!, id: `f${i}` })));
+  await orchard.open("projects/prj-orchard");
+  const area = page.getByRole("region", { name: "What workers reported" });
+  await expect(area.locator("li.item")).toHaveCount(5);
+  await area.getByRole("button", { name: "Show 2 older reports" }).click();
+  await expect(area.locator("li.item")).toHaveCount(7);
+});
+
+test("a demo says that it is one, and takes no repository", async ({ page, orchard }) => {
+  orchard.mock.demo = true;
+  await orchard.open("projects/new");
+  await expect(page.getByText("This is a demo.", { exact: true })).toBeVisible();
+  await expect(page.getByText("it works only in its own project")).toBeVisible();
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await orchard.open("tasks/t-drafts");
+  await expect(page.getByText("no model is asked")).toBeVisible();
+});
+
+test("real work does not look like a demo", async ({ page, orchard }) => {
+  await orchard.open("projects/new");
+  await expect(page.getByRole("textbox").first()).toBeVisible();
+  await expect(page.getByText("This is a demo")).toHaveCount(0);
+});

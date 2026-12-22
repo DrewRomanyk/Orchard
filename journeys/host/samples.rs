@@ -24,6 +24,7 @@ pub fn run() -> Run {
         ending: None,
         detail: None,
         set_aside: None,
+        kept: None,
     }
 }
 
@@ -32,6 +33,7 @@ pub fn ended(ending: Ending) -> Run {
         ended_at: Some(s(AT)),
         ending: Some(ending),
         detail: Some(s("Usage limit reached until 23:08")),
+        kept: Some(s("/Users/drew/Orchard/kept/p-1")),
         set_aside: Some(SetAside {
             reference: s("refs/orchard/aside/p/1"),
             files: 2,
@@ -67,6 +69,7 @@ pub fn request() -> HelpRequest {
         asked_at: s(AT),
         lead_note: None,
         requested_scope: None,
+        original: None,
         recommendation: None,
         answer: None,
         corrected: None,
@@ -78,14 +81,26 @@ pub fn answered(kind: AnswerKind) -> HelpRequest {
     HelpRequest {
         lead_note: Some(s("I recommend the first.")),
         requested_scope: Some(s("Read the fixture")),
+        wordings: 2,
+        original: Some(Original {
+            goal: s("Quiet hours"),
+            situation: s("The design does not say."),
+            ask: s("Wake it?"),
+            safe_default: s("Keep it snoozed."),
+            attempts: vec![s("Read the design.")],
+            options: request().options,
+            recommendation: Some(s("Keep")),
+        }),
         recommendation: Some(s("Keep")),
         answer: Some(Answered {
             kind,
             label: s("Keep"),
+            wording: 1,
             by: s("Drew"),
             at: s(AT),
             response_id: Some(s("a")),
             note: Some(s("For now.")),
+            consequence: Some(s("Fewer interruptions.")),
             basis: Some(s("Publication 3, Scope")),
         }),
         corrected: Some(Corrected {
@@ -119,6 +134,7 @@ pub fn phase() -> Phase {
         run: None,
         save: None,
         result: None,
+        delivery: None,
         handoff_blocked: None,
     }
 }
@@ -169,6 +185,10 @@ pub fn full_phase() -> Phase {
             at: s(AT),
         }),
         result: Some(result(None)),
+        delivery: Some(Delivery {
+            state: DeliveryState::Failed,
+            why: Some(s("The folder is not there.")),
+        }),
         handoff_blocked: Some(s("The last worker may still run.")),
         ..phase()
     }
@@ -253,6 +273,7 @@ pub fn project(lead: Option<Lead>) -> Project {
         id: s("pr-1"),
         name: s("Orchard"),
         repo: s("/code/orchard"),
+        git: s("/code/orchard/.git"),
         base: s("main"),
         checks: vec![CheckCommand {
             name: s("test"),
@@ -260,6 +281,13 @@ pub fn project(lead: Option<Lead>) -> Project {
         }],
         open_tasks: 1,
         lead,
+    }
+}
+
+pub fn repository() -> Repository {
+    Repository {
+        git: s("/code/orchard/.git"),
+        inside: true,
     }
 }
 
@@ -271,6 +299,12 @@ pub fn lead(status: LeadStatus) -> Lead {
         status,
         left: 9,
         needs_review: status == LeadStatus::Stopped,
+        waiting: vec![Message {
+            id: s("m-3"),
+            kind: MessageKind::Question,
+            text: s("Where do tests live?"),
+            at: s(AT),
+        }],
         run: working.then(run),
         detail: working.then(|| s("It is busy.")),
     }
@@ -344,13 +378,13 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "NewProject",
-            json!({"requestId": "1", "name": "n", "repo": "/r", "base": "main",
+            json!({"requestId": "1", "name": "n", "repo": "/r", "git": "/r/.git", "base": "main",
             "checks": [{"name": "test", "command": ["true"]}]}),
         ),
         (
             "SetLead",
             json!({"requestId": "1", "accountId": "a", "startsItself": true,
-            "was": {"accountId": "codex", "startsItself": true}}),
+            "was": {"accountId": "codex", "startsItself": true}, "working": 2}),
         ),
         (
             "NewTask",
@@ -363,22 +397,27 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "Approval",
-            json!({"requestId": "1", "revision": 1, "publication": 0, "closes": [{"id": "q", "version": 2}]}),
+            json!({"requestId": "1", "revision": 1, "publication": 0, "closes": [{"id": "q", "version": 2}],
+            "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"]}),
         ),
         ("SeenRequest", json!({"id": "q", "version": 2})),
+        ("SeenWorker", json!({"phaseId": "p", "generation": 3})),
+        ("SeenSave", json!({"phaseId": "p", "number": 3})),
         (
             "Start",
             json!({"requestId": "1", "accountId": "a", "publication": 1, "generation": 0,
-            "baseCommit": "c0"}),
+            "baseCommit": "c0", "waiting": ["m1"]}),
         ),
         (
             "Continue",
             json!({"requestId": "1", "accountId": "a", "publication": 1,
-            "generation": 1, "baseCommit": "c0", "reviewed": true, "save": 1, "setAside": "refs/x"}),
+            "generation": 1, "baseCommit": "c0", "waiting": ["m1"], "reviewed": true, "save": 1, "setAside": "refs/x"}),
         ),
         (
             "Reopen",
-            json!({"requestId": "1", "resultId": "r", "undoes": ["r2"], "note": "n"}),
+            json!({"requestId": "1", "resultId": "r", "undoes": ["r2"],
+            "closes": [{"id": "q", "version": 2}], "saves": [{"phaseId": "p", "number": 3}],
+            "note": "n"}),
         ),
         (
             "ResultDecision",
@@ -387,15 +426,44 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "Answer",
-            json!({"requestId": "1", "version": 1, "publication": 1, "responseId": "a",
-            "note": "n"}),
+            json!({"requestId": "1", "version": 1, "publication": 1, "wording": 1, "responseId": "a",
+            "note": "n", "outdates": "r"}),
         ),
         (
             "AskLead",
             json!({"requestId": "1", "version": 1, "accountId": "codex", "generation": 2,
-            "reviewed": true}),
+            "working": false, "waiting": ["m1"], "reviewed": true}),
         ),
     ])
+}
+
+pub fn feedback() -> Feedback {
+    Feedback {
+        id: s("f-1"),
+        expected: s("One save is enough."),
+        observed: s("It needed two."),
+        impact: s("One more turn."),
+        account: s("Codex"),
+        at: s(AT),
+        reproduction: Some(s("Save twice.")),
+        hypothesis: Some(s("The skill is old.")),
+        task_id: Some(s("t-1")),
+        task_title: Some(s("Quiet hours")),
+        phase_id: Some(s("p-1")),
+        phase_name: Some(s("Build")),
+    }
+}
+
+pub fn lead_feedback() -> Feedback {
+    Feedback {
+        reproduction: None,
+        hypothesis: None,
+        task_id: None,
+        task_title: None,
+        phase_id: None,
+        phase_name: None,
+        ..feedback()
+    }
 }
 
 pub fn log_line(kind: LogKind) -> LogLine {
@@ -418,6 +486,7 @@ pub fn file(patch: Option<String>) -> FileChange {
 
 pub fn changes() -> Changes {
     Changes {
+        of: s("c1"),
         from: s("c0"),
         to: s("c1"),
         files: vec![file(None), file(Some(s("+x")))],

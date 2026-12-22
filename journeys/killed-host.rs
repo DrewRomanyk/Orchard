@@ -7,6 +7,7 @@ mod program;
 use std::{
     collections::BTreeSet,
     fs,
+    path::PathBuf,
     process::Command,
     thread::sleep,
     time::{Duration, Instant},
@@ -19,7 +20,7 @@ const SOON: Duration = Duration::from_millis(40);
 const LONG: Duration = Duration::from_secs(25);
 
 /// Writes a file that only this edit makes, then notes outside that it did.
-const EDIT: &str = "set -e\necho \"$1\" > \"$1.edit\"\necho \"$1\" >> \"$2\"\n";
+const EDIT: &str = "set -e\necho \"$1\" >> \"$1.edit\"\necho \"$1\" >> \"$2\"\n";
 
 const LEAD: &str = r#"
 call get_brief {}
@@ -45,6 +46,8 @@ struct Story {
     kind: Kind,
     /// Stops the first run instead of letting it ask.
     stops: bool,
+    /// Git refuses to set the first worker's edits aside.
+    locked: bool,
     task: String,
     lives: usize,
     starts: usize,
@@ -76,6 +79,7 @@ impl Story {
             host: Some(host),
             kind,
             stops: false,
+            locked: false,
             task: text(&task["id"]).into(),
             lives: 1,
             starts: 0,
@@ -120,10 +124,7 @@ impl Story {
             implement["branch"].as_str(),
             implement["save"]["commit"].as_str(),
         ) {
-            let copies = self.place.data().join("private/projects");
-            let mut copies = fs::read_dir(copies).unwrap();
-            let copy = copies.next().unwrap().unwrap().path();
-            assert_eq!(git(&copy, &["rev-parse", branch]), save);
+            assert_eq!(git(&self.copy(), &["rev-parse", branch]), save);
         }
         if implement["status"] == "done" {
             // Nobody has to tap again for accepted work to arrive.
@@ -245,10 +246,13 @@ impl Story {
             match &*status {
                 "blocked" => {
                     let path = format!("/api/tasks/{}/approve", self.task);
-                    let body = json!({ "revision": 1, "publication": 0, "closes": [] });
+                    let body = approval(&task);
                     self.tap(&path, body);
                 }
                 "ready" | "continue" | "stopped" if !settling => {
+                    if self.locked && status == "ready" {
+                        self.lock_aside(implement);
+                    }
                     let last = implement["run"]["generation"].as_i64().unwrap_or(0);
                     self.write_script(&task, last + 1);
                     let (path, mut body) = match &*status {
@@ -292,78 +296,181 @@ impl Story {
         }
     }
 
-    fn ledger(&self) -> BTreeSet<String> {
+    /// Every edit an agent made, in order. One that happened twice is here twice.
+    fn ledger(&self) -> Vec<String> {
         let ledger = fs::read_to_string(self.place.path("ledger")).unwrap_or_default();
         ledger.lines().map(str::to_owned).collect()
     }
 
     fn noted(&self, name: &str) -> bool {
-        self.ledger().contains(name)
+        self.ledger().iter().any(|edit| edit == name)
     }
 
     /// Accounts for everything once the phase is accepted.
     fn assert_whole(&mut self) {
         let task = self.task();
         let implement = phase(&task, "Implement").clone();
-        let branch = text(&implement["branch"]);
-        let commit = text(&implement["result"]["commit"]);
-
-        // The owner's repository has the accepted commit, also if the Host died before giving it.
-        self.until_given(branch);
-        assert_eq!(self.place.git(&["rev-parse", branch]), commit);
-
-        // No action happened twice.
-        let requests = task["requests"].as_array().unwrap();
-        assert_eq!(requests.len(), usize::from(!self.stops), "{requests:#?}");
-        assert_eq!(task["design"]["publication"]["number"], 1);
-        assert_eq!(task["design"]["revisions"].as_array().unwrap().len(), 1);
-        let mut runs = implement["history"].as_array().unwrap().clone();
-        runs.push(implement["run"].clone());
-        assert_eq!(runs.len(), self.starts, "{runs:#?}");
-
-        // No message is lost: an agent read each one, and a later save says so.
-        let waiting = implement["waiting"].as_array().unwrap().iter();
-        let waiting: Vec<_> = waiting.filter(|m| m["kind"] != "check").collect();
-        assert!(waiting.is_empty(), "{waiting:#?}");
-        let log = self.get(&format!("/api/phases/{}/log", text(&implement["id"])));
-        if !self.stops {
-            let label = text(&requests[0]["answer"]["label"]);
-            assert!(
-                log.to_string()
-                    .contains(&format!("counts?\\\\n\\\\n{label}")),
-                "{log:#}"
-            );
-        }
-
-        // Every edit is either in the result or set aside where the owner can see it.
-        let files = self.place.git(&["diff", "--name-only", "main", branch]);
-        let saved: BTreeSet<_> = files.lines().filter_map(edit_name).collect();
-        let mut aside = BTreeSet::new();
+        self.until_given(text(&implement["branch"]));
         // The last run may still be tidied up.
         self.until_tidy();
+        self.assert_each_action_once(&implement);
+        self.assert_each_message_once(text(&implement["id"]));
+        self.assert_each_edit_once(text(&implement["id"]));
+    }
+
+    /// What the owner and the agents did is there as often as they did it.
+    fn assert_each_action_once(&self, implement: &Value) {
+        let (branch, id) = (text(&implement["branch"]), text(&implement["id"]));
+        let commit = text(&implement["result"]["commit"]);
+        assert_eq!(self.place.git(&["rev-parse", branch]), commit);
+
+        let count = |what: &str| {
+            let rows = self
+                .place
+                .rows(&format!("SELECT cast(count(*) AS TEXT) FROM {what}"));
+            rows[0].parse::<usize>().unwrap()
+        };
+        let asked = usize::from(!self.stops);
+        assert_eq!(count("publications"), 1);
+        assert_eq!(count("revisions"), 1);
+        assert_eq!(count("requests"), asked);
+        assert_eq!(count("answers"), asked);
+        assert_eq!(count("results"), 1);
+        assert_eq!(count("results WHERE decision='accepted'"), 1);
+        assert_eq!(count(&format!("runs WHERE phase='{id}'")), self.starts);
+        assert_eq!(count("given WHERE at IS NOT NULL"), 1);
+        assert_eq!(count("runs WHERE ended_at IS NULL"), 0);
+        let twice = self.place.rows(
+            "SELECT phase || generation || note FROM saves GROUP BY phase, generation, note
+            HAVING count(*) > 1",
+        );
+        assert!(twice.is_empty(), "saved twice: {twice:?}");
+    }
+
+    /// Each message was made once, and one save says that it was dealt with. Only the results of
+    /// the last checks still wait, because no worker came after them.
+    fn assert_each_message_once(&mut self, id: &str) {
+        let of_phase = format!("deliveries d JOIN events e USING(space,seq) WHERE d.phase='{id}'");
+        let messages = |what: &str| {
+            let question = format!("SELECT {what} FROM {of_phase} ORDER BY d.id");
+            self.place.rows(&question)
+        };
+        let made = messages("e.kind || ' ' || e.revision || ' ' || e.key");
+        assert_eq!(made.len(), distinct(&made), "made twice: {made:#?}");
+        let from_people = made.iter().filter(|m| !m.starts_with("check_changed"));
+        assert_eq!(from_people.count(), usize::from(!self.stops), "{made:#?}");
+
+        // A check that ended after a newer save says nothing. The accepted commit's all spoke.
+        let checks = |accepted: &str| {
+            self.place.rows(&format!(
+                "SELECT 'check_changed ' || files || ' ' || name FROM checks
+                WHERE state IN ('pass','fail'){accepted}"
+            ))
+        };
+        let ended = checks("");
+        let of_checks = made.iter().filter(|m| m.starts_with("check_changed"));
+        assert!(of_checks.clone().all(|m| ended.contains(m)), "{made:#?}");
+        let last = checks(" AND files IN (SELECT files FROM results)");
+        assert_eq!(last.len(), 2, "{last:#?}");
+        assert!(
+            last.iter().all(|m| made.contains(m)),
+            "{made:#?}\n{last:#?}"
+        );
+
+        let handled = self.place.rows(&format!(
+            "SELECT cast(h.value AS TEXT) FROM saves s, json_each('[' || s.handled || ']') h
+            WHERE s.phase='{id}' ORDER BY h.value"
+        ));
+        assert_eq!(
+            handled.len(),
+            distinct(&handled),
+            "handled twice: {handled:?}"
+        );
+        let states = messages("d.id || ' ' || d.state || ' ' || e.kind");
+        let done = states.iter().filter(|m| m.contains(" done "));
+        let done = done.map(|m| m.split(' ').next().unwrap().to_owned());
+        assert_eq!(done.collect::<Vec<_>>(), handled, "{states:#?}");
+        let left = states.iter().filter(|m| !m.contains(" done "));
+        let left: Vec<_> = left.filter(|m| !m.ends_with(" check_changed")).collect();
+        assert!(left.is_empty(), "{left:#?}");
+
+        if !self.stops {
+            let log = self.get(&format!("/api/phases/{id}/log")).to_string();
+            let said = match self.kind {
+                Kind::Decision => "The phone's",
+                Kind::Routine => "The clock of the phone.",
+            };
+            // An answer of the owner comes after a Lead that died.
+            let heard = log.contains(said) || log.contains("The phone's");
+            assert!(heard, "{log}");
+        }
+    }
+
+    /// Every edit happened once, and is in one place: in the result, or where the owner sees it.
+    fn assert_each_edit_once(&mut self, id: &str) {
+        let made = self.ledger();
+        assert_eq!(made.len(), distinct(&made), "made twice: {made:?}");
         let task = self.task();
         let implement = phase(&task, "Implement").clone();
+        let branch = text(&implement["branch"]);
+        let files = self.place.git(&["diff", "--name-only", "main", branch]);
+        let mut found: Vec<_> = files.lines().filter_map(edit_name).collect();
+        let late = found.iter().find(|name| name.ends_with("-late"));
+        assert_eq!(late, None, "an edit from after the end was included");
+        for name in &found {
+            let content = self.place.git(&["show", &format!("{branch}:{name}.edit")]);
+            assert_eq!(content, *name, "made twice in one file");
+        }
         let mut runs = implement["history"].as_array().unwrap().clone();
         runs.push(implement["run"].clone());
+        let mut folders = 0;
         for run in &runs {
             assert!(run["endedAt"].is_string(), "{run:#}");
-            let Some(reference) = run["setAside"]["ref"].as_str() else {
-                continue;
-            };
-            let id = text(&implement["id"]);
-            let changes = self.get(&format!("/api/phases/{id}/changes?of={reference}"));
-            for file in changes["files"].as_array().unwrap() {
-                let name = edit_name(text(&file["path"])).unwrap();
-                assert!(aside.insert(name), "{changes:#}");
+            if let Some(reference) = run["setAside"]["ref"].as_str() {
+                let changes = self.get(&format!("/api/phases/{id}/changes?of={reference}"));
+                let files = changes["files"].as_array().unwrap().iter();
+                found.extend(files.map(|file| edit_name(text(&file["path"])).unwrap()));
+            }
+            if let Some(folder) = run["kept"].as_str() {
+                folders += 1;
+                found.extend(self.only_in(folder, id, &run["generation"]));
             }
         }
-        let twice: Vec<_> = saved.intersection(&aside).collect();
-        assert!(twice.is_empty(), "set aside and included: {twice:?}");
-        let kept: BTreeSet<_> = saved.union(&aside).cloned().collect();
-        let lost: Vec<_> = self.ledger().difference(&kept).cloned().collect();
-        assert!(lost.is_empty(), "lost: {lost:?}\n{runs:#?}");
-        let late = saved.iter().find(|name| name.ends_with("-late"));
-        assert_eq!(late, None, "an edit from after the end was included");
+        assert_eq!(folders, usize::from(self.locked), "{runs:#?}");
+        found.sort_unstable();
+        let mut made = made;
+        made.sort_unstable();
+        assert_eq!(found, made, "{runs:#?}");
+    }
+
+    /// The edits in a folder that was moved aside which its worker had not saved.
+    fn only_in(&self, folder: &str, id: &str, generation: &Value) -> Vec<String> {
+        let saved = self.place.rows(&format!(
+            "SELECT files FROM saves WHERE phase='{id}' AND generation<={generation}
+            ORDER BY number DESC LIMIT 1"
+        ));
+        let saved = match saved.first() {
+            Some(commit) => git(&self.copy(), &["ls-tree", "--name-only", commit]),
+            None => String::new(),
+        };
+        let files = fs::read_dir(folder).unwrap();
+        let names = files.map(|file| file.unwrap().file_name().into_string().unwrap());
+        let new = names.filter(|name| !saved.lines().any(|old| old == name));
+        new.filter_map(|name| edit_name(&name)).collect()
+    }
+
+    /// Orchard's own copy of the project.
+    fn copy(&self) -> PathBuf {
+        let mut copies = fs::read_dir(self.place.data().join("private/projects")).unwrap();
+        copies.next().unwrap().unwrap().path()
+    }
+
+    /// Git cannot set the first worker's edits aside, so its folder has to be kept.
+    fn lock_aside(&self, implement: &Value) {
+        let aside = self.copy().join("refs/orchard/aside");
+        let aside = aside.join(text(&implement["id"]));
+        fs::create_dir_all(&aside).unwrap();
+        fs::write(aside.join("1.lock"), "").unwrap();
     }
 
     fn until_tidy(&mut self) {
@@ -395,6 +502,10 @@ impl Story {
 
 fn edit_name(path: &str) -> Option<String> {
     path.strip_suffix(".edit").map(str::to_owned)
+}
+
+fn distinct(all: &[String]) -> usize {
+    all.iter().collect::<BTreeSet<_>>().len()
 }
 
 fn pid(line: &str) -> String {
@@ -448,6 +559,21 @@ dies_once! {
     lead_notes_kept: Routine false "aside kept:2",
 }
 
+/// The first worker's edits stay in its folder, which is moved. Each of these is one step of that.
+#[test]
+fn a_folder_that_has_to_be_kept_is_found_after_every_death() {
+    for point in [
+        None,
+        Some("run stopped"),
+        Some("aside kept"),
+        Some("aside recorded"),
+    ] {
+        let mut story = Story::new(Kind::Decision, point);
+        story.locked = true;
+        assert_eq!(story.play(), 1 + usize::from(point.is_some()), "{point:?}");
+    }
+}
+
 /// The other half of the proof: without a death the same story ends the same way.
 #[test]
 fn nobody_dies() {
@@ -478,7 +604,7 @@ fn a_question_that_waited_too_long_is_handed_up_at_the_start() {
     let mut story = Story::new(Kind::Routine, None);
     story.place.script("lead", "call get_brief {}\nhang\n");
     let host = story.host();
-    let approval = json!({ "revision": 1, "publication": 0, "closes": [] });
+    let approval = approval(&host.task(&story.task));
     let task = host.tap(&format!("/api/tasks/{}/approve", story.task), &approval);
     story.write_script(&task, 1);
     host.start_phase(&story.task, "Implement");
@@ -496,8 +622,17 @@ fn a_question_that_waited_too_long_is_handed_up_at_the_start() {
     let host = Orchard::start(&story.place);
     let task = host.task(&story.task);
     assert_eq!(open_question(&task)["with"], "owner");
-    assert_ne!(host.get("/api/projects")[0]["lead"]["status"], "working");
-    assert_eq!(story.place.processes(&[host.id()]), Vec::<String>::new());
+    let is_idle = || {
+        assert_ne!(host.get("/api/projects")[0]["lead"]["status"], "working");
+        let running = story.place.processes(&[host.id()]);
+        let agents = running.iter().filter(|line| line.contains(" stand-in"));
+        assert_eq!(agents.collect::<Vec<_>>(), Vec::<&String>::new());
+        running
+    };
+    is_idle();
+    // The new Host checks the save again. Once that has ended, nothing runs at all.
+    host.until_checked(&story.task, "Implement");
+    assert_eq!(is_idle(), Vec::<String>::new());
     story.starts = 1;
     story.host = Some(host);
     story.play();

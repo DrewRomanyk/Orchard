@@ -53,7 +53,12 @@ const CLAUDE: &str = "Its own copy of the project. By its documentation, command
     Code itself runs as you, with your sign-in, and sends what it reads to Anthropic.";
 
 impl Tools {
-    /// `path` is where to look for them. `scripts` turns on the stand-in.
+    /// Only the stand-in, so that nothing here costs anything or leaves this computer.
+    pub fn of_demo(program: &Path, scripts: &Path) -> Self {
+        Self::with(vec![Tool::stand_in(program, scripts)])
+    }
+
+    /// `path` is where to look for them. `stand_in` adds that one, with its program and scripts.
     pub fn new(path: &str, stand_in: Option<(&Path, &Path)>) -> Self {
         // Asking a tool that is not on this path could start another copy of it.
         let installed = |program: &str, adapter: Arc<dyn Adapter>| {
@@ -89,19 +94,11 @@ impl Tools {
                 how: installed("claude", Arc::new(Claude::installed(path))),
             },
         ];
-        if let Some((program, scripts)) = stand_in {
-            known.push(Tool {
-                id: STAND_IN,
-                name: "Stand-in",
-                kind: Plan::StandIn,
-                reach: "Its own copy of the project. It follows a script and asks no model.",
-                pays: "Nobody. It costs nothing.",
-                how: How::Script {
-                    program: program.into(),
-                    scripts: scripts.into(),
-                },
-            });
-        }
+        known.extend(stand_in.map(|(program, scripts)| Tool::stand_in(program, scripts)));
+        Self::with(known)
+    }
+
+    fn with(known: Vec<Tool>) -> Self {
         Self {
             known,
             answers: Mutex::default(),
@@ -163,16 +160,25 @@ impl Tools {
         self.known.iter().find(|tool| tool.id == id)
     }
 
-    /// `task` and `phase` choose the stand-in's script.
-    pub fn adapter(&self, id: &str, task: &str, phase: &str) -> Option<Arc<dyn Adapter>> {
+    /// `task`, `phase` and what the owner answered last there choose the stand-in's script.
+    pub fn adapter(
+        &self,
+        id: &str,
+        task: &str,
+        phase: &str,
+        answer: Option<&str>,
+    ) -> Option<Arc<dyn Adapter>> {
         match &self.find(id)?.how {
             How::Installed(adapter) => Some(adapter.clone()),
             How::Missing => None,
             How::Script { program, scripts } => {
                 let (task, phase) = (show::slug(task, 60), show::slug(phase, 60));
+                let answered = answer.map(|answer| show::slug(answer, 60));
+                let answered = answered.map(|answer| format!("{task}.{phase}.{answer}.txt"));
                 let names = [format!("{task}.{phase}.txt"), format!("{phase}.txt")];
-                let script = names
+                let script = answered
                     .iter()
+                    .chain(&names)
                     .map(|name| scripts.join(name))
                     .find(|script| script.is_file())
                     .unwrap_or_else(|| scripts.join("default.txt"));
@@ -230,6 +236,20 @@ impl Tools {
 }
 
 impl Tool {
+    fn stand_in(program: &Path, scripts: &Path) -> Self {
+        Self {
+            id: STAND_IN,
+            name: "Stand-in",
+            kind: Plan::StandIn,
+            reach: "Its own copy of the project. It follows a script and asks no model.",
+            pays: "Nobody. It costs nothing.",
+            how: How::Script {
+                program: program.into(),
+                scripts: scripts.into(),
+            },
+        }
+    }
+
     fn why_not(&self) -> Option<String> {
         match &self.how {
             How::Installed(adapter) => adapter.available().why_not,
@@ -251,6 +271,8 @@ mod tests {
         assert!(plain.why_not(STAND_IN).is_some());
         let demo = Tools::new("/nowhere", Some((Path::new("/orchard"), Path::new("/s"))));
         assert_eq!(demo.why_not(STAND_IN), None);
+        let demo = Tools::of_demo(Path::new("/orchard"), Path::new("/s"));
+        assert_eq!(ids(&demo), [STAND_IN]);
     }
 
     #[test]

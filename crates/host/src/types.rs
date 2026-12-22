@@ -49,7 +49,7 @@ words! {
     enum Ending { Finished, Asked, Stopped, Failed, Lost, }
     enum CheckState { Waiting, Running, Pass, Fail, Cancelled, Skipped, Unknown, }
     enum ResultVerdict { Accepted, SentBack, }
-    enum MessageKind { Decision, Interpretation, Note, Check, Design, }
+    enum MessageKind { Decision, Interpretation, Note, Check, Design, Question, }
     enum HelpKind { Clarification, Decision, Permission, Dependency, Environment, Failure, }
     enum HelpState { Open, Answered, Closed, }
     enum With { Lead, Owner, }
@@ -57,8 +57,9 @@ words! {
     enum Section { NeedsYou, Working, Waiting, Settled, }
     enum InboxKind {
         Question, Result, Stopped, Continue, ApproveDesign, Start, Working, Waiting, LeadAnswered,
-        Done,
+        Done, Branch,
     }
+    enum DeliveryState { Waiting, Delivered, Failed, }
     enum AccountKind { StandIn, Codex, Antigravity, Claude, }
     enum Budget { NotSet, NoLimit, Left, Spent, }
     /// The two amounts an owner can choose in the MVP.
@@ -70,17 +71,21 @@ words! {
 }
 
 sent! {
-    struct Session { signed_in: bool, ; owner: String, csrf: String, }
+    struct Session { signed_in: bool, ; owner: String, csrf: String, demo: bool, }
 
     struct Project {
         id: Id,
         name: String,
         repo: String,
+        git: String,
         base: String,
         checks: Vec<CheckCommand>,
         open_tasks: i64,
         ; lead: Lead,
     }
+
+    /// Where a folder's branches really are.
+    struct Repository { git: String, inside: bool, }
 
     struct Lead {
         account_id: Id,
@@ -88,6 +93,7 @@ sent! {
         status: LeadStatus,
         left: i64,
         needs_review: bool,
+        waiting: Vec<Message>,
         ; run: Run, detail: String,
     }
 
@@ -152,6 +158,7 @@ sent! {
         run: Run,
         save: Save,
         result: PhaseResult,
+        delivery: Delivery,
         handoff_blocked: String,
     }
 
@@ -162,6 +169,7 @@ sent! {
         publication: i64,
         revision: i64,
         ; ended_at: String, ending: Ending, detail: String, set_aside: SetAside,
+        kept: String,
     }
 
     struct SetAside { #[serde(rename = "ref")] reference: String, files: i64, }
@@ -222,10 +230,21 @@ sent! {
         ;
         lead_note: String,
         requested_scope: String,
+        original: Original,
         recommendation: String,
         answer: Answered,
         corrected: Corrected,
         closed_because: String,
+    }
+
+    struct Original {
+        goal: String,
+        situation: String,
+        ask: String,
+        safe_default: String,
+        attempts: Vec<String>,
+        options: Vec<HelpOption>,
+        ; recommendation: String,
     }
 
     struct HelpOption { response_id: Id, label: String, consequence: String, }
@@ -233,9 +252,10 @@ sent! {
     struct Answered {
         kind: AnswerKind,
         label: String,
+        wording: i64,
         by: String,
         at: String,
-        ; response_id: Id, note: String, basis: String,
+        ; response_id: Id, consequence: String, note: String, basis: String,
     }
 
     struct Corrected { label: String, at: String, ; note: String, }
@@ -293,9 +313,27 @@ sent! {
         skills: Vec<String>,
     }
 
+    struct Feedback {
+        id: Id,
+        expected: String,
+        observed: String,
+        impact: String,
+        account: String,
+        at: String,
+        ;
+        reproduction: String,
+        hypothesis: String,
+        task_id: Id,
+        task_title: String,
+        phase_id: Id,
+        phase_name: String,
+    }
+
+    struct Delivery { state: DeliveryState, ; why: String, }
+
     struct LogLine { n: i64, at: String, kind: LogKind, text: String, }
 
-    struct Changes { from: String, to: String, files: Vec<FileChange>, more: i64, }
+    struct Changes { of: String, from: String, to: String, files: Vec<FileChange>, more: i64, }
 
     struct FileChange { path: String, added: i64, removed: i64, ; patch: String, }
 
@@ -343,6 +381,7 @@ received! {
         request_id: RequestId,
         name: String,
         repo: String,
+        git: String,
         base: String,
         checks: Vec<CheckCommand>,
     }
@@ -352,6 +391,7 @@ received! {
         account_id: Option<Id>,
         starts_itself: bool,
         was: Option<LeadShown>,
+        working: Option<i64>,
     }
 
     struct LeadShown { account_id: Id, starts_itself: bool, }
@@ -371,9 +411,15 @@ received! {
         revision: i64,
         publication: i64,
         closes: Vec<SeenRequest>,
+        stops: Vec<SeenWorker>,
+        outdates: Vec<Id>,
     }
 
     struct SeenRequest { id: Id, version: i64, }
+
+    struct SeenWorker { phase_id: Id, generation: i64, }
+
+    struct SeenSave { phase_id: Id, number: i64, }
 
     struct Start {
         request_id: RequestId,
@@ -381,6 +427,7 @@ received! {
         publication: i64,
         generation: i64,
         base_commit: String,
+        waiting: Vec<Id>,
     }
 
     struct Continue {
@@ -389,6 +436,7 @@ received! {
         publication: i64,
         generation: i64,
         base_commit: String,
+        waiting: Vec<Id>,
         reviewed: bool,
         save: i64,
         set_aside: Option<String>,
@@ -396,7 +444,12 @@ received! {
 
     struct Stop { request_id: RequestId, generation: i64, }
 
-    struct Note { request_id: RequestId, text: String, publication: i64, }
+    struct Note {
+        request_id: RequestId,
+        text: String,
+        publication: i64,
+        outdates: Option<Id>,
+    }
 
     struct ResultDecision {
         request_id: RequestId,
@@ -415,8 +468,12 @@ received! {
         request_id: RequestId,
         result_id: Id,
         undoes: Vec<Id>,
+        closes: Vec<SeenRequest>,
+        saves: Vec<SeenSave>,
         note: String,
     }
+
+    struct AddBranch { request_id: RequestId, result_id: Id, }
 
     struct RunChecks { request_id: RequestId, commit: String, }
 
@@ -424,8 +481,10 @@ received! {
         request_id: RequestId,
         version: i64,
         publication: i64,
+        wording: Option<i64>,
         response_id: Option<Id>,
         note: Option<String>,
+        outdates: Option<Id>,
     }
 
     struct Take { request_id: RequestId, version: i64, }
@@ -435,6 +494,8 @@ received! {
         version: i64,
         account_id: Id,
         generation: i64,
+        working: bool,
+        waiting: Vec<Id>,
         reviewed: bool,
     }
 

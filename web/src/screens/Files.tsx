@@ -1,8 +1,7 @@
 import { useState } from "react";
-import type { Changes, LogLine } from "../api/types.ts";
+import type { Changes } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
-import { When } from "../ui/parts.tsx";
-import { count, logWord } from "../ui/words.ts";
+import { count } from "../ui/words.ts";
 
 export function Files({ changes: { files, more } }: { changes: Changes }) {
   return (
@@ -47,39 +46,5 @@ function Patch({ text }: { text: string }) {
         <button type="button" className="btn plain" onClick={() => setAll(true)}>Show {count(body.length - shown.length, "more line")}</button>
       )}
     </>
-  );
-}
-
-const RECENT = 300;
-const LONG = 3000;
-
-export function LogLines({ lines }: { lines: LogLine[] }) {
-  const [all, setAll] = useState(false);
-  if (!lines.length) return <p>Nothing logged yet.</p>;
-  const shown = all ? lines : lines.slice(-RECENT);
-  return (
-    <>
-      {shown.length < lines.length && (
-        <button type="button" className="btn plain" onClick={() => setAll(true)}>
-          Show {count(lines.length - shown.length, "earlier line")}
-        </button>
-      )}
-      <ol className="log">{shown.map((line) => <Line key={line.n} line={line} />)}</ol>
-    </>
-  );
-}
-
-function Line({ line }: { line: LogLine }) {
-  const [all, setAll] = useState(false);
-  const long = line.text.length > LONG && !all;
-  return (
-    <li className={line.kind}>
-      <span className="when"><When at={line.at} /></span>
-      <b>{logWord[line.kind]}</b>
-      <span className="what">
-        <Inert text={long ? line.text.slice(0, LONG) : line.text} />
-        {long && <button type="button" className="link" onClick={() => setAll(true)}>Show the rest</button>}
-      </span>
-    </li>
   );
 }
