@@ -54,10 +54,10 @@ Housekeeping: the Lead deleted its own scratch copies and the finished builders'
 | Part | Branch | State |
 |---|---|---|
 | Store: taps from an old screen, the Lead's deadline | `mvp/store` at `c8146c2` | Done. The Host merges it first, because its code must change with it. |
-| Runner, packs, extensions: Neon's findings 1 to 4, 6 and 8 | `mvp/runner` | Running |
-| Host and client: everything else, plus the lessons of the real run | `mvp/host` | Running |
+| Runner, packs, extensions: Neon's findings 1 to 4, 6 and 8 | `mvp/runner` at `de53b1e` | Done, full check green (418 Rust tests). Findings 2 and 3 stay open in the program until the Host uses the new calls. |
+| Host and client: everything else, plus the lessons of the real run | `mvp/host` | Running. It merges the runner itself. |
 
-After that: merge `mvp/host` and `mvp/runner` into `next`, run the full check, then Neon and Astra each recheck their own findings. The reports are in `.local/council`.
+After that: merge `mvp/host`, which then holds all three, into `next`, run the full check, then Neon and Astra each recheck their own findings. The reports are in `.local/council`.
 
 **Interruptions:** some hours were lost. No work was.
 
