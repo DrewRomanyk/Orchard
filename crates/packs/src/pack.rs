@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use orchard_core::document::{PROTECTED, protected_name};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -7,10 +8,8 @@ use crate::{
     ensure, files::Folder, load_all, not_null, object, same_name,
 };
 
-/// Every design has these.
-const REQUIRED_SECTIONS: [&str; 3] = ["Outcome", "Acceptance", "Scope"];
-/// Protected as well, in a design that has them.
-const OPTIONAL_SECTIONS: [&str; 4] = ["Money", "Permissions", "Personal data", "Release"];
+/// Every design has these first ones of the protected sections.
+const REQUIRED: usize = 3;
 
 const MOST_SKILLS: usize = 64;
 const MOST_WORKFLOWS: usize = 32;
@@ -257,46 +256,77 @@ fn check_workflow(file: &WorkflowFile, skills: &[String]) -> Checked {
     Ok(())
 }
 
-/// Later edits are compared by section, so a protected heading must be written exactly one way.
+/// Later edits are compared by section, so a protected heading must be written exactly one way, and
+/// nothing may hide one from a reader.
 fn check_design(text: &str) -> Checked {
+    ensure(text.lines().next() != Some("---"), || {
+        "starts with ---. Some readers hide what follows as settings, so start with text".into()
+    })?;
     let mut seen = Vec::new();
     let mut above = "";
     for line in text.lines() {
-        ensure(above.trim().is_empty() || !is_underline(line), || {
-            format!("{above:?} is underlined. Write a heading with #, or leave an empty line")
+        ensure(!could_be_title(above) || !is_underline(line), || {
+            format!("{above:?} could be underlined by the next line. Leave an empty line between")
         })?;
         above = line;
-        let trimmed = line.trim();
+        ensure(!has_html(line), || {
+            format!("{line:?} could start HTML or a comment, which could hide a heading")
+        })?;
+        let inner = inside(line);
         ensure(
-            !trimmed.starts_with("```") && !trimmed.starts_with("~~~"),
+            !inner.starts_with("```") && !inner.starts_with("~~~"),
             || "has a code block, which could hide a heading".into(),
         )?;
-        if !trimmed.starts_with('#') {
-            continue;
-        }
-        let title = trimmed.trim_matches('#').trim();
-        let mut protected = REQUIRED_SECTIONS.iter().chain(&OPTIONAL_SECTIONS);
-        let Some(name) = protected.find(|name| name.eq_ignore_ascii_case(title)) else {
+        let name = inner.strip_prefix('#').and_then(protected_name);
+        let Some(name) = name else {
             continue;
         };
         ensure(line == format!("## {name}"), || {
             format!("{line:?} must be written \"## {name}\"")
         })?;
-        ensure(!seen.contains(name), || {
+        ensure(!seen.contains(&name), || {
             format!("has the section {name} twice")
         })?;
-        seen.push(*name);
+        seen.push(name);
     }
-    match REQUIRED_SECTIONS.iter().find(|name| !seen.contains(name)) {
+    let mut required = PROTECTED[..REQUIRED].iter();
+    match required.find(|name| !seen.contains(name)) {
         Some(missing) => Err(format!("needs a section \"## {missing}\"")),
         None => Ok(()),
     }
 }
 
+/// What a line holds after the marks of quotes and lists.
+fn inside(line: &str) -> &str {
+    line.trim_start_matches(|c: char| {
+        c.is_whitespace() || c.is_ascii_digit() || ">-*+.)".contains(c)
+    })
+}
+
+/// A browser takes `<` for text only if a space, a digit or the like follows.
+fn has_html(line: &str) -> bool {
+    let mut after = line.split('<').skip(1);
+    after.any(|rest| rest.starts_with(|c: char| c.is_ascii_alphabetic() || "!/?".contains(c)))
+}
+
+fn unquoted(line: &str) -> &str {
+    line.trim_matches(|c: char| c.is_whitespace() || c == '>')
+}
+
 /// Below text, Markdown makes a heading of this. It joins all lines above it into the title, so
 /// no single line has to show a protected name.
 fn is_underline(line: &str) -> bool {
-    let line = line.trim();
+    let line = unquoted(line);
     let only = |c| line.chars().all(|found| found == c);
     !line.is_empty() && (only('-') || only('='))
+}
+
+/// Anything but an empty line and one that only separates.
+fn could_be_title(line: &str) -> bool {
+    let marks: Vec<char> = unquoted(line)
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let separates = |mark| marks.len() >= 3 && marks.iter().all(|found| *found == mark);
+    !marks.is_empty() && !['-', '*', '_'].into_iter().any(separates)
 }

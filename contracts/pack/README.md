@@ -25,7 +25,7 @@ example/
 | `proof` | What must be shown before the phase can end |
 | `earlierResults` | Optional. The names of the earlier phases whose results the worker gets. Left out, it gets all of them. `[]` gives it none. |
 
-**design.md** needs the headings `## Outcome`, `## Acceptance` and `## Scope`. It may add `## Money`, `## Permissions`, `## Personal data` and `## Release`. These seven are protected: the client says when an edit touches one. Other headings are allowed. Each protected heading is written exactly like this, once. The template has no code blocks and no headings underlined with `---` or `===`, because either could hide one.
+**design.md** needs the headings `## Outcome`, `## Acceptance` and `## Scope`. It may add `## Money`, `## Permissions`, `## Personal data` and `## Release`. These seven are protected: the client says when an edit touches one. Other headings are allowed. Each protected heading is written exactly like this, once. Nothing in the template may hide or repeat one. So a heading that says one of them in another way, or in a quote or list, is refused. So are code blocks, HTML with its comments, a first line `---`, and text directly above a line of `-` or `=`.
 
 ## Rules
 

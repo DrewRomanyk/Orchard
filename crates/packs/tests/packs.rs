@@ -367,6 +367,23 @@ fn a_design_has_each_protected_section_written_one_way() {
         // Markdown joins the lines above into one title.
         (format!("{GOOD}\nPersonal\ndata\n---\n"), "underlined"),
         (GOOD.replace("## Scope", "Scope\n="), "underlined"),
+        (format!("{GOOD}> Money\n> ---\n"), "underlined"),
+        (format!("{GOOD}- Money\n  ===\n"), "underlined"),
+        (format!("{GOOD}> ## Money\n"), "must be written"),
+        (format!("{GOOD}- ## Outcome\n"), "must be written"),
+        (format!("{GOOD}2. > * # Scope\n"), "must be written"),
+        (format!("{GOOD}## **Money**\n"), "must be written"),
+        (format!("{GOOD}## Outcome:\n"), "must be written"),
+        (format!("{GOOD}- ```\n"), "code block"),
+        (format!("{GOOD}<!--\n## Money\n-->\n"), "HTML"),
+        (GOOD.replace("## Scope", "<!--\n## Scope\n-->"), "HTML"),
+        (format!("{GOOD}<details>\n"), "HTML"),
+        (format!("{GOOD}<h2>Money</h2>\n"), "HTML"),
+        (
+            format!("---\ntitle: A plan\n---\n{GOOD}"),
+            "starts with ---",
+        ),
+        (format!("---\n{GOOD}---\n"), "starts with ---"),
     ] {
         let why = refusal(expected, |pack| {
             fs::write(pack.join(DESIGN), &text).unwrap()
@@ -375,8 +392,10 @@ fn a_design_has_each_protected_section_written_one_way() {
     }
     let folder = example();
     let pack = folder.path().join("pack");
-    let fine =
-        format!("---\n{GOOD}Money is not involved.\n\n---\n\n| a | b |\n|---|---|\n- Money\n");
+    let fine = format!(
+        "{GOOD}Money is < 5 and not involved.\n\n---\n---\n\n***\n---\n\n> ---\n> ---\n\n\
+         | a | b |\n|---|---|\n- Money\n\n## Out of scope\n"
+    );
     fs::write(pack.join(DESIGN), fine).unwrap();
     Pack::load(&pack).unwrap();
 }
