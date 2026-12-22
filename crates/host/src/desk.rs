@@ -327,7 +327,7 @@ taken! {
         presentation: Option<Presentation>,
     }
 
-    struct DesignRef { artifact_ref: String, revision: String, }
+    struct DesignRef { artifact_ref: String, revision: Option<String>, }
     struct Choice { label: String, consequence: String, }
     struct Presentation { format: String, artifact_ref: String, }
 

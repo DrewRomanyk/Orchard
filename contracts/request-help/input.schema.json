@@ -5,28 +5,30 @@
   "additionalProperties": false,
   "required": ["kind", "goal", "situation", "ask", "blocking", "safeDefault"],
   "properties": {
-    "kind": { "enum": ["clarification", "decision", "permission", "dependency", "environment", "failure"] },
-    "goal": { "$ref": "#/$defs/text" },
-    "situation": { "$ref": "#/$defs/text" },
-    "ask": { "$ref": "#/$defs/text" },
-    "blocking": { "type": "boolean" },
-    "safeDefault": { "$ref": "#/$defs/text" },
-    "canContinue": { "$ref": "#/$defs/text" },
-    "attempts": { "type": "array", "items": { "$ref": "#/$defs/text" }, "maxItems": 50 },
-    "evidenceRefs": { "type": "array", "items": { "$ref": "#/$defs/ref" }, "maxItems": 200, "uniqueItems": true },
-    "subjectRevision": { "$ref": "#/$defs/ref" },
+    "kind": { "description": "What you need. Use decision for anything that changes how the product behaves, and permission for any access.", "enum": ["clarification", "decision", "permission", "dependency", "environment", "failure"] },
+    "goal": { "description": "What you want to reach, in one sentence.", "$ref": "#/$defs/text" },
+    "situation": { "description": "What is true now and why it holds you up, for someone who has not seen your work.", "$ref": "#/$defs/text" },
+    "ask": { "description": "The one question.", "$ref": "#/$defs/text" },
+    "blocking": { "description": "Whether the phase cannot go on without the answer.", "type": "boolean" },
+    "safeDefault": { "description": "What happens if nobody answers.", "$ref": "#/$defs/text" },
+    "canContinue": { "description": "What a worker can still do without the answer.", "$ref": "#/$defs/text" },
+    "attempts": { "description": "What you tried or read already, one thing in each.", "type": "array", "items": { "$ref": "#/$defs/text" }, "maxItems": 50 },
+    "evidenceRefs": { "description": "IDs or commits that support the question. They are shown as words.", "type": "array", "items": { "$ref": "#/$defs/ref" }, "maxItems": 200, "uniqueItems": true },
+    "subjectRevision": { "description": "The design approval you worked from, such as publication-2.", "$ref": "#/$defs/ref" },
     "textFormat": { "enum": ["plain", "markdown"] },
     "designRef": {
+      "description": "The part of the approved design that the question is about.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["artifactRef", "revision"],
+      "required": ["artifactRef"],
       "properties": {
-        "artifactRef": { "$ref": "#/$defs/ref" },
+        "artifactRef": { "description": "The words of its heading, joined by hyphens, such as quiet-hours.", "$ref": "#/$defs/ref" },
         "revision": { "$ref": "#/$defs/ref" }
       }
     },
-    "recommendation": { "$ref": "#/$defs/text" },
+    "recommendation": { "description": "What you would do, and why.", "$ref": "#/$defs/text" },
     "options": {
+      "description": "The answers to choose from, each with what follows from it.",
       "type": "array",
       "minItems": 2,
       "maxItems": 4,
@@ -41,7 +43,7 @@
         }
       }
     },
-    "requestedScope": { "$ref": "#/$defs/text" },
+    "requestedScope": { "description": "Exactly what a permission would allow.", "$ref": "#/$defs/text" },
     "presentation": {
       "type": "object",
       "additionalProperties": false,
