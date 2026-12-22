@@ -265,6 +265,7 @@ impl WorkerDesk for Desk {
             read_only: false,
             design: None,
             last_save: None,
+            base_commit: None,
             earlier: vec![],
             commands: None,
             project_files: None,

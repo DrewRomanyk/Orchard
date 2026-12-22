@@ -1,11 +1,12 @@
 //! What a worker reads first.
 
+use orchard_core::AccountKind;
 use orchard_packs::{Pack, Skill, Snapshot, Workflow, load_packs};
-use orchard_store::{TaskView, Worker};
+use orchard_store::{AccountView, TaskView, Worker};
 
 use super::{Orchard, Reply, SPACE, nothing_here, show};
 use crate::{
-    desk::{ApprovedDesign, Brief, BriefTask, EarlierResult, SkillToRead},
+    desk::{ApprovedDesign, Brief, BriefTask, Checked, Claim, EarlierResult, MadeBy, SkillToRead},
     secret::hash,
     types::{Problem, Refusal, Save},
 };
@@ -114,6 +115,110 @@ pub fn kept(pack: &Pack, workflow: &str, own: &Pack) -> Option<Kept> {
     })
 }
 
+/// The workflow that a task keeps. Nothing may start or go on from a part of it.
+pub fn snapshot(view: &TaskView) -> Reply<Snapshot> {
+    let read = serde_json::from_str::<Snapshot>(&view.snapshot).ok();
+    let names = view.summary.phases.iter().map(|phase| &phase.name);
+    let fits = |s: &Snapshot| s.workflow.phases.iter().map(|p| &p.name).eq(names);
+    read.filter(fits).ok_or_else(|| {
+        Refusal::new(
+            Problem::Blocked,
+            "Orchard cannot read the workflow that this task keeps, so nothing goes on here. \
+             Another version of Orchard may have made it. Use that one, or create the task again.",
+        )
+    })
+}
+
+/// How many characters of evidence one earlier result may bring into a brief.
+const MOST_EVIDENCE: usize = 12_000;
+
+/// As much of the evidence as fits, oldest first, and what is said about the rest.
+fn handed_on(evidence: Vec<Claim>) -> (Vec<Claim>, Option<String>) {
+    let all = evidence.len();
+    let mut room = MOST_EVIDENCE;
+    let fits = |one: &Claim| {
+        let texts = [&one.claim, &one.method, &one.observed];
+        let length = texts.iter().map(|text| text.chars().count()).sum();
+        let left = room.checked_sub(length);
+        room = left.unwrap_or(0);
+        left.is_some()
+    };
+    let given: Vec<_> = evidence.into_iter().take_while(fits).collect();
+    let left = match all - given.len() {
+        0 => None,
+        1 => Some("1 more claim was left out because it is too long.".into()),
+        n => Some(format!(
+            "{n} more claims were left out because they are too long."
+        )),
+    };
+    (
+        given,
+        left.map(|left: String| left + " The owner can see all of them."),
+    )
+}
+
+/// The Host starts every tool without choosing a model, and no tool reports the one it used.
+fn made_by(id: &str, accounts: &[AccountView]) -> MadeBy {
+    let account = accounts.iter().find(|account| account.id == id);
+    let (tool, model) = match account.map(|account| account.kind) {
+        Some(AccountKind::StandIn) => ("Stand-in", "None. It follows a script."),
+        Some(AccountKind::Codex) => ("Codex", UNKNOWN_MODEL),
+        Some(AccountKind::Antigravity) => ("Antigravity", UNKNOWN_MODEL),
+        Some(AccountKind::Claude) => ("Claude Code", UNKNOWN_MODEL),
+        None => ("Unknown", UNKNOWN_MODEL),
+    };
+    MadeBy {
+        account: account.map_or(id, |account| &account.name).into(),
+        tool: tool.into(),
+        model: model.into(),
+    }
+}
+
+const UNKNOWN_MODEL: &str = "Unknown. Orchard did not choose one, and the tool did not say.";
+
+/// The accepted results that a phase may know, by the names in its workflow or all.
+fn earlier(
+    view: &TaskView,
+    position: usize,
+    snapshot: &Snapshot,
+    accounts: &[AccountView],
+) -> Vec<EarlierResult> {
+    let named = &snapshot.workflow.phases[position].earlier_results;
+    let before = view.summary.phases.iter().zip(&view.phases).take(position);
+    let before = before.filter(|(line, _)| named.as_ref().is_none_or(|n| n.contains(&line.name)));
+    let results = before.filter_map(|(line, full)| {
+        let result = line.result.as_ref()?;
+        let run = full.runs.iter().find(|r| r.generation == result.generation);
+        let about = full.evidence.iter().filter(|e| e.commit == result.commit);
+        let claims = about.map(|one| Claim {
+            claim: one.claim.clone(),
+            method: one.method.clone(),
+            observed: one.observed.clone(),
+        });
+        let (evidence, left_out) = handed_on(claims.collect());
+        let is_saved = |s: &orchard_store::SaveView| s.commit == result.commit;
+        let checks = full.checks.iter().map(|check| Checked {
+            name: check.name.clone(),
+            state: show::check_state(check.state),
+        });
+        Some(EarlierResult {
+            phase: line.name.clone(),
+            by: made_by(run.map_or("unknown", |run| &run.account), accounts),
+            base_commit: full.base.clone(),
+            commit: result.commit.clone(),
+            summary: result.summary.clone(),
+            gaps: result.gaps.clone(),
+            evidence,
+            // They are about the last save, so not about another commit.
+            checks: checks
+                .filter(|_| full.save.as_ref().is_some_and(is_saved))
+                .collect(),
+            left_out,
+        })
+    });
+    results.collect()
+}
+
 impl Orchard {
     /// Read again every time, so an edited pack counts for the next task. One that is broken is
     /// left out, and the terminal says why.
@@ -197,6 +302,7 @@ impl Orchard {
                 read_only: false,
                 design: None,
                 last_save,
+                base_commit: None,
                 earlier: vec![],
                 commands: None,
                 project_files: Some(files.to_string_lossy().into()),
@@ -207,20 +313,11 @@ impl Orchard {
         let position = view.phases.iter().position(|p| p.id == worker.phase);
         let position = position.ok_or_else(|| nothing_here("phase"))?;
         let phase = &view.phases[position];
-        let snapshot: Option<Snapshot> = serde_json::from_str(&view.snapshot).ok();
-        let skills = snapshot.iter().flat_map(|snapshot| &snapshot.skills);
-        let skills = skills
+        let snapshot = snapshot(&view)?;
+        let accounts = self.store.accounts(SPACE).await?;
+        let skills = (snapshot.skills.iter())
             .filter(|skill| skill.name == FOR_WORKERS || phase.skills.contains(&skill.name))
             .map(to_read);
-        let earlier = view.summary.phases[..position].iter().filter_map(|before| {
-            let result = before.result.as_ref()?;
-            Some(EarlierResult {
-                phase: before.name.clone(),
-                commit: result.commit.clone(),
-                summary: result.summary.clone(),
-                gaps: result.gaps.clone(),
-            })
-        });
         Ok(Brief {
             project: project.name,
             task: Some(BriefTask {
@@ -233,7 +330,8 @@ impl Orchard {
             read_only: phase.read_only,
             design: self.design_of(&view).await?,
             last_save: last_save.filter(|_| phase.save.is_some()),
-            earlier: earlier.collect(),
+            base_commit: phase.base.clone(),
+            earlier: earlier(&view, position, &snapshot, &accounts),
             commands: self.programs.told(worker),
             project_files: None,
             skills: skills.collect(),

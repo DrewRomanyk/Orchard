@@ -552,6 +552,7 @@ impl OwnerDesk for Orchard {
                 return Err(outdated("This phase has had a worker."));
             }
             same_base(&view, position, head, &start.base_commit)?;
+            brief::snapshot(&view)?;
             account
         };
         let order = self.order(&account, start.publication);
@@ -570,6 +571,7 @@ impl OwnerDesk for Orchard {
         let account = if self.store.was_made(tap).await? {
             self.account(&resume.account_id).await?
         } else {
+            brief::snapshot(&self.task_view(&task).await?)?;
             self.usable(&resume.account_id).await?
         };
         let waiting = messages(&resume.waiting)?;

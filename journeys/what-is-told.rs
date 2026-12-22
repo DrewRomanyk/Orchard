@@ -6,6 +6,8 @@ mod taps;
 
 use std::{
     fs,
+    io::{Read, Write},
+    net::TcpStream,
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -413,6 +415,233 @@ fn trying_again_is_one_tap_for_one_result() {
     assert_eq!(state(&orchard.task(text(&two["id"]))), "failed");
     let there = place.git(&["branch", "--list", "--format=%(refname:short)", "orchard*"]);
     assert_eq!(there, first);
+}
+
+/// Calls a tool as the agent of the first worker of a phase would. The agent itself hangs.
+fn call(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<Value, String> {
+    let run = format!("private/runs/{}-1/secret/token", text(&phase["id"]));
+    let path = place.data().join(run);
+    let began = Instant::now();
+    while !path.is_file() {
+        assert!(began.elapsed().as_secs() < 20, "no run");
+        sleep(Duration::from_millis(30));
+    }
+    let run = orchard_host::RunFile::read(&path).unwrap();
+    let (host, token, body) = (run.host, &run.token, given.to_string());
+    let request = format!(
+        "POST /worker/tools/{tool} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n\
+         X-Orchard-Call: {}\r\nX-Orchard-Nonce: 0123456789abcdef\r\n\
+         Content-Type: application/json\r\nConnection: close\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        new_id(),
+        body.len()
+    );
+    let mut stream = TcpStream::connect(host).unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    let (_, answer) = answer.split_once("\r\n\r\n").unwrap();
+    let answer: Value = serde_json::from_str(answer).unwrap();
+    match answer["text"].as_str() {
+        Some(told) => Ok(serde_json::from_str(told.rsplit_once("\n\n").unwrap().0).unwrap()),
+        None => Err(text(&answer["message"]).into()),
+    }
+}
+
+/// The second reviewer must not read the first review. Whoever resolves the two has to know who
+/// made each and what was found, although a phase that only reads leaves no files.
+#[test]
+fn a_brief_holds_the_earlier_results_that_the_workflow_names() {
+    let place = Place::new();
+    place.script("default", "hang\n");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let task = &orchard.add_task_with(&project, "Quiet hours", "engineering/council-review");
+    let main = place.git(&["rev-parse", "main"]);
+    let mut briefs = Vec::new();
+    for name in [
+        "Check the evidence",
+        "Challenge the behavior",
+        "Challenge the design",
+        "Resolve",
+    ] {
+        let view = orchard.start_phase(task, name);
+        let tool = |tool: &str, given: Value| {
+            call(&place, phase(&view, name), tool, &given).unwrap_or_else(|why| panic!("{why}"))
+        };
+        briefs.push(tool("get_brief", json!({})));
+        tool("save_progress", json!({ "note": "Read it" }));
+        let long = "x".repeat(1200);
+        // Only the first reviewer has more to show than a brief can hold.
+        let more = if name == "Challenge the behavior" {
+            9
+        } else {
+            0
+        };
+        let first = json!({
+            "claim": format!("Found by {name}"), "method": "Read it", "observed": "One case"
+        });
+        tool("attach_evidence", first);
+        for n in 0..more {
+            let evidence = json!({ "claim": long, "method": long, "observed": format!("{n}") });
+            tool("attach_evidence", evidence);
+        }
+        orchard.until_checked(task, name);
+        let done = json!({ "summary": format!("{name} is done"), "gaps": ["No phone"] });
+        tool("finish_phase", done);
+        orchard.until_status(task, name, "result");
+        orchard.accept(task, name, false);
+    }
+    let names = |brief: &Value| -> Vec<String> {
+        let earlier = brief["earlier"].as_array().into_iter().flatten();
+        earlier.map(|one| text(&one["phase"]).into()).collect()
+    };
+    assert_eq!(names(&briefs[0]), [""; 0]);
+    assert_eq!(names(&briefs[1]), ["Check the evidence"]);
+    assert_eq!(names(&briefs[2]), ["Check the evidence"]);
+    let second = briefs[2].to_string();
+    assert!(!second.contains("Found by Challenge"), "{second}");
+    assert!(
+        !second.contains("Challenge the behavior is done"),
+        "{second}"
+    );
+    assert_eq!(
+        names(&briefs[3]),
+        [
+            "Check the evidence",
+            "Challenge the behavior",
+            "Challenge the design"
+        ]
+    );
+
+    let earlier = &briefs[3]["earlier"];
+    assert_eq!(
+        earlier[2],
+        json!({
+            "phase": "Challenge the design",
+            "by": { "account": "Stand-in", "tool": "Stand-in", "model": "None. It follows a script." },
+            "baseCommit": main, "commit": main,
+            "summary": "Challenge the design is done", "gaps": ["No phone"],
+            "evidence": [{
+                "claim": "Found by Challenge the design", "method": "Read it",
+                "observed": "One case",
+            }],
+            "checks": [
+                { "name": "No TODO", "state": "pass" },
+                { "name": "Has a README", "state": "pass" },
+            ],
+        })
+    );
+    // What does not fit is counted, so that nobody takes the rest for everything.
+    let full = &earlier[1];
+    let given = full["evidence"].as_array().unwrap().len();
+    assert!((2..10).contains(&given), "{given}");
+    assert_eq!(
+        full["evidence"][0]["claim"],
+        "Found by Challenge the behavior"
+    );
+    let left = format!("{} more claims were left out", 10 - given);
+    assert!(
+        text(&full["leftOut"]).contains(&left),
+        "{}",
+        full["leftOut"]
+    );
+}
+
+/// A reviewer reads the difference from the commit in the brief, so its copy has to hold it.
+#[test]
+fn a_brief_names_the_commit_that_the_phase_started_from() {
+    let (place, orchard, _, task) = a_task("hang\n");
+    let base = place.git(&["rev-parse", "main"]);
+    let view = orchard.start_phase(&task, BUILD);
+    let brief = call(&place, phase(&view, BUILD), "get_brief", &json!({})).unwrap();
+    assert_eq!(brief["baseCommit"], base.as_str());
+    // Nothing else came into the brief of an ordinary first phase.
+    let known = [
+        "baseCommit",
+        "commands",
+        "design",
+        "phase",
+        "project",
+        "proof",
+        "purpose",
+        "readOnly",
+        "skills",
+        "task",
+    ];
+    let fields = brief.as_object().unwrap().keys();
+    assert_eq!(
+        fields
+            .filter(|name| *name != "commands")
+            .collect::<Vec<_>>(),
+        known
+            .iter()
+            .filter(|name| **name != "commands")
+            .collect::<Vec<_>>()
+    );
+    let (path, generation) = (at(phase(&view, BUILD), "stop"), json!({ "generation": 1 }));
+    orchard.tap(&path, &generation);
+    orchard.until_status(&task, BUILD, "stopped");
+    place.script(
+        "implement",
+        r#"
+call get_brief {}
+write quiet.txt Hush.
+call save_progress {"note": "Quiet"}
+write quiet.txt Hush, please.
+call finish_phase {"summary": "Quiet", "gaps": []}
+finish
+"#,
+    );
+    let task_now = orchard.task(&task);
+    let (path, mut body) = resume(&task_now, BUILD);
+    body["reviewed"] = true.into();
+    orchard.tap(&path, &body);
+    orchard.until_status(&task, BUILD, "result");
+    orchard.until_checked(&task, BUILD);
+    let done = orchard.accept(&task, BUILD, false);
+    let commit = text(&phase(&done, BUILD)["result"]["commit"]).to_owned();
+    // In its sandbox, with the copy that every worker gets. Git says 1 for a difference, 0 for
+    // none or a yes, and 128 for a commit that is not there.
+    let compare = format!("git diff --exit-code {base} HEAD -- quiet.txt");
+    let begins = format!("git merge-base --is-ancestor {base} HEAD");
+    place.script(
+        "verify",
+        &format!("call get_brief {{}}\nrun {compare}\nrun {begins}\nhang\n"),
+    );
+    let view = orchard.start_phase(&task, "Verify");
+    let brief = call(&place, phase(&view, "Verify"), "get_brief", &json!({})).unwrap();
+    assert_eq!(brief["baseCommit"], commit.as_str());
+    assert_eq!(brief["earlier"][0]["baseCommit"], base.as_str());
+    assert_eq!(brief["earlier"][0]["commit"], commit.as_str());
+    orchard.until(&task, "Verify", |phase| {
+        let log = orchard.log_text(phase);
+        log.contains(&format!("{compare}\nEnded with code 1"))
+            && log.contains(&format!("{begins}\nEnded with code 0"))
+    });
+}
+
+/// A task keeps its workflow as it was. Guessing at one that cannot be read could show a reviewer
+/// what it must not see.
+#[test]
+fn a_workflow_that_cannot_be_read_starts_nothing() {
+    let (place, orchard, _, task) = a_task("hang\n");
+    let whole = place.rows("SELECT snapshot FROM tasks").remove(0);
+    let put = |snapshot: &str| {
+        let snapshot = snapshot.replace('\'', "''");
+        place.sql(&format!("UPDATE tasks SET snapshot='{snapshot}'"));
+    };
+    put(r#"{"workflow": 1}"#);
+    let (path, body) = start(&orchard.task(&task), BUILD);
+    let (status, why) = orchard.refused(&path, &body);
+    assert_eq!(status, 422, "{why}");
+    assert!(why.contains("cannot read the workflow"), "{why}");
+    assert_eq!(phase(&orchard.task(&task), BUILD)["status"], "ready");
+    put(&whole);
+    let view = orchard.tap(&path, &body);
+    put(r#"{"workflow": 1}"#);
+    let why = call(&place, phase(&view, BUILD), "get_brief", &json!({})).unwrap_err();
+    assert!(why.contains("cannot read the workflow"), "{why}");
 }
 
 /// Each tap was made before the page showed the newest state. It has to change nothing.

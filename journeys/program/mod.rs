@@ -421,21 +421,25 @@ impl Orchard {
 
     /// An approved task.
     pub fn add_task(&self, project: &str, title: &str) -> String {
+        self.add_task_with(project, title, BUILD_A_CHANGE)
+    }
+
+    pub fn add_task_with(&self, project: &str, title: &str, workflow: &str) -> String {
         let task = json!({
             "title": title,
             "outcome": "At night nothing rings.",
-            "workflow": BUILD_A_CHANGE,
-            "fingerprint": self.fingerprint(BUILD_A_CHANGE),
+            "workflow": workflow,
+            "fingerprint": self.fingerprint(workflow),
             "design": DESIGN,
         });
         let task = self.tap(&format!("/api/projects/{project}/tasks"), &task);
         let id = task["id"].as_str().unwrap();
-        assert_eq!(phase(&task, "Implement")["status"], "blocked");
+        assert_eq!(task["phaseDetails"][0]["status"], "blocked");
         let approval = json!({
             "revision": 1, "newest": 1, "publication": 0, "closes": [], "stops": [], "outdates": [],
         });
         let task = self.tap(&format!("/api/tasks/{id}/approve"), &approval);
-        assert_eq!(phase(&task, "Implement")["status"], "ready");
+        assert_eq!(task["phaseDetails"][0]["status"], "ready");
         id.into()
     }
 

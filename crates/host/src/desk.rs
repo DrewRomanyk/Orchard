@@ -170,7 +170,10 @@ told! {
         design: Option<ApprovedDesign>,
         #[serde(skip_serializing_if = "Option::is_none")]
         last_save: Option<Save>,
-        /// The accepted results of the phases before this one.
+        /// Where the work on this phase started. Its difference to the files is what was done.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        base_commit: Option<String>,
+        /// The accepted results of the phases before this one that the workflow names.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         earlier: Vec<EarlierResult>,
         /// What was tried in this run's sandbox before it started.
@@ -184,10 +187,30 @@ told! {
 
     struct EarlierResult {
         phase: String,
+        by: MadeBy,
+        /// Where that phase started. From here to `commit` is what it changed.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        base_commit: Option<String>,
         commit: String,
         summary: String,
         gaps: Vec<String>,
+        /// What its worker claimed about that commit.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        evidence: Vec<Claim>,
+        /// What Orchard's own checks said about that commit.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        checks: Vec<Checked>,
+        /// Set if not everything fits here.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        left_out: Option<String>,
     }
+
+    /// Two accounts can use the same model, so it says when Orchard does not know which.
+    struct MadeBy { account: String, tool: String, model: String, }
+
+    struct Claim { claim: String, method: String, observed: String, }
+
+    struct Checked { name: String, state: CheckState, }
 
     struct BriefTask { title: String, outcome: String, }
 

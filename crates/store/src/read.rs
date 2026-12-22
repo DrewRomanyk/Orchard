@@ -95,6 +95,8 @@ pub struct RunView {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResultView {
     pub id: String,
+    /// The run that proposed it.
+    pub generation: i64,
     pub commit: String,
     pub publication: i64,
     pub revision: i64,
@@ -753,6 +755,7 @@ impl ResultView {
         };
         Ok(Self {
             id: row.try_get("id")?,
+            generation: row.try_get("generation")?,
             commit: row.try_get("files")?,
             publication: row.try_get("publication")?,
             revision: row.try_get("revision")?,

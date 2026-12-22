@@ -47,6 +47,8 @@ Three of these are compared by the Host and not by the store: `git` and the firs
 
 **Orchard starts no worker by itself.** A question may start the Lead under the store's rule. After a stop, a failure or a usage limit, the owner decides.
 
+**A brief holds only what the workflow lets its phase know.** `earlierResults` names the earlier phases, no field means all of them, and the task keeps the answer in its snapshot. A snapshot that cannot be read starts nothing, because half of one could show the second reviewer the first review. Each result comes with its account and tool, the commits it goes from and to, the checks and up to 12,000 characters of its worker's evidence, and it says how many claims did not fit. Orchard starts every tool without choosing a model and no tool reports the one it used, so the model is always unknown so far.
+
 **A run that never read its brief says so.** An agent can talk and end well without Orchard's tools. Its run then ends as failed, with "The agent never reached Orchard."
 
 **No check reaches the next one.** Every try gets folders of its own that are removed afterwards, also build output. A check that builds therefore builds from nothing each time, which for Orchard's own Rust tests is about a minute and a half. We chose that because the code in a check comes from an agent, and one that can leave something for the next check can decide its result. If nobody can say that everything a check started has ended, it has no result, whatever it printed.
