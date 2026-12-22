@@ -1,3 +1,7 @@
+mod events;
+
+pub use events::{Change, Delivery, Head, Recorded, Saved, Snapshot, Watch};
+
 use std::path::Path;
 
 use sqlx::{

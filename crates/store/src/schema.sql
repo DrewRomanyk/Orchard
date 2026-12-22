@@ -17,3 +17,50 @@ CREATE TABLE IF NOT EXISTS implementation_requests (
     UNIQUE (space, task, revision),
     FOREIGN KEY (space, task) REFERENCES designs (space, task)
 ) STRICT;
+
+-- Sequence numbers are cursors, so they are never reused. SQLite commits writers one at a
+-- time, which keeps commit order equal to sequence order. Another backend must ensure that.
+CREATE TABLE IF NOT EXISTS events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    connection TEXT,
+    delivery TEXT,
+    artifact TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    required INTEGER NOT NULL CHECK (required IN (0, 1)),
+    UNIQUE (space, seq),
+    UNIQUE (space, connection, delivery),
+    CHECK ((connection IS NULL) = (delivery IS NULL))
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS events_by_artifact ON events (space, artifact, seq);
+
+CREATE TABLE IF NOT EXISTS heads (
+    space TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    version INTEGER NOT NULL CHECK (version > 0),
+    PRIMARY KEY (space, artifact)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS subscriptions (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    required_only INTEGER NOT NULL CHECK (required_only IN (0, 1)),
+    PRIMARY KEY (space, artifact, phase, kind, required_only)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS deliveries (
+    id INTEGER PRIMARY KEY,
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('held', 'pending')),
+    UNIQUE (space, phase, seq),
+    FOREIGN KEY (space, seq) REFERENCES events (space, seq)
+) STRICT;

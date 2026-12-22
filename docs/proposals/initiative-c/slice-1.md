@@ -45,6 +45,12 @@ Three choices to know about:
 - The random orders run with a fixed set of seeds in the normal suite and print the seed on failure.
 - The usual `mise exec -- node scripts/check.mjs` passes on every PR.
 
+## Progress
+
+| PR | Rules broken on purpose | What building it taught us |
+|---|---|---|
+| 1. Deliveries | 17, all noticed | Reading the head from the source is not enough, because a slow reader can save an old one last. A save now names the head version it started from and is refused if another came first. Kinds the Host does not know are held like comments, so a new extension cannot skip the hold. The first race test was flaky under load and was rewritten. |
+
 ## Review and stopping
 
 Astra reviews PRs 1 to 5 together at one pinned commit, because their failures appear between them. PRs 6 and 7 get a normal review unless they change a rule.

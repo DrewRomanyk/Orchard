@@ -5,7 +5,8 @@ A journey is a user goal across actions and observable outcomes. Its evidence ca
 | User need | Evidence | Run from the repo root |
 |---|---|---|
 | Recover my approval after losing a reply | [File-backed SQLite integration tests](recover-approval.rs) with a simulated receiver, concurrent requests and an edited design | `mise exec -- cargo test --locked --test recover-approval` |
+| Never miss a change my work depends on | [Delivery tests](survive-handoff.rs) over two connections to one SQLite file. Connectors, the source and workers are stand-ins. | `mise exec -- cargo test --locked --test survive-handoff` |
 | See which PRs are prerequisites | [Graph unit tests](../crates/core/src/stack.rs) for the branch and diamond cases | `mise exec -- cargo test --locked -p orchard-core stack::` |
 | Keep a received message from spending my personal subscription | [Routing policy tests](../crates/core/src/lib.rs) with pre-evaluated authority inputs | `mise exec -- cargo test --locked -p orchard-core tests::` |
 
-These are backend scenarios. Only the first exercises persistence. None proves live provider behavior or a UI journey. Keep fixture setup, actions and assertions in the executable cases. Add links here when a new journey becomes runnable.
+These are backend scenarios. Only the first two exercise persistence. None proves live provider behavior or a UI journey. Keep fixture setup, actions and assertions in the executable cases. Add links here when a new journey becomes runnable.

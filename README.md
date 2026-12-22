@@ -21,10 +21,11 @@ On any platform, including Windows, run `mise exec -- node scripts/check.mjs`. T
 
 - Rust policy examples covering personal and managed execution, plus PR ancestry and cycle detection.
 - A file-backed SQLite approval experiment with an idempotent simulated runner. No network calls or production authority.
+- Durable change delivery for a phase, the first part of [slice 1](docs/proposals/initiative-c/slice-1.md). Comments are always held for now.
 - [Fourteen engineering skills](packs/engineering/skills) with [isolated Codex acceptance](packs/engineering/reviews/initiative-a/acceptance.md). Build a local ZIP with `mise exec -- uv run --no-project scripts/pack-engineering.py`. No automatic install.
 - [Contributor guide](AGENTS.md) and three design decisions covering [boundaries](docs/decisions/001-boundaries.md), [task context](docs/decisions/002-artifacts.md) and [execution](docs/decisions/003-dispatch.md).
 
-The Host, web client, real adapters, MCP bridge and hosted storage are planned. The policy and storage experiments are independent. The store assumes a trusted caller. It does not authenticate users or enforce the policy itself.
+The Host, web client, real adapters, MCP bridge and hosted storage are planned. The storage experiment uses the delivery rules from `core` but not the execution policy. The store assumes a trusted caller. It does not authenticate users or enforce the policy itself.
 
 See the [first council findings](packs/engineering/reviews/initiative-a/README.md), [feedback loop](packs/engineering/workflows/retrospective.md) and [model experiments](docs/model-experiments.md). The workflows are manual proposals.
 
