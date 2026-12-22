@@ -166,19 +166,60 @@ fn a_detached_process_ends_with_its_check() {
     assert_eq!(fs::read_dir(&bench.root).unwrap().count(), 0);
 }
 
+/// A process that nobody can see from outside: twice removed, in a session of its own, without
+/// output, environment or our folder.
+fn hide(seconds: u32) -> (String, String) {
+    let nap = format!("{seconds}.{}", std::process::id());
+    let node = format!(
+        "require('node:child_process').spawn('/bin/sh',['-c','/usr/bin/env -i /bin/sleep {nap} &'],\
+         {{detached:true,stdio:'ignore',cwd:'/',env:{{}}}}).unref()"
+    );
+    (format!("node -e \"{node}\""), format!("/bin/sleep {nap}"))
+}
+
 #[test]
 fn stopping_a_check_early_ends_what_got_away_too() {
     let bench = Bench::new();
     let attempt = Attempt::make(&bench.root).unwrap();
-    let (mut child, away) = with_one_away(&bench, &attempt, 8102);
+    let (hide, away) = hide(8102);
+    let mut check = bench.check(&attempt, &format!("{hide}; sleep 60"));
+    let mut child = check.spawn().unwrap();
+    wait_for("it hides", || alive(&away));
     let group = format!("-{}", child.id());
     Command::new("/bin/kill")
         .args(["-TERM", "--", &group])
         .status()
         .unwrap();
-    assert!(!child.wait().unwrap().success());
+    // Not 76: somebody inside did look, and found nothing more.
+    assert_eq!(child.wait().unwrap().code(), Some(143));
     assert!(!alive(&away));
     assert!(attempt.stop(SECOND).unwrap().confirmed);
+}
+
+#[test]
+fn a_command_that_ignores_being_asked_is_ended_from_inside() {
+    let bench = Bench::new();
+    let attempt = Attempt::make(&bench.root).unwrap();
+    bench
+        .desk
+        .project
+        .copy(&bench.desk.base, &attempt.copy())
+        .unwrap();
+    let script = "trap '' TERM; echo ready > \"$TMPDIR/ready\"; while :; do sleep 1; done";
+    let args = ["-c".to_owned(), script.to_owned()];
+    let room = bench.room(&attempt);
+    let shell = Path::new("/bin/sh");
+    let launch = room
+        .leashed(&attempt, &leash(), shell, &args, Unsandboxed::Refuse)
+        .unwrap();
+    let mut child = start(&launch).spawn().unwrap();
+    wait_for("it starts", || attempt.scratch().join("ready").exists());
+    let group = format!("-{}", child.id());
+    Command::new("/bin/kill")
+        .args(["-TERM", "--", &group])
+        .status()
+        .unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(143));
 }
 
 #[test]
@@ -363,24 +404,16 @@ fn a_check_that_ends_its_inner_leash_has_no_result() {
 fn a_process_that_hides_everything_about_itself_is_still_found() {
     let bench = Bench::new();
     let attempt = Attempt::make(&bench.root).unwrap();
-    let nap = format!("8106.{}", std::process::id());
-    // Twice removed, in a session of its own, without output, environment or our folder. The
-    // check ends at once, so no look from outside has a chance.
-    let node = format!(
-        "require('node:child_process').spawn('/bin/sh',['-c','/usr/bin/env -i /bin/sleep {nap} &'],\
-         {{detached:true,stdio:'ignore',cwd:'/',env:{{}}}}).unref()"
-    );
-    let output = bench
-        .check(&attempt, &format!("node -e \"{node}\""))
-        .output()
-        .unwrap();
+    let (hide, away) = hide(8106);
+    // The check ends at once, so no look from outside has a chance.
+    let output = bench.check(&attempt, &hide).output().unwrap();
     assert!(
         said(&output).contains(r#""value":"pass""#),
         "{}",
         said(&output)
     );
     assert!(output.status.success(), "{}", said(&output));
-    assert!(!alive(&format!("/bin/sleep {nap}")));
+    assert!(!alive(&away));
 }
 
 /// Each one starts the next and ends, so there is always one that nobody has seen yet.
