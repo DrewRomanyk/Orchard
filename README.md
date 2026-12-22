@@ -25,7 +25,7 @@ On any platform, including Windows, run `mise exec -- node scripts/check.mjs`. T
 - [Fourteen engineering skills](packs/engineering/skills) with [isolated Codex acceptance](packs/engineering/reviews/initiative-a/acceptance.md). Build a local ZIP with `mise exec -- uv run --no-project scripts/pack-engineering.py`. No automatic install.
 - [Contributor guide](AGENTS.md) and three design decisions covering [boundaries](docs/decisions/001-boundaries.md), [task context](docs/decisions/002-artifacts.md) and [execution](docs/decisions/003-dispatch.md).
 
-The Host, web client, real adapters, MCP bridge and hosted storage are planned. The storage experiment uses the delivery and handoff rules from `core`. Only replacing a worker checks execution policy so far. The store assumes a trusted caller. It does not authenticate users or enforce the policy itself.
+The Host, web client, real adapters, MCP bridge and hosted storage are planned. The storage experiment uses the delivery and handoff rules from `core`. Replacing a worker and sending comments check execution policy, using the account details the caller supplies. Starting a phase's first worker does not check it yet. The store assumes a trusted caller. It does not authenticate users or enforce the policy itself.
 
 See the [first council findings](packs/engineering/reviews/initiative-a/README.md), [feedback loop](packs/engineering/workflows/retrospective.md) and [model experiments](docs/model-experiments.md). The workflows are manual proposals.
 

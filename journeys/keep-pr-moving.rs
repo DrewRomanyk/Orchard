@@ -2,8 +2,9 @@
 //! GitHub and the service that receives comments are stand-ins.
 
 use orchard_core::{
-    Budget, ExecutionRoute, RoutePolicy, Subscription, Trigger, delivery::Interest,
-    handoff::Blocked,
+    Budget, ExecutionRoute, RoutePolicy, Subscription,
+    delivery::Interest,
+    handoff::{Asker, Blocked},
 };
 use orchard_store::{
     Act, ActionOutcome, Change, Progress, Reach::HostOnly, Recorded, Replaced, Saved, Store, Who,
@@ -31,6 +32,11 @@ const CLAUDE: RoutePolicy = RoutePolicy {
     balanced: true,
 };
 
+const CHATGPT: RoutePolicy = RoutePolicy {
+    route: ExecutionRoute::PersonalSubscription(Subscription::ChatGpt),
+    ..CLAUDE
+};
+
 fn change<'a>(delivery: &'a str, kind: &'a str, key: &'a str, value: &'a str) -> Change<'a> {
     Change {
         space: "home",
@@ -53,8 +59,8 @@ async fn watch(host: &Store, phase: &str, kinds: &[&str]) -> Result<()> {
     Ok(())
 }
 
-async fn replace(host: &Store, old: &Worker, trigger: Trigger) -> Result<Replaced> {
-    host.replace(old, trigger, CLAUDE, HostOnly).await
+async fn replace(host: &Store, old: &Worker, asker: Asker) -> Result<Replaced> {
+    host.replace(old, asker, CLAUDE, HostOnly).await
 }
 
 /// The stand-in service. Each line is one comment that was posted, as its action ID.
@@ -80,7 +86,7 @@ async fn worker_process() -> Result<()> {
     let dir = Path::new(&dir);
     let host = Store::open(&dir.join("orchard.db")).await?;
     let worker = host.holder("home", "verify").await?.unwrap();
-    host.lease(&worker).await?;
+    host.lease(&worker, CLAUDE).await?;
     host.save(&worker, 0, "half of quiet hours", &[]).await?;
     let Act::Send(id) = host.act(&worker, "comment", "Looks right").await? else {
         panic!("not sent")
@@ -153,7 +159,7 @@ async fn a_pull_request_keeps_moving_when_its_worker_dies() -> Result<()> {
     };
     host.record(sam).await?;
     host.choose("home", "github", Who::Account("sam")).await?;
-    assert_eq!(host.send_chosen("home", "verify", CLAUDE).await?, 0);
+    assert_eq!(host.sends_itself("home", "verify", CLAUDE).await?, []);
     let held = host.held("home", "verify").await?;
     assert_eq!((held.len(), &*held[0].value), (1, "Does this cover ramps?"));
     assert_eq!(
@@ -165,7 +171,7 @@ async fn a_pull_request_keeps_moving_when_its_worker_dies() -> Result<()> {
     // 2. Crash, right after the comment was marked sent and posted.
     run_and_kill_a_worker(dir.path(), true);
     let old = host.holder("home", "verify").await?.unwrap();
-    let before = host.lease(&old).await?.unwrap();
+    let before = host.lease(&old, CLAUDE).await?.unwrap();
     let lines: Vec<_> = before
         .digest
         .iter()
@@ -174,7 +180,7 @@ async fn a_pull_request_keeps_moving_when_its_worker_dies() -> Result<()> {
     let expected = [("h1", ""), ("h1", "fail, pass"), ("h2", "")];
     assert_eq!(lines, expected.map(|(head, values)| (head, values.into())));
     host.fence(&old).await?;
-    let blocked = replace(&host, &old, Trigger::OwnerRequest).await?;
+    let blocked = replace(&host, &old, Asker::Owner).await?;
     assert_eq!(blocked, Replaced::Blocked(Blocked::UnknownOutcome));
 
     // 3. Handoff. The Host finds the comment by its ID, and Drew taps Continue.
@@ -184,13 +190,13 @@ async fn a_pull_request_keeps_moving_when_its_worker_dies() -> Result<()> {
     assert_eq!(posted(dir.path()), [id]);
     host.settle("home", id, ActionOutcome::Landed("c-1"))
         .await?;
-    let by_itself = replace(&host, &old, Trigger::Replacement).await?;
+    let by_itself = replace(&host, &old, Asker::Host).await?;
     assert_eq!(by_itself, Replaced::Blocked(Blocked::AskOwner));
-    let Replaced::By(new, save) = replace(&host, &old, Trigger::OwnerRequest).await? else {
+    let Replaced::By(new, save) = replace(&host, &old, Asker::Owner).await? else {
         panic!("not replaced")
     };
     assert_eq!(save, Some((1, "half of quiet hours".into())));
-    assert_eq!(host.lease(&new).await?.as_ref(), Some(&before));
+    assert_eq!(host.lease(&new, CLAUDE).await?.as_ref(), Some(&before));
     let again = host.act(&new, "comment", "Looks right").await?;
     assert_eq!(again, Act::Landed(id, "c-1".into()));
     assert_eq!(posted(dir.path()).len(), 1);
@@ -217,7 +223,7 @@ async fn a_worker_killed_before_it_posted_is_followed_by_one_that_does() -> Resu
     assert_eq!(posted(dir.path()), []);
     let (id, ..) = host.unknown("home", "verify").await?[0];
     host.settle("home", id, ActionOutcome::NeverLanded).await?;
-    let Replaced::By(new, _) = replace(&host, &old, Trigger::OwnerRequest).await? else {
+    let Replaced::By(new, _) = replace(&host, &old, Asker::Owner).await? else {
         panic!("not replaced")
     };
     let sent = host.act(&new, "comment", "Looks right").await?;
@@ -338,6 +344,10 @@ const PHASES: [&str; 2] = ["verify", "merge"];
 #[derive(Default)]
 struct Expected {
     unhandled: BTreeSet<i64>,
+    /// Comments nobody has handled, and whether the owner tapped them.
+    comments: BTreeMap<i64, bool>,
+    /// The current worker runs on a plan that may take a chosen person's comments by itself.
+    may_take: bool,
     handled: BTreeSet<i64>,
     saves: Vec<String>,
     /// Comments that were sent at least once, whatever came of it.
@@ -351,6 +361,26 @@ struct Expected {
     fenced: bool,
 }
 
+impl Expected {
+    fn policy(&self) -> RoutePolicy {
+        if self.may_take { CHATGPT } else { CLAUDE }
+    }
+
+    /// Every fact and tapped comment is handed over. An untapped one never is on Claude.
+    fn check(&self, ids: &[i64], reached: &mut Reached) {
+        let (comments, facts): (Vec<i64>, Vec<i64>) =
+            ids.iter().partition(|id| self.comments.contains_key(id));
+        assert_eq!(facts, Vec::from_iter(self.unhandled.iter().copied()));
+        for (id, tapped) in &self.comments {
+            let taken = comments.contains(id);
+            assert!(taken || !tapped, "a tapped comment is missing");
+            assert!(!taken || *tapped || self.may_take, "sent without a tap");
+            reached.by_itself += usize::from(taken && !tapped);
+            reached.asked += usize::from(!taken);
+        }
+    }
+}
+
 /// How often the runs reached the interesting cases. Random orders that never do prove nothing.
 #[derive(Default, Debug)]
 struct Reached {
@@ -360,6 +390,9 @@ struct Reached {
     late: usize,
     resent: usize,
     crashed: usize,
+    by_itself: usize,
+    asked: usize,
+    moved_to_claude: usize,
 }
 
 async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
@@ -368,8 +401,9 @@ async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
     let hosts = [Store::open(&db).await?, Store::open(&db).await?];
     let mut pick = Pick(seed + 1);
     let mut world: [Expected; 2] = Default::default();
+    hosts[0].choose("home", "github", Who::Everyone).await?;
     for (phase, expected) in PHASES.iter().zip(&mut world) {
-        watch(&hosts[0], phase, &["merged"]).await?;
+        watch(&hosts[0], phase, &["merged", "comment_added"]).await?;
         hosts[0].grant("home", phase, "comment").await?;
         let worker = hosts[0].start("home", phase, HostOnly).await?.unwrap();
         expected.workers.push(worker);
@@ -390,7 +424,7 @@ async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
         let worker = world[at].workers[chosen].clone();
         let active = chosen == current && !world[at].fenced;
         reached.late += usize::from(!active);
-        match pick.below(10) {
+        match pick.below(12) {
             0 | 1 => {
                 let delivery = step.to_string();
                 let event = change(&delivery, "merged", "", "");
@@ -406,18 +440,43 @@ async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
                 for (phase, expected) in PHASES.iter().zip(&mut world) {
                     let waiting = host.waiting("home", phase).await?;
                     let new = waiting.iter().map(|d| d.id);
-                    let new: Vec<_> = new.filter(|id| !expected.unhandled.contains(id)).collect();
+                    let new: Vec<_> = new
+                        .filter(|id| {
+                            !(expected.unhandled.contains(id) || expected.comments.contains_key(id))
+                        })
+                        .collect();
                     assert!(new.len() <= 1, "delivered twice");
                     expected.unhandled.extend(new);
                 }
             }
+            9 => {
+                let delivery = step.to_string();
+                let comment = Change {
+                    author: "sam",
+                    ..change(&delivery, "comment_added", "", "Does this cover ramps?")
+                };
+                host.record(comment).await?;
+                for (phase, expected) in PHASES.iter().zip(&mut world) {
+                    for held in host.held("home", phase).await? {
+                        expected.comments.entry(held.id).or_insert(false);
+                    }
+                }
+            }
+            10 => {
+                let held = host.held("home", phase).await?;
+                if !held.is_empty() {
+                    let id = held[pick.below(held.len())].id;
+                    let policy = world[at].policy();
+                    assert_eq!(host.send_shown("home", phase, &[id], policy).await?, 1);
+                    world[at].comments.insert(id, true);
+                }
+            }
             2 | 3 => {
-                let batch = host.lease(&worker).await?;
+                let batch = host.lease(&worker, world[at].policy()).await?;
                 assert_eq!(batch.is_some(), active);
                 if let Some(batch) = batch {
-                    let ids: BTreeSet<_> = batch.ids.into_iter().collect();
-                    assert_eq!(ids, world[at].unhandled);
-                    reached.redelivered += usize::from(current > 0 && !ids.is_empty());
+                    world[at].check(&batch.ids, reached);
+                    reached.redelivered += usize::from(current > 0 && !batch.ids.is_empty());
                 }
             }
             4 | 5 => {
@@ -425,7 +484,8 @@ async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
                 let after = expected.saves.len() as i64 - i64::from(pick.below(4) == 0);
                 let files = format!("files {step}");
                 let ids: Vec<i64> = if active {
-                    host.lease(&worker).await?.unwrap().ids
+                    let policy = expected.policy();
+                    host.lease(&worker, policy).await?.unwrap().ids
                 } else {
                     expected.unhandled.iter().copied().collect()
                 };
@@ -446,7 +506,8 @@ async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
                     expected.saves.push(files.clone());
                     assert_eq!(progress, Progress::Saved(expected.saves.len() as i64));
                     for id in some {
-                        assert!(expected.unhandled.remove(id));
+                        let comment = expected.comments.remove(id).is_some();
+                        assert!(comment || expected.unhandled.remove(id));
                         assert!(expected.handled.insert(*id), "handled twice");
                     }
                 } else {
@@ -501,18 +562,25 @@ async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
                 let expected = &mut world[at];
                 assert_eq!(host.fence(&worker).await?, active);
                 if chosen != current {
-                    let late = replace(host, &worker, Trigger::OwnerRequest).await?;
+                    let late = replace(host, &worker, Asker::Owner).await?;
                     assert_eq!(late, Replaced::NotFenced);
                     continue;
                 }
                 expected.fenced = true;
-                match replace(host, &worker, Trigger::OwnerRequest).await? {
+                let may_take = pick.below(2) == 0;
+                let policy = if may_take { CHATGPT } else { CLAUDE };
+                match host
+                    .replace(&worker, Asker::Owner, policy, HostOnly)
+                    .await?
+                {
                     Replaced::By(new, save) => {
                         assert!(expected.open.is_empty());
                         let last = expected.saves.last().cloned();
                         assert_eq!(save, last.map(|files| (expected.saves.len() as i64, files)));
                         expected.workers.push(new);
                         expected.fenced = false;
+                        reached.moved_to_claude += usize::from(expected.may_take && !may_take);
+                        expected.may_take = may_take;
                         reached.replaced += 1;
                     }
                     Replaced::Blocked(Blocked::UnknownOutcome) => {
@@ -550,8 +618,13 @@ async fn random_orders_lose_nothing_and_repeat_nothing() -> Result<()> {
         late,
         resent,
         crashed,
+        by_itself,
+        asked,
+        moved_to_claude,
     } = reached;
-    for times in [replaced, blocked, redelivered, late, resent, crashed] {
+    let handoffs = [replaced, blocked, redelivered, late, resent, crashed];
+    let comments = [by_itself, asked, moved_to_claude];
+    for times in handoffs.into_iter().chain(comments) {
         assert!(times >= 20, "{reached:?}");
     }
     Ok(())

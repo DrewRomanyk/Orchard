@@ -42,7 +42,7 @@ CREATE INDEX IF NOT EXISTS events_by_artifact ON events (space, artifact, seq);
 CREATE TABLE IF NOT EXISTS heads (
     space TEXT NOT NULL,
     artifact TEXT NOT NULL,
-    revision TEXT NOT NULL,
+    revision TEXT NOT NULL CHECK (revision <> ''),
     version INTEGER NOT NULL CHECK (version > 0),
     PRIMARY KEY (space, artifact)
 ) STRICT;
@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS workers (
     reviewed_by TEXT,
     PRIMARY KEY (space, phase, generation),
     CHECK (stopped = 0 OR state <> 'active'),
-    CHECK (reviewed_by IS NULL OR stopped = 1)
+    CHECK (reviewed_by IS NULL OR (stopped = 1 AND reviewed_by <> ''))
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_worker ON workers (space, phase) WHERE state <> 'replaced';
@@ -93,13 +93,21 @@ CREATE TABLE IF NOT EXISTS deliveries (
     seq INTEGER NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('held', 'pending', 'leased', 'done')),
     generation INTEGER,
-    -- Set when a chosen person's comment sent itself, and when a worker first took it.
+    -- A worker took this comment without a tap. A tap clears it.
     automatic INTEGER NOT NULL DEFAULT 0 CHECK (automatic IN (0, 1)),
-    batch INTEGER,
     UNIQUE (space, phase, seq),
     CHECK ((generation IS NOT NULL) = (state IN ('leased', 'done'))),
     FOREIGN KEY (space, seq) REFERENCES events (space, seq),
     FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation)
+) STRICT;
+
+-- One row each time a worker took new comments without a tap. `at` is the latest event then.
+CREATE TABLE IF NOT EXISTS automatic_batches (
+    id INTEGER PRIMARY KEY,
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    at INTEGER NOT NULL
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS grants (
@@ -138,3 +146,14 @@ CREATE VIEW IF NOT EXISTS chosen_events AS
 SELECT e.space, e.seq FROM events e WHERE e.author <> '' AND EXISTS (
     SELECT 1 FROM chosen_people p WHERE p.space = e.space AND p.connection = e.connection
     AND (p.everyone = 1 OR p.author = e.author) AND e.seq > p.since);
+
+-- When each artifact last got a commit it never had before. The first head the Host reads is
+-- not news, and neither is a force push back to an old one.
+CREATE VIEW IF NOT EXISTS new_commits AS
+SELECT h.space, h.artifact, max(h.seq) AS seq FROM events h
+WHERE h.kind = 'head_changed'
+AND EXISTS (SELECT 1 FROM events o WHERE o.space = h.space AND o.artifact = h.artifact
+    AND o.kind = h.kind AND o.seq < h.seq)
+AND NOT EXISTS (SELECT 1 FROM events o WHERE o.space = h.space AND o.artifact = h.artifact
+    AND o.kind = h.kind AND o.seq < h.seq AND o.revision = h.revision)
+GROUP BY h.space, h.artifact;

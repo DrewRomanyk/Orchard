@@ -2,7 +2,8 @@ use orchard_core::{
     Disposition, RoutePolicy, Trigger,
     delivery::{AUTOMATIC_BATCHES, written_by_a_person},
 };
-use sqlx::Result;
+use sqlx::{Result, SqliteConnection};
+use std::collections::BTreeSet;
 
 use crate::Store;
 
@@ -40,11 +41,9 @@ impl Store {
         Ok(())
     }
 
-    /// Stop that. Comments no worker has taken yet go back to waiting for the owner, unless
-    /// another choice still covers them.
+    /// Stop that. It covers every comment that no worker has taken yet.
     pub async fn unchoose(&self, space: &str, connection: &str, who: Who<'_>) -> Result<()> {
         let (author, everyone) = who.stored();
-        let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query(
             "DELETE FROM chosen_people
             WHERE space=? AND connection=? AND author=? AND everyone=?",
@@ -53,17 +52,9 @@ impl Store {
         .bind(connection)
         .bind(author)
         .bind(everyone)
-        .execute(&mut *tx)
+        .execute(&self.0)
         .await?;
-        sqlx::query(
-            "UPDATE deliveries SET state='held', automatic=0
-            WHERE state='pending' AND automatic=1 AND batch IS NULL AND space=?1
-            AND seq NOT IN (SELECT seq FROM chosen_events WHERE space=?1)",
-        )
-        .bind(space)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await
+        Ok(())
     }
 
     /// The owner sends the held changes they were shown, and nothing that arrived since.
@@ -83,7 +74,7 @@ impl Store {
         let mut sent = 0;
         for id in shown {
             sent += sqlx::query(
-                "UPDATE deliveries SET state='pending'
+                "UPDATE deliveries SET state='pending', automatic=0
                 WHERE id=? AND space=? AND phase=? AND state='held'",
             )
             .bind(id)
@@ -97,42 +88,90 @@ impl Store {
         Ok(sent)
     }
 
-    /// Send held comments from chosen people, where policy allows it. Safe to repeat, so the
-    /// Host calls it after recording and again after a restart.
-    pub async fn send_chosen(&self, space: &str, phase: &str, policy: RoutePolicy) -> Result<u64> {
-        if policy.evaluate(Trigger::ChosenComment) != Disposition::EligibleForDispatch {
-            return Ok(0);
+    /// Held comments the next lease takes without a tap. The owner need not be asked about them,
+    /// and a phase without a worker may be started for them.
+    ///
+    /// `policy` belongs to the account that runs, or would run, the phase.
+    pub async fn sends_itself(
+        &self,
+        space: &str,
+        phase: &str,
+        policy: RoutePolicy,
+    ) -> Result<Vec<i64>> {
+        let mut db = self.0.acquire().await?;
+        let chosen = chosen(&mut db, space, phase, policy).await?;
+        Ok(chosen.into_iter().map(|comment| comment.id).collect())
+    }
+}
+
+struct Chosen {
+    id: i64,
+    artifact: String,
+    /// Some worker already took it, and so it is part of an earlier batch.
+    taken: bool,
+}
+
+async fn chosen(
+    db: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+    policy: RoutePolicy,
+) -> Result<Vec<Chosen>> {
+    if policy.evaluate(Trigger::ChosenComment) != Disposition::EligibleForDispatch {
+        return Ok(Vec::new());
+    }
+    let held: Vec<(i64, String, String, bool, i64)> = sqlx::query_as(
+        "SELECT d.id, e.kind, e.artifact, d.automatic, (
+            SELECT count(*) FROM automatic_batches b
+            LEFT JOIN new_commits c USING(space,artifact)
+            WHERE b.space=d.space AND b.phase=d.phase AND b.artifact=e.artifact
+            AND b.at >= coalesce(c.seq,0))
+        FROM deliveries d JOIN events e USING(space,seq) JOIN chosen_events USING(space,seq)
+        WHERE d.space=? AND d.phase=? AND d.state='held'",
+    )
+    .bind(space)
+    .bind(phase)
+    .fetch_all(db)
+    .await?;
+    let may_go = held.into_iter().filter(|(_, kind, _, taken, batches)| {
+        written_by_a_person(kind) && (*taken || *batches < AUTOMATIC_BATCHES)
+    });
+    Ok(may_go
+        .map(|(id, _, artifact, taken, _)| Chosen {
+            id,
+            artifact,
+            taken,
+        })
+        .collect())
+}
+
+/// Let through what may send itself. Everything taken together is one batch per artifact.
+pub(crate) async fn take_chosen(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+    policy: RoutePolicy,
+) -> Result<()> {
+    let mut new = BTreeSet::new();
+    for comment in chosen(tx, space, phase, policy).await? {
+        sqlx::query("UPDATE deliveries SET state='pending', automatic=1 WHERE id=?")
+            .bind(comment.id)
+            .execute(&mut *tx)
+            .await?;
+        if !comment.taken {
+            new.insert(comment.artifact);
         }
-        let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
-        // A batch is everything a worker first took together, so a long review counts once.
-        let held: Vec<(i64, String, i64)> = sqlx::query_as(
-            "SELECT d.id, e.kind, (
-                SELECT count(DISTINCT taken.batch)
-                FROM deliveries taken JOIN events t USING(space,seq)
-                WHERE taken.space=d.space AND taken.phase=d.phase AND taken.automatic=1
-                AND t.artifact=e.artifact AND t.seq > (
-                    SELECT coalesce(max(seq),0) FROM events h WHERE h.space=e.space
-                    AND h.artifact=e.artifact AND h.kind='head_changed'))
-            FROM deliveries d JOIN events e USING(space,seq)
-            JOIN chosen_events USING(space,seq)
-            WHERE d.space=? AND d.phase=? AND d.state='held'",
+    }
+    for artifact in new {
+        sqlx::query(
+            "INSERT INTO automatic_batches(space,phase,artifact,at)
+            SELECT ?,?,?,max(seq) FROM events",
         )
         .bind(space)
         .bind(phase)
-        .fetch_all(&mut *tx)
+        .bind(artifact)
+        .execute(&mut *tx)
         .await?;
-        let mut sent = 0;
-        for (id, kind, batches) in held {
-            if !written_by_a_person(&kind) || batches >= AUTOMATIC_BATCHES {
-                continue;
-            }
-            sent += sqlx::query("UPDATE deliveries SET state='pending', automatic=1 WHERE id=?")
-                .bind(id)
-                .execute(&mut *tx)
-                .await?
-                .rows_affected();
-        }
-        tx.commit().await?;
-        Ok(sent)
     }
+    Ok(())
 }

@@ -1,6 +1,6 @@
 # Slice 1 code review
 
-Scope: PRs 1 to 5 of the [plan](../proposals/initiative-c/slice-1.md), pinned at commit `2843ea0`.
+Scope: PRs 1 to 6 of the [plan](../proposals/initiative-c/slice-1.md). Astra read commit `2843ea0` and Neon read `ab61458`.
 
 ## Astra (gpt-6.3-astra), stopped early
 
@@ -20,3 +20,23 @@ Astra also confirmed that removing the pool's lock check brings back `database i
 ## Automated security review
 
 It found two gaps in PR 5, both valid. Ask me did not cover API accounts that allow other automatic work. A worker that saved the same files again counted as making progress. Both now ask.
+
+## Neon (gemini-4-neon, high), completed
+
+Verdict on `ab61458`: request changes. The Lead reproduced findings 1 to 6 before changing anything.
+
+| | Finding | Severity | What changed |
+|---|---|---|---|
+| 1 | A comment released on a ChatGPT plan followed the job to a Claude subscription without a tap | Blocks | Comments are released only when a worker takes its messages, under that worker's account. A handoff takes back whatever was not tapped. |
+| 2 | An author name on a check or merge could carry instructions to the worker | Blocks | The digest names an author only for comments |
+| 3 | 11 automatic batches could pass after a new commit. The first head Orchard read also reset the count, and so did a force push back to an old commit. | Fix soon | Batches are counted when taken. Only a commit the PR never had before resets the count. |
+| 4 | Another kind of request could replace a worker despite Ask me. An empty or reverted save bought another automatic revive. | Fix soon | Only the owner or the Host can ask. One automatic revive, then ask, whatever was saved. |
+| 5 | An empty reviewer name unlocked a handoff | Minor | The database refuses it |
+| 6 | Right after a cancelled call, an action that was marked sent could be missing from the list | Minor | The lookup waits for the commit |
+| 7 | Stale README lines and missing cases | Minor | Corrected and added |
+
+Neon read the sqlx source and confirmed the cause of the lock problem and that the pool's check closes only stuck connections. It found the action IDs, save order, digest separation and the space and phase limits sound.
+
+Finding 1 is the kind the Lead's random orders should have caught. They had one account and no comments. They now have both.
+
+Not yet reviewed by another model: the fixes above, the whole-journey tests, and choosing everyone or no budget limit.

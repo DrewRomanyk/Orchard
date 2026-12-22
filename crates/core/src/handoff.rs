@@ -12,8 +12,15 @@ pub struct Fenced {
     pub stopped: bool,
     /// A person looked at what it did after it stopped.
     pub reviewed: bool,
-    /// The Host started it, and it saved no change to the files it was given.
-    pub automatic_and_fruitless: bool,
+    /// The Host started it to replace another one, without asking.
+    pub automatic: bool,
+}
+
+/// Who wants the next worker, from the Host's own knowledge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asker {
+    Owner,
+    Host,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,7 +44,7 @@ pub fn may_replace(old: Fenced, policy: Disposition, by_owner: bool) -> Result<(
         Err(Blocked::NotStopped)
     } else if old.own_logins && !old.reviewed {
         Err(Blocked::NotReviewed)
-    } else if policy == Disposition::Inbox || (old.automatic_and_fruitless && !by_owner) {
+    } else if policy == Disposition::Inbox || (old.automatic && !by_owner) {
         Err(Blocked::AskOwner)
     } else {
         Ok(())
@@ -54,7 +61,7 @@ mod tests {
         own_logins: false,
         stopped: false,
         reviewed: false,
-        automatic_and_fruitless: false,
+        automatic: false,
     };
 
     #[test]
@@ -93,9 +100,9 @@ mod tests {
     }
 
     #[test]
-    fn a_fruitless_automatic_worker_is_not_replaced_automatically() {
+    fn one_automatic_replacement_and_then_the_owner_is_asked() {
         let fruitless = Fenced {
-            automatic_and_fruitless: true,
+            automatic: true,
             ..CLEAN
         };
         assert_eq!(

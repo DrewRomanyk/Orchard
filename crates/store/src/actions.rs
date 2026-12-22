@@ -106,13 +106,15 @@ impl Store {
     ///
     /// A Host that stopped after marking an action sent finds its ID here.
     pub async fn unknown(&self, space: &str, phase: &str) -> Result<Vec<(i64, String, String)>> {
+        // A write lock waits for a cancelled call whose commit is still running.
+        let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query_as(
             "SELECT id,kind,content FROM actions
             WHERE space=? AND phase=? AND state='sent' ORDER BY id",
         )
         .bind(space)
         .bind(phase)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
     }
 

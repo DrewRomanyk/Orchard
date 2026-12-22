@@ -3,11 +3,11 @@ use std::collections::BTreeSet;
 use orchard_core::{
     RoutePolicy, Trigger,
     delivery::{Line, digest},
-    handoff::{Blocked, Fenced, may_replace},
+    handoff::{Asker, Blocked, Fenced, may_replace},
 };
 use sqlx::{Executor, Result, Sqlite, SqliteConnection};
 
-use crate::{Store, actions::has_unknown_outcome, events::deliveries};
+use crate::{Store, actions::has_unknown_outcome, comments::take_chosen, events::deliveries};
 
 /// One worker of one phase. Take it from the worker's session, never from its messages.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,12 +86,14 @@ impl Store {
 
     /// The worker that holds the phase, active or fenced. A Host that restarted finds it here.
     pub async fn holder(&self, space: &str, phase: &str) -> Result<Option<Worker>> {
+        // A write lock waits for a cancelled call whose commit is still running.
+        let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
         let generation: Option<i64> = sqlx::query_scalar(
             "SELECT generation FROM workers WHERE space=? AND phase=? AND state<>'replaced'",
         )
         .bind(space)
         .bind(phase)
-        .fetch_optional(&self.0)
+        .fetch_optional(&mut *tx)
         .await?;
         Ok(generation.map(|generation| Worker {
             space: space.into(),
@@ -146,12 +148,11 @@ impl Store {
 
     /// Hand a fenced worker's phase to a new one. Everything it had not handled moves over.
     ///
-    /// `trigger` is who asked, from the Host's own knowledge. `policy` belongs to the account
-    /// that will run the new worker.
+    /// `policy` belongs to the account that will run the new worker.
     pub async fn replace(
         &self,
         old: &Worker,
-        trigger: Trigger,
+        asker: Asker,
         policy: RoutePolicy,
         reach: Reach,
     ) -> Result<Replaced> {
@@ -162,19 +163,15 @@ impl Store {
         } = old;
         let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
         let facts: Option<(bool, bool, bool, bool)> = sqlx::query_as(
-            "SELECT own_logins, stopped, reviewed_by IS NOT NULL, automatic AND NOT EXISTS (
-                SELECT 1 FROM saves s WHERE s.space=w.space AND s.phase=w.phase
-                AND s.generation=w.generation AND s.files IS NOT (
-                    SELECT files FROM saves p WHERE p.space=w.space AND p.phase=w.phase
-                    AND p.generation<w.generation ORDER BY number DESC LIMIT 1))
-            FROM workers w WHERE space=? AND phase=? AND generation=? AND state='fenced'",
+            "SELECT own_logins, stopped, reviewed_by IS NOT NULL, automatic
+            FROM workers WHERE space=? AND phase=? AND generation=? AND state='fenced'",
         )
         .bind(space)
         .bind(phase)
         .bind(generation)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some((own_logins, stopped, reviewed, automatic_and_fruitless)) = facts else {
+        let Some((own_logins, stopped, reviewed, automatic)) = facts else {
             return Ok(Replaced::NotFenced);
         };
         let fenced = Fenced {
@@ -182,12 +179,16 @@ impl Store {
             own_logins,
             stopped,
             reviewed,
-            automatic_and_fruitless,
+            automatic,
         };
-        let by_owner = trigger == Trigger::OwnerRequest;
+        let (by_owner, trigger) = match asker {
+            Asker::Owner => (true, Trigger::OwnerRequest),
+            Asker::Host => (false, Trigger::Replacement),
+        };
         if let Err(blocked) = may_replace(fenced, policy.evaluate(trigger), by_owner) {
             return Ok(Replaced::Blocked(blocked));
         }
+        // What sent itself to the old account is decided again for the new one.
         sqlx::query(
             "UPDATE workers SET state='replaced' WHERE space=? AND phase=? AND generation=?",
         )
@@ -197,7 +198,8 @@ impl Store {
         .execute(&mut *tx)
         .await?;
         sqlx::query(
-            "UPDATE deliveries SET state='pending', generation=NULL
+            "UPDATE deliveries SET generation=NULL,
+            state=CASE automatic WHEN 1 THEN 'held' ELSE 'pending' END
             WHERE space=? AND phase=? AND state='leased'",
         )
         .bind(space)
@@ -225,8 +227,12 @@ impl Store {
         Ok(Replaced::By(new, save))
     }
 
-    /// Hand over everything outstanding. Safe to repeat. `None` means the worker was fenced.
-    pub async fn lease(&self, worker: &Worker) -> Result<Option<Batch>> {
+    /// Hand over everything outstanding, with the comments that may send themselves. Safe to
+    /// repeat. `None` means the worker was fenced.
+    ///
+    /// `policy` belongs to the account this worker runs on. Nothing sends itself before this
+    /// point, so moving a phase to another account always applies that account's setting.
+    pub async fn lease(&self, worker: &Worker, policy: RoutePolicy) -> Result<Option<Batch>> {
         let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
         if !is_active(&mut tx, worker).await? {
             return Ok(None);
@@ -236,10 +242,10 @@ impl Store {
             phase,
             generation,
         } = worker;
+        take_chosen(&mut tx, space, phase, policy).await?;
         sqlx::query(
-            "UPDATE deliveries SET state='leased', generation=?1, batch=coalesce(batch, (
-                SELECT 1 + coalesce(max(batch),0) FROM deliveries WHERE space=?2 AND phase=?3))
-            WHERE space=?2 AND phase=?3 AND state='pending'",
+            "UPDATE deliveries SET state='leased', generation=?
+            WHERE space=? AND phase=? AND state='pending'",
         )
         .bind(generation)
         .bind(space)
