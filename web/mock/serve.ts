@@ -1,0 +1,33 @@
+import { readFile } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import { extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { AddressInfo } from "node:net";
+import { Mock } from "./server.ts";
+
+const DIST = fileURLToPath(new URL("../dist", import.meta.url));
+const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml" };
+
+/** The policy the built page has to work under. */
+export const POLICY = [
+  "default-src 'none'", "script-src 'self'", "style-src 'self'", "img-src 'self'", "connect-src 'self'",
+  "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
+].join("; ");
+
+/** Serves the production build with the strict policy, and the mock under /api. */
+export async function serve(mock: Mock, port = 0): Promise<{ url: string; server: Server }> {
+  const server = createServer((req, res) => {
+    const path = new URL(req.url ?? "/", "http://orchard").pathname;
+    const answer = path.startsWith("/api") ? mock.handle(req, res) : file(path).then(([type, body]) => {
+      res.writeHead(200, { "content-type": type, "content-security-policy": POLICY, "x-content-type-options": "nosniff" }).end(body);
+    });
+    answer.catch(() => res.headersSent ? res.destroy() : res.writeHead(404).end());
+  });
+  await new Promise<void>((done) => server.listen(port, "127.0.0.1", done));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, server };
+}
+
+async function file(path: string): Promise<[string, Buffer]> {
+  const name = path === "/" ? "index.html" : normalize(path);
+  return [TYPES[extname(name)] ?? "application/octet-stream", await readFile(join(DIST, name))];
+}

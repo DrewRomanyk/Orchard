@@ -1,0 +1,8 @@
+[
+  {
+    "path": "notes/decisions.md",
+    "added": 3,
+    "removed": 0,
+    "patch": "--- /dev/null\n+++ b/notes/decisions.md\n@@ -0,0 +1,3 @@\n+Drew prefers a stable order over a fast one.\n+Deleting anything is Drew’s decision.\n+Branch names: orchard/<task>-<phase>.\n"
+  }
+]

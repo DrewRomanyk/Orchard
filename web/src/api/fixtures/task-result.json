@@ -1,0 +1,138 @@
+{
+  "id": "t-late",
+  "projectId": "prj-orchard",
+  "title": "Refuse late saves from a stopped worker",
+  "workflow": "Build and review",
+  "updatedAt": "2026-12-21T22:19:00.000Z",
+  "outcome": "A worker that was stopped can no longer change anything, even if its last save arrives late.",
+  "design": {
+    "id": "t-late-design",
+    "title": "Refuse late saves from a stopped worker",
+    "latest": {
+      "number": 1,
+      "text": "# Refuse late saves\n\n## Outcome\n\nA stopped worker cannot change anything.\n\n## Scope\n\n- In: saves, questions and results\n- Out: what the worker does with its own logins\n\n## Acceptance\n\n1. Given a stopped worker, when its save arrives late, then it is refused and nothing changes.\n2. Given a repeated save, when it arrives twice, then the second answers like the first.\n\n## Details\n\nEvery save names the worker and the save it builds on.\n"
+    },
+    "revisions": [
+      {
+        "number": 1,
+        "author": "Drew",
+        "at": "2026-12-21T18:25:00.000Z"
+      }
+    ],
+    "publication": {
+      "number": 1,
+      "revision": 1,
+      "by": "Drew",
+      "at": "2026-12-21T18:37:00.000Z"
+    }
+  },
+  "phases": [
+    {
+      "id": "t-late-build",
+      "name": "Build",
+      "status": "result"
+    },
+    {
+      "id": "t-late-review",
+      "name": "Review",
+      "status": "blocked"
+    }
+  ],
+  "phaseDetails": [
+    {
+      "id": "t-late-build",
+      "taskId": "t-late",
+      "name": "Build",
+      "status": "result",
+      "purpose": "Make the approved design work, with proof for every acceptance case.",
+      "readOnly": false,
+      "baseMoved": true,
+      "needsReview": true,
+      "history": [
+        {
+          "generation": 1,
+          "accountId": "acc-codex",
+          "startedAt": "2026-12-21T19:45:00.000Z",
+          "publication": 1,
+          "endedAt": "2026-12-21T20:44:00.000Z",
+          "ending": "lost",
+          "detail": "The process ended without a word."
+        }
+      ],
+      "checks": [
+        {
+          "name": "Repository checks",
+          "state": "pass",
+          "commit": "a41f09c2be70",
+          "output": "all 6 steps passed"
+        },
+        {
+          "name": "Recovery journey",
+          "state": "fail",
+          "commit": "a41f09c2be70",
+          "output": "running 11 tests\ntest late_save_after_restart ... FAILED\n\n---- late_save_after_restart ----\nassertion `left == right` failed\n  left: Refused(Outdated)\n right: Refused(Stopped)\n\ntest result: FAILED. 10 passed; 1 failed"
+        }
+      ],
+      "evidence": [
+        {
+          "claim": "A late save changes nothing.",
+          "method": "Stopped a worker, then replayed its last save 100 times.",
+          "observed": "100 refusals. The save number stayed at 5.",
+          "commit": "a41f09c2be70",
+          "current": true
+        },
+        {
+          "claim": "A repeated save answers like the first.",
+          "method": "Sent save 5 twice.",
+          "observed": "Both returned the same commit.",
+          "commit": "77d0e1b4c9aa",
+          "current": false
+        }
+      ],
+      "waiting": [],
+      "branch": "orchard/refuse-late-saves-build",
+      "baseCommit": "3934f32c11de",
+      "run": {
+        "generation": 2,
+        "accountId": "acc-codex",
+        "startedAt": "2026-12-21T21:10:00.000Z",
+        "publication": 1,
+        "endedAt": "2026-12-21T22:31:00.000Z",
+        "ending": "finished"
+      },
+      "save": {
+        "number": 6,
+        "commit": "a41f09c2be70",
+        "note": "Refuse a save that names an older worker",
+        "at": "2026-12-21T22:31:00.000Z"
+      },
+      "result": {
+        "id": "res-late",
+        "commit": "a41f09c2be70",
+        "publication": 1,
+        "at": "2026-12-21T22:31:00.000Z",
+        "summary": "Late saves are refused, also after a restart. One recovery test still expects the old wording of the refusal.",
+        "gaps": [
+          "The refusal says “outdated” after a restart, where the test expects “stopped”.",
+          "Not tried with two Orchards on one computer."
+        ]
+      }
+    },
+    {
+      "id": "t-late-review",
+      "taskId": "t-late",
+      "name": "Review",
+      "status": "blocked",
+      "purpose": "Look for what the build missed and report it.",
+      "readOnly": true,
+      "baseMoved": false,
+      "needsReview": false,
+      "history": [],
+      "checks": [],
+      "evidence": [],
+      "waiting": [],
+      "blockedBy": "Build has to be accepted first."
+    }
+  ],
+  "requests": []
+}

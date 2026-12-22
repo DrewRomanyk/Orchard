@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { after, before, test } from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { ViteDevServer } from "vite";
+import { Host } from "../../src/api/host.ts";
+import * as paths from "../../src/api/paths.ts";
+import type { Task } from "../../src/api/types.ts";
+import { pageLoader } from "./page.ts";
+
+// The Host overwrites the samples with its real answers. Every screen must still draw them.
+
+const folder = new URL("../../src/api/fixtures/", import.meta.url);
+const sample = (name: string) => JSON.parse(readFileSync(new URL(`${name}.json`, folder), "utf8"));
+const tasks = readdirSync(folder).filter((f) => f.startsWith("task-")).map((f) => f.replace(".json", ""));
+
+let vite: ViteDevServer;
+before(async () => {
+  vite = await pageLoader();
+});
+after(() => vite.close());
+
+async function draw(file: string, name: string, props: object, watched: string[], answers: Record<string, unknown>): Promise<string> {
+  const screen = (await vite.ssrLoadModule(`/src/screens/${file}.tsx`))[name] as (props: object) => null;
+  const { HostContext } = (await vite.ssrLoadModule("/src/ui/use.ts")) as typeof import("../../src/ui/use.ts");
+  const host = new Host({
+    fetch: ((path: string) => path === "/api/events" ? new Promise(() => {})
+      : Promise.resolve(path in answers ? Response.json(answers[path]) : Response.json({ error: "not_found", message: `No sample for ${path}` }, { status: 404 }))) as typeof fetch,
+  });
+  await host.open();
+  for (const path of watched) host.watch(path);
+  await new Promise((done) => setTimeout(done, 10));
+  return renderToStaticMarkup(createElement(HostContext, { value: host }, createElement(screen, props)));
+}
+
+const common = {
+  "/api/session": sample("session"), [paths.read.projects]: sample("projects"), [paths.read.accounts]: sample("accounts"),
+  [paths.read.packs]: sample("packs"), [paths.read.inbox]: sample("inbox"),
+};
+
+for (const name of tasks) {
+  test(`${name} is drawn`, async () => {
+    const task = sample(name) as Task;
+    for (const phase of task.phaseDetails) {
+      const html = await draw("Task", "TaskPage", { id: task.id, params: new URLSearchParams({ phase: phase.id }) },
+        [paths.read.task(task.id), paths.read.projects, paths.read.accounts], { ...common, [paths.read.task(task.id)]: task });
+      assert.match(html, /<h1/);
+      assert.match(html, /aria-expanded="true"/);
+      assert.doesNotMatch(html, /undefined|NaN|\[object/);
+      assert.doesNotMatch(html, /\bgeneration\b|\bpublication\b/i, "people do not know these words");
+    }
+  });
+}
+
+for (const [file, name, path] of [
+  ["Inbox", "InboxPage", paths.read.inbox], ["Projects", "ProjectsPage", paths.read.projects],
+  ["Accounts", "AccountsPage", paths.read.accounts], ["Packs", "PacksPage", paths.read.packs],
+] as const) {
+  test(`${name} is drawn`, async () => {
+    const html = await draw(file, name, {}, [path], common);
+    assert.match(html, /<h1/);
+    assert.doesNotMatch(html, /undefined|NaN|\[object|Loading/);
+  });
+}

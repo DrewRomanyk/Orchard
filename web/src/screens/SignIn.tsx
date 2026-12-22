@@ -1,0 +1,41 @@
+import { useState } from "react";
+import { Inert } from "../text/Text.tsx";
+import { Title } from "../ui/parts.tsx";
+import { useHost } from "../ui/use.ts";
+
+export function SignIn({ ended }: { ended: boolean }) {
+  const host = useHost();
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string>();
+  return (
+    <main className="alone">
+      <p className="brand">Orchard</p>
+      <Title name="Sign in" focus={false}>Sign in with your one-time code</Title>
+      {ended && <p role="status" className="note">Your session ended. Orchard cleared this page. Unsaved text is gone.</p>}
+      <p>The terminal that runs Orchard shows a code and a link. The code works once.</p>
+      <form
+        onSubmit={async (event) => {
+          event.preventDefault();
+          if (busy || !code.trim()) return;
+          setBusy(true);
+          setProblem(undefined);
+          const outcome = await host.signIn(code.trim());
+          setBusy(false);
+          setCode("");
+          if (outcome.kind === "refused") setProblem(outcome.refusal.message);
+          if (outcome.kind === "unknown") setProblem("Orchard did not answer. Check that it is running, then try again.");
+        }}
+      >
+        <div className="field">
+          <label htmlFor="code">One-time code</label>
+          <input id="code" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code"
+            autoCapitalize="off" autoCorrect="off" spellCheck={false} autoFocus required />
+        </div>
+        <div role="alert">{problem && <p className="note bad"><Inert text={problem} /></p>}</div>
+        <button className="btn go" aria-disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
+      </form>
+      <p className="quiet">No code left? Restart Orchard or ask it for a new one in the terminal.</p>
+    </main>
+  );
+}

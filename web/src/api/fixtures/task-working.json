@@ -1,0 +1,120 @@
+{
+  "id": "t-pays",
+  "projectId": "prj-orchard",
+  "title": "Show who pays before every start",
+  "workflow": "Build and review",
+  "updatedAt": "2026-12-21T22:05:00.000Z",
+  "outcome": "Nobody starts work without seeing which plan pays for it.",
+  "design": {
+    "id": "t-pays-design",
+    "title": "Show who pays before every start",
+    "latest": {
+      "number": 1,
+      "text": "# Show who pays\n\n## Outcome\n\nThe plan that pays is on screen before every start.\n\n## Scope\n\n- In: Start and Continue\n- Out: counting what was spent\n\n## Acceptance\n\n1. Given an account, when Start is on screen, then the plan that pays is named beside it.\n"
+    },
+    "revisions": [
+      {
+        "number": 1,
+        "author": "Drew",
+        "at": "2026-12-21T16:05:00.000Z"
+      }
+    ],
+    "publication": {
+      "number": 1,
+      "revision": 1,
+      "by": "Drew",
+      "at": "2026-12-21T16:17:00.000Z"
+    }
+  },
+  "phases": [
+    {
+      "id": "t-pays-build",
+      "name": "Build",
+      "status": "done"
+    },
+    {
+      "id": "t-pays-review",
+      "name": "Review",
+      "status": "working"
+    }
+  ],
+  "phaseDetails": [
+    {
+      "id": "t-pays-build",
+      "taskId": "t-pays",
+      "name": "Build",
+      "status": "done",
+      "purpose": "Make the approved design work, with proof for every acceptance case.",
+      "readOnly": false,
+      "baseMoved": false,
+      "needsReview": false,
+      "history": [],
+      "checks": [
+        {
+          "name": "Repository checks",
+          "state": "pass",
+          "commit": "d3385f6ab901"
+        },
+        {
+          "name": "Recovery journey",
+          "state": "pass",
+          "commit": "d3385f6ab901"
+        }
+      ],
+      "evidence": [],
+      "waiting": [],
+      "branch": "orchard/show-who-pays-build",
+      "baseCommit": "99e3a26b7c10",
+      "run": {
+        "generation": 1,
+        "accountId": "acc-codex",
+        "startedAt": "2026-12-21T17:45:00.000Z",
+        "publication": 1,
+        "endedAt": "2026-12-21T19:15:00.000Z",
+        "ending": "finished"
+      },
+      "save": {
+        "number": 3,
+        "commit": "d3385f6ab901",
+        "note": "Name the plan beside every start",
+        "at": "2026-12-21T19:15:00.000Z"
+      },
+      "result": {
+        "id": "res-pays",
+        "commit": "d3385f6ab901",
+        "publication": 1,
+        "at": "2026-12-21T19:15:00.000Z",
+        "summary": "Start and Continue name the plan that pays.",
+        "gaps": [],
+        "decision": {
+          "kind": "accepted",
+          "by": "Drew",
+          "at": "2026-12-21T19:45:00.000Z"
+        }
+      }
+    },
+    {
+      "id": "t-pays-review",
+      "taskId": "t-pays",
+      "name": "Review",
+      "status": "working",
+      "purpose": "Look for what the build missed and report it.",
+      "readOnly": true,
+      "baseMoved": false,
+      "needsReview": false,
+      "history": [],
+      "checks": [],
+      "evidence": [],
+      "waiting": [],
+      "branch": "orchard/show-who-pays-review",
+      "baseCommit": "d3385f6ab901",
+      "run": {
+        "generation": 1,
+        "accountId": "acc-claude",
+        "startedAt": "2026-12-21T22:33:00.000Z",
+        "publication": 1
+      }
+    }
+  ],
+  "requests": []
+}

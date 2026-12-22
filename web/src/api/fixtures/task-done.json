@@ -1,0 +1,203 @@
+{
+  "id": "t-index",
+  "projectId": "prj-orchard",
+  "title": "List every journey in one index",
+  "workflow": "Build and review",
+  "updatedAt": "2026-12-21T21:15:00.000Z",
+  "outcome": "You can find and run any recovery journey from one page.",
+  "design": {
+    "id": "t-index-design",
+    "title": "List every journey in one index",
+    "latest": {
+      "number": 1,
+      "text": "# One index for journeys\n\n## Outcome\n\nEvery journey can be found from one page.\n\n## Scope\n\n- In: journeys that run on this computer\n\n## Acceptance\n\n1. Given a journey, when the index opens, then its command is on the page.\n2. Journeys are sorted by name.\n"
+    },
+    "revisions": [
+      {
+        "number": 1,
+        "author": "Drew",
+        "at": "2026-12-21T07:45:00.000Z"
+      }
+    ],
+    "publication": {
+      "number": 1,
+      "revision": 1,
+      "by": "Drew",
+      "at": "2026-12-21T07:57:00.000Z"
+    }
+  },
+  "phases": [
+    {
+      "id": "t-index-build",
+      "name": "Build",
+      "status": "done"
+    },
+    {
+      "id": "t-index-review",
+      "name": "Review",
+      "status": "done"
+    }
+  ],
+  "phaseDetails": [
+    {
+      "id": "t-index-build",
+      "taskId": "t-index",
+      "name": "Build",
+      "status": "done",
+      "purpose": "Make the approved design work, with proof for every acceptance case.",
+      "readOnly": false,
+      "baseMoved": false,
+      "needsReview": false,
+      "history": [
+        {
+          "generation": 1,
+          "accountId": "acc-codex",
+          "startedAt": "2026-12-21T12:45:00.000Z",
+          "publication": 1,
+          "endedAt": "2026-12-21T13:25:00.000Z",
+          "ending": "asked"
+        }
+      ],
+      "checks": [
+        {
+          "name": "Repository checks",
+          "state": "pass",
+          "commit": "b7c4410e9d2f"
+        },
+        {
+          "name": "Recovery journey",
+          "state": "pass",
+          "commit": "b7c4410e9d2f"
+        }
+      ],
+      "evidence": [],
+      "waiting": [],
+      "branch": "orchard/journey-index-build",
+      "baseCommit": "66714c6e02ab",
+      "run": {
+        "generation": 2,
+        "accountId": "acc-codex",
+        "startedAt": "2026-12-21T13:35:00.000Z",
+        "publication": 1,
+        "endedAt": "2026-12-21T14:05:00.000Z",
+        "ending": "finished"
+      },
+      "save": {
+        "number": 2,
+        "commit": "b7c4410e9d2f",
+        "note": "Index with commands",
+        "at": "2026-12-21T14:05:00.000Z"
+      },
+      "result": {
+        "id": "res-index",
+        "commit": "b7c4410e9d2f",
+        "publication": 1,
+        "at": "2026-12-21T14:05:00.000Z",
+        "summary": "One page lists all four journeys with their commands.",
+        "gaps": [],
+        "decision": {
+          "kind": "accepted",
+          "by": "Drew",
+          "at": "2026-12-21T14:25:00.000Z"
+        }
+      }
+    },
+    {
+      "id": "t-index-review",
+      "taskId": "t-index",
+      "name": "Review",
+      "status": "done",
+      "purpose": "Look for what the build missed and report it.",
+      "readOnly": true,
+      "baseMoved": false,
+      "needsReview": false,
+      "history": [],
+      "checks": [
+        {
+          "name": "Repository checks",
+          "state": "pass",
+          "commit": "b7c4410e9d2f"
+        },
+        {
+          "name": "Recovery journey",
+          "state": "pass",
+          "commit": "b7c4410e9d2f"
+        }
+      ],
+      "evidence": [],
+      "waiting": [],
+      "branch": "orchard/journey-index-review",
+      "baseCommit": "b7c4410e9d2f",
+      "run": {
+        "generation": 1,
+        "accountId": "acc-claude",
+        "startedAt": "2026-12-21T14:35:00.000Z",
+        "publication": 1,
+        "endedAt": "2026-12-21T14:55:00.000Z",
+        "ending": "finished"
+      },
+      "save": {
+        "number": 1,
+        "commit": "b7c4410e9d2f",
+        "note": "Findings only",
+        "at": "2026-12-21T14:55:00.000Z"
+      },
+      "result": {
+        "id": "res-index-r",
+        "commit": "b7c4410e9d2f",
+        "publication": 1,
+        "at": "2026-12-21T14:55:00.000Z",
+        "summary": "No problem found. All four commands run as written.",
+        "gaps": [],
+        "decision": {
+          "kind": "accepted",
+          "by": "Drew",
+          "at": "2026-12-21T15:15:00.000Z"
+        }
+      }
+    }
+  ],
+  "requests": [
+    {
+      "kind": "clarification",
+      "state": "answered",
+      "with": "lead",
+      "version": 1,
+      "wordings": 1,
+      "blocking": true,
+      "attempts": [],
+      "options": [
+        {
+          "responseId": "sort-1",
+          "label": "Sort by folder next",
+          "consequence": "The order never changes between runs."
+        },
+        {
+          "responseId": "sort-2",
+          "label": "Keep the order on disk",
+          "consequence": "The order may differ between computers."
+        }
+      ],
+      "publication": 1,
+      "account": "acc-codex",
+      "askedAt": "2026-12-21T13:25:00.000Z",
+      "id": "req-sort",
+      "taskId": "t-index",
+      "phaseId": "t-index-build",
+      "goal": "Put the journeys in a useful order.",
+      "situation": "Two journeys share a name and differ only in their folder.",
+      "ask": "Which one comes first when two journeys have the same name?",
+      "recommendation": "Sort by folder next.",
+      "safeDefault": "The phase waits.",
+      "answer": {
+        "kind": "interpretation",
+        "responseId": "sort-1",
+        "label": "Sort by folder next",
+        "by": "Lead",
+        "at": "2026-12-21T13:29:00.000Z",
+        "note": "Same order on every computer.",
+        "basis": "Design r1, Acceptance 2: “Journeys are sorted by name.”"
+      }
+    }
+  ]
+}

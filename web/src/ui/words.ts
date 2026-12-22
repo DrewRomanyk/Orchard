@@ -1,0 +1,136 @@
+import type { Account, Check, HelpRequest, LogLine, Message, Phase, PhaseStatus, Run } from "../api/types.ts";
+import { plain } from "../text/inert.ts";
+
+// Everything Orchard says about a state, in one place, so it uses the same words everywhere.
+
+export const phaseWord: Record<PhaseStatus, string> = {
+  blocked: "Not yet",
+  ready: "Ready to start",
+  working: "Working",
+  asks: "Has a question",
+  stopped: "Stopped",
+  continue: "Ready to continue",
+  result: "Result ready",
+  done: "Done",
+};
+
+/** What the status means for the owner: act, watch, wait or nothing. */
+export const phaseTone: Record<PhaseStatus, "act" | "live" | "wait" | "done"> = {
+  blocked: "wait",
+  ready: "act",
+  working: "live",
+  asks: "act",
+  stopped: "act",
+  continue: "act",
+  result: "act",
+  done: "done",
+};
+
+export const checkWord: Record<Check["state"], string> = {
+  waiting: "Not run yet",
+  running: "Running",
+  pass: "Passed",
+  fail: "Failed",
+  cancelled: "Cancelled",
+  skipped: "Skipped",
+  unknown: "Result unknown",
+};
+
+export const logWord: Record<LogLine["kind"], string> = {
+  said: "Said",
+  ran: "Ran",
+  edited: "Edited",
+  orchard: "Orchard",
+  problem: "Problem",
+};
+
+export const messageWord: Record<Message["kind"], string> = {
+  decision: "Your decision",
+  interpretation: "The Lead’s reading, not your decision",
+  note: "Your note",
+  check: "Check result",
+  design: "Design change",
+};
+
+export const requestWord: Record<HelpRequest["kind"], string> = {
+  clarification: "Asks what was meant",
+  decision: "Needs a decision",
+  permission: "Asks for permission",
+  dependency: "Needs something else first",
+  environment: "Needs its setup fixed",
+  failure: "Something failed",
+};
+
+export const budgetWord: Record<Account["budget"], string> = {
+  not_set: "No budget chosen",
+  no_limit: "No limit, chosen by you",
+  left: "Within budget",
+  spent: "Budget used up",
+};
+
+const endingWord: Record<NonNullable<Run["ending"]>, string> = {
+  finished: "Finished",
+  asked: "Ended with a question",
+  stopped: "Stopped",
+  failed: "Failed",
+  lost: "Lost contact",
+};
+
+const endedWord: Record<NonNullable<Run["ending"]>, string> = {
+  finished: "finished",
+  asked: "ended with a question",
+  stopped: "was stopped",
+  failed: "failed",
+  lost: "lost contact",
+};
+
+/** Completes "The last worker …". */
+export const howItEnded = (run: Run) => (run.ending ? endedWord[run.ending] : "ended");
+
+export function runWord(run: Run): string {
+  if (!run.endedAt) return "Working now";
+  return run.ending ? endingWord[run.ending] : "Ended";
+}
+
+export const isRunning = (phase: Phase) => phase.run !== undefined && phase.run.endedAt === undefined;
+
+export const accountName = (accounts: Account[] | undefined, id: string) =>
+  accounts?.find((a) => a.id === id)?.name ?? id;
+
+export const short = (commit: string) => plain(commit).slice(0, 7);
+
+export function list(items: string[]): string {
+  return items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+}
+
+export const count = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+
+export function clock(at: string | Date, now = new Date()): string {
+  const date = new Date(at);
+  if (Number.isNaN(date.getTime())) return "at an unknown time";
+  const time = date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  if (date.toDateString() === now.toDateString()) return time;
+  const day = date.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return `${day}, ${time}`;
+}
+
+/** Splits a typed command into a program and its arguments. Quotes group words. No shell runs it. */
+export function splitCommand(line: string): string[] {
+  const out: string[] = [];
+  let word: string | undefined;
+  let quote = "";
+  for (const char of line) {
+    if (quote) {
+      if (char === quote) quote = "";
+      else word += char;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      word ??= "";
+    } else if (/\s/.test(char)) {
+      if (word !== undefined) out.push(word);
+      word = undefined;
+    } else word = (word ?? "") + char;
+  }
+  if (word !== undefined) out.push(word);
+  return out;
+}

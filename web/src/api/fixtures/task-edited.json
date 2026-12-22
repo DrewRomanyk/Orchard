@@ -1,0 +1,159 @@
+{
+  "id": "t-replay",
+  "projectId": "prj-orchard",
+  "title": "Replay an approval after a restart",
+  "workflow": "Build and review",
+  "updatedAt": "2026-12-21T22:30:00.000Z",
+  "outcome": "One approval survives a restart and never starts anything twice.",
+  "design": {
+    "id": "t-replay-design",
+    "title": "Replay an approval after a restart",
+    "latest": {
+      "number": 4,
+      "text": "# Replay an approval after a restart\n\n## Outcome\n\nOne approval survives a restart and starts nothing twice.\n\n## Scope\n\n- In: the approval, its receipt and the waiting work\n- Out: anything on a network\n\n## Acceptance\n\n1. Given an approval, when Orchard restarts, then the approval is still there.\n2. Given a repeated tap, when it arrives after the restart, then nothing happens twice, and the screen says so within one second.\n\n## Details\n\nThe journey stops the program at six points and starts it again.\n"
+    },
+    "revisions": [
+      {
+        "number": 1,
+        "author": "Drew",
+        "at": "2026-12-21T20:15:00.000Z"
+      },
+      {
+        "number": 2,
+        "author": "Drew",
+        "at": "2026-12-21T20:24:00.000Z"
+      },
+      {
+        "number": 3,
+        "author": "Drew",
+        "at": "2026-12-21T20:33:00.000Z"
+      },
+      {
+        "number": 4,
+        "author": "Sam",
+        "at": "2026-12-21T20:42:00.000Z"
+      }
+    ],
+    "publication": {
+      "number": 1,
+      "revision": 3,
+      "by": "Drew",
+      "at": "2026-12-21T20:45:00.000Z"
+    },
+    "edit": {
+      "protectedSections": [
+        "Acceptance"
+      ],
+      "otherSections": [
+        "Details"
+      ],
+      "closes": [
+        "req-point"
+      ]
+    }
+  },
+  "phases": [
+    {
+      "id": "t-replay-build",
+      "name": "Build",
+      "status": "asks"
+    },
+    {
+      "id": "t-replay-review",
+      "name": "Review",
+      "status": "blocked"
+    }
+  ],
+  "phaseDetails": [
+    {
+      "id": "t-replay-build",
+      "taskId": "t-replay",
+      "name": "Build",
+      "status": "asks",
+      "purpose": "Make the approved design work, with proof for every acceptance case.",
+      "readOnly": false,
+      "baseMoved": false,
+      "needsReview": false,
+      "history": [],
+      "checks": [
+        {
+          "name": "Repository checks",
+          "state": "pass",
+          "commit": "e2b77a10cd34"
+        },
+        {
+          "name": "Recovery journey",
+          "state": "pass",
+          "commit": "e2b77a10cd34"
+        }
+      ],
+      "evidence": [],
+      "waiting": [],
+      "branch": "orchard/replay-approval-build",
+      "baseCommit": "97d003d5e6f7",
+      "run": {
+        "generation": 1,
+        "accountId": "acc-codex",
+        "startedAt": "2026-12-21T21:31:00.000Z",
+        "publication": 1,
+        "endedAt": "2026-12-21T22:10:00.000Z",
+        "ending": "asked"
+      },
+      "save": {
+        "number": 2,
+        "commit": "e2b77a10cd34",
+        "note": "Five stops, each with a restart",
+        "at": "2026-12-21T22:10:00.000Z"
+      }
+    },
+    {
+      "id": "t-replay-review",
+      "taskId": "t-replay",
+      "name": "Review",
+      "status": "blocked",
+      "purpose": "Look for what the build missed and report it.",
+      "readOnly": true,
+      "baseMoved": false,
+      "needsReview": false,
+      "history": [],
+      "checks": [],
+      "evidence": [],
+      "waiting": [],
+      "blockedBy": "Build has to be accepted first."
+    }
+  ],
+  "requests": [
+    {
+      "kind": "clarification",
+      "state": "open",
+      "with": "owner",
+      "version": 1,
+      "wordings": 1,
+      "blocking": true,
+      "attempts": [],
+      "options": [
+        {
+          "responseId": "point-1",
+          "label": "Yes, stop there too",
+          "consequence": "The journey takes a little longer and covers the last gap."
+        },
+        {
+          "responseId": "point-2",
+          "label": "No, five are enough",
+          "consequence": "The sixth point stays untested and is named as a gap."
+        }
+      ],
+      "publication": 1,
+      "account": "acc-codex",
+      "askedAt": "2026-12-21T22:10:00.000Z",
+      "id": "req-point",
+      "taskId": "t-replay",
+      "phaseId": "t-replay-build",
+      "goal": "Cover every point where a restart can lose an approval.",
+      "situation": "The design names five points. The code has a sixth, between the receipt and the message.",
+      "ask": "Should the journey also stop between the receipt and the message?",
+      "recommendation": "Yes, stop there too.",
+      "safeDefault": "The phase waits. Nothing is lost."
+    }
+  ]
+}

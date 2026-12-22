@@ -1,0 +1,68 @@
+{
+  "id": "t-guide",
+  "projectId": "prj-orchard",
+  "title": "Write the first-run guide",
+  "workflow": "Build and review",
+  "updatedAt": "2026-12-21T22:42:00.000Z",
+  "outcome": "Someone new gets from an empty folder to a first accepted result without help.",
+  "design": {
+    "id": "t-guide-design",
+    "title": "Write the first-run guide",
+    "latest": {
+      "number": 1,
+      "text": "# First-run guide\n\n## Outcome\n\nSomeone new reaches a first accepted result alone.\n\n## Scope\n\n- In: signing in, adding a project, one task\n- Out: writing packs\n\n## Acceptance\n\n1. Given an empty folder, when a new person follows the guide, then they accept a result within 20 minutes.\n"
+    },
+    "revisions": [
+      {
+        "number": 1,
+        "author": "Drew",
+        "at": "2026-12-21T22:20:00.000Z"
+      }
+    ]
+  },
+  "phases": [
+    {
+      "id": "t-guide-build",
+      "name": "Build",
+      "status": "blocked"
+    },
+    {
+      "id": "t-guide-review",
+      "name": "Review",
+      "status": "blocked"
+    }
+  ],
+  "phaseDetails": [
+    {
+      "id": "t-guide-build",
+      "taskId": "t-guide",
+      "name": "Build",
+      "status": "blocked",
+      "purpose": "Make the approved design work, with proof for every acceptance case.",
+      "readOnly": false,
+      "baseMoved": false,
+      "needsReview": false,
+      "history": [],
+      "checks": [],
+      "evidence": [],
+      "waiting": [],
+      "blockedBy": "The design is not approved yet."
+    },
+    {
+      "id": "t-guide-review",
+      "taskId": "t-guide",
+      "name": "Review",
+      "status": "blocked",
+      "purpose": "Look for what the build missed and report it.",
+      "readOnly": true,
+      "baseMoved": false,
+      "needsReview": false,
+      "history": [],
+      "checks": [],
+      "evidence": [],
+      "waiting": [],
+      "blockedBy": "Build has to be accepted first."
+    }
+  ],
+  "requests": []
+}

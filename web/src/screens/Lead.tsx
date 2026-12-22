@@ -1,0 +1,156 @@
+import { useState, type ReactNode } from "react";
+import * as paths from "../api/paths.ts";
+import type { Account, Lead, Project, SetLead } from "../api/types.ts";
+import { Inert } from "../text/Text.tsx";
+import { Act, Facts, When, Wait, focusOn } from "../ui/parts.tsx";
+import { useChange, useRead } from "../ui/use.ts";
+import { accountName, count, runWord } from "../ui/words.ts";
+import { Files, LogLines } from "./Files.tsx";
+import { href } from "../ui/route.ts";
+
+const STATUS: Record<Lead["status"], string> = {
+  idle: "Waiting for a question",
+  working: "Looking at a question",
+  stopped: "Stopped",
+};
+
+export function LeadArea({ project }: { project: Project }) {
+  const accounts = useRead(paths.read.accounts).value;
+  const [editing, setEditing] = useState(false);
+  const lead = project.lead;
+  return (
+    <section aria-labelledby="lead">
+      <h2 id="lead" tabIndex={-1}>Project Lead</h2>
+      {lead ? <Current project={project} lead={lead} accounts={accounts} /> : (
+        <p>No Lead. Every question from a worker comes straight to you.</p>
+      )}
+      {editing && accounts
+        ? <Settings project={project} accounts={accounts} close={() => { setEditing(false); focusOn("lead"); }} />
+        : <button type="button" className="btn plain" onClick={() => setEditing(true)}>{lead ? "Change the Lead" : "Choose a Lead"}</button>}
+    </section>
+  );
+}
+
+function Current({ project, lead, accounts }: { project: Project; lead: Lead; accounts: Account[] | undefined }) {
+  const change = useChange();
+  const run = lead.run;
+  return (
+    <>
+      <p className="quiet">Sees a worker’s question before you do. It can answer a routine one or pass it to you. It cannot decide a design, give permission or accept a result.</p>
+      <Facts rows={[
+        ["Account", <Inert text={accountName(accounts, lead.accountId)} />],
+        ["Now", <span className={lead.status === "working" ? "live" : ""}>{STATUS[lead.status]}</span>],
+        ["Starts", lead.startsItself ? "By itself, when a worker asks" : "Only when you tap “Ask the Lead” on a question"],
+        ["Before it needs you", lead.left > 0
+          ? `It may take ${count(lead.left, "more question")}. Anything you do in this project resets the count.`
+          : "It has used its questions. The next ones come to you."],
+        ...(run ? [["Last run", <>
+          {runWord(run)}, started <When at={run.startedAt} />{run.endedAt && <>, ended <When at={run.endedAt} /></>}
+          {run.detail && <>. <Inert text={run.detail} /></>}
+        </>] as [string, ReactNode]] : []),
+      ]} />
+      {lead.detail && <p className="note">New questions skip the Lead for now. <Inert text={lead.detail} /></p>}
+      {lead.status === "working" && run && (
+        <>
+          <Act look="stop" change={change} onAct={() => void change.send(paths.project(project.id) + "/lead/stop", { generation: run.generation }, { say: "The Lead was stopped" })}>
+            Stop the Lead
+          </Act>
+          <p className="quiet">The question it is looking at then comes to you.</p>
+        </>
+      )}
+      <Lazy title="The Lead’s log">{() => <Log id={project.id} />}</Lazy>
+      <Lazy title="The Lead’s notes">{() => <Notes id={project.id} />}</Lazy>
+    </>
+  );
+}
+
+/** Loads what is inside only once it is opened. */
+function Lazy({ title, children }: { title: string; children: () => ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>{title}</summary>
+      <div className="more">{open && children()}</div>
+    </details>
+  );
+}
+
+function Log({ id }: { id: string }) {
+  return <Wait of={useRead(paths.read.leadLog(id))} what="the log">{(lines) => <LogLines lines={lines} />}</Wait>;
+}
+
+function Notes({ id }: { id: string }) {
+  return (
+    <>
+      <p className="quiet">What the Lead wrote down for itself. Workers never get these.</p>
+      <Wait of={useRead(paths.read.leadNotes(id))} what="the notes">
+        {(files) => files.length ? <Files files={files} /> : <p>No notes yet.</p>}
+      </Wait>
+    </>
+  );
+}
+
+function Settings({ project, accounts, close }: { project: Project; accounts: Account[]; close: () => void }) {
+  const change = useChange();
+  const [chosen, setChosen] = useState(project.lead?.accountId ?? "");
+  const [itself, setItself] = useState(project.lead?.startsItself ?? false);
+  const account = accounts.find((a) => a.id === chosen);
+  const never = account?.starts === "ask";
+  const startsItself = Boolean(account) && !never && itself;
+  const save = () => void change.send<Project, SetLead>(
+    paths.project(project.id) + "/lead",
+    { ...(account ? { accountId: account.id } : {}), startsItself },
+    { say: account ? "Lead saved" : "Lead turned off", done: close },
+  );
+  return (
+    <div className="panel">
+      <h3>Who sees questions first?</h3>
+      <fieldset>
+        <legend className="unseen">Account for the Lead</legend>
+        <ul className="plain options">
+          <li><label>
+            <input type="radio" name="lead" checked={chosen === ""} onChange={() => setChosen("")} />
+            <span><b>Nobody</b><small>Every question comes straight to you.</small></span>
+          </label></li>
+          {accounts.map((a) => (
+            <li key={a.id}><label>
+              <input type="radio" name="lead" checked={chosen === a.id} disabled={!a.available} onChange={() => setChosen(a.id)} />
+              <span>
+                <b><Inert text={a.name} /></b>
+                <small>{a.available && "Who pays: "}<Inert text={a.available ? a.pays : (a.why ?? "Not available")} /></small>
+              </span>
+            </label></li>
+          ))}
+        </ul>
+      </fieldset>
+      {account && never && (
+        <p className="note">
+          {account.kind === "claude" ? "On a Claude plan the Lead never starts by itself." : "On this account the Lead never starts by itself."}
+          {" "}Each question comes to you with two choices: ask the Lead, or answer it yourself.
+        </p>
+      )}
+      {account && !never && (
+        <>
+          <label className="tick">
+            <input type="checkbox" checked={itself} onChange={(e) => setItself(e.target.checked)} />
+            <span>A worker’s question may start the Lead</span>
+          </label>
+          <p className="note">
+            {itself ? "When you save this, " : "If you turn this on, "}
+            a worker’s question may start the Lead on <Inert text={account.name} /> without asking you, up to 10 times
+            without an action from you. Who pays: <Inert text={account.pays} />
+          </p>
+          {itself && account.budget === "not_set" && (
+            <p className="note">This account has no budget choice yet, so the Lead will not start by itself until you <a href={href(["accounts"])}>make one</a>.</p>
+          )}
+        </>
+      )}
+      <div className="btns">
+        <Act look="go" change={change} onAct={save}>
+          {!account ? "Save without a Lead" : startsItself ? "Save and let questions start it" : "Save this Lead"}
+        </Act>
+        <button type="button" className="btn plain" onClick={close}>Cancel</button>
+      </div>
+    </div>
+  );
+}

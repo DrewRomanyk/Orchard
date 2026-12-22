@@ -1,0 +1,43 @@
+[
+  {
+    "id": "acc-codex",
+    "name": "Codex",
+    "kind": "codex",
+    "available": true,
+    "budget": "no_limit",
+    "starts": "balanced",
+    "pays": "Your ChatGPT plan. Each run uses its limits.",
+    "reach": "Its own copy of the repository. No network, and none of your other tools."
+  },
+  {
+    "id": "acc-claude",
+    "name": "Claude Code",
+    "kind": "claude",
+    "available": true,
+    "budget": "not_set",
+    "starts": "ask",
+    "pays": "Your Claude plan. Each run uses its limits.",
+    "reach": "Its own copy of the repository. No network, and none of your other tools."
+  },
+  {
+    "id": "acc-google",
+    "name": "Antigravity",
+    "kind": "antigravity",
+    "available": false,
+    "why": "Signed out. Open Antigravity and sign in.",
+    "budget": "not_set",
+    "starts": "balanced",
+    "pays": "Your Google plan.",
+    "reach": "Its own copy of the repository."
+  },
+  {
+    "id": "acc-demo",
+    "name": "Stand-in",
+    "kind": "stand_in",
+    "available": true,
+    "budget": "no_limit",
+    "starts": "balanced",
+    "pays": "Nobody. It is a small script for trying things out.",
+    "reach": "Its own copy of the repository."
+  }
+]

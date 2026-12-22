@@ -1,0 +1,175 @@
+import { useState } from "react";
+import * as paths from "../api/paths.ts";
+import type { NewProject, Project, TaskSummary } from "../api/types.ts";
+import { Inert } from "../text/Text.tsx";
+import { Act, Facts, Field, Title, Wait, When } from "../ui/parts.tsx";
+import { go, href } from "../ui/route.ts";
+import { useChange, useDraft, useRead } from "../ui/use.ts";
+import { count, phaseTone, phaseWord, splitCommand } from "../ui/words.ts";
+import { LeadArea } from "./Lead.tsx";
+
+export function ProjectsPage() {
+  return (
+    <div className="page">
+      <div className="top">
+        <Title name="Projects">Projects</Title>
+        <a className="btn plain" href={href(["projects", "new"])}>New project</a>
+      </div>
+      <Wait of={useRead(paths.read.projects)} what="projects">
+        {(projects) => projects.length === 0 ? (
+          <p>A project is a git repository on this computer. Add one to write its first task.</p>
+        ) : (
+          <ul className="plain rows">
+            {projects.map((p) => (
+              <li key={p.id} className="item">
+                <a className="cover" href={href(["projects", p.id])}><Inert text={p.name} /></a>
+                <p className="quiet"><Inert text={p.repo} /></p>
+                <p className="quiet">{count(p.openTasks, "open task")}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Wait>
+    </div>
+  );
+}
+
+export function ProjectPage({ id }: { id: string }) {
+  const projects = useRead(paths.read.projects);
+  const tasks = useRead(paths.read.tasks(id));
+  return (
+    <Wait of={projects} what="the project">
+      {(all) => {
+        const project = all.find((p) => p.id === id);
+        if (!project) return <div className="page"><Title name="Not found">This project does not exist</Title></div>;
+        return (
+          <div className="page">
+            <p className="crumb"><a href={href(["projects"])}>Projects</a></p>
+            <div className="top">
+              <Title name={project.name}><Inert text={project.name} /></Title>
+              <a className="btn go" href={href(["projects", id, "new"])}>New task</a>
+            </div>
+            <section aria-labelledby="tasks">
+              <h2 id="tasks">Tasks</h2>
+              <Wait of={tasks} what="tasks">
+                {(list) => list.length
+                  ? <ul className="plain rows">{list.map((t) => <TaskRow key={t.id} task={t} />)}</ul>
+                  : <p>No tasks yet. A task is one outcome with a design you approve.</p>}
+              </Wait>
+            </section>
+            <LeadArea project={project} />
+            <section aria-labelledby="about">
+              <h2 id="about">Repository</h2>
+              <Facts rows={[
+                ["Folder", <Inert text={project.repo} />],
+                ["Work starts from", <Inert text={project.base} />],
+                ["Checks", project.checks.length ? (
+                  <ul className="plain">
+                    {project.checks.map((c) => <li key={c.name}><Inert text={c.name} />: <code><Inert text={c.command.join(" ")} /></code></li>)}
+                  </ul>
+                ) : "None. Results will have no checks to back them up."],
+              ]} />
+            </section>
+          </div>
+        );
+      }}
+    </Wait>
+  );
+}
+
+function TaskRow({ task }: { task: TaskSummary }) {
+  return (
+    <li className="item">
+      <a className="cover" href={href(["tasks", task.id])}><Inert text={task.title} /></a>
+      <ol className="trail">
+        {task.phases.map((p) => (
+          <li key={p.id} className={`is-${phaseTone[p.status]}`}><span><Inert text={p.name} />: {phaseWord[p.status].toLowerCase()}</span></li>
+        ))}
+      </ol>
+      <p className="quiet">Changed <When at={task.updatedAt} /></p>
+    </li>
+  );
+}
+
+interface ProjectDraft {
+  name: string;
+  repo: string;
+  base: string;
+  checks: { name: string; line: string }[];
+}
+
+export function NewProjectPage() {
+  const [draft = { name: "", repo: "", base: "main", checks: [{ name: "", line: "" }] }, set] = useDraft<ProjectDraft>("new-project");
+  const [asked, setAsked] = useState(false);
+  const change = useChange();
+  const used = draft.checks.filter((c) => c.name.trim() || c.line.trim());
+  const missing =
+    !draft.name.trim() ? "Give the project a name."
+    : !draft.repo.trim() ? "Enter the folder of the repository."
+    : !draft.base.trim() ? "Enter the branch new work starts from."
+    : used.some((c) => !c.name.trim() || !splitCommand(c.line).length) ? "Every check needs a name and a command."
+    : undefined;
+  const edit = (i: number, next: Partial<ProjectDraft["checks"][number]>) =>
+    set({ ...draft, checks: draft.checks.map((c, n) => (n === i ? { ...c, ...next } : c)) });
+  const save = () => {
+    setAsked(true);
+    if (missing) return;
+    void change.send<Project, NewProject>("/api/projects", {
+      name: draft.name.trim(),
+      repo: draft.repo.trim(),
+      base: draft.base.trim(),
+      checks: used.map((c) => ({ name: c.name.trim(), command: splitCommand(c.line) })),
+    }, {
+      say: "Project added",
+      done: (project) => {
+        set(undefined);
+        go(href(["projects", project.id]));
+      },
+    });
+  };
+  return (
+    <div className="page form">
+      <p className="crumb"><a href={href(["projects"])}>Projects</a></p>
+      <Title name="New project">Add a project</Title>
+      <Field label="Name">
+        {(ids) => <input {...ids} value={draft.name} onChange={(e) => set({ ...draft, name: e.target.value })} />}
+      </Field>
+      <Field label="Repository folder" hint="The full path of a git repository on this computer. Orchard works in its own copy.">
+        {(ids) => <input {...ids} value={draft.repo} placeholder="/Users/you/code/project" spellCheck={false}
+          onChange={(e) => set({ ...draft, repo: e.target.value })} />}
+      </Field>
+      <Field label="Branch new work starts from">
+        {(ids) => <input {...ids} value={draft.base} spellCheck={false} onChange={(e) => set({ ...draft, base: e.target.value })} />}
+      </Field>
+      <fieldset>
+        <legend>Checks</legend>
+        <p className="quiet">
+          Orchard runs these on every saved commit. Each one is a single program with its arguments, so shell signs such
+          as && and | do not work.
+        </p>
+        {draft.checks.map((check, i) => {
+          const words = splitCommand(check.line);
+          return (
+            <div className="check-row" key={i}>
+              <Field label="Check name">
+                {(ids) => <input {...ids} value={check.name} placeholder="tests" onChange={(e) => edit(i, { name: e.target.value })} />}
+              </Field>
+              <Field label="Command">
+                {(ids) => <input {...ids} value={check.line} placeholder="cargo test --locked" spellCheck={false}
+                  onChange={(e) => edit(i, { line: e.target.value })} />}
+              </Field>
+              {words.length > 1 && (
+                <p className="quiet wide">Runs {words.map((w, n) => <span key={n}><code>{w || "(empty)"}</code> </span>)}</p>
+              )}
+            </div>
+          );
+        })}
+        <button type="button" className="btn plain" onClick={() => set({ ...draft, checks: [...draft.checks, { name: "", line: "" }] })}>
+          Add another check
+        </button>
+      </fieldset>
+      {asked && missing && <p className="note bad" role="alert">{missing}</p>}
+      <Act look="go" change={change} onAct={save}>Add project</Act>
+    </div>
+  );
+}
