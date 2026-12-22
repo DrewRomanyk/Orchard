@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Orchard pack.json, format 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "name", "version", "description", "skills", "workflows"],
+  "properties": {
+    "format": { "const": 1 },
+    "name": { "$ref": "#/$defs/name" },
+    "version": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,4})(\\.(0|[1-9][0-9]{0,4})){2}$" },
+    "description": { "type": "string", "pattern": "\\S", "maxLength": 1024 },
+    "skills": {
+      "description": "Folders under skills/, each holding only a SKILL.md.",
+      "type": "array", "maxItems": 64, "uniqueItems": true, "items": { "$ref": "#/$defs/name" }
+    },
+    "workflows": {
+      "description": "Folders under workflows/, each holding only workflow.json and design.md.",
+      "type": "array", "maxItems": 32, "uniqueItems": true, "items": { "$ref": "#/$defs/name" }
+    },
+    "leadSkill": {
+      "description": "The one of these skills that is for a project's Lead.",
+      "$ref": "#/$defs/name"
+    }
+  },
+  "$defs": {
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" }
+  }
+}

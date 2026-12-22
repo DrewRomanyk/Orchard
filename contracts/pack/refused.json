@@ -1,0 +1,22 @@
+[
+  { "why": "a skill outside the folder", "file": "pack.json", "change": { "skills": ["../secrets"] } },
+  { "why": "a workflow outside the folder", "file": "pack.json", "change": { "workflows": ["../../etc"] } },
+  { "why": "a name that is a path", "file": "pack.json", "change": { "name": "a/b" } },
+  { "why": "one skill twice", "file": "pack.json", "change": { "skills": ["write-changelog", "write-changelog"] } },
+  { "why": "an unknown field", "file": "pack.json", "change": { "install": "./setup.sh" } },
+  { "why": "a newer format", "file": "pack.json", "change": { "format": 2 } },
+  { "why": "a version without three numbers", "file": "pack.json", "change": { "version": "latest" } },
+  { "why": "an empty description", "file": "pack.json", "change": { "description": " " } },
+  { "why": "a Lead skill that is not a name", "file": "pack.json", "change": { "leadSkill": ["write-changelog"] } },
+  { "why": "a workflow that approves itself", "file": "workflow.json", "change": { "approved": true } },
+  { "why": "no phases", "file": "workflow.json", "change": { "phases": [] } },
+  { "why": "a phase without proof", "file": "workflow.json", "change": { "phases": [
+    { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [] }
+  ] } },
+  { "why": "a phase that names an account", "file": "workflow.json", "change": { "phases": [
+    { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists.", "account": "mine" }
+  ] } },
+  { "why": "a phase that does not say if it may change files", "file": "workflow.json", "change": { "phases": [
+    { "name": "Write", "purpose": "Write it.", "skills": [], "proof": "It exists." }
+  ] } }
+]

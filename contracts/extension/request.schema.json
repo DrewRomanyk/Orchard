@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "What Orchard writes to an extension's standard input, format 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "revision", "items"],
+  "properties": {
+    "format": { "const": 1 },
+    "revision": { "type": "string", "pattern": "^[A-Za-z0-9._/-]{1,64}$" },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "input"],
+        "properties": {
+          "name": { "type": "string", "pattern": "\\S", "maxLength": 100 },
+          "input": { "description": "Defined by each extension." }
+        }
+      }
+    }
+  }
+}

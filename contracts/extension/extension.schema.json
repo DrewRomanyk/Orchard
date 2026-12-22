@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Orchard extension.json, format 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "name", "version", "description", "command", "observes", "reports", "timeLimitSeconds"],
+  "properties": {
+    "format": { "const": 1 },
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+    "version": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,4})(\\.(0|[1-9][0-9]{0,4})){2}$" },
+    "description": { "type": "string", "pattern": "\\S", "maxLength": 1024 },
+    "command": {
+      "description": "Program and arguments, never a shell string. ./name is a file in this folder.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "string", "pattern": "\\S", "maxLength": 200,
+        "if": { "pattern": "[/\\\\]" },
+        "then": { "pattern": "^\\./", "not": { "pattern": "(^|/)\\.\\.(/|$)" } }
+      }
+    },
+    "observes": { "$ref": "#/$defs/kind" },
+    "reports": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/kind",
+        "not": { "enum": [
+          "head_changed", "resync", "merged", "closed", "revision_observed", "revision_published",
+          "exposure_changed", "guardrail_changed", "comment_added", "review_submitted"
+        ] }
+      }
+    },
+    "timeLimitSeconds": { "type": "integer", "minimum": 1, "maximum": 3600 }
+  },
+  "$defs": {
+    "kind": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" }
+  }
+}
