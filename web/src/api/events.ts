@@ -1,4 +1,6 @@
 export interface ServerEvent {
+  /** Absent for an ordinary message. */
+  name?: string;
   id?: string;
   data: string;
 }
@@ -7,6 +9,7 @@ export interface ServerEvent {
 export function eventReader(): (chunk: string) => ServerEvent[] {
   let buffer = "";
   let id: string | undefined;
+  let name: string | undefined;
   let data: string[] = [];
   return (chunk) => {
     buffer += chunk;
@@ -16,8 +19,9 @@ export function eventReader(): (chunk: string) => ServerEvent[] {
       const line = buffer.slice(0, m.index);
       buffer = buffer.slice(m.index + m[0].length);
       if (line === "") {
-        if (data.length) events.push({ ...(id === undefined ? {} : { id }), data: data.join("\n") });
+        if (data.length) events.push({ ...(name ? { name } : {}), ...(id === undefined ? {} : { id }), data: data.join("\n") });
         id = undefined;
+        name = undefined;
         data = [];
         continue;
       }
@@ -25,6 +29,7 @@ export function eventReader(): (chunk: string) => ServerEvent[] {
       const field = colon < 0 ? line : line.slice(0, colon);
       const value = colon < 0 ? "" : line.slice(colon + 1).replace(/^ /, "");
       if (field === "data") data.push(value);
+      else if (field === "event") name = value;
       else if (field === "id" && !value.includes("\0")) id = value;
     }
     return events;

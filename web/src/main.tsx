@@ -1,11 +1,12 @@
 import { createRoot } from "react-dom/client";
 import { Host } from "./api/host.ts";
 import { App } from "./app.tsx";
-import { takeCode } from "./ui/route.ts";
+import { follow, takeCode } from "./ui/route.ts";
 import "./styles.css";
 
 const code = takeCode();
-const host = new Host();
+follow();
+const host = new Host({ tabs: new BroadcastChannel("orchard") });
 void host.open(code);
 addEventListener("hashchange", () => {
   const later = takeCode();

@@ -9,7 +9,7 @@ import { splitCommand } from "../../src/ui/words.ts";
 
 test("events are read the same however the bytes are cut", () => {
   const stream = ': hello\r\n\r\nid: 1\r\ndata: {"a":1}\r\n\r\nevent: x\nid: 2\ndata: one\ndata: two\n\nid: 3\ndata: cut off';
-  const expected = [{ id: "1", data: '{"a":1}' }, { id: "2", data: "one\ntwo" }];
+  const expected = [{ id: "1", data: '{"a":1}' }, { name: "x", id: "2", data: "one\ntwo" }];
   for (let size = 1; size <= stream.length; size++) {
     const read = eventReader();
     const got = [];
@@ -27,7 +27,10 @@ test("a comparison rebuilds both texts", () => {
     assert.equal(lines.filter((l) => l.kind !== "added").map((l) => l.text).join("\n"), before);
     assert.equal(lines.filter((l) => l.kind !== "removed").map((l) => l.text).join("\n"), after);
   }
-  assert.ok(compare("x\n".repeat(5000), "y\n".repeat(5000)).length > 9000);
+  const [long, other] = [Array.from({ length: 150_000 }, (_, i) => `a${i}`).join("\n"), Array.from({ length: 150_000 }, (_, i) => `b${i}`).join("\n")];
+  const started = performance.now();
+  assert.equal(condense(compare(long, other)).length, 300_000);
+  assert.ok(performance.now() - started < 1500);
 });
 
 test("a condensed comparison keeps the heading above a change", () => {
