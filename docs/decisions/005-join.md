@@ -1,0 +1,33 @@
+# 005 · What happens in which order
+
+Decided while joining the MVP Host, not yet accepted by Drew. The [plan](../proposals/mvp/README.md) says what the parts promise together. This records the order that keeps the promise when the Host dies in between, and what was left open.
+
+**The database decides, git and processes follow.** Each step leaves something that the next start can recognize and finish.
+
+| Step | Order |
+|---|---|
+| Start or continue | Worker in the store, private copy, guard, the guard's process group in the store, then the agent |
+| Save, ask, finish | Commit object, then the save with its receipt, then the branch in Orchard's copy |
+| End | Ending in the store, which cuts the run off. Then the process is confirmed gone, its edits are set aside, that is recorded, and the folder goes. |
+| Accept | Decision in the store, then the branch in the owner's repository, then a record that it is there. Orchard tries again every minute until it is. |
+| Check | Attempt in the store, then a fresh copy, then the result. A new start runs an unfinished one again. |
+
+A start of the Host finishes these for the last one and starts no agent. It listens only after that. A lock on the data folder keeps a second Host away. The [journey](../../journeys/killed-host.rs) kills the Host between all of these.
+
+**One change of the owner at a time.** The store compares what was on screen in its own transaction. The Host still takes these one after another, so that a worker the store just made is looked after before anyone can stop it.
+
+**The guard ends last.** An agent can leave programs running. If the guard ended with the agent and the Host died at that moment, the next Host could not tell those programs from strangers. So the guard stops them itself. If it cannot see them, it ends its whole group and itself. What the Host saw outside the group and could not stop is kept in the store and tried again. A program that detaches itself between two looks is not found.
+
+**A worker cannot finish past a message it never got.** A note, an answer or a new approval that arrived a moment ago counts before the result. Saving is never refused for this.
+
+**Orchard starts no worker by itself.** A question may start the Lead under the store's rule. After a stop, a failure or a usage limit, the owner decides.
+
+**A run that never read its brief says so.** An agent can talk and end well without Orchard's tools. Its run then ends as failed, with "The agent never reached Orchard."
+
+**The demo is the real thing with another agent.** `--demo` uses a temporary project and stand-ins that follow [scripts](../../crates/host/demo/scripts). They are shown as a stand-in everywhere. The account exists only with that option.
+
+Left open:
+
+- Checks have no network and no loopback, so a test that opens a port fails there. A project's checks should be separate commands. Then one that cannot run here is visible and does not hide the others.
+- Downloads that a check needs have to be put into `prepared/<project ID>` in the data folder by hand, laid out like `~/.cache`.
+- A question that waited for a Lead when the Host died goes to the owner when its time is up.

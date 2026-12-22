@@ -17,6 +17,7 @@ Run these in `web`, each after `mise exec --`.
 | `npm run dev` | Opens the page and sends `/api` to the Host at `ORCHARD_HOST`, by default `http://orchard.localhost:4777` |
 | `npm run typecheck`, `npm test`, `npm run build` | The checks that `scripts/check.mjs` runs |
 | `npm run test:browser` | Builds, then runs every journey at desktop and phone size against the mock |
+| `npm run test:host` | Builds everything, then walks the main path against the real Host with a stand-in agent |
 
 ## Rules
 
