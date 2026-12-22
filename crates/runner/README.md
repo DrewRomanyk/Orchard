@@ -157,14 +157,15 @@ UV_CACHE_DIR=<prepared>/uv uv run --python 3.13.12 --locked scripts/check-contra
 
 `CheckRoom::use_prepared` copies it into the output folder of each check. For this repository that is 5 MB. A check that needs something new fails until the owner prepares again.
 
-### Orchard's own check
+### Orchard's own checks
 
-Tried on 2026-12-22 on a clean copy of this branch, through run-checks, with prepared downloads and `loopback`. The repository check, both `uv` scripts, formatting, clippy and the build work. These cannot pass inside the sandbox, because macOS does not let a sandboxed program start another sandbox, and because `ps` needs rights that a sandboxed program cannot get:
+[First tasks](../../docs/first-tasks/README.md) names the checks that Orchard's own project gets, and which test files are left out of them and why. `scripts/check.mjs` as a whole cannot pass in the sandbox, and passing outside proves nothing about the inside. So after a change to the sandbox, the tests or that list, commit it and run:
 
-- `tests/sandbox.rs`, `tests/programs.rs`, `tests/checks.rs` and `tests/process.rs` of the runner
-- journeys of the Host that start workers or checks, such as `killed-host`
+```sh
+mise exec -- cargo test -p orchard-runner --test self_check -- --ignored --nocapture
+```
 
-So `scripts/check.mjs` as a whole cannot pass there. [First tasks](../../docs/first-tasks/README.md) names what runs there and what is left out.
+It reads the commands from that page and runs each as the Host does, without `loopback`. It does not start the Host. If the Host changes how it runs a check, change [`tests/self_check.rs`](tests/self_check.rs) too.
 
 ## Packages
 
@@ -179,4 +180,4 @@ They bring in `bitflags`, `errno`, `itoa`, `libc`, `memchr`, `proc-macro2`, `quo
 
 ## Tests
 
-`cargo test -p orchard-runner` needs Git and Node, and no network or agent tool. [Samples](tests/samples/README.md) of tool output say whether they were recorded or written from documentation. [`tests/real.rs`](tests/real.rs) starts a real tool and [`tests/self_check.rs`](tests/self_check.rs) runs a project's checks in the sandbox. Both only run by hand. So does the one test in [`tests/programs.rs`](tests/programs.rs) that needs Codex, which asks no model.
+`cargo test -p orchard-runner` needs Git and Node, and no network or agent tool. [Samples](tests/samples/README.md) of tool output say whether they were recorded or written from documentation. [`tests/real.rs`](tests/real.rs) starts a real tool and [`tests/self_check.rs`](tests/self_check.rs) runs Orchard's own checks in the sandbox. Both only run by hand. So does the one test in [`tests/programs.rs`](tests/programs.rs) that needs Codex, which asks no model.

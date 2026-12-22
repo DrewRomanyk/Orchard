@@ -39,7 +39,7 @@ Give Orchard's own project these checks.
 | `held-checks` | The same, and `ps` |
 | `right-repository` | The same |
 | `real` | A real agent tool. Only started by hand. |
-| `self_check` | Minutes, and prepared downloads. Only started by hand. |
+| `self_check` | The network, and to start a sandbox. Only started by hand. |
 
 The browser tests are left out too, because they need a browser and a local port.
 
@@ -48,6 +48,12 @@ So before you merge a branch, run everything yourself in that branch:
 ```sh
 mise exec -- npm ci --prefix web
 mise exec -- node scripts/check.mjs
+```
+
+**After a change to the sandbox, to the tests or to the lists above,** commit it and run the table the way Orchard does. Outside the sandbox everything can pass while a check inside it fails. This takes a few minutes. It prepares its own downloads with the commands below, runs each check in the same sandbox with new folders, and prints a result for each.
+
+```sh
+mise exec -- cargo test -p orchard-runner --test self_check -- --ignored --nocapture
 ```
 
 ### Prepare the downloads once
