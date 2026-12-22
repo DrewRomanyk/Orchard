@@ -6,14 +6,31 @@ import { Act, Facts, Quote, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useSeenEnd } from "../ui/use.ts";
-import { accountName, count, howItEnded, messageWord, short } from "../ui/words.ts";
+import { accountName, count, howItEnded, list, messageWord, short } from "../ui/words.ts";
 import { accountsChanged, approved, designChanged, instructions, terms } from "./facts.ts";
 import { logOf } from "./Log.tsx";
 import type { TaskView } from "./Task.tsx";
 
+/** The accepted results of earlier phases that the next worker is told about. */
+function handedOn(task: Task, phase: Phase) {
+  return phase.earlier.flatMap((id) => {
+    const from = task.phaseDetails.find((p) => p.result?.id === id);
+    return from ? [{ id, from: from.name, at: from.result!.decision?.at ?? from.result!.at }] : [];
+  });
+}
+type HandedOn = ReturnType<typeof handedOn>;
+
+function earlierChanged(was: HandedOn, now: HandedOn): string {
+  const other = [...now, ...was].filter((r) => !was.some((w) => w.id === r.id) || !now.some((n) => n.id === r.id));
+  return `what it is told about: ${list([...new Set(other.map((r) => r.from))])} has another result`;
+}
+
 function what(account: Account | undefined, task: Task, phase?: Phase): [string, ReactNode][] {
   const { publication } = task.design;
   return [
+    ...(phase?.earlier.length ? [["Is told about", <ul className="plain">{handedOn(task, phase).map((r) => (
+      <li key={r.id}>The result of <Inert text={r.from} />, accepted <When at={r.at} /></li>
+    ))}</ul>]] as [string, ReactNode][] : []),
     ...(phase && !phase.run && phase.baseCommit ? [["Starts at", <>Commit <code>{short(phase.baseCommit)}</code></>]] as [string, ReactNode][] : []),
     ["Works from", publication ? <>Design r{publication.revision}, approved <When at={publication.at} /></> : "Nothing approved yet"],
     ...(account ? [["Who pays", <Inert text={account.pays} />], ["Can reach", <Inert text={account.reach} />]] as [string, ReactNode][] : []),
@@ -45,6 +62,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     save: phase.save && { number: phase.save.number, commit: phase.save.commit, note: phase.save.note },
     aside: last?.setAside,
     kept: last?.kept,
+    earlier: handedOn(task, phase),
     needsReview: phase.needsReview,
     waiting: instructions(phase.waiting),
     accounts: accounts.map(terms),
@@ -55,6 +73,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     save: (was, now) => (was && now ? `the newest save, from save ${was.number} to save ${now.number}` : "what is saved"),
     aside: "the edits that were set aside",
     kept: "the folder that was kept",
+    earlier: earlierChanged,
     needsReview: "whether you have to look at its log",
     waiting: "what the next worker is told",
     accounts: accountsChanged,
@@ -133,7 +152,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       <Act look="go" change={change} shown={shown} off={off} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === chosen);
         if (!was.design || !was.base || !on) return;
-        const start = { accountId: on.id, publication: was.design.number, generation: was.worker?.generation ?? 0, baseCommit: was.base, waiting: was.waiting.map((m) => m.id) };
+        const start = { accountId: on.id, publication: was.design.number, generation: was.worker?.generation ?? 0, baseCommit: was.base, earlier: was.earlier.map((r) => r.id), waiting: was.waiting.map((m) => m.id) };
         const then = { say: `${phase.name} is working on ${on.name}`, shows: paths.read.task(task.id), focus: `phase-${phase.id}` };
         if (!was.worker) return void change.send<Task, Start>(paths.phase(phase.id) + "/start", start, then);
         void change.send<Task, Continue>(paths.phase(phase.id) + "/continue", {

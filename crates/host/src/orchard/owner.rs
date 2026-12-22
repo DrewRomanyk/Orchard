@@ -3,6 +3,8 @@
 //! The store compares what was on screen and makes the change. What it does not compare yet is
 //! compared here first, and `owner_turn` keeps other changes of the owner out in between.
 
+use std::collections::BTreeSet;
+
 use orchard_core::{Budget as Spending, handoff::Blocked, phase::Blocker, question::Refused};
 use orchard_runner::Commit;
 use orchard_store::{
@@ -148,6 +150,16 @@ fn same_base(view: &TaskView, position: usize, head: Option<String>, shown: &str
         Some(_) => Err(outdated("The commit this would start from has changed.")),
         None => Err(refused(No::PhaseBlocked(Blocker::PreviousPhase))),
     }
+}
+
+/// The results the owner saw have to be exactly those that the worker will be told about.
+fn same_earlier(view: &TaskView, position: usize, shown: &[Id]) -> Reply<()> {
+    let snapshot = brief::snapshot(view)?;
+    let told = brief::told_about(view, position, &snapshot).map(|(.., result)| &result.id);
+    if told.collect::<BTreeSet<_>>() == shown.iter().collect() {
+        return Ok(());
+    }
+    Err(outdated("An earlier phase has another result now."))
 }
 
 impl Orchard {
@@ -552,12 +564,13 @@ impl OwnerDesk for Orchard {
                 return Err(outdated("This phase has had a worker."));
             }
             same_base(&view, position, head, &start.base_commit)?;
-            brief::snapshot(&view)?;
+            same_earlier(&view, position, &start.earlier)?;
             account
         };
         let order = self.order(&account, start.publication);
         let waiting = messages(&start.waiting)?;
-        let done = (self.store).start(tap, phase, &start.base_commit, &waiting, order);
+        let (base, earlier) = (&start.base_commit, &start.earlier);
+        let done = (self.store).start(tap, phase, base, earlier, &waiting, order);
         if let Did::Now(handed) = did(done.await?)? {
             self.launch(handed.worker, account.id);
         }
@@ -567,11 +580,11 @@ impl OwnerDesk for Orchard {
     async fn resume(&self, owner: &str, phase: &str, resume: Continue) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &resume.request_id);
-        let task = self.task_of(phase).await?;
+        let (view, position) = self.phase_in_task(phase).await?;
         let account = if self.store.was_made(tap).await? {
             self.account(&resume.account_id).await?
         } else {
-            brief::snapshot(&self.task_view(&task).await?)?;
+            same_earlier(&view, position, &resume.earlier)?;
             self.usable(&resume.account_id).await?
         };
         let waiting = messages(&resume.waiting)?;
@@ -581,13 +594,14 @@ impl OwnerDesk for Orchard {
             save: resume.save,
             set_aside: resume.set_aside.as_deref(),
             reviewed: resume.reviewed,
+            earlier: &resume.earlier,
             waiting: &waiting,
         };
         let order = self.order(&account, resume.publication);
         if let Did::Now(handed) = did(self.store.resume(tap, phase, shown, order).await?)? {
             self.launch(handed.worker, account.id);
         }
-        self.full_task(&task).await
+        self.full_task(&view.summary.id).await
     }
 
     async fn stop(&self, owner: &str, phase: &str, stop: Stop) -> Reply<Task> {
@@ -680,13 +694,15 @@ impl OwnerDesk for Orchard {
         let own = show::branch_name(&view.summary, position);
         let other = add.branch == show::other_name(&own, &add.result_id);
         let shown = result.is_some_and(|r| r.id == add.result_id);
-        if !(shown && (other || add.branch == own)) {
+        let tap = tap(owner, &add.request_id);
+        let holder = show::holder(&view.summary, position, &self.around(None).await?);
+        let offered = shown && (other || add.branch == holder);
+        if !offered && !self.store.was_made(tap).await? {
             return Err(Refusal::new(
                 Problem::Outdated,
                 "This is not the accepted result any more, or its branch has another name.",
             ));
         }
-        let tap = tap(owner, &add.request_id);
         let retry = self.store.retry_branch(tap, &add.result_id, &add.branch);
         if matches!(did(retry.await?)?, Did::Now(())) {
             let name = other.then_some(&*add.branch);

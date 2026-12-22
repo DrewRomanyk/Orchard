@@ -417,9 +417,329 @@ fn trying_again_is_one_tap_for_one_result() {
     assert_eq!(there, first);
 }
 
-/// Calls a tool as the agent of the first worker of a phase would. The agent itself hangs.
+/// The sweep of a Host that just started and the owner's taps want to add the same results, each
+/// under another name. Whoever comes second finds the work done.
+#[test]
+fn a_tap_and_the_sweep_never_add_one_result_under_two_names() {
+    let place = Place::new();
+    place.script(
+        "implement",
+        "write quiet.txt Hush.\ncall finish_phase {\"summary\": \"Quiet\", \"gaps\": []}\nfinish\n",
+    );
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let tasks = ["One", "Two", "Three", "Four", "Five", "Six"].map(|title| {
+        let task = orchard.add_task(&project, title);
+        orchard.start_phase(&task, BUILD);
+        orchard.until_status(&task, BUILD, "result");
+        task
+    });
+    place.git(&["branch", "orchard", "main"]);
+    let missing = tasks.map(|task| orchard.accept(&task, BUILD, false));
+    orchard.stop();
+    place.git(&["branch", "-D", "orchard"]);
+    let orchard = Orchard::start(&place);
+    std::thread::scope(|scope| {
+        for view in &missing {
+            for name in ["branch", "otherName"] {
+                let (path, body) = retry(view, name);
+                let orchard = &orchard;
+                // One that comes after the other name was used is too late, which is fine.
+                scope.spawn(move || orchard.try_tap(&path, &body).unwrap());
+            }
+        }
+    });
+    for view in &missing {
+        let (usual, other) = (retry(view, "branch").1, retry(view, "otherName").1);
+        let names = [text(&usual["branch"]), text(&other["branch"])];
+        let there =
+            names.map(|name| place.git(&["branch", "--list", "--format=%(refname:short)", name]));
+        let view = orchard.task(text(&view["id"]));
+        let delivery = &phase(&view, BUILD)["delivery"];
+        assert_eq!(delivery["state"], "delivered");
+        assert_eq!(there.concat(), text(&delivery["branch"]), "{there:?}");
+    }
+}
+
+/// The accepted work is where the owner had it put, and what comes after it goes there too.
+#[test]
+fn later_work_goes_to_the_branch_that_holds_the_earlier_one() {
+    let place = Place::new();
+    place.script(
+        "implement",
+        r#"
+call get_brief {}
+call take_messages {}
+append quiet.txt Hush.
+call finish_phase {"summary": "Quiet", "gaps": [], "handled": "$ids"}
+finish
+"#,
+    );
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = &orchard.add_task(&project, "Quiet hours");
+    let at = |name: &str| place.git(&["rev-parse", &format!("refs/heads/{name}")]);
+    let same = |view: &Value, name: &str| {
+        let done = phase(view, BUILD);
+        let there = json!({ "state": "delivered", "branch": name });
+        assert_eq!((&done["delivery"], &done["branch"]), (&there, &json!(name)));
+        assert_eq!(at(name), text(&done["result"]["commit"]));
+    };
+    let again = |orchard: &Orchard, accepted: &Value| {
+        reopen(orchard, accepted, BUILD);
+        orchard.until_status(task, BUILD, "continue");
+        orchard.resume(task, BUILD);
+        orchard.until_status(task, BUILD, "result")
+    };
+    let main = at("main");
+    orchard.start_phase(task, BUILD);
+    let view = orchard.until_status(task, BUILD, "result");
+    let usual = &text(&phase(&view, BUILD)["branch"]).to_owned();
+    place.git(&["branch", usual, "main"]);
+    let view = orchard.accept(task, BUILD, false);
+    assert_eq!(phase(&view, BUILD)["branch"], usual.as_str());
+
+    // Somebody even has the other name, until they give theirs another one.
+    let (path, mut first) = retry(&view, "branch");
+    first["requestId"] = new_id().into();
+    orchard.tap(&path, &first);
+    let (path, body) = retry(&view, "otherName");
+    let second = text(&body["branch"]);
+    place.git(&["branch", second, "main"]);
+    let view = orchard.tap(&path, &body);
+    assert_eq!(phase(&view, BUILD)["delivery"]["state"], "failed");
+    assert_eq!(phase(&view, BUILD)["branch"], usual.as_str());
+    place.git(&["branch", "-m", second, "theirs"]);
+    let view = orchard.tap(&path, &body);
+    same(&view, second);
+    // The answer to an earlier tap got lost. A new tap on that old name comes too late.
+    same(&orchard.tap(&path, &first), second);
+    first["requestId"] = new_id().into();
+    assert_eq!(orchard.refused(&path, &first).0, 409);
+
+    orchard.stop();
+    let orchard = Orchard::start(&place);
+    same(&orchard.task(task), second);
+    let view = again(&orchard, &view);
+    assert_eq!(phase(&view, BUILD)["branch"], second);
+    let view = orchard.accept(task, BUILD, false);
+    same(&view, second);
+    // And the one after that, which the sweep adds once the way is free.
+    again(&orchard, &view);
+    place.git(&["checkout", "-q", second]);
+    let view = orchard.accept(task, BUILD, false);
+    let delivery = &phase(&view, BUILD)["delivery"];
+    assert_eq!(
+        (&delivery["state"], &delivery["branch"]),
+        (&json!("failed"), &json!(second))
+    );
+    assert!(text(&delivery["why"]).contains("checked out"), "{delivery}");
+    place.git(&["checkout", "-q", "main"]);
+    orchard.stop();
+    let orchard = Orchard::start(&place);
+    orchard.until(task, BUILD, |phase| {
+        phase["delivery"]["state"] == "delivered"
+    });
+    let view = orchard.task(task);
+    same(&view, second);
+
+    // Somebody went on from there, so this result gets a name of its own. That holds the work now.
+    let tree = format!("{second}^{{tree}}");
+    let theirs = place.git(&["commit-tree", "-p", second, "-m", "Mine", &tree]);
+    place.git(&["update-ref", &format!("refs/heads/{second}"), &theirs]);
+    again(&orchard, &view);
+    let view = orchard.accept(task, BUILD, false);
+    assert_eq!(phase(&view, BUILD)["delivery"]["branch"], second);
+    let (path, body) = retry(&view, "otherName");
+    let third = text(&body["branch"]);
+    assert_ne!(third, second);
+    let view = orchard.tap(&path, &body);
+    same(&view, third);
+    again(&orchard, &view);
+    same(&orchard.accept(task, BUILD, false), third);
+    assert_eq!(
+        [at(usual), at("theirs"), at(second)],
+        [main.clone(), main, theirs]
+    );
+}
+
+/// The owner takes an accepted result back. No later phase has done anything yet.
+fn reopen(orchard: &Orchard, view: &Value, name: &str) -> Value {
+    let done = phase(view, name);
+    let body = json!({
+        "resultId": done["result"]["id"], "publication": 1, "undoes": [], "closes": [],
+        "saves": [], "note": "That was wrong. Look again.",
+    });
+    orchard.tap(&at(done, "reopen"), &body)
+}
+
+const EVIDENCE: &str = "Check the evidence";
+const BEHAVIOR: &str = "Challenge the behavior";
+
+/// The steps of a reviewer that reads the messages, saves, claims this and proposes its result.
+fn reviews(claims: &[&str]) -> String {
+    let claims = claims.iter().map(|claim| claims_now(claim));
+    format!(
+        "call take_messages {{}}\ncall save_progress {{\"note\": \"Read it\", \"handled\": \
+         \"$ids\"}}\n{}call finish_phase {{\"summary\": \"Read it all\", \"gaps\": []}}\nfinish\n",
+        claims.collect::<String>()
+    )
+}
+
+fn claims_now(claim: &str) -> String {
+    let evidence = json!({ "claim": claim, "method": "Read it", "observed": "One case" });
+    format!("call attach_evidence {evidence}\n")
+}
+
+/// A review of the evidence with these runs. Every other reviewer hangs.
+fn a_review(runs: &[String]) -> (Place, Orchard, String) {
+    let place = Place::new();
+    let runs = (1..).zip(runs);
+    let runs = runs.map(|(n, steps)| format!("== run {n}\n{steps}\n"));
+    place.script("check-the-evidence", &runs.collect::<String>());
+    place.script("default", "hang\n");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task_with(&project, "Quiet hours", "engineering/council-review");
+    (place, orchard, task)
+}
+
+/// A review leaves no files, so its replacement has the same commit. The next worker must not
+/// start on a result that the owner never saw.
+#[test]
+fn a_start_is_for_the_earlier_results_on_screen() {
+    let (place, orchard, task) = a_review(&[reviews(&[])]);
+    let script = format!("== run 1\nhang\n== run 2\n{}", reviews(&[]));
+    place.script("challenge-the-behavior", &script);
+    let accept = |name: &str| {
+        orchard.until_status(&task, name, "result");
+        orchard.accept(&task, name, false)
+    };
+    let replaced = |view: &Value| {
+        reopen(&orchard, view, EVIDENCE);
+        orchard.until_status(&task, EVIDENCE, "continue");
+        orchard.resume(&task, EVIDENCE);
+        accept(EVIDENCE)
+    };
+    let result = |view: &Value| phase(view, EVIDENCE)["result"]["id"].clone();
+
+    orchard.start_phase(&task, EVIDENCE);
+    let one = accept(EVIDENCE);
+    let (path, old) = start(&one, BEHAVIOR);
+    let two = replaced(&one);
+    let (_, new) = start(&two, BEHAVIOR);
+    assert_ne!(result(&one), result(&two));
+    assert_eq!(new["earlier"], json!([result(&two)]));
+    let mut as_new = old.clone();
+    as_new["earlier"] = new["earlier"].clone();
+    assert_eq!(as_new, new, "nothing else tells them apart");
+    let mut none = new.clone();
+    none["earlier"] = json!([]);
+    for stale in [&old, &none] {
+        assert_eq!(orchard.refused(&path, stale).0, 409, "{stale}");
+    }
+    assert!(phase(&orchard.task(&task), BEHAVIOR)["run"].is_null());
+
+    // The same for a worker that goes on where another one ended.
+    orchard.tap(&path, &new);
+    let stop = at(phase(&two, BEHAVIOR), "stop");
+    orchard.tap(&stop, &json!({ "generation": 1 }));
+    let stopped = orchard.until_status(&task, BEHAVIOR, "stopped");
+    let (path, old) = resume(&stopped, BEHAVIOR);
+    let three = replaced(&stopped);
+    let (_, new) = resume(&three, BEHAVIOR);
+    assert_eq!(new["earlier"], json!([result(&three)]));
+    assert_eq!(orchard.refused(&path, &old).0, 409);
+    orchard.tap(&path, &new);
+
+    // The second reviewer is not told about the first review, so its Start does not name that.
+    let view = accept(BEHAVIOR);
+    let (_, third) = start(&view, "Challenge the design");
+    assert_eq!(third["earlier"], json!([result(&three)]));
+}
+
+/// What a worker claimed for a result that the owner took back says nothing about the next one,
+/// also if both have the same commit.
+#[test]
+fn evidence_of_a_withdrawn_result_does_not_count_for_its_replacement() {
+    // Its last save is the withdrawn one until it saves itself. Then it asks a question.
+    let asks = format!(
+        "{}call take_messages {{}}\ncall save_progress {{\"note\": \"Again\", \"handled\": \
+         \"$ids\"}}\n{}call request_help {{\"kind\": \"clarification\", \"goal\": \"Check it\", \
+         \"situation\": \"Two notes differ.\", \"ask\": \"Which one counts?\", \"blocking\": true, \
+         \"safeDefault\": \"Wait.\"}}\nfinish\n",
+        claims_now("Too early"),
+        claims_now("Safe"),
+    );
+    let (place, orchard, task) = a_review(&[
+        reviews(&["Unsafe", "Read twice"]),
+        asks,
+        reviews(&["Read twice"]),
+        reviews(&["Sent back"]),
+        reviews(&["Overtaken"]),
+        reviews(&["Safe"]),
+    ]);
+    let result = || orchard.until_status(&task, EVIDENCE, "result");
+    let go_on = || {
+        orchard.until_status(&task, EVIDENCE, "continue");
+        orchard.resume(&task, EVIDENCE);
+    };
+    let accept = || {
+        result();
+        orchard.accept(&task, EVIDENCE, false)
+    };
+    let current = |view: &Value| -> Vec<String> {
+        let all = phase(view, EVIDENCE)["evidence"].as_array().unwrap().iter();
+        let current = all.filter(|one| one["current"] == true);
+        current.map(|one| text(&one["claim"]).into()).collect()
+    };
+
+    orchard.start_phase(&task, EVIDENCE);
+    let view = accept();
+    assert_eq!(current(&view), ["Unsafe", "Read twice"]);
+    let view = reopen(&orchard, &view, EVIDENCE);
+    assert_eq!(current(&view), [""; 0]);
+    go_on();
+    let view = orchard.until_status(&task, EVIDENCE, "asks");
+    assert_eq!(current(&view), ["Safe"]);
+    let (path, mut body) = answer(&view, open_question(&view));
+    body.as_object_mut().unwrap().remove("responseId");
+    body["note"] = "The newer one.".into();
+    orchard.tap(&path, &body);
+
+    // What was found before the question is about the same attempt. The rest is attached again.
+    go_on();
+    let view = accept();
+    assert_eq!(current(&view), ["Safe", "Read twice"]);
+    let all = phase(&view, EVIDENCE)["evidence"].as_array().unwrap();
+    assert_eq!(all.len(), 4, "the refused one is not there: {all:?}");
+
+    // The same for a result that was sent back, and for one that a note from the owner overtook.
+    reopen(&orchard, &view, EVIDENCE);
+    go_on();
+    let view = result();
+    assert_eq!(current(&view), ["Sent back"]);
+    let (path, mut body) = decide(&view, EVIDENCE, "send_back");
+    body["note"] = "Look closer.".into();
+    assert_eq!(current(&orchard.tap(&path, &body)), [""; 0]);
+    go_on();
+    let view = result();
+    assert_eq!(current(&view), ["Overtaken"]);
+    let (path, body) = note(&view, EVIDENCE, "Read the last page too.");
+    assert_eq!(current(&orchard.tap(&path, &body)), [""; 0]);
+    go_on();
+    assert_eq!(current(&accept()), ["Safe"]);
+
+    let view = orchard.start_phase(&task, BEHAVIOR);
+    let brief = call(&place, phase(&view, BEHAVIOR), "get_brief", &json!({})).unwrap();
+    let handed_on = json!([{ "claim": "Safe", "method": "Read it", "observed": "One case" }]);
+    assert_eq!(brief["earlier"][0]["evidence"], handed_on);
+}
+
+/// Calls a tool as the agent of a phase's newest worker would. The agent itself hangs.
 fn call(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<Value, String> {
-    let run = format!("private/runs/{}-1/secret/token", text(&phase["id"]));
+    let (id, generation) = (text(&phase["id"]), &phase["run"]["generation"]);
+    let run = format!("private/runs/{id}-{generation}/secret/token");
     let path = place.data().join(run);
     let began = Instant::now();
     while !path.is_file() {
@@ -742,7 +1062,7 @@ fn an_approval_names_the_newest_revision_that_was_on_screen() {
 fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
     let one = match field {
         "waiting" => json!("m99"),
-        "outdates" | "undoes" => json!("r99"),
+        "outdates" | "undoes" | "earlier" => json!("r99"),
         "closes" => json!({ "id": "q99", "version": 1 }),
         "stops" => json!({ "phaseId": "p99", "generation": 1 }),
         "saves" => json!({ "phaseId": "p99", "number": 1 }),

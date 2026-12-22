@@ -268,23 +268,35 @@ impl Orchard {
             return;
         };
         for owed in owed.into_iter().filter(|owed| owed.project == project) {
-            self.give(&owed, None).await;
+            self.give_result(&owed.result, None).await;
         }
     }
 
-    /// Adds only this result, if it is still missing. The owner may have chosen another name.
+    /// Adds only this result, if it is still missing. It goes where the earlier one of its phase is,
+    /// unless the owner chose this other name for it.
     pub(super) async fn give_result(&self, result: &str, name: Option<&str>) {
-        let owed = self.store.owed(SPACE).await.unwrap_or_default();
-        if let Some(owed) = owed.iter().find(|owed| owed.result == result) {
-            self.give(owed, name).await;
+        let Some(project) = self.owes(result).await.map(|owed| owed.project) else {
+            return;
+        };
+        let giving = lock(&self.giving).entry(project).or_default().clone();
+        let _turn = giving.lock().await;
+        // Whoever had the turn before may have added it.
+        if let Some(owed) = self.owes(result).await {
+            self.give(&owed, name).await;
         }
+    }
+
+    async fn owes(&self, result: &str) -> Option<Owed> {
+        let owed = self.store.owed(SPACE).await.unwrap_or_default();
+        owed.into_iter().find(|owed| owed.result == result)
     }
 
     async fn give(&self, owed: &Owed, name: Option<&str>) {
         let given = self.add_to_repository(owed, name).await;
         fault::point("accept given");
         let problem = given.err().map(|refusal| refusal.message);
-        let given = match (&problem, name) {
+        let elsewhere = name.or(owed.branch.as_deref());
+        let given = match (&problem, elsewhere) {
             (Some(why), _) => Given::Failed(why),
             (None, Some(name)) => Given::Elsewhere(name),
             (None, None) => Given::There,
@@ -313,7 +325,7 @@ impl Orchard {
                 LogKind::Orchard,
                 format!(
                     "Added the branch {} to your repository.",
-                    name.unwrap_or(&branch)
+                    elsewhere.unwrap_or(&branch)
                 ),
             ),
         };
@@ -322,18 +334,29 @@ impl Orchard {
 
     async fn add_to_repository(&self, owed: &Owed, name: Option<&str>) -> Reply<()> {
         let project = self.project_view(&owed.project).await?;
-        let mut branch = self.branch_of(&owed.task, &owed.phase).await?;
+        let own = self.branch_of(&owed.task, &owed.phase).await?;
         let copy = self.copy_of(&owed.project).await?;
         let commit = Commit::parse(&owed.commit)?;
-        let mut before = owed.before.as_deref().map(Commit::parse).transpose()?;
-        if name.is_some() {
-            branch = branch.beside(&places::name(&owed.result)?);
-            before = None;
-        }
+        let before = owed.before.as_deref().map(Commit::parse).transpose()?;
+        let (branch, before) = match (name, &owed.branch) {
+            (Some(_), _) => (own.beside(&places::name(&owed.result)?), None),
+            (None, Some(elsewhere)) => (beside_again(&own, elsewhere)?, before),
+            (None, None) => (own, before),
+        };
         let (repo, git) = (PathBuf::from(project.repo), PathBuf::from(project.git));
         runner(move || copy.accept(connected(&repo, &git)?, &branch, &commit, before.as_ref()))
             .await
     }
+}
+
+/// The branch that holds the earlier result. Its name says which result it was made for.
+fn beside_again(own: &Branch, name: &str) -> Reply<Branch> {
+    let result = name.strip_prefix(&show::other_name(own.as_str(), ""));
+    let unknown = || {
+        let message = format!("Orchard never gives this phase a branch named {name}.");
+        Refusal::new(Problem::Failed, message)
+    };
+    Ok(own.beside(&places::name(result.ok_or_else(unknown)?)?))
 }
 
 async fn blocking_catch_up(

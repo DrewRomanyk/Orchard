@@ -116,6 +116,17 @@ CREATE TABLE IF NOT EXISTS given_elsewhere (
     FOREIGN KEY (space, result) REFERENCES given (space, result)
 ) STRICT;
 
+-- The last accepted commit of each phase that got to the owner's repository. `branch` is where it is,
+-- or NULL if that is the phase's own branch. The next one goes to the same place.
+CREATE VIEW IF NOT EXISTS last_given AS
+SELECT r.space, r.phase, r.files, e.branch FROM results r
+JOIN given g ON g.space = r.space AND g.result = r.id
+LEFT JOIN given_elsewhere e ON e.space = r.space AND e.result = r.id
+WHERE g.at IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM results n JOIN given h ON h.space = n.space AND h.result = n.id
+    WHERE n.space = r.space AND n.phase = r.phase AND n.generation > r.generation
+    AND h.at IS NOT NULL);
+
 -- Processes of a worker that could not be stopped at the first try. Some are no longer in its
 -- group, so only this finds them again after a restart.
 CREATE TABLE IF NOT EXISTS left_running (

@@ -151,7 +151,10 @@ export interface Phase {
   readOnly: boolean;
   status: PhaseStatus;
   blockedBy?: string;
-  /** Orchard's branch, and the exact commit the work started from or would start from. */
+  /**
+   * The branch that has this phase's accepted work in the owner's repository, or will have it, and
+   * the exact commit the work started from or would start from.
+   */
   branch?: string;
   baseCommit?: string;
   /** The project's base branch has newer commits than `baseCommit`. */
@@ -165,6 +168,8 @@ export interface Phase {
   /** Required checks on the current save. A check with no result yet has none. */
   checks: Check[];
   evidence: Evidence[];
+  /** The accepted results of earlier phases that its next worker is told about, as its workflow says. */
+  earlier: Id[];
   result?: PhaseResult;
   /** Whether the owner's repository has `branch` with the accepted result. Absent before one is. */
   delivery?: Delivery;
@@ -177,11 +182,11 @@ export interface Phase {
 /** Orchard adds the branch itself, after the owner accepted. The worker has no part in it. */
 export interface Delivery {
   state: "waiting" | "delivered" | "failed";
-  /** Its name in the owner's repository: the one of the phase, or `otherName` if the owner chose that. */
+  /** The same as the phase's `branch`. After the owner chose `otherName`, it is that one, also for later results. */
   branch: string;
   /** Why it failed, in plain words. */
   why?: string;
-  /** Set when it failed. A name that nothing is in the way of. */
+  /** Set when it failed. A name of its own for this result. */
   otherName?: string;
 }
 
@@ -225,7 +230,7 @@ export interface Evidence {
   method: string;
   observed: string;
   commit: string;
-  /** Evidence for an older commit is shown as outdated. */
+  /** False if it is for an older commit, or for a result that was sent back, reopened or overtaken. */
   current: boolean;
 }
 
@@ -543,6 +548,8 @@ export interface Start extends Command {
   generation: number;
   /** The commit it would start from, as shown. */
   baseCommit: string;
+  /** What the next worker gets, as shown. */
+  earlier: Id[];
   waiting: Id[];
 }
 

@@ -501,6 +501,17 @@ CREATE VIEW IF NOT EXISTS current_saves AS
 SELECT s.* FROM saves s JOIN phases p ON p.space = s.space AND p.id = s.phase
 WHERE s.generation > p.redo_after;
 
+-- Saves of the present attempt, which are the only ones whose evidence counts. An attempt ends with
+-- a result that no longer stands: sent back, reopened, or overtaken by the owner's words or by a
+-- new approval. The commit cannot tell, because the next result often has the same one.
+CREATE VIEW IF NOT EXISTS attempt_saves AS
+SELECT s.* FROM current_saves s WHERE NOT EXISTS (
+    SELECT 1 FROM results r JOIN phases p ON p.space = r.space AND p.id = r.phase
+    WHERE r.space = s.space AND r.phase = s.phase AND r.save >= s.number
+    AND (r.superseded = 1 OR r.decision = 'sent_back' OR (r.decision IS NULL
+        AND r.publication < (SELECT max(b.number) FROM publications b
+            WHERE b.space = p.space AND b.task = p.task))));
+
 -- What the rules need to know about each phase, from one moment. `base` is the commit the
 -- previous phase was accepted at. `save` and `files` are the latest save that counts, and
 -- `started_from` is where the work that counts began.

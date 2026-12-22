@@ -75,6 +75,7 @@
         }
       ],
       "evidence": [],
+      "earlier": [],
       "waiting": [],
       "branch": "orchard/journey-index-build",
       "baseCommit": "66714c6e02ab",
@@ -134,6 +135,9 @@
         }
       ],
       "evidence": [],
+      "earlier": [
+        "res-index"
+      ],
       "waiting": [],
       "branch": "orchard/journey-index-review",
       "baseCommit": "b7c4410e9d2f",

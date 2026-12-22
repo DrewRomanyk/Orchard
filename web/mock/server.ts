@@ -366,7 +366,7 @@ export class Mock {
       phaseDetails: flow.phases.map((p, i) => ({
         id: `${id}-${i}`, taskId: id, name: p.name, purpose: p.purpose, proof: p.proof, readOnly: p.readOnly, status: "blocked", baseMoved: false, needsReview: false,
         blockedBy: i === 0 ? "The design is not approved yet." : `${flow.phases[i - 1]!.name} has to be accepted first.`,
-        history: [], checks: [], evidence: [], waiting: [],
+        history: [], checks: [], evidence: [], earlier: [], waiting: [],
       })),
     };
     this.world.texts.set(id, new Map([[1, body.design]]));
@@ -535,6 +535,7 @@ export class Mock {
       if (b.generation !== (phase.run?.generation ?? 0)) throw outdated("Another worker already took this over.");
       if (b.baseCommit !== phase.baseCommit) throw outdated("It would start from another commit now.");
       if (!["ready", "stopped", "continue"].includes(phase.status)) throw outdated("This phase is already past that.");
+      if (earlier(task, phase).sort().join() !== [...b.earlier].sort().join()) throw outdated("An earlier phase has another result now.");
       unseen(phase.waiting, b.waiting);
       if ("reviewed" in b) {
         if (b.save !== (phase.save?.number ?? 0) || b.setAside !== phase.run?.setAside?.ref) throw outdated("The last worker left something newer than what was on your screen.");
@@ -563,12 +564,14 @@ export class Mock {
       const b = body as Note;
       if (b.publication !== publication) throw outdated("The design was approved again after this was shown.");
       sameReceiver(phase, b);
+      if (phase.status === "result") withdraw(phase);
       return this.#deliver(task, phase.id, "note", b.text);
     }
     if (what === "branch") {
       const b = body as AddBranch;
       const names = [phase.branch!, otherName(phase)];
       if (phase.status !== "done" || phase.result?.id !== b.resultId || !names.includes(b.branch)) throw outdated("This is not the accepted result any more, or its branch has another name.");
+      if (b.branch === names[1]) phase.branch = b.branch;
       phase.delivery = b.branch === names[1] ? { state: "delivered", branch: b.branch } : this.#delivery(phase);
       return;
     }
@@ -599,6 +602,7 @@ export class Mock {
       if (open.map((r) => `${r.id} ${r.version}`).sort().join() !== b.closes.map((r) => `${r.id} ${r.version}`).sort().join()) throw outdated("The later phases ask something else than the page showed.");
       for (const p of undone) delete p.result;
       for (const p of [phase, ...undone]) delete p.delivery;
+      for (const p of [phase, ...later]) withdraw(p);
       this.#deliver(task, phase.id, "note", b.note);
       return this.#unblock(task);
     }
@@ -612,6 +616,7 @@ export class Mock {
       const passed = now.every((c) => c.state === "pass");
       if (b.decision === "send_back") {
         result.decision = { kind: "sent_back", by: this.world.owner, at: iso(), note: b.note ?? "" };
+        withdraw(phase);
         return this.#deliver(task, phase.id, "note", b.note ?? "");
       }
       if (!passed && !b.despiteChecks) throw new Refused("blocked", "A check failed or has no result for this commit. Confirm that you accept it anyway.");
@@ -674,6 +679,11 @@ function unseen(waiting: Message[], shown: string[]): void {
 /** A name for the accepted result that nothing in the owner's repository has. */
 const otherName = (phase: Phase) => `${phase.branch!.replace("/", "-")}-${phase.result!.id}`;
 
+/** What a worker claimed for a result that no longer stands does not count for the next one. */
+function withdraw(phase: Phase): void {
+  for (const claim of phase.evidence) claim.current = false;
+}
+
 /** The owner's words are for whoever was on their screen. */
 function sameReceiver(phase: Phase, shown: Receiver): void {
   if (shown.generation !== (phase.run?.generation ?? 0) || shown.working !== (phase.status === "working")) throw outdated("Another worker would get this than the page showed.");
@@ -692,7 +702,12 @@ function summary(task: Task): TaskSummary {
   return { id, projectId, title, workflow, updatedAt, phases: task.phaseDetails.map((p) => ({ id: p.id, name: p.name, status: p.status })) };
 }
 
-const full = (task: Task): Task => ({ ...task, ...summary(task) });
+/** Every workflow here tells a phase about all the accepted results before it. */
+const earlier = (task: Task, phase: Phase): string[] =>
+  task.phaseDetails.slice(0, task.phaseDetails.indexOf(phase)).flatMap((p) => (p.result?.decision?.kind === "accepted" ? [p.result.id] : []));
+
+const full = (task: Task): Task =>
+  ({ ...task, ...summary(task), phaseDetails: task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p) })) });
 
 async function read(req: IncomingMessage): Promise<unknown> {
   let text = "";

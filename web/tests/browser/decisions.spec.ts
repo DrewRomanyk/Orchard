@@ -89,6 +89,17 @@ const CASES: Record<string, Case> = {
     at: "tasks/t-logs", ready: pick(/Codex/), button: "Start on Codex",
     change: (o) => (o.mock.phase("t-logs-build")[0].baseCommit = "bbbbbbb12345"), says: /commit.*a4576e1.*bbbbbbb/, sends: { baseCommit: "bbbbbbb12345" },
   },
+  "start, when an earlier result was replaced by one with the same commit": {
+    at: "tasks/t-pays?phase=t-pays-review",
+    before: (o) => {
+      const [phase] = o.mock.phase("t-pays-review");
+      phase.status = "ready";
+      delete phase.run;
+    },
+    ready: pick(/Codex/), button: "Start on Codex",
+    change: (o) => Object.assign(o.mock.phase("t-pays-build")[0].result!, { id: "res-again", summary: "Another finding" }),
+    says: /Build has another result/, sends: { earlier: ["res-again"] },
+  },
   "approve, when a question it closes changes": {
     at: "tasks/t-replay?show=design", button: "Approve r4",
     change: (o) => (o.mock.request("req-point")[0].version = 2), within: (page) => page.getByRole("region", { name: "Approve r4" }), says: /questions/, sends: { closes: [{ id: "req-point", version: 2 }] },

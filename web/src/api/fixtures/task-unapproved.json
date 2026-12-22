@@ -46,6 +46,7 @@
       "history": [],
       "checks": [],
       "evidence": [],
+      "earlier": [],
       "waiting": [],
       "blockedBy": "The design is not approved yet."
     },
@@ -62,6 +63,7 @@
       "history": [],
       "checks": [],
       "evidence": [],
+      "earlier": [],
       "waiting": [],
       "blockedBy": "Build has to be accepted first."
     }

@@ -2,6 +2,7 @@
   {
     "baseMoved": false,
     "checks": [],
+    "earlier": [],
     "evidence": [],
     "history": [],
     "id": "p-1",
@@ -75,6 +76,7 @@
       "state": "failed",
       "why": "The folder is not there."
     },
+    "earlier": [],
     "evidence": [
       {
         "claim": "It works.",

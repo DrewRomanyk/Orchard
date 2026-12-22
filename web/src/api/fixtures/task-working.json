@@ -65,6 +65,7 @@
         }
       ],
       "evidence": [],
+      "earlier": [],
       "waiting": [],
       "branch": "orchard/show-who-pays-build",
       "baseCommit": "99e3a26b7c10",
@@ -111,6 +112,9 @@
       "history": [],
       "checks": [],
       "evidence": [],
+      "earlier": [
+        "res-pays"
+      ],
       "waiting": [],
       "branch": "orchard/show-who-pays-review",
       "baseCommit": "d3385f6ab901",

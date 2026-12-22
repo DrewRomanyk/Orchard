@@ -331,6 +331,9 @@ test("send a result back with a note", async ({ page, orchard }) => {
   await expect(page.getByRole("button", { name: /Build Ready to continue/ })).toBeVisible();
   await expect(page.getByText("Your note: “Use the word “stopped” in both cases.”")).toBeVisible();
   expect(orchard.sent()[0]!.body).toMatchObject({ decision: "send_back", note: "Use the word “stopped” in both cases." });
+  // The next result may have the same commit, but these claims were for the one that went back.
+  await result.getByRole("button", { name: "Check output and 2 claims, 2 outdated" }).click();
+  await expect(page.getByRole("complementary")).toContainText("Outdated claimFor an earlier result of a41f09c");
 });
 
 test("a result for an earlier approval cannot be accepted", async ({ page, orchard }) => {
