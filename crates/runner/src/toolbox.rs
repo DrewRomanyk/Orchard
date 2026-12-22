@@ -1,10 +1,14 @@
 use std::{
-    env, fs,
+    env,
+    fs::{self, File},
+    io::Read,
     path::{Path, PathBuf},
     process::Stdio,
     thread,
     time::Duration,
 };
+
+use rustix::fs::{CWD, Mode, OFlags, openat};
 
 use crate::{
     adapter::{Adapter, Assignment, asked},
@@ -156,14 +160,30 @@ fn before(path: &str, own: &Path, more: &[PathBuf]) -> String {
         .unwrap_or(path.into())
 }
 
+/// A small text file in the project. A link on the way could lead to a file of the owner.
+fn project_file(project: &Path, name: &str) -> Option<String> {
+    let plain = OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let mut at = openat(
+        CWD,
+        project,
+        OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .ok()?;
+    for part in Path::new(name) {
+        at = openat(&at, part, plain, Mode::empty()).ok()?;
+    }
+    let file = File::from(at);
+    let facts = file.metadata().ok()?;
+    let mut text = String::new();
+    let small = facts.is_file() && facts.len() < 64 * 1024;
+    let read = small.then(|| file.take(64 * 1024).read_to_string(&mut text))?;
+    read.is_ok().then_some(text)
+}
+
 /// Tools and versions, in the order the project names them.
 fn pins(project: &Path) -> Vec<(String, String)> {
-    let read = |name: &str| {
-        let path = project.join(name);
-        let facts = fs::symlink_metadata(&path).ok()?;
-        // A link could lead to a file of the owner.
-        (facts.is_file() && facts.len() < 64 * 1024).then(|| fs::read_to_string(path).ok())?
-    };
+    let read = |name: &str| project_file(project, name);
     let mut pins: Vec<(String, String)> = Vec::new();
     let files = ["mise.toml", ".mise.toml", ".config/mise.toml"];
     let settings = files.iter().filter_map(|name| read(name));
@@ -459,6 +479,20 @@ mod tests {
         fs::write(at.join("other"), "[tools]\nnode = '22'\n").unwrap();
         std::os::unix::fs::symlink("other", at.join("mise.toml")).unwrap();
         assert_eq!(plain().for_project(at, home.path()), plain(), "a link");
+    }
+
+    #[test]
+    fn a_link_to_another_folder_pins_nothing() {
+        let (home, project) = (home(), tempfile::tempdir().unwrap());
+        let other = tempfile::tempdir().unwrap();
+        fs::write(other.path().join("mise.toml"), "[tools]\nnode = '22'\n").unwrap();
+        let config = project.path().join(".config");
+        std::os::unix::fs::symlink(other.path(), &config).unwrap();
+        assert_eq!(plain().for_project(project.path(), home.path()), plain());
+        fs::remove_file(&config).unwrap();
+        fs::create_dir(&config).unwrap();
+        fs::copy(other.path().join("mise.toml"), config.join("mise.toml")).unwrap();
+        assert_ne!(plain().for_project(project.path(), home.path()), plain());
     }
 
     #[test]
