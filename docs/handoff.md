@@ -89,7 +89,7 @@ Each has a permissive license. In the whole dependency tree, every package offer
 
 ## Decisions for Drew
 
-1. **A question may start the Lead by itself** on Codex or Antigravity once you turn a Lead on for a project, for up to 10 questions without an action from you. Its runs are not reviewed one by one. It writes only its notes, but it can read a copy of the project, and on Antigravity it can search the web by itself. The proposal is in [decision 003](decisions/003-dispatch.md#a-question-may-start-the-project-lead). Claude never. This is a new exception to decision 003, based on your answer that questions go to the Lead first. Say so if you want a tap for that too.
+1. **A question may start the Lead by itself** on Codex or Antigravity once you turn a Lead on for a project, for up to 10 questions without an action from you. Its runs are not reviewed one by one. It writes only its notes, but it can read a copy of the project. On Antigravity its web search is blocked now. The proposal is in [decision 003](decisions/003-dispatch.md#a-question-may-start-the-project-lead). Claude never. This is a new exception to decision 003, based on your answer that questions go to the Lead first. Say so if you want a tap for that too.
 2. **The Lead cannot pass small design edits yet.** Every change to an approved design still comes to you, until that rule has its own review.
 3. **A new approval stops running workers** and makes undecided results outdated. The accepted design did not say this.
 4. **Accepting a result adds a branch to your repository**, `orchard/<task>-<phase>`, and touches nothing else. You merge it yourself.

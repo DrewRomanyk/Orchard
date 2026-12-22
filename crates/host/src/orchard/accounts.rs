@@ -46,8 +46,8 @@ const CODEX: &str = "Its own copy of the project. Commands it runs have no netwo
     to OpenAI.";
 const ANTIGRAVITY: &str = "Its own copy of the project. Commands it runs have no network and \
     cannot read your home folder, but they can use the shared temporary folder. Antigravity \
-    itself runs as you, with your sign-in, can search the web, make images and start helpers, \
-    and sends what it reads to Google.";
+    itself runs as you, with your sign-in, and sends what it reads to Google. Orchard blocks its \
+    web search, browser and helper agents.";
 const CLAUDE: &str = "Its own copy of the project. By its documentation, commands it runs have \
     no network and cannot read your home folder, but Orchard has not tested that yet. Claude \
     Code itself runs as you, with your sign-in, and sends what it reads to Anthropic.";
