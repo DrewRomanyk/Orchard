@@ -29,4 +29,5 @@ jobs:
         with:
           version: 2026.10.25
           cache: false
+      - run: mise exec -- npm ci --prefix web
       - run: mise exec -- node scripts/check.mjs

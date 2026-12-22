@@ -1,0 +1,4 @@
+{
+  "number": 3,
+  "text": "# Replay an approval after a restart\n\n## Outcome\n\nOne approval survives a restart and starts nothing twice.\n\n## Scope\n\n- In: the approval, its receipt and the waiting work\n- Out: anything on a network\n\n## Acceptance\n\n1. Given an approval, when Orchard restarts, then the approval is still there.\n2. Given a repeated tap, when it arrives after the restart, then nothing happens twice.\n\n## Details\n\nThe journey stops the program at five points and starts it again.\n"
+}

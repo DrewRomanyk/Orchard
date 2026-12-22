@@ -1,0 +1,76 @@
+{
+  "id": "t-logs",
+  "projectId": "prj-orchard",
+  "title": "Keep long logs readable",
+  "workflow": "Build and review",
+  "updatedAt": "2026-12-21T22:40:00.000Z",
+  "outcome": "A log with 10,000 lines opens at once and shows the newest lines first.",
+  "design": {
+    "id": "t-logs-design",
+    "title": "Keep long logs readable",
+    "latest": {
+      "number": 1,
+      "text": "# Keep long logs readable\n\n## Outcome\n\nA long log opens at once.\n\n## Scope\n\n- In: the log beside a task\n- Out: searching in logs\n\n## Acceptance\n\n1. Given 10,000 lines, when the log opens, then the newest 300 show within one second.\n2. Given an open log, when a line arrives, then the page does not jump.\n"
+    },
+    "revisions": [
+      {
+        "number": 1,
+        "author": "Drew",
+        "at": "2026-12-21T22:00:00.000Z"
+      }
+    ],
+    "publication": {
+      "number": 1,
+      "revision": 1,
+      "by": "Drew",
+      "at": "2026-12-21T22:12:00.000Z"
+    }
+  },
+  "phases": [
+    {
+      "id": "t-logs-build",
+      "name": "Build",
+      "status": "ready"
+    },
+    {
+      "id": "t-logs-review",
+      "name": "Review",
+      "status": "blocked"
+    }
+  ],
+  "phaseDetails": [
+    {
+      "id": "t-logs-build",
+      "taskId": "t-logs",
+      "name": "Build",
+      "status": "ready",
+      "purpose": "Make the approved design work, with proof for every acceptance case.",
+      "proof": "Every acceptance case has evidence on the exact commit, and the checks pass.",
+      "readOnly": false,
+      "baseMoved": false,
+      "needsReview": false,
+      "history": [],
+      "checks": [],
+      "evidence": [],
+      "waiting": [],
+      "baseCommit": "a4576e12c3d4"
+    },
+    {
+      "id": "t-logs-review",
+      "taskId": "t-logs",
+      "name": "Review",
+      "status": "blocked",
+      "purpose": "Look for what the build missed and report it.",
+      "proof": "Every finding names a file and a way to see the problem.",
+      "readOnly": true,
+      "baseMoved": false,
+      "needsReview": false,
+      "history": [],
+      "checks": [],
+      "evidence": [],
+      "waiting": [],
+      "blockedBy": "Build has to be accepted first."
+    }
+  ],
+  "requests": []
+}

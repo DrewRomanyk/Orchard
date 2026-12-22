@@ -1,0 +1,24 @@
+{
+  "from": "3934f32c11de",
+  "to": "a41f09c2be70",
+  "files": [
+    {
+      "path": "crates/store/src/saves.rs",
+      "added": 6,
+      "removed": 2,
+      "patch": "--- a/crates/store/src/saves.rs\n+++ b/crates/store/src/saves.rs\n@@ -41,8 +41,12 @@ impl Store {\n     pub fn save(&mut self, save: &NewSave) -> Result<Receipt> {\n         let tx = self.write()?;\n-        let phase = tx.phase(save.phase)?;\n-        tx.insert_save(save)?;\n+        if let Some(receipt) = tx.receipt(save.id)? {\n+            return Ok(receipt);\n+        }\n+        let phase = tx.phase(save.phase)?;\n+        phase.worker_may_write(save.worker)?;\n+        tx.insert_save(save)?;\n         tx.commit()\n     }\n }\n"
+    },
+    {
+      "path": "crates/store/tests/saves.rs",
+      "added": 9,
+      "removed": 0,
+      "patch": "--- a/crates/store/tests/saves.rs\n+++ b/crates/store/tests/saves.rs\n@@ -88,0 +89,9 @@\n+#[test]\n+fn a_late_save_is_refused_after_a_restart() {\n+    let mut store = Fixture::with_one_save();\n+    store.stop_worker();\n+    let mut store = store.restart();\n+    let refusal = store.save_as_old_worker().unwrap_err();\n+    assert!(refusal.changed_nothing());\n+    assert_eq!(store.saves(), 1);\n+}\n"
+    },
+    {
+      "path": "docs/img/late-save.png",
+      "added": 0,
+      "removed": 0
+    }
+  ],
+  "more": 0
+}

@@ -1,0 +1,155 @@
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import type { Host, Loaded, Read } from "../api/host.ts";
+import type { Command } from "../api/types.ts";
+import { FRAME, Troubles } from "./trouble.ts";
+
+export const HostContext = createContext<Host | undefined>(undefined);
+export interface Voice {
+  /** Read out by screen readers. */
+  say: (text: string) => void;
+  troubles: Troubles;
+}
+
+export const VoiceContext = createContext<Voice>({ say: () => {}, troubles: new Troubles() });
+
+export function useHost(): Host {
+  const host = useContext(HostContext);
+  if (!host) throw new Error("No Host");
+  return host;
+}
+
+export function useStatus() {
+  const host = useHost();
+  return useSyncExternalStore(host.subscribe, host.status, host.status);
+}
+
+export function useRead<T>(path: Read<T> | undefined): Loaded<T> {
+  const host = useHost();
+  const snapshot = () => host.peek(path);
+  const loaded = useSyncExternalStore(host.subscribe, snapshot, snapshot);
+  useEffect(() => (path === undefined ? undefined : host.watch(path)), [host, path]);
+  return loaded;
+}
+
+/** Text the owner is writing. Kept by the Host connection, so leaving the page does not lose it. */
+export function useDraft<T>(key: string): [T | undefined, (value: T | undefined) => void] {
+  const host = useHost();
+  const snapshot = () => host.draft<T>(key);
+  const value = useSyncExternalStore(host.subscribe, snapshot, snapshot);
+  const set = useCallback((next: T | undefined) => host.setDraft(key, next), [host, key]);
+  return [value, set];
+}
+
+/** Words, and a choice if there is one, that belong to exactly one thing. */
+export interface Words {
+  about: string;
+  text: string;
+  /** Position of the chosen option, or -1 for none of them. */
+  choice?: number;
+  /** Words written for something that has changed since. They are never sent as they are. */
+  old?: string;
+}
+
+/**
+ * Words for one wording, result or approval. When that becomes another one, they are kept as an
+ * old text, and the owner decides whether they still fit.
+ */
+export function useWords(key: string, about: string): [Words, (next: Partial<Words>) => void, () => void] {
+  const [kept, set] = useDraft<Words>(key);
+  const words: Words = !kept ? { about, text: "" }
+    : kept.about === about ? kept
+    : { about, text: "", old: kept.text.trim() ? kept.text : (kept.old ?? "") };
+  const change = (next: Partial<Words>) => {
+    const all = { ...words, ...next, about };
+    set(all.text || all.old || all.choice !== undefined ? all : undefined);
+  };
+  return [words, change, () => set(undefined)];
+}
+
+export interface Change {
+  busy: boolean;
+  /** Where a refusal of this button is shown. */
+  place: string;
+  send: <T, B extends Command>(path: string, body: Omit<B, "requestId">, then: Then<T>) => Promise<void>;
+}
+
+export interface Then<T> {
+  say: string;
+  shows?: Read<T>;
+  /** The draft that was sent. It is dropped unless the owner has written more since. */
+  sent?: string;
+  done?: (value: T) => void;
+  /** What happens next, and what to focus. Only if the owner is still where they tapped. */
+  next?: (value: T) => void;
+  focus?: string;
+}
+
+/**
+ * One button's worth of asking the Host for something. `near` names the area that shows a refusal
+ * if the button itself has gone. `keep` holds on to an unconfirmed creation after leaving, so that
+ * sending it again cannot create a second one.
+ */
+export function useChange(near = FRAME, keep = false): Change {
+  const host = useHost();
+  const { say, troubles } = useContext(VoiceContext);
+  const [busy, setBusy] = useState(false);
+  const place = useId();
+  const used = useRef(new Set<string>());
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    const paths = used.current;
+    return () => {
+      mounted.current = false;
+      if (!keep) for (const path of paths) host.forget(path);
+    };
+  }, [host, keep]);
+
+  const send: Change["send"] = async (path, body, then) => {
+    used.current.add(path);
+    setBusy(true);
+    troubles.set(undefined);
+    const from = location.hash;
+    const draft = then.sent === undefined ? undefined : host.draft(then.sent);
+    const outcome = await host.change(path, body, then.shows);
+    const stayed = location.hash === from;
+    if (mounted.current) setBusy(false);
+    if (outcome.kind === "done") {
+      say(then.say);
+      if (then.sent !== undefined) host.dropDraft(then.sent, draft);
+      then.done?.(outcome.value);
+      if (stayed) then.next?.(outcome.value);
+      if (stayed && then.focus) focusOn(then.focus);
+    }
+    const text = outcome.kind === "refused" ? outcome.refusal.message
+      : outcome.kind === "unknown" ? "Orchard did not answer, so it is not known whether this happened. Look at the page once it is back. " +
+        "Doing the same thing again here is safe and will not happen twice."
+      : undefined;
+    if (text) troubles.set(stayed ? { text, places: [place, near], focus: true } : { text: `About the page you left: ${text}`, places: [], focus: false });
+  };
+  return { busy, place, send };
+}
+
+/** True while nobody knows whether the creation at this address happened. */
+export function useUnsure(path: string): boolean {
+  const host = useHost();
+  const snapshot = () => host.isUnsure(path) && !host.isBusy(path);
+  return useSyncExternalStore(host.subscribe, snapshot, snapshot);
+}
+
+/** Moves the focus once the page has caught up with a change. */
+export function focusOn(id: string): void {
+  setTimeout(() => document.getElementById(id)?.focus({ preventScroll: false }), 60);
+}
+
+export function useWide(query = "(min-width: 1000px)"): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      const media = matchMedia(query);
+      media.addEventListener("change", listener);
+      return () => media.removeEventListener("change", listener);
+    },
+    () => matchMedia(query).matches,
+    () => true,
+  );
+}

@@ -1,0 +1,150 @@
+{
+  "id": "t-aside",
+  "projectId": "prj-orchard",
+  "title": "Keep unfinished edits when a worker stops",
+  "workflow": "Build and review",
+  "updatedAt": "2026-12-21T22:26:00.000Z",
+  "outcome": "Nothing a stopped worker wrote is lost, and nothing half done slips into the next save.",
+  "design": {
+    "id": "t-aside-design",
+    "title": "Keep unfinished edits when a worker stops",
+    "latest": {
+      "number": 2,
+      "text": "# Keep unfinished edits\n\n## Outcome\n\nWhen a worker stops, nothing it wrote is lost, and nothing half done slips into the next save.\n\n## Scope\n\n- In: edits after the last save, for every kind of stop\n- Out: edits in files that git ignores\n\n## Acceptance\n\n1. Given a worker with unsaved edits, when it stops, then those edits can be read before anyone continues.\n2. Given set-aside edits, when the next worker starts, then it starts from the last save without them.\n3. Given a crash while setting edits aside, when Orchard starts again, then the edits are still there.\n\n## Details\n\n- Write the edits first, then record them, then clean the folder.\n- Name them by phase and worker.\n"
+    },
+    "revisions": [
+      {
+        "number": 1,
+        "author": "Drew",
+        "at": "2026-12-21T19:35:00.000Z"
+      },
+      {
+        "number": 2,
+        "author": "Drew",
+        "at": "2026-12-21T19:44:00.000Z"
+      }
+    ],
+    "publication": {
+      "number": 1,
+      "revision": 2,
+      "by": "Drew",
+      "at": "2026-12-21T19:56:00.000Z"
+    }
+  },
+  "phases": [
+    {
+      "id": "t-aside-build",
+      "name": "Build",
+      "status": "asks"
+    },
+    {
+      "id": "t-aside-review",
+      "name": "Review",
+      "status": "blocked"
+    }
+  ],
+  "phaseDetails": [
+    {
+      "id": "t-aside-build",
+      "taskId": "t-aside",
+      "name": "Build",
+      "status": "asks",
+      "purpose": "Make the approved design work, with proof for every acceptance case.",
+      "proof": "Every acceptance case has evidence on the exact commit, and the checks pass.",
+      "readOnly": false,
+      "baseMoved": false,
+      "needsReview": true,
+      "history": [],
+      "checks": [
+        {
+          "name": "Repository checks",
+          "state": "pass",
+          "commit": "5be19c07aa31",
+          "attempt": 1,
+          "output": "all 6 steps passed"
+        },
+        {
+          "name": "Recovery journey",
+          "state": "pass",
+          "commit": "5be19c07aa31",
+          "attempt": 1,
+          "output": "test result: ok. 11 passed"
+        }
+      ],
+      "evidence": [],
+      "waiting": [],
+      "branch": "orchard/keep-unfinished-edits-build",
+      "baseCommit": "08cba06d1f4e",
+      "run": {
+        "generation": 1,
+        "accountId": "acc-codex",
+        "startedAt": "2026-12-21T21:47:00.000Z",
+        "publication": 1,
+        "revision": 2,
+        "endedAt": "2026-12-21T22:39:00.000Z",
+        "ending": "asked"
+      },
+      "save": {
+        "number": 4,
+        "commit": "5be19c07aa31",
+        "note": "Edits survive a crash at every step",
+        "at": "2026-12-21T22:39:00.000Z"
+      }
+    },
+    {
+      "id": "t-aside-review",
+      "taskId": "t-aside",
+      "name": "Review",
+      "status": "blocked",
+      "purpose": "Look for what the build missed and report it.",
+      "proof": "Every finding names a file and a way to see the problem.",
+      "readOnly": true,
+      "baseMoved": false,
+      "needsReview": false,
+      "history": [],
+      "checks": [],
+      "evidence": [],
+      "waiting": [],
+      "blockedBy": "Build has to be accepted first."
+    }
+  ],
+  "requests": [
+    {
+      "kind": "decision",
+      "state": "open",
+      "with": "owner",
+      "version": 2,
+      "wordings": 2,
+      "blocking": true,
+      "attempts": [
+        "Looked for a rule in the approved design",
+        "Looked for an earlier answer in this project"
+      ],
+      "options": [
+        {
+          "responseId": "keep-2a",
+          "label": "Until you accept the phase",
+          "consequence": "You can look back while the work is open. After that they are gone for good."
+        },
+        {
+          "responseId": "keep-2b",
+          "label": "For 30 days",
+          "consequence": "You can look back after accepting. Storage grows with busy weeks."
+        }
+      ],
+      "publication": 1,
+      "revision": 2,
+      "account": "acc-codex",
+      "askedAt": "2026-12-21T22:39:00.000Z",
+      "id": "req-keep",
+      "taskId": "t-aside",
+      "phaseId": "t-aside-build",
+      "goal": "Finish the cleanup so set-aside edits do not pile up forever.",
+      "situation": "Set-aside edits now survive a crash. The approved design does not say when they may be deleted. About 40 MB has collected in two weeks.",
+      "ask": "How long should set-aside edits be kept?",
+      "leadNote": "This deletes work, so it is your decision and not mine. I removed a third option that needed a new storage service.",
+      "recommendation": "Until you accept the phase. No one has opened an older one so far.",
+      "safeDefault": "Nothing is deleted, and this phase stays unfinished."
+    }
+  ]
+}

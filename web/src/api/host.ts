@@ -1,0 +1,481 @@
+import { eventReader } from "./events.ts";
+import type { Command, LogLine, Refusal, Session } from "./types.ts";
+
+/** The path of a read, with the type of its answer. */
+export type Read<T> = string & { readonly answer?: T };
+
+export interface Loaded<T> {
+  value?: T;
+  refusal?: Refusal;
+}
+
+export type Outcome<T> =
+  | { kind: "done"; value: T }
+  | { kind: "refused"; refusal: Refusal }
+  /** The Host did not answer, so nobody can say yet whether it acted. */
+  | { kind: "unknown" }
+  /** Not sent: the same tap is already on its way, or Orchard is offline. */
+  | { kind: "ignored" };
+
+export type Phase =
+  | { kind: "opening" }
+  | { kind: "unreachable" }
+  | { kind: "signed_out"; ended: boolean }
+  /** `session` tells one session from the next, so nothing on screen can outlive its own. */
+  | { kind: "signed_in"; owner: string; session: number };
+
+export interface Status {
+  phase: Phase;
+  /**
+   * False from the moment the event stream is gone until it is back and everything on screen was
+   * loaded again. Actions are off meanwhile and are never kept for later.
+   */
+  online: boolean;
+  /** When the Host last answered. */
+  heardAt?: Date;
+}
+
+interface Entry {
+  users: number;
+  /** The load on its way. Says whether the Host answered. */
+  loading?: Promise<boolean>;
+  /** Something changed while loading, so the answer may already be old. */
+  again: boolean;
+  /** Goes up when answers on their way must not be shown any more. */
+  round: number;
+  loaded: Loaded<unknown>;
+}
+
+interface Options {
+  fetch?: typeof fetch;
+  wait?: (ms: number) => Promise<void>;
+  newId?: () => string;
+  now?: () => Date;
+  /** How long the Host may stay silent, in milliseconds, before it counts as gone. */
+  silence?: number;
+  /** Reaches the other tabs. It carries only that a session began or ended. */
+  tabs?: Pick<BroadcastChannel, "postMessage" | "onmessage">;
+}
+
+const NOTHING: Loaded<never> = {};
+const isLog = (path: string) => path.endsWith("/log");
+
+/**
+ * The only connection to the Host and the only place that holds what it said. Everything on
+ * screen comes from here, and all of it is dropped when the session ends.
+ */
+export class Host {
+  #fetch: typeof fetch;
+  #wait: (ms: number) => Promise<void>;
+  #newId: () => string;
+  #now: () => Date;
+  #silence: number;
+  #tabs: Options["tabs"];
+
+  #status: Status = { phase: { kind: "opening" }, online: false };
+  #csrf: string | undefined;
+  #entries = new Map<string, Entry>();
+  #listeners = new Set<() => void>();
+  #drafts = new Map<string, unknown>();
+  /** Changes on their way, by address. */
+  #busy = new Set<string>();
+  /** Taps whose result is unknown. Repeating one sends the same ID. */
+  #unsure = new Map<string, { body: string; requestId: string }>();
+  /** Aborted when the session ends. Its identity also tells old answers from new ones. */
+  #life = new AbortController();
+  /** One event stream and every read made under it. Aborted when the stream is lost. */
+  #line = new AbortController();
+  #sessions = 0;
+
+  constructor(options: Options = {}) {
+    this.#fetch = options.fetch ?? ((input, init) => fetch(input, init));
+    this.#wait = options.wait ?? ((ms) => new Promise((done) => setTimeout(done, ms)));
+    this.#newId = options.newId ?? (() => crypto.randomUUID());
+    this.#now = options.now ?? (() => new Date());
+    this.#silence = options.silence ?? 40_000;
+    this.#tabs = options.tabs;
+    if (this.#tabs) {
+      this.#tabs.onmessage = ({ data }) => {
+        const { kind } = this.#status.phase;
+        if (data === "ended" && kind === "signed_in") this.#end(true);
+        if (data === "began" && kind === "signed_in") this.#lost(); // Coming back finds out whose session this is.
+        if (data === "began" && kind === "signed_out") void this.open();
+      };
+    }
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+
+  status = (): Status => this.#status;
+
+  peek<T>(path: Read<T> | undefined): Loaded<T> {
+    return ((path !== undefined && this.#entries.get(path)?.loaded) || NOTHING) as Loaded<T>;
+  }
+
+  /** Keeps a path loaded for as long as something shows it. */
+  watch(path: string): () => void {
+    const entry = this.#entry(path);
+    entry.users++;
+    void this.#load(path, entry);
+    return () => void entry.users--;
+  }
+
+  /** Text the owner is still writing. It survives reloads and refusals, but not the session. */
+  draft<T>(key: string): T | undefined {
+    return this.#drafts.get(key) as T | undefined;
+  }
+
+  setDraft(key: string, value: unknown): void {
+    if (value === undefined) this.#drafts.delete(key);
+    else this.#drafts.set(key, value);
+    this.#tell();
+  }
+
+  /** Drops a text that was sent, unless the owner has written more since. */
+  dropDraft(key: string, sent: unknown): void {
+    if (this.#drafts.get(key) === sent) this.setDraft(key, undefined);
+  }
+
+  hasDrafts(): boolean {
+    return this.#drafts.size > 0;
+  }
+
+  /** Finds out who is signed in, and signs in with a code if there is one. */
+  async open(code?: string): Promise<Outcome<Session>> {
+    for (let tries = 0; ; tries++) {
+      try {
+        const answer = await this.#ask("GET", "/api/session");
+        if (answer.ok) {
+          const session = (await answer.json()) as Session;
+          if (session.signedIn) {
+            this.#enter(session);
+            return { kind: "done", value: session };
+          }
+        } else if (answer.status !== 401) {
+          throw new Error("No session answer");
+        }
+        this.#set({ phase: { kind: "signed_out", ended: false }, online: true });
+        return code ? await this.signIn(code) : { kind: "ignored" };
+      } catch {
+        this.#set({ phase: { kind: "unreachable" }, online: false });
+        await this.#wait(pause(tries));
+      }
+    }
+  }
+
+  async signIn(code: string): Promise<Outcome<Session>> {
+    if (this.#busy.has("sign-in")) return { kind: "ignored" };
+    this.#busy.add("sign-in");
+    try {
+      const answer = await this.#ask("POST", "/api/session", { code });
+      if (!answer.ok) return { kind: "refused", refusal: await refusalOf(answer) };
+      const session = (await answer.json()) as Session;
+      if (!session.signedIn) {
+        return { kind: "refused", refusal: { error: "signed_out", message: "That code did not work." } };
+      }
+      this.#enter(session);
+      this.#tabs?.postMessage("began");
+      return { kind: "done", value: session };
+    } catch {
+      return { kind: "unknown" };
+    } finally {
+      this.#busy.delete("sign-in");
+    }
+  }
+
+  async signOut(): Promise<Outcome<undefined>> {
+    if (!this.#status.online) return { kind: "ignored" };
+    try {
+      const answer = await this.#ask("DELETE", "/api/session");
+      if (!answer.ok && answer.status !== 401) return { kind: "refused", refusal: await refusalOf(answer) };
+    } catch {
+      this.#lost();
+      return { kind: "unknown" };
+    }
+    this.#end(false);
+    this.#tabs?.postMessage("ended");
+    return { kind: "done", value: undefined };
+  }
+
+  /**
+   * Sends one change. A second tap while the first is on its way is ignored. `shows` is the read
+   * that has the same shape as the answer, so the screen can use the answer at once.
+   */
+  async change<T, B extends Command>(
+    path: string,
+    body: Omit<B, "requestId">,
+    shows?: Read<T>,
+  ): Promise<Outcome<T>> {
+    if (!this.#status.online || this.#busy.has(path)) return { kind: "ignored" };
+    const life = this.#life;
+    const text = JSON.stringify(body);
+    const unsure = this.#unsure.get(path);
+    const requestId = unsure?.body === text ? unsure.requestId : this.#newId();
+    this.#busy.add(path);
+    this.#tell();
+    const patience = new AbortController();
+    const timer = setTimeout(() => patience.abort(), this.#silence);
+    try {
+      const answer = await this.#ask("POST", path, { ...body, requestId }, AbortSignal.any([life.signal, patience.signal]));
+      if (!answer.ok) {
+        const refusal = await refusalOf(answer);
+        if (life !== this.#life) return { kind: "ignored" };
+        this.#unsure.delete(path);
+        if (refusal.error === "signed_out") this.#end(true);
+        else void this.#reload(true);
+        return { kind: "refused", refusal };
+      }
+      const value = (await answer.json()) as T;
+      if (life !== this.#life) return { kind: "ignored" };
+      this.#unsure.delete(path);
+      void this.#reload(true);
+      if (shows !== undefined) this.#entry(shows).loaded = { value };
+      return { kind: "done", value };
+    } catch {
+      if (life !== this.#life) return { kind: "ignored" };
+      this.#unsure.set(path, { body: text, requestId });
+      this.#lost();
+      return { kind: "unknown" };
+    } finally {
+      clearTimeout(timer);
+      if (life === this.#life) this.#busy.delete(path);
+      this.#tell();
+    }
+  }
+
+  /** True while nobody knows whether the last change at this address happened. */
+  isUnsure(path: string): boolean {
+    return this.#unsure.has(path);
+  }
+
+  /** The owner moved on, so the next tap at this address is a new one. */
+  forget(path: string): void {
+    if (this.#unsure.delete(path)) this.#tell();
+  }
+
+  isBusy(path: string): boolean {
+    return this.#busy.has(path);
+  }
+
+  #ask(method: string, path: string, body?: unknown, signal?: AbortSignal, more: Record<string, string> = {}): Promise<Response> {
+    const headers: Record<string, string> = { accept: "application/json", ...more };
+    if (body !== undefined) headers["content-type"] = "application/json";
+    if (method !== "GET" && this.#csrf !== undefined) headers["x-orchard-csrf"] = this.#csrf;
+    return this.#fetch(path, {
+      method,
+      headers,
+      cache: "no-store",
+      credentials: "same-origin",
+      redirect: "error",
+      signal: signal ?? this.#life.signal,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  }
+
+  #entry(path: string): Entry {
+    let entry = this.#entries.get(path);
+    if (!entry) {
+      entry = { users: 0, again: false, round: 0, loaded: NOTHING };
+      this.#entries.set(path, entry);
+    }
+    return entry;
+  }
+
+  /** Loads a path, or joins the load on its way and has it look once more. */
+  #load(path: string, entry: Entry): Promise<boolean> {
+    if (entry.loading) {
+      entry.again = true;
+      return entry.loading;
+    }
+    const loading = this.#fill(path, entry).finally(() => {
+      if (entry.loading === loading) delete entry.loading;
+    });
+    return (entry.loading = loading);
+  }
+
+  async #fill(path: string, entry: Entry): Promise<boolean> {
+    const life = this.#life;
+    const line = this.#line;
+    try {
+      do {
+        entry.again = false;
+        const round = entry.round;
+        const next = await this.#read(path, entry.loaded, line.signal);
+        if (life !== this.#life || line !== this.#line) return false;
+        if (next === "signed_out") {
+          this.#end(true);
+          return false;
+        }
+        if (round === entry.round) {
+          entry.loaded = next;
+          this.#tell();
+        }
+      } while (entry.again && entry.users > 0);
+      return true;
+    } catch {
+      if (life === this.#life && line === this.#line) this.#lost();
+      return false;
+    }
+  }
+
+  async #read(path: string, before: Loaded<unknown>, signal: AbortSignal): Promise<Loaded<unknown> | "signed_out"> {
+    const lines = isLog(path) ? ((before.value as LogLine[] | undefined) ?? []) : undefined;
+    const answer = await this.#ask("GET", lines ? `${path}?after=${lines.at(-1)?.n ?? 0}` : path, undefined, signal);
+    if (!answer.ok) {
+      const refusal = await refusalOf(answer);
+      return refusal.error === "signed_out" ? "signed_out" : { refusal };
+    }
+    const value: unknown = await answer.json();
+    if (!lines) return { value };
+    const added = value as LogLine[];
+    return added.length || !before.value ? { value: [...lines, ...added] } : before;
+  }
+
+  /**
+   * Loads everything on screen again, and says whether all of it arrived. After a change, answers
+   * already on their way are too old.
+   */
+  async #reload(discard: boolean): Promise<boolean> {
+    const loads: Promise<boolean>[] = [];
+    for (const [path, entry] of this.#entries) {
+      if (discard && !isLog(path)) entry.round++;
+      if (entry.users > 0) loads.push(this.#load(path, entry));
+      else if (!entry.loading) this.#entries.delete(path);
+    }
+    return (await Promise.all(loads)).every(Boolean);
+  }
+
+  /** Starts a session from nothing. Whatever an earlier one left is gone. */
+  #enter(session: Session): void {
+    this.#clear();
+    this.#csrf = session.csrf;
+    void this.#listen(this.#life); // First, so that whatever the page asks for belongs to this stream.
+    this.#set({ phase: { kind: "signed_in", owner: session.owner ?? "You", session: ++this.#sessions }, online: false });
+  }
+
+  /** Follows the event stream for as long as this session lasts. */
+  async #listen(life: AbortController): Promise<void> {
+    let cursor: string | undefined;
+    for (let failures = 0, first = true; life === this.#life; first = false) {
+      const line = new AbortController();
+      this.#line = line;
+      let silence: ReturnType<typeof setTimeout> | undefined;
+      const heard = () => {
+        clearTimeout(silence);
+        silence = setTimeout(() => line.abort(), this.#silence);
+        if (this.#status.online) this.#heard();
+      };
+      const lost = new Promise<never>((_, reject) => line.signal.addEventListener("abort", () => reject(new Error("Lost"))));
+      lost.catch(() => {});
+      let opened = false;
+      try {
+        heard();
+        // The cookie may belong to a newer session by now. Its state and its token are not ours.
+        if (!first && !(await this.#stillOurs(line.signal))) return;
+        const headers: Record<string, string> = { accept: "text/event-stream" };
+        if (cursor !== undefined) headers["last-event-id"] = cursor;
+        const answer = await this.#ask("GET", "/api/events", undefined, line.signal, headers);
+        if (life !== this.#life) return;
+        if (!answer.ok || !answer.body) {
+          if ((await refusalOf(answer)).error === "signed_out") return this.#end(true);
+          cursor = undefined; // The Host may no longer know it. Starting over loads everything.
+          throw new Error("No event stream");
+        }
+        opened = true;
+        failures = 0;
+        heard();
+        if (!(await Promise.race([this.#reload(true), lost]))) throw new Error("Not everything was loaded");
+        if (life !== this.#life) return;
+        this.#set({ ...this.#status, online: true });
+        const read = eventReader();
+        const reader = answer.body.pipeThrough(new TextDecoderStream()).getReader();
+        for (let part; !(part = await Promise.race([reader.read(), lost])).done; ) {
+          if (life !== this.#life) return;
+          const events = read(part.value).filter((event) => event.name !== "ping");
+          for (const event of events) if (event.id !== undefined) cursor = event.id;
+          heard();
+          if (events.length) void this.#reload(false);
+        }
+      } catch {
+        // Handled below: every way of losing the stream is the same.
+      } finally {
+        clearTimeout(silence);
+        line.abort();
+      }
+      if (life !== this.#life) return;
+      this.#set({ ...this.#status, online: false });
+      await this.#wait(opened ? 250 : pause(failures++));
+    }
+  }
+
+  /** Whether the Host still knows this session. If not, the page ends it or enters the new one. */
+  async #stillOurs(signal: AbortSignal): Promise<boolean> {
+    const life = this.#life;
+    const answer = await this.#ask("GET", "/api/session", undefined, signal);
+    if (!answer.ok && answer.status !== 401) throw new Error("No session answer");
+    const session: Session = answer.ok ? ((await answer.json()) as Session) : { signedIn: false };
+    if (life !== this.#life) return false;
+    if (session.signedIn && session.csrf === this.#csrf) return true;
+    if (session.signedIn) this.#enter(session);
+    else this.#end(true);
+    return false;
+  }
+
+  /** A request got no answer. Trust nothing until the stream is back. */
+  #lost(): void {
+    if (this.#status.phase.kind !== "signed_in") return;
+    if (this.#status.online) this.#set({ ...this.#status, online: false });
+    this.#line.abort();
+  }
+
+  #heard(): void {
+    this.#status = { ...this.#status, heardAt: this.#now() };
+  }
+
+  #end(ended: boolean): void {
+    this.#clear();
+    this.#set({ phase: { kind: "signed_out", ended }, online: true });
+  }
+
+  /** Forgets everything that belongs to a session, and stops whatever is on its way. */
+  #clear(): void {
+    const [life, line] = [this.#life, this.#line];
+    this.#life = new AbortController();
+    this.#line = new AbortController();
+    this.#csrf = undefined;
+    this.#entries.clear();
+    this.#drafts.clear();
+    this.#busy.clear();
+    this.#unsure.clear();
+    life.abort();
+    line.abort();
+  }
+
+  #set(status: Status): void {
+    this.#status = status.online ? { ...status, heardAt: this.#now() } : status;
+    this.#tell();
+  }
+
+  #tell(): void {
+    for (const listener of this.#listeners) listener();
+  }
+}
+
+function pause(failures: number): number {
+  return Math.min(5000, 500 * 2 ** failures);
+}
+
+async function refusalOf(answer: Response): Promise<Refusal> {
+  try {
+    const body = (await answer.json()) as Partial<Refusal>;
+    if (typeof body.message === "string" && typeof body.error === "string") return body as Refusal;
+  } catch {
+    // Not the Host's own words. Say what is known.
+  }
+  if (answer.status === 401) return { error: "signed_out", message: "You are signed out." };
+  if (answer.status >= 500) throw new Error("No clear answer"); // Something in between failed.
+  return { error: "failed", message: `Orchard refused this without a reason (${answer.status}).` };
+}

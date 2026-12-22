@@ -43,7 +43,7 @@ export interface Lead {
   run?: Run;
   /** Questions it may still take before the owner acts on the project. */
   left: number;
-  /** Its last run did not end normally, so asking it needs the owner to say they looked at it. */
+  /** Asking it needs the owner to say they looked at what its last run did. */
   needsReview: boolean;
   /** Why a question would skip the Lead now, in plain words. */
   detail?: string;
@@ -452,6 +452,15 @@ export interface Continue extends Start {
   /** The newest save and set-aside edits on screen. */
   save: number;
   setAside?: string;
+}
+
+export interface AskLead extends Command {
+  version: number;
+  accountId: Id;
+  /** The Lead's newest generation on screen, or 0. */
+  generation: number;
+  /** The owner looked at what the Lead's last run did. */
+  reviewed: boolean;
 }
 
 export interface Reopen extends Command {

@@ -27,6 +27,7 @@ Drew made the Lead (Claude Opus 5.6) project lead for the night and authorized c
 
 ## Done
 
+- Web client, merged 00:20 after [Astra's review](reviews/mvp.md#web-client-by-astra-gpt-63-astra-high-at-7aface0). All findings fixed. Tested against a mock, apart from sign-in and the event stream.
 - Runner and agent adapters, merged 00:15 after [Neon's review](reviews/mvp.md#runner-by-neon-gemini-4-neon-high-at-16f2432). Small real runs passed with Codex and Antigravity, through Orchard's own tools. No Claude Code run.
 - Packs, workflows and extensions, merged 23:35 after [Neon's review](reviews/mvp.md#packs-and-extensions-by-neon-at-ff19bd7). The builder's fixes were not read by a second model.
 - Slice 1: see [progress](proposals/initiative-c/slice-1.md) and [reviews](reviews/slice-1.md).
@@ -38,7 +39,6 @@ Started 2026-12-21 22:20. Each builder commits only to its own branch and report
 | Piece | Branch | Builder | T3 thread ID ends in |
 |---|---|---|---|
 | Store and core | `mvp/store`, merged at `6194034` | Claude Opus 5.6. Astra found [six blockers](reviews/mvp.md#store-and-core-by-astra-gpt-63-astra-high-at-3fb856f). The builder is fixing them. | `2e60663a-c262-4cfb-946b-788f57ec04b5` |
-| Web client | `mvp/web` at `7aface0` | Claude Opus 5.6. Built on a mock. Astra asked for [changes](reviews/mvp.md#web-client-by-astra-gpt-63-astra-high-at-7aface0). The builder is making them. | `677edc4b-5fcd-4d97-b27e-81dd22bc9e92` |
 | Host | `mvp/host`, stage 1 merged | Claude Opus 5.6. Finishing Astra's stage 1 findings, then stage 2: joining everything. | `09c824fc-02ee-4e79-aeb8-dd11483703db`, under a different prefix: search T3 for "Host · HTTP" |
 
 The full thread ID is `thread:delegated-task:command%3Amcp%3Ac5dfad11-ba78-4643-925c-55fb93522f62%3Adelegate-task%3A` followed by the ending.
@@ -57,10 +57,8 @@ Notes for the join (Host stage 2):
 - `types.ts` lacks a workflow's `version` and a phase's `proof`, which packs have.
 - The Host must put the `work-on-orchard` skill into the brief. Nothing does yet.
 - The list of protected headings may exist in both `core` and `packs`. Keep one.
-- The web development proxy defaults to port 4317 and the Host to 4777. Use 4777 in both.
-- `scripts/check.mjs` needs `mise exec -- npm ci --prefix web` once after the web merge.
+- A check that has not run yet is `waiting` with `attempt: 0` on both sides. A result that a note or correction made outdated must leave the status `result`.
 - The Host test must overwrite `web/src/api/fixtures`. They come from the mock now.
-- Look at the Inbox again with real data. Eight identical cards give no sense of what matters most.
 - `orchard mcp` must answer unknown methods such as `server/discover` with an error. A finished run does not prove the agent reached Orchard, so record whether `get_brief` was ever called.
 - `uv` works in the check sandbox after the owner prepares a small cache once. See the runner's README.
 - Keep every Orchard folder out of `/tmp`. Pass real paths, never links.
@@ -73,6 +71,8 @@ Notes for the join (Host stage 2):
 **Interruptions:** some hours were lost. No work was.
 
 Astra is available again since 23:08. Its late slice 1 findings went to the store builder. See the [review record](reviews/slice-1.md#astras-completed-review-of-2843ea0).
+
+[First tasks](first-tasks/README.md) for Orchard's own project are written and wait for Drew's approval. They are also good real runs.
 
 ## Decisions for Drew
 

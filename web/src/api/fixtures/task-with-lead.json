@@ -1,0 +1,133 @@
+{
+  "id": "t-names",
+  "projectId": "prj-orchard",
+  "title": "Name branches the same way everywhere",
+  "workflow": "Build and review",
+  "updatedAt": "2026-12-21T22:38:00.000Z",
+  "outcome": "Every branch Orchard makes can be traced to its task and phase by its name.",
+  "design": {
+    "id": "t-names-design",
+    "title": "Name branches the same way everywhere",
+    "latest": {
+      "number": 1,
+      "text": "# Name branches the same way\n\n## Outcome\n\nA branch name tells you its task and phase.\n\n## Scope\n\n- In: branches Orchard makes\n- Out: your own branches\n\n## Acceptance\n\n1. Given a task and a phase, when work starts, then the branch is `orchard/<task>-<phase>`.\n2. Given a long title, when the name is made, then it has at most 60 characters.\n"
+    },
+    "revisions": [
+      {
+        "number": 1,
+        "author": "Drew",
+        "at": "2026-12-21T21:35:00.000Z"
+      }
+    ],
+    "publication": {
+      "number": 1,
+      "revision": 1,
+      "by": "Drew",
+      "at": "2026-12-21T21:47:00.000Z"
+    }
+  },
+  "phases": [
+    {
+      "id": "t-names-build",
+      "name": "Build",
+      "status": "asks"
+    },
+    {
+      "id": "t-names-review",
+      "name": "Review",
+      "status": "blocked"
+    }
+  ],
+  "phaseDetails": [
+    {
+      "id": "t-names-build",
+      "taskId": "t-names",
+      "name": "Build",
+      "status": "asks",
+      "purpose": "Make the approved design work, with proof for every acceptance case.",
+      "proof": "Every acceptance case has evidence on the exact commit, and the checks pass.",
+      "readOnly": false,
+      "baseMoved": false,
+      "needsReview": false,
+      "history": [],
+      "checks": [
+        {
+          "name": "Repository checks",
+          "state": "running",
+          "commit": "1f6ac3390d52",
+          "attempt": 1
+        }
+      ],
+      "evidence": [],
+      "waiting": [],
+      "branch": "orchard/name-branches-build",
+      "baseCommit": "08cba06d1f4e",
+      "run": {
+        "generation": 1,
+        "accountId": "acc-codex",
+        "startedAt": "2026-12-21T22:24:00.000Z",
+        "publication": 1,
+        "revision": 1,
+        "endedAt": "2026-12-21T22:43:00.000Z",
+        "ending": "asked"
+      },
+      "save": {
+        "number": 1,
+        "commit": "1f6ac3390d52",
+        "note": "Names from task and phase",
+        "at": "2026-12-21T22:43:00.000Z"
+      }
+    },
+    {
+      "id": "t-names-review",
+      "taskId": "t-names",
+      "name": "Review",
+      "status": "blocked",
+      "purpose": "Look for what the build missed and report it.",
+      "proof": "Every finding names a file and a way to see the problem.",
+      "readOnly": true,
+      "baseMoved": false,
+      "needsReview": false,
+      "history": [],
+      "checks": [],
+      "evidence": [],
+      "waiting": [],
+      "blockedBy": "Build has to be accepted first."
+    }
+  ],
+  "requests": [
+    {
+      "kind": "clarification",
+      "state": "open",
+      "with": "lead",
+      "version": 1,
+      "wordings": 1,
+      "blocking": true,
+      "attempts": [],
+      "options": [
+        {
+          "responseId": "cut-1",
+          "label": "Cut at the last whole word",
+          "consequence": "Names are a little shorter and easy to read."
+        },
+        {
+          "responseId": "cut-2",
+          "label": "Cut at exactly 60",
+          "consequence": "Names keep more letters and may end in half a word."
+        }
+      ],
+      "publication": 1,
+      "revision": 1,
+      "account": "acc-codex",
+      "askedAt": "2026-12-21T22:43:00.000Z",
+      "id": "req-cut",
+      "taskId": "t-names",
+      "phaseId": "t-names-build",
+      "goal": "Make names that stay short and readable.",
+      "situation": "A long title has to be cut to 60 characters. The design does not say where.",
+      "ask": "May a long title be cut in the middle of a word?",
+      "recommendation": "Cut at the last whole word.",
+      "safeDefault": "The phase waits."
+    }
+  ]
+}

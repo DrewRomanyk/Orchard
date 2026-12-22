@@ -1,0 +1,122 @@
+import { test as base, expect, type Page } from "@playwright/test";
+import { Mock } from "../../mock/server.ts";
+import { serve } from "../../mock/serve.ts";
+
+export { expect };
+
+export interface Orchard {
+  mock: Mock;
+  url: string;
+  /** Signs in and opens an address such as `tasks/t-late`. */
+  open: (address?: string) => Promise<void>;
+  /** What the page asked the Host to change, without the sign-in. */
+  sent: () => { path: string; body: Record<string, unknown> }[];
+}
+
+/** Every test gets its own mock, served with the production build and the strict policy. */
+export const test = base.extend<{ orchard: Orchard }>({
+  orchard: async ({ page }, use) => {
+    const mock = new Mock();
+    const { url, server } = await serve(mock);
+    const wrong: string[] = [];
+    page.on("pageerror", (error) => wrong.push(error.message));
+    page.on("console", (message) => {
+      if (/Content Security Policy|React|Warning/i.test(message.text())) wrong.push(message.text());
+    });
+    page.on("request", (request) => {
+      if (!request.url().startsWith(url)) wrong.push(`Asked for ${request.url()}`);
+    });
+    await use({
+      mock, url, sent: () => mock.posts,
+      open: async (address = "") => {
+        await page.goto(`${url}#code=${mock.code}`);
+        await expect(page.getByRole("navigation", { name: "Orchard" })).toBeVisible();
+        if (address) await page.goto(`${url}#/${address}`);
+      },
+    });
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+    expect(wrong, "errors, blocked content or requests to elsewhere").toEqual([]);
+  },
+});
+
+/** Finds what automated checks can find: names, headings, contrast, touch size and sideways scroll. */
+export async function audit(page: Page): Promise<void> {
+  const found = await page.evaluate(() => {
+    const problems: string[] = [];
+    const say = (what: string, el: Element) => problems.push(`${what}: ${el.outerHTML.slice(0, 140)}`);
+    const visible = (el: Element) =>
+      el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !el.closest("[inert]") && !el.closest(".unseen, .skip");
+
+    if (document.documentElement.scrollWidth > innerWidth) problems.push(`scrolls sideways by ${document.documentElement.scrollWidth - innerWidth}`);
+    for (const el of document.querySelectorAll(".inspector-body, .page")) if (el.scrollWidth > el.clientWidth + 1) say("scrolls sideways", el);
+
+    const ids = [...document.querySelectorAll("[id]")].map((el) => el.id);
+    for (const id of new Set(ids.filter((id, i) => ids.indexOf(id) !== i))) problems.push(`the ID ${id} is used twice`);
+    for (const attribute of ["aria-labelledby", "aria-describedby", "for"]) {
+      for (const el of document.querySelectorAll(`[${attribute}]`)) {
+        for (const id of el.getAttribute(attribute)!.split(" ")) if (!document.getElementById(id)) say(`${attribute} points nowhere`, el);
+      }
+    }
+
+    const headings = [...document.querySelectorAll("h1, h2, h3, h4, h5, h6")].filter((h) => !h.closest("[inert]") && h.checkVisibility());
+    if (!document.querySelector(".covers") && headings.filter((h) => h.tagName === "H1").length !== 1) problems.push("needs one h1");
+    headings.forEach((h, i) => {
+      const before = headings[i - 1];
+      if (before && Number(h.tagName[1]) > Number(before.tagName[1]) + 1) say(`a heading level is skipped after ${before.tagName}`, h);
+      if (!h.textContent?.trim()) say("empty heading", h);
+    });
+
+    const phone = innerWidth < 500;
+    for (const el of document.querySelectorAll<HTMLElement>("button, a[href], input, select, textarea, summary")) {
+      if (!visible(el)) continue;
+      const labels = "labels" in el ? [...((el as HTMLInputElement).labels ?? [])] : [];
+      const name = el.getAttribute("aria-label") ?? [el, ...labels].map((x) => x.textContent).join("").trim();
+      if (!name) say("no name", el);
+      if (el.tagName === "A" && el.parentElement?.closest("p, li, dd") && getComputedStyle(el).display === "inline" && !el.classList.contains("cover")) continue; // Inside a sentence.
+      if (!phone) continue;
+      el.scrollIntoView({ block: "center" });
+      const area = labels[0] ?? el;
+      const box = area.getBoundingClientRect();
+      const x = Math.min(innerWidth - 1, box.left + Math.min(box.width / 2, 20));
+      const middle = box.top + box.height / 2;
+      const hits = [-20, 20].every((d) => {
+        const at = document.elementFromPoint(x, middle + d);
+        return at !== null && (area.contains(at) || at === area);
+      });
+      if (Math.max(box.height, el.getBoundingClientRect().height) < 43.5 && !hits) say(`only ${Math.round(box.height)} px high`, el);
+    }
+
+    const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+    const parse = (color: string): number[] => {
+      canvas.clearRect(0, 0, 1, 1);
+      canvas.fillStyle = color;
+      canvas.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = canvas.getImageData(0, 0, 1, 1).data;
+      return [r!, g!, b!, a! / 255];
+    };
+    const over = (top: number[], under: number[]) => top.slice(0, 3).map((c, i) => c * top[3]! + under[i]! * (1 - top[3]!)).concat(1);
+    const light = (c: number[]) => {
+      const [r, g, b] = c.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const seen = new Set<Element>();
+    for (let node; (node = walker.nextNode()); ) {
+      const el = node.parentElement!;
+      if (!node.textContent?.trim() || seen.has(el) || !visible(el) || el.closest("option, :disabled")) continue;
+      seen.add(el);
+      const layers: number[][] = [];
+      for (let up: Element | null = el; up; up = up.parentElement) layers.push(parse(getComputedStyle(up).backgroundColor));
+      const back = layers.reverse().reduce((under, top) => over(top, under), [255, 255, 255, 1]);
+      const style = getComputedStyle(el);
+      const front = over(parse(style.color), back);
+      const [a, b] = [light(front), light(back)].sort((x, y) => y - x);
+      const ratio = (a! + 0.05) / (b! + 0.05);
+      const large = parseFloat(style.fontSize) >= 24 || (parseFloat(style.fontSize) >= 18.66 && Number(style.fontWeight) >= 700);
+      if (ratio < (large ? 3 : 4.5)) say(`contrast ${ratio.toFixed(2)}`, el);
+    }
+    return problems;
+  });
+  expect(found).toEqual([]);
+}

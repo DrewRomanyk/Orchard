@@ -24,11 +24,12 @@ Build a design-led, portable engineering system. Start from the accepted journey
 ## Nested Context
 
 - [Engineering pack](packs/engineering/AGENTS.md) for skill triggers, boundaries and evaluation.
+- [Web client](web/AGENTS.md) for the page, its mock and its tests.
 - [Orchard pack](packs/orchard/AGENTS.md) for skills about this repository, its formats and the project Lead.
 
 ## Start here
 
-- Run `mise exec -- node scripts/check.mjs` before handing off. The shell wrapper `./scripts/check` runs the same suite. [Journeys](journeys/README.md) index runnable cases.
+- Run `mise exec -- npm ci --prefix web` once, then `mise exec -- node scripts/check.mjs` before handing off. The shell wrapper `./scripts/check` runs the same suite. [Journeys](journeys/README.md) index runnable cases.
 - [Core](crates/core/src/lib.rs) owns pure rules. [Store](crates/store/src/lib.rs) owns SQLite. See [architecture](docs/decisions/001-boundaries.md) before changing ownership.
 - Read [artifacts](docs/decisions/002-artifacts.md) for task context and [dispatch](docs/decisions/003-dispatch.md) for permissions.
 

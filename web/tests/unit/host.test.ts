@@ -1,0 +1,374 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Host, type Read } from "../../src/api/host.ts";
+import { tab } from "./tab.ts";
+
+const THING = "/api/thing" as Read<{ n: number }>;
+
+interface Call {
+  method: string;
+  path: string;
+  headers: Record<string, string>;
+  body: Record<string, unknown> | undefined;
+  answer: (status: number, body?: unknown) => void;
+  drop: () => void;
+}
+
+/** A Host whose every answer the test decides. */
+class Wire {
+  calls: Call[] = [];
+  thing = 1;
+  signedOut = false;
+  csrf = "token";
+  up = true;
+  streams: { send: (text: string) => void; drop: () => void; close: () => void; cursor: string | undefined }[] = [];
+  /** Paths that wait for the test instead of answering at once. */
+  held = new Set<string>();
+
+  fetch = ((input: string, init: RequestInit = {}) => new Promise<Response>((resolve, reject) => {
+    const headers = init.headers as Record<string, string>;
+    const method = init.method ?? "GET";
+    const call: Call = {
+      method, path: input, headers, body: init.body ? JSON.parse(init.body as string) : undefined,
+      answer: (status, body) => resolve(Response.json(body ?? {}, { status })),
+      drop: () => reject(new TypeError("network")),
+    };
+    init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+    if (!this.up) return call.drop();
+    if (input === "/api/events") {
+      if (this.signedOut) return call.answer(401, { error: "signed_out", message: "Bye" });
+      const body = new ReadableStream<Uint8Array>({
+        start: (controller) => {
+          init.signal?.addEventListener("abort", () => {
+            try { controller.error(new DOMException("aborted", "AbortError")); } catch { /* already closed */ }
+          });
+          this.streams.push({
+            cursor: headers["last-event-id"],
+            send: (text) => controller.enqueue(new TextEncoder().encode(text)),
+            drop: () => controller.error(new TypeError("network")),
+            close: () => controller.close(),
+          });
+        },
+      });
+      return resolve(new Response(body, { status: 200 }));
+    }
+    this.calls.push(call);
+    if (this.held.has(`${method} ${input}`)) return;
+    if (input === "/api/session") return call.answer(200, this.signedOut ? { signedIn: false } : { signedIn: true, owner: "Drew", csrf: this.csrf });
+    if (this.signedOut) return call.answer(401, { error: "signed_out", message: "Bye" });
+    call.answer(200, { n: this.thing });
+  })) as typeof fetch;
+
+  posts = () => this.calls.filter((c) => c.method === "POST");
+  reads = () => this.calls.filter((c) => c.path === THING);
+}
+
+const settle = () => new Promise((done) => setTimeout(done, 5));
+
+async function open(more: ConstructorParameters<typeof Host>[0] = {}) {
+  const wire = new Wire();
+  let ids = 0;
+  const host = new Host({ tabs: tab(), ...more, fetch: wire.fetch, wait: () => new Promise((done) => setTimeout(done, 1)), newId: () => `tap-${++ids}` });
+  await host.open();
+  await settle();
+  assert.equal(host.status().online, true);
+  return { wire, host };
+}
+
+test("a double tap sends one request", async () => {
+  const { wire, host } = await open();
+  wire.held.add("POST /api/act");
+  const first = host.change("/api/act", { a: 1 });
+  assert.equal(host.isBusy("/api/act"), true);
+  assert.deepEqual(await host.change("/api/act", { a: 1 }), { kind: "ignored" });
+  wire.posts()[0]!.answer(200, { n: 2 });
+  assert.deepEqual(await first, { kind: "done", value: { n: 2 } });
+  assert.equal(wire.posts().length, 1);
+  assert.equal(wire.posts()[0]!.headers["x-orchard-csrf"], "token");
+});
+
+test("each new tap has its own ID", async () => {
+  const { wire, host } = await open();
+  await host.change("/api/act", { a: 1 });
+  await host.change("/api/act", { a: 1 });
+  assert.deepEqual(wire.posts().map((c) => c.body!.requestId), ["tap-1", "tap-2"]);
+});
+
+test("a tap without an answer keeps its ID when it is repeated, and only then", async () => {
+  const { wire, host } = await open();
+  wire.held.add("POST /api/act");
+  const lost = host.change("/api/act", { a: 1 });
+  wire.posts()[0]!.drop();
+  assert.deepEqual(await lost, { kind: "unknown" });
+  assert.equal(host.status().online, false);
+  await settle();
+  assert.equal(host.status().online, true);
+  wire.held.clear();
+  await host.change("/api/act", { a: 1 });
+  await host.change("/api/act", { a: 1 });
+  assert.deepEqual(wire.posts().map((c) => c.body!.requestId), ["tap-1", "tap-1", "tap-2"]);
+
+  wire.held.add("POST /api/act");
+  const again = host.change("/api/act", { a: 1 });
+  wire.posts().at(-1)!.drop();
+  await again;
+  await settle();
+  wire.held.clear();
+  await host.change("/api/act", { a: 2 });
+  assert.equal(wire.posts().at(-1)!.body!.requestId, "tap-4", "another change is another tap");
+});
+
+test("a refusal gives the Host's words and loads everything again", async () => {
+  const { wire, host } = await open();
+  host.watch(THING);
+  await settle();
+  const before = wire.reads().length;
+  wire.held.add("POST /api/act");
+  const tap = host.change("/api/act", {});
+  wire.thing = 7;
+  wire.posts()[0]!.answer(409, { error: "outdated", message: "The design changed." });
+  assert.deepEqual(await tap, { kind: "refused", refusal: { error: "outdated", message: "The design changed." } });
+  await settle();
+  assert.equal(wire.reads().length, before + 1);
+  assert.deepEqual(host.peek(THING).value, { n: 7 });
+  assert.equal(host.status().online, true);
+});
+
+test("a failure without the Host's words is not taken for a refusal", async () => {
+  const { wire, host } = await open();
+  wire.held.add("POST /api/act");
+  const tap = host.change("/api/act", {});
+  wire.posts()[0]!.answer(502, "Bad gateway");
+  assert.deepEqual(await tap, { kind: "unknown" });
+});
+
+test("an answer that was on its way before a change is not shown after it", async () => {
+  const { wire, host } = await open();
+  wire.held.add(`GET ${THING}`);
+  host.watch(THING);
+  await host.change("/api/act", {}, THING);
+  assert.deepEqual(host.peek(THING).value, { n: 1 });
+  wire.held.clear();
+  wire.thing = 3;
+  wire.reads()[0]!.answer(200, { n: 0 });
+  const seen: unknown[] = [];
+  host.subscribe(() => seen.push(host.peek(THING).value));
+  await settle();
+  assert.deepEqual(host.peek(THING).value, { n: 3 });
+  assert.ok(!seen.some((v) => (v as { n: number }).n === 0));
+});
+
+test("every event loads again, and many at once do not pile up", async () => {
+  const { wire, host } = await open();
+  host.watch(THING);
+  await settle();
+  wire.held.add(`GET ${THING}`);
+  const before = wire.reads().length;
+  for (let i = 1; i <= 20; i++) wire.streams[0]!.send(`id: ${i}\ndata: {"tasks":[],"projects":[]}\n\n`);
+  await settle();
+  assert.equal(wire.reads().length, before + 1);
+  wire.held.clear();
+  wire.thing = 9;
+  wire.reads().at(-1)!.answer(200, { n: 8 });
+  await settle();
+  assert.equal(wire.reads().length, before + 2, "one more, because things changed meanwhile");
+  assert.deepEqual(host.peek(THING).value, { n: 9 });
+});
+
+test("it reconnects with the last cursor and loads everything", async () => {
+  const { wire, host } = await open();
+  host.watch(THING);
+  wire.streams[0]!.send('id: 41\ndata: {"tasks":[],"projects":[]}\n\nid: 4');
+  await settle();
+  wire.up = false;
+  wire.streams[0]!.drop();
+  await settle();
+  await settle();
+  assert.equal(host.status().online, false);
+  assert.deepEqual(host.peek(THING).value, { n: 1 }, "what was shown stays readable");
+  wire.thing = 2;
+  wire.up = true;
+  await settle();
+  await settle();
+  assert.equal(host.status().online, true);
+  assert.equal(wire.streams.at(-1)!.cursor, "41", "half an event does not count");
+  assert.deepEqual(host.peek(THING).value, { n: 2 });
+});
+
+test("nothing is sent or kept while offline", async () => {
+  const { wire, host } = await open();
+  wire.up = false;
+  wire.streams[0]!.drop();
+  await settle();
+  await settle();
+  assert.deepEqual(await host.change("/api/act", {}), { kind: "ignored" });
+  wire.up = true;
+  await settle();
+  await settle();
+  assert.equal(host.status().online, true);
+  assert.equal(wire.posts().length, 0);
+});
+
+test("losing the session clears everything", async () => {
+  const { wire, host } = await open();
+  host.watch(THING);
+  host.setDraft("note", "private");
+  await settle();
+  wire.signedOut = true;
+  wire.streams[0]!.send('data: {"tasks":[],"projects":[]}\n\n');
+  await settle();
+  assert.deepEqual(host.status().phase, { kind: "signed_out", ended: true });
+  assert.equal(host.peek(THING).value, undefined);
+  assert.equal(host.hasDrafts(), false);
+  const streams = wire.streams.length;
+  await settle();
+  assert.equal(wire.streams.length, streams, "it stops following events");
+});
+
+test("an answer from an ended session changes nothing", async () => {
+  const { wire, host } = await open();
+  wire.held.add("POST /api/act");
+  const tap = host.change("/api/act", {}, THING);
+  wire.signedOut = true;
+  wire.streams[0]!.drop();
+  await settle();
+  await settle();
+  assert.equal(host.status().phase.kind, "signed_out");
+  wire.posts()[0]!.answer(200, { n: 5 });
+  assert.deepEqual(await tap, { kind: "ignored" });
+  assert.equal(host.peek(THING).value, undefined);
+});
+
+test("a log asks only for what is new", async () => {
+  const wire = new Wire();
+  const asked: string[] = [];
+  const host = new Host({
+    tabs: tab(),
+    fetch: ((path: string, init?: RequestInit) => {
+      if (!path.startsWith("/api/log-of/log")) return wire.fetch(path, init);
+      asked.push(path);
+      const after = Number(new URL(path, "http://x").searchParams.get("after"));
+      return Promise.resolve(Response.json([{ n: after + 1 }, { n: after + 2 }]));
+    }) as typeof fetch,
+  });
+  await host.open();
+  await settle();
+  const path = "/api/log-of/log" as Read<{ n: number }[]>;
+  host.watch(path);
+  await settle();
+  wire.streams[0]!.send('data: {"tasks":[],"projects":[]}\n\n');
+  await settle();
+  assert.deepEqual(asked, ["/api/log-of/log?after=0", "/api/log-of/log?after=2"]);
+  assert.deepEqual(host.peek(path).value?.map((l) => l.n), [1, 2, 3, 4]);
+});
+
+test("a ping counts as life and loads nothing", async () => {
+  const { wire, host } = await open({ silence: 60 });
+  host.watch(THING);
+  await settle();
+  const before = wire.reads().length;
+  for (let i = 0; i < 12; i++) {
+    await new Promise((done) => setTimeout(done, 15));
+    wire.streams[0]!.send("event: ping\ndata: {}\n\n");
+  }
+  assert.equal(host.status().online, true);
+  assert.equal(wire.streams.length, 1);
+  assert.equal(wire.reads().length, before);
+});
+
+test("silence means offline, and a new stream is opened", async () => {
+  const { wire, host } = await open({ silence: 40 });
+  const seen: boolean[] = [];
+  host.subscribe(() => seen.push(host.status().online));
+  await new Promise((done) => setTimeout(done, 30));
+  assert.equal(host.status().online, true);
+  await new Promise((done) => setTimeout(done, 30));
+  assert.ok(seen.includes(false));
+  assert.ok(wire.streams.length > 1);
+});
+
+test("a change that never gets an answer becomes unknown", async () => {
+  const { wire, host } = await open({ silence: 40 });
+  const beat = setInterval(() => { try { wire.streams.at(-1)!.send(": hello\n\n"); } catch { /* closed */ } }, 10);
+  wire.held.add("POST /api/act");
+  assert.deepEqual(await host.change("/api/act", {}), { kind: "unknown" });
+  assert.equal(host.isBusy("/api/act"), false);
+  assert.equal(host.isUnsure("/api/act"), true);
+  clearInterval(beat);
+});
+
+for (const how of ["drop", "close"] as const) {
+  test(`offline starts at once when the stream ends (${how}) and lasts until everything is loaded`, async () => {
+    const { wire, host } = await open();
+    host.watch(THING);
+    await settle();
+    wire.held.add(`GET ${THING}`);
+    wire.thing = 5;
+    const before = wire.reads().length;
+    wire.streams[0]![how]();
+    await new Promise((done) => setTimeout(done, 0));
+    assert.equal(host.status().online, false);
+    await settle();
+    await settle();
+    assert.equal(wire.streams.length, 2, "the stream is back");
+    assert.equal(host.status().online, false, "but what is on screen is not");
+    assert.deepEqual(await host.change("/api/act", {}), { kind: "ignored" });
+    wire.held.clear();
+    for (const call of wire.reads().slice(before)) call.answer(200, { n: 5 });
+    await settle();
+    await settle();
+    assert.equal(host.status().online, true);
+    assert.deepEqual(host.peek(THING).value, { n: 5 });
+  });
+}
+
+test("a new session behind this one's back takes nothing over", async () => {
+  const { wire, host } = await open();
+  host.watch(THING);
+  host.setDraft("note", "private");
+  await settle();
+  const first = host.status().phase;
+  wire.csrf = "another";
+  wire.streams[0]!.drop();
+  await settle();
+  await settle();
+  const second = host.status().phase;
+  assert.ok(first.kind === "signed_in" && second.kind === "signed_in" && first.session !== second.session);
+  assert.equal(host.hasDrafts(), false);
+  assert.equal(host.peek(THING).value, undefined);
+  assert.equal(wire.streams.at(-1)!.cursor, undefined, "it starts from the beginning");
+  await host.change("/api/act", {});
+  assert.equal(wire.posts().at(-1)!.headers["x-orchard-csrf"], "another");
+});
+
+test("signing out here ends the session in every tab", async () => {
+  const wire = new Wire();
+  const tabs = [tab(), tab()];
+  tabs.forEach((tab, i) => (tab.postMessage = (data) => tabs[1 - i]!.onmessage?.({ data } as MessageEvent)));
+  const hosts = tabs.map((tabs) => new Host({ fetch: wire.fetch, wait: () => new Promise((done) => setTimeout(done, 1)), tabs }));
+  for (const host of hosts) await host.open();
+  await settle();
+  hosts[1]!.setDraft("note", "private");
+  await hosts[0]!.signOut();
+  assert.equal(hosts[1]!.status().phase.kind, "signed_out");
+  assert.equal(hosts[1]!.hasDrafts(), false);
+  wire.csrf = "another";
+  wire.held.clear();
+  await hosts[0]!.signIn("code");
+  await settle();
+  await settle();
+  assert.equal(hosts[1]!.status().phase.kind, "signed_in");
+  await hosts[1]!.change("/api/act", {});
+  assert.equal(wire.posts().at(-1)!.headers["x-orchard-csrf"], "another");
+});
+
+test("a sent text is dropped only if nothing was written since", async () => {
+  const { host } = await open();
+  const sent = { text: "one" };
+  host.setDraft("a", sent);
+  host.dropDraft("a", sent);
+  assert.equal(host.draft("a"), undefined);
+  host.setDraft("a", { text: "one two" });
+  host.dropDraft("a", sent);
+  assert.deepEqual(host.draft("a"), { text: "one two" });
+});
