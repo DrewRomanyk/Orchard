@@ -64,12 +64,15 @@ class Wire {
   reads = () => this.calls.filter((c) => c.path === THING);
 }
 
-const settle = () => new Promise((done) => setTimeout(done, 5));
+/** Lets everything that is already on its way finish. It counts turns, not time, so a busy machine cannot fail a test. */
+const settle = async () => {
+  for (let turn = 0; turn < 20; turn++) await new Promise((done) => setImmediate(done));
+};
 
 async function open(more: ConstructorParameters<typeof Host>[0] = {}) {
   const wire = new Wire();
   let ids = 0;
-  const host = new Host({ tabs: tab(), ...more, fetch: wire.fetch, wait: () => new Promise((done) => setTimeout(done, 1)), newId: () => `tap-${++ids}` });
+  const host = new Host({ tabs: tab(), ...more, fetch: wire.fetch, wait: () => new Promise((done) => setImmediate(done)), newId: () => `tap-${++ids}` });
   await host.open();
   await settle();
   assert.equal(host.status().online, true);
@@ -276,39 +279,51 @@ test("a log starts with its newest page, asks only for what is new, and gives ol
   assert.equal(asked.filter((one) => one.includes("before")).length, 2, "nothing comes before line 1");
 });
 
-test("a ping counts as life and loads nothing", async () => {
+test("a ping counts as life and loads nothing", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const { wire, host } = await open({ silence: 60 });
   host.watch(THING);
   await settle();
   const before = wire.reads().length;
   for (let i = 0; i < 12; i++) {
-    await new Promise((done) => setTimeout(done, 15));
+    t.mock.timers.tick(59);
     wire.streams[0]!.send("event: ping\ndata: {}\n\n");
+    await settle();
   }
   assert.equal(host.status().online, true);
   assert.equal(wire.streams.length, 1);
   assert.equal(wire.reads().length, before);
 });
 
-test("silence means offline, and a new stream is opened", async () => {
+test("silence means offline, and a new stream is opened", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const { wire, host } = await open({ silence: 40 });
   const seen: boolean[] = [];
   host.subscribe(() => seen.push(host.status().online));
-  await new Promise((done) => setTimeout(done, 30));
+  t.mock.timers.tick(39);
+  await settle();
   assert.equal(host.status().online, true);
-  await new Promise((done) => setTimeout(done, 30));
+  assert.equal(wire.streams.length, 1);
+  t.mock.timers.tick(1);
+  await settle();
   assert.ok(seen.includes(false));
-  assert.ok(wire.streams.length > 1);
+  assert.equal(wire.streams.length, 2);
 });
 
-test("a change that never gets an answer becomes unknown", async () => {
+test("a change that never gets an answer becomes unknown", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const { wire, host } = await open({ silence: 40 });
-  const beat = setInterval(() => { try { wire.streams.at(-1)!.send(": hello\n\n"); } catch { /* closed */ } }, 10);
   wire.held.add("POST /api/act");
-  assert.deepEqual(await host.change("/api/act", {}), { kind: "unknown" });
+  const change = host.change("/api/act", {});
+  for (let i = 0; i < 4; i++) {
+    assert.equal(host.isBusy("/api/act"), true);
+    wire.streams[0]!.send(": hello\n\n");
+    await settle();
+    t.mock.timers.tick(10);
+  }
+  assert.deepEqual(await change, { kind: "unknown" });
   assert.equal(host.isBusy("/api/act"), false);
   assert.equal(host.isUnsure("/api/act"), true);
-  clearInterval(beat);
 });
 
 for (const how of ["drop", "close"] as const) {
@@ -359,7 +374,7 @@ test("signing out here ends the session in every tab", async () => {
   const wire = new Wire();
   const tabs = [tab(), tab()];
   tabs.forEach((tab, i) => (tab.postMessage = (data) => tabs[1 - i]!.onmessage?.({ data } as MessageEvent)));
-  const hosts = tabs.map((tabs) => new Host({ fetch: wire.fetch, wait: () => new Promise((done) => setTimeout(done, 1)), tabs }));
+  const hosts = tabs.map((tabs) => new Host({ fetch: wire.fetch, wait: () => new Promise((done) => setImmediate(done)), tabs }));
   for (const host of hosts) await host.open();
   await settle();
   hosts[1]!.setDraft("note", "private");
