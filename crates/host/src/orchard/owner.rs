@@ -563,11 +563,12 @@ impl OwnerDesk for Orchard {
             note: decision.note.as_deref().unwrap_or_default(),
         };
         did(self.store.decide(tap, decide).await?)?;
-        self.changed();
         if accepts {
             fault::point("accept recorded");
+            // Before anyone hears of it, because the page then says that the branch is there.
             self.give_accepted().await;
         }
+        self.changed();
         self.full_task(&view.summary.id).await
     }
 

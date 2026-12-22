@@ -10,7 +10,8 @@
     "typecheck": "node scripts/typecheck.mjs",
     "test": "node --test \"tests/unit/*.test.ts\"",
     "build": "vite build",
-    "test:browser": "vite build && playwright test"
+    "test:browser": "vite build && playwright test",
+    "test:host": "cargo build --locked -p orchard-host && vite build && playwright test --config playwright.host.config.ts"
   },
   "dependencies": {
     "react": "19.3.1",
