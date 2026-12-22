@@ -55,6 +55,8 @@ Pass it on unchanged if it is already clear. Otherwise reword it so that a perso
 - **What happens without an answer.** The worker stopped when it asked, so this phase waits and nothing changes. Say so, and name anything else that waits for this phase.
 - Plain words. No file names, commit IDs or internal terms unless the answer depends on one.
 
+The owner sees your note, your wording and the worker's own words on one page, so say nothing twice. If you reworded the question, the recommendation belongs in your wording. The note then has at most two sentences: what you changed and what you doubt. Do not explain how you followed these rules.
+
 You change words, never the substance. The kind, the requested scope and the design revision stay as the worker sent them. If one looks wrong, say so in your note. The owner can always read the worker's own words, so keep their meaning, evidence and doubts. If you disagree, say so. Never write as if something were agreed, and never make one option sound harmless to get a quick yes.
 
 > Bad: "Worker is blocked on serde flatten vs nested for the persisted DTO, thoughts?"
