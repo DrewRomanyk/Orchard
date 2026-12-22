@@ -217,8 +217,6 @@ pub(crate) struct Found {
     /// The newest wording's number, and the question's version that it came with.
     pub wording: i64,
     pub worded_at: i64,
-    /// The Lead has had it for too long.
-    pub overdue: bool,
     pub lead_note: Option<String>,
 }
 
@@ -230,7 +228,6 @@ impl Found {
     ) -> Result<Option<Self>> {
         let row = sqlx::query(
             "SELECT r.*, t.project, w.number AS wording, w.version AS worded_at,
-            coalesce(r.lead_deadline<=unixepoch(),0) AS overdue,
             (SELECT max(number) FROM publications b WHERE b.space=r.space AND b.task=r.task) current,
             EXISTS (SELECT 1 FROM answers a WHERE a.space=r.space AND a.request=r.id
                 AND a.kind='decision') decided
@@ -264,7 +261,6 @@ impl Found {
             },
             wording: row.try_get("wording")?,
             worded_at: row.try_get("worded_at")?,
-            overdue: row.try_get("overdue")?,
             lead_note: row.try_get("lead_note")?,
         }))
     }

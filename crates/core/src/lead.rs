@@ -9,6 +9,8 @@ use crate::{Disposition, handoff::Blocked};
 pub const QUESTIONS: i64 = 10;
 /// How long a question may stay with the Lead.
 pub const MINUTES: i64 = 15;
+/// How long one run of the Lead may take, however many questions it gets.
+pub const RUN_MINUTES: i64 = 30;
 
 /// How the Lead's newest run stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

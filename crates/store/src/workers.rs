@@ -15,7 +15,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped},
     comments::take_chosen,
     events::deliveries,
-    leads::{withdraw_refused, withdraw_settled},
+    leads::{allow_time, may_act, withdraw_refused, withdraw_settled},
     projects::dispatch,
     runs::fence,
     values::{PhaseFacts, json},
@@ -326,7 +326,8 @@ impl Store {
     /// gets only questions that it may still have. The owner gets the others here.
     pub async fn lease(&self, worker: &Worker, policy: RoutePolicy) -> Result<Option<Batch>> {
         let mut tx = self.write().await?;
-        if !is_active(&mut tx, worker).await? {
+        if !may_act(&mut tx, worker).await? {
+            tx.commit().await?;
             return Ok(None);
         }
         let Worker {
@@ -346,6 +347,7 @@ impl Store {
         .bind(phase)
         .execute(&mut *tx)
         .await?;
+        allow_time(&mut tx, worker).await?;
         let leased = deliveries(&mut *tx, space, phase, "leased", Some(*generation)).await?;
         let outdated = sqlx::query_scalar(
             "SELECT d.id FROM deliveries d JOIN events e USING(space,seq)
@@ -375,7 +377,11 @@ impl Store {
     /// returns its number.
     pub async fn save(&self, worker: &Worker, saving: Saving<'_>) -> Result<Progress> {
         let mut tx = self.write().await?;
-        if let Some(number) = repeated(&mut tx, worker, saving).await? {
+        if !may_act(&mut tx, worker).await? {
+            tx.commit().await?;
+            return Ok(Progress::Fenced);
+        }
+        if let Some(number) = made(&mut tx, worker, saving).await? {
             return Ok(Progress::Saved(number));
         }
         let progress = save_in(&mut tx, worker, saving).await?;
@@ -391,18 +397,7 @@ impl Store {
     }
 }
 
-/// The number of this exact save, if this worker made it before and is still active.
-async fn repeated(
-    tx: &mut SqliteConnection,
-    worker: &Worker,
-    saving: Saving<'_>,
-) -> Result<Option<i64>> {
-    if !is_active(tx, worker).await? {
-        return Ok(None);
-    }
-    made(tx, worker, saving).await
-}
-
+/// The number of this exact save, if this worker made it before.
 async fn made(
     tx: &mut SqliteConnection,
     worker: &Worker,

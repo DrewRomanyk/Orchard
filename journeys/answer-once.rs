@@ -18,11 +18,11 @@ use orchard_core::{
     question::{Kind, Refused, State},
 };
 use orchard_store::{
-    Act, Answered, Approve, Asked, Asking, Attached, CheckOn, CheckState, CheckView, Choice,
-    Decide, Ending, Finished, Handed, LeadShown, LeadStarted, LeadStatus, LeadView, LogKind,
-    MessageView, Moved, NewPhase, NewProject, NewTask, Order, PhaseView, Process, Progress,
-    Published, Reach, Refusal, RequestView, Role, Saving, SetAside, Shown, Store, Tap, Tapped,
-    TaskView, Undoes, Verdict, Wording, Worker,
+    Act, Answered, Approve, Asked, Asking, Attached, Begun, Call, CheckOn, CheckState, CheckView,
+    Choice, Decide, Ending, Finished, Handed, LeadShown, LeadStarted, LeadStatus, LeadView,
+    LogKind, MessageView, Moved, NewPhase, NewProject, NewTask, Order, PhaseView, Process,
+    Progress, Published, Reach, Refusal, RequestView, Role, Saving, SetAside, Shown, Store, Tap,
+    Tapped, TaskView, Undoes, Verdict, Wording, Worker,
 };
 use sqlx::Result;
 
@@ -2556,14 +2556,15 @@ async fn an_overdue_question_moves_up_and_the_lead_that_had_it_is_stopped() -> R
         std::slice::from_ref(&id)
     );
     assert_eq!(team.one.hand_up_overdue("work").await?, []);
-    // Trying to start a Lead leaves that to the step that also stops the one it was with.
+    // Trying to start a Lead finds that too. The one it was with is still named to be stopped.
     assert_eq!(team.wake(&team.project).await?, LeadStarted::Busy);
-    assert_eq!(team.with(&id).await?, WITH_LEAD);
-    assert_eq!(
-        team.one.hand_up_overdue("home").await?,
-        std::slice::from_ref(&lead)
-    );
-    assert_eq!(team.one.hand_up_overdue("home").await?, []);
+    assert_eq!(team.with(&id).await?, skipped(Skip::TooLate));
+    for _ in 0..2 {
+        assert_eq!(
+            team.one.hand_up_overdue("home").await?,
+            std::slice::from_ref(&lead)
+        );
+    }
     assert_eq!(team.with(&id).await?, skipped(Skip::TooLate));
     assert_eq!(team.with(&late).await?, WITH_LEAD);
     let question = team.question(&id).await?;
@@ -2578,6 +2579,7 @@ async fn an_overdue_question_moves_up_and_the_lead_that_had_it_is_stopped() -> R
     let order = on("codex", 0);
     let ask = team.ask_lead(&late, 1, order);
     assert_eq!(done(ask.await?).unwrap().worker.generation, 2);
+    assert_eq!(team.one.hand_up_overdue("home").await?, [], "replaced");
     assert!(team.one.end_run(&lead, Ending::Lost, "", None).await?);
     assert_eq!(team.with(&late).await?, WITH_LEAD);
 
@@ -3041,26 +3043,20 @@ async fn a_question_that_waited_too_long_never_reaches_the_lead() -> Result<()> 
     let asked: Vec<_> = batch.digest.iter().map(|line| &*line.artifact).collect();
     assert_eq!(asked, [&*kept]);
     assert_eq!(team.with(&third).await?, skipped(Skip::TooLate));
-    // The owner can give it more time before anything took the question back.
-    late(&kept).await?;
-    let order = on("codex", 0);
-    let more = team.ask_lead(&kept, 1, order);
-    assert_eq!(done(more.await?), None);
-    let batch = team.one.lease(&lead, OPEN).await?.unwrap();
-    assert_eq!(team.with(&kept).await?, WITH_LEAD);
-    assert_eq!(batch.ids.len(), 2, "it is told again");
     // When it answers. The owner has the question after that, and not the answer.
     let question = team.question(&kept).await?;
     late(&kept).await?;
     let yes = choice(&question, Some(0), "");
     let answered = team.one.interpret(&lead, yes, "x", OPEN).await?;
-    assert_eq!(answered, Answered::Refused(Refused::NotWithLead));
+    assert_eq!(answered, Answered::Fenced);
     assert_eq!(team.with(&kept).await?, skipped(Skip::TooLate));
     let question = team.question(&kept).await?;
     assert_eq!((question.state, question.version), (State::Open, 2));
-    // The owner can give it another turn.
+    // The owner can give it another turn, with the next Lead.
+    team.stopped(&lead, Ending::Stopped).await?;
     let ask = team.ask_lead(&kept, 2, on("codex", 0));
-    done(ask.await?);
+    let lead = done(ask.await?).unwrap().worker;
+    team.one.lease(&lead, OPEN).await?;
     let question = team.question(&kept).await?;
     let yes = choice(&question, Some(0), "");
     let answered = team.one.interpret(&lead, yes, "x", OPEN).await?;
@@ -3866,5 +3862,211 @@ async fn turning_the_lead_off_names_the_run_it_stops() -> Result<()> {
     );
     let off = set(None, false, false, Some(1)).await?;
     assert_eq!(off, Tapped::Done(Some(lead)));
+    Ok(())
+}
+
+/// The time of the Lead's newest run is up, whatever its questions say.
+async fn run_is_due(team: &Team) -> Result<()> {
+    let due = "UPDATE run_deadlines SET at=unixepoch()";
+    let changed = sqlx::query(due).execute(&team.raw).await?;
+    assert_eq!(changed.rows_affected(), 1);
+    Ok(())
+}
+
+async fn questions_are_due(team: &Team) -> Result<()> {
+    let due = "UPDATE requests SET lead_deadline=unixepoch()";
+    sqlx::query(due).execute(&team.raw).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lead_that_never_takes_its_question_is_stopped_when_that_is_due() -> Result<()> {
+    let team = Team::open().await?;
+    team.set_lead(&team.project, Some("codex")).await?;
+    let id = team_question(&team, "A?").await?;
+    let LeadStarted::New(lead) = team.wake(&team.project).await? else {
+        panic!()
+    };
+    let lead = lead.worker;
+    assert_eq!(team.one.hand_up_overdue("home").await?, []);
+    // The question goes to the owner first, so nothing is with the Lead any more.
+    questions_are_due(&team).await?;
+    assert_eq!(team.one.hand_up_overdue("home").await?, []);
+    assert_eq!(team.with(&id).await?, skipped(Skip::TooLate));
+    run_is_due(&team).await?;
+    assert_eq!(team.one.hand_up_overdue("work").await?, []);
+    let stop = std::slice::from_ref(&lead);
+    assert_eq!(team.one.hand_up_overdue("home").await?, stop);
+    let late = team.one.save(&lead, saving(0, "notes")).await?;
+    assert_eq!(late, Progress::Fenced);
+    // It is named until the Host recorded its end, in case the Host died in between.
+    assert_eq!(team.two.hand_up_overdue("home").await?, stop);
+    team.stopped(&lead, Ending::Stopped).await?;
+    assert_eq!(team.one.hand_up_overdue("home").await?, []);
+    Ok(())
+}
+
+#[tokio::test]
+async fn whichever_step_finds_a_lead_out_of_time_ends_it() -> Result<()> {
+    for run in [true, false] {
+        for step in 0..10 {
+            let team = Team::open().await?;
+            let project = &team.project;
+            team.set_lead(project, Some("codex")).await?;
+            let id = team_question(&team, "A?").await?;
+            let lead = team.lead().await?;
+            let question = team.question(&id).await?;
+            let call = Call {
+                id: "1",
+                tool: "finish",
+            };
+            assert_eq!(team.one.begin_call(&lead, call, "{}").await?, Begun::New);
+            let later = team_question(&team, "B?").await?;
+            if run {
+                run_is_due(&team).await?;
+            } else {
+                let due = "UPDATE requests SET lead_deadline=unixepoch() WHERE id=?";
+                let due = sqlx::query(due).bind(&id);
+                due.execute(&team.raw).await?;
+            }
+            let store = &team.two;
+            let yes = choice(&question, Some(0), "");
+            let saving = saving(0, "notes");
+            let refused_ = match step {
+                0 => store.lease(&lead, OPEN).await?.is_none(),
+                1 => store.save(&lead, saving).await? == Progress::Fenced,
+                2 => store.finish_lead(&lead, saving).await? == Progress::Fenced,
+                3 => store.interpret(&lead, yes, "x", OPEN).await? == Answered::Fenced,
+                4 => store.pass_up(&lead, &id, 1, "", None).await? == Moved::Fenced,
+                5 => {
+                    let call = Call { id: "2", ..call };
+                    store.begin_call(&lead, call, "{}").await? == Begun::Fenced
+                }
+                6 => store.keep_feedback(&lead, "1", "{}").await?.is_none(),
+                7 => team.wake(project).await? == LeadStarted::Busy,
+                8 => {
+                    let order = on("codex", 0);
+                    team.ask_lead(&later, 1, order).await? == refused(Refusal::Outdated)
+                }
+                _ => true,
+            };
+            assert!(refused_, "step {step}, run {run}");
+            if step < 9 {
+                let holder = "SELECT state FROM workers WHERE phase=?";
+                let holder = sqlx::query_scalar(holder).bind(&lead.phase);
+                let state: String = holder.fetch_one(&team.raw).await?;
+                assert_eq!(state, "fenced", "by step {step} itself, run {run}");
+            }
+            let stop = std::slice::from_ref(&lead);
+            assert_eq!(team.one.hand_up_overdue("home").await?, stop, "step {step}");
+            if !run {
+                assert_eq!(team.with(&id).await?, skipped(Skip::TooLate));
+            }
+            team.stopped(&lead, Ending::Stopped).await?;
+            assert_eq!(team.one.hand_up_overdue("home").await?, []);
+            assert!(!team.with(&id).await?.0 && !team.with(&later).await?.0);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_second_question_gives_a_lead_more_time_but_never_past_half_an_hour() -> Result<()> {
+    let team = Team::open().await?;
+    team.set_lead(&team.project, Some("codex")).await?;
+    let now: i64 = sqlx::query_scalar("SELECT unixepoch()")
+        .fetch_one(&team.raw)
+        .await?;
+    // The seconds the case itself takes do not matter.
+    let minutes = async || {
+        let left = "SELECT (at-?+30)/60 FROM run_deadlines ORDER BY generation DESC";
+        let left = sqlx::query_scalar::<_, i64>(left).bind(now);
+        left.fetch_one(&team.raw).await
+    };
+    let began = async |ago: i64| {
+        let moved = "UPDATE runs SET started_at=
+            strftime('%Y-%m-%dT%H:%M:%fZ', ?, 'unixepoch')";
+        let moved = sqlx::query(moved).bind(now - 60 * ago);
+        moved.execute(&team.raw).await
+    };
+    let due = async |id: &str, minute: i64| {
+        let due = "UPDATE requests SET lead_deadline=? WHERE id=?";
+        let due = sqlx::query(due).bind(now + 60 * minute).bind(id);
+        due.execute(&team.raw).await
+    };
+    let first = team_question(&team, "A?").await?;
+    due(&first, 9).await?;
+    let lead = team.lead().await?;
+    assert_eq!(minutes().await?, 9, "as long as its question may wait");
+    // One that arrives gives no time before the Lead takes it.
+    team_question(&team, "B?").await?;
+    team.one.save(&lead, saving(0, "notes")).await?;
+    assert_eq!(minutes().await?, 9);
+    team.one.lease(&lead, OPEN).await?;
+    assert_eq!(minutes().await?, 15);
+    began(20).await?;
+    let third = team_question(&team, "C?").await?;
+    team.one.lease(&lead, OPEN).await?;
+    assert_eq!(minutes().await?, 15, "it never gets less");
+    began(16).await?;
+    due(&third, 19).await?;
+    team.one.lease(&lead, OPEN).await?;
+    assert_eq!(minutes().await?, 15, "30 after its start would be 14");
+    began(12).await?;
+    team.one.lease(&lead, OPEN).await?;
+    assert_eq!(minutes().await?, 18, "30 after its start");
+    assert_eq!(team.one.hand_up_overdue("home").await?, []);
+    // The next run has its own time, also before it takes anything.
+    let next = team_question(&team, "D?").await?;
+    due(&next, 7).await?;
+    team.one.finish_lead(&lead, saving(1, "notes")).await?;
+    team.one.confirm_stopped(&lead).await?;
+    let started = team.wake(&team.project).await?;
+    assert!(matches!(started, LeadStarted::New(_)), "{started:?}");
+    assert_eq!(minutes().await?, 7);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lead_from_before_runs_had_deadlines_gets_a_quarter_of_an_hour() -> Result<()> {
+    let team = Team::open().await?;
+    team.set_lead(&team.project, Some("codex")).await?;
+    team_question(&team, "A?").await?;
+    let lead = team.lead().await?;
+    let task_worker = team.start(&team.phases[0]).await?;
+    for (minutes, late) in [(14, false), (15, true)] {
+        let old = "DELETE FROM run_deadlines";
+        sqlx::query(old).execute(&team.raw).await?;
+        let old = "UPDATE runs SET started_at=
+            strftime('%Y-%m-%dT%H:%M:%fZ', unixepoch()-60*?, 'unixepoch')";
+        let old = sqlx::query(old).bind(minutes);
+        old.execute(&team.raw).await?;
+        let stopped = team.one.hand_up_overdue("home").await?;
+        assert_eq!(!stopped.is_empty(), late, "after {minutes}");
+        assert!(stopped.iter().all(|worker| *worker == lead));
+    }
+    let saved = team.one.save(&task_worker, saving(0, "c1")).await?;
+    assert_eq!(saved, Progress::Saved(1), "a task's worker has none");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lead_that_somebody_stops_is_not_named_as_overdue() -> Result<()> {
+    let team = Team::open().await?;
+    team.set_lead(&team.project, Some("codex")).await?;
+    team_question(&team, "A?").await?;
+    let lead = team.lead().await?;
+    done(team.one.stop(tap(), &lead.phase, 1).await?);
+    run_is_due(&team).await?;
+    questions_are_due(&team).await?;
+    assert_eq!(team.one.hand_up_overdue("home").await?, []);
+
+    let team = Team::open().await?;
+    team.set_lead(&team.project, Some("codex")).await?;
+    team_question(&team, "A?").await?;
+    let lead = team.lead().await?;
+    let stopped = team.set_lead(&team.project, None).await?;
+    assert_eq!(stopped, Some(lead));
+    assert_eq!(team.one.hand_up_overdue("home").await?, []);
     Ok(())
 }

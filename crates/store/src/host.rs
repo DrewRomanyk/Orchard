@@ -5,13 +5,8 @@ use orchard_core::{AccountKind, delivery::QUESTION};
 use sqlx::{Result, SqliteConnection};
 
 use crate::{
-    Store,
-    commands::Tap,
-    projects::kind_name,
-    read::SaveView,
-    sessions::Role,
-    values::new_id,
-    workers::{Worker, is_active},
+    Store, commands::Tap, leads::may_act, projects::kind_name, read::SaveView, sessions::Role,
+    values::new_id, workers::Worker,
 };
 
 /// One tool call of a run. The bridge makes the ID and sends it again if it lost the reply.
@@ -188,7 +183,8 @@ impl Store {
         if let Some(made) = made(&mut tx, worker, call.id).await? {
             return Ok(Begun::Before(made));
         }
-        if !is_active(&mut tx, worker).await? {
+        if !may_act(&mut tx, worker).await? {
+            tx.commit().await?;
             return Ok(Begun::Fenced);
         }
         // An earlier call that made nothing can no longer make anything.
@@ -400,7 +396,8 @@ impl Store {
         content: &str,
     ) -> Result<Option<String>> {
         let mut tx = self.write().await?;
-        if !is_active(&mut tx, worker).await? {
+        if !may_act(&mut tx, worker).await? {
+            tx.commit().await?;
             return Ok(None);
         }
         let id = new_id(&mut tx, "f").await?;

@@ -6,7 +6,7 @@ use orchard_core::{
     Disposition, RoutePolicy, Trigger,
     delivery::QUESTION,
     handoff::Blocked,
-    lead::{LastRun, MINUTES, Skip, may_start_for_owner, may_take},
+    lead::{LastRun, MINUTES, RUN_MINUTES, Skip, may_start_for_owner, may_take},
     question::{Speaker, State},
 };
 use sqlx::{Result, SqliteConnection};
@@ -70,8 +70,6 @@ pub(crate) enum Which {
     All,
     /// Only those a Lead already took.
     Taken,
-    /// Only those that waited too long for one.
-    Late,
 }
 
 impl Store {
@@ -89,7 +87,7 @@ impl Store {
         let Some(lead) = Lead::read(&mut tx, space, project).await? else {
             return Ok(LeadStarted::NothingWaits);
         };
-        let late = hand_up(&mut tx, space, project, Which::Late, Skip::TooLate).await?;
+        let late = end_overdue(&mut tx, space, Some(&lead.phase)).await?;
         let waits: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM lead_queue
             WHERE space=? AND project=? AND taken=0)",
@@ -100,12 +98,13 @@ impl Store {
         .await?;
         if !waits {
             tx.commit().await?;
-            return Ok(match late {
+            return Ok(match late.questions {
                 0 => LeadStarted::NothingWaits,
                 _ => LeadStarted::Skipped(Skip::TooLate),
             });
         }
-        // What it may still have is checked again when it reads and when it answers.
+        // This one may just have been fenced, and then it still has to stop. What one that goes on
+        // may have is checked again when it reads and when it answers.
         if lead.last == LastRun::Working {
             tx.commit().await?;
             return Ok(LeadStarted::Busy);
@@ -151,6 +150,15 @@ impl Store {
         let Some(mut lead) = Lead::read(&mut tx, tap.space, &found.project).await? else {
             return Ok(Refusal::NoLead.into());
         };
+        if end_overdue(&mut tx, tap.space, Some(&lead.phase))
+            .await?
+            .fenced
+        {
+            tx.commit().await?;
+            return Ok(Refusal::Outdated.into());
+        }
+        let found = Found::read(&mut tx, tap.space, request).await?;
+        let found = found.expect("found above");
         let question = found.question;
         let current = question.state == State::Open && question.version == version;
         let generation = lead.worker.as_ref().map_or(0, |last| last.generation);
@@ -168,8 +176,8 @@ impl Store {
         if working && answer != Disposition::EligibleForDispatch {
             return Ok(Refusal::Handoff(Blocked::Denied).into());
         }
-        // A Lead that has it already does not get it twice, unless its time is up.
-        if !question.with_lead || !working || found.overdue {
+        // A Lead that has it already does not get it twice.
+        if !question.with_lead || !working {
             give_to_lead(&mut tx, tap.space, &lead.phase, request, false).await?;
         }
         sqlx::query("UPDATE requests SET lead_by_owner=1 WHERE space=? AND id=?")
@@ -226,8 +234,8 @@ impl Store {
     /// The Lead settles a routine question. `basis` names the approved design, earlier answer
     /// or check it relies on. This is an interpretation and never a decision.
     ///
-    /// `policy` is the Host's for the Lead's account. If the Lead may not answer any more, or its
-    /// time is up, the owner has the question after this.
+    /// `policy` is the Host's for the Lead's account. If the Lead may not answer any more, the owner
+    /// has the question after this.
     pub async fn interpret(
         &self,
         lead: &Worker,
@@ -236,7 +244,8 @@ impl Store {
         policy: RoutePolicy,
     ) -> Result<Answered> {
         let mut tx = self.write().await?;
-        if !is_active(&mut tx, lead).await? {
+        if !may_act(&mut tx, lead).await? {
+            tx.commit().await?;
             return Ok(Answered::Fenced);
         }
         withdraw_refused(&mut tx, lead, policy).await?;
@@ -276,7 +285,8 @@ impl Store {
     ) -> Result<Moved> {
         let space = &lead.space;
         let mut tx = self.write().await?;
-        if !is_active(&mut tx, lead).await? {
+        if !may_act(&mut tx, lead).await? {
+            tx.commit().await?;
             return Ok(Moved::Fenced);
         }
         let Some(found) = for_lead(&mut tx, lead, request).await? else {
@@ -333,6 +343,10 @@ impl Store {
         if facts.is_some_and(|facts| facts.task.is_some()) {
             return Ok(Progress::WrongRole);
         }
+        if !may_act(&mut tx, lead).await? {
+            tx.commit().await?;
+            return Ok(Progress::Fenced);
+        }
         let progress = save_in(&mut tx, lead, saving).await?;
         if matches!(progress, Progress::Saved(_)) {
             close_run(&mut tx, lead, Ending::Finished, "", None).await?;
@@ -341,48 +355,120 @@ impl Store {
         Ok(progress)
     }
 
-    /// Give the owner every question that was with a Lead for too long, and fence a Lead that had
-    /// taken one. The Host must stop the workers this returns.
+    /// Give the owner every question that was with a Lead for too long, and end each Lead whose
+    /// time is up. The Host must stop the workers this returns. It returns each of them, whichever
+    /// step found it, until [`Store::end_run`] recorded its end.
     pub async fn hand_up_overdue(&self, space: &str) -> Result<Vec<Worker>> {
         let mut tx = self.write().await?;
-        let overdue: Vec<(String, String, bool)> = sqlx::query_as(
-            "SELECT lead,request,taken FROM lead_queue
-            WHERE space=? AND deadline<=unixepoch()",
+        end_overdue(&mut tx, space, None).await?;
+        let ended: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT phase, generation FROM workers JOIN runs USING(space,phase,generation)
+            JOIN run_deadlines USING(space,phase,generation)
+            WHERE space=? AND state='fenced' AND ending IS NULL AND owner_stopped=0
+            AND run_deadlines.at<=unixepoch() ORDER BY phase",
         )
         .bind(space)
         .fetch_all(&mut *tx)
         .await?;
-        let mut fenced = Vec::new();
-        for (lead, request, taken) in overdue {
-            sqlx::query(
-                "UPDATE requests SET version=version+1, with_lead=0, owner_because=?
-                WHERE space=? AND id=?",
-            )
-            .bind(Skip::TooLate.words())
-            .bind(space)
-            .bind(request)
-            .execute(&mut *tx)
-            .await?;
-            if !taken {
-                continue;
-            }
-            let stopped: Option<i64> = sqlx::query_scalar(
-                "UPDATE workers SET state='fenced' WHERE space=? AND phase=? AND state='active'
-                RETURNING generation",
-            )
-            .bind(space)
-            .bind(&lead)
-            .fetch_optional(&mut *tx)
-            .await?;
-            fenced.extend(stopped.map(|generation| Worker {
-                space: space.into(),
-                phase: lead,
-                generation,
-            }));
-        }
         tx.commit().await?;
-        Ok(fenced)
+        let ended = ended.into_iter().map(|(phase, generation)| Worker {
+            space: space.into(),
+            phase,
+            generation,
+        });
+        Ok(ended.collect())
     }
+}
+
+/// What [`end_overdue`] did.
+struct Overdue {
+    fenced: bool,
+    questions: u64,
+}
+
+/// The only place that applies the time limits, for one Lead or for all of a space. Each question
+/// that was with a Lead for too long goes to the owner. A Lead that took such a question, or whose
+/// own time is up, is fenced.
+async fn end_overdue(
+    tx: &mut SqliteConnection,
+    space: &str,
+    lead: Option<&str>,
+) -> Result<Overdue> {
+    // One moment for all of it. Otherwise a question could be due for one step only.
+    let now: i64 = sqlx::query_scalar("SELECT unixepoch()")
+        .fetch_one(&mut *tx)
+        .await?;
+    let fenced: Vec<(String, i64)> = sqlx::query_as(
+        "UPDATE workers AS w SET state='fenced' WHERE space=?1 AND state='active'
+        AND phase IN (SELECT id FROM phases WHERE space=?1 AND task IS NULL
+            AND id=coalesce(?2,id))
+        AND (EXISTS (SELECT 1 FROM lead_queue q WHERE q.space=w.space AND q.lead=w.phase
+                AND q.taken=1 AND q.deadline<=?3)
+            OR (SELECT coalesce(d.at, unixepoch(r.started_at)+60*?4) FROM runs r
+                LEFT JOIN run_deadlines d USING(space,phase,generation)
+                WHERE r.space=w.space AND r.phase=w.phase AND r.generation=w.generation)<=?3)
+        RETURNING phase,generation",
+    )
+    .bind(space)
+    .bind(lead)
+    .bind(now)
+    .bind(MINUTES)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (phase, generation) in &fenced {
+        sqlx::query(
+            "INSERT INTO run_deadlines(space,phase,generation,at) VALUES (?,?,?,?)
+            ON CONFLICT DO UPDATE SET at=min(at,excluded.at)",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(generation)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let questions = sqlx::query(
+        "UPDATE requests SET version=version+1, with_lead=0, owner_because=?1
+        WHERE space=?2 AND id IN (SELECT request FROM lead_queue
+            WHERE space=?2 AND lead=coalesce(?3,lead) AND deadline<=?4)",
+    )
+    .bind(Skip::TooLate.words())
+    .bind(space)
+    .bind(lead)
+    .bind(now)
+    .execute(tx)
+    .await?;
+    Ok(Overdue {
+        fenced: !fenced.is_empty(),
+        questions: questions.rows_affected(),
+    })
+}
+
+/// Whether this worker may still change anything. A Lead whose time is up is fenced here, so
+/// commit also if the answer is no.
+pub(crate) async fn may_act(tx: &mut SqliteConnection, worker: &Worker) -> Result<bool> {
+    end_overdue(tx, &worker.space, Some(&worker.phase)).await?;
+    is_active(tx, worker).await
+}
+
+/// Give a Lead's run as long as the questions it has may wait, but never past its own limit and
+/// never less than before. Does nothing for a task's worker.
+pub(crate) async fn allow_time(tx: &mut SqliteConnection, worker: &Worker) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO run_deadlines(space,phase,generation,at)
+        SELECT r.space, r.phase, r.generation,
+            min(max(q.deadline), unixepoch(r.started_at)+60*?)
+        FROM runs r JOIN lead_queue q ON q.space=r.space AND q.lead=r.phase
+        WHERE r.space=? AND r.phase=? AND r.generation=? GROUP BY r.generation
+        ON CONFLICT DO UPDATE SET at=max(at,excluded.at)",
+    )
+    .bind(RUN_MINUTES)
+    .bind(&worker.space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// The Lead the owner turned on for a project, and how its newest run stands.
@@ -502,7 +588,9 @@ impl Lead {
         if let Some(old) = &self.worker {
             let facts = PhaseFacts::read(tx, &self.space, &self.phase).await?;
             let facts = facts.expect("a Lead always has its phase");
-            return follow(tx, old, facts, &order, automatic).await;
+            let handed = follow(tx, old, facts, &order, automatic).await?;
+            allow_time(tx, &handed.worker).await?;
+            return Ok(handed);
         }
         let handed = Handed {
             worker: Worker {
@@ -514,6 +602,7 @@ impl Lead {
             files: base.into(),
         };
         insert_worker(tx, &handed, &order, automatic).await?;
+        allow_time(tx, &handed.worker).await?;
         Ok(handed)
     }
 }
@@ -611,22 +700,20 @@ pub(crate) async fn hand_up(
     let handed = sqlx::query(
         "UPDATE requests SET version=version+1, with_lead=0, owner_because=?1
         WHERE space=?2 AND id IN (SELECT request FROM lead_queue WHERE space=?2 AND project=?3
-            AND (?4 OR (?5 AND taken=1) OR (?6 AND taken=0 AND deadline<=unixepoch())))",
+            AND (?4 OR taken=1))",
     )
     .bind(why.words())
     .bind(space)
     .bind(project)
     .bind(which == Which::All)
-    .bind(which == Which::Taken)
-    .bind(which == Which::Late)
     .execute(tx)
     .await?;
     Ok(handed.rows_affected())
 }
 
-/// Give the owner what this Lead may not have any more, before it reads or answers. Its time can
-/// be up, and the owner or the Host can have changed what its account may do. A question that
-/// the owner gave it needs only what the owner's own request needs.
+/// Give the owner what this Lead may not have any more, before it reads or answers. The owner or
+/// the Host can have changed what its account may do. A question that the owner gave it needs only
+/// what the owner's own request needs.
 ///
 /// Does nothing for a task's worker.
 pub(crate) async fn withdraw_refused(
@@ -648,11 +735,10 @@ pub(crate) async fn withdraw_refused(
     let by_owner = (answer != Some(Disposition::EligibleForDispatch)).then_some(Skip::Denied);
     sqlx::query(
         "UPDATE requests SET version=version+1, with_lead=0, owner_because=
-            CASE WHEN lead_deadline<=unixepoch() THEN ?1 WHEN lead_by_owner=1 THEN ?2 ELSE ?3 END
-        WHERE space=?4 AND id IN (SELECT request FROM lead_queue WHERE space=?4 AND lead=?5)
-        AND (lead_deadline<=unixepoch() OR iif(lead_by_owner=1,?2,?3) IS NOT NULL)",
+            iif(lead_by_owner=1,?1,?2)
+        WHERE space=?3 AND id IN (SELECT request FROM lead_queue WHERE space=?3 AND lead=?4)
+        AND iif(lead_by_owner=1,?1,?2) IS NOT NULL",
     )
-    .bind(Skip::TooLate.words())
     .bind(by_owner.map(Skip::words))
     .bind(by_itself.map(Skip::words))
     .bind(space)

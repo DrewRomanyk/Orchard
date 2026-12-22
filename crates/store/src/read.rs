@@ -308,7 +308,7 @@ pub struct Repair {
     pub checks: Vec<LooseCheck>,
     /// The commit each phase's branch has to point at, by phase.
     pub branches: Vec<(String, String)>,
-    /// Questions a Lead has had for too long. See [`Store::hand_up_overdue`].
+    /// Questions that were with a Lead for too long. See [`Store::hand_up_overdue`].
     pub overdue: Vec<String>,
     /// Projects whose Lead has questions it did not take yet. See [`Store::start_lead`].
     pub leads: Vec<String>,
