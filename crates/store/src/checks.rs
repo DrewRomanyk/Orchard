@@ -120,7 +120,7 @@ impl Store {
         if state != CheckState::Unknown {
             let phases: Vec<String> = sqlx::query_scalar(
                 "SELECT phase FROM phase_facts
-                WHERE space=? AND project=? AND files=? AND accepted=0 AND task IS NOT NULL",
+                WHERE space=? AND project=? AND files=? AND task IS NOT NULL",
             )
             .bind(space)
             .bind(project)

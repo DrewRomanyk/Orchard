@@ -160,7 +160,18 @@ impl Desk {
     }
 
     async fn accept(&self, result: &str, commit: &str) -> Result<()> {
-        let checks = [("test".to_string(), CheckState::Waiting, 0)];
+        self.accept_with(result, commit, CheckState::Waiting, 0)
+            .await
+    }
+
+    async fn accept_with(
+        &self,
+        result: &str,
+        commit: &str,
+        state: CheckState,
+        attempt: i64,
+    ) -> Result<()> {
+        let checks = [("test".to_string(), state, attempt)];
         let decide = Decide {
             result,
             commit,
@@ -438,6 +449,41 @@ async fn a_check_result_stays_with_its_own_commit_and_output() -> Result<()> {
         .end_check(on("c2"), third, CheckState::Unknown, "Lost.");
     assert!(ended.await?);
     assert_eq!(told().await?, [["pass", "c2", ""].map(str::to_owned)]);
+    Ok(())
+}
+
+/// The owner may reopen it, and then its next worker is told how the checks stand.
+#[tokio::test]
+async fn an_accepted_phase_hears_that_a_check_passes_now() -> Result<()> {
+    let desk = Desk::open().await?;
+    let build = desk.phases[0].clone();
+    let worker = desk.start(0, "base").await?;
+    let on = || CheckOn {
+        space: "home",
+        project: &desk.project,
+        commit: "c1",
+        name: "test",
+    };
+    let finished = desk.one.finish(&worker, saving(0, "c1"), "Done", &[]);
+    let Finished::Proposed(result) = finished.await? else {
+        panic!("not proposed")
+    };
+    let first = desk.one.start_check(on()).await?.unwrap();
+    let ended = desk.one.end_check(on(), first, CheckState::Fail, "Flaky.");
+    assert!(ended.await?);
+    desk.accept_with(&result, "c1", CheckState::Fail, first)
+        .await?;
+    let shown = [("test".to_string(), CheckState::Fail, first)];
+    done(desk.one.rerun_checks(tap(), &build, "c1", &shown).await?);
+    let second = desk.one.start_check(on()).await?.unwrap();
+    let ended = desk.one.end_check(on(), second, CheckState::Pass, "Fine.");
+    assert!(ended.await?);
+
+    let place = desk.two.place("home", &build).await?.unwrap();
+    let task = desk.two.task("home", &place.task.unwrap()).await?.unwrap();
+    let waiting = task.phases[0].waiting.iter();
+    let told: Vec<_> = waiting.map(|m| (&*m.text, &*m.output)).collect();
+    assert_eq!(told, [("pass", "Fine.")]);
     Ok(())
 }
 
