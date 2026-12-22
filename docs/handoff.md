@@ -47,7 +47,7 @@ Drew made the Lead (Claude Opus 5.6) project lead for the night and authorized c
 
 | Reviewer | Covers | T3 thread |
 |---|---|---|
-| Neon (Antigravity) | Its ten security findings, ways around the fixes, new holes | "Recheck · try to break in again (Neon)" |
+| Neon (Antigravity) | Done: [security is good enough for your own trusted repositories](reviews/mvp.md#security-by-neon-gemini-4-neon-high-at-2ad142e), not for untrusted ones. Six smaller findings are being fixed on `mvp/runner` since 10:05. | "Recheck · try to break in again (Neon)" |
 | Astra (Codex) | Done: [still hold](reviews/mvp.md#recheck-after-the-fix-round-at-2ad142e). Three must-fix items, being fixed on `mvp/host` since 09:49. | "Recheck · correctness and experience (Astra)" |
 | Fable (Claude) | Done: [packs hold, gaps in what workers are told](reviews/mvp.md#packs-readiness-and-takeover-by-fable-claude-fable-5-2-high). Being fixed on `mvp/packs` and `mvp/host` since 09:55. | "Review · packs, clarity and building Orchard in Orchard (Fable)" |
 
@@ -102,6 +102,7 @@ Each has a permissive license. In the whole dependency tree, every package offer
 - **Claude Code has never run through Orchard.** Its limits come from its documentation only.
 - Data of an older version does not open. Start with a new data folder.
 - A local program that takes Orchard's port while the Host restarts could see one run's token and what that worker sends.
+- **Do not use it on repositories you do not trust.** Agents run with your sign-in, and workers and checks can read your shared package caches.
 - Only tried on macOS 27 with Apple silicon and Chrome.
 - Before any outside connector such as GitHub: revision and connection names must be checked more strictly, because a worker sees them.
 - The comparison of design sections only informs. It missed reordered sections and headings inside comments, so it must be rewritten and reviewed before a Lead may pass small edits.

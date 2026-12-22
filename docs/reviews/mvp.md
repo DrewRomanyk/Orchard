@@ -158,3 +158,20 @@ A fresh session of a Claude model, like the builders. It counts as a fresh read,
 | Design comparison | A changed Outcome shows no warning |
 
 - **Taking over the code:** readable and well bounded. The documents were the weak part. Several described the time before the MVP. Its [reading order](../handoff.md#reading-order) is in the handoff.
+
+### Security by Neon (gemini-4-neon, high), at `2ad142e`
+
+Verdict: **ready for the owner's own trusted repositories. Still not for untrusted ones.** This verdict is about security only.
+
+| Earlier finding | Now |
+|---|---|
+| Hook with an unusual name, leftover check process, shared build output, misled Lead, missing limits, packs and phase names, sign-in codes | Closed, each attacked again |
+| Repository whose `.git` points elsewhere | The way in is closed. Some harmless links inside `.git` were still accepted. |
+| Gaps in the agent tools' settings | Partly. Antigravity's helper tool `swarm` is not blocked. Claude Code is still untried. |
+| Same-user hardening | Partly. Workers still talk to the Host over a local port and not a private socket. |
+
+New, none of them blocking trusted repositories: files that a check makes undeletable, workers and checks can read the owner's shared package caches, a linked `.config` folder is followed, and the proof that the leash runs in a sandbox has a gap for accounts with a single process.
+
+The new parts held: ending leftover processes cannot reach the owner's programs in a normal session, removal follows no links, and the repository route tells strangers nothing.
+
+Not covered: real agents, the page in a browser (read only), filling the disk.
