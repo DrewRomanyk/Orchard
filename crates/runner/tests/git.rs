@@ -730,6 +730,197 @@ fn an_accepted_commit_is_complete_and_brings_only_what_is_missing() {
 }
 
 #[test]
+fn a_submodule_that_was_replaced_or_closed_is_not_lost() {
+    let desk = Desk::with(|owner| {
+        for path in ["vendor/file", "vendor/link", "vendor/closed", "vendor/gone"] {
+            let entry = format!("160000,{},{path}", "1".repeat(40));
+            git(owner, &["update-index", "--add", "--cacheinfo", &entry]);
+            fs::create_dir_all(owner.join(path)).unwrap();
+        }
+    });
+    let vendor = desk.folder.join("vendor");
+    for name in ["file", "link", "gone"] {
+        fs::remove_dir(vendor.join(name)).unwrap();
+    }
+    fs::write(vendor.join("file"), "now a file").unwrap();
+    symlink("elsewhere", vendor.join("link")).unwrap();
+    desk.write("vendor/closed/dirty.txt", "work");
+    let close = |mode| {
+        fs::set_permissions(vendor.join("closed"), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    close(0o000);
+    let written = desk
+        .project
+        .write_save(&desk.folder, &desk.base, "")
+        .unwrap();
+    assert_eq!(
+        desk.files(&written.commit),
+        [
+            "100644 .gitignore",
+            "100644 a.txt",
+            "160000 vendor/closed",
+            "100644 vendor/file",
+            "120000 vendor/link"
+        ]
+    );
+    assert_eq!(desk.text(&written.commit, "vendor/file"), "now a file");
+    let closed = ("vendor/closed".to_owned(), Reason::Unreadable);
+    assert!(
+        written.left_out.other.contains(&closed),
+        "{:?}",
+        written.left_out
+    );
+    let keep = desk.root().join("kept");
+    let last = &written.commit;
+    assert!(
+        desk.project
+            .clean(&desk.folder, last, &phase(), 1, &keep)
+            .unwrap()
+    );
+    let file = keep.join("vendor/closed");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(fs::read_to_string(file.join("dirty.txt")).unwrap(), "work");
+}
+
+#[test]
+fn a_repository_in_any_folder_above_is_named_once_and_kept() {
+    let desk = Desk::with(|owner| {
+        fs::create_dir_all(owner.join("src/sub/deep")).unwrap();
+        fs::write(owner.join("src/sub/deep/lib.rs"), "1").unwrap();
+    });
+    git(&desk.folder, &["init", "-q", "src"]);
+    git(&desk.folder.join("src"), &["add", "."]);
+    git(
+        &desk.folder.join("src"),
+        &["commit", "-qm", "work nobody saved"],
+    );
+    desk.write("src/sub/deep/new.txt", "new");
+    let written = desk
+        .project
+        .write_save(&desk.folder, &desk.base, "")
+        .unwrap();
+    assert_eq!(written.left_out.other, [("src".into(), Reason::Repository)]);
+    assert_eq!(desk.text(&written.commit, "src/sub/deep/new.txt"), "new");
+    for path in ["src/a.txt", "src/b/x.txt", "src/c.txt"] {
+        desk.write(path, "x");
+    }
+    let written = desk
+        .project
+        .write_save(&desk.folder, &desk.base, "")
+        .unwrap();
+    assert_eq!(written.left_out.other, [("src".into(), Reason::Repository)]);
+
+    // Repeating after a crash still says that something was kept.
+    let keep = desk.root().join("kept");
+    let last = &written.commit;
+    let clean = || {
+        desk.project
+            .clean(&desk.folder, last, &phase(), 1, &keep)
+            .unwrap()
+    };
+    assert!(clean());
+    assert!(clean());
+    fs::remove_dir_all(&desk.folder).unwrap();
+    assert!(clean());
+    git(&keep.join("src"), &["log", "-1", "--oneline"]);
+}
+
+#[test]
+fn a_change_of_letter_case_is_a_change() {
+    let desk = Desk::with(|owner| {
+        fs::create_dir(owner.join("Docs")).unwrap();
+        fs::write(owner.join("Docs/page.md"), "page").unwrap();
+    });
+    fs::rename(desk.folder.join("a.txt"), desk.folder.join("A.txt")).unwrap();
+    fs::rename(desk.folder.join("Docs"), desk.folder.join("docs")).unwrap();
+    desk.write("A.txt", "renamed\n");
+    let expected = ["100644 .gitignore", "100644 A.txt", "100644 docs/page.md"];
+    let saved = desk.save();
+    assert_eq!(desk.files(&saved), expected);
+    assert_eq!(desk.text(&saved, "A.txt"), "renamed\n");
+
+    let keep = desk.root().join("kept");
+    assert!(
+        !desk
+            .project
+            .clean(&desk.folder, &saved, &phase(), 1, &keep)
+            .unwrap()
+    );
+    let written = desk.project.write_save(&desk.folder, &saved, "").unwrap();
+    assert_eq!(written.commit, saved, "The fresh copy looks edited");
+    let mut names: Vec<_> = fs::read_dir(&desk.folder)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, [".git", ".gitignore", "A.txt", "docs"]);
+
+    desk.project
+        .accept(&desk.owner, &branch(), &saved, None)
+        .unwrap();
+    let listed = git(
+        &desk.owner,
+        &["ls-tree", "-r", "--name-only", "orchard/task-1-build"],
+    );
+    assert_eq!(listed, ".gitignore\nA.txt\ndocs/page.md\n");
+}
+
+/// A project from another system can hold two names that this disk takes for one.
+#[test]
+fn names_that_this_disk_cannot_tell_apart_are_kept_and_named() {
+    let desk = Desk::with(|owner| {
+        for (name, text) in [
+            ("Same.txt", "one"),
+            ("same.txt", "two"),
+            ("Dir/x", "x"),
+            ("dir/y", "y"),
+        ] {
+            fs::write(owner.join("tmp"), text).unwrap();
+            let id = git(owner, &["hash-object", "-w", "tmp"]);
+            let entry = format!("100644,{},{name}", id.trim());
+            git(
+                owner,
+                &[
+                    "-c",
+                    "core.ignorecase=false",
+                    "update-index",
+                    "--add",
+                    "--cacheinfo",
+                    &entry,
+                ],
+            );
+        }
+        fs::remove_file(owner.join("tmp")).unwrap();
+        // Keeps `git add` in this test from dropping what is not on disk.
+        fs::write(owner.join("a.txt"), "one\ntwo\n").unwrap();
+        git(owner, &["commit", "-qm", "names"]);
+        git(owner, &["checkout", "-qf", "HEAD", "--", "."]);
+    });
+    let all = desk.files(&desk.base);
+    if fs::read_dir(&desk.folder).unwrap().count() == 7 {
+        return; // This disk can tell them apart.
+    }
+    let written = desk
+        .project
+        .write_save(&desk.folder, &desk.base, "")
+        .unwrap();
+    assert_eq!(
+        desk.files(&written.commit),
+        all,
+        "Something looked deleted or edited"
+    );
+    assert_eq!(written.commit, desk.base);
+    let named: Vec<_> = written
+        .left_out
+        .other
+        .iter()
+        .map(|(p, r)| (p.as_str(), *r))
+        .collect();
+    assert!(named.contains(&("Same.txt", Reason::SameName)), "{named:?}");
+    assert!(named.contains(&("same.txt", Reason::SameName)), "{named:?}");
+}
+
+#[test]
 fn two_hosts_do_not_remove_each_others_copies() {
     let desk = Desk::new();
     let work = desk.folder.parent().unwrap().to_path_buf();

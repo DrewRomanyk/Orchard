@@ -22,6 +22,8 @@ const SETTINGS: &[(&str, &str)] = &[
     ("core.untrackedCache", "false"),
     ("core.attributesFile", "/dev/null"),
     ("core.excludesFile", "/dev/null"),
+    // A Mac finds `a` under `A`. Names are compared as they are spelled instead.
+    ("core.ignoreCase", "false"),
     ("core.autocrlf", "false"),
     ("core.safecrlf", "false"),
     ("core.sparseCheckout", "false"),
