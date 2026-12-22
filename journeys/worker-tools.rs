@@ -559,6 +559,34 @@ async fn a_lost_reply_is_called_uncertain() {
     );
 }
 
+/// The Host may have done it before the reply got lost, so a repeat has to be recognizable.
+#[tokio::test]
+async fn a_repeat_after_a_lost_reply_carries_the_same_id() {
+    let desk = Arc::new(Desk::default());
+    let first = start_at(0, &desk);
+    let port = first.port;
+    let mut bridge = Bridge::greeted(&first.run_file(WORKER)).await;
+    *desk.slow.lock().unwrap() = Duration::from_secs(60);
+    let params = json!({"name": "save_progress", "arguments": {"note": "again"}});
+    let call = json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": params});
+    bridge.send(call).await;
+    sleep(Duration::from_millis(500)).await;
+    drop(first);
+    *desk.slow.lock().unwrap() = Duration::ZERO;
+    let restart = tokio::task::spawn_blocking({
+        let desk = desk.clone();
+        move || start_at(port, &desk)
+    });
+    let _second = restart.await.unwrap();
+    let (text, problem) = read(&bridge.next().await["result"]);
+    assert!(!problem, "{text}");
+    assert!(!bridge.call("save_progress", json!({"note": "new"})).await.1);
+    let calls = desk.calls.lock().unwrap().clone();
+    assert!(calls[0].len() >= 32);
+    assert_eq!((calls.len(), &calls[0]), (3, &calls[1]));
+    assert_ne!(calls[1], calls[2]);
+}
+
 #[tokio::test]
 async fn a_run_file_others_can_read_or_that_points_elsewhere_is_refused() {
     let dir = tempfile::tempdir().unwrap();

@@ -4,13 +4,16 @@
 
 mod host;
 
-use std::{fs, sync::Arc, time::Duration};
+use std::{
+    fs, os::unix::fs::PermissionsExt, path::Path, process::Stdio, sync::Arc, time::Duration,
+};
 
 use host::{Desk, LEAD, Running, WORKER, read_answer, with};
 use orchard_host::{Access, Limits, routes, types::Changed};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines},
     net::TcpStream,
+    process::{Child, ChildStdout, Command},
     time::{Instant, sleep, timeout},
 };
 
@@ -356,11 +359,7 @@ async fn no_credential_works_on_the_other_side() {
                 refused(ask(&nobody).await, 401, "signed_out");
                 let as_token = owner.cookie.split_once('=').unwrap().1;
                 let bearer = ("Authorization", format!("Bearer {as_token}"));
-                refused(
-                    ask(&vec![nobody[0].clone(), bearer]).await,
-                    401,
-                    "signed_out",
-                );
+                refused(ask(&[nobody[0].clone(), bearer]).await, 401, "signed_out");
             }
             Access::Owner => {
                 refused(ask(&host.page()).await, 401, "signed_out");
@@ -522,7 +521,7 @@ async fn large_and_slow_requests_are_cut_off() {
     };
     // No length is given, so only counting can notice it.
     let mut chunks = host.connect().await;
-    let endless = head("Transfer-Encoding: chunked\r\n\r\n") + &"64\r\n".repeat(1);
+    let endless = head("Transfer-Encoding: chunked\r\n\r\n") + "64\r\n";
     let _ = chunks.write_all(endless.as_bytes()).await;
     for _ in 0..30 {
         let chunk = "x".repeat(100) + "\r\n64\r\n";
@@ -684,4 +683,131 @@ async fn event_streams_are_limited_beat_and_end_with_the_session() {
     host.ask("DELETE", "/api/session", &signed, "").await;
     one.closes().await;
     assert_eq!(host.ask("GET", "/api/inbox", &other, "").await.status, 200);
+}
+
+/// `orchard serve` as a real process.
+struct Serve {
+    child: Child,
+    lines: Lines<BufReader<ChildStdout>>,
+}
+
+impl Serve {
+    fn start(data: &Path, more: &[&str]) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_orchard"))
+            .args(["serve", "--port", "0", "--data"])
+            .arg(data)
+            .args(more)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        Self {
+            lines: BufReader::new(child.stdout.take().unwrap()).lines(),
+            child,
+        }
+    }
+
+    async fn line_with(&mut self, part: &str) -> String {
+        loop {
+            let line = timeout(Duration::from_secs(20), self.lines.next_line()).await;
+            let line = line.expect("no output").unwrap().expect("it ended");
+            if line.contains(part) {
+                return line;
+            }
+        }
+    }
+
+    /// Where it runs and the code in the link.
+    async fn link(&mut self) -> (u16, String) {
+        let line = self.line_with("Sign in: http://127.0.0.1:").await;
+        let (address, code) = line.split_once("/#code=").unwrap();
+        (
+            address.rsplit_once(':').unwrap().1.parse().unwrap(),
+            code.into(),
+        )
+    }
+
+    async fn refused(mut self) -> String {
+        let status = timeout(Duration::from_secs(20), self.child.wait()).await;
+        assert_eq!(status.expect("it runs").unwrap().code(), Some(1));
+        let mut errors = String::new();
+        let mut stderr = self.child.stderr.take().unwrap();
+        stderr.read_to_string(&mut errors).await.unwrap();
+        errors
+    }
+}
+
+async fn sign_in_at(port: u16, code: &str) -> u16 {
+    let body = format!("{{\"code\":\"{code}\"}}");
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let request = format!(
+        "POST /api/session HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\
+         \r\nSec-Fetch-Site: same-origin\r\nContent-Type: application/json\r\nConnection: close\
+         \r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
+    read_answer(&mut stream).await.status
+}
+
+#[tokio::test]
+async fn the_program_shows_links_only_where_it_may_and_keeps_no_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("orchard");
+    let mut serve = Serve::start(&data, &["--print-link"]);
+    let (port, first) = serve.link().await;
+    assert_eq!(first.len(), 32);
+    serve
+        .child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"\n")
+        .await
+        .unwrap();
+    let (_, second) = serve.link().await;
+    assert_ne!(first, second);
+    assert_eq!(sign_in_at(port, &first).await, 401);
+    assert_eq!(sign_in_at(port, &second).await, 200);
+    for entry in fs::read_dir(&data).unwrap() {
+        let text = fs::read(entry.unwrap().path()).unwrap();
+        assert!(text.is_empty(), "the lock is the only file so far");
+    }
+
+    let another = Serve::start(&data, &["--print-link"]).refused().await;
+    assert!(
+        another.contains("Another Orchard already runs"),
+        "{another}"
+    );
+    serve.child.kill().await.unwrap();
+
+    let mut quiet = Serve::start(&data, &[]);
+    quiet.line_with("It keeps its data in").await;
+    let mut stderr = BufReader::new(quiet.child.stderr.take().unwrap()).lines();
+    let why = stderr.next_line().await.unwrap().unwrap();
+    assert!(why.contains("--print-link"), "{why}");
+    quiet
+        .child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"\n\n")
+        .await
+        .unwrap();
+    let more = timeout(Duration::from_millis(500), quiet.lines.next_line()).await;
+    assert!(more.is_err(), "{more:?}");
+}
+
+#[tokio::test]
+async fn the_program_refuses_a_data_folder_that_is_not_private() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+    let open = Serve::start(dir.path(), &["--print-link"]).refused().await;
+    assert!(open.contains("Other people on this computer"), "{open}");
+    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("no-data-here");
+    let inside = Serve::start(&here, &["--print-link"]).refused().await;
+    assert!(inside.contains("inside the repository"), "{inside}");
+    assert!(!here.exists());
 }

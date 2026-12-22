@@ -24,6 +24,8 @@ pub const LEAD: &str = "lead-token";
 pub struct Desk {
     pub done: Mutex<Vec<String>>,
     pub ended: Mutex<Vec<Role>>,
+    /// The ID of every attempt to save.
+    pub calls: Mutex<Vec<String>>,
     /// While set, saving waits this long.
     pub slow: Mutex<Duration>,
 }
@@ -100,9 +102,9 @@ impl WorkerDesk for Desk {
     }
 
     async fn save_progress(&self, _: &Worker, call: &str, save: SaveProgress) -> Reply<Saved> {
+        self.calls.lock().unwrap().push(call.into());
         let slow = *self.slow.lock().unwrap();
         tokio::time::sleep(slow).await;
-        assert!(call.len() >= 16);
         self.note(format!("save {}", save.note));
         Ok(Saved {
             save: 1,

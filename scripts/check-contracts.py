@@ -103,6 +103,16 @@ class ContractTests(unittest.TestCase):
         issue = {"artifactType": "jira_issue", "events": [{"kind": "status_changed"}]}
         schema.validate({**request, **issue})
 
+    def test_worker_tools_are_valid_and_strict(self):
+        schemas = sorted((CONTRACTS / "worker-tools").glob("*.schema.json"))
+        self.assertTrue(schemas)
+        for path in schemas:
+            with self.subTest(path=path.name):
+                schema = json.loads(path.read_text(encoding="utf-8"))
+                Draft202012Validator.check_schema(schema)
+                self.assertFalse(schema["additionalProperties"])
+                self.assertFalse(Draft202012Validator(schema).is_valid({}))
+
 
 if __name__ == "__main__":
     unittest.main()
