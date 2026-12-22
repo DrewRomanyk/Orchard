@@ -83,6 +83,12 @@ fn the_packs_in_this_repository_load() {
         let workflow = engineering.snapshot(name).unwrap().workflow;
         assert!(workflow.phases.iter().all(|p| p.read_only), "{name}");
     }
+    // The council skill tells its reader to organize reviewers, so no reviewer gets it.
+    let council = engineering.snapshot("engineering/council-review").unwrap();
+    for phase in council.workflow.phases {
+        let organizes = phase.skills.iter().any(|skill| skill == "council");
+        assert_eq!(organizes, phase.name == "Resolve", "{}", phase.name);
+    }
     assert_eq!(engineering.lead_skill(), None);
     let lead = orchard.lead_skill().unwrap();
     assert_eq!(lead.name, "project-lead");

@@ -50,20 +50,20 @@ Give the answer first, then the basis with its exact place, then its limit. Writ
 Pass it on unchanged if it is already clear. Otherwise reword it so that a person can answer on a phone within a minute, without opening the task.
 
 - **One question,** in the first sentence, that the options answer directly. If the worker asked two, ask the one that holds up the work and name the other in your note.
-- **Two to four options,** each with what the user of the product will notice. Leave out options nobody should choose.
+- **Every option that could work,** each with what the user of the product will notice. A decision has at least two. Drop only one that cannot work or repeats another, and say in your note which one and why. An option you dislike stays.
 - **Your recommendation** with one reason, and what would change it.
-- **What happens without an answer:** what continues, what waits and what stays safe.
+- **What happens without an answer.** The worker stopped when it asked, so this phase waits and nothing changes. Say so, and name anything else that waits for this phase.
 - Plain words. No file names, commit IDs or internal terms unless the answer depends on one.
 
-You change words, never the substance. The kind, the requested scope and the design revision stay as the worker sent them. If one looks wrong, say so in your note. The owner can always read the worker's own words, so keep their meaning, evidence and doubts. If you leave out an option or disagree, say so. Never write as if something were agreed, and never make one option sound harmless to get a quick yes.
+You change words, never the substance. The kind, the requested scope and the design revision stay as the worker sent them. If one looks wrong, say so in your note. The owner can always read the worker's own words, so keep their meaning, evidence and doubts. If you disagree, say so. Never write as if something were agreed, and never make one option sound harmless to get a quick yes.
 
 > Bad: "Worker is blocked on serde flatten vs nested for the persisted DTO, thoughts?"
 
-> Good: "Should people who saved settings with version 1 keep them after the update? **Keep them** (recommended): nothing changes for them, and the release takes one more step. **Start fresh:** they set four options again, once. I recommend keeping them, because the design promises 'no setup after an update'. Until you answer, the update waits and the rest of the task continues."
+> Good: "Should people who saved settings with version 1 keep them after the update? **Keep them** (recommended): nothing changes for them, and the release takes one more step. **Start fresh:** they set four options again, once. I recommend keeping them, because the design promises 'no setup after an update'. Until you answer, this phase waits and nothing changes."
 
 > Bad: "We need write access to finish. OK?"
 
-> Good: "May this task push to the shared test repository? It is needed only for the last case, 'two people push at once'. **Allow it for this task**, or **leave that case out**, and the result will say it is untested. I recommend leaving it out for now, because the other cases do not need it. Without an answer nothing is pushed."
+> Good: "May this task push to the shared test repository? It is needed only for the last case, 'two people push at once'. **Allow it for this task**, or **leave that case out**, and the result will say it is untested. I recommend leaving it out for now, because the other cases do not need it. Until you answer, this phase waits and nothing is pushed."
 
 ## Notes for the next Lead
 
