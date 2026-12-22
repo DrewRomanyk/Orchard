@@ -7,7 +7,7 @@ use std::{
     env, fs,
     io::{BufRead, BufReader, Read, Write},
     net::TcpStream,
-    os::unix::fs::PermissionsExt,
+    os::unix::{fs::PermissionsExt, process::ExitStatusExt},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
     sync::atomic::{AtomicU64, Ordering},
@@ -222,7 +222,7 @@ impl Drop for Orchard {
     }
 }
 
-fn new_id() -> String {
+pub fn new_id() -> String {
     static LAST: AtomicU64 = AtomicU64::new(0);
     let own = std::process::id();
     format!("tap-{own}-{}", LAST.fetch_add(1, Ordering::Relaxed))
@@ -306,6 +306,11 @@ impl Orchard {
         let (head, body) = answer.split_once("\r\n\r\n")?;
         let status = head.split(' ').nth(1)?.parse().ok()?;
         Some((status, head.into(), serde_json::from_str(body).ok()?))
+    }
+
+    pub fn try_get(&self, path: &str) -> Option<(u16, Value)> {
+        let (status, _, answer) = self.ask("GET", path, None)?;
+        Some((status, answer))
     }
 
     pub fn get(&self, path: &str) -> Value {
@@ -453,26 +458,27 @@ impl Orchard {
         self.tap(&path, &body)
     }
 
+    pub fn signal(&self, signal: &str) {
+        let id = self.id().to_string();
+        let sent = Command::new("/bin/kill").args([signal, &id]).status();
+        assert!(sent.unwrap().success());
+    }
+
     /// Asks it to stop, as Ctrl-C does.
     pub fn stop(mut self) -> ExitStatus {
-        let id = self.id().to_string();
-        let asked = Command::new("/bin/kill").args(["-INT", &id]).status();
-        assert!(asked.unwrap().success());
+        self.signal("-INT");
         self.program.wait().unwrap()
     }
 
-    pub fn kill(mut self) {
-        self.program.kill().unwrap();
-        self.program.wait().unwrap();
-    }
-
-    /// Waits until it has died by itself.
-    pub fn died(mut self, point: &str) {
+    /// It stopped answering, which only SIGKILL explains.
+    pub fn died(mut self) {
         let deadline = Instant::now() + PATIENCE;
         while self.program.try_wait().unwrap().is_none() {
-            assert!(Instant::now() < deadline, "it never came to {point}");
+            assert!(Instant::now() < deadline, "it runs but does not answer");
             sleep(Duration::from_millis(20));
         }
+        let ended = self.program.wait().unwrap();
+        assert_eq!(ended.signal(), Some(9), "{ended}");
     }
 }
 

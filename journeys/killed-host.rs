@@ -1,1 +1,484 @@
+//! The Host dies with SIGKILL wherever its database, git and an agent's process can disagree.
+//! After each restart the owner repeats the same tap and goes on until the phase is accepted.
+//! Then every message, edit, action and process is accounted for.
+
 mod program;
+
+use std::{
+    collections::BTreeSet,
+    fs,
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
+use program::*;
+use serde_json::{Value, json};
+
+const SOON: Duration = Duration::from_millis(40);
+const LONG: Duration = Duration::from_secs(40);
+
+/// Writes a file that only this edit makes, then notes outside that it did.
+const EDIT: &str = "set -e\necho \"$1\" > \"$1.edit\"\necho \"$1\" >> \"$2\"\n";
+
+const LEAD: &str = r#"
+call get_brief {}
+call take_messages {}
+write notes.md New cases live beside the code.
+call answer_question {"requestId": "$id", "version": 1, "note": "The clock of the phone.", "basis": "Approved design, publication 1, Scope"}
+call finish {"note": "Settled the clock"}
+finish
+"#;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    /// The owner decides.
+    Decision,
+    /// The Lead may settle it.
+    Routine,
+}
+
+/// One owner with one task, over as many lives of the Host as it takes.
+struct Story {
+    place: Place,
+    host: Option<Orchard>,
+    kind: Kind,
+    /// Stops the first run instead of letting it ask.
+    stops: bool,
+    task: String,
+    lives: usize,
+    starts: usize,
+    /// How long each of the next Hosts may live.
+    killed_after: Vec<Duration>,
+    born: Instant,
+}
+
+impl Story {
+    fn new(kind: Kind, point: Option<&str>) -> Self {
+        let place = Place::new();
+        fs::write(place.path("edit.sh"), EDIT).unwrap();
+        place.script("lead", LEAD);
+        // Setting up is not part of the story, so nothing dies yet.
+        let host = Orchard::start(&place);
+        let project = host.add_project(&place);
+        if kind == Kind::Routine {
+            host.add_lead(&project);
+        }
+        let task = json!({
+            "title": "Quiet hours", "outcome": "At night nothing rings.",
+            "workflow": "engineering/build-a-change", "design": DESIGN,
+        });
+        let task = host.tap(&format!("/api/projects/{project}/tasks"), &task);
+        host.stop();
+        let host = Orchard::start_and_die_at(&place, point);
+        Self {
+            place,
+            host: Some(host),
+            kind,
+            stops: false,
+            task: text(&task["id"]).into(),
+            lives: 1,
+            starts: 0,
+            killed_after: vec![],
+            born: Instant::now(),
+        }
+    }
+
+    fn host(&self) -> &Orchard {
+        self.host.as_ref().unwrap()
+    }
+
+    /// The Host is dead. Nothing of it may outlive the next start, which begins nothing itself.
+    fn restart(&mut self) {
+        self.host.take().unwrap().died();
+        let before = self.place.processes(&[]);
+        let host = Orchard::start(&self.place);
+        self.lives += 1;
+        self.born = Instant::now();
+        let ids: Vec<_> = before.iter().map(|line| pid(line)).collect();
+        // The last Host's checks may need a moment. Its agents are gone before anyone can ask.
+        let now = self.place.processes(&[]);
+        let agents = |lines: &[String]| {
+            let agents = lines.iter().filter(|line| line.contains("stand-in"));
+            agents.cloned().collect::<Vec<_>>()
+        };
+        let own = host.id().to_string();
+        let left: Vec<_> = agents(&now)
+            .into_iter()
+            .filter(|line| pid(line) != own)
+            .collect();
+        assert_eq!(left, Vec::<String>::new(), "an agent outlived its Host");
+        let deadline = Instant::now() + LONG;
+        while let Some(line) = (self.place.processes(&[]).iter()).find(|l| ids.contains(&pid(l))) {
+            assert!(Instant::now() < deadline, "still running: {line}");
+            sleep(SOON);
+        }
+        let task = host.task(&self.task);
+        let implement = phase(&task, "Implement");
+        assert_ne!(implement["status"], "working", "{implement:#}");
+        if let (Some(branch), Some(save)) = (
+            implement["branch"].as_str(),
+            implement["save"]["commit"].as_str(),
+        ) {
+            let copies = self.place.data().join("private/projects");
+            let mut copies = fs::read_dir(copies).unwrap();
+            let copy = copies.next().unwrap().unwrap().path();
+            assert_eq!(git(&copy, &["rev-parse", branch]), save);
+        }
+        self.host = Some(host);
+    }
+
+    /// Kills it now if its time is over.
+    fn maybe_kill(&mut self) {
+        let over = self.killed_after.first();
+        if over.is_some_and(|limit| self.born.elapsed() > *limit) {
+            self.killed_after.remove(0);
+            self.host().signal("-9");
+            self.restart();
+        }
+    }
+
+    /// Repeats the same request until a Host answers, and only a yes is an answer.
+    fn tap(&mut self, path: &str, mut body: Value) -> Value {
+        body["requestId"] = new_id().into();
+        loop {
+            match self.host().try_tap(path, &body) {
+                Some((200, answer)) => return answer,
+                Some((status, answer)) => panic!("POST {path} {body}: {status} {answer}"),
+                None => self.restart(),
+            }
+        }
+    }
+
+    fn get(&mut self, path: &str) -> Value {
+        loop {
+            match self.host().try_get(path) {
+                Some((200, answer)) => return answer,
+                Some((status, answer)) => panic!("GET {path}: {status} {answer}"),
+                None => self.restart(),
+            }
+        }
+    }
+
+    fn task(&mut self) -> Value {
+        self.get(&format!("/api/tasks/{}", self.task))
+    }
+
+    /// What the next worker does. It asks first, and finishes once it has an answer.
+    fn write_script(&self, task: &Value, generation: i64) {
+        let edit = |name: &str| {
+            let (script, ledger) = (self.place.path("edit.sh"), self.place.path("ledger"));
+            format!(
+                "run sh {} g{generation}-{name} {}\n",
+                script.display(),
+                ledger.display()
+            )
+        };
+        let mut steps = String::from("call get_brief {}\ncall take_messages {}\n");
+        steps += &edit("saved");
+        steps += "call save_progress {\"note\": \"Part one\", \"handled\": \"$ids\"}\n";
+        steps += &format!("leave tail -f {}\n", self.place.path("edit.sh").display());
+        steps += &edit("open");
+        let asked = !task["requests"].as_array().unwrap().is_empty();
+        if self.stops && generation == 1 {
+            steps += "hang\n";
+        } else if asked || self.stops {
+            steps += "call finish_phase {\"summary\": \"Quiet\", \"gaps\": []}\n";
+        } else {
+            let ask = json!({
+                "kind": if self.kind == Kind::Routine { "clarification" } else { "decision" },
+                "goal": "Know when night is", "situation": "People travel.",
+                "ask": "Which clock counts?", "blocking": true, "safeDefault": "Neither.",
+                "subjectRevision": "publication-1",
+                "options": [
+                    { "label": "The phone's", "consequence": "It follows them." },
+                    { "label": "The one at home", "consequence": "It stays." },
+                ],
+            });
+            steps += &format!("call request_help {ask}\n");
+        }
+        steps += &edit("late");
+        steps += "finish\n";
+        self.place.script("implement", &steps);
+    }
+
+    fn go_on(&mut self) {
+        let deadline = Instant::now() + LONG;
+        let mut idle_lead = None;
+        loop {
+            self.maybe_kill();
+            let task = self.task();
+            let implement = phase(&task, "Implement");
+            if Instant::now() > deadline {
+                panic!("{implement:#}\n{}", self.host().log_text(implement));
+            }
+            // Someone's login has nothing to do with the stand-in.
+            let settling = implement["handoffBlocked"].is_string();
+            let status = text(&implement["status"]).to_owned();
+            let ended = |check: &Value| !["waiting", "running"].contains(&text(&check["state"]));
+            let checked = implement["checks"].as_array().unwrap().iter().all(ended);
+            match &*status {
+                "blocked" => {
+                    let path = format!("/api/tasks/{}/approve", self.task);
+                    let body = json!({ "revision": 1, "publication": 0, "closes": [] });
+                    self.tap(&path, body);
+                }
+                "ready" | "continue" | "stopped" if !settling => {
+                    let last = implement["run"]["generation"].as_i64().unwrap_or(0);
+                    self.write_script(&task, last + 1);
+                    let (path, mut body) = match &*status {
+                        "ready" => start(&task, "Implement"),
+                        _ => resume(&task, "Implement"),
+                    };
+                    if status != "ready" {
+                        body["reviewed"] = implement["needsReview"].clone();
+                    }
+                    self.starts += 1;
+                    self.tap(&path, body);
+                }
+                "working" if self.stops && self.noted("g1-open") && self.starts == 1 => {
+                    let path = format!("/api/phases/{}/stop", text(&implement["id"]));
+                    let generation = implement["run"]["generation"].clone();
+                    self.tap(&path, json!({ "generation": generation }));
+                }
+                "asks" => {
+                    let question = open_question(&task).clone();
+                    let project = text(&task["projectId"]).to_owned();
+                    let lead = self.get(&format!("/api/projects/{project}"))["lead"].clone();
+                    let with_owner = question["with"] == "owner";
+                    if with_owner || lead["status"] == "working" {
+                        idle_lead = None;
+                    } else {
+                        idle_lead.get_or_insert_with(Instant::now);
+                    }
+                    // A Lead that died does not start again by itself, so the owner answers.
+                    let waited = idle_lead.is_some_and(|since| since.elapsed().as_secs() >= 1);
+                    if with_owner || waited {
+                        let (path, body) = answer(&question);
+                        self.tap(&path, body);
+                    }
+                }
+                "result" if checked && !settling => {
+                    let (path, body) = decide(&task, "Implement", "accept");
+                    self.tap(&path, body);
+                }
+                "done" => return,
+                _ => sleep(SOON),
+            }
+        }
+    }
+
+    fn ledger(&self) -> BTreeSet<String> {
+        let ledger = fs::read_to_string(self.place.path("ledger")).unwrap_or_default();
+        ledger.lines().map(str::to_owned).collect()
+    }
+
+    fn noted(&self, name: &str) -> bool {
+        self.ledger().contains(name)
+    }
+
+    /// Accounts for everything once the phase is accepted.
+    fn assert_whole(&mut self) {
+        let task = self.task();
+        let implement = phase(&task, "Implement").clone();
+        let branch = text(&implement["branch"]);
+        let commit = text(&implement["result"]["commit"]);
+
+        // The owner's repository has the accepted commit, also if the Host died before giving it.
+        let deadline = Instant::now() + LONG;
+        while self.place.git(&["branch", "--list", branch]).is_empty() {
+            assert!(Instant::now() < deadline, "{branch} never came");
+            self.maybe_kill();
+            sleep(SOON);
+        }
+        assert_eq!(self.place.git(&["rev-parse", branch]), commit);
+
+        // No action happened twice.
+        let requests = task["requests"].as_array().unwrap();
+        assert_eq!(requests.len(), usize::from(!self.stops), "{requests:#?}");
+        assert_eq!(task["design"]["publication"]["number"], 1);
+        assert_eq!(task["design"]["revisions"].as_array().unwrap().len(), 1);
+        let mut runs = implement["history"].as_array().unwrap().clone();
+        runs.push(implement["run"].clone());
+        assert_eq!(runs.len(), self.starts, "{runs:#?}");
+
+        // No message is lost: an agent read each one, and a later save says so.
+        let waiting = implement["waiting"].as_array().unwrap().iter();
+        let waiting: Vec<_> = waiting.filter(|m| m["kind"] != "check").collect();
+        assert!(waiting.is_empty(), "{waiting:#?}");
+        let log = self.get(&format!("/api/phases/{}/log", text(&implement["id"])));
+        if !self.stops {
+            let label = text(&requests[0]["answer"]["label"]);
+            assert!(
+                log.to_string()
+                    .contains(&format!("counts?\\\\n\\\\n{label}")),
+                "{log:#}"
+            );
+        }
+
+        // Every edit is either in the result or set aside where the owner can see it.
+        let files = self.place.git(&["diff", "--name-only", "main", branch]);
+        let saved: BTreeSet<_> = files.lines().filter_map(edit_name).collect();
+        let mut aside = BTreeSet::new();
+        // The last run may still be tidied up.
+        self.until_tidy();
+        let task = self.task();
+        let implement = phase(&task, "Implement").clone();
+        let mut runs = implement["history"].as_array().unwrap().clone();
+        runs.push(implement["run"].clone());
+        for run in &runs {
+            assert!(run["endedAt"].is_string(), "{run:#}");
+            let Some(reference) = run["setAside"]["ref"].as_str() else {
+                continue;
+            };
+            let id = text(&implement["id"]);
+            let changes = self.get(&format!("/api/phases/{id}/changes?of={reference}"));
+            for file in changes["files"].as_array().unwrap() {
+                let name = edit_name(text(&file["path"])).unwrap();
+                assert!(aside.insert(name), "{changes:#}");
+            }
+        }
+        let twice: Vec<_> = saved.intersection(&aside).collect();
+        assert!(twice.is_empty(), "set aside and included: {twice:?}");
+        let kept: BTreeSet<_> = saved.union(&aside).cloned().collect();
+        let lost: Vec<_> = self.ledger().difference(&kept).cloned().collect();
+        assert!(lost.is_empty(), "lost: {lost:?}\n{runs:#?}");
+        let late = saved.iter().find(|name| name.ends_with("-late"));
+        assert_eq!(late, None, "an edit from after the end was included");
+    }
+
+    fn until_tidy(&mut self) {
+        let deadline = Instant::now() + LONG;
+        loop {
+            self.maybe_kill();
+            self.task();
+            let work = self.place.data().join("work");
+            let left = fs::read_dir(work).map_or(0, Iterator::count);
+            let agents = self.place.processes(&[self.host().id()]);
+            if left == 0 && agents.is_empty() {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{left} folders, {agents:?}");
+            sleep(SOON);
+        }
+    }
+
+    fn play(mut self) -> usize {
+        let owners = self.place.untouched_part();
+        self.go_on();
+        self.assert_whole();
+        self.until_tidy();
+        self.place.assert_untouched(&owners);
+        self.lives
+    }
+}
+
+fn edit_name(path: &str) -> Option<String> {
+    path.strip_suffix(".edit").map(str::to_owned)
+}
+
+fn pid(line: &str) -> String {
+    line.split_whitespace().next().unwrap().into()
+}
+
+macro_rules! dies_once {
+    ($($name:ident: $kind:ident $stops:literal $point:literal,)*) => {$(
+        #[test]
+        fn $name() {
+            let mut story = Story::new(Kind::$kind, Some($point));
+            story.stops = $stops;
+            assert_eq!(story.play(), 2, "it dies once, at {}", $point);
+        }
+    )*};
+}
+
+dies_once! {
+    approved: Decision false "approve recorded",
+    start_recorded: Decision false "start recorded",
+    copied: Decision false "copied",
+    guard_waits: Decision false "guard waits",
+    process_recorded: Decision false "process recorded",
+    agent_runs: Decision false "agent runs",
+    save_written: Decision false "save written",
+    save_recorded: Decision false "save recorded",
+    branch_moved: Decision false "branch moved",
+    question_written: Decision false "save written:2",
+    question_recorded: Decision false "asked",
+    run_ended: Decision false "run ended",
+    run_stopped: Decision false "run stopped",
+    aside_kept: Decision false "aside kept",
+    aside_recorded: Decision false "aside recorded",
+    check_started: Decision false "check started",
+    check_ended: Decision false "check ended",
+    second_run_starts: Decision false "agent runs:2",
+    message_handled: Decision false "save recorded:3",
+    result_written: Decision false "save written:4",
+    result_recorded: Decision false "finished",
+    result_run_ended: Decision false "run ended:2",
+    accept_recorded: Decision false "accept recorded",
+    accept_given: Decision false "accept given",
+    owner_stops: Decision true "stop recorded",
+    stopped_run_is_gone: Decision true "run stopped",
+    stopped_edits_kept: Decision true "aside kept",
+    lead_started: Routine false "lead started",
+    lead_copied: Routine false "copied:2",
+    lead_runs: Routine false "agent runs:2",
+    lead_answered: Routine false "lead answered",
+    lead_run_ended: Routine false "run ended:2",
+    lead_notes_kept: Routine false "aside kept:2",
+}
+
+/// The other half of the proof: without a death the same story ends the same way.
+#[test]
+fn nobody_dies() {
+    assert_eq!(Story::new(Kind::Decision, None).play(), 1);
+    assert_eq!(Story::new(Kind::Routine, None).play(), 1);
+}
+
+/// Moments that nobody chose. The seeds only make a failure repeatable.
+#[test]
+fn it_dies_again_and_again_at_any_moment() {
+    for seed in [7_u64, 4242] {
+        let mut story = Story::new(Kind::Routine, None);
+        let mut state = seed;
+        let mut random = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            Duration::from_millis(50 + (state >> 33) % 900)
+        };
+        story.killed_after = (0..8).map(|_| random()).collect();
+        assert!(story.play() > 5, "seed {seed}");
+    }
+}
+
+/// A question that waited too long while no Host ran is handed up, and starts no Lead.
+#[test]
+fn a_question_that_waited_too_long_is_handed_up_at_the_start() {
+    let mut story = Story::new(Kind::Routine, None);
+    story.place.script("lead", "call get_brief {}\nhang\n");
+    let host = story.host();
+    let approval = json!({ "revision": 1, "publication": 0, "closes": [] });
+    let task = host.tap(&format!("/api/tasks/{}/approve", story.task), &approval);
+    story.write_script(&task, 1);
+    host.start_phase(&story.task, "Implement");
+    let task = host.until_status(&story.task, "Implement", "asks");
+    assert_eq!(open_question(&task)["with"], "lead");
+    let project = format!("/api/projects/{}", text(&task["projectId"]));
+    let deadline = Instant::now() + LONG;
+    while host.get(&project)["lead"]["run"].is_null() {
+        assert!(Instant::now() < deadline, "no Lead started");
+        sleep(SOON);
+    }
+
+    host.signal("-9");
+    story.host.take().unwrap().died();
+    story.place.sql("UPDATE requests SET lead_deadline=1");
+    let host = Orchard::start(&story.place);
+    let task = host.task(&story.task);
+    assert_eq!(open_question(&task)["with"], "owner");
+    assert_ne!(host.get(&project)["lead"]["status"], "working");
+    assert_eq!(story.place.processes(&[host.id()]), Vec::<String>::new());
+    story.starts = 1;
+    story.host = Some(host);
+    story.play();
+}
