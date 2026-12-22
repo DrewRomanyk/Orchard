@@ -52,3 +52,24 @@ Verdict: approve with fixes. It confirmed all seven fixes and found the choices 
 | Undefined order in one query, and two inaccurate sentences | Minor | Corrected |
 
 The Lead made these last fixes. No other model has read them.
+
+## Astra's completed review of `2843ea0`
+
+Astra finished later the same night, after its usage limit reset. It read the first five PRs only. Verdict: request changes, with five blockers.
+
+All five were already fixed by then: a late result settling a later send, a failed commit reported as a started worker, a lost action ID, a stale head after an unchanged read, and Ask me on API accounts. So was the empty save that bought another automatic revive.
+
+New findings, accepted and given to the builder who owns those files:
+
+| Finding | Severity | Change |
+|---|---|---|
+| A digest line did not say which messages it covers, so acknowledging one line was guesswork | Fix soon | Every line lists its delivery IDs |
+| A new outside action was allowed while an earlier one was still unknown | Fix soon | Refused until the earlier result is found |
+| A delayed repeat of a grant brought back a revoked permission | Fix soon | Grants belong to one command |
+| A test had an empty batch and would have missed a partial save | Fix soon | Real messages, rollback and several IDs |
+| A private resync could reach another phase. A huge save number crashed. | Minor | Both refused |
+| A cursor from another space was accepted | Fix soon | Documented as the Host's duty. Cursors come from the Host's own snapshots. |
+
+Still open: a revision or connection name can still be words joined by hyphens, such as `ignore-your-rules`. In the MVP the Host names both, so no outside text reaches them. This must be closed before the first outside connector.
+
+Astra also confirmed the sqlx lock problem and that the pool's check does not close healthy connections.
