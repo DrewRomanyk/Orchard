@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS events (
     key TEXT NOT NULL,
     value TEXT NOT NULL,
     required INTEGER NOT NULL CHECK (required IN (0, 1)),
+    author TEXT NOT NULL DEFAULT '',
     UNIQUE (space, seq),
     UNIQUE (space, connection, delivery),
     CHECK ((connection IS NULL) = (delivery IS NULL))
@@ -92,6 +93,9 @@ CREATE TABLE IF NOT EXISTS deliveries (
     seq INTEGER NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('held', 'pending', 'leased', 'done')),
     generation INTEGER,
+    -- Set when a chosen person's comment sent itself, and when a worker first took it.
+    automatic INTEGER NOT NULL DEFAULT 0 CHECK (automatic IN (0, 1)),
+    batch INTEGER,
     UNIQUE (space, phase, seq),
     CHECK ((generation IS NOT NULL) = (state IN ('leased', 'done'))),
     FOREIGN KEY (space, seq) REFERENCES events (space, seq),
@@ -117,4 +121,13 @@ CREATE TABLE IF NOT EXISTS actions (
     receipt TEXT,
     UNIQUE (space, phase, kind, content),
     CHECK ((receipt IS NOT NULL) = (state = 'landed'))
+) STRICT;
+
+-- Whose comments may send themselves. Choosing someone covers what they write from then on.
+CREATE TABLE IF NOT EXISTS chosen_people (
+    space TEXT NOT NULL,
+    connection TEXT NOT NULL,
+    author TEXT NOT NULL CHECK (author <> ''),
+    since INTEGER NOT NULL,
+    PRIMARY KEY (space, connection, author)
 ) STRICT;

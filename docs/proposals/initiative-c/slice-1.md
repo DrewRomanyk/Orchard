@@ -54,6 +54,7 @@ Three choices to know about:
 | 3. Saves | 12, all noticed. One was tested in PR 5. | A call cancelled at the wrong moment left the database locked, because of a bug in sqlx 0.8.6. The approval experiment had the same exposure. Such a connection is now closed instead of reused. |
 | 4. Outside actions | 19, all noticed | An unknown result needs three ways out, not one. It landed, it can never land, or a person accepts not knowing. Only the second allows sending it again. |
 | 5. Handoff | 26, all noticed | "One automatic revive, then ask" needed a definition. A worker the Host started may be replaced automatically only if it saved changed files. Ask me also covers API accounts. A security check found gaps in both. The Claude rule lives in `core`, so no setting or caller can turn it off. |
+| 6. Comments | 26, all noticed | A comment written before its author was chosen stays with Drew. A batch keeps its number when a new worker takes it over, or a handoff would reset the count. A tapped comment does not use up the 10. |
 
 ## Review and stopping
 

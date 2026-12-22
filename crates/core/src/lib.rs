@@ -33,6 +33,8 @@ pub enum Trigger {
     FollowUp,
     /// The Host wants to replace a worker that failed.
     Replacement,
+    /// Someone the owner chose wrote a comment or review.
+    ChosenComment,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,8 +74,12 @@ impl RoutePolicy {
         match (self.route, trigger) {
             (ExecutionRoute::PersonalSubscription(_), Trigger::SharedJob) => Disposition::Block,
             // Ask me means ask, even where other automatic work is allowed.
-            (_, Trigger::Replacement) if !(self.balanced && may_start_itself) => Disposition::Inbox,
-            (_, Trigger::OwnerRequest | Trigger::Replacement)
+            (_, Trigger::Replacement | Trigger::ChosenComment)
+                if !(self.balanced && may_start_itself) =>
+            {
+                Disposition::Inbox
+            }
+            (_, Trigger::OwnerRequest | Trigger::Replacement | Trigger::ChosenComment)
             | (
                 ExecutionRoute::Managed {
                     allow_automatic: true,
@@ -108,13 +114,16 @@ mod tests {
     ];
 
     #[test]
-    fn only_a_claude_plan_can_never_replace_a_worker_by_itself() {
+    fn only_a_claude_plan_can_never_start_work_by_itself() {
         let asks = |route, balanced| {
             let policy = RoutePolicy {
                 balanced,
                 ..allowed(route)
             };
-            policy.evaluate(Trigger::Replacement) == Disposition::Inbox
+            let answers =
+                [Trigger::Replacement, Trigger::ChosenComment].map(|t| policy.evaluate(t));
+            assert_eq!(answers[0], answers[1], "one setting covers both");
+            answers[0] == Disposition::Inbox
         };
         for plan in PLANS {
             let route = ExecutionRoute::PersonalSubscription(plan);
@@ -200,6 +209,7 @@ mod tests {
                     Trigger::OwnerRequest,
                     Trigger::FollowUp,
                     Trigger::Replacement,
+                    Trigger::ChosenComment,
                 ] {
                     assert_eq!(policy.evaluate(trigger), Disposition::Block);
                 }

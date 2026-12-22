@@ -17,6 +17,9 @@ pub struct Change<'a> {
     pub key: &'a str,
     pub value: &'a str,
     pub required: bool,
+    /// The account that wrote it, as the source authenticated it. Never taken from the text.
+    /// Empty if there is none.
+    pub author: &'a str,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -62,8 +65,8 @@ impl Store {
         }
         let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
         let seq: Option<i64> = sqlx::query_scalar(
-            "INSERT INTO events(space,connection,delivery,artifact,kind,revision,key,value,required)
-            VALUES (?,?,?,?,?,?,?,?,?)
+            "INSERT INTO events(space,connection,delivery,artifact,kind,revision,key,value,required,author)
+            VALUES (?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(space,connection,delivery) DO NOTHING RETURNING seq",
         )
         .bind(change.space)
@@ -75,6 +78,7 @@ impl Store {
         .bind(change.key)
         .bind(change.value)
         .bind(change.required)
+        .bind(change.author)
         .fetch_optional(&mut *tx)
         .await?;
         let Some(seq) = seq else {
@@ -224,7 +228,7 @@ pub(crate) async fn deliveries(
     generation: Option<i64>,
 ) -> Result<Vec<Delivery>> {
     let rows = sqlx::query(
-        "SELECT d.id,e.connection,e.artifact,e.kind,e.revision,e.key,e.value,e.required
+        "SELECT d.id,e.connection,e.artifact,e.kind,e.revision,e.key,e.value,e.required,e.author
         FROM deliveries d JOIN events e USING(space,seq)
         WHERE d.space=? AND d.phase=? AND d.state=? AND d.generation IS ? ORDER BY d.seq",
     )
@@ -245,6 +249,7 @@ pub(crate) async fn deliveries(
                 key: row.try_get("key")?,
                 value: row.try_get("value")?,
                 required: row.try_get("required")?,
+                author: row.try_get("author")?,
             })
         })
         .collect()

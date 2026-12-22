@@ -54,6 +54,7 @@ fn change<'a>(delivery: &'a str, artifact: &'a str, kind: &'a str) -> Change<'a>
         key,
         value,
         required: true,
+        author: "",
     }
 }
 
@@ -973,5 +974,172 @@ async fn a_restarted_host_finds_its_worker_and_its_unknown_actions() -> Result<(
         let next = new_worker(replace(&hosts.two, &worker).await?);
         assert_eq!(hosts.one.holder(space, phase).await?, Some(next));
     }
+    Ok(())
+}
+
+fn comment<'a>(delivery: &'a str, author: &'a str) -> Change<'a> {
+    Change {
+        author,
+        value: "Does this cover ramps?",
+        ..change(delivery, "pr-b", "comment_added")
+    }
+}
+
+/// How many changes wait for the owner, and how many for the worker.
+async fn queues(host: &Store, phase: &str) -> Result<(usize, usize)> {
+    let held = host.held("home", phase).await?.len();
+    Ok((held, host.waiting("home", phase).await?.len()))
+}
+
+#[tokio::test]
+async fn one_tap_sends_what_was_shown_and_nothing_newer() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    for phase in ["verify", "merge"] {
+        watch(&hosts.one, phase, &["comment_added"], Some(0)).await?;
+    }
+    for delivery in ["1", "2"] {
+        hosts.one.record(comment(delivery, "sam")).await?;
+    }
+    let shown: Vec<i64> = hosts
+        .one
+        .held("home", "verify")
+        .await?
+        .iter()
+        .map(|d| d.id)
+        .collect();
+    hosts.two.record(comment("3", "sam")).await?;
+    let no_data = RoutePolicy {
+        data_allowed: false,
+        ..on(CLAUDE)
+    };
+    let send = |phase, policy| hosts.one.send_shown("home", phase, &shown, policy);
+    assert_eq!(send("verify", no_data).await?, 0);
+    assert_eq!(
+        send("merge", on(CLAUDE)).await?,
+        0,
+        "shown for another phase"
+    );
+    assert_eq!(send("verify", on(CLAUDE)).await?, 2);
+    assert_eq!(send("verify", on(CLAUDE)).await?, 0, "a second tap");
+    assert_eq!(queues(&hosts.two, "verify").await?, (1, 2));
+    assert_eq!(queues(&hosts.two, "merge").await?, (3, 0));
+    let worker = hosts.one.start("home", "verify", HostOnly).await?.unwrap();
+    let digest = hosts.one.lease(&worker).await?.unwrap().digest;
+    assert_eq!((digest.len(), &*digest[0].author), (2, "sam"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_chosen_people_send_themselves_and_never_on_claude() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let kinds = ["comment_added", "review_submitted", "jira_comment"];
+    for phase in ["verify", "merge"] {
+        watch(&hosts.one, phase, &kinds, Some(0)).await?;
+    }
+    let send = |policy| hosts.two.send_chosen("home", "verify", policy);
+    hosts.one.record(comment("early", "sam")).await?;
+    assert_eq!(send(on(CHATGPT)).await?, 0, "nobody is chosen at first");
+
+    hosts.one.choose("home", "github", "sam").await?;
+    hosts.one.choose("work", "github", "alex").await?;
+    for (delivery, author) in [("1", "sam"), ("2", "alex"), ("3", "")] {
+        hosts.one.record(comment(delivery, author)).await?;
+    }
+    let elsewhere = Change {
+        connection: "mirror",
+        ..comment("4", "sam")
+    };
+    hosts.one.record(elsewhere).await?;
+    for (delivery, kind) in [("5", "review_submitted"), ("6", "jira_comment")] {
+        let change = Change {
+            kind,
+            ..comment(delivery, "sam")
+        };
+        hosts.one.record(change).await?;
+    }
+    let ask_me = RoutePolicy {
+        balanced: false,
+        ..on(CHATGPT)
+    };
+    for policy in [on(CLAUDE), ask_me] {
+        assert_eq!(send(policy).await?, 0);
+    }
+    assert_eq!(
+        send(on(CHATGPT)).await?,
+        2,
+        "a comment and a review from Sam"
+    );
+    assert_eq!(send(on(CHATGPT)).await?, 0);
+    assert_eq!(queues(&hosts.one, "verify").await?, (5, 2));
+    assert_eq!(queues(&hosts.one, "merge").await?, (7, 0), "not asked for");
+
+    let worker = hosts.one.start("home", "verify", HostOnly).await?.unwrap();
+    hosts.one.lease(&worker).await?;
+    hosts.one.record(comment("7", "sam")).await?;
+    assert_eq!(send(on(CHATGPT)).await?, 1);
+    hosts.one.unchoose("home", "github", "sam").await?;
+    assert_eq!(send(on(CHATGPT)).await?, 0);
+    assert_eq!(queues(&hosts.one, "verify").await?, (6, 0), "not taken yet");
+    assert_eq!(hosts.one.lease(&worker).await?.unwrap().ids.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn automatic_batches_stop_until_there_is_a_new_commit() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let host = &hosts.one;
+    watch(host, "verify", &["comment_added"], Some(0)).await?;
+    host.choose("home", "github", "sam").await?;
+    let send = || hosts.two.send_chosen("home", "verify", on(CHATGPT));
+    let mut worker = host.start("home", "verify", HostOnly).await?.unwrap();
+    host.record(comment("tapped", "alex")).await?;
+    let shown = [host.held("home", "verify").await?[0].id];
+    host.send_shown("home", "verify", &shown, on(CHATGPT))
+        .await?;
+    host.lease(&worker).await?;
+    for n in 0..12 {
+        host.record(comment(&format!("review-{n}"), "sam")).await?;
+    }
+    assert_eq!(send().await?, 12);
+    host.lease(&worker).await?;
+
+    for n in 1..10 {
+        host.record(comment(&format!("batch-{n}"), "sam")).await?;
+        assert_eq!(send().await?, 1, "batch {n}");
+        host.lease(&worker).await?;
+        if n == 5 {
+            // The next worker gets all six again. They still count as six.
+            host.fence(&worker).await?;
+            worker = new_worker(replace(host, &worker).await?);
+            host.lease(&worker).await?;
+        }
+    }
+    host.record(comment("eleventh", "sam")).await?;
+    assert_eq!(send().await?, 0);
+    let on_another = Change {
+        artifact: "pr-c",
+        ..comment("another", "sam")
+    };
+    host.watch("home", "verify", "pr-c", &all(&["comment_added"]), None)
+        .await?;
+    host.record(on_another).await?;
+    assert_eq!(send().await?, 1, "another pull request has its own count");
+
+    let shown = [host.held("home", "verify").await?[0].id];
+    let tapped = host
+        .send_shown("home", "verify", &shown, on(CHATGPT))
+        .await?;
+    assert_eq!(tapped, 1, "the owner can always send it");
+    host.lease(&worker).await?;
+    host.record(comment("twelfth", "sam")).await?;
+    host.save_head("home", "pr-c", "h2", 0).await?;
+    let reset = send().await?;
+    assert_eq!(
+        reset, 0,
+        "neither a tap nor another commit resets the count"
+    );
+    host.save_head("home", "pr-b", "h2", 0).await?;
+    host.record(comment("on-h2", "sam")).await?;
+    assert_eq!(send().await?, 2);
     Ok(())
 }

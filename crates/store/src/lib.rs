@@ -1,4 +1,5 @@
 mod actions;
+mod comments;
 mod events;
 mod workers;
 

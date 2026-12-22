@@ -6,6 +6,10 @@ pub const HEAD_CHANGED: &str = "head_changed";
 pub const RESYNC: &str = "resync";
 const CHECK_CHANGED: &str = "check_changed";
 
+/// After this many automatic batches without a new commit, the owner is asked again. It stops
+/// two bots replying to each other.
+pub const AUTOMATIC_BATCHES: i64 = 10;
+
 const RESULTS: [&str; 6] = ["queued", "running", "pass", "fail", "cancelled", "skipped"];
 
 /// Kinds that can state a fact. Every other kind waits for a decision, so an extension's
@@ -34,6 +38,8 @@ pub struct Delivery {
     pub key: String,
     pub value: String,
     pub required: bool,
+    /// The account that wrote it on that connection. Empty if there is none.
+    pub author: String,
 }
 
 /// One line of a digest. Only repeated results of the same check share a line.
@@ -49,6 +55,7 @@ pub struct Line {
     /// instructions. An optional check has no name here.
     pub key: Option<String>,
     pub required: bool,
+    pub author: String,
     /// Oldest first, so "fail, then pass" stays visible.
     pub values: Vec<String>,
 }
@@ -72,6 +79,7 @@ pub fn digest(deliveries: &[Delivery]) -> Vec<Line> {
             revision: first.revision.clone(),
             key: (first.kind != CHECK_CHANGED || first.required).then(|| first.key.clone()),
             required: first.required,
+            author: first.author.clone(),
             values,
         })
         .collect()
@@ -109,6 +117,11 @@ impl Interest {
 /// A connector may not claim these. They describe what the Host itself established.
 pub fn host_only(kind: &str) -> bool {
     [HEAD_CHANGED, RESYNC].contains(&kind)
+}
+
+/// Text the owner can let through by choosing its author. Nothing else sends itself.
+pub fn written_by_a_person(kind: &str) -> bool {
+    ["comment_added", "review_submitted"].contains(&kind)
 }
 
 /// What an event says, as recorded. All of it comes from outside.
@@ -178,6 +191,7 @@ mod tests {
             key: key.into(),
             value: value.into(),
             required: true,
+            author: String::new(),
         }
     }
 

@@ -237,8 +237,9 @@ impl Store {
             generation,
         } = worker;
         sqlx::query(
-            "UPDATE deliveries SET state='leased', generation=?
-            WHERE space=? AND phase=? AND state='pending'",
+            "UPDATE deliveries SET state='leased', generation=?1, batch=coalesce(batch, (
+                SELECT 1 + coalesce(max(batch),0) FROM deliveries WHERE space=?2 AND phase=?3))
+            WHERE space=?2 AND phase=?3 AND state='pending'",
         )
         .bind(generation)
         .bind(space)
