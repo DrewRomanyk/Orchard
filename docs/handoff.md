@@ -51,7 +51,12 @@ Drew made the Lead (Claude Opus 5.6) project lead for the night and authorized c
 | Astra | [Still hold](reviews/mvp.md#recheck-after-the-fix-round-at-2ad142e): three must-fix items | Fixed |
 | Fable | [Packs hold, gaps in what workers are told](reviews/mvp.md#packs-readiness-and-takeover-by-fable-claude-fable-5-2-high) | Fixed |
 
-All fixes are merged into `next`. Checked there: 492 Rust tests, 314 browser tests, contracts, lint and format, none failing. **In progress:** Astra and Neon read these fixes ("Last look · ..." in T3), and the Lead does the small real run.
+All fixes are merged into `next`. Checked there: 492 Rust tests, 314 browser tests, contracts, lint and format, none failing. **In progress:**
+
+- Neon's last look: [still fine for your own trusted repositories](reviews/mvp.md#security-of-the-newest-fixes-by-neon-gemini-4-neon-high), no must-fix. Its smaller findings are being fixed on `mvp/runner` and `mvp/host`.
+- The real run showed that Orchard's own Rust check was red inside Orchard for every task. It is being fixed on `mvp/runner`, with a test that runs the documented checks as the Host does.
+- Astra's last look [ended without a verdict](reviews/mvp.md#last-look-at-4e66398), stopped by OpenAI's safety filter. It left three narrow problems, being fixed on `mvp/host`. Its reproductions are in `.local/council/last-astra`.
+- The second real run: Orchard repairs a small bug of its own in a copy at `~/Library/Caches/orchard-trial/orchard`. Codex works, Antigravity leads. The Host for it runs on port 4789, its scripts are `web/.r2.mjs`, `.start.mjs` and `.watch2.mjs`, and its log is in `.local/real2`.
 
 **Fixed by the Lead since `2ad142e`, not reviewed by anyone else:** closing the terminal window now ends Orchard cleanly, and the page no longer says that a design is "not approved by" its author.
 
