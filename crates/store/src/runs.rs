@@ -128,6 +128,12 @@ impl Store {
         if !fence(&mut tx, &worker).await? {
             return Ok(Refusal::Outdated.into());
         }
+        sqlx::query("UPDATE runs SET owner_stopped=1 WHERE space=? AND phase=? AND generation=?")
+            .bind(&worker.space)
+            .bind(&worker.phase)
+            .bind(generation)
+            .execute(&mut *tx)
+            .await?;
         tap.record(&mut tx, &what, phase, Some(&facts.project))
             .await?;
         tx.commit().await?;
@@ -135,7 +141,8 @@ impl Store {
     }
 
     /// Record how a run ended, and fence the worker if nothing else did. The first ending holds,
-    /// so false means there was one. This does not say that its process is gone.
+    /// so false means there was one. This does not say that its process is gone. A run that the
+    /// owner stopped ends as stopped, and one that was fenced did not end normally.
     ///
     /// `limited_until` is when a usage limit resets, in Unix seconds. A Lead that ended in any
     /// way but normally gives its open questions to the owner.
@@ -224,10 +231,15 @@ pub(crate) async fn close_run(
     detail: &str,
     limited_until: Option<i64>,
 ) -> Result<bool> {
-    fence(tx, worker).await?;
+    let was_active = fence(tx, worker).await?;
+    let ending = match ending {
+        Ending::Finished | Ending::Asked if !was_active => Ending::Stopped,
+        _ => ending,
+    };
     let ended = sqlx::query(
-        "UPDATE runs SET ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), ending=?, detail=?,
-        limited_until=? WHERE space=? AND phase=? AND generation=? AND ending IS NULL",
+        "UPDATE runs SET ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+        ending=iif(owner_stopped=1,'stopped',?), detail=?, limited_until=?
+        WHERE space=? AND phase=? AND generation=? AND ending IS NULL",
     )
     .bind(ending.name())
     .bind(one_line(detail))

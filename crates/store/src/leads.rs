@@ -3,6 +3,7 @@
 use orchard_core::{
     Disposition, RoutePolicy, Trigger,
     delivery::QUESTION,
+    handoff::Blocked,
     lead::{LastRun, MINUTES, Skip, may_start_for_owner, may_take},
     question::{Speaker, State},
 };
@@ -54,6 +55,8 @@ pub(crate) enum Which {
     All,
     /// Only those a Lead already took.
     Taken,
+    /// Only those that waited too long for one.
+    Late,
 }
 
 impl Store {
@@ -71,6 +74,7 @@ impl Store {
         let Some(lead) = Lead::read(&mut tx, space, project).await? else {
             return Ok(LeadStarted::NothingWaits);
         };
+        let late = hand_up(&mut tx, space, project, Which::Late, Skip::TooLate).await?;
         let waits: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM lead_queue
             WHERE space=? AND project=? AND taken=0)",
@@ -80,10 +84,15 @@ impl Store {
         .fetch_one(&mut *tx)
         .await?;
         if !waits {
-            return Ok(LeadStarted::NothingWaits);
+            tx.commit().await?;
+            return Ok(match late {
+                0 => LeadStarted::NothingWaits,
+                _ => LeadStarted::Skipped(Skip::TooLate),
+            });
         }
-        // It may finish what it took, whatever changed since. The rest is decided when it ends.
+        // What it may still have is checked again when it reads and when it answers.
         if lead.last == LastRun::Working {
+            tx.commit().await?;
             return Ok(LeadStarted::Busy);
         }
         // These questions were counted when they arrived.
@@ -93,6 +102,7 @@ impl Store {
             return Ok(LeadStarted::Skipped(why));
         }
         if !lead.settled {
+            tx.commit().await?;
             return Ok(LeadStarted::Busy);
         }
         let handed = lead.start(&mut tx, base, policy, reach, true).await?;
@@ -128,10 +138,22 @@ impl Store {
         if !current || lead.account != order.account {
             return Ok(Refusal::Outdated.into());
         }
+        let owner = Trigger::OwnerRequest;
+        let answer = dispatch(&mut tx, tap.space, &lead.account, order.policy, owner).await?;
+        let answer = answer.unwrap_or(Disposition::Block);
         let working = lead.last == LastRun::Working;
-        if !question.with_lead || !working {
-            give_to_lead(&mut tx, tap.space, &lead.phase, request).await?;
+        if working && answer != Disposition::EligibleForDispatch {
+            return Ok(Refusal::Handoff(Blocked::Denied).into());
         }
+        // A Lead that has it already does not get it twice, unless its time is up.
+        if !question.with_lead || !working || found.overdue {
+            give_to_lead(&mut tx, tap.space, &lead.phase, request, false).await?;
+        }
+        sqlx::query("UPDATE requests SET lead_by_owner=1 WHERE space=? AND id=?")
+            .bind(tap.space)
+            .bind(request)
+            .execute(&mut *tx)
+            .await?;
         let mut handed = None;
         if !working {
             if let Some(generation) = reviewed {
@@ -144,10 +166,6 @@ impl Store {
                     .await?
                     .expect("found above");
             }
-            let owner = Trigger::OwnerRequest;
-            let account = &*lead.account;
-            let answer = dispatch(&mut tx, tap.space, account, order.policy, owner).await?;
-            let answer = answer.unwrap_or(Disposition::Block);
             if let Err(why) = may_start_for_owner(answer, lead.last, lead.settled) {
                 return Ok(Refusal::Handoff(why).into());
             }
@@ -175,7 +193,7 @@ impl Store {
         if question.state != State::Open || !question.with_lead || question.version != version {
             return Ok(Refusal::Outdated.into());
         }
-        sqlx::query("UPDATE requests SET with_lead=0 WHERE space=? AND id=?")
+        sqlx::query("UPDATE requests SET version=version+1, with_lead=0 WHERE space=? AND id=?")
             .bind(tap.space)
             .bind(request)
             .execute(&mut *tx)
@@ -188,16 +206,21 @@ impl Store {
 
     /// The Lead settles a routine question. `basis` names the approved design, earlier answer
     /// or check it relies on. This is an interpretation and never a decision.
+    ///
+    /// `policy` is the Host's for the Lead's account. If the Lead may not answer any more, or its
+    /// time is up, the owner has the question after this.
     pub async fn interpret(
         &self,
         lead: &Worker,
         choice: Choice<'_>,
         basis: &str,
+        policy: RoutePolicy,
     ) -> Result<Answered> {
         let mut tx = self.write().await?;
         if !is_active(&mut tx, lead).await? {
             return Ok(Answered::Fenced);
         }
+        withdraw_refused(&mut tx, lead, policy).await?;
         let Some(found) = for_lead(&mut tx, lead, choice.request).await? else {
             return Ok(Answered::Missing);
         };
@@ -215,15 +238,15 @@ impl Store {
             basis: basis.trim(),
             choice,
         };
+        // A refused answer writes nothing itself, but the owner may just have got the question.
         let answered = said.record(&mut tx, &lead.space, &found).await?;
-        if matches!(answered, Answered::Recorded(_)) {
-            tx.commit().await?;
-        }
+        tx.commit().await?;
         Ok(answered)
     }
 
     /// The Lead gives a question to the owner, with a note and maybe a clearer wording. The old
-    /// wording stays, and the options of the new one get their own response IDs.
+    /// wording stays, and the options of the new one get their own response IDs. `version` is the
+    /// question's, and so is the one this returns.
     pub async fn pass_up(
         &self,
         lead: &Worker,
@@ -240,20 +263,24 @@ impl Store {
         let Some(found) = for_lead(&mut tx, lead, request).await? else {
             return Ok(Moved::Missing);
         };
-        let next = version + i64::from(reworded.is_some());
         let question = found.question;
         if question.state != State::Open {
             return Ok(Moved::Outdated);
         }
         if !question.with_lead {
-            let passed = found.lead_note.as_deref() == Some(note) && question.version == next;
+            // The same call again, after its answer was lost.
+            let passed = found.lead_note.as_deref() == Some(note)
+                && question.version - 1 == version
+                && reworded.is_some() == (found.worded_at == question.version);
             let same = passed
                 && match reworded {
-                    Some(reworded) => &wording(&mut tx, space, request, next).await? == reworded,
+                    Some(reworded) => {
+                        &wording(&mut tx, space, request, found.wording).await? == reworded
+                    }
                     None => true,
                 };
             return Ok(if same {
-                Moved::Done(next)
+                Moved::Done(question.version)
             } else {
                 Moved::Outdated
             });
@@ -261,10 +288,15 @@ impl Store {
         if question.version != version {
             return Ok(Moved::Outdated);
         }
+        let next = question.version + 1;
         if let Some(reworded) = reworded {
-            word(&mut tx, space, request, next, true, reworded).await?;
+            let new = (found.wording + 1, next);
+            word(&mut tx, space, request, new, true, reworded).await?;
         }
-        sqlx::query("UPDATE requests SET with_lead=0, lead_note=? WHERE space=? AND id=?")
+        let passed =
+            "UPDATE requests SET version=?, with_lead=0, lead_note=? WHERE space=? AND id=?";
+        sqlx::query(passed)
+            .bind(next)
             .bind(note)
             .bind(space)
             .bind(request)
@@ -303,12 +335,15 @@ impl Store {
         .await?;
         let mut fenced = Vec::new();
         for (lead, request, taken) in overdue {
-            sqlx::query("UPDATE requests SET with_lead=0, owner_because=? WHERE space=? AND id=?")
-                .bind(Skip::TooLate.words())
-                .bind(space)
-                .bind(request)
-                .execute(&mut *tx)
-                .await?;
+            sqlx::query(
+                "UPDATE requests SET version=version+1, with_lead=0, owner_because=?
+                WHERE space=? AND id=?",
+            )
+            .bind(Skip::TooLate.words())
+            .bind(space)
+            .bind(request)
+            .execute(&mut *tx)
+            .await?;
             if !taken {
                 continue;
             }
@@ -363,19 +398,11 @@ impl Lead {
         let Some((phase, account, allowed, questions)) = setting else {
             return Ok(None);
         };
-        type Run = (
-            i64,
-            String,
-            bool,
-            bool,
-            Option<String>,
-            Option<bool>,
-            String,
-        );
+        type Run = (i64, String, bool, bool, Option<String>, bool, String);
         let run: Option<Run> = sqlx::query_as(
             "SELECT generation, state,
             stopped=1 AND (process_group IS NULL OR aside_files IS NOT NULL),
-            own_logins=0 OR reviewed_by IS NOT NULL, ending, limited_until>unixepoch(), account
+            own_logins=0 OR reviewed_by IS NOT NULL, ending, limited_until IS NOT NULL, account
             FROM workers JOIN runs USING(space,phase,generation)
             WHERE space=? AND phase=? ORDER BY generation DESC LIMIT 1",
         )
@@ -397,11 +424,10 @@ impl Lead {
             lead.last = match (ending.as_deref(), limited) {
                 _ if state == "active" => LastRun::Working,
                 (Some("finished"), _) => LastRun::Finished,
-                (Some("failed"), Some(true)) => LastRun::Limited,
-                // The limit has reset, so the owner's setting applies as before.
-                (Some("failed"), Some(false)) => LastRun::Finished,
-                // What another account did does not count against this one, once it is reviewed.
+                // The owner chose this account since. What the other one did does not count
+                // against it, once it is reviewed.
                 _ if account != lead.account && reviewed => LastRun::Finished,
+                (Some("failed"), true) => LastRun::Limited { reviewed },
                 _ => LastRun::Failed { reviewed },
             };
             lead.settled = settled;
@@ -464,15 +490,28 @@ impl Lead {
 /// the reason in plain words, or without one if the project has no Lead.
 pub(crate) async fn route_question(
     tx: &mut SqliteConnection,
-    space: &str,
+    worker: &Worker,
     project: &str,
     request: &str,
     policy: RoutePolicy,
 ) -> Result<()> {
+    let space = &worker.space;
     let Some(lead) = Lead::read(tx, space, project).await? else {
         return Ok(());
     };
-    if let Err(why) = lead.may_take(tx, policy, lead.questions).await? {
+    let automatic: bool = sqlx::query_scalar(
+        "SELECT automatic FROM workers WHERE space=? AND phase=? AND generation=?",
+    )
+    .bind(space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .fetch_one(&mut *tx)
+    .await?;
+    let may_take = match automatic {
+        true => Err(Skip::NotTheirRun),
+        false => lead.may_take(tx, policy, lead.questions).await?,
+    };
+    if let Err(why) = may_take {
         sqlx::query("UPDATE requests SET owner_because=? WHERE space=? AND id=?")
             .bind(why.words())
             .bind(space)
@@ -486,28 +525,33 @@ pub(crate) async fn route_question(
         .bind(project)
         .execute(&mut *tx)
         .await?;
-    give_to_lead(tx, space, &lead.phase, request).await
+    give_to_lead(tx, space, &lead.phase, request, true).await
 }
 
+/// `only_asked` is true for a question nobody has seen yet. Any other gets a new version if the
+/// owner had it.
 async fn give_to_lead(
     tx: &mut SqliteConnection,
     space: &str,
     lead: &str,
     request: &str,
+    only_asked: bool,
 ) -> Result<()> {
     sqlx::query(
-        "UPDATE requests SET with_lead=1, owner_because=NULL, lead_note=NULL,
-        lead_deadline=unixepoch()+60*? WHERE space=? AND id=?",
+        "UPDATE requests SET version=version+(with_lead=0 AND NOT ?), with_lead=1,
+        owner_because=NULL, lead_note=NULL, lead_deadline=unixepoch()+60*?
+        WHERE space=? AND id=?",
     )
+    .bind(only_asked)
     .bind(MINUTES)
     .bind(space)
     .bind(request)
     .execute(&mut *tx)
     .await?;
     let (publication, version, ask): (i64, i64, String) = sqlx::query_as(
-        "SELECT r.publication,w.version,w.ask FROM requests r
+        "SELECT r.publication,r.version,w.ask FROM requests r
         JOIN wordings w ON w.space=r.space AND w.request=r.id
-        WHERE r.space=? AND r.id=? ORDER BY w.version DESC LIMIT 1",
+        WHERE r.space=? AND r.id=? ORDER BY w.number DESC LIMIT 1",
     )
     .bind(space)
     .bind(request)
@@ -524,22 +568,63 @@ async fn give_to_lead(
     question.send(tx, space, lead).await
 }
 
-/// Give the Lead's open questions to the owner, with the reason.
+/// Give the Lead's open questions to the owner, with the reason, and return how many it were.
 pub(crate) async fn hand_up(
     tx: &mut SqliteConnection,
     space: &str,
     project: &str,
     which: Which,
     why: Skip,
-) -> Result<()> {
-    sqlx::query(
-        "UPDATE requests SET with_lead=0, owner_because=?1 WHERE space=?2 AND id IN
-        (SELECT request FROM lead_queue WHERE space=?2 AND project=?3 AND (?4 OR taken=1))",
+) -> Result<u64> {
+    let handed = sqlx::query(
+        "UPDATE requests SET version=version+1, with_lead=0, owner_because=?1
+        WHERE space=?2 AND id IN (SELECT request FROM lead_queue WHERE space=?2 AND project=?3
+            AND (?4 OR (?5 AND taken=1) OR (?6 AND taken=0 AND deadline<=unixepoch())))",
     )
     .bind(why.words())
     .bind(space)
     .bind(project)
     .bind(which == Which::All)
+    .bind(which == Which::Taken)
+    .bind(which == Which::Late)
+    .execute(tx)
+    .await?;
+    Ok(handed.rows_affected())
+}
+
+/// Give the owner what this Lead may not have any more, before it reads or answers. Its time can
+/// be up, and the owner or the Host can have changed what its account may do. A question that
+/// the owner gave it needs only what the owner's own request needs.
+///
+/// Does nothing for a task's worker.
+pub(crate) async fn withdraw_refused(
+    tx: &mut SqliteConnection,
+    worker: &Worker,
+    policy: RoutePolicy,
+) -> Result<()> {
+    let space = &worker.space;
+    let facts = PhaseFacts::read(tx, space, &worker.phase).await?;
+    let Some(facts) = facts.filter(|facts| facts.task.is_none()) else {
+        return Ok(());
+    };
+    let Some(lead) = Lead::read(tx, space, &facts.project).await? else {
+        return Ok(());
+    };
+    // They were counted when they arrived.
+    let by_itself = lead.may_take(tx, policy, 0).await?.err();
+    let answer = dispatch(tx, space, &lead.account, policy, Trigger::OwnerRequest).await?;
+    let by_owner = (answer != Some(Disposition::EligibleForDispatch)).then_some(Skip::Denied);
+    sqlx::query(
+        "UPDATE requests SET version=version+1, with_lead=0, owner_because=
+            CASE WHEN lead_deadline<=unixepoch() THEN ?1 WHEN lead_by_owner=1 THEN ?2 ELSE ?3 END
+        WHERE space=?4 AND id IN (SELECT request FROM lead_queue WHERE space=?4 AND lead=?5)
+        AND (lead_deadline<=unixepoch() OR iif(lead_by_owner=1,?2,?3) IS NOT NULL)",
+    )
+    .bind(Skip::TooLate.words())
+    .bind(by_owner.map(Skip::words))
+    .bind(by_itself.map(Skip::words))
+    .bind(space)
+    .bind(&worker.phase)
     .execute(tx)
     .await?;
     Ok(())

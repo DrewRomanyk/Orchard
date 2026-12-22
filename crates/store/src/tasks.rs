@@ -40,8 +40,8 @@ pub struct Approve<'a> {
     pub revision: i64,
     /// The newest approval, or 0.
     pub publication: i64,
-    /// The open questions this closes, in any order.
-    pub closes: &'a [String],
+    /// The open questions this closes, each with its version, in any order.
+    pub closes: &'a [(String, i64)],
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -160,7 +160,7 @@ impl Store {
         shown: Approve<'_>,
     ) -> Result<Tapped<Published>> {
         let space = tap.space;
-        let closes: BTreeSet<&str> = shown.closes.iter().map(String::as_str).collect();
+        let closes: BTreeSet<_> = shown.closes.iter().map(|(id, v)| (&**id, *v)).collect();
         let what = json(&("approve", task, shown.revision, shown.publication, &closes));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
@@ -181,13 +181,14 @@ impl Store {
         if !exists {
             return Ok(Refusal::Missing.into());
         }
-        let open: Vec<String> =
-            sqlx::query_scalar("SELECT id FROM requests WHERE space=? AND task=? AND state='open'")
-                .bind(space)
-                .bind(task)
-                .fetch_all(&mut *tx)
-                .await?;
-        let open: BTreeSet<&str> = open.iter().map(String::as_str).collect();
+        let open: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT id,version FROM requests WHERE space=? AND task=? AND state='open'",
+        )
+        .bind(space)
+        .bind(task)
+        .fetch_all(&mut *tx)
+        .await?;
+        let open: BTreeSet<_> = open.iter().map(|(id, v)| (&**id, *v)).collect();
         if latest != shown.publication || open != closes {
             return Ok(Refusal::Outdated.into());
         }

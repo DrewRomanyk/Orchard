@@ -16,9 +16,11 @@ pub enum LastRun {
     Never,
     Working,
     Finished,
-    /// It ran into a usage limit that has not reset. That only pauses the Lead, so like a normal
-    /// end it needs no review.
-    Limited,
+    /// It ran into a usage limit. A reset does not bring it back, because the owner chose no
+    /// such thing. `reviewed` is as for [`LastRun::Failed`].
+    Limited {
+        reviewed: bool,
+    },
     /// It ended in any other way. `reviewed` is true if it had no logins of its own, or if a
     /// person looked at what it did.
     Failed {
@@ -33,6 +35,8 @@ pub enum Skip {
     NotAllowed,
     /// Policy forbids any run on this account.
     Denied,
+    /// Only a question from a run that the owner started may start another one.
+    NotTheirRun,
     TooMany,
     Limited,
     Failed,
@@ -48,8 +52,11 @@ impl Skip {
         match self {
             Self::NotAllowed => "The Lead may not start by itself on this account.",
             Self::Denied => "The Lead's account cannot be used now.",
+            Self::NotTheirRun => "You did not start the run that asked.",
             Self::TooMany => "The Lead had 10 questions since you last did something here.",
-            Self::Limited => "The Lead waits for its usage limit to reset.",
+            Self::Limited => {
+                "The Lead reached its usage limit. It runs again only when you ask it."
+            }
             Self::Failed => "The Lead's last run did not end normally.",
             Self::NotHandled => "The Lead ended without handling it.",
             Self::TooLate => "The Lead did not handle it within 15 minutes.",
@@ -76,7 +83,7 @@ pub fn may_take(
         Err(Skip::TooMany)
     } else {
         match last {
-            LastRun::Limited => Err(Skip::Limited),
+            LastRun::Limited { .. } => Err(Skip::Limited),
             LastRun::Failed { .. } => Err(Skip::Failed),
             LastRun::Never | LastRun::Working | LastRun::Finished => Ok(()),
         }
@@ -94,10 +101,12 @@ pub fn may_start_for_owner(
         _ if policy != Disposition::EligibleForDispatch => Err(Blocked::Denied),
         LastRun::Working => Err(Blocked::NotStopped),
         _ if !settled => Err(Blocked::NotStopped),
-        LastRun::Failed { reviewed: false } => Err(Blocked::NotReviewed),
+        LastRun::Limited { reviewed: false } | LastRun::Failed { reviewed: false } => {
+            Err(Blocked::NotReviewed)
+        }
         LastRun::Never
         | LastRun::Finished
-        | LastRun::Limited
+        | LastRun::Limited { reviewed: true }
         | LastRun::Failed { reviewed: true } => Ok(()),
     }
 }
@@ -107,6 +116,7 @@ mod tests {
     use super::*;
     use Disposition::{Block, EligibleForDispatch as Allowed, Inbox};
 
+    const LIMITED: LastRun = LastRun::Limited { reviewed: true };
     const FAILED: LastRun = LastRun::Failed { reviewed: true };
     const UNREVIEWED: LastRun = LastRun::Failed { reviewed: false };
 
@@ -116,7 +126,8 @@ mod tests {
             (LastRun::Never, Ok(())),
             (LastRun::Working, Ok(())),
             (LastRun::Finished, Ok(())),
-            (LastRun::Limited, Err(Skip::Limited)),
+            (LIMITED, Err(Skip::Limited)),
+            (LastRun::Limited { reviewed: false }, Err(Skip::Limited)),
             (FAILED, Err(Skip::Failed)),
             (UNREVIEWED, Err(Skip::Failed)),
         ] {
@@ -134,7 +145,11 @@ mod tests {
             (LastRun::Never, Ok(())),
             (LastRun::Working, Err(Blocked::NotStopped)),
             (LastRun::Finished, Ok(())),
-            (LastRun::Limited, Ok(())),
+            (LIMITED, Ok(())),
+            (
+                LastRun::Limited { reviewed: false },
+                Err(Blocked::NotReviewed),
+            ),
             (FAILED, Ok(())),
             (UNREVIEWED, Err(Blocked::NotReviewed)),
         ] {

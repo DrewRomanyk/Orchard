@@ -49,7 +49,7 @@ pub struct ProjectView {
 pub enum LeadStatus {
     Idle,
     Working,
-    /// Its last run did not end normally, or a usage limit has not reset.
+    /// Its last run did not end normally. It runs again only when the owner asks it.
     Stopped,
 }
 
@@ -84,6 +84,8 @@ pub struct RunView {
     pub set_aside: Option<SetAside>,
     /// Nothing of it is running, as the Host confirmed.
     pub stopped: bool,
+    /// Orchard started it by itself, and not the owner. So far only a Lead can start that way.
+    pub automatic: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -236,7 +238,8 @@ pub struct MessageView {
 /// A question as its worker or the Lead put it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Worded {
-    pub version: i64,
+    /// Counts the wordings from 1. Not the question's version.
+    pub number: i64,
     pub by_lead: bool,
     pub wording: Wording,
     /// The response ID of each option, in the same order.
@@ -251,6 +254,9 @@ pub struct RequestView {
     pub phase: String,
     pub kind: Kind,
     pub state: State,
+    /// Goes up when the wording changes or someone else has the question. Every action on it
+    /// names this.
+    pub version: i64,
     pub with_lead: bool,
     /// The Lead's words when it passed the question up.
     pub lead_note: Option<String>,
@@ -264,13 +270,14 @@ pub struct RequestView {
     /// The worker's.
     pub account: String,
     pub asked_at: String,
-    /// The newest wording. The version is also how many there are.
+    /// The newest wording. Its number is also how many there are.
     pub worded: Worded,
     /// The owner's answer. It holds whatever the Lead said.
     pub decision: Option<Receipt>,
     /// The Lead's answer, also after the owner replaced it. It decides nothing.
     pub interpretation: Option<Receipt>,
-    /// The approval that closed it.
+    /// The approval that closed it. A closed question without one was about work that ended when
+    /// an earlier phase was reopened.
     pub closed_by: Option<i64>,
 }
 
@@ -661,7 +668,7 @@ async fn lead(
     };
     let skip = lead.may_take(tx, open, lead.questions).await?.err();
     let run = sqlx::query(
-        "SELECT r.*, 0 AS revision, w.stopped
+        "SELECT r.*, 0 AS revision, w.stopped, w.automatic
         FROM runs r JOIN workers w USING(space,phase,generation)
         WHERE space=? AND phase=? ORDER BY generation DESC LIMIT 1",
     )
@@ -674,7 +681,7 @@ async fn lead(
         status: match lead.last {
             LastRun::Working => LeadStatus::Working,
             LastRun::Never | LastRun::Finished => LeadStatus::Idle,
-            LastRun::Limited | LastRun::Failed { .. } => LeadStatus::Stopped,
+            LastRun::Limited { .. } | LastRun::Failed { .. } => LeadStatus::Stopped,
         },
         run: run.as_ref().map(RunView::from).transpose()?,
         left: (QUESTIONS - lead.questions).max(0),
@@ -704,6 +711,7 @@ impl RunView {
                 .zip(files)
                 .map(|(reference, files)| SetAside { reference, files }),
             stopped: row.try_get("stopped")?,
+            automatic: row.try_get("automatic")?,
         })
     }
 }
@@ -792,7 +800,7 @@ async fn phase_summaries(
     task: Option<&str>,
 ) -> Result<BTreeMap<String, Vec<PhaseSummary>>> {
     let rows = sqlx::query(
-        "SELECT r.*, b.revision, w.stopped
+        "SELECT r.*, b.revision, w.stopped, w.automatic
         FROM runs r JOIN workers w USING(space,phase,generation)
         JOIN phases p ON p.space=r.space AND p.id=r.phase
         JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
@@ -899,6 +907,7 @@ async fn requests(
                 "answered" => State::Interpreted,
                 _ => State::Closed,
             },
+            version: row.try_get("version")?,
             with_lead: row.try_get("with_lead")?,
             lead_note: row.try_get("lead_note")?,
             owner_because: row.try_get("owner_because")?,
@@ -939,7 +948,7 @@ async fn worded(
     type Offered = (Vec<String>, Vec<(String, String)>);
     let mut offered: BTreeMap<(String, i64), Offered> = BTreeMap::new();
     for row in &rows {
-        let wording = (row.try_get("request")?, row.try_get("version")?);
+        let wording = (row.try_get("request")?, row.try_get("wording")?);
         let (ids, options) = offered.entry(wording).or_default();
         ids.push(row.try_get("id")?);
         options.push((row.try_get("label")?, row.try_get("consequence")?));
@@ -947,7 +956,7 @@ async fn worded(
     let rows = sqlx::query(
         "SELECT w.* FROM wordings w JOIN requests r ON r.space=w.space AND r.id=w.request
         WHERE r.space=?1 AND (?2 IS NULL OR r.task=?2) AND (?3 IS NULL OR r.id=?3)
-        ORDER BY w.version",
+        ORDER BY w.number",
     )
     .bind(space)
     .bind(task)
@@ -957,12 +966,12 @@ async fn worded(
     let mut found: BTreeMap<String, Vec<Worded>> = BTreeMap::new();
     for row in &rows {
         let request: String = row.try_get("request")?;
-        let version = row.try_get("version")?;
+        let number = row.try_get("number")?;
         let (responses, options) = offered
-            .remove(&(request.clone(), version))
+            .remove(&(request.clone(), number))
             .unwrap_or_default();
         found.entry(request).or_default().push(Worded {
-            version,
+            number,
             by_lead: row.try_get("by_lead")?,
             wording: Wording::from(row, options)?,
             responses,
@@ -993,7 +1002,7 @@ async fn by_phase<T>(
     Ok(found)
 }
 
-const RUNS: &str = "SELECT r.*, b.revision, w.stopped
+const RUNS: &str = "SELECT r.*, b.revision, w.stopped, w.automatic
     FROM runs r JOIN workers w USING(space,phase,generation)
     JOIN phases p ON p.space=r.space AND p.id=r.phase
     JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
