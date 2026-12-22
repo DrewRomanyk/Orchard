@@ -105,7 +105,15 @@ fn installed(home: &Path) -> Vec<PathBuf> {
     ];
     let brew = ["bin", "sbin", "opt", "Cellar", "lib", "libexec", "share"];
     let brew = brew.map(|name| Path::new("/opt/homebrew").join(name));
-    let all = own.map(|name| home.join(name)).into_iter().chain(brew);
+    // A test may start Node without `OPENSSL_CONF`. Only these files: keys can lie beside them.
+    let openssl = [
+        "/System/Library/OpenSSL/openssl.cnf",
+        "/opt/homebrew/etc/openssl@3/openssl.cnf",
+        "/usr/local/etc/openssl@3/openssl.cnf",
+    ];
+    let openssl = openssl.map(PathBuf::from);
+    let own = own.map(|name| home.join(name));
+    let all = own.into_iter().chain(brew).chain(openssl);
     all.filter_map(|path| fs::canonicalize(path).ok()).collect()
 }
 

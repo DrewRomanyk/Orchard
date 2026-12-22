@@ -56,6 +56,8 @@ mise exec -- node scripts/check.mjs
 mise exec -- cargo test -p orchard-runner --test self_check as_the_host -- --ignored --nocapture
 ```
 
+With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sandbox of a Codex worker, except the contract check, which a worker cannot run. That needs Codex and asks no model.
+
 ### Prepare the downloads once
 
 A check cannot download anything. Do this once in your own copy of Orchard, and again when `Cargo.lock`, `web/package-lock.json` or `scripts/check-contracts.py.lock` changes. `<project>` is the ID in the address of the project's page.

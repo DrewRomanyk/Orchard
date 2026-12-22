@@ -78,7 +78,7 @@ So the Host should keep treating all three as able to use the owner's logins. Ke
 | What failed | Cause | Now |
 |---|---|---|
 | Homebrew's `node`, `npm`, `uv` | `/opt/homebrew` could not be read at all | Its programs can be read. Its `etc` and `var` cannot, because they can hold settings and data of the owner's servers. |
-| Every `node`, also from mise, except `node --version` | OpenSSL ends the program if its settings exist and cannot be read. They are `/System/Library/OpenSSL/openssl.cnf` for mise's Node and `/opt/homebrew/etc/openssl@3/openssl.cnf` for Homebrew's. | `OPENSSL_CONF=/dev/null` |
+| Every `node`, also from mise, except `node --version` | OpenSSL ends the program if its settings exist and cannot be read. They are `/System/Library/OpenSSL/openssl.cnf` for mise's Node and `/opt/homebrew/etc/openssl@3/openssl.cnf` for Homebrew's. | `OPENSSL_CONF=/dev/null`, and these files can be read, because a test may start `node` with a `PATH` and nothing else. The folders around them stay closed, since keys can lie there. |
 | `git`, `cc` and `python3` took seconds and printed errors | The ones in `/usr/bin` only look up the real ones, with a cache in the owner's temporary folder. `TMPDIR` does not move it. | The real ones come right before `/usr/bin` on the path. `SDKROOT` saves `cc` and Rust the same search. |
 | `node` got `EPERM` instead of `git`, and also for a program that does not exist | A program that starts others gives up at the first folder on the path that is closed to it, or that a closed link leads to. Codex closes `/System/Cryptexes/App/usr/bin`, which macOS puts before `/usr/bin`. | Folders of tools and of the system come first, and the others last, by their real path |
 | `uv` was named as not installed | mise can use Homebrew's `uv` and then only links to it, and a pin counted only inside mise's own folder | A pin may lead to any folder of tools that is open anyway |
@@ -165,7 +165,7 @@ UV_CACHE_DIR=<prepared>/uv uv run --python 3.13.12 --locked scripts/check-contra
 mise exec -- cargo test -p orchard-runner --test self_check as_the_host -- --ignored --nocapture
 ```
 
-It reads the commands from that page and runs each as the Host does, without `loopback`. It does not start the Host. If the Host changes how it runs a check, change [`tests/self_check.rs`](tests/self_check.rs) too.
+It reads the commands from that page and runs each as the Host does, without `loopback`. It does not start the Host. `as_a_worker` instead of `as_the_host` runs them in the sandbox that Codex gives a worker, without a model. If the Host changes how it runs a check, change [`tests/self_check.rs`](tests/self_check.rs) too.
 
 ## Packages
 
