@@ -21,8 +21,8 @@ export function compare(before: string, after: string): DiffLine[] {
   const width = right.length + 1;
   if (left.length * right.length > LIMIT) {
     // Too much to line up in a browser. Showing all of both is still true.
-    out.push(...left.map((text): DiffLine => ({ kind: "removed", text })));
-    out.push(...right.map((text): DiffLine => ({ kind: "added", text })));
+    for (const text of left) out.push({ kind: "removed", text });
+    for (const text of right) out.push({ kind: "added", text });
   } else {
     const common = new Uint32Array((left.length + 1) * width);
     for (let i = left.length - 1; i >= 0; i--) {

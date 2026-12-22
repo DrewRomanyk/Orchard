@@ -75,7 +75,7 @@ test("the parts of Markdown that designs use", () => {
     { kind: "list", ordered: false, items: [{ depth: 0, marker: "•", text: "a\nstill a" }, { depth: 1, marker: "•", text: "b" }] },
     { kind: "list", ordered: true, items: [{ depth: 0, marker: "1.", text: "c" }] },
     { kind: "quote", text: "q" },
-    { kind: "code", text: "# not a heading" },
+    { kind: "code", label: "sh", text: "# not a heading" },
   ]);
   assert.deepEqual(inline("a **b** `c*d*` *e* 2*3*4"), [
     { kind: "text", value: "a " }, { kind: "strong", value: "b" }, { kind: "text", value: " " },
@@ -83,11 +83,49 @@ test("the parts of Markdown that designs use", () => {
   ]);
 });
 
-test("long and broken input finishes quickly and loses nothing", () => {
-  const started = Date.now();
-  for (const value of ["*".repeat(50_000), "`".repeat(50_001), "**a".repeat(20_000), "[".repeat(50_000), " ".repeat(50_000) + "x", "# " + "#".repeat(50_000) + "x"]) {
-    assert.equal(inline(value).map((p) => p.value).join("").length > 0, true);
-    blocks(value);
+test("only a closing fence ends a block of code", () => {
+  const code = (text: string) => blocks(text).filter((b) => b.kind === "code").map((b) => b.text);
+  assert.deepEqual(code("```\nSafe\n``` RELEASE\nEnd\n```"), ["Safe\n``` RELEASE\nEnd"]);
+  assert.deepEqual(code("````\na\n```\nb\n````"), ["a\n```\nb"], "a shorter fence is text");
+  assert.deepEqual(code("~~~\na\n```\nb\n~~~  "), ["a\n```\nb"], "another sign is text");
+  assert.deepEqual(code("```\na\n    ```\nb"), ["a\n    ```\nb"], "an indented fence is text, and an open block runs to the end");
+  assert.deepEqual(code("``` a ` b\nc"), [], "this opens nothing");
+});
+
+test("every word of a design is on the page", () => {
+  const words = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+  const signs = ["```", "````", "~~~", "``` ", "# ", "###### ", "- ", "  - ", "1. ", "> ", " ## ", "**", "*", "`", "    ", "\t", "---", "| "];
+  let seed = 7;
+  const next = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  for (let round = 0; round < 400; round++) {
+    const used: string[] = [];
+    const text = Array.from({ length: 12 }, () => {
+      const word = () => {
+        used.push(`${words[next(9)]}${used.length}`);
+        return used.at(-1)!;
+      };
+      return signs[next(18)]! + (next(3) ? word() : "") + (next(4) ? "" : signs[next(18)]! + word()) + (next(5) ? "" : signs[next(18)]!);
+    }).join("\n");
+    const html = read(doc(text));
+    let from = 0;
+    for (const word of used) {
+      from = html.indexOf(word, from);
+      assert.ok(from >= 0, `${word} is missing from ${JSON.stringify(text)}`);
+    }
   }
-  assert.ok(Date.now() - started < 2000, `${Date.now() - started} ms`);
+});
+
+test("the time for a long text grows with its length, whatever is in it", () => {
+  const shapes: Record<string, (n: number) => string> = {
+    "spaces in a heading": (n) => "# a" + " ".repeat(n) + "b", "hashes in a heading": (n) => "# a" + " #".repeat(n) + "b",
+    "a fence with spaces": (n) => "```\n```" + " ".repeat(n) + "x", "a fence with ticks": (n) => "```" + "x`".repeat(n),
+    spaces: (n) => " ".repeat(n) + "x", stars: (n) => "**a".repeat(n), "single stars": (n) => "*a ".repeat(n), ticks: (n) => "`".repeat(n) + "x",
+    quotes: (n) => "> ".repeat(n) + "x", digits: (n) => "1".repeat(n) + "x", lines: (n) => "- x\n".repeat(n), headings: (n) => "# x\n".repeat(n),
+  };
+  for (const [name, shape] of Object.entries(shapes)) {
+    const started = performance.now();
+    blocks(shape(150_000));
+    inline(shape(150_000));
+    assert.ok(performance.now() - started < 700, `${name}: ${Math.round(performance.now() - started)} ms`);
+  }
 });

@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from "react";
+import { memo, useId, type ReactNode } from "react";
 import { blocks, inline, pieces } from "./inert.ts";
 
 function Marks({ text }: { text: string }): ReactNode {
@@ -13,6 +13,17 @@ function Marks({ text }: { text: string }): ReactNode {
 export const Inert = memo(function Inert({ text }: { text: string }) {
   return <span className="inert" dir="auto"><Marks text={text} /></span>;
 });
+
+/** Words of a worker or the Lead. The frame and its label are Orchard's, so nothing inside can pass for either. */
+export function Said({ by, children }: { by: string; children: ReactNode }) {
+  const id = useId();
+  return (
+    <div className="said" role="group" aria-labelledby={id}>
+      <p className="by" id={id}>{by}</p>
+      {children}
+    </div>
+  );
+}
 
 function Prose({ text }: { text: string }): ReactNode {
   return (
@@ -31,7 +42,7 @@ function Prose({ text }: { text: string }): ReactNode {
 /** A design. Headings start below the page's own, so the outline stays in order. */
 export const Doc = memo(function Doc({ text, top }: { text: string; top: 2 | 3 | 4 }) {
   const all = blocks(text);
-  const highest = Math.min(...all.map((b) => (b.kind === "heading" ? b.level : 9)));
+  const highest = all.reduce((least, b) => (b.kind === "heading" ? Math.min(least, b.level) : least), 9);
   let previous = top - 1;
   return (
     <div className="doc">
@@ -41,7 +52,7 @@ export const Doc = memo(function Doc({ text, top }: { text: string; top: 2 | 3 |
           const Tag = `h${previous}` as "h2";
           return <Tag key={i}><Prose text={b.text} /></Tag>;
         }
-        if (b.kind === "code") return <pre key={i}><Inert text={b.text} /></pre>;
+        if (b.kind === "code") return <pre key={i}>{b.label && <b className="label"><Inert text={b.label} />{"\n"}</b>}<Inert text={b.text} /></pre>;
         if (b.kind === "quote") return <blockquote key={i}><Prose text={b.text} /></blockquote>;
         if (b.kind === "paragraph") return <p key={i}><Prose text={b.text} /></p>;
         const List = b.ordered ? "ol" : "ul";

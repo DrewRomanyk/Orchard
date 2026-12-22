@@ -54,13 +54,15 @@ export type Inline = { kind: "text" | "strong" | "em" | "code"; value: string };
 export type Block =
   | { kind: "heading"; level: number; text: string }
   | { kind: "paragraph"; text: string }
-  | { kind: "code"; text: string }
+  /** `label` is whatever stood behind the opening fence. */
+  | { kind: "code"; label: string; text: string }
   | { kind: "quote"; text: string }
   | { kind: "list"; ordered: boolean; items: { depth: number; marker: string; text: string }[] };
 
 /**
  * The small part of Markdown that designs need: headings, lists, quotes, code and emphasis.
- * Links, images, HTML and tables stay exactly as written.
+ * Links, images, HTML and tables stay exactly as written, and every word of the source is in the
+ * result. Each line is looked at once, so a long text takes no longer than its length.
  */
 export function blocks(text: string): Block[] {
   const lines = normalize(text).split("\n");
@@ -72,18 +74,18 @@ export function blocks(text: string): Block[] {
   };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? "";
-    const fence = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    const [, fence, label = ""] = /^ {0,3}(`{3,}(?!.*`)|~{3,})(.*)$/.exec(line) ?? [];
     if (fence) {
       flush();
       const body: string[] = [];
-      while (++i < lines.length && !(lines[i] ?? "").trim().startsWith(fence)) body.push(lines[i] ?? "");
-      out.push({ kind: "code", text: body.join("\n") });
+      while (++i < lines.length && !closes(lines[i]!, fence)) body.push(lines[i]!);
+      out.push({ kind: "code", label: label.trim(), text: body.join("\n") });
       continue;
     }
     const heading = /^(#{1,6})[ \t]+(.*)$/.exec(line);
     if (heading) {
       flush();
-      out.push({ kind: "heading", level: heading[1]!.length, text: heading[2]!.replace(/[ \t]+#+[ \t]*$/, "") });
+      out.push({ kind: "heading", level: heading[1]!.length, text: heading[2]!.trimEnd() });
       continue;
     }
     const item = /^([ \t]*)([-*+]|\d{1,9}[.)])[ \t]+(.*)$/.exec(line);
@@ -114,6 +116,12 @@ export function blocks(text: string): Block[] {
   }
   flush();
   return out;
+}
+
+/** Only the same sign, at least as often and with nothing after it, ends a block of code. */
+function closes(line: string, fence: string): boolean {
+  const end = /^ {0,3}(`+|~+)[ \t]*$/.exec(line)?.[1];
+  return end !== undefined && end[0] === fence[0] && end.length >= fence.length;
 }
 
 export function inline(text: string): Inline[] {
