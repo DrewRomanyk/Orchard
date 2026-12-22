@@ -1,10 +1,12 @@
 use std::{
     env, fs,
     path::{Path, PathBuf},
+    process::{Command, Stdio},
 };
 
 use crate::{
-    error::{Result, refused},
+    error::{Result, failed, refused},
+    group::spawning,
     run::Launch,
 };
 
@@ -34,7 +36,9 @@ pub struct CheckRoom {
     /// The only readable folders in the owner's home, such as [`toolchains`].
     pub readable: Vec<PathBuf>,
     /// Lets a check talk to servers on this computer, which tests of a server need. It can then
-    /// also reach other local services, so ask the owner.
+    /// also reach other local services, so ask the owner. macOS cannot tell a server on this
+    /// computer's own address from one on all addresses, so other computers in the same network
+    /// can reach a check that listens on all of them while it runs.
     pub loopback: bool,
     pub path: String,
 }
@@ -60,7 +64,40 @@ impl CheckRoom {
         })
     }
 
+    /// Copies downloads the owner prepared for this project into the output folder, unless it has
+    /// some. For tools like `uv` that cannot use a cache they may not write to. Checks change
+    /// only the copy. `prepared` is laid out like `~/.cache`. Keep it small: it is copied for
+    /// every phase.
+    pub fn use_prepared(&self, prepared: &Path) -> Result<()> {
+        let cache = self.output.join("cache");
+        if fs::symlink_metadata(&cache).is_ok() {
+            return Ok(());
+        }
+        let new = self.output.join("cache.new");
+        if fs::symlink_metadata(&new).is_ok() {
+            fs::remove_dir_all(&new)?;
+        }
+        let mut command = Command::new("/bin/cp");
+        // Shares the blocks on disk where the file system can.
+        command.arg(if cfg!(target_os = "macos") {
+            "-cR"
+        } else {
+            "-R"
+        });
+        command.arg(prepared).arg(&new).env_clear();
+        let output = command.stdin(Stdio::null()).stdout(Stdio::null());
+        if !spawning(output)?.wait()?.success() {
+            return failed("The prepared downloads could not be copied");
+        }
+        Ok(fs::rename(new, cache)?)
+    }
+
     fn sandboxed(&self, program: &Path, args: &[String]) -> Result<Vec<String>> {
+        for own in [&self.copy, &self.scratch, &self.output] {
+            if own.starts_with(&self.private) || self.private.starts_with(own) {
+                return refused("A check's folders and Orchard's private folder must be apart");
+            }
+        }
         let home = env::home_dir().unwrap_or_else(|| "/Users".into());
         let mut wrapped = Vec::new();
         let mut name = |key: String, path: &Path| -> Result<()> {
@@ -82,24 +119,41 @@ impl CheckRoom {
         for (n, path) in self.readable.iter().enumerate() {
             name(format!("READ{n}"), path)?;
         }
-        wrapped.extend(["-p".into(), self.profile()]);
+        // Tools look up every folder on the way to a file. They learn nothing else about these.
+        let mut above: Vec<&Path> = [&self.copy, &self.scratch, &self.output]
+            .into_iter()
+            .chain(&self.readable)
+            .flat_map(|path| path.ancestors().skip(1))
+            .collect();
+        above.sort_unstable();
+        above.dedup();
+        for (n, path) in above.iter().enumerate() {
+            name(format!("ABOVE{n}"), path)?;
+        }
+        wrapped.extend(["-p".into(), self.profile(above.len())]);
         wrapped.push(program.to_string_lossy().into_owned());
         wrapped.extend_from_slice(args);
         Ok(wrapped)
     }
 
     /// The last rule that matches wins. Paths are parameters, so none can add a rule.
-    fn profile(&self) -> String {
+    fn profile(&self, above: usize) -> String {
         let mut profile = String::from(PROFILE);
         for n in 0..self.readable.len() {
             profile.push_str(&format!(
                 "(allow file-read* (subpath (param \"READ{n}\")))\n"
             ));
         }
+        for n in 0..above {
+            profile.push_str(&format!(
+                "(allow file-read-metadata (literal (param \"ABOVE{n}\")))\n"
+            ));
+        }
         profile.push_str(OWN_FOLDERS);
         if self.loopback {
             profile.push_str(LOOPBACK);
         }
+        profile.push_str(PRIVATE);
         profile
     }
 
@@ -153,33 +207,32 @@ const PROFILE: &str = r#"(version 1)
 (allow process-exec process-fork)
 (allow process-info* signal (target same-sandbox))
 (allow sysctl-read)
-(allow pseudo-tty)
-(allow ipc-posix-sem ipc-posix-shm)
 (allow system-socket (require-all (socket-domain AF_SYSTEM) (socket-protocol 2)))
 (allow mach-lookup
   (global-name "com.apple.system.opendirectoryd.libinfo")
   (global-name "com.apple.system.opendirectoryd.membership")
-  (global-name "com.apple.system.notification_center")
-  (global-name "com.apple.system.logger")
-  (global-name "com.apple.bsd.dirhelper")
-  (global-name "com.apple.SystemConfiguration.configd")
-  (global-name "com.apple.logd"))
-(allow file-read-metadata)
+  (global-name "com.apple.bsd.dirhelper"))
 (allow file-read*)
-(deny file-read* (subpath (param "HOME")) (subpath "/Users") (subpath "/Volumes"))
-(deny file-read* (subpath "/private/tmp") (subpath "/private/var/folders"))
-(allow file-read-metadata)
+; Files of people and of other programs. Not even their names or sizes.
+(deny file-read* (subpath (param "HOME")) (subpath "/Users") (subpath "/Volumes")
+  (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders"))
+; No terminals: one of them may be where the owner types a password.
+(deny file-read* (subpath "/dev"))
+(allow file-read-metadata (literal "/dev") (subpath "/dev/fd"))
+(allow file-ioctl file-write-data file-read* (literal "/dev/null") (literal "/dev/zero")
+  (literal "/dev/random") (literal "/dev/urandom") (literal "/dev/dtracehelper")
+  (regex #"^/dev/fd/"))
 ; Apple's shims for git and cc look up the real tool here. Without it each start takes a second.
 ; Never writable: a changed entry would make the owner's own git start another program.
 (allow file-read* (regex #"^/private/var/folders/[^/]+/[^/]+/T/xcrun_db$"))
-(allow file-ioctl file-write-data file-read* (literal "/dev/null") (literal "/dev/zero")
-  (literal "/dev/random") (literal "/dev/urandom") (literal "/dev/dtracehelper")
-  (literal "/dev/tty") (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$") (regex #"^/dev/fd/"))
 "#;
 
-const OWN_FOLDERS: &str = r#"(deny file-read* file-write* (subpath (param "PRIVATE")))
-(allow file-read* file-write*
+const OWN_FOLDERS: &str = r#"(allow file-read* file-write*
   (subpath (param "COPY")) (subpath (param "SCRATCH")) (subpath (param "OUTPUT")))
+"#;
+
+/// Comes last, so nothing above can open it.
+const PRIVATE: &str = r#"(deny file-read* file-write* (subpath (param "PRIVATE")))
 "#;
 
 const LOOPBACK: &str = r#"(allow network-bind network-inbound (local ip "localhost:*"))

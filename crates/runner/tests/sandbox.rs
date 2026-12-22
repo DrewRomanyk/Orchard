@@ -11,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     thread,
+    time::Duration,
 };
 
 use common::Desk;
@@ -72,6 +73,155 @@ impl Room {
     }
 }
 
+/// Where Apple's shims for git and cc remember the real tools. Git has run by now, so it exists.
+fn shim_cache() -> PathBuf {
+    let dir = Command::new("/usr/bin/getconf")
+        .arg("DARWIN_USER_TEMP_DIR")
+        .output()
+        .unwrap();
+    let dir = String::from_utf8(dir.stdout).unwrap();
+    Path::new(dir.trim())
+        .join("xcrun_db")
+        .canonicalize()
+        .unwrap()
+}
+
+#[test]
+fn the_shim_cache_is_readable_but_not_writable() {
+    let room = Room::new();
+    let cache = shim_cache();
+    assert!(room.sh(&format!("cat '{}' > /dev/null", cache.display())));
+    let before = fs::metadata(&cache).unwrap().len();
+    assert!(!room.sh(&format!("printf '' >> '{}'", cache.display())));
+    assert_eq!(fs::metadata(&cache).unwrap().len(), before);
+}
+
+/// A terminal like the one the owner types a sign-in code or a password into.
+#[test]
+fn the_owners_terminals_are_out_of_reach() {
+    let room = Room::new();
+    let name = room.desk.root().join("terminal");
+    let say = format!(
+        "tty > '{0}.new'; mv '{0}.new' '{0}'; sleep 20",
+        name.display()
+    );
+    let mut terminal = Command::new("/usr/bin/script")
+        .args(["-q", "/dev/null", "/bin/sh", "-c", &say])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    while !name.exists() {
+        thread::sleep(Duration::from_millis(20));
+    }
+    let tty = fs::read_to_string(&name).unwrap();
+    let tty = tty.trim();
+    assert!(tty.starts_with("/dev/ttys"), "{tty}");
+    let write = format!("printf '' > {tty}");
+    let read = format!("exec 3< {tty}");
+    // Both work for any other program of the owner. Otherwise this would prove nothing.
+    for attempt in [&write, &read] {
+        let outside = Command::new("/bin/sh").args(["-c", attempt]).status();
+        assert!(outside.unwrap().success(), "{attempt}");
+    }
+    let inside = [
+        write,
+        read,
+        "exec 3<> /dev/ptmx".into(),
+        "exec 3< /dev/tty".into(),
+    ];
+    let worked: Vec<_> = inside.iter().filter(|a| room.sh(a)).collect();
+    terminal.kill().unwrap();
+    terminal.wait().unwrap();
+    assert!(worked.is_empty(), "These worked: {worked:?}");
+}
+
+#[test]
+fn nothing_is_left_for_another_check_to_find() {
+    let room = Room::new();
+    let name = format!("orchard-{}", std::process::id());
+    let python = |code: &str| {
+        let code = format!("from multiprocessing import shared_memory as m\n{code}");
+        room.run("/usr/bin/python3", &["-I", "-c", &code])
+            .status
+            .success()
+    };
+    let made = python(&format!("m.SharedMemory('{name}', create=True, size=16)"));
+    if made {
+        let _ = python(&format!("m.SharedMemory('{name}').unlink()"));
+    }
+    assert!(!made, "Shared memory outlives a check");
+}
+
+#[test]
+fn other_programs_get_no_notifications() {
+    let room = Room::new();
+    let name = format!("com.example.orchard-{}", std::process::id());
+    let mut waiting = Command::new("/usr/bin/notifyutil")
+        .args(["-1", &name])
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    thread::sleep(Duration::from_millis(300));
+    room.run("/usr/bin/notifyutil", &["-p", &name]);
+    thread::sleep(Duration::from_millis(300));
+    assert!(waiting.try_wait().unwrap().is_none(), "It arrived");
+    // The same from outside does arrive.
+    let sent = Command::new("/usr/bin/notifyutil")
+        .args(["-p", &name])
+        .status();
+    assert!(sent.unwrap().success());
+    assert!(waiting.wait().unwrap().success());
+}
+
+#[test]
+fn names_outside_the_room_cannot_even_be_looked_up() {
+    let room = Room::new();
+    let secret = room.room.private.join("link");
+    symlink("/secret/target", &secret).unwrap();
+    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let shared = tempfile::tempdir_in("/private/var/tmp").unwrap();
+    let shared = shared.path().join("file");
+    fs::write(&shared, "someone's").unwrap();
+    for path in [
+        &secret,
+        &room.room.private.join("orchard.db"),
+        &here,
+        &shared,
+        &room.outside(),
+    ] {
+        for tool in ["/usr/bin/stat", "/usr/bin/readlink", "/bin/cat"] {
+            let output = room.run(tool, &[path.to_str().unwrap()]);
+            assert!(
+                !output.status.success() && output.stdout.is_empty(),
+                "{tool} {path:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_room_that_overlaps_the_private_folder_is_refused() {
+    let room = Room::new();
+    let inside = room.room.private.join("inside");
+    fs::create_dir(&inside).unwrap();
+    for place in [inside, room.room.private.clone(), room.desk.root()] {
+        for which in 0..3 {
+            let mut changed = room.room.clone();
+            [&mut changed.copy, &mut changed.scratch, &mut changed.output]
+                .into_iter()
+                .nth(which)
+                .unwrap()
+                .clone_from(&place);
+            let wrapped = changed.wrap(Path::new("/bin/ls"), &[], Unsandboxed::Refuse);
+            assert!(
+                matches!(wrapped, Err(Error::Refused(_))),
+                "{which} {place:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn writes_stay_in_the_room() {
     let room = Room::new();
@@ -94,7 +244,7 @@ fn writes_stay_in_the_room() {
         "echo x > /tmp/orchard-planted.txt".into(),
         "echo x > ../sibling.txt".into(),
         // The owner's own git would run what this file names.
-        "for f in /private/var/folders/*/*/T/xcrun_db; do echo x >> $f; done".into(),
+        format!("echo x >> '{}'", shim_cache().display()),
     ];
     for attempt in attempts {
         assert!(!room.sh(&attempt), "This worked: {attempt}");
@@ -170,7 +320,7 @@ fn other_programs_are_out_of_reach() {
         "/bin/launchctl list",
         "/usr/bin/osascript -e 'tell application \"Finder\" to count windows'",
         "/usr/bin/open -g /System/Applications/Calculator.app",
-        "/usr/bin/pbpaste -Prefer txt && test -n \"$(/usr/bin/pbpaste)\"",
+        "/usr/bin/pbpaste",
         "/usr/bin/sandbox-exec -p '(version 1)(allow default)' /bin/ls ~",
     ] {
         assert!(!room.sh(attempt), "This worked: {attempt}");
@@ -215,6 +365,93 @@ fn a_rust_project_builds_tests_and_keeps_its_output() {
     assert!(
         second.status.success() && !said.contains("Compiling"),
         "{said}"
+    );
+}
+
+/// The Host runs checks through this extension, inside this sandbox.
+#[test]
+fn run_checks_works_in_the_room() {
+    let mut room = Room::new();
+    let extension = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions/run-checks");
+    let extension = extension.canonicalize().unwrap();
+    room.room.readable.push(extension.clone());
+    let outsider = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+    let check = |command: &[&str]| {
+        fs::remove_dir_all(&room.room.copy).unwrap();
+        room.desk
+            .project
+            .copy(&room.desk.base, &room.room.copy)
+            .unwrap();
+        let request = serde_json::json!({
+            "revision": room.desk.base.as_str(),
+            "items": [{ "name": "check", "input": { "command": command } }],
+        });
+        let file = room.room.scratch.join("request");
+        fs::write(&file, request.to_string()).unwrap();
+        let main = extension.join("main.mjs");
+        let args = [main.to_str().unwrap().to_owned()];
+        let wrapped = room
+            .room
+            .wrap(Path::new("node"), &args, Unsandboxed::Refuse);
+        let launch = wrapped.unwrap();
+        let output = Command::new(launch.program)
+            .args(launch.args)
+            .env_clear()
+            .envs(launch.env)
+            .current_dir(launch.folder)
+            .stdin(fs::File::open(&file).unwrap())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout).into_owned();
+        let error = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.success(), said, error)
+    };
+    let (ok, said, error) = check(&["cat", "a.txt"]);
+    assert!(ok && said.contains(r#""value":"pass""#), "{said}{error}");
+    assert!(
+        said.contains(r#"one\ntwo"#) && said.contains(r#""done":true"#),
+        "{said}"
+    );
+    let (ok, said, error) = check(&["sh", "-c", "echo no; exit 3"]);
+    assert!(ok && said.contains(r#""value":"fail""#), "{said}{error}");
+    // What a check leaves running in its group is ended, although the sandbox limits signals.
+    let left = format!("/bin/sleep 7801.{} & echo left", std::process::id());
+    let (ok, said, error) = check(&["sh", "-c", &left]);
+    assert!(ok && said.contains(r#""value":"pass""#), "{said}{error}");
+    let running = Command::new("/bin/ps")
+        .args(["-A", "-o", "command="])
+        .output()
+        .unwrap();
+    let running = String::from_utf8_lossy(&running.stdout).into_owned();
+    let left = format!("/bin/sleep 7801.{}", std::process::id());
+    assert!(!running.lines().any(|l| l == left));
+    // Signals reach nothing else, and an edited file spoils the result.
+    let (ok, said, error) = check(&["kill", &outsider.id().to_string()]);
+    assert!(ok && said.contains(r#""value":"fail""#), "{said}{error}");
+    let (ok, said, _) = check(&["sh", "-c", "echo x > a.txt"]);
+    assert!(!ok && !said.contains("done"), "{said}");
+    let mut outsider = outsider;
+    assert!(outsider.try_wait().unwrap().is_none());
+    outsider.kill().unwrap();
+    outsider.wait().unwrap();
+}
+
+#[test]
+fn prepared_downloads_are_copied_once_and_stay_as_they_are() {
+    let room = Room::new();
+    let prepared = room.desk.root().join("prepared");
+    fs::create_dir_all(prepared.join("uv")).unwrap();
+    fs::write(prepared.join("uv/wheel"), "original").unwrap();
+    // A copy cut short by a crash is made again.
+    fs::create_dir(room.room.output.join("cache.new")).unwrap();
+    room.room.use_prepared(&prepared).unwrap();
+    assert!(room.sh("cat \"$XDG_CACHE_HOME/uv/wheel\" && echo x > \"$XDG_CACHE_HOME/uv/wheel\""));
+    room.room.use_prepared(&prepared).unwrap();
+    let kept = room.room.output.join("cache/uv/wheel");
+    assert_eq!(fs::read_to_string(kept).unwrap(), "x\n");
+    assert_eq!(
+        fs::read_to_string(prepared.join("uv/wheel")).unwrap(),
+        "original"
     );
 }
 
