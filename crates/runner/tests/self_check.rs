@@ -8,11 +8,7 @@
 //! ```
 #![cfg(target_os = "macos")]
 
-use std::{
-    env, fs,
-    path::Path,
-    process::{Command, Stdio},
-};
+use std::{env, fs, path::Path, process::Command};
 
 use orchard_runner::{CheckRoom, Project, Unsandboxed, toolchains};
 
@@ -66,9 +62,9 @@ fn orchard_checks_itself() {
         .envs(launch.env)
         .current_dir(launch.folder)
         .stdin(fs::File::open(&request).unwrap())
-        .stderr(Stdio::inherit())
         .output()
         .unwrap();
+    println!("{}", String::from_utf8_lossy(&output.stderr));
     let reports: Vec<serde_json::Value> = output
         .stdout
         .split(|b| *b == b'\n')
