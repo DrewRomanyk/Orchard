@@ -81,3 +81,5 @@ Also accepted: old taps that survived a change of assignment, wording, base comm
 Astra generated 42 phase histories. All of them could move on, and none started from a wrong commit. It found no way for a Lead to decide or to give permission.
 
 **Runner, result:** all seventeen fixed at `f29b9bd`. Automated reviews of the fixes found six more gaps, also closed. The second look by another model is still to come, with the joined program.
+
+**Web client, result:** all findings fixed at `3589b6e`. The builder broke 55 rules on purpose, and a test catches each one. 119 browser tests pass at each of two sizes. A second look by another model comes with the joined program.
