@@ -100,7 +100,7 @@ Each has a permissive license. In the whole dependency tree, every package offer
 
 ## Drew's answers on 2026-12-22
 
-None of this is built yet.
+Built so far: pnpm, and the reminder to read the brief again after a summary.
 
 - **Decision 1: yes, and without the limit of 10.** The Lead judges when to pass a question or a struggling worker up.
 - **Decision 2: the Lead should handle small edits.** The unreliable comparison has to be solved first.
@@ -108,9 +108,9 @@ None of this is built yet.
 - **Linux** is needed too.
 - **Agents on an API key count as much as those on a plan.**
 - **Accounts through a gateway** are missing: the adapters leave out the owner's tool settings and pass no such variables. It needs an account type that names the gateway and how to get its token.
-- **Three [UI mocks](proposals/ui/README.md) are ready to compare.** pnpm and the reminder to read the brief again are being built on a branch.
+- **Three [UI mocks](proposals/ui/README.md) are ready to compare.**
 - **Open:** whether a Claude Lead that Drew started may start Claude workers. The Lead recommends yes, with limits.
-- **pnpm, not npm.** It was pinned at first, removed while there was no JavaScript package, and should have come back with the web client.
+- **pnpm, not npm.** It was pinned at first, removed while there was no JavaScript package, and is back now.
 
 Decisions 3 to 7 were explained again and are still open.
 

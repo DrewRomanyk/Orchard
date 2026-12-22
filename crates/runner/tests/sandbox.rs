@@ -210,6 +210,7 @@ fn settings_and_data_of_the_owners_servers_are_closed() {
         "git config --list",
         "echo x | openssl dgst -sha256",
         "npm --version",
+        "pnpm --version",
     ] {
         assert!(room.sh(works), "{works}");
     }

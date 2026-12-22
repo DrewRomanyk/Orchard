@@ -12,12 +12,12 @@ Run these in `web`, each after `mise exec --`.
 
 | Command | Does |
 |---|---|
-| `npm ci` | Installs the pinned packages |
-| `npm run dev:mock` | Opens the page on a made-up story, without a Host. The terminal shows the code. |
-| `npm run dev` | Opens the page and sends `/api` to the Host at `ORCHARD_HOST`, by default `http://orchard.localhost:4777` |
-| `node scripts/check.mjs` | The types, the unit tests and the build. `npm run typecheck`, `npm test` and `npm run build` do one each. |
-| `npm run test:browser` | Builds, then runs every journey at desktop and phone size against the mock |
-| `npm run test:host` | Builds everything, then walks the main path against the real Host with a stand-in agent |
+| `pnpm install --frozen-lockfile` | Installs the pinned packages |
+| `pnpm dev:mock` | Opens the page on a made-up story, without a Host. The terminal shows the code. |
+| `pnpm dev` | Opens the page and sends `/api` to the Host at `ORCHARD_HOST`, by default `http://orchard.localhost:4777` |
+| `node scripts/check.mjs` | The types, the unit tests and the build. `pnpm typecheck`, `pnpm test` and `pnpm build` do one each. |
+| `pnpm test:browser` | Builds, then runs every journey at desktop and phone size against the mock |
+| `pnpm test:host` | Builds everything, then walks the main path against the real Host with a stand-in agent |
 
 ## Rules
 
@@ -31,4 +31,6 @@ Run these in `web`, each after `mise exec --`.
 - Words for states live in [`words.ts`](src/ui/words.ts). People do not know "generation" or "publication". Say worker, approval and revision.
 - The Host serves the page with a strict content policy. No inline styles or scripts, no `style` props, and nothing from another address.
 - [`mock`](mock) runs in a server, never in the page. [`fixtures`](src/api/fixtures) are sample answers that only tests and the type check read. Name each after its type, such as `task-stopped.json`. The Host's contract test writes the ones in `fixtures/host`; never edit those.
-- Packages need a permissive license. A test checks the lockfile. This is why Vite stays on 7 (Vite 8 brings in `lightningcss`, MPL-2.0) and why the accessibility check in [`orchard.ts`](tests/browser/orchard.ts) is our own.
+- Packages need a permissive license. A test checks every package that is installed. This is why Vite stays on 7 (Vite 8 brings in `lightningcss`, MPL-2.0) and why the accessibility check in [`orchard.ts`](tests/browser/orchard.ts) is our own.
+- A package may run a script during the installation only if [`pnpm-workspace.yaml`](pnpm-workspace.yaml) allows it. None does now. The installation fails on a new one until somebody decides.
+- [`offline.mjs`](scripts/offline.mjs) installs in a sandbox, for workers and checks. Try it there after an update of pnpm: `ORCHARD_CHECK="node web/scripts/check.mjs"` with the [self check](../docs/first-tasks/README.md#orchards-own-checks-inside-orchard).

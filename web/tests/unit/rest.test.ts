@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { eventReader } from "../../src/api/events.ts";
 import * as paths from "../../src/api/paths.ts";
@@ -57,11 +57,44 @@ test("addresses survive odd IDs and cannot leave their place", () => {
   }
 });
 
-test("every package has a permissive license", () => {
-  const lock = JSON.parse(readFileSync(new URL("../../package-lock.json", import.meta.url), "utf8")) as {
-    packages: Record<string, { license?: string }>;
-  };
-  for (const [name, { license }] of Object.entries(lock.packages)) {
-    if (name) assert.match(license ?? "none", /^(MIT|Apache-2\.0|ISC|BSD-[23]-Clause|0BSD)$/, name);
+/** Name and license of every installed package. pnpm keeps each one in a folder of its own. */
+function installed() {
+  const all = new URL("../../node_modules/.pnpm/", import.meta.url);
+  const licenses = new Map<string, unknown>();
+  for (const { name: folder } of readdirSync(all, { withFileTypes: true }).filter((entry) => entry.isDirectory())) {
+    const beside = new URL(`${folder}/node_modules/`, all);
+    if (!existsSync(beside)) continue;
+    for (const path of readdirSync(beside).flatMap((name) => name.startsWith("@") ? readdirSync(new URL(`${name}/`, beside)).map((own) => `${name}/${own}`) : [name])) {
+      const manifest = new URL(`${path}/package.json`, beside);
+      if (!existsSync(manifest)) continue;
+      const { name, version, license } = JSON.parse(readFileSync(manifest, "utf8")) as Record<string, unknown>;
+      licenses.set(`${name}@${version}`, license);
+    }
   }
+  return licenses;
+}
+
+test("every package has a permissive license", () => {
+  // The lockfile names no licenses, so they come from the packages. Only one for another system may be missing.
+  const lock = readFileSync(new URL("../../pnpm-lock.yaml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+  const listed = lock.split("\npackages:\n")[1]?.split("\nsnapshots:\n")[0] ?? "";
+  const entries = listed.split(/^ {2}(?=\S)/m).filter((entry) => entry.trim());
+  const licenses = installed();
+  const names = entries.map((entry) => /^'?([^':]+)'?:\n/.exec(entry)?.[1] ?? assert.fail(`Not read: ${entry}`));
+  assert.ok(names.some((name) => name.startsWith("react@")), "The lockfile was not read");
+  entries.forEach((entry, i) => {
+    const name = names[i]!;
+    if (!licenses.has(name)) return assert.ok(isForAnother(entry), `${name} is not installed`);
+    assert.match(String(licenses.get(name) ?? "none"), /^(MIT|Apache-2\.0|ISC|BSD-[23]-Clause|0BSD)$/, name);
+  });
 });
+
+/** Whether a package in the lockfile is for another system or processor than this one. */
+function isForAnother(entry: string) {
+  const other = (key: string, own: string) => {
+    const wanted = new RegExp(`^ {4}${key}: \\[(.+)\\]$`, "m").exec(entry)?.[1]?.split(", ");
+    return wanted !== undefined && !wanted.includes(own);
+  };
+  // Of two for the same Linux, only the one for its C library is installed.
+  return other("os", process.platform) || other("cpu", process.arch) || (process.platform === "linux" && /^ {4}libc:/m.test(entry));
+}

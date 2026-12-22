@@ -938,6 +938,67 @@ fn a_brief_holds_the_earlier_results_that_the_workflow_names() {
     );
 }
 
+/// Every row of every table.
+fn everything(place: &Place) -> Vec<String> {
+    let tables = place.rows("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name");
+    let rows = tables.iter().flat_map(|table| {
+        let columns = format!("SELECT 'quote(\"'||name||'\")' FROM pragma_table_info('{table}')");
+        let columns = place.rows(&columns).join("||' '||");
+        place.rows(&format!(
+            "SELECT '{table} '||{columns} FROM \"{table}\" ORDER BY 1"
+        ))
+    });
+    rows.collect()
+}
+
+/// An agent tool may replace the conversation by a summary, and the brief with it. So a worker
+/// reads it again whenever it wants, and must find the same limits.
+#[test]
+fn a_brief_can_be_read_again_and_changes_nothing() {
+    let place = Place::new();
+    place.script("default", "hang\n");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let task = &orchard.add_task_with(&project, "Quiet hours", "engineering/council-review");
+    let start = |name: &str| orchard.start_phase(task, name);
+    let tool = |view: &Value, name: &str, tool: &str, given: Value| {
+        call(&place, phase(view, name), tool, &given).unwrap_or_else(|why| panic!("{why}"))
+    };
+    let (before, name) = ("Check the evidence", "Challenge the behavior");
+    let view = start(before);
+    tool(&view, before, "save_progress", json!({ "note": "Read it" }));
+    orchard.until_checked(task, before);
+    let done = json!({ "summary": "All there", "gaps": ["No phone"] });
+    tool(&view, before, "finish_phase", done);
+    orchard.until_status(task, before, "result");
+    orchard.accept(task, before, false);
+
+    let view = start(name);
+    let first = tool(&view, name, "get_brief", json!({}));
+    assert!(!text(&first["design"]["text"]).is_empty(), "{first}");
+    assert!(!first["skills"].as_array().unwrap().is_empty(), "{first}");
+    assert_eq!(first["earlier"][0]["summary"], "All there");
+    tool(&view, name, "save_progress", json!({ "note": "Half" }));
+    orchard.until_checked(task, name);
+    let (path, body) = note(&orchard.task(task), name, "Quieter, please.");
+    orchard.tap(&path, &body);
+    let waiting = tool(&view, name, "take_messages", json!({}));
+    assert!(!waiting["messages"].as_array().unwrap().is_empty());
+
+    let (seen, kept) = (orchard.task(task), everything(&place));
+    let mut second = tool(&view, name, "get_brief", json!({}));
+    assert_eq!(second, tool(&view, name, "get_brief", json!({})));
+    assert_eq!(everything(&place), kept);
+    assert_eq!(orchard.task(task), seen);
+    // Only the save is new, and what waited still waits.
+    assert_eq!(second["lastSave"]["note"], "Half");
+    second.as_object_mut().unwrap().remove("lastSave");
+    assert_eq!(second, first);
+    assert_eq!(tool(&view, name, "take_messages", json!({})), waiting);
+    let stored = everything(&place).join("\n");
+    assert!(stored.contains("Half") && !stored.contains("call get_brief again"));
+}
+
 /// A reviewer reads the difference from the commit in the brief, so its copy has to hold it.
 #[test]
 fn a_brief_names_the_commit_that_the_phase_started_from() {

@@ -148,7 +148,7 @@ fn the_usual_programs_run_in_the_sandbox_of_codex() {
     let desk = Desk::new();
     let codex = Codex::installed(&env::var("PATH").unwrap());
     let assignment = assignment(&desk);
-    let names = ["node", "npm", "cargo", "git", "python3", "cc", "uv"];
+    let names = ["node", "npm", "pnpm", "cargo", "git", "python3", "cc", "uv"];
     let (place, tried) = tried(&codex, &assignment, &names);
     assert_eq!(place, Where::OwnSandbox);
     all_run(tried);

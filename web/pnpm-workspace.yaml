@@ -1,0 +1,3 @@
+# esbuild's script only makes its start faster. The program itself comes as a package of its own.
+allowBuilds:
+  esbuild: false

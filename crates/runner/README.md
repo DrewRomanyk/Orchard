@@ -86,7 +86,7 @@ So the Host should keep treating all three as able to use the owner's logins. Ke
 
 The project's pins are read as text from `mise.toml`, `.mise.toml`, `.config/mise.toml` and `.tool-versions`, and never through a link. mise itself does not run, because its settings can hold commands. A pin counts only if mise has that version and it is in one of the owner's own folders of tools. A project can never add a folder of its own, because the agent tool looks for programs on the same path outside its sandbox.
 
-**Every worker and every check can read the package caches that all your projects share:** `~/.cargo/registry`, `~/.cargo/git`, `~/.npm/_cacache` and pnpm's store. Builds without a network need them. If you ever downloaded a private package, or a private repository through cargo, its code is in there too. A check has no network to send it anywhere, but it can write it into its output, and a worker's tool sends what it reads to its model. Rustup's `settings.toml` can be read as well and names folders that you gave a toolchain of their own. Of mise only the installed tools are open, and of uv only its Pythons and tools, not the logins that it keeps beside them.
+**Every worker and every check can read the package caches that all your projects share:** `~/.cargo/registry`, `~/.cargo/git`, `~/.npm/_cacache` and pnpm's store. Builds without a network need them. If you ever downloaded a private package, or a private repository through cargo, its code is in there too. A check has no network to send it anywhere, but it can write it into its output, and a worker's tool sends what it reads to its model. Rustup's `settings.toml` can be read as well and names folders that you gave a toolchain of their own. Of mise only the installed tools are open, and of uv only its Pythons and tools, not the logins that it keeps beside them. pnpm's store also lists every project that uses it, and that list stays closed.
 
 `try_programs` starts programs inside the worker's sandbox without a model. Only Codex offers a command for that. For the others it uses the sandbox for checks and says so. They start in an empty repository, so nothing that the project or a worker wrote can run there. A version that the project pins in `rust-toolchain.toml` is therefore not tried.
 
@@ -128,7 +128,7 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 
 ## Checks
 
-`CheckRoom::wrap` runs a project's checks with `sandbox-exec`. Tested: no network, no writes outside its own three folders, no reads of the home folder, temporary folders or Orchard's private folder, not even names or sizes, no settings or data of Homebrew's servers in `etc` and `var`, no terminals, no shared memory, no signals to other programs, no notifications, no control of other apps, and no flags or access lists on files. Tested to work: cargo with packages downloaded before, `node --test`, git, the usual ways to copy and unpack files, and the [run-checks](../../extensions/run-checks/main.mjs) extension with everything it starts and stops. `npm ci` from its cache worked by hand.
+`CheckRoom::wrap` runs a project's checks with `sandbox-exec`. Tested: no network, no writes outside its own three folders, no reads of the home folder, temporary folders or Orchard's private folder, not even names or sizes, no settings or data of Homebrew's servers in `etc` and `var`, no terminals, no shared memory, no signals to other programs, no notifications, no control of other apps, and no flags or access lists on files. Tested to work: cargo with packages downloaded before, `node --test`, git, the usual ways to copy and unpack files, and the [run-checks](../../extensions/run-checks/main.mjs) extension with everything it starts and stops. `npm ci` from its cache worked by hand. pnpm works too, as below.
 
 - Give the command pipes for its output. Node ends at once if its output goes to a file that the sandbox closes.
 - **Every check gets folders of its own.** `Attempt::make` gives new ones each time, and no check ever sees what another one built, cached or left running. Prepared downloads are copied in each time, which took 0.1 seconds for the 5 MB of this repository. A Rust project is built from nothing for each check. Measured here on 2026-12-22, with other work on the Mac: building all tests took 24 seconds instead of 4, and clippy 13 instead of 2.4.
@@ -156,6 +156,19 @@ UV_CACHE_DIR=<prepared>/uv uv run --python 3.13.12 --locked scripts/check-contra
 ```
 
 `CheckRoom::use_prepared` copies it into the output folder of each check. For this repository that is 5 MB. A check that needs something new fails until the owner prepares again.
+
+### pnpm
+
+Tested with pnpm 12.29.0 in both sandboxes. It needs no rule of its own, but it has to be told more than `--offline`. [`offline.mjs`](../../web/scripts/offline.mjs) does this for the page.
+
+| What pnpm does by itself | What happens in a sandbox | What to give it |
+|---|---|---|
+| Keeps its locks in `/tmp` | It stops, because `/tmp` is closed | `XDG_RUNTIME_DIR`, set to the temporary folder of the run |
+| Looks for a store that it can link files from | It finds none, makes an empty one inside the project and misses every package | `--store-dir` |
+| Writes to the store, also when nothing is new | In a store that it can only read, it says that packages are missing | `--frozen-store`, or a copy of the store that the check owns |
+| Looks up the age of every release in the lockfile | Offline it needs the answer from before, in `XDG_CACHE_HOME`. A worker cannot read the owner's. | A prepared cache. For a worker `--trust-lockfile`, and then the Host's check looks. |
+
+The files in `node_modules` are copies that share their blocks on disk, not hard links. So a worker that changes one does not change the store.
 
 ### Orchard's own checks
 

@@ -68,7 +68,7 @@ Offered over MCP by `orchard mcp`, which only forwards to the Host with the run'
 
 | Tool | Does |
 |---|---|
-| `get_brief` | Task, phase, approved design with its publication, acceptance cases, last save, results of earlier phases, and the pack skills to read |
+| `get_brief` | Task, phase, approved design with its publication, acceptance cases, last save, results of earlier phases, and the pack skills to read. Safe to repeat, and [a worker is told to](../../../contracts/worker-tools/README.md#the-brief-again) when its conversation was summarized. |
 | `take_messages` | Answers, notes and check results not handled yet, as one digest with IDs |
 | `save_progress` | Saves the files and marks messages handled, together. Takes a short note. |
 | `request_help` | The [existing contract](../../../contracts/request-help/README.md). Saves first. The worker then ends its turn. |

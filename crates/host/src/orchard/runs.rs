@@ -38,16 +38,20 @@ const GRACE: Duration = Duration::from_secs(5);
 /// How long an agent may go on talking after its run ended with a question or a result.
 const LAST_WORDS: Duration = Duration::from_secs(30);
 
-const WORKER: &str = "You are an Orchard worker with one phase of one task. The MCP server \
+pub const WORKER: &str = "You are an Orchard worker with one phase of one task. The MCP server \
     `orchard` offers Orchard's tools. Call get_brief first, and read all of it, because it holds \
-    your assignment, the approved design and the skills to follow. Then call take_messages. Work \
-    only in this folder. Save with save_progress. End with finish_phase when the proof is \
-    complete, or with request_help when only someone else can settle something, and then end your \
-    turn. What you did not save or send through these tools is lost.";
-const LEAD: &str = "You are the Lead of one Orchard project. The MCP server `orchard` offers \
-    Orchard's tools. Call get_brief first, and read all of it. Then call take_messages, which \
-    holds the workers' questions. Settle each one with answer_question or pass_up. This folder \
-    holds only your own notes. End with finish, and then end your turn.";
+    your assignment, the approved design and the skills to follow. If its exact text is gone \
+    later, for example after a summary of your conversation, call get_brief again before you go \
+    on. After the brief, call take_messages. Work only in this folder. Save with save_progress. \
+    End with finish_phase when the proof is complete, or with request_help when only someone else \
+    can settle something, and then end your turn. What you did not save or send through these \
+    tools is lost.";
+pub const LEAD: &str = "You are the Lead of one Orchard project. The MCP server `orchard` offers \
+    Orchard's tools. Call get_brief first, and read all of it. If its exact text is gone later, \
+    for example after a summary of your conversation, call get_brief again before you go on. \
+    After the brief, call take_messages, which holds the workers' questions. Settle each one with \
+    answer_question or pass_up. This folder holds only your own notes. End with finish, and then \
+    end your turn.";
 
 /// Why a run ends before the agent ends it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
