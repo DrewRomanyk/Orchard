@@ -1,0 +1,481 @@
+//! What only the Host needs: receipts of tool calls, where a worker stands, which checks to run
+//! next and which accepted commits the owner's repository does not have yet.
+
+use sqlx::{Result, SqliteConnection};
+
+use crate::{
+    Store,
+    sessions::Role,
+    values::new_id,
+    workers::{Worker, is_active},
+};
+
+/// One tool call of a run. The bridge makes the ID and sends it again if it lost the reply.
+#[derive(Clone, Copy, Debug)]
+pub struct Call<'a> {
+    pub id: &'a str,
+    pub tool: &'a str,
+}
+
+/// What a call made. Read the rest from the things it names.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Made {
+    pub tool: String,
+    /// What the Host added to the answer, as JSON.
+    pub extra: String,
+    /// The save's number and commit.
+    pub save: Option<(i64, String)>,
+    pub result: Option<String>,
+    pub request: Option<String>,
+    /// The question is with the project's Lead now.
+    pub with_lead: bool,
+    pub feedback: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Begun {
+    New,
+    /// This call did its work before. Nothing may happen again.
+    Before(Made),
+    Fenced,
+}
+
+/// Where a worker stands. The next save builds on this.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Standing {
+    pub project: String,
+    /// `None` for a Lead.
+    pub task: Option<String>,
+    pub read_only: bool,
+    pub publication: i64,
+    /// The phase's newest save, or 0.
+    pub after: i64,
+    /// The commit this worker's folder started from, or its own last save.
+    pub files: String,
+    /// The messages its own last save handled. `None` if it has not saved.
+    pub handled: Option<Vec<i64>>,
+}
+
+/// A check that waits for its turn, with a phase whose current save it is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NextCheck {
+    pub phase: String,
+    pub commit: String,
+    pub name: String,
+}
+
+/// An accepted commit that the owner's repository does not have yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Owed {
+    pub project: String,
+    pub task: String,
+    pub phase: String,
+    pub generation: i64,
+    pub result: String,
+    pub commit: String,
+    /// What Orchard put on this phase's branch there before, if anything.
+    pub before: Option<String>,
+    /// Why the last try failed. Empty if there was none.
+    pub problem: String,
+}
+
+const MADE: &str = "SELECT c.tool, c.extra, c.save, s.files, c.result, c.request,
+    coalesce(q.with_lead,0) AS with_lead, c.feedback
+    FROM calls c LEFT JOIN saves s ON s.space=c.space AND s.phase=c.phase AND s.number=c.save
+    LEFT JOIN requests q ON q.space=c.space AND q.id=c.request
+    WHERE c.space=? AND c.phase=? AND c.generation=? AND c.call=?
+    AND coalesce(c.save,c.request,c.feedback) IS NOT NULL";
+
+type MadeRow = (
+    String,
+    String,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    bool,
+    Option<String>,
+);
+
+async fn made(tx: &mut SqliteConnection, worker: &Worker, call: &str) -> Result<Option<Made>> {
+    let row: Option<MadeRow> = sqlx::query_as(MADE)
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .bind(call)
+        .fetch_optional(tx)
+        .await?;
+    Ok(row.map(
+        |(tool, extra, save, files, result, request, with_lead, feedback)| Made {
+            tool,
+            extra,
+            save: save.zip(files),
+            result,
+            request,
+            with_lead,
+            feedback,
+        },
+    ))
+}
+
+impl Store {
+    /// Name a call before doing its work. Whatever the run then makes is written down as made by
+    /// this call, in the same transaction. A call that failed can be made again.
+    pub async fn begin_call(&self, worker: &Worker, call: Call<'_>, extra: &str) -> Result<Begun> {
+        let mut tx = self.write().await?;
+        if let Some(made) = made(&mut tx, worker, call.id).await? {
+            return Ok(Begun::Before(made));
+        }
+        if !is_active(&mut tx, worker).await? {
+            return Ok(Begun::Fenced);
+        }
+        // An earlier call that made nothing can no longer make anything.
+        sqlx::query(
+            "DELETE FROM calls WHERE space=? AND phase=? AND generation=?
+            AND coalesce(save,request,feedback) IS NULL",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO calls(space,phase,generation,call,tool,extra) VALUES (?,?,?,?,?,?)",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .bind(call.id)
+        .bind(call.tool)
+        .bind(extra)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Begun::New)
+    }
+
+    /// What a call made, also after its run ended.
+    pub async fn made(&self, worker: &Worker, call: &str) -> Result<Option<Made>> {
+        made(&mut *self.0.acquire().await?, worker, call).await
+    }
+
+    /// The worker a token was given to, also after it ended. Only for reading what it did.
+    pub async fn once_admitted(&self, hash: &str) -> Result<Option<(Worker, Role)>> {
+        let found: Option<(String, String, i64, bool)> = sqlx::query_as(
+            "SELECT s.space, s.phase, s.generation, p.task IS NULL FROM worker_sessions s
+            JOIN phases p ON p.space=s.space AND p.id=s.phase WHERE s.hash=?",
+        )
+        .bind(hash)
+        .fetch_optional(&self.0)
+        .await?;
+        Ok(found.map(|(space, phase, generation, leads)| {
+            let worker = Worker {
+                space,
+                phase,
+                generation,
+            };
+            (worker, if leads { Role::Lead } else { Role::Phase })
+        }))
+    }
+
+    /// A call that asked for what was already there gets the same answer as the first one.
+    pub async fn repeat_save(&self, worker: &Worker, call: &str, save: i64) -> Result<()> {
+        sqlx::query(
+            "UPDATE calls SET save=? WHERE space=? AND phase=? AND generation=? AND call=?
+            AND save IS NULL",
+        )
+        .bind(save)
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .bind(call)
+        .execute(&self.0)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn standing(&self, worker: &Worker) -> Result<Option<Standing>> {
+        type Row = (
+            String,
+            Option<String>,
+            bool,
+            i64,
+            i64,
+            String,
+            Option<String>,
+            Option<String>,
+        );
+        let row: Option<Row> = sqlx::query_as(
+            "SELECT p.project, p.task, p.read_only, r.publication,
+            (SELECT coalesce(max(number),0) FROM saves a WHERE a.space=p.space AND a.phase=p.id),
+            r.base, s.files, s.handled
+            FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
+            LEFT JOIN saves s ON s.space=r.space AND s.phase=r.phase AND s.number=
+                (SELECT max(number) FROM saves o WHERE o.space=r.space AND o.phase=r.phase
+                    AND o.generation=r.generation)
+            WHERE r.space=? AND r.phase=? AND r.generation=?",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_optional(&self.0)
+        .await?;
+        Ok(row.map(
+            |(project, task, read_only, publication, after, base, files, handled)| Standing {
+                project,
+                task,
+                read_only,
+                publication,
+                after,
+                files: files.unwrap_or(base),
+                handled: handled
+                    .map(|list| list.split(',').filter_map(|id| id.parse().ok()).collect()),
+            },
+        ))
+    }
+
+    /// The run asked for its brief, so it reached Orchard's tools.
+    pub async fn reach(&self, worker: &Worker) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO reached(space,phase,generation) VALUES (?,?,?) ON CONFLICT DO NOTHING",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .execute(&self.0)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn has_reached(&self, worker: &Worker) -> Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM reached WHERE space=? AND phase=? AND generation=?)",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_one(&self.0)
+        .await
+    }
+
+    /// Keep feedback, as JSON, under the call that was begun for it. `None` if the worker is
+    /// fenced.
+    pub async fn keep_feedback(
+        &self,
+        worker: &Worker,
+        call: &str,
+        content: &str,
+    ) -> Result<Option<String>> {
+        let mut tx = self.write().await?;
+        if !is_active(&mut tx, worker).await? {
+            return Ok(None);
+        }
+        let id = new_id(&mut tx, "f").await?;
+        sqlx::query("INSERT INTO feedback(space,id,phase,generation,content) VALUES (?,?,?,?,?)")
+            .bind(&worker.space)
+            .bind(&id)
+            .bind(&worker.phase)
+            .bind(worker.generation)
+            .bind(content)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "UPDATE calls SET feedback=? WHERE space=? AND phase=? AND generation=? AND call=?",
+        )
+        .bind(&id)
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .bind(call)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Some(id))
+    }
+
+    /// The oldest check of a project that waits, on a commit that is some phase's current save.
+    /// One that was running when the Host died waits again. Checks on older commits are cancelled.
+    pub async fn next_check(&self, space: &str, project: &str) -> Result<Option<NextCheck>> {
+        let mut tx = self.write().await?;
+        sqlx::query(
+            "UPDATE checks SET state='cancelled', output='' WHERE space=?1 AND project=?2
+            AND state IN ('waiting','running') AND files NOT IN (SELECT files FROM phase_facts
+                WHERE space=?1 AND project=?2 AND task IS NOT NULL AND files IS NOT NULL)",
+        )
+        .bind(space)
+        .bind(project)
+        .execute(&mut *tx)
+        .await?;
+        let next: Option<(String, String, String)> = sqlx::query_as(
+            "SELECT f.phase, c.files, c.name FROM checks c
+            JOIN phase_facts f ON f.space=c.space AND f.project=c.project AND f.files=c.files
+            WHERE c.space=? AND c.project=? AND c.state IN ('waiting','running')
+            AND f.task IS NOT NULL ORDER BY c.rowid, f.position LIMIT 1",
+        )
+        .bind(space)
+        .bind(project)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(next.map(|(phase, commit, name)| NextCheck {
+            phase,
+            commit,
+            name,
+        }))
+    }
+
+    /// Whether this attempt still says something: nobody asked for a newer one, and the commit
+    /// is still some phase's current save.
+    pub async fn check_is_wanted(&self, check: crate::CheckOn<'_>, attempt: i64) -> Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM checks c JOIN phase_facts f
+            ON f.space=c.space AND f.project=c.project AND f.files=c.files AND f.task IS NOT NULL
+            WHERE c.space=? AND c.project=? AND c.files=? AND c.name=? AND c.attempt=?
+            AND c.state='running')",
+        )
+        .bind(check.space)
+        .bind(check.project)
+        .bind(check.commit)
+        .bind(check.name)
+        .bind(attempt)
+        .fetch_one(&self.0)
+        .await
+    }
+
+    /// Accepted commits that still have to go to the owner's repository, oldest first. A
+    /// read-only phase has none.
+    pub async fn owed(&self, space: &str) -> Result<Vec<Owed>> {
+        type Row = (
+            String,
+            String,
+            String,
+            i64,
+            String,
+            String,
+            Option<String>,
+            String,
+        );
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT p.project, p.task, r.phase, r.generation, r.id, r.files,
+            (SELECT o.files FROM results o JOIN given h ON h.space=o.space AND h.result=o.id
+                WHERE o.space=r.space AND o.phase=r.phase AND h.at IS NOT NULL
+                ORDER BY o.generation DESC LIMIT 1),
+            coalesce(g.problem,'')
+            FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
+            LEFT JOIN given g ON g.space=r.space AND g.result=r.id
+            WHERE r.space=? AND r.decision='accepted' AND r.superseded=0 AND p.read_only=0
+            AND g.at IS NULL ORDER BY r.decided_at, r.rowid",
+        )
+        .bind(space)
+        .fetch_all(&self.0)
+        .await?;
+        let rows = rows.into_iter();
+        Ok(rows
+            .map(
+                |(project, task, phase, generation, result, commit, before, problem)| Owed {
+                    project,
+                    task,
+                    phase,
+                    generation,
+                    result,
+                    commit,
+                    before,
+                    problem,
+                },
+            )
+            .collect())
+    }
+
+    /// The owner's repository has an accepted commit now, or `problem` says why it does not.
+    /// True if that is news.
+    pub async fn record_given(
+        &self,
+        space: &str,
+        result: &str,
+        problem: Option<&str>,
+    ) -> Result<bool> {
+        let recorded = sqlx::query(
+            "INSERT INTO given(space,result,at,problem)
+            VALUES (?1,?2,iif(?3='',strftime('%Y-%m-%dT%H:%M:%fZ','now'),NULL),?3)
+            ON CONFLICT(space,result) DO UPDATE SET at=excluded.at, problem=excluded.problem
+            WHERE at IS NULL AND (excluded.at IS NOT NULL OR problem<>excluded.problem)",
+        )
+        .bind(space)
+        .bind(result)
+        .bind(problem.unwrap_or_default())
+        .execute(&self.0)
+        .await?;
+        Ok(recorded.rows_affected() == 1)
+    }
+
+    /// The Lead's newest run ended badly with logins of its own, and nobody looked at it yet.
+    pub async fn lead_needs_review(&self, space: &str, project: &str) -> Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM phases p JOIN workers w ON w.space=p.space
+                AND w.phase=p.id AND w.state='fenced' AND w.own_logins=1 AND w.reviewed_by IS NULL
+            JOIN runs r USING(space,phase,generation)
+            WHERE p.space=? AND p.project=? AND p.task IS NULL AND r.ending IS NOT 'finished'
+            AND r.limited_until IS NULL)",
+        )
+        .bind(space)
+        .bind(project)
+        .fetch_one(&self.0)
+        .await
+    }
+
+    /// What a commit or a set of unfinished edits of a phase should be compared with: where the
+    /// work on it began. `None` if the phase has no such commit or reference.
+    pub async fn compared_with(
+        &self,
+        space: &str,
+        phase: &str,
+        of: &str,
+    ) -> Result<Option<String>> {
+        let mut tx = self.0.begin().await?;
+        let aside: Option<String> = sqlx::query_scalar(
+            "SELECT coalesce((SELECT s.files FROM saves s WHERE s.space=r.space AND s.phase=r.phase
+                AND s.generation=r.generation ORDER BY s.number DESC LIMIT 1), r.base)
+            FROM runs r WHERE r.space=? AND r.phase=? AND r.aside_ref=?",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(of)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if aside.is_some() {
+            return Ok(aside);
+        }
+        let mut from: Option<(i64, String)> = started_from(&mut tx, space, phase, of, None).await?;
+        // Each worker starts from the last save before it. The first one of them started the work.
+        while let Some((generation, base)) = &from {
+            let before = started_from(&mut tx, space, phase, base, Some(*generation)).await?;
+            if before.is_none() {
+                break;
+            }
+            from = before;
+        }
+        Ok(from.map(|(_, base)| base))
+    }
+}
+
+/// The first worker, before generation `before`, that saved exactly this commit, and what it
+/// started from.
+async fn started_from(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+    commit: &str,
+    before: Option<i64>,
+) -> Result<Option<(i64, String)>> {
+    sqlx::query_as(
+        "SELECT s.generation, r.base FROM saves s JOIN runs r USING(space,phase,generation)
+        WHERE s.space=? AND s.phase=? AND s.files=? AND s.generation<?
+        ORDER BY s.number LIMIT 1",
+    )
+    .bind(space)
+    .bind(phase)
+    .bind(commit)
+    .bind(before.unwrap_or(i64::MAX))
+    .fetch_optional(tx)
+    .await
+}

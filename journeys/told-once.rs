@@ -1,0 +1,416 @@
+//! A worker that lost a reply hears what its call really did, and nothing happens twice. The
+//! Host finds what is left to do after a crash. Two connections to one SQLite file. The Host,
+//! git and the checks are stand-ins.
+
+use orchard_core::{AccountKind, Budget, RoutePolicy, question::Kind};
+use orchard_store::*;
+use sqlx::Result;
+
+const OPEN: RoutePolicy = RoutePolicy {
+    route: orchard_core::ExecutionRoute::Managed {
+        allow_automatic: true,
+    },
+    source_allowed: true,
+    provider_allowed: true,
+    data_allowed: true,
+    grant_active: true,
+    budget: Budget::NoLimit,
+    balanced: true,
+};
+
+struct Desk {
+    one: Store,
+    two: Store,
+    raw: sqlx::SqlitePool,
+    project: String,
+    phases: Vec<String>,
+    _dir: tempfile::TempDir,
+}
+
+fn tap() -> Tap<'static> {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    Tap {
+        space: "home",
+        owner: "Drew",
+        request: Box::leak(format!("tap-{}", NEXT.fetch_add(1, Relaxed)).into_boxed_str()),
+    }
+}
+
+fn done<T: std::fmt::Debug>(tapped: Tapped<T>) -> T {
+    match tapped {
+        Tapped::Done(value) => value,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn saving(after: i64, files: &str) -> Saving<'_> {
+    Saving {
+        after,
+        files,
+        note: "",
+        handled: &[],
+    }
+}
+
+fn asking() -> Asking {
+    Asking {
+        kind: Kind::Clarification,
+        blocking: true,
+        requested_scope: None,
+        section: None,
+        wording: Wording {
+            ask: "Louder?".into(),
+            options: vec![("Yes".into(), "Loud".into()), ("No".into(), "Quiet".into())],
+            ..Wording::default()
+        },
+    }
+}
+
+fn call<'a>(id: &'a str, tool: &'a str) -> Call<'a> {
+    Call { id, tool }
+}
+
+impl Desk {
+    async fn open() -> Result<Self> {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("orchard.db");
+        let (one, two) = (Store::open(&db).await?, Store::open(&db).await?);
+        let raw = sqlx::SqlitePool::connect(&format!("sqlite://{}", db.display())).await?;
+        one.save_account("home", "codex", "Codex", AccountKind::Codex)
+            .await?;
+        done(one.set_budget(tap(), "codex", Budget::NoLimit).await?);
+        done(one.set_balanced(tap(), "codex", true).await?);
+        let project = NewProject {
+            name: "Radio",
+            repo: "/repo",
+            base: "main",
+            checks: &[("test".into(), vec!["true".into()])],
+        };
+        let project = done(one.create_project(tap(), project).await?);
+        let phase = |name, read_only| NewPhase {
+            name,
+            purpose: "",
+            proof: "",
+            read_only,
+            skills: &[],
+        };
+        let task = NewTask {
+            project: &project,
+            title: "Volume",
+            outcome: "Louder",
+            design: "# Volume",
+            workflow: "w",
+            snapshot: "{}",
+            phases: &[phase("build", false), phase("review", true)],
+        };
+        let task = done(one.create_task(tap(), task).await?);
+        let shown = Approve {
+            revision: 1,
+            publication: 0,
+            closes: &[],
+        };
+        done(one.approve(tap(), &task, shown).await?);
+        let phases = one.task("home", &task).await?.unwrap().phases;
+        Ok(Self {
+            one,
+            two,
+            raw,
+            project,
+            phases: phases.into_iter().map(|phase| phase.id).collect(),
+            _dir: dir,
+        })
+    }
+
+    fn order(publication: i64) -> Order<'static> {
+        Order {
+            account: "codex",
+            publication,
+            policy: OPEN,
+            reach: Reach::HostOnly,
+        }
+    }
+
+    async fn start(&self, phase: usize, base: &str) -> Result<Worker> {
+        let phase = &self.phases[phase];
+        let started = self.one.start(tap(), phase, base, Self::order(1)).await?;
+        Ok(done(started).worker)
+    }
+
+    async fn made(&self, worker: &Worker, id: &str) -> Result<Made> {
+        Ok(self.two.made(worker, id).await?.expect("a receipt"))
+    }
+
+    async fn accept(&self, result: &str, commit: &str) -> Result<()> {
+        let checks = [("test".to_string(), CheckState::Waiting)];
+        let decide = Decide {
+            result,
+            commit,
+            publication: 1,
+            checks: &checks,
+            verdict: Verdict::Accept {
+                despite_checks: true,
+            },
+            note: "",
+        };
+        done(self.one.decide(tap(), decide).await?);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn each_change_leaves_a_receipt_that_outlives_the_run() -> Result<()> {
+    let desk = Desk::open().await?;
+    let worker = desk.start(0, "base").await?;
+    let begin = async |id, tool, extra| desk.one.begin_call(&worker, call(id, tool), extra).await;
+
+    assert_eq!(begin("1", "save_progress", r#"{"n":1}"#).await?, Begun::New);
+    assert_eq!(desk.two.made(&worker, "1").await?, None, "nothing yet");
+    desk.one.save(&worker, saving(0, "c1")).await?;
+    let first = desk.made(&worker, "1").await?;
+    assert_eq!(first.save, Some((1, "c1".into())));
+    assert_eq!(first.extra, r#"{"n":1}"#);
+    // The same call again, with whatever it says now, is the first one.
+    let again = begin("1", "save_progress", "{}").await?;
+    assert_eq!(again, Begun::Before(first));
+
+    begin("2", "attach_evidence", "{}").await?;
+    desk.one.attach(&worker, "Loud", "Listened", "Yes").await?;
+    assert_eq!(desk.made(&worker, "2").await?.save.unwrap().1, "c1");
+
+    // A call that failed leaves no receipt, and does not get the next one's.
+    begin("3", "save_progress", "{}").await?;
+    let failed = desk.one.save(&worker, saving(7, "c9")).await?;
+    assert_eq!(failed, Progress::OutOfOrder);
+    begin("4", "submit_feedback", "{}").await?;
+    let feedback = desk.one.keep_feedback(&worker, "4", "{}").await?;
+    assert_eq!(desk.made(&worker, "4").await?.feedback, feedback);
+
+    begin("5", "request_help", "{}").await?;
+    let Asked::New(question) = (desk.one)
+        .ask(&worker, saving(1, "c2"), &asking(), OPEN)
+        .await?
+    else {
+        panic!("not asked")
+    };
+    let asked = desk.made(&worker, "5").await?;
+    assert_eq!(asked.request, Some(question));
+    assert_eq!(asked.save, Some((2, "c2".into())));
+    assert_eq!(desk.two.made(&worker, "3").await?, None);
+
+    // The run is over. Old calls still have their answer and new ones do nothing.
+    let again = begin("5", "request_help", "{}").await?;
+    assert_eq!(again, Begun::Before(asked));
+    assert_eq!(begin("6", "save_progress", "{}").await?, Begun::Fenced);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_that_did_not_commit_has_no_receipt() -> Result<()> {
+    let desk = Desk::open().await?;
+    let worker = desk.start(0, "base").await?;
+    // The save is written before the result, so this stops the change halfway.
+    sqlx::raw_sql(
+        "CREATE TRIGGER no_results BEFORE INSERT ON results BEGIN
+        SELECT RAISE(ABORT, 'cut'); END",
+    )
+    .execute(&desk.raw)
+    .await?;
+    let finish = call("1", "finish_phase");
+    desk.one.begin_call(&worker, finish, "{}").await?;
+    let cut = desk.one.finish(&worker, saving(0, "c1"), "Done", &[]).await;
+    assert!(cut.is_err());
+    assert_eq!(desk.two.made(&worker, "1").await?, None);
+
+    sqlx::raw_sql("DROP TRIGGER no_results")
+        .execute(&desk.raw)
+        .await?;
+    assert_eq!(
+        desk.one.begin_call(&worker, finish, "{}").await?,
+        Begun::New
+    );
+    let Finished::Proposed(result) = (desk.one)
+        .finish(&worker, saving(0, "c1"), "Done", &[])
+        .await?
+    else {
+        panic!("not proposed")
+    };
+    assert_eq!(desk.made(&worker, "1").await?.result, Some(result));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lead_hears_what_became_of_each_question() -> Result<()> {
+    let desk = Desk::open().await?;
+    let lead = desk.one.set_lead(tap(), &desk.project, Some("codex"), true);
+    done(lead.await?);
+    for (tool, passes) in [("answer_question", false), ("pass_up", true)] {
+        let phase = &desk.phases[0];
+        let worker = match desk.one.holder("home", phase).await? {
+            None => desk.start(0, "base").await?,
+            Some(old) => {
+                let shown = Shown {
+                    generation: old.generation,
+                    save: 1,
+                    set_aside: None,
+                    reviewed: false,
+                };
+                let order = Desk::order(1);
+                done(desk.one.resume(tap(), phase, shown, order).await?).worker
+            }
+        };
+        let after = desk.one.standing(&worker).await?.unwrap().after;
+        let Asked::New(question) = (desk.one)
+            .ask(&worker, saving(after, "c1"), &asking(), OPEN)
+            .await?
+        else {
+            panic!("not asked")
+        };
+        let started = desk
+            .one
+            .start_lead("home", &desk.project, "empty", OPEN, Reach::HostOnly);
+        let LeadStarted::New(lead) = started.await? else {
+            panic!("no Lead")
+        };
+        let lead = lead.worker;
+        desk.one.lease(&lead, OPEN).await?;
+        desk.one.begin_call(&lead, call("1", tool), "{}").await?;
+        if passes {
+            desk.one.pass_up(&lead, &question, 1, "", None).await?;
+        } else {
+            let choice = Choice {
+                request: &question,
+                version: 1,
+                publication: 1,
+                response: None,
+                note: "Yes",
+            };
+            desk.one.interpret(&lead, choice, "Scope").await?;
+        }
+        let made = desk.made(&lead, "1").await?;
+        assert_eq!((&*made.tool, made.request), (tool, Some(question)));
+
+        desk.one
+            .begin_call(&lead, call("2", "finish"), "{}")
+            .await?;
+        let after = desk.one.standing(&lead).await?.unwrap().after;
+        let finished = desk.one.finish_lead(&lead, saving(after, "notes")).await?;
+        assert_eq!(finished, Progress::Saved(after + 1));
+        let made = desk.made(&lead, "2").await?;
+        assert_eq!(made.save, Some((after + 1, "notes".into())));
+        desk.one.confirm_stopped(&lead).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_worker_stands_on_its_own_last_save() -> Result<()> {
+    let desk = Desk::open().await?;
+    let worker = desk.start(0, "base").await?;
+    let standing = desk.one.standing(&worker).await?.unwrap();
+    assert_eq!((standing.after, &*standing.files), (0, "base"));
+    assert_eq!(standing.handled, None);
+    assert!(!standing.read_only);
+
+    desk.one.save(&worker, saving(0, "c1")).await?;
+    let standing = desk.one.standing(&worker).await?.unwrap();
+    assert_eq!((standing.after, &*standing.files), (1, "c1"));
+    assert_eq!(standing.handled, Some(vec![]));
+
+    assert!(!desk.one.has_reached(&worker).await?);
+    desk.one.reach(&worker).await?;
+    desk.one.reach(&worker).await?;
+    assert!(desk.two.has_reached(&worker).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_checks_on_a_current_save_run() -> Result<()> {
+    let desk = Desk::open().await?;
+    let worker = desk.start(0, "base").await?;
+    desk.one.save(&worker, saving(0, "c1")).await?;
+    let next = async || desk.one.next_check("home", &desk.project).await;
+    let first = next().await?.unwrap();
+    assert_eq!((&*first.commit, &first.phase), ("c1", &desk.phases[0]));
+
+    let on = |commit| CheckOn {
+        space: "home",
+        project: &desk.project,
+        commit,
+        name: "test",
+    };
+    let attempt = desk.one.start_check(on("c1")).await?.unwrap();
+    assert!(desk.one.check_is_wanted(on("c1"), attempt).await?);
+    // Still first after a crash.
+    assert_eq!(next().await?, Some(first));
+
+    desk.one.save(&worker, saving(1, "c2")).await?;
+    assert!(!desk.one.check_is_wanted(on("c1"), attempt).await?);
+    assert_eq!(next().await?.unwrap().commit, "c2");
+    let old: String = sqlx::query_scalar("SELECT state FROM checks WHERE files='c1'")
+        .fetch_one(&desk.raw)
+        .await?;
+    assert_eq!(old, "cancelled");
+    let late = (desk.one).end_check(on("c1"), attempt, CheckState::Pass, "");
+    assert!(!late.await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_accepted_commit_is_owed_until_the_owner_has_it() -> Result<()> {
+    let desk = Desk::open().await?;
+    let build = desk.phases[0].clone();
+    let worker = desk.start(0, "base").await?;
+    let finished = desk.one.finish(&worker, saving(0, "c1"), "Done", &[]);
+    let Finished::Proposed(result) = finished.await? else {
+        panic!("not proposed")
+    };
+    assert_eq!(desk.one.owed("home").await?, []);
+    desk.accept(&result, "c1").await?;
+    let owed = desk.two.owed("home").await?;
+    let owed = <[Owed; 1]>::try_from(owed).unwrap();
+    assert_eq!((&*owed[0].commit, &owed[0].before), ("c1", &None));
+
+    let failed = async |why| desk.one.record_given("home", &result, why).await;
+    assert!(failed(Some("It is gone.")).await?);
+    assert!(!failed(Some("It is gone.")).await?, "no news");
+    assert_eq!(desk.two.owed("home").await?[0].problem, "It is gone.");
+    assert!(failed(None).await?);
+    assert!(!failed(Some("Late.")).await?);
+    assert_eq!(desk.two.owed("home").await?, []);
+
+    // Accepted again after a reopen, it follows the commit that is there.
+    done(desk.one.reopen(tap(), &result, "Louder").await?);
+    let shown = Shown {
+        generation: 1,
+        save: 1,
+        set_aside: None,
+        reviewed: false,
+    };
+    let next = desk.one.resume(tap(), &build, shown, Desk::order(1));
+    let worker = done(next.await?).worker;
+    let finished = desk.one.finish(&worker, saving(1, "c2"), "Louder", &[]);
+    let Finished::Proposed(second) = finished.await? else {
+        panic!("not proposed")
+    };
+    desk.accept(&second, "c2").await?;
+    assert_eq!(desk.two.owed("home").await?[0].before, Some("c1".into()));
+
+    // Everything on the phase compares with where its work began.
+    for commit in ["c1", "c2"] {
+        let from = desk.two.compared_with("home", &build, commit).await?;
+        assert_eq!(from.as_deref(), Some("base"));
+    }
+    assert_eq!(desk.two.compared_with("home", &build, "c3").await?, None);
+
+    // A read-only phase has no commit of its own to give.
+    let review = desk.start(1, "c2").await?;
+    let finished = desk.one.finish(&review, saving(0, "c2"), "Fine", &[]);
+    let Finished::Proposed(result) = finished.await? else {
+        panic!("not proposed")
+    };
+    desk.accept(&result, "c2").await?;
+    desk.one.record_given("home", &second, None).await?;
+    assert_eq!(desk.two.owed("home").await?, []);
+    Ok(())
+}
