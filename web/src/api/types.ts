@@ -10,6 +10,7 @@ export type PhaseStatus =
   | "working"
   | "asks" // An open question. See `Task.requests`.
   | "stopped" // The worker ended without a result or a question.
+  | "continue" // An answer, a note or a new design waits for the next worker.
   | "result" // A result waits for the owner.
   | "done";
 
@@ -40,7 +41,9 @@ export interface Lead {
   startsItself: boolean;
   status: "idle" | "working" | "stopped";
   run?: Run;
-  /** Why the last question skipped the Lead, in plain words. */
+  /** Questions it may still take before the owner acts on the project. */
+  left: number;
+  /** Why a question would skip the Lead now, in plain words. */
   detail?: string;
 }
 
@@ -109,6 +112,13 @@ export interface Phase {
   readOnly: boolean;
   status: PhaseStatus;
   blockedBy?: string;
+  /** Orchard's branch, and the exact commit the work started from. */
+  branch?: string;
+  baseCommit?: string;
+  /** The project's base branch has newer commits than `baseCommit`. */
+  baseMoved: boolean;
+  /** Continue needs the owner to say they looked at what the last worker did. */
+  needsReview: boolean;
   run?: Run;
   /** Earlier runs, newest first. */
   history: Run[];
@@ -132,6 +142,10 @@ export interface Run {
   ending?: "finished" | "asked" | "stopped" | "failed" | "lost";
   /** One line, such as "Usage limit reached until 23:08". */
   detail?: string;
+  /** The design approval it worked from. */
+  publication: number;
+  /** Edits it left after its last save, kept apart. Read them with `changes?of=<ref>`. */
+  setAside?: { ref: string; files: number };
 }
 
 export interface Save {
@@ -139,13 +153,14 @@ export interface Save {
   commit: string;
   note: string;
   at: string;
-  /** Edits a replaced worker left after its last save, kept apart. */
-  setAside?: { ref: string; files: number };
 }
 
 export interface Check {
   name: string;
   state: "waiting" | "running" | "pass" | "fail" | "cancelled" | "skipped" | "unknown";
+  commit: string;
+  /** The end of its output, bounded. Inert text from the worker's own code. */
+  output?: string;
 }
 
 export interface Evidence {
@@ -160,6 +175,8 @@ export interface Evidence {
 export interface PhaseResult {
   id: Id;
   commit: string;
+  /** The approval it was made for. It can be accepted only while that is the current one. */
+  publication: number;
   summary: string;
   gaps: string[];
   at: string;
@@ -168,7 +185,8 @@ export interface PhaseResult {
 
 export interface Message {
   id: Id;
-  kind: "answer" | "note" | "check" | "design";
+  /** A decision is the owner's. An interpretation is the Lead's and never overrides the design. */
+  kind: "decision" | "interpretation" | "note" | "check" | "design";
   text: string;
   at: string;
 }
@@ -187,6 +205,8 @@ export interface HelpRequest {
   /** Goes up when the wording changes. Older wordings stay readable. */
   version: number;
   wordings: number;
+  /** What a permission question asks for. The Lead can never answer one that has this. */
+  requestedScope?: string;
   goal: string;
   situation: string;
   ask: string;
@@ -210,6 +230,8 @@ export interface HelpRequest {
     by: string;
     at: string;
   };
+  /** The Lead's interpretation that the owner replaced. */
+  corrected?: { label: string; note?: string; at: string };
   /** Why it closed without an answer. */
   closedBecause?: string;
 }
@@ -217,7 +239,7 @@ export interface HelpRequest {
 export interface InboxItem {
   id: Id;
   section: "needs_you" | "working" | "waiting" | "settled";
-  kind: "question" | "result" | "stopped" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done";
+  kind: "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done";
   title: string;
   detail: string;
   taskId: Id;
@@ -241,6 +263,7 @@ export interface Account {
   /** Plain words shown before Start: what it can reach and who pays. */
   reach: string;
   pays: string;
+  /** Amounts come later. The owner can only choose "not_set" or "no_limit" in the MVP. */
   budget: "not_set" | "no_limit" | "left" | "spent";
   /** "ask" means this account never starts by itself, not even as a Lead. */
   starts: "ask" | "balanced";
@@ -307,63 +330,76 @@ export interface Refusal {
  * POST   /api/phases/:id/start   Start → Task
  * POST   /api/phases/:id/continue Continue → Task
  * POST   /api/phases/:id/stop    {generation} → Task
- * POST   /api/phases/:id/notes   {text} → Task
+ * POST   /api/phases/:id/notes   {text, publication} → Task
  * POST   /api/phases/:id/result  ResultDecision → Task
+ * POST   /api/phases/:id/reopen  Reopen → Task
+ * POST   /api/phases/:id/checks  {commit} → Task     Runs the checks again on that commit
  * GET    /api/phases/:id/log?after=n       LogLine[]
- * GET    /api/phases/:id/changes           FileChange[]
- * POST   /api/requests/:id/answer Answer → Task
+ * GET    /api/phases/:id/changes?of=ref    FileChange[]  From `baseCommit` to the save, or one set-aside ref
+ * POST   /api/requests/:id/answer Answer → Task        Also corrects the Lead's interpretation
+ * GET    /api/requests/:id/wordings        HelpRequest[], oldest first
  * POST   /api/requests/:id/take  {version} → Task    The owner takes it over from the Lead
- * POST   /api/requests/:id/ask-lead {version} → Task Starts the Lead for it, on the owner's tap
+ * POST   /api/requests/:id/ask-lead {version, accountId} → Task Starts the Lead for it, on the owner's tap
  * POST   /api/projects/:id/lead  SetLead → Project
+ * POST   /api/projects/:id/lead/stop {generation} → Project
+ * GET    /api/projects/:id/lead/log?after=n LogLine[]
+ * GET    /api/projects/:id/lead/notes      FileChange[]
  * GET    /api/accounts                     Account[]
  * POST   /api/accounts/:id/budget {budget: "not_set" | "no_limit"} → Account
  * GET    /api/packs                        Pack[]
  * GET    /api/events                       Server-sent events: `id` is a cursor, `data` is Changed
  *
- * Every POST answers a repeat of the same request with the same result, and refuses with
- * "outdated" (HTTP 409) if the expected values no longer hold.
+ * Every POST body except the sign-in also carries `requestId`, made by the client for one tap.
+ * A repeat with the same ID changes nothing and answers with the current state. Otherwise a
+ * POST is refused with "outdated" (HTTP 409) if the expected values no longer hold.
+ *
+ * The event stream without a cursor first sends an empty `Changed`, which means load everything.
  */
 export interface Changed {
   /** Load these again. An empty list means load everything again. */
   tasks: Id[];
+  projects: Id[];
 }
 
-export interface NewProject {
+/** In every POST body except the sign-in. */
+export interface Command {
+  requestId: string;
+}
+
+export interface NewProject extends Command {
   name: string;
   repo: string;
   base: string;
   checks: CheckCommand[];
 }
 
-export interface SetLead {
+export interface SetLead extends Command {
   /** Absent turns the Lead off. */
   accountId?: Id;
   startsItself: boolean;
 }
 
-export interface NewTask {
-  /** Made by the client, so a repeated request creates one task. */
-  requestId: string;
+export interface NewTask extends Command {
   title: string;
   outcome: string;
   workflow: Id;
   design: string;
 }
 
-export interface NewRevision {
+export interface NewRevision extends Command {
   text: string;
   /** The revision on screen when editing started. */
   after: number;
 }
 
-export interface Approval {
+export interface Approval extends Command {
   revision: number;
   /** The publication number on screen, or 0. */
   publication: number;
   closes: Id[];
 }
 
-export interface Start {
+export interface Start extends Command {
   accountId: Id;
   publication: number;
   /** The newest generation on screen, or 0. */
@@ -373,16 +409,28 @@ export interface Start {
 export interface Continue extends Start {
   /** The owner looked at what the last worker did. */
   reviewed: boolean;
+  /** The newest save and set-aside edits on screen. */
+  save: number;
+  setAside?: string;
 }
 
-export interface ResultDecision {
+export interface Reopen extends Command {
+  /** The accepted result being reopened. */
+  resultId: Id;
+  note: string;
+}
+
+export interface ResultDecision extends Command {
   resultId: Id;
   commit: string;
+  publication: number;
+  /** Needed to accept while a check failed, is missing or is still running. */
+  despiteChecks?: boolean;
   decision: "accept" | "send_back";
   note?: string;
 }
 
-export interface Answer {
+export interface Answer extends Command {
   version: number;
   publication: number;
   /** Absent for "none of these", which needs a note. */
