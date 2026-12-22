@@ -26,7 +26,8 @@ Add a phase only if it needs another worker, an independent look or its own proo
 
 - **Purpose** says what to do, where to stop and when to ask. Bad: "Test the change." Good: "Follow the original report on the accepted commit, using the reporter's steps. Do not repair anything."
 - **Proof** is something another person can check without trusting the worker. Bad: "The code is tested." Good: "The test from Reproduce passes unchanged, and undoing only the repair makes it fail again."
-- Set readOnly for a phase that judges. A reviewer who repairs has nobody to review the repair.
+- Set readOnly for a phase that judges. A reviewer who repairs has nobody to review the repair. Later phases get only its summary, gaps and evidence, so say what belongs in evidence.
+- Use earlierResults to leave out a result that would steer an independent look.
 - In design.md write what belongs in each section. Outcome, Acceptance and Scope are required. Money, Permissions, Personal data and Release are only for workflows that touch them.
 
 Raise the version when the text changes. Running tasks keep the text they started with.
