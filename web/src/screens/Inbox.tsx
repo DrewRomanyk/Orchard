@@ -26,7 +26,7 @@ const KIND: Record<InboxItem["kind"], [label: string, verb: string]> = {
   waiting: ["Waiting", ""],
   lead_answered: ["The Lead answered", ""],
   done: ["Done", ""],
-  branch: ["Branch missing", ""],
+  branch: ["Not in your repository", ""],
 };
 
 function link(item: InboxItem): string {
@@ -60,7 +60,13 @@ export function InboxPage() {
       <Title name={n ? `(${n}) Inbox` : "Inbox"}>
         {n === undefined ? "Inbox" : n === 0 ? "Nothing needs you" : n === 1 ? "One thing needs you" : `${n} things need you`}
       </Title>
-      {n ? <p className="lede">{first.length ? `${list(first)} ${of("question") + of("result") === 1 ? "holds" : "hold"} up work. The rest can wait for a good moment.` : "Nothing is held up. These can wait for a good moment."}</p> : null}
+      {n ? (
+        <p className="lede">
+          {of("branch") > 0 && `${of("branch") === 1 ? "An accepted commit is" : `${of("branch")} accepted commits are`} not in your repository yet. `}
+          {first.length ? `${list(first)} ${of("question") + of("result") === 1 ? "holds" : "hold"} up work. The rest can wait for a good moment.`
+            : !of("branch") ? "Nothing is held up. These can wait for a good moment." : n > of("branch") && "The rest can wait for a good moment."}
+        </p>
+      ) : null}
       <Wait of={inbox} what="your Inbox">
         {({ items }) => (
           <>

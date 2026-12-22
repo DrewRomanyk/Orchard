@@ -91,7 +91,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           </p>
           {aside && (
             <p className="note">
-              {count(aside.files, "file")} changed after that save. {aside.files === 1 ? "It is" : "They are"} set aside
+              {count(aside.files, "file")} changed {phase.save ? "after that save" : `and ${aside.files === 1 ? "was" : "were"} not saved`}. {aside.files === 1 ? "It is" : "They are"} set aside
               as unfinished, and the next worker does not get {aside.files === 1 ? "it" : "them"}.{" "}
               <button type="button" className="link" onClick={() => view.show("changes", { of: aside.ref })}>See what was set aside</button>
             </p>

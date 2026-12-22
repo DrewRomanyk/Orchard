@@ -264,7 +264,11 @@ pub fn deliveries(shown: &[Id]) -> Option<Vec<i64>> {
 }
 
 pub fn message(message: &store::MessageView) -> Message {
-    let text = &message.text;
+    let mut text = message.text.clone();
+    // Two options may have the same label.
+    if !message.consequence.is_empty() {
+        text += &format!("\n\nWhat it means: {}", message.consequence);
+    }
     let (kind, text) = match &*message.kind {
         DECISION => (
             MessageKind::Decision,

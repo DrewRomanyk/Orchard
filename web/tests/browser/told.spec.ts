@@ -19,14 +19,14 @@ test("a branch that Git refused is never said to be there, and can be tried agai
   await expect(card).not.toContainText("Your repository has it");
 
   await page.goto(`${orchard.url}#/`);
-  const item = page.getByRole("listitem").filter({ hasText: "Branch missing" }).last();
+  const item = page.getByRole("listitem").filter({ hasText: "Not in your repository" }).last();
   await expect(item).toContainText(LOCKED);
   await expect(item).not.toContainText("The worker says");
   await item.getByRole("button", { name: "Try again" }).click();
   await expect(item).toContainText(LOCKED);
   orchard.mock.noBranch = undefined;
   await item.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByText("Branch missing")).toHaveCount(0);
+  await expect(page.getByText("Not in your repository")).toHaveCount(0);
   const { branch, result, delivery } = orchard.mock.phase("t-late-build")[0];
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/phases/t-late-build/branch", body: { resultId: result!.id, branch } });
   expect(delivery).toEqual({ state: "delivered", branch });
@@ -48,6 +48,25 @@ test("something in the way of the branch can stay, and the commit gets another n
   await card.getByRole("button", { name: "Add it under this name" }).click();
   await expect(card).toContainText(`Your repository has it as the branch ${otherName}`);
   expect(orchard.sent().at(-1)!.body).toMatchObject({ resultId: phase.result!.id, branch: otherName });
+});
+
+test("the Inbox does not call things fine while accepted work is missing", async ({ page, orchard }) => {
+  const phase = orchard.mock.phase("t-index-build")[0];
+  for (const task of orchard.mock.world.tasks) if (task.id !== "t-index") task.phaseDetails.forEach((p) => (p.status = "blocked"));
+  phase.delivery = { state: "failed", branch: phase.branch!, why: LOCKED, otherName: "orchard-index-r1" };
+  await orchard.open();
+  await expect(page.getByText("Not in your repository").first()).toBeVisible();
+  await expect(page.locator(".lede")).toContainText("An accepted commit is not in your repository yet.");
+  await expect(page.locator(".lede")).not.toContainText("Nothing is held up");
+});
+
+test("edits of a worker that never saved are not after a save", async ({ page, orchard }) => {
+  const phase = orchard.mock.phase("t-drafts-build")[0];
+  delete phase.save;
+  await orchard.open("tasks/t-drafts?phase=t-drafts-build");
+  await expect(page.getByText("Nothing was saved")).toBeVisible();
+  await expect(page.getByText(/changed after that save/)).toHaveCount(0);
+  await expect(page.getByText(/2 files changed and were not saved/)).toBeVisible();
 });
 
 test("a branch on its way is not said to be there", async ({ page, orchard }) => {

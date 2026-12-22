@@ -114,7 +114,7 @@ export class Mock {
     const option = found(r.options.find((o) => o.responseId === responseId));
     r.state = "answered";
     r.answer = { kind: "interpretation", wording: r.wordings, responseId, label: option.label, consequence: option.consequence, basis, by: "Lead", at: iso(), ...(note ? { note } : {}) };
-    this.#deliver(task, r.phaseId, "interpretation", `${r.ask} ${option.label}.`);
+    this.#deliver(task, r.phaseId, "interpretation", `${r.ask}\n\n${option.label}\n\nWhat it means: ${option.consequence}`);
     this.#leadRests(task.projectId, "Answered a question.");
     this.changed([task.id], [task.projectId]);
   }
@@ -467,7 +467,7 @@ export class Mock {
       ...(option ? { responseId: option.responseId, consequence: option.consequence, ...(body.note ? { note: body.note } : {}) } : {}),
     };
     const phase = found(task.phaseDetails.find((p) => p.id === r.phaseId));
-    if (phase.status !== "done") this.#deliver(task, r.phaseId, "decision", `${r.ask} ${option?.label ?? body.note}`);
+    if (phase.status !== "done") this.#deliver(task, r.phaseId, "decision", `${r.ask}\n\n${option ? `${option.label}\n\nWhat it means: ${option.consequence}` : body.note}`);
   }
 
   #hand(r: HelpRequest, task: Task, take: boolean, body: Partial<AskLead>): void {

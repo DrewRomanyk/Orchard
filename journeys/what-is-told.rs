@@ -50,6 +50,12 @@ finish
     let answered = orchard.tap(&path, &chosen);
     let receipt = &answered["requests"][0]["answer"];
     assert_eq!(receipt["consequence"], "The clock of the phone counts.");
+    // So does the preview of what the next worker gets.
+    let preview = text(&phase(&answered, BUILD)["waiting"][0]["text"]);
+    assert!(
+        preview.contains("The clock of the phone counts."),
+        "{preview}"
+    );
     orchard.until_status(&task, BUILD, "continue");
     orchard.resume(&task, BUILD);
     let done = orchard.until_status(&task, BUILD, "result");
@@ -854,7 +860,10 @@ finish
     assert_eq!(given["wording"], 1);
     assert_eq!(given["consequence"], "The list stays long.");
     let message = &phase(&task, BUILD)["waiting"][0];
-    assert_eq!(message["text"], "Delete every old timer?\n\nKeep");
+    assert_eq!(
+        message["text"],
+        "Delete every old timer?\n\nKeep\n\nWhat it means: The list stays long."
+    );
     orchard.resume(&id, BUILD);
     orchard.until(&id, BUILD, |phase| {
         orchard.log_text(phase).contains("Delete every old timer?")

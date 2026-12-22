@@ -620,7 +620,7 @@ impl Orchard {
             lines.push((
                 LogKind::Orchard,
                 format!(
-                    "It left edits in {} after its last save. They are kept apart, and the next \
+                    "It left edits in {} that it had not saved. They are kept apart, and the next \
                      worker does not get them.",
                     files(aside.files)
                 ),
