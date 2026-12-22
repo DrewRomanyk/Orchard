@@ -1,4 +1,11 @@
-use std::{io, net::Ipv4Addr, sync::Arc, time::Duration};
+use std::{
+    future::{Future, pending},
+    io,
+    net::{Ipv4Addr, Ipv6Addr},
+    pin::pin,
+    sync::Arc,
+    time::Duration,
+};
 
 use axum::{
     Router,
@@ -16,11 +23,12 @@ use hyper_util::{
 };
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::Semaphore,
+    sync::{Semaphore, watch},
+    time::timeout,
 };
 
 use crate::{
-    Door, Feed, Files, Limits,
+    Door, Feed, Files, HostKey, Limits,
     desk::{OwnerDesk, WorkerDesk},
     guard, owner,
     types::{Problem, Refusal},
@@ -72,6 +80,11 @@ pub(crate) struct App<D> {
     pub files: Arc<Files>,
     pub limits: Arc<Limits>,
     pub streams: Arc<Semaphore>,
+    pub key: HostKey,
+    /// Each change in progress holds a receiver of this.
+    pub changes: watch::Sender<()>,
+    /// True once the Host stops.
+    pub stopping: watch::Receiver<bool>,
     pub port: u16,
 }
 
@@ -84,6 +97,9 @@ impl<D> Clone for App<D> {
             files: self.files.clone(),
             limits: self.limits.clone(),
             streams: self.streams.clone(),
+            key: self.key.clone(),
+            changes: self.changes.clone(),
+            stopping: self.stopping.clone(),
             port: self.port,
         }
     }
@@ -134,24 +150,33 @@ async fn other<D>(State(app): State<App<D>>, request: Request) -> Response {
     app.files.answer(path)
 }
 
+/// Where the owner opens Orchard. Browsers send cookies to every port of a name, so Orchard has a
+/// name that no other local server uses.
+pub fn own_name(port: u16) -> String {
+    format!("orchard.localhost:{port}")
+}
+
 pub struct Settings {
     /// 0 takes any free port.
     pub port: u16,
     pub owner: String,
     pub files: Files,
     pub limits: Limits,
+    pub key: HostKey,
 }
 
 pub struct Host<D> {
-    listener: TcpListener,
+    doors: Doors,
+    stop: watch::Sender<bool>,
     app: App<D>,
 }
 
 impl<D: OwnerDesk + WorkerDesk> Host<D> {
     /// Listens on this computer only.
     pub async fn bind(settings: Settings, desk: Arc<D>) -> io::Result<Self> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, settings.port)).await?;
+        let doors = Doors::open(settings.port).await?;
         let limits = settings.limits;
+        let (stop, stopping) = watch::channel(false);
         let app = App {
             desk,
             door: Arc::new(Door::new(settings.owner, &limits)),
@@ -159,9 +184,12 @@ impl<D: OwnerDesk + WorkerDesk> Host<D> {
             files: Arc::new(settings.files),
             streams: Arc::new(Semaphore::new(limits.event_streams)),
             limits: Arc::new(limits),
-            port: listener.local_addr()?.port(),
+            key: settings.key,
+            changes: watch::Sender::new(()),
+            stopping,
+            port: doors.v4.local_addr()?.port(),
         };
-        Ok(Self { listener, app })
+        Ok(Self { doors, stop, app })
     }
 
     pub fn port(&self) -> u16 {
@@ -178,32 +206,120 @@ impl<D: OwnerDesk + WorkerDesk> Host<D> {
         self.app.feed.clone()
     }
 
-    pub async fn run(self) {
-        let places = Arc::new(Semaphore::new(self.app.limits.connections));
+    /// Answer until `stop` is ready. Then nothing new is accepted, event streams end, and changes
+    /// in progress get a few seconds. False means that something was still running after that.
+    pub async fn run(self, stop: impl Future<Output = ()>) -> bool {
         let limits = self.app.limits.clone();
+        let most = u32::try_from(limits.connections).expect("a small number");
+        let places = Arc::new(Semaphore::new(limits.connections));
+        let changes = self.app.changes.clone();
+        let stopping = self.app.stopping.clone();
         let router = router(self.app);
+        let mut stop = pin!(stop);
         loop {
-            let place = places.clone().acquire_owned().await;
-            let Ok((stream, _)) = self.listener.accept().await else {
+            let next = async {
+                let place = places.clone().acquire_owned().await;
+                (place, self.doors.accept().await)
+            };
+            let (place, stream) = tokio::select! {
+                () = &mut stop => break,
+                (place, stream) = next => (place, stream),
+            };
+            let Ok(stream) = stream else {
                 // Out of file handles, for example. Trying again at once would only spin.
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 continue;
             };
-            let talk = talk(stream, router.clone(), limits.clone());
+            let talk = talk(stream, router.clone(), limits.clone(), stopping.clone());
             tokio::spawn(async move {
                 talk.await;
                 drop(place);
             });
         }
+        drop(self.doors);
+        self.stop.send_replace(true);
+        let finished = async {
+            // Connections first, because each can still begin the change it was sending.
+            let _ = places.acquire_many(most).await;
+            changes.closed().await;
+        };
+        timeout(limits.last_changes, finished).await.is_ok()
     }
 }
 
-async fn talk(stream: TcpStream, router: Router, limits: Arc<Limits>) {
+/// Both local addresses. A browser may try either for Orchard's name, so another program must not
+/// get one of them.
+struct Doors {
+    v4: TcpListener,
+    /// `None` only where this computer has no such address, so nobody else can have it either.
+    v6: Option<TcpListener>,
+}
+
+impl Doors {
+    async fn open(port: u16) -> io::Result<Self> {
+        for _ in 0..20 {
+            match Self::open_both(port).await {
+                // The free port of one address was taken on the other. Take another one.
+                Err(error) if port == 0 && error.kind() == io::ErrorKind::AddrInUse => {}
+                opened => return opened,
+            }
+        }
+        Err(io::ErrorKind::AddrInUse.into())
+    }
+
+    async fn open_both(port: u16) -> io::Result<Self> {
+        let v4 = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await;
+        let v4 = v4.map_err(|error| explain(error, "127.0.0.1", port))?;
+        let port = v4.local_addr()?.port();
+        let v6 = match TcpListener::bind((Ipv6Addr::LOCALHOST, port)).await {
+            Err(error) if error.kind() == io::ErrorKind::AddrNotAvailable => None,
+            v6 => Some(v6.map_err(|error| explain(error, "[::1]", port))?),
+        };
+        Ok(Self { v4, v6 })
+    }
+
+    async fn accept(&self) -> io::Result<TcpStream> {
+        let v6 = async {
+            match &self.v6 {
+                Some(v6) => v6.accept().await,
+                None => pending().await,
+            }
+        };
+        let (stream, _) = tokio::select! {
+            accepted = self.v4.accept() => accepted?,
+            accepted = v6 => accepted?,
+        };
+        Ok(stream)
+    }
+}
+
+fn explain(error: io::Error, address: &str, port: u16) -> io::Error {
+    if error.kind() != io::ErrorKind::AddrInUse {
+        return error;
+    }
+    let why =
+        format!("Another program already uses {address}:{port}. Stop it or choose another --port.");
+    io::Error::new(error.kind(), why)
+}
+
+async fn talk(
+    stream: TcpStream,
+    router: Router,
+    limits: Arc<Limits>,
+    mut stopping: watch::Receiver<bool>,
+) {
+    let mut connection = pin!(
+        http1::Builder::new()
+            .timer(TokioTimer::new())
+            .header_read_timeout(limits.receive_time)
+            .max_buf_size(64 * 1024)
+            .serve_connection(TokioIo::new(stream), TowerToHyperService::new(router))
+    );
     // A broken connection concerns nobody but its client.
-    let _ = http1::Builder::new()
-        .timer(TokioTimer::new())
-        .header_read_timeout(limits.receive_time)
-        .max_buf_size(64 * 1024)
-        .serve_connection(TokioIo::new(stream), TowerToHyperService::new(router))
-        .await;
+    tokio::select! {
+        _ = connection.as_mut() => return,
+        _ = stopping.wait_for(|stopping| *stopping) => {}
+    }
+    connection.as_mut().graceful_shutdown();
+    let _ = connection.await;
 }

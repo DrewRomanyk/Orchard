@@ -9,10 +9,12 @@ use std::{
 };
 
 use host::{Desk, LEAD, Running, WORKER, read_answer, with};
-use orchard_host::{Access, Limits, routes, types::Changed};
+use orchard_host::{
+    Access, Files, Host, HostKey, Limits, Settings, own_name, routes, types::Changed,
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines},
-    net::TcpStream,
+    net::{TcpListener, TcpStream},
     process::{Child, ChildStdout, Command},
     time::{Instant, sleep, timeout},
 };
@@ -164,38 +166,56 @@ async fn codes_and_sessions_run_out() {
     assert_eq!(host.try_code(&code).await.status, 401);
 }
 
+/// A browser sends the cookie to every port of a name, so the owner's side has a name of its own.
 #[tokio::test]
-async fn only_orchards_own_names_are_answered() {
+async fn each_side_answers_only_at_its_own_name() {
     let host = host();
-    let owner = host.sign_in().await;
-    let signed = host.signed(&owner);
+    let signed = host.signed(&host.sign_in().await);
     let port = host.port;
-    let names = [
+    let own = format!("orchard.localhost:{port}");
+    let bearer = |name: &str| {
+        let token = format!("Bearer {WORKER}");
+        vec![("Host", name.to_string()), ("Authorization", token)]
+    };
+    let ours = [
+        format!("localhost:{port}"),
+        format!("127.0.0.1:{port}"),
+        format!("[::1]:{port}"),
+    ];
+    let foreign = [
         "evil.example".into(),
         format!("evil.example:{port}"),
         format!("127.0.0.1.evil.example:{port}"),
+        format!("orchard.localhost.evil.example:{port}"),
+        format!("other.orchard.localhost:{port}"),
+        format!("other.localhost:{port}"),
+        "orchard.localhost".into(),
         "127.0.0.1".into(),
+        format!("orchard.localhost:{}", port ^ 1),
         format!("127.0.0.1:{}", port ^ 1),
-        format!("[::1]:{port}"),
         format!("127.1:{port}"),
         String::new(),
     ];
-    for name in names {
-        let mut headers = with(&signed, "Host", &name);
-        headers = with(&headers, "Origin", &format!("http://{name}"));
-        for path in [
-            "/",
-            "/api/session",
-            "/api/inbox",
-            "/api/events",
-            "/worker/tools",
-        ] {
-            let status = host.ask("GET", path, &headers, "").await.status;
-            assert!([400, 403].contains(&status), "{name} {path} {status}");
+    for name in ours.iter().chain(&foreign) {
+        let mut headers = with(&signed, "Host", name);
+        for origin in [format!("http://{name}"), format!("http://{own}")] {
+            headers = with(&headers, "Origin", &origin);
+            for path in ["/api/session", "/api/inbox", "/api/events", "/api/nothing"] {
+                let status = host.ask("GET", path, &headers, "").await.status;
+                assert!([400, 403].contains(&status), "{name} {path} {status}");
+            }
+            for path in [BUDGET, "/api/session"] {
+                let status = host.ask("POST", path, &headers, SET_BUDGET).await.status;
+                assert!([400, 403].contains(&status), "{name} {path} {status}");
+            }
         }
-        let status = host.ask("POST", BUDGET, &headers, SET_BUDGET).await.status;
-        assert!([400, 403].contains(&status), "{name} {status}");
+        if *name != host.address() {
+            let answer = host.ask("GET", "/worker/tools", &bearer(name), "").await;
+            assert!([400, 403].contains(&answer.status), "{name}");
+        }
     }
+    let at_own = host.ask("GET", "/worker/tools", &bearer(&own), "").await;
+    assert_eq!(at_own.status, 403);
     let mut twice = signed.clone();
     twice.push(("Host", "evil.example".into()));
     assert!([400, 403].contains(&host.ask("GET", "/api/inbox", &twice, "").await.status));
@@ -203,17 +223,41 @@ async fn only_orchards_own_names_are_answered() {
     assert_eq!(host.ask("GET", elsewhere, &signed, "").await.status, 403);
     assert!(host.desk.done().is_empty());
 
-    let localhost = with(&signed, "Host", &format!("localhost:{port}"));
-    assert_eq!(host.ask("GET", "/", &localhost, "").await.status, 404); // No client was built.
-    // The page at the other name is another origin.
+    let worker = bearer(&host.address());
+    let tools = host.ask("GET", "/worker/tools", &worker, "").await;
+    assert_eq!(tools.status, 200);
+    assert_eq!(host.ask("GET", "/api/inbox", &signed, "").await.status, 200);
+}
+
+#[tokio::test]
+async fn someone_at_another_local_name_is_shown_the_right_one() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("index.html"), "the page").unwrap();
+    let host = Running::start_at(0, Limits::default(), dir.path(), Arc::default());
+    let port = host.port;
+    let link = format!("http://orchard.localhost:{port}");
+    for name in ["localhost", "127.0.0.1", "[::1]"] {
+        for path in ["/", "/tasks/42"] {
+            let headers = [("Host", format!("{name}:{port}"))];
+            let answer = host.ask("GET", path, &headers, "").await;
+            assert_eq!(answer.status, 404);
+            assert!(
+                answer
+                    .header("content-type")
+                    .unwrap()
+                    .starts_with("text/html")
+            );
+            assert!(answer.body.contains(&link), "{}", answer.body);
+            assert!(!answer.body.contains("the page"));
+            assert_eq!(answer.header("set-cookie"), None);
+        }
+    }
+    let headers = [("Host", format!("evil.example:{port}"))];
+    let answer = host.ask("GET", "/", &headers, "").await;
     assert_eq!(
-        host.ask("POST", BUDGET, &localhost, SET_BUDGET)
-            .await
-            .status,
-        403
+        (answer.status, answer.refusal().as_str()),
+        (403, "forbidden")
     );
-    let own = with(&localhost, "Origin", &format!("http://localhost:{port}"));
-    assert_eq!(host.ask("POST", BUDGET, &own, SET_BUDGET).await.status, 409);
 }
 
 /// The browser adds the owner's cookie by itself, so each of these has to fail on its own.
@@ -227,7 +271,10 @@ async fn another_page_cannot_change_or_read_anything() {
         ("Origin", "null"),
         ("Origin", "http://evil.example"),
         ("Origin", "http://127.0.0.1:1"),
-        ("Origin", &format!("https://{}", host.address())),
+        ("Origin", &format!("https://{}", own_name(host.port))),
+        // Pages of other local servers.
+        ("Origin", &format!("http://{}", host.address())),
+        ("Origin", &format!("http://localhost:{}", host.port)),
         ("Sec-Fetch-Site", ""),
         ("Sec-Fetch-Site", "cross-site"),
         ("Sec-Fetch-Site", "same-site"),
@@ -352,14 +399,14 @@ async fn no_credential_works_on_the_other_side() {
                 refused(ask(&with_owner).await, 403, "forbidden");
             }
         }
-        let cookie = vec![("Host", host.address()), ("Cookie", owner.cookie.clone())];
+        let alone_with_cookie = vec![("Host", host.address()), ("Cookie", owner.cookie.clone())];
         // A worker's token in the place of the owner's.
         let name = owner.cookie.split_once('=').unwrap().0;
         let posing = with(&signed, "Cookie", &format!("{name}={WORKER}"));
         match access {
             Access::Worker => {
                 refused(ask(&signed).await, 403, "forbidden");
-                refused(ask(&cookie).await, 403, "forbidden");
+                refused(ask(&alone_with_cookie).await, 403, "forbidden");
                 let nobody = vec![("Host", host.address())];
                 refused(ask(&nobody).await, 401, "signed_out");
                 let as_token = owner.cookie.split_once('=').unwrap().1;
@@ -416,7 +463,13 @@ async fn unknown_addresses_and_methods_are_refused_plainly() {
         ("GET", "/worker/nothing"),
         ("POST", "/"),
     ] {
-        let answer = host.ask(method, path, &signed, "{}").await;
+        let worker = [("Host", host.address())];
+        let headers = if path.starts_with("/worker") {
+            &worker[..]
+        } else {
+            &signed
+        };
+        let answer = host.ask(method, path, headers, "{}").await;
         assert_eq!(answer.refusal(), "not_found", "{method} {path}");
     }
     for path in [
@@ -463,7 +516,7 @@ async fn no_address_reaches_a_file_outside_the_client() {
     std::os::unix::fs::symlink(dir.path().join("secret.txt"), web.join("link.txt")).unwrap();
     std::os::unix::fs::symlink(dir.path(), web.join("up")).unwrap();
     let host = Running::start_at(0, Limits::default(), &web, Arc::default());
-    let own = [("Host", host.address())];
+    let own = [("Host", own_name(host.port))];
     let get = async |path| host.ask("GET", path, &own, "").await;
 
     let script = get("/assets/app.js").await;
@@ -727,7 +780,7 @@ impl Serve {
 
     /// Where it runs and the code in the link.
     async fn link(&mut self) -> (u16, String) {
-        let line = self.line_with("Sign in: http://127.0.0.1:").await;
+        let line = self.line_with("Sign in: http://orchard.localhost:").await;
         let (address, code) = line.split_once("/#code=").unwrap();
         (
             address.rsplit_once(':').unwrap().1.parse().unwrap(),
@@ -749,8 +802,8 @@ async fn sign_in_at(port: u16, code: &str) -> u16 {
     let body = format!("{{\"code\":\"{code}\"}}");
     let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     let request = format!(
-        "POST /api/session HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\
-         \r\nSec-Fetch-Site: same-origin\r\nContent-Type: application/json\r\nConnection: close\
+        "POST /api/session HTTP/1.1\r\nHost: orchard.localhost:{port}\r\n\
+         Origin: http://orchard.localhost:{port}\r\nSec-Fetch-Site: same-origin\r\nContent-Type: application/json\r\nConnection: close\
          \r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );
@@ -778,8 +831,8 @@ async fn the_program_shows_links_only_where_it_may_and_keeps_no_code() {
     assert_eq!(sign_in_at(port, &first).await, 401);
     assert_eq!(sign_in_at(port, &second).await, 200);
     for entry in fs::read_dir(&data).unwrap() {
-        let text = fs::read(entry.unwrap().path()).unwrap();
-        assert!(text.is_empty(), "the lock is the only file so far");
+        let text = fs::read_to_string(entry.unwrap().path()).unwrap();
+        assert!(!text.contains(&first) && !text.contains(&second));
     }
 
     let another = Serve::start(&data, &["--print-link"]).refused().await;
@@ -817,4 +870,132 @@ async fn the_program_refuses_a_data_folder_that_is_not_private() {
     let inside = Serve::start(&here, &["--print-link"]).refused().await;
     assert!(inside.contains("inside the repository"), "{inside}");
     assert!(!here.exists());
+}
+
+fn settings(port: u16) -> Settings {
+    Settings {
+        port,
+        owner: "Drew".into(),
+        files: Files::read(Path::new("/nowhere")).unwrap(),
+        limits: Limits::default(),
+        key: HostKey::new(),
+    }
+}
+
+/// A browser may use either address for Orchard's name, so neither may belong to someone else.
+#[tokio::test]
+async fn the_host_has_both_local_addresses_or_does_not_start() {
+    let host = host();
+    for address in ["127.0.0.1", "::1"] {
+        let mut stream = TcpStream::connect((address, host.port)).await.unwrap();
+        let request = format!(
+            "GET /api/session HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+            own_name(host.port)
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        assert_eq!(read_answer(&mut stream).await.status, 200, "{address}");
+    }
+    for address in ["127.0.0.1", "::1"] {
+        let other = TcpListener::bind((address, 0)).await.unwrap();
+        let port = other.local_addr().unwrap().port();
+        let bound = Host::bind(settings(port), Arc::<Desk>::default()).await;
+        let error = bound.err().expect("it started").to_string();
+        assert!(
+            error.contains(address) && error.contains("--port"),
+            "{error}"
+        );
+    }
+}
+
+async fn until_a_change_arrives(desk: &Desk) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while desk.calls.lock().unwrap().is_empty() {
+        assert!(Instant::now() < deadline, "no change arrived");
+        sleep(Duration::from_millis(10)).await;
+    }
+}
+
+fn budget_request(signed: &[(&str, String)]) -> String {
+    let mut request = format!("POST {BUDGET} HTTP/1.1\r\n");
+    for (name, value) in signed {
+        request += &format!("{name}: {value}\r\n");
+    }
+    request += &format!("Content-Length: {}\r\n\r\n{SET_BUDGET}", SET_BUDGET.len());
+    request
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_ends_streams_and_finishes_changes() {
+    let mut host = host();
+    *host.desk.slow.lock().unwrap() = Duration::from_millis(700);
+    let signed = host.signed(&host.sign_in().await);
+    let mut events = Events::open(&host, &signed, None).await;
+    let mut idle = host.connect().await;
+    let request = budget_request(&signed);
+    let mut change = host.connect().await;
+    change.write_all(request.as_bytes()).await.unwrap();
+    until_a_change_arrives(&host.desk).await;
+    // The client of this one leaves, and its change still counts.
+    let mut left = host.connect().await;
+    left.write_all(request.replace("tap-1", "tap-2").as_bytes())
+        .await
+        .unwrap();
+    while host.desk.calls.lock().unwrap().len() < 2 {
+        sleep(Duration::from_millis(5)).await;
+    }
+    drop(left);
+
+    host.tell_to_stop();
+    events.closes().await;
+    let answer = read_answer(&mut change).await;
+    assert_eq!(
+        (answer.status, answer.refusal().as_str()),
+        (409, "outdated")
+    );
+    assert_eq!(read_answer(&mut idle).await.status, 0);
+    assert!(host.stopped());
+    let mut done = host.desk.done();
+    done.sort_unstable();
+    assert_eq!(done, ["Drew budget a tap-1", "Drew budget a tap-2"]);
+    for address in ["127.0.0.1", "::1"] {
+        let late = TcpStream::connect((address, host.port)).await;
+        assert!(late.is_err(), "{address} still listens");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_does_not_wait_forever() {
+    let mut host = Running::start(Limits {
+        last_changes: Duration::from_millis(300),
+        ..Limits::default()
+    });
+    *host.desk.slow.lock().unwrap() = Duration::from_secs(60);
+    let signed = host.signed(&host.sign_in().await);
+    let mut change = host.connect().await;
+    let request = budget_request(&signed);
+    change.write_all(request.as_bytes()).await.unwrap();
+    until_a_change_arrives(&host.desk).await;
+    let since = Instant::now();
+    host.tell_to_stop();
+    assert!(!host.stopped());
+    assert!(since.elapsed() < Duration::from_secs(10));
+}
+
+#[tokio::test]
+async fn the_program_stops_when_it_is_told_to() {
+    let dir = tempfile::tempdir().unwrap();
+    for signal in ["INT", "TERM"] {
+        // The folder is free again each time.
+        let mut serve = Serve::start(&dir.path().join("orchard"), &["--print-link"]);
+        serve.link().await;
+        let id = serve.child.id().unwrap().to_string();
+        let sent = Command::new("kill").args(["-s", signal, &id]).status();
+        assert!(sent.await.unwrap().success());
+        let status = timeout(Duration::from_secs(10), serve.child.wait()).await;
+        assert_eq!(
+            status.expect("it runs on").unwrap().code(),
+            Some(0),
+            "{signal}"
+        );
+    }
 }

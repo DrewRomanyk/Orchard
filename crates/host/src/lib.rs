@@ -11,6 +11,7 @@ mod feed;
 mod files;
 mod guard;
 mod owner;
+mod proof;
 mod run_file;
 mod schema;
 mod secret;
@@ -24,9 +25,10 @@ use std::time::Duration;
 pub use door::Door;
 pub use feed::Feed;
 pub use files::Files;
+pub use proof::HostKey;
 pub use run_file::RunFile;
 pub use secret::hash;
-pub use server::{Access, Host, Settings, routes};
+pub use server::{Access, Host, Settings, own_name, routes};
 pub use tools::Tool;
 
 /// What a client may cost and how long things last.
@@ -40,6 +42,8 @@ pub struct Limits {
     pub connections: usize,
     pub event_streams: usize,
     pub heartbeat: Duration,
+    /// How long changes in progress may still take when the Host stops.
+    pub last_changes: Duration,
 }
 
 impl Default for Limits {
@@ -52,6 +56,7 @@ impl Default for Limits {
             connections: 128,
             event_streams: 16,
             heartbeat: Duration::from_secs(15),
+            last_changes: Duration::from_secs(5),
         }
     }
 }
