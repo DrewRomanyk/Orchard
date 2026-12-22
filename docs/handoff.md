@@ -48,7 +48,7 @@ Drew made the Lead (Claude Opus 5.6) project lead for the night and authorized c
 | Reviewer | Covers | T3 thread |
 |---|---|---|
 | Neon (Antigravity) | Its ten security findings, ways around the fixes, new holes | "Recheck · try to break in again (Neon)" |
-| Astra (Codex) | Its correctness findings, what is new, the demo as an owner | "Recheck · correctness and experience (Astra)" |
+| Astra (Codex) | Done: [still hold](reviews/mvp.md#recheck-after-the-fix-round-at-2ad142e). Three must-fix items, being fixed on `mvp/host` since 09:49. | "Recheck · correctness and experience (Astra)" |
 | Fable (Claude) | Packs, whether Orchard can help build itself, code a person can take over | "Review · packs, clarity and building Orchard in Orchard (Fable)" |
 
 Fable is from the same family as the builders, so it counts as a fresh read and not as an independent one.

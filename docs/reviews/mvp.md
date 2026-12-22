@@ -123,3 +123,21 @@ Verdict: **do not use it on real or untrusted repositories yet.** Ten findings, 
 Fix soon: gaps in the Claude Code and Antigravity settings, limits against filling the disk or starting endless processes, two phase names that become the same branch, and one local program being able to use up the sign-in attempts.
 
 What held up: every attempt from a web page failed, including rebinding, cross-site requests, framing, script injection and mixed credentials. A worker's token reached nothing beyond its own phase and role. The transactions around a crash held.
+
+## Recheck after the fix round, at `2ad142e`
+
+### Correctness and experience by Astra (gpt-6.3-astra, high)
+
+Verdict: **still hold before owner use.** All 12 of its earlier probes pass now. Its new variations and a walk through the page found four problems and some wording.
+
+| Must fix | What happens |
+|---|---|
+| False attribution | With a Lead chosen but not started by itself, the page says "The Lead asks" and "The Lead suggests" for a question that only the worker wrote. There is also no button to ask the Lead then. |
+| Two taps from an old screen still work | A note for a stopped worker reaches the next one. Approving r1 works after r2 was saved in another tab. |
+| Branch conflicts | The page contradicts itself. After a second acceptance, following its advice still does not deliver the accepted commit. |
+
+Fix soon: a repeated "Try again" delivers other results too, the demo ignores a corrected Lead answer, and three contradictory or unclear texts.
+
+What held up: set-aside edits, the crash that hid a kept folder, the Lead's deadline, long logs, the confirmed repository path, separate checks and unknown results, reworded questions, and the limits on evidence and feedback.
+
+Not covered: the whole suite, all 33 kill points, real agents.
