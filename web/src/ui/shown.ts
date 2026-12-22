@@ -22,18 +22,22 @@ interface Held<T> {
   round: number;
 }
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
  * The rule behind every button that asks the Host for something: what the owner read is what gets
  * sent. `now` holds everything on screen that the decision rests on. If any of it changes, the
  * button stops working until the owner says they read the change, however the tap was made and
  * wherever it was at that moment. A change that is undone still counts as one.
+ *
+ * `quiet` names the only exception: a change that the owner was waiting for and that takes nothing
+ * from what they read. It is then what they read.
  */
-export function useShown<T extends object>(now: T | undefined, names: Names<T>): Shown<T> {
+export function useShown<T extends object>(now: T | undefined, names: Names<T>, quiet?: (was: T, now: T) => boolean): Shown<T> {
   const [held, hold] = useState<Held<T>>();
   let next = held;
   if (now && !held) next = { facts: now, latest: now, changed: [], round: 0 };
+  else if (now && held && !held.changed.length && !same(held.latest, now) && quiet?.(held.facts, now)) next = { ...held, facts: now, latest: now };
   else if (now && held && !same(held.latest, now)) {
     const changed = (Object.keys(names) as (keyof T)[])
       .filter((key) => !same(held.facts[key], now[key]))

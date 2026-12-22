@@ -514,6 +514,62 @@ test("accepting with passing checks never says despite", async ({ page, orchard 
   expect(orchard.sent()[0]!.body.checks).toEqual([{ name: "Repository checks", state: "pass", attempt: 1 }, { name: "Recovery journey", state: "pass", attempt: 1 }]);
 });
 
+test("a check that passes while the owner reads needs no second reading, and any other news does", async ({ page, orchard }) => {
+  passing(orchard);
+  const [phase] = orchard.mock.phase("t-late-build");
+  const [first, second] = phase.checks;
+  Object.assign(second!, { state: "waiting", attempt: 0 });
+  await orchard.open("tasks/t-late");
+  const card = page.getByRole("article", { name: "Result of Build" });
+  const accept = card.getByRole("button", { name: /^Accept commit/ });
+  const notice = card.getByRole("group", { name: "What changed" });
+  await expect(card).toContainText("Recovery journey Not run yet");
+  const tell = async (change: object, says: string) => {
+    Object.assign(second!, change);
+    orchard.mock.changed(["t-late"], ["prj-orchard"]);
+    await expect(card).toContainText(says);
+  };
+  await tell({ state: "running", attempt: 1 }, "Recovery journey Running");
+  await expect(notice).toHaveCount(0);
+  await tell({ state: "pass" }, "Recovery journey Passed");
+  await expect(notice).toHaveCount(0);
+  await expect(accept).toHaveAttribute("aria-disabled", "false");
+  // It ran again, so somebody may have had a reason to.
+  await tell({ state: "running", attempt: 2 }, "Recovery journey Running");
+  await expect(notice).toContainText("Recovery journey");
+  await expect(accept).toHaveAttribute("aria-disabled", "true");
+  await notice.getByRole("button", { name: "I read what changed" }).click();
+  // It passes, but the words of the result change with it.
+  phase.result!.gaps = ["Not on a phone"];
+  await tell({ state: "pass" }, "Not on a phone");
+  await expect(notice).toBeVisible();
+  await notice.getByRole("button", { name: "I read what changed" }).click();
+  Object.assign(first!, { state: "running", attempt: 2 });
+  await tell({}, "Repository checks Running");
+  await notice.getByRole("button", { name: "I read what changed" }).click();
+  Object.assign(first!, { state: "fail" });
+  await tell({}, "Repository checks Failed");
+  await expect(notice).toContainText("failed");
+  await notice.getByRole("button", { name: "I read what changed" }).click();
+  Object.assign(first!, { state: "pass", attempt: 3 });
+  await tell({}, "Repository checks Passed");
+  await expect(notice).toBeVisible();
+  await notice.getByRole("button", { name: "I read what changed" }).click();
+  await accept.click();
+  await expect.poll(() => orchard.sent().length).toBe(1);
+  expect(orchard.sent()[0]!.body.checks).toEqual([{ name: "Repository checks", state: "pass", attempt: 3 }, { name: "Recovery journey", state: "pass", attempt: 2 }]);
+});
+
+test("what needs the owner comes before what the worker was told", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-late");
+  const told = page.getByText("What the worker was told");
+  await expect(page.getByText("Done when:")).toHaveCount(0);
+  const card = await page.getByRole("article", { name: "Result of Build" }).boundingBox();
+  expect((await told.boundingBox())!.y).toBeGreaterThan(card!.y + card!.height);
+  await told.click();
+  await expect(page.getByText("Done when:")).toBeVisible();
+});
+
 test("a check of another commit supports nothing", async ({ page, orchard }) => {
   passing(orchard);
   orchard.mock.phase("t-late-build")[0].checks[1]!.commit = "77d0e1b4c9aa";

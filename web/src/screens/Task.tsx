@@ -148,7 +148,6 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
   const runs = phase.run ? [phase.run, ...phase.history] : phase.history;
   return (
     <div className="body">
-      <p className="quiet"><Inert text={phase.purpose} />{phase.readOnly && " It reads and reports. It changes no files."} <b>Done when:</b> <Inert text={phase.proof} /></p>
       <Place id={`phase ${phase.id}`} />
       {phase.status === "blocked" && <p className="note">{phase.blockedBy ? <Inert text={phase.blockedBy} /> : "Something before it is not finished."}</p>}
 
@@ -183,6 +182,9 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
         </p>
       )}
 
+      <More title={phase.run ? "What the worker was told" : "What the worker will be told"}>{() => (
+        <p><Inert text={phase.purpose} />{phase.readOnly && " It reads and reports. It changes no files."} <b>Done when:</b> <Inert text={phase.proof} /></p>
+      )}</More>
       {["working", "stopped", "continue", "result"].includes(phase.status) && <More title="Leave a note for the worker">{() => <Note phase={phase} task={task} />}</More>}
       {phase.status === "done" && phase.result && <More title="Reopen this phase">{() => <Reopen phase={phase} task={task} resultId={phase.result!.id} />}</More>}
       {older.length > 0 && (
