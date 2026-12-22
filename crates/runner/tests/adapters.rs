@@ -642,17 +642,28 @@ fn antigravity_writes_nothing_that_it_takes_setup_from_at_any_depth() {
         ("later", ".agents"),
         ("hooks", "deep/.agents/hooks.json"),
         ("harmless", "plain"),
+        ("line\n", "deep/.agents/rules"),
+        ("end\n", "deep/.agents/hooks.json"),
     ] {
         std::os::unix::fs::symlink(target, work.join(link)).unwrap();
     }
     let at = |path: &str| write("write_file", "Path", work.join(path).to_str().unwrap());
-    assert!(at("harmless/new/x") && at("file") && at("new/er/x"));
+    assert!(at("harmless/new/x") && at("file") && at("new/er/x") && at("a..b/..c"));
+    assert!(!at(&"x/".repeat(600)));
     for path in [
         "rules/x",
         "rules/new/x",
         "later/x",
         "hooks",
+        "hooks/",
+        "hooks//",
+        "hooks/.",
         "plain/../rules/x",
+        "missing/../rules/x",
+        "harmless/../rules/x",
+        "line\n/x",
+        "end\n",
+        "new.txt\n",
     ] {
         assert!(!at(path), "{path}");
         let call = serde_json::json!({ "cwd": work, "toolCall": {

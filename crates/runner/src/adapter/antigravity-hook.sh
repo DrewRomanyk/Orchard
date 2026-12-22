@@ -5,10 +5,14 @@ no() {
   exit 0
 }
 call=$(cat) || no
-# Each reads some text that the other refuses. Neither is on every computer.
+# Each reads some text that the other refuses. Neither is on every computer. The dot keeps a line
+# break at the end, which `$(...)` would drop: both add one, and the text may have its own.
+end='
+.'
 get() {
-  found=$(printf %s "$call" | /usr/bin/plutil -extract "$1" raw -o - - 2>/dev/null) ||
-    found=$(printf %s "$call" | /usr/bin/jq -er ".$1" 2>/dev/null) || no
+  found=$(printf %s "$call" | /usr/bin/plutil -extract "$1" raw -o - - 2>/dev/null && echo .) ||
+    found=$(printf %s "$call" | /usr/bin/jq -er ".$1" 2>/dev/null && echo .) || no
+  found=${found%"$end"}
 }
 get toolCall.name
 writes=
@@ -36,14 +40,19 @@ if [ -n "$writes" ]; then
     /*) ;;
     *) name=$found; get cwd; found=$found/$name ;;
   esac
+  # Spellings that the disk, or the tool, may read in another way than this.
+  case $found in
+    *//* | */ | */./* | */. | */../* | */.. | *[[:cntrl:]]*) no ;;
+  esac
+  [ ${#found} -le 1000 ] || no
   steers "$found" && no
   # Where a link on the way leads. What does not exist yet has no link in it.
   at=$found
-  until [ -d "$at" ]; do
+  until [ -d "$at/" ]; do
     [ -L "$at" ] && no
-    at=$(/usr/bin/dirname -- "$at") || no
+    at=${at%/*}
   done
-  real=$(cd -P -- "$at" && pwd -P) || no
+  real=$(cd -P -- "$at/" && pwd -P) || no
   steers "$real" && no
 fi
 echo '{}'
