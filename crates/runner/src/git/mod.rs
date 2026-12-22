@@ -146,11 +146,12 @@ impl Project {
 
     /// First step of a save. Writes the commit and moves nothing.
     pub fn write_save(&self, folder: &Path, last: &Commit, note: &str) -> Result<Written> {
+        // First, because looking at the files already stores them.
+        self.may_save_again(last)?;
         let now = self.snapshot(folder, last)?;
         let commit = if now.tree == self.tree(last)? {
             last.clone()
         } else {
-            self.may_save_again(last)?;
             self.commit(&now.tree, last, note)?
         };
         Ok(Written {

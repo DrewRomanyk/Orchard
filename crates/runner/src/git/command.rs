@@ -37,7 +37,6 @@ const SETTINGS: &[(&str, &str)] = &[
     ("core.fsyncMethod", "writeout-only"),
     // Larger files count as binary, so nobody waits for a comparison they cannot read.
     ("core.bigFileThreshold", "2m"),
-    ("core.alternateRefsCommand", "true"),
     // Always one pack, however small.
     ("fetch.unpackLimit", "1"),
     ("core.pager", "cat"),

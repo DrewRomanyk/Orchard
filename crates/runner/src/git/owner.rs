@@ -63,7 +63,8 @@ impl Repository {
         Ok(Self { git, inside })
     }
 
-    fn chosen(chosen: Chosen<'_>) -> Result<Self> {
+    /// `reference` is the branch that is going to be read or written.
+    fn chosen(chosen: Chosen<'_>, reference: &str) -> Result<Self> {
         let found = Self::of(chosen.folder)?;
         let expected = match chosen.confirmed {
             Some(path) => path == found.git,
@@ -76,35 +77,47 @@ impl Repository {
                 found.git.display()
             ));
         }
-        found.has_plain_parts()?;
+        found.has_plain_parts(reference)?;
         Ok(found)
     }
 
     /// A link in here could lead to yet another repository. Anything but a file or a folder could
     /// keep git waiting for ever.
-    fn has_plain_parts(&self) -> Result<()> {
+    fn has_plain_parts(&self, reference: &str) -> Result<()> {
         if fs::symlink_metadata(self.git.join("reftable")).is_ok() {
             return refused(
                 "The repository keeps its branches as a reftable, which Orchard cannot use",
             );
         }
+        if fs::symlink_metadata(self.git.join("objects/info/alternates")).is_ok() {
+            return refused(
+                "The repository borrows objects from another one. To make it complete, run \
+                 \"git repack -a -d\" there and delete .git/objects/info/alternates.",
+            );
+        }
         let folders = [
             "objects",
             "objects/pack",
+            "objects/info",
             "refs",
             "refs/heads",
             "refs/heads/orchard",
         ];
-        let files = ["HEAD", "packed-refs", "shallow", "objects/info/alternates"];
-        let parts = folders.iter().map(|f| (f, true));
-        for (part, is_folder) in parts.chain(files.iter().map(|f| (f, false))) {
+        let files = ["HEAD", "packed-refs", "shallow"];
+        let above = Path::new(reference).ancestors().skip(1);
+        let above = above.filter(|part| part.starts_with("refs"));
+        let folders = folders.iter().map(Path::new).chain(above);
+        let files = files.iter().chain([&reference]).map(Path::new);
+        let parts = folders.map(|f| (f, true)).chain(files.map(|f| (f, false)));
+        for (part, is_folder) in parts {
             let plain = match fs::symlink_metadata(self.git.join(part)) {
                 Ok(facts) => is_folder == facts.is_dir() && is_folder != facts.is_file(),
                 Err(error) => error.kind() == io::ErrorKind::NotFound,
             };
             if !plain {
                 return refused(format!(
-                    "{part} in the repository is not a plain file or folder"
+                    "{} in the repository is not a plain file or folder",
+                    part.display()
                 ));
             }
         }
@@ -175,7 +188,7 @@ impl Project {
         if !valid.status.success() {
             return refused("That is not a branch name");
         }
-        let owner = Repository::chosen(owner.into())?;
+        let owner = Repository::chosen(owner.into(), &from)?;
         // Encoded, so that branches `a` and `a/b` or `A` and `a` cannot collide here.
         let hex: String = branch.bytes().map(|b| format!("{b:02x}")).collect();
         let to = format!("refs/orchard/base/{hex}");
@@ -208,7 +221,7 @@ impl Project {
         commit: &Commit,
         before: Option<&Commit>,
     ) -> Result<()> {
-        let owner = Repository::chosen(owner.into())?;
+        let owner = Repository::chosen(owner.into(), &branch.reference())?;
         let name = branch.as_str();
         if owner.checked_out(branch)? {
             return refused(format!(

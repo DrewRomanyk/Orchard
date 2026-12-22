@@ -537,10 +537,6 @@ fn the_owners_repository_is_only_read_until_accept_and_then_gains_one_branch() {
     fs::write(owner.join("new.txt"), "untracked\n").unwrap();
     let marker = desk.marker();
     booby_trap(&owner.join(".git"), &marker);
-    let other = desk.root().join("other");
-    git(&desk.root(), &["init", "-q", "other"]);
-    let borrowed = format!("{}\n", other.join(".git/objects").display());
-    fs::write(owner.join(".git/objects/info/alternates"), borrowed).unwrap();
     let before = fingerprint(owner);
 
     let base = desk.project.fetch_base(owner, "main").unwrap();
@@ -1066,9 +1062,32 @@ fn a_folder_that_belongs_to_another_repository_needs_the_owners_word() {
     }
     assert!(!victim.join("refs/heads/orchard").exists());
 
+    // Objects borrowed from elsewhere, which `git clone --shared` does too.
+    git(&root, &["clone", "-q", "--shared", "owner", "sharing"]);
+    let why = refused(desk.project.fetch_base(&root.join("sharing"), "main"));
+    assert!(why.contains("alternates"), "{why}");
+
     // The same goes for parts of a repository that lead away from it.
     let own = root.join("own");
-    for part in ["refs", "refs/heads", "objects", "refs/heads/orchard"] {
+    git(
+        &victim,
+        &["update-ref", "refs/heads/topic/x", desk.base.as_str()],
+    );
+    for part in ["refs/heads/topic", "refs/heads/topic/x"] {
+        let _ = fs::remove_dir_all(&own);
+        git(&root, &["clone", "-q", "owner", "own"]);
+        let place = own.join(".git").join(part);
+        fs::create_dir_all(place.parent().unwrap()).unwrap();
+        symlink(victim.join(part), &place).unwrap();
+        assert!(refused(desk.project.fetch_base(&own, "topic/x")).contains(part));
+    }
+    for part in [
+        "refs",
+        "refs/heads",
+        "objects",
+        "objects/info",
+        "refs/heads/orchard",
+    ] {
         let _ = fs::remove_dir_all(&own);
         git(&root, &["clone", "-q", "owner", "own"]);
         let place = own.join(".git").join(part);
@@ -1273,15 +1292,17 @@ fn a_worker_that_saves_without_end_is_held_up() {
             .unwrap();
         last = Commit::parse(String::from_utf8(made.stdout).unwrap().trim()).unwrap();
     }
-    assert_eq!(
-        desk.project
-            .write_save(&desk.folder, &last, "")
-            .unwrap()
-            .commit,
-        last
-    );
-    desk.write("b.txt", "b");
+    desk.write("b.txt", "nobody may store this");
     let why = refused(desk.project.write_save(&desk.folder, &last, ""));
+    // A refused save leaves nothing on the disk either, or refusing would not help.
+    let id = git(&desk.folder, &["hash-object", "b.txt"]);
+    let stored = Command::new("git")
+        .arg("--git-dir")
+        .arg(&dir)
+        .args(["cat-file", "-e", id.trim()])
+        .output()
+        .unwrap();
+    assert!(!stored.status.success());
     assert!(why.contains("200 saves"), "{why}");
     // Its edits can still be kept.
     let aside = desk
