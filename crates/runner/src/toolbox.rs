@@ -81,15 +81,18 @@ impl Toolbox {
 
 /// Where Rust, Node, Python and Homebrew's tools and their downloads usually are, as far as they
 /// exist here. Leaves out what lies beside them and can hold logins or data, such as
-/// `~/.cargo/credentials.toml`, `/opt/homebrew/etc` and `/opt/homebrew/var`.
+/// `~/.cargo/credentials.toml`, uv's `credentials`, mise's `tracked-configs` with the paths of
+/// other projects, `/opt/homebrew/etc` and `/opt/homebrew/var`.
 fn installed(home: &Path) -> Vec<PathBuf> {
     let own = [
         ".cargo/bin",
         ".cargo/registry",
         ".cargo/git",
         ".rustup",
-        ".local/share/mise",
-        ".local/share/uv",
+        ".local/share/mise/installs",
+        ".local/share/mise/shims",
+        ".local/share/uv/python",
+        ".local/share/uv/tools",
         ".local/share/pnpm",
         ".npm/_cacache",
         "Library/pnpm",
@@ -456,6 +459,37 @@ mod tests {
         fs::write(at.join("other"), "[tools]\nnode = '22'\n").unwrap();
         std::os::unix::fs::symlink("other", at.join("mise.toml")).unwrap();
         assert_eq!(plain().for_project(at, home.path()), plain(), "a link");
+    }
+
+    #[test]
+    fn what_lies_beside_the_tools_stays_closed() {
+        let home = home();
+        let root = home.path().canonicalize().unwrap();
+        for name in [
+            ".local/share/mise/shims",
+            ".local/share/mise/tracked-configs",
+            ".local/share/mise/downloads",
+            ".local/share/uv/python",
+            ".local/share/uv/tools",
+            ".local/share/uv/credentials",
+            ".cargo/registry",
+        ] {
+            fs::create_dir_all(root.join(name)).unwrap();
+        }
+        let open = installed(&root);
+        let open: Vec<_> = open
+            .iter()
+            .filter_map(|p| p.strip_prefix(&root).ok())
+            .collect();
+        let tools = [
+            ".cargo/bin",
+            ".cargo/registry",
+            ".local/share/mise/installs",
+            ".local/share/mise/shims",
+            ".local/share/uv/python",
+            ".local/share/uv/tools",
+        ];
+        assert_eq!(open, tools.map(Path::new));
     }
 
     #[test]
