@@ -26,12 +26,15 @@ pub struct Edit {
 ///
 /// Only blank lines around a section and spaces at the end of a line are ignored. If the old
 /// text marks no protected section, nobody said which parts matter, so every change is protected.
+///
+/// This is not a full Markdown parser. A changed section it cannot read for certain, because of
+/// HTML or an unusual heading, is protected too.
 pub fn compare(old: &str, new: &str, cited: &[String]) -> Edit {
     let (before, after) = (sections(old), sections(new));
     let cited: Vec<String> = cited.iter().map(|heading| plain(heading)).collect();
     let marked = before
         .iter()
-        .any(|section| guard(&section.path, &cited).is_some());
+        .any(|section| guard(&section.path, &[]).is_some());
     let (had, has) = (by_path(&before), by_path(&after));
     let mut edit = Edit::default();
     for section in after.iter().chain(&before) {
@@ -41,7 +44,7 @@ pub fn compare(old: &str, new: &str, cited: &[String]) -> Edit {
         let own = section.path.last().map_or(BEFORE_HEADINGS, String::as_str);
         let (list, name) = match guard(&section.path, &cited) {
             Some(heading) => (&mut edit.protected, heading),
-            None if !marked || section.path.is_empty() => (&mut edit.protected, own),
+            None if !marked || unclear(&section.key, &had, &has) => (&mut edit.protected, own),
             None => (&mut edit.other, own),
         };
         if !list.iter().any(|known| known == name) {
@@ -62,6 +65,13 @@ struct Section {
     lines: Vec<String>,
 }
 
+/// What a section says. Its heading is part of that, because "Limit -5" is not "Limit 5".
+#[derive(PartialEq, Eq)]
+struct Content<'a> {
+    heading: String,
+    body: &'a [String],
+}
+
 impl Section {
     fn new(path: Vec<String>) -> Self {
         Self {
@@ -71,24 +81,52 @@ impl Section {
         }
     }
 
-    fn body(&self) -> &[String] {
+    fn content(&self) -> Content<'_> {
         let blank = |line: &&String| line.is_empty();
         let start = self.lines.iter().take_while(blank).count();
         let end = self.lines.iter().rev().take_while(blank).count();
-        self.lines.get(start..self.lines.len() - end).unwrap_or(&[])
+        let heading = self.path.last().map_or("", String::as_str);
+        Content {
+            heading: heading.replace(['*', '_', '`'], "").to_lowercase(),
+            body: self.lines.get(start..self.lines.len() - end).unwrap_or(&[]),
+        }
     }
 }
 
+type Found<'a> = BTreeMap<&'a Vec<String>, Vec<Content<'a>>>;
+
 /// Sections with the same path stay apart, in order, so none can hide behind another.
-fn by_path(sections: &[Section]) -> BTreeMap<&Vec<String>, Vec<&[String]>> {
-    let mut found: BTreeMap<_, Vec<_>> = BTreeMap::new();
+fn by_path(sections: &[Section]) -> Found<'_> {
+    let mut found = Found::new();
     for section in sections {
+        let content = section.content();
         // Text before the first heading counts only if there is any.
-        if !(section.path.is_empty() && section.body().is_empty()) {
-            found.entry(&section.key).or_default().push(section.body());
+        if !(section.path.is_empty() && content.body.is_empty()) {
+            found.entry(&section.key).or_default().push(content);
         }
     }
     found
+}
+
+/// True if a reader could see this section differently from how it was read here.
+fn unclear(key: &Vec<String>, had: &Found<'_>, has: &Found<'_>) -> bool {
+    let usual = |c: char| c.is_ascii_alphanumeric() || " .,:;'\"()/-+!?#".contains(c);
+    let mut sections = [had, has].into_iter().filter_map(|found| found.get(key));
+    key.is_empty()
+        || sections.any(|sections| {
+            sections.iter().any(|section| {
+                !section.heading.chars().all(usual)
+                    || section.body.iter().any(|line| has_html(line))
+            })
+        })
+}
+
+/// A tag or comment can hide text or start a section of its own.
+fn has_html(line: &str) -> bool {
+    let after = line.split('<').skip(1);
+    after
+        .filter_map(|rest| rest.chars().next())
+        .any(|c| c.is_ascii_alphabetic() || "/!?".contains(c))
 }
 
 /// The outermost heading that protects this section.
@@ -117,7 +155,8 @@ fn sections(text: &str) -> Vec<Section> {
     let mut found = vec![Section::new(Vec::new())];
     let mut above: Vec<(usize, String)> = Vec::new();
     let mut fence: Option<(char, usize)> = None;
-    for line in text.lines() {
+    // A carriage return alone also ends a line in Markdown.
+    for line in text.replace('\r', "\n").lines() {
         let line = line.trim_end();
         let current = found.last_mut().expect("starts with one");
         if let Some((mark, length)) = fence {
@@ -339,6 +378,42 @@ mod tests {
     }
 
     #[test]
+    fn a_section_that_may_look_different_to_a_reader_is_protected() {
+        // Everything between the marks would disappear, although only two sections change.
+        let hidden = DESIGN.replace("A timer.", "A timer. <!--") + "\n## After\n\n-->\n";
+        assert_eq!(edit(DESIGN, &hidden).0, ["Approach"]);
+        for heading in [
+            "Scop&#101;",
+            "S\u{200b}cope",
+            "Sсope",
+            "<b>Sco</b>pe",
+            "Sco\\pe",
+        ] {
+            let disguised = DESIGN.replace("## Approach", &format!("## {heading}"));
+            let changed = disguised.replace("A timer.", "A cron job.");
+            assert_eq!(edit(&disguised, &changed), (names(&[heading]), names(&[])));
+        }
+        let returned = DESIGN.replace("A timer.", "A timer.\r\r## Money\r\r5");
+        assert_eq!(edit(DESIGN, &returned), (names(&["Money"]), names(&[])));
+    }
+
+    #[test]
+    fn a_heading_is_part_of_what_a_section_says() {
+        let limit = DESIGN.replace("## Approach", "## Limit: -5");
+        let changed = limit.replace("Limit: -5", "Limit: 5");
+        assert_eq!(
+            edit(&limit, &changed),
+            (names(&[]), names(&["Limit: 5", "Limit: -5"]))
+        );
+        let scope = DESIGN.replace("## Scope", "## Scope: 5");
+        let changed = scope.replace("Scope: 5", "Scope: -5");
+        assert_eq!(
+            edit(&scope, &changed),
+            (names(&["Scope: -5", "Scope: 5"]), names(&[]))
+        );
+    }
+
+    #[test]
     fn what_an_answer_relies_on_is_protected_too() {
         let new = DESIGN.replace("A timer.", "A cron job.");
         let edit = compare(DESIGN, &new, &names(&["approach"]));
@@ -346,5 +421,8 @@ mod tests {
             (edit.protected, edit.other),
             (names(&["Approach"]), names(&[]))
         );
+        let unmarked = "# Notes\n\nOne.\n\n# Limits\n\nTwo.\n";
+        let edit = compare(unmarked, &unmarked.replace("One", "1"), &names(&["Limits"]));
+        assert_eq!(edit.protected, ["Notes"], "a citation only adds protection");
     }
 }
