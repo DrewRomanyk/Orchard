@@ -39,3 +39,15 @@ Verdict: request changes. All seven blockers were reproduced in Chrome on the pr
 - **Contract changes:** changes are asked for by exact commit and say what they compare. Accepting sends the check states as shown.
 - **Tests:** three important rules could be removed without any test noticing.
 - **Sound:** agent text stayed inert, nothing external loaded, double taps were suppressed, and answering or approving started nothing.
+
+## Host access and MCP bridge by Astra (gpt-6.3-astra, high), at `21b3565`
+
+Verdict: hold joining until four issues are fixed. Astra checked correctness, protocol behavior and evidence. It said plainly that it did **not** test the security as an attacker. That is still outstanding and goes to another model on the joined program.
+
+| Finding | Severity | Change |
+|---|---|---|
+| A worker that finished could be told that nothing happened, if the Host stopped before replying | Must fix | The answer of a tool call is stored with the change and given again for the same call, also after the run ended |
+| Cancelling a save let a later call overtake it | Must fix | Calls stay in order until the earlier one has settled |
+| A restarted bridge forgets call IDs, so a repeated save counted twice | Must fix | Repeats are recognized by content: the same files are the same save, and asking or finishing happens once per run |
+| Lead and budget settings from an old tab could overwrite newer ones | Must fix | Both name the setting that was on screen |
+| Errors without the request's ID, tools still listed after the end, a limit missing from a published schema | Fix soon | Corrected |

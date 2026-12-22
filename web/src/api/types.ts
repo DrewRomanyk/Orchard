@@ -360,7 +360,7 @@ export interface Refusal {
  * GET    /api/projects/:id/lead/log?after=n LogLine[]
  * GET    /api/projects/:id/lead/notes      Changes
  * GET    /api/accounts                     Account[]
- * POST   /api/accounts/:id/budget {budget: "not_set" | "no_limit"} → Account
+ * POST   /api/accounts/:id/budget SetBudget → Account
  * GET    /api/packs                        Pack[]
  * GET    /api/events                       Server-sent events: `id` is a cursor, `data` is Changed
  *
@@ -390,10 +390,18 @@ export interface NewProject extends Command {
   checks: CheckCommand[];
 }
 
+export interface SetBudget extends Command {
+  budget: "not_set" | "no_limit";
+  /** The setting on screen before the change. */
+  was: Account["budget"];
+}
+
 export interface SetLead extends Command {
   /** Absent turns the Lead off. */
   accountId?: Id;
   startsItself: boolean;
+  /** The setting on screen before the change, or absent if there was no Lead. */
+  was?: { accountId: Id; startsItself: boolean };
 }
 
 export interface NewTask extends Command {
