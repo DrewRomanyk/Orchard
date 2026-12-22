@@ -46,6 +46,13 @@ function checkPack(pack, known, prompts) {
   }
 }
 
+// Only the Host joins the others, so none of them can reach what another one owns.
+const REVIEWED = {
+  "orchard-store": ["orchard-core"],
+  "orchard-packs": ["orchard-core"],
+  "orchard-host": ["orchard-core", "orchard-store", "orchard-packs", "orchard-runner"],
+};
+
 function checkBoundaries() {
   const metadata = JSON.parse(execFileSync("cargo", [
     "metadata", "--format-version=1", "--locked", "--no-deps",
@@ -54,13 +61,12 @@ function checkBoundaries() {
   assert(core, "Expected orchard-core in the workspace");
   const runtime = core.dependencies.filter(d => d.kind !== "dev");
   assert.deepEqual(runtime.map(d => d.name), [], "Keep core rules dependency-free");
-  const members = new Set(metadata.packages.map(p => p.name));
+  const members = new Map(metadata.packages.map(p => [p.name, dirname(p.manifest_path)]));
   for (const pkg of metadata.packages) {
     assert.deepEqual(pkg.publish, [], pkg.name + " must explicitly disable publishing");
     for (const dep of pkg.dependencies) {
       if (!dep.path && !members.has(dep.name)) continue;
-      assert(["orchard-packs", "orchard-store"].includes(pkg.name) && dep.name === core.name &&
-        dep.path === dirname(core.manifest_path),
+      assert(REVIEWED[pkg.name]?.includes(dep.name) && dep.path === members.get(dep.name),
         `Unreviewed workspace dependency ${pkg.name} -> ${dep.name}. See ADR 001.`);
     }
   }
