@@ -19,6 +19,12 @@ pub(crate) fn spawning(command: &mut Command) -> io::Result<Child> {
     command.spawn()
 }
 
+/// Whether this process ID is in use, by anyone.
+pub(crate) fn runs(pid: u32) -> bool {
+    let pid = i32::try_from(pid).ok().and_then(Pid::from_raw);
+    pid.is_some_and(|pid| rustix::process::test_kill_process(pid) != Err(rustix::io::Errno::SRCH))
+}
+
 /// What the Host stores to find a worker again after a restart.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Recorded {

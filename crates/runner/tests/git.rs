@@ -730,6 +730,34 @@ fn an_accepted_commit_is_complete_and_brings_only_what_is_missing() {
 }
 
 #[test]
+fn two_hosts_do_not_remove_each_others_copies() {
+    let desk = Desk::new();
+    let work = desk.folder.parent().unwrap().to_path_buf();
+    let mut other = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+    let theirs = work.join(format!(".phase.{}-0.new", other.id()));
+    let removed = work.join(".phase.99999999-0.old");
+    let strange = work.join(".phase.notes.new");
+    for path in [&theirs, &removed, &strange] {
+        fs::create_dir(path).unwrap();
+    }
+    fs::remove_dir_all(&desk.folder).unwrap();
+    desk.project.copy(&desk.base, &desk.folder).unwrap();
+    assert!(theirs.exists(), "The other Host was still filling this");
+    assert!(strange.exists(), "Orchard did not make this");
+    assert!(!removed.exists());
+    other.kill().unwrap();
+    other.wait().unwrap();
+
+    fs::remove_dir_all(&desk.folder).unwrap();
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| desk.project.copy(&desk.base, &desk.folder).unwrap());
+        }
+    });
+    assert_eq!(desk.save(), desk.base);
+}
+
+#[test]
 fn a_shallow_clone_of_the_owner_works_too() {
     let desk = Desk::with(|owner| {
         git(owner, &["add", "."]);
