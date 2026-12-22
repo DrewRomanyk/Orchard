@@ -304,7 +304,10 @@ const hide = () => app.querySelector(".peek")?.remove();
 function peek(e) { const b = e.target.closest?.(".side [data-task]"); hide(); if (!b || app.clientWidth < 620) return; const id = b.dataset.task, t = T(id), box = app.getBoundingClientRect(), r = b.getBoundingClientRect(), p = document.createElement("div"); p.className = "peek"; p.innerHTML = `<b>${t.title}</b><span class="says ${TONE[t.state] || ""}">${WORDS[t.state]}<span class="soft">${PHASES[Math.min(t.at, 3)]}</span></span><span class="mini">${steps(t)}</span><span>${now(id)}</span><small class="soft">${t.by}</small>`; app.append(p); p.style.left = r.right - box.left + 8 + "px"; p.style.top = Math.max(8, Math.min(r.top - box.top, box.height - p.offsetHeight - 8)) + "px"; }
 app.addEventListener("mouseover", peek); app.addEventListener("focusin", e => e.target.matches(":focus-visible") && peek(e));
 const size = () => { const full = window.top === window; document.body.classList.toggle("full", full); if (full) app.style.height = innerHeight + "px"; }; addEventListener("resize", size); size();
-if (ARGS.get("at")) S.hist = [ARGS.get("at").split(",")];
+/* The address is not trusted: only known pages open */
+const known = ([kind, a, tab, ...more]) => !more.length && ({ project: ["Orchard", "Tide"].includes(a) && ["lead", "work"].includes(tab), init: Object.hasOwn(INITS, a ?? "") && !tab, task: Object.hasOwn(S.tasks, a ?? "") && Object.hasOwn(parts, tab ?? ""), needs: !a, work: !a, limits: !a })[kind] === true;
+const wanted = (ARGS.get("at") || "").split(",");
+if (known(wanted)) S.hist = [wanted];
 draw();
 </script>
 </body>
