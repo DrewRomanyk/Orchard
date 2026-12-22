@@ -119,7 +119,12 @@ UV_CACHE_DIR=<prepared>/uv uv run --python 3.13.12 --locked scripts/check-contra
 
 ### Orchard's own check
 
-SELFCHECK
+Tried on 2026-12-22 on a clean copy of this branch, through run-checks, with prepared downloads and `loopback`. The repository check, both `uv` scripts, formatting, clippy and the build work. So do the tests of every other crate and of the runner's git and adapters. These cannot pass inside the sandbox:
+
+- `tests/sandbox.rs`, because macOS does not let a sandboxed program start another sandbox.
+- `tests/process.rs`, because `ps` needs rights that a sandboxed program cannot get. Its leftovers also make run-checks give no result.
+
+So `scripts/check.mjs` as a whole cannot pass there yet. The owner has to decide where those two run.
 
 ## Packages
 

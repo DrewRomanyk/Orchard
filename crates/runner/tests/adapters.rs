@@ -491,6 +491,16 @@ fn an_error_claude_code_recovered_from_is_forgotten() {
         reader.line(Stream::Out, line.as_bytes());
     }
     assert_eq!(failure(reader.end(DONE)), Failure::PermissionDenied);
+    // A later short pause must not get the reset time of the old limit.
+    for line in [
+        r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":5}}"#,
+        r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Going on"}]}}"#,
+        r#"{"type":"assistant","error":"rate_limit","message":{"content":[]}}"#,
+        r#"{"type":"result","subtype":"success","is_error":true,"result":"Slow down"}"#,
+    ] {
+        reader.line(Stream::Out, line.as_bytes());
+    }
+    assert_eq!(failure(reader.end(DONE)), Failure::Connection);
 }
 
 fn read(tool: &dyn Adapter, sample: &str) -> (Vec<(LineKind, String)>, Ending) {
