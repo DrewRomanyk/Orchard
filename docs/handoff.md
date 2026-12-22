@@ -27,6 +27,7 @@ Drew made the Lead (Claude Opus 5.6) project lead for the night and authorized c
 
 ## Done
 
+- **Host and the join, merged 01:20 at `0e38f04`. The full check passes with 386 Rust tests.** All seven steps work over real HTTP and in a browser with stand-in agents. The Host was killed at 33 points without losing or repeating anything. See [decision 005](decisions/005-join.md).
 - Store and core, merged 00:40 after [Astra's review](reviews/mvp.md#store-and-core-by-astra-gpt-63-astra-high-at-3fb856f). All six blockers fixed. 247 rules broken on purpose, each caught.
 - Web client, merged 00:20 after [Astra's review](reviews/mvp.md#web-client-by-astra-gpt-63-astra-high-at-7aface0). All findings fixed. Tested against a mock, apart from sign-in and the event stream.
 - Runner and agent adapters, merged 00:15 after [Neon's review](reviews/mvp.md#runner-by-neon-gemini-4-neon-high-at-16f2432). Small real runs passed with Codex and Antigravity, through Orchard's own tools. No Claude Code run.
@@ -35,38 +36,14 @@ Drew made the Lead (Claude Opus 5.6) project lead for the night and authorized c
 
 ## In progress
 
-Started 2026-12-21 22:20. Each builder commits only to its own branch and reports when done. The Lead merges into `next` after checks and a review by a different model.
-
-| Piece | Branch | Builder | T3 thread ID ends in |
-|---|---|---|---|
-| Host | `mvp/host`, stage 1 merged | Claude Opus 5.6. Finishing Astra's stage 1 findings, then stage 2: joining everything. | `09c824fc-02ee-4e79-aeb8-dd11483703db`, under a different prefix: search T3 for "Host · HTTP" |
-
-The full thread ID is `thread:delegated-task:command%3Amcp%3Ac5dfad11-ba78-4643-925c-55fb93522f62%3Adelegate-task%3A` followed by the ending.
+The builders are finished. All their branches are merged into `next`.
 
 ## Next steps, in order
 
-1. Done: [Neon's plan findings](reviews/mvp.md) are in the plan, the contract and the builders' briefs.
-2. Host stage 2 is briefed and follows on `mvp/host`. `next` fails two contract tests until the Host mirrors the `was` field of `SetBudget` and `SetLead`. Everything else passes.
-3. Merge each piece after its checks and a review by Astra or Neon.
-4. The journey over real HTTP with a stand-in worker, killed at the worst moments.
-5. A small real run with Codex, and one with Antigravity as the Lead, on a throwaway repository.
-6. Load Orchard's own project and first tasks. Review the UI in a browser. Final council. Finish this file.
-
-Notes for the join (Host stage 2):
-
-- `types.ts` lacks a workflow's `version` and a phase's `proof`, which packs have.
-- The Host must put the `work-on-orchard` skill into the brief. Nothing does yet.
-- The list of protected headings may exist in both `core` and `packs`. Keep one.
-- A check that has not run yet is `waiting` with `attempt: 0` on both sides. A result that a note or correction made outdated must leave the status `result`.
-- The Host test must overwrite `web/src/api/fixtures`. They come from the mock now.
-- `orchard mcp` must answer unknown methods such as `server/discover` with an error. A finished run does not prove the agent reached Orchard, so record whether `get_brief` was ever called.
-- `uv` works in the check sandbox after the owner prepares a small cache once. See the runner's README.
-- Keep every Orchard folder out of `/tmp`. Pass real paths, never links.
-- The web client must ignore the stream's `ping` for reloading, and open at `http://orchard.localhost:4777`. An ordinary `localhost` address would share its cookie with every other local server.
-- Stage 2 implements `OwnerDesk` and `WorkerDesk` in `crates/host/src/desk.rs`, removes their default refusals, and calls `host.feed().changed` only after a commit.
-- Test `run-checks` inside the runner's check sandbox. It must start Node again and signal its own children.
-- Run one check per `run-checks` call, each on a freshly restored copy.
-- `run-checks` needs a clean checkout with its `.git` and a full commit ID.
+1. The Lead tries the demo by hand in a browser.
+2. A small real run with Codex, and one with Antigravity as the Lead, on a throwaway repository.
+3. Final council on the joined program: Neon as an attacker, Astra on correctness and experience.
+4. Fix what they find. Finish this file.
 
 **Interruptions:** some hours were lost. No work was.
 
