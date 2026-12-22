@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Checked, Invalid, Loaded, check_format, check_line, check_list, check_name, check_version,
-    ensure, files::Folder, load_all, object,
+    ensure, files::Folder, load_all, not_null, object,
 };
 
 /// Every design has these.
@@ -79,6 +79,7 @@ struct PackFile {
     description: String,
     skills: Vec<String>,
     workflows: Vec<String>,
+    #[serde(default, deserialize_with = "not_null")]
     lead_skill: Option<String>,
 }
 

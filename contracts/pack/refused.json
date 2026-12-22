@@ -8,6 +8,7 @@
   { "why": "a version without three numbers", "file": "pack.json", "change": { "version": "latest" } },
   { "why": "an empty description", "file": "pack.json", "change": { "description": " " } },
   { "why": "a Lead skill that is not a name", "file": "pack.json", "change": { "leadSkill": ["write-changelog"] } },
+  { "why": "a Lead skill that is null instead of absent", "file": "pack.json", "change": { "leadSkill": null } },
   { "why": "a workflow that approves itself", "file": "workflow.json", "change": { "approved": true } },
   { "why": "no phases", "file": "workflow.json", "change": { "phases": [] } },
   { "why": "a phase without proof", "file": "workflow.json", "change": { "phases": [

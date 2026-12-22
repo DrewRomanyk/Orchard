@@ -17,7 +17,7 @@ pub use run::{CHECK_CHANGED, Job, Observation, Problem, Report, Why};
 
 use std::{collections::BTreeSet, fmt, path::PathBuf};
 
-use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 
 /// Why a folder was refused, for the person who wrote it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +71,15 @@ fn object<T: DeserializeOwned>(text: &str) -> Result<T, String> {
         return Err("must be one JSON object".into());
     }
     serde_json::from_str(text).map_err(|error| error.to_string())
+}
+
+/// An optional field is left out or has a value. serde would also take an explicit null.
+fn not_null<'de, D, T>(field: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(field).map(Some)
 }
 
 fn check_format(format: u32) -> Checked {

@@ -281,7 +281,7 @@ fn a_run_that_ends_badly_is_never_a_pass() {
             .run_with(&unit(), &[path()], &mut |r| heard.push(r.value.clone()));
         let why = result.unwrap_err().why;
         assert!(matches!(why, Why::Crashed(_)), "{name}: {why}");
-        assert_eq!(heard, ["running"], "{name}");
+        assert!(heard.iter().all(|value| value == "running"), "{name}");
     }
     let unfinished = [
         ("nothing at all", String::new()),
@@ -369,6 +369,45 @@ fn the_caller_can_end_a_run() {
     });
     assert_eq!(result.unwrap_err().why, Why::Stopped);
     assert!(started.elapsed() < Duration::from_secs(20));
+}
+
+/// More output is waiting when the run fails. Nobody hears of it any more.
+#[test]
+fn progress_ends_when_the_run_has_failed() {
+    let many = format!("yes '{RUNNING}' | head -n 1000; sleep 60");
+    let script = Script::new(60, &many);
+    let stop = AtomicBool::new(false);
+    let mut heard = 0;
+    let job = Job {
+        folder: script.folder.path(),
+        request: &unit(),
+        wrapper: &[],
+        env: &[path()],
+        stop: &stop,
+    };
+    let result = script.extension.run(&job, &mut |_| {
+        if heard == 0 {
+            stop.store(true, Ordering::Relaxed);
+            thread::sleep(Duration::from_millis(300));
+        }
+        heard += 1;
+    });
+    assert_eq!(result.unwrap_err().why, Why::Stopped);
+    // What was already read in the same piece as the first line may still arrive.
+    assert!((1..300).contains(&heard), "{heard}");
+
+    // The program is over before anybody listens to it.
+    let failed = Script::new(
+        10,
+        &(prints(&[RUNNING]) + "sleep 0.2\n" + &prints(&[RUNNING]) + "exit 1"),
+    );
+    let mut heard = 0;
+    let result = failed.run_with(&unit(), &[path()], &mut |_| {
+        heard += 1;
+        thread::sleep(Duration::from_millis(600));
+    });
+    assert!(matches!(result.unwrap_err().why, Why::Crashed(_)));
+    assert_eq!(heard, 1);
 }
 
 #[test]

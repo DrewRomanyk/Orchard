@@ -16,7 +16,7 @@ use std::{
 use orchard_core::delivery::is_result;
 use serde::Deserialize;
 
-use crate::{Extension, Request, check_line, ensure, group::Group, object};
+use crate::{Extension, Request, check_line, ensure, group::Group, not_null, object};
 
 /// The one kind whose reports count as facts.
 pub const CHECK_CHANGED: &str = "check_changed";
@@ -101,13 +101,18 @@ impl fmt::Display for Why {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 struct Line {
+    #[serde(deserialize_with = "not_null")]
     about: Option<String>,
+    #[serde(deserialize_with = "not_null")]
     kind: Option<String>,
+    #[serde(deserialize_with = "not_null")]
     value: Option<String>,
+    #[serde(deserialize_with = "not_null")]
     output: Option<String>,
+    #[serde(deserialize_with = "not_null")]
     done: Option<bool>,
 }
 
@@ -154,14 +159,13 @@ impl Extension {
                 }
             };
         }
-        let status = group.end();
-        let rest = drain(&output, &mut reports, log);
-        if let Some(why) = early {
-            return Err(why);
-        }
-        let status = status.map_err(|error| Why::Crashed(error.to_string()))?;
-        rest?;
-        ensure(status.success(), || status.to_string()).map_err(Why::Crashed)?;
+        let ending = match (early, group.end()) {
+            (Some(why), _) => Err(why),
+            (None, Ok(status)) if status.success() => Ok(()),
+            (None, Ok(status)) => Err(Why::Crashed(status.to_string())),
+            (None, Err(error)) => Err(Why::Crashed(error.to_string())),
+        };
+        drain(&output, ending, &mut reports, log)?;
         reports.finish()
     }
 
@@ -249,10 +253,14 @@ fn take(chunk: Chunk, reports: &mut Reports<'_>, log: &mut Log) -> Result<(), Wh
     }
 }
 
-/// Read what was written before the group ended. After a refusal only the log still counts.
-fn drain(output: &Receiver<Chunk>, reports: &mut Reports<'_>, log: &mut Log) -> Result<(), Why> {
+/// Read what was written before the group ended. Once the run has failed, only the log counts.
+fn drain(
+    output: &Receiver<Chunk>,
+    mut result: Result<(), Why>,
+    reports: &mut Reports<'_>,
+    log: &mut Log,
+) -> Result<(), Why> {
     let deadline = Instant::now() + GRACE;
-    let mut result = Ok(());
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         match output.recv_timeout(left) {

@@ -19,5 +19,8 @@
   { "why": "done and a report in one line", "file": "report", "change": { "done": true } },
   { "why": "output of something that is no check", "file": "report", "change": { "output": "ok" } },
   { "why": "output that is not text", "file": "report", "change": { "kind": "check_changed", "value": "pass", "output": 5 } },
+  { "why": "output that is null instead of absent", "file": "report", "change": { "output": null } },
+  { "why": "null output of a check", "file": "report", "change": { "kind": "check_changed", "value": "pass", "output": null } },
+  { "why": "done that is null", "file": "report", "change": { "done": null } },
   { "why": "no words", "file": "report", "change": { "value": "" } }
 ]
