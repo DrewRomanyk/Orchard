@@ -49,7 +49,7 @@ Drew made the Lead (Claude Opus 5.6) project lead for the night and authorized c
 |---|---|---|
 | Neon (Antigravity) | Done: [security is good enough for your own trusted repositories](reviews/mvp.md#security-by-neon-gemini-4-neon-high-at-2ad142e), not for untrusted ones. Six smaller findings are being fixed on `mvp/runner`. | "Recheck · try to break in again (Neon)" |
 | Astra (Codex) | Done: [still hold](reviews/mvp.md#recheck-after-the-fix-round-at-2ad142e). Three must-fix items, being fixed on `mvp/host`. | "Recheck · correctness and experience (Astra)" |
-| Fable (Claude) | Done: [packs hold, gaps in what workers are told](reviews/mvp.md#packs-readiness-and-takeover-by-fable-claude-fable-5-2-high). Being fixed on `mvp/packs` and `mvp/host`. | "Review · packs, clarity and building Orchard in Orchard (Fable)" |
+| Fable (Claude) | Done: [packs hold, gaps in what workers are told](reviews/mvp.md#packs-readiness-and-takeover-by-fable-claude-fable-5-2-high). The packs half is done on `mvp/packs` at `a0cb1bd` with a green full check. The Host half follows on `mvp/host`, which merges it, because the two belong together. | "Review · packs, clarity and building Orchard in Orchard (Fable)" |
 
 Fable is from the same family as the builders, so it counts as a fresh read and not as an independent one.
 
