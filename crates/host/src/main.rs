@@ -32,11 +32,26 @@ Usage:
       --print-link   shows the link even if the output is not a terminal
 
   orchard mcp --run <file>
-      Offer the tools of one run to a model over MCP. Orchard starts this itself.";
+      Offer the tools of one run to a model over MCP. Orchard starts this itself.
+
+  orchard --help
+  orchard --version";
+
+fn asks_for_help(word: &str) -> bool {
+    matches!(word, "help" | "--help" | "-h")
+}
 
 fn main() -> ExitCode {
-    let mut args = env::args().skip(1);
-    let outcome = match args.next().as_deref() {
+    let mut args = env::args().skip(1).peekable();
+    let command = args.next();
+    // Only for the commands that people type. The others pass on what follows as it is.
+    let help = matches!(command.as_deref(), Some("serve" | "mcp"))
+        && args.peek().is_some_and(|word| asks_for_help(word));
+    let outcome = match command.as_deref() {
+        _ if help => {
+            println!("{USAGE}");
+            Ok(())
+        }
         Some("serve") => Serve::from_args(args).and_then(serve),
         Some("mcp") => mcp(args),
         // Orchard starts these itself.
@@ -46,8 +61,12 @@ fn main() -> ExitCode {
             Ok(code) => return code,
             Err(error) => Err(error.into()),
         },
-        Some("help" | "--help" | "-h") => {
+        Some(word) if asks_for_help(word) => {
             println!("{USAGE}");
+            Ok(())
+        }
+        Some("--version" | "-V") => {
+            println!("orchard {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         _ => Err(Stop::Usage("Say what to do.".into())),

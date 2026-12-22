@@ -1036,6 +1036,42 @@ async fn the_program_shows_links_only_where_it_may_and_keeps_no_code() {
     assert!(more.is_err(), "{more:?}");
 }
 
+#[test]
+fn the_program_says_how_to_use_it_and_which_one_it_is() {
+    let said = |args: &[&str]| {
+        let ended = std::process::Command::new(env!("CARGO_BIN_EXE_orchard"))
+            .args(args)
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .unwrap();
+        (
+            ended.status.code(),
+            String::from_utf8(ended.stdout).unwrap(),
+            String::from_utf8(ended.stderr).unwrap(),
+        )
+    };
+    for args in [
+        &["--help"][..],
+        &["-h"],
+        &["help"],
+        &["serve", "--help"],
+        &["serve", "-h"],
+        &["mcp", "--help"],
+    ] {
+        let (code, out, errors) = said(args);
+        assert_eq!((code, errors.as_str()), (Some(0), ""), "{args:?}");
+        assert!(out.contains("orchard serve") && out.contains("--data"));
+    }
+    let (code, out, _) = said(&["--version"]);
+    assert_eq!(code, Some(0));
+    assert_eq!(out, format!("orchard {}\n", env!("CARGO_PKG_VERSION")));
+
+    // A mistake is still a mistake.
+    let (code, out, errors) = said(&["serve", "--hlep"]);
+    assert_ne!(code, Some(0));
+    assert!(out.is_empty() && errors.contains("--hlep"));
+}
+
 #[tokio::test]
 async fn the_program_refuses_a_data_folder_that_is_not_private() {
     let dir = tempfile::tempdir().unwrap();
