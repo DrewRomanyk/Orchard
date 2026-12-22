@@ -3,7 +3,12 @@
 use std::{
     io,
     process::{Child, Command, ExitStatus},
+    thread,
+    time::{Duration, Instant},
 };
+
+/// Longer than Orchard's leash takes to end what a check left running.
+const PATIENCE: Duration = Duration::from_secs(10);
 
 pub(crate) struct Group {
     pub child: Child,
@@ -20,12 +25,20 @@ impl Group {
         })
     }
 
-    /// Stop whatever is left of the group, then collect the program's exit status.
+    /// Stop whatever is left of the group, then collect the program's exit status. A program that
+    /// still runs is asked first, because a wrapper may have to end processes that only it knows.
     ///
     /// The order matters. Until its status is collected, no other process can get the
     /// program's ID, so this cannot stop a stranger.
     pub fn end(&mut self) -> io::Result<ExitStatus> {
         if !self.ended {
+            if !self.has_exited() {
+                ask(&mut self.child);
+                let end = Instant::now() + PATIENCE;
+                while !self.has_exited() && Instant::now() < end {
+                    thread::sleep(Duration::from_millis(20));
+                }
+            }
             stop(&mut self.child);
             self.ended = true;
         }
@@ -50,6 +63,12 @@ fn own_group(command: &mut Command) {
 }
 
 #[cfg(unix)]
+fn ask(child: &mut Child) {
+    use rustix::process::{Pid, Signal, kill_process_group};
+    let _ = kill_process_group(Pid::from_child(child), Signal::TERM);
+}
+
+#[cfg(unix)]
 fn stop(child: &mut Child) {
     use rustix::process::{Pid, Signal, kill_process_group};
     // Fails if only the ended program is left, which is the usual case.
@@ -66,6 +85,9 @@ fn has_exited(child: &mut Child) -> bool {
 // `run` refuses to start anything on other systems. These only have to compile.
 #[cfg(not(unix))]
 fn own_group(_: &mut Command) {}
+
+#[cfg(not(unix))]
+fn ask(_: &mut Child) {}
 
 #[cfg(not(unix))]
 fn stop(child: &mut Child) {
