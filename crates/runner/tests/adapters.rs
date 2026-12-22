@@ -82,7 +82,9 @@ fn antigravity_of(name: &str, servers: &str, plugins: &str, settings: Option<&st
 fn tools() -> [Box<dyn Adapter>; 4] {
     let program = || PathBuf::from("/tool");
     [
-        Box::new(Codex { program: program() }),
+        Box::new(Codex {
+            program: "/usr/bin/true".into(),
+        }),
         Box::new(Claude { program: program() }),
         Box::new(antigravity()),
         Box::new(StandIn {
@@ -104,7 +106,7 @@ fn shown(dir: &TempDir, adapter: &dyn Adapter) -> String {
 fn the_codex_command_line() {
     let dir = tempfile::tempdir().unwrap();
     let codex = Codex {
-        program: "/tool".into(),
+        program: "/usr/bin/true".into(),
     };
     assert_eq!(
         shown(&dir, &codex),
@@ -156,12 +158,20 @@ fn the_claude_command_line_and_settings() {
     let allowed = settings["permissions"]["allow"].to_string();
     assert!(allowed.contains(r#""mcp__orchard__get_brief","mcp__orchard__finish_phase""#));
     assert!(!allowed.contains(r#""mcp__orchard""#) && !allowed.contains("mcp__orchard__*"));
+<<<<<<< HEAD
     // The owner's own instructions stay out. The project's own stay in.
     let skipped = settings["claudeMdExcludes"].as_array().unwrap();
     let skips = |path: PathBuf| skipped.contains(&Value::from(path.to_str().unwrap()));
     assert!(skips(home.join(".claude/CLAUDE.md")));
     assert!(skips(root.join("CLAUDE.md")) && skips(PathBuf::from("/CLAUDE.md")));
     assert!(!skips(root.join("work/CLAUDE.md")));
+=======
+    // Nothing is loaded by the tool itself, which works outside the sandbox: neither the owner's
+    // own instructions nor a link that a worker makes while it runs.
+    let launch = claude.prepare(&assignment(&dir)).unwrap();
+    let off = ("CLAUDE_CODE_DISABLE_CLAUDE_MDS".to_owned(), "1".to_owned());
+    assert!(launch.env.contains(&off));
+>>>>>>> next
     let rule = format!("Read(/{}/**)", private.display());
     assert_eq!(settings["permissions"]["deny"][0], rule);
 }
@@ -193,6 +203,10 @@ fn the_antigravity_command_line_and_settings() {
         "work/.AGENTS",
         "work/.Agent",
         "work/_agentS",
+<<<<<<< HEAD
+=======
+        "work/.agent\u{17f}",
+>>>>>>> next
         "work/.GEMINI",
     ] {
         let rule = format!("write_file({}/{path})", root.display());
@@ -251,6 +265,10 @@ fn text_that_could_add_a_rule_or_a_flag_is_refused() {
         refuse(&|a| a.readable.push(link.clone()));
         refuse(&|a| a.folder = "relative".into());
         refuse(&|a| a.scratch = a.run.path().into());
+        // A folder that is open to the worker cannot hold the private one either.
+        refuse(&|a| a.folder = root.clone());
+        refuse(&|a| a.readable.push(root.clone()));
+        refuse(&|a| a.readable.push(a.run.path().into()));
         refuse(&|a| a.model = Some("--dangerously-skip-permissions".into()));
         refuse(&|a| a.model = Some("x\" y".into()));
         refuse(&|a| a.mcp.tools.push("*".into()));
@@ -292,6 +310,7 @@ fn antigravity_refuses_a_project_that_could_run_code_in_it() {
 }
 
 #[test]
+<<<<<<< HEAD
 fn antigravity_refuses_links_in_what_it_reads_as_instructions() {
     let dir = tempfile::tempdir().unwrap();
     let assignment = assignment(&dir);
@@ -317,6 +336,89 @@ fn antigravity_refuses_links_in_what_it_reads_as_instructions() {
     }
     fs::write(assignment.folder.join("AGENTS.md"), "plain").unwrap();
     tool.prepare(&assignment).unwrap();
+=======
+fn a_link_out_of_the_project_is_refused_where_a_tool_reads_instructions() {
+    let dir = tempfile::tempdir().unwrap();
+    let assignment = assignment(&dir);
+    let folder = &assignment.folder;
+    let secret = dir.path().join("private/run-1/secret/token");
+    for path in [".agents/skills/x", ".agents/rules", "deep/er", ".git"] {
+        fs::create_dir_all(folder.join(path)).unwrap();
+    }
+    fs::write(folder.join("AGENTS.md"), "plain").unwrap();
+    let claude = Claude::installed("");
+    let agy = antigravity();
+    let refuses = |tool: &dyn Adapter| match tool.prepare(&assignment) {
+        Ok(_) => false,
+        Err(Error::Refused(why)) => why.contains("link"),
+        Err(error) => panic!("{error}"),
+    };
+    let link = |to: &Path, path: &str| std::os::unix::fs::symlink(to, folder.join(path)).unwrap();
+    let codex = Codex {
+        program: "/usr/bin/true".into(),
+    };
+    let cases: [(&dyn Adapter, &[&str]); 3] = [
+        (
+            &codex,
+            &[
+                "AGENTS.override.md",
+                "deep/agents.md",
+                ".codex",
+                ".agents/skills/y",
+            ],
+        ),
+        (
+            &claude,
+            &[
+                "CLAUDE.md",
+                "claude.local.md",
+                "deep/er/CLAUDE.md",
+                "deep/AGENTS.md",
+                ".claude",
+            ],
+        ),
+        (
+            &agy,
+            &[
+                "GEMINI.md",
+                "deep/agents.md",
+                ".agents/AGENTS.md",
+                ".agents/rules/x.md",
+                ".agents/skills/x/SKILL.md",
+                ".agents/skills/y",
+            ],
+        ),
+    ];
+    for (tool, paths) in cases {
+        assert!(!refuses(tool));
+        for path in paths {
+            link(&secret, path);
+            assert!(refuses(tool), "{:?} {path}", tool.kind());
+            fs::remove_file(folder.join(path)).unwrap();
+        }
+        // A folder in the project could hold the next link.
+        fs::create_dir_all(folder.join("plain")).unwrap();
+        for custom in [".claude", ".agents/skills"] {
+            fs::create_dir_all(folder.join(custom)).unwrap();
+            link(&folder.join("plain"), &format!("{custom}/more"));
+        }
+        assert!(
+            refuses(tool),
+            "{:?} follows a link to a folder",
+            tool.kind()
+        );
+        fs::remove_dir_all(folder.join(".claude")).unwrap();
+        fs::remove_file(folder.join(".agents/skills/more")).unwrap();
+        // One file for several tools is common, and stays in the project.
+        link(Path::new("AGENTS.md"), "CLAUDE.md");
+        assert!(!refuses(tool), "{:?}", tool.kind());
+        fs::remove_file(folder.join("CLAUDE.md")).unwrap();
+        link(Path::new(".git/config"), "CLAUDE.md");
+        fs::write(folder.join(".git/config"), "").unwrap();
+        assert_eq!(refuses(tool), tool.kind() == orchard_runner::Kind::Claude);
+        fs::remove_file(folder.join("CLAUDE.md")).unwrap();
+    }
+>>>>>>> next
 }
 
 #[test]
@@ -330,6 +432,19 @@ fn antigravity_looks_at_the_owners_setup_again_before_a_start() {
         ("plugins", none, r#"[{"name":"x"}]"#, None),
         ("allows", none, "[]", Some(allows)),
         ("unreadable", none, "[]", Some("{ // a comment")),
+<<<<<<< HEAD
+=======
+        (
+            "odd",
+            none,
+            "[]",
+            Some(r#"{"permissions":{"allow":"command(*)"}}"#),
+        ),
+        ("odder", none, "[]", Some(r#"{"permissions":"all"}"#)),
+        ("proxy", none, "[]", Some(r#"{"sandboxProxy":{"port":1}}"#)),
+        ("payer", none, "[]", Some(r#"{"modelProvider":"gemini"}"#)),
+        ("cloud", none, "[]", Some(r#"{"gcp":{"project":"x"}}"#)),
+>>>>>>> next
     ];
     for (name, servers, plugins, settings) in cases {
         let tool = antigravity_of(name, servers, plugins, settings);
@@ -338,7 +453,12 @@ fn antigravity_looks_at_the_owners_setup_again_before_a_start() {
             "{name}"
         );
     }
+<<<<<<< HEAD
     let harmless = r#"{"colorScheme":"dark","permissions":{"allow":[],"deny":["command(rm)"]}}"#;
+=======
+    let harmless = r#"{"colorScheme":"dark","modelProvider":"",
+        "permissions":{"allow":[],"deny":["command(rm)"]}}"#;
+>>>>>>> next
     antigravity_of("harmless", none, "[]", Some(harmless))
         .prepare(&assignment)
         .unwrap();
@@ -418,6 +538,19 @@ fn an_error_claude_code_recovered_from_is_forgotten() {
         reader.line(Stream::Out, line.as_bytes());
     }
     assert_eq!(failure(reader.end(DONE)), Failure::PermissionDenied);
+<<<<<<< HEAD
+=======
+    // A later short pause must not get the reset time of the old limit.
+    for line in [
+        r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":5}}"#,
+        r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Going on"}]}}"#,
+        r#"{"type":"assistant","error":"rate_limit","message":{"content":[]}}"#,
+        r#"{"type":"result","subtype":"success","is_error":true,"result":"Slow down"}"#,
+    ] {
+        reader.line(Stream::Out, line.as_bytes());
+    }
+    assert_eq!(failure(reader.end(DONE)), Failure::Connection);
+>>>>>>> next
 }
 
 fn read(tool: &dyn Adapter, sample: &str) -> (Vec<(LineKind, String)>, Ending) {
@@ -467,6 +600,14 @@ fn codex_output() {
         ),
     ];
     assert_eq!(lines, expected.map(|(k, t)| (k, t.to_owned())));
+
+    let (lines, ending) = read(&codex, "codex-finished.capture.jsonl");
+    assert_eq!(ending, Ending::Finished);
+    let kinds: Vec<_> = lines.iter().map(|(kind, _)| *kind).collect();
+    use LineKind::{Edited, Orchard, Ran, Said};
+    assert_eq!(kinds, [Said, Orchard, Ran, Edited, Said]);
+    assert_eq!(lines[1].1, "orchard get_brief");
+    assert_eq!(lines[3].1, "/orchard-probe/work/b.txt");
 
     let (_, ending) = read(&codex, "codex-usage-limit.capture.jsonl");
     let resets = Some(Reset::Said("at 11:08 PM".into()));

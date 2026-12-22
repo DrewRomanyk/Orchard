@@ -1,12 +1,24 @@
-use std::{path::PathBuf, time::Duration};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use serde_json::Value;
 
 use super::{
     Adapter, Assignment, Availability, Ending, Exit, Kind, LineKind, LogLine, Reader, Stream,
+<<<<<<< HEAD
     Trouble, at, check, environment, failure, installed, probe, ran, text,
+=======
+    Trouble, at, check, environment, failure, installed, instructions_stay_inside, probe, ran,
+    text,
 };
-use crate::{error::Result, run::Launch};
+use crate::{
+    error::{Result, refused},
+    run::Launch,
+>>>>>>> next
+};
 
 /// OpenAI's Codex CLI. Checked with codex-cli 0.179.0.
 pub struct Codex {
@@ -60,11 +72,13 @@ impl Codex {
     }
 
     /// The sandbox for every command and file edit. It starts from nothing readable.
-    fn permissions(assignment: &Assignment) -> String {
+    fn permissions(assignment: &Assignment, program: &Path) -> String {
         let mut rules = vec![
             (":root".to_owned(), "deny"),
             (":minimal".to_owned(), "read"),
             (":slash_tmp".to_owned(), "deny"),
+            // Codex starts itself in the sandbox to read and change files.
+            (text(program), "read"),
             (text(&assignment.private), "deny"),
         ];
         rules.extend(assignment.readable.iter().map(|p| (text(p), "read")));
@@ -123,6 +137,12 @@ impl Adapter for Codex {
 
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
         check(assignment)?;
+        let names = ["agents.md", "agents.override.md", ".codex", ".agents"];
+        instructions_stay_inside(&assignment.folder, &names)?;
+        // The sandbox compares real paths, and the usual one is a link.
+        let Ok(program) = fs::canonicalize(&self.program) else {
+            return refused("Codex is not installed");
+        };
         let mut args: Vec<String> = [
             "exec",
             "--json",
@@ -146,7 +166,10 @@ impl Adapter for Codex {
             .effort
             .map(|e| format!("model_reasoning_effort=\"{}\"", e.as_str()));
         let settings = SETTINGS.iter().map(|s| (*s).to_owned());
-        let own = [Self::permissions(assignment), Self::mcp(assignment)];
+        let own = [
+            Self::permissions(assignment, &program),
+            Self::mcp(assignment),
+        ];
         for setting in settings.chain(own).chain(effort) {
             args.extend(["--config".into(), setting]);
         }
@@ -156,7 +179,7 @@ impl Adapter for Codex {
         // Read the task from stdin, where other programs cannot see it.
         args.push("-".into());
         Ok(Launch {
-            program: self.program.clone(),
+            program,
             args,
             env: environment(assignment, OWN),
             folder: assignment.folder.clone(),

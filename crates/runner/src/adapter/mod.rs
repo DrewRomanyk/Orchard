@@ -315,8 +315,14 @@ fn check(assignment: &Assignment) -> Result<()> {
             return refused(format!("{} is missing or leads elsewhere", path.display()));
         }
     }
-    if own.iter().any(|p| p.starts_with(&assignment.private)) {
-        return refused("A worker's folders cannot be inside Orchard's private folder");
+    let private = &assignment.private;
+    let overlaps = |p: &&PathBuf| p.starts_with(private) || private.starts_with(p);
+    if own
+        .into_iter()
+        .chain(&assignment.readable)
+        .any(|p| overlaps(&p))
+    {
+        return refused("A worker's folders and Orchard's private folder must be apart");
     }
     let word = |name: &String| name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
     if !assignment.mcp.tools.iter().all(word) {
@@ -328,6 +334,47 @@ fn check(assignment: &Assignment) -> Result<()> {
         return refused("That is not a model name");
     }
     Ok(())
+}
+
+/// A tool reads its instructions itself, outside its sandbox, and hands them to the model. This
+/// refuses a link there that leads out of the project, because it could lead to any file of the
+/// owner. `names` are files, or folders with such files, in lower case.
+fn instructions_stay_inside(folder: &Path, names: &[&str]) -> Result<()> {
+    fn walk(root: &Path, at: &Path, names: &[&str], all: bool) -> Result<()> {
+        for entry in fs::read_dir(at)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            // The disk may take other spellings for the same name.
+            let name = entry
+                .file_name()
+                .to_string_lossy()
+                .to_uppercase()
+                .to_lowercase();
+            if name == ".git" {
+                continue;
+            }
+            let matters = all || names.contains(&&*name);
+            if kind.is_dir() {
+                walk(root, &entry.path(), names, matters)?;
+            } else if matters && kind.is_symlink() {
+                let end = fs::canonicalize(entry.path()).ok();
+                let inside = end.is_some_and(|end| {
+                    // A folder could hold the next link, so only a file will do.
+                    end.starts_with(root) && !end.starts_with(root.join(".git")) && end.is_file()
+                });
+                if !inside {
+                    let path = entry.path();
+                    let path = path.strip_prefix(root).unwrap_or(&path).display();
+                    return refused(format!(
+                        "{path} is a link to a folder or out of the project. The tool would read \
+                         what is there, outside its sandbox."
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+    walk(folder, folder, names, false)
 }
 
 /// Characters that mean something in one of the tools' rules.

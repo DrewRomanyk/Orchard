@@ -33,7 +33,7 @@ shell_environment_policy={inherit="core",set={GIT_CONFIG_GLOBAL="/dev/null"}}
 --config
 default_permissions="orchard"
 --config
-permissions.orchard={extends=":workspace",filesystem={":root"="deny",":minimal"="read",":slash_tmp"="deny","/R/private"="deny","/R/tools"="read"},network={enabled=false}}
+permissions.orchard={extends=":workspace",filesystem={":root"="deny",":minimal"="read",":slash_tmp"="deny","/usr/bin/true"="read","/R/private"="deny","/R/tools"="read"},network={enabled=false}}
 --config
 mcp_servers.orchard={command="/R/orchard",args=["mcp","--token-file","/R/private/run-1/secret/token"],enabled_tools=["get_brief","finish_phase"],required=true,default_tools_approval_mode="approve"}
 --config

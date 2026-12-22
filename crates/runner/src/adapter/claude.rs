@@ -4,7 +4,12 @@ use serde_json::{Value, json};
 
 use super::{
     Adapter, Assignment, Availability, Ending, Exit, Failure, Kind, LineKind, LogLine, Reader,
+<<<<<<< HEAD
     Reset, Stream, Trouble, at, check, environment, failure, installed, probe, text,
+=======
+    Reset, Stream, Trouble, at, check, environment, failure, installed, instructions_stay_inside,
+    probe, text,
+>>>>>>> next
 };
 use crate::{error::Result, run::Launch};
 
@@ -19,7 +24,14 @@ const OWN: &[&str] = &["CLAUDE_CONFIG_DIR"];
 /// The only tools of its own it gets. Leaving out `Agent` leaves out subagents.
 const TOOLS: &str = "Bash,Read,Edit,Write";
 
+/// Instead of loading the project's instructions, it reads them with its own confined tool.
+const INSTRUCTIONS: &str = "Before you start, read AGENTS.md or CLAUDE.md in this folder if \
+    there is one. Read the ones in deeper folders when you work there.";
+
 const QUIET: &[(&str, &str)] = &[
+    // Claude Code reads these files itself, outside its sandbox, also through a link that a worker
+    // makes while it runs. This keeps out the owner's own as well.
+    ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1"),
     ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
     ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1"),
     ("CLAUDE_CODE_DISABLE_CRON", "1"),
@@ -44,6 +56,7 @@ impl Claude {
         let mut allow: Vec<String> = tools.map(|t| format!("mcp__orchard__{t}")).collect();
         allow.extend(["Read".into(), rule("Edit", &assignment.folder)]);
         let home = env::home_dir().unwrap_or_else(|| "/Users".into());
+<<<<<<< HEAD
         // Instructions the owner wrote for themselves. The project's own stay.
         let above = assignment.folder.ancestors().skip(1);
         let own = env::var_os("CLAUDE_CONFIG_DIR").map_or(home.join(".claude"), PathBuf::from);
@@ -57,6 +70,8 @@ impl Claude {
         ] {
             skip.extend(above.clone().map(|dir| text(&dir.join(name))));
         }
+=======
+>>>>>>> next
         let mut open = vec![text(&assignment.folder), text(&assignment.scratch)];
         open.extend(assignment.readable.iter().map(|p| text(p)));
         let mut deny_write: Vec<String> = assignment.readable.iter().map(|p| text(p)).collect();
@@ -119,6 +134,8 @@ impl Adapter for Claude {
 
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
         check(assignment)?;
+        let names = ["claude.md", "claude.local.md", "agents.md", ".claude"];
+        instructions_stay_inside(&assignment.folder, &names)?;
         let run = &assignment.run;
         let mcp = json!({ "mcpServers": { "orchard": {
             "type": "stdio",
@@ -147,6 +164,7 @@ impl Adapter for Claude {
         ]
         .map(Into::into)
         .into();
+        args.extend(["--append-system-prompt".into(), INSTRUCTIONS.into()]);
         args.extend(["--mcp-config".into(), text(&mcp)]);
         args.extend(["--settings".into(), text(&settings)]);
         for path in &assignment.readable {

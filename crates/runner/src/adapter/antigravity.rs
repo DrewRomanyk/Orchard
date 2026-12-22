@@ -4,7 +4,12 @@ use serde_json::{Map, Value, json};
 
 use super::{
     Adapter, Assignment, Availability, Ending, Exit, Failure, Kind, LineKind, LogLine, Reader,
+<<<<<<< HEAD
     Stream, Trouble, at, check, environment, failure, installed, probe, ran, text,
+=======
+    Stream, Trouble, at, check, environment, failure, installed, instructions_stay_inside, probe,
+    ran, text,
+>>>>>>> next
 };
 use crate::{
     error::{Result, refused},
@@ -87,6 +92,7 @@ impl Antigravity {
         }
         let settings = fs::read(settings).ok();
         let settings = settings.and_then(|s| serde_json::from_slice::<Value>(&s).ok());
+<<<<<<< HEAD
         let allows = settings.map(|s| s.pointer("/permissions/allow").cloned());
         match allows {
             None => Some("The settings of Antigravity could not be read"),
@@ -95,6 +101,29 @@ impl Antigravity {
             }
             Some(_) => None,
         }
+=======
+        let Some(settings) = settings.filter(Value::is_object) else {
+            return Some("The settings of Antigravity could not be read");
+        };
+        let empty = |value: Option<&Value>| match value {
+            None | Some(Value::Null) => true,
+            Some(Value::String(text)) => text.is_empty(),
+            Some(Value::Array(list)) => list.is_empty(),
+            Some(_) => false,
+        };
+        let rules = &settings["permissions"];
+        if !(rules.is_null() || rules.is_object()) || !empty(rules.get("allow")) {
+            return Some(
+                "The settings of Antigravity allow actions, which one run cannot turn off",
+            );
+        }
+        // All other keys that matter are set for the run. These have no value for "none".
+        let others = ["sandboxProxy", "modelProvider", "gcp", "customModelsConfig"];
+        others
+            .iter()
+            .any(|key| !empty(settings.get(key)))
+            .then_some("Antigravity is set up with a proxy, or to use something else than the plan")
+>>>>>>> next
     }
 }
 
@@ -188,6 +217,7 @@ impl Adapter for Antigravity {
     }
 }
 
+<<<<<<< HEAD
 /// Every way to write a name in capital and small letters.
 fn spellings(name: &str) -> Vec<String> {
     name.chars().fold(vec![String::new()], |all, c| {
@@ -196,6 +226,17 @@ fn spellings(name: &str) -> Vec<String> {
             true => with(c).chain(with(c.to_ascii_uppercase())).collect(),
             false => with(c).collect(),
         }
+=======
+/// Every way to write a name that the disk takes for the same one.
+fn spellings(name: &str) -> Vec<String> {
+    name.chars().fold(vec![String::new()], |all, c| {
+        let mut same = vec![c, c.to_ascii_uppercase()];
+        // An old way to write s, which counts as the same letter. The names have no k.
+        same.extend((c == 's').then_some('\u{17f}'));
+        same.dedup();
+        let with = |c: char| all.iter().map(move |start| format!("{start}{c}"));
+        same.into_iter().flat_map(with).collect()
+>>>>>>> next
     })
 }
 
@@ -259,7 +300,7 @@ fn no_links(path: &Path) -> Result<()> {
             no_links(&entry?.path())?;
         }
     }
-    Ok(())
+    instructions_stay_inside(folder, &[CUSTOM, &["agents.md", "gemini.md"]].concat())
 }
 
 #[derive(Default)]

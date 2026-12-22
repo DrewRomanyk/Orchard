@@ -69,6 +69,12 @@ impl CheckRoom {
     /// only the copy. `prepared` is laid out like `~/.cache`. Keep it small: it is copied for
     /// every phase.
     pub fn use_prepared(&self, prepared: &Path) -> Result<()> {
+<<<<<<< HEAD
+=======
+        if fs::canonicalize(&self.output).ok().as_ref() != Some(&self.output) {
+            return refused("The output folder is missing or leads elsewhere");
+        }
+>>>>>>> next
         let cache = self.output.join("cache");
         if fs::symlink_metadata(&cache).is_ok() {
             return Ok(());
@@ -229,6 +235,14 @@ const PROFILE: &str = r#"(version 1)
 
 const OWN_FOLDERS: &str = r#"(allow file-read* file-write*
   (subpath (param "COPY")) (subpath (param "SCRATCH")) (subpath (param "OUTPUT")))
+; The folders themselves stay where they are. The Host writes into them between checks, and a
+; link in their place would lead it elsewhere.
+(deny file-write-unlink file-write-create
+  (literal (param "COPY")) (literal (param "SCRATCH")) (literal (param "OUTPUT")))
+"#;
+
+/// Comes last, so nothing above can open it.
+const PRIVATE: &str = r#"(deny file-read* file-write* (subpath (param "PRIVATE")))
 "#;
 
 /// Comes last, so nothing above can open it.

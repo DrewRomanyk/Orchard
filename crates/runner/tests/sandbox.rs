@@ -111,8 +111,10 @@ fn the_owners_terminals_are_out_of_reach() {
         .stdout(Stdio::null())
         .spawn()
         .unwrap();
-    while !name.exists() {
-        thread::sleep(Duration::from_millis(20));
+    for _ in 0..500 {
+        if !name.exists() {
+            thread::sleep(Duration::from_millis(20));
+        }
     }
     let tty = fs::read_to_string(&name).unwrap();
     let tty = tty.trim();
@@ -436,6 +438,34 @@ fn run_checks_works_in_the_room() {
     outsider.wait().unwrap();
 }
 
+/// The Host writes into these folders between checks, so none may become a link in the meantime.
+#[test]
+fn a_check_cannot_replace_its_own_folders() {
+    let room = Room::new();
+    let outside = room.desk.root().join("elsewhere");
+    fs::create_dir(&outside).unwrap();
+    for place in [&room.room.copy, &room.room.scratch, &room.room.output] {
+        let (place, outside) = (place.display(), outside.display());
+        for attempt in [
+            format!("cd / && mv '{place}' '{place}/../moved'"),
+            format!("cd / && rm -rf '{place}'; ln -s '{outside}' '{place}'"),
+            format!("cd / && rmdir '{place}'"),
+        ] {
+            room.sh(&attempt);
+            let facts = fs::symlink_metadata(place.to_string());
+            assert!(facts.is_ok_and(|f| f.is_dir()), "{attempt}");
+        }
+    }
+    assert!(room.sh("mkdir x && mv x y && rmdir y && touch z && rm z"));
+
+    let mut room = room;
+    let link = room.desk.root().join("link");
+    symlink(&outside, &link).unwrap();
+    room.room.output = link;
+    assert!(room.room.use_prepared(&outside).is_err());
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+}
+
 #[test]
 fn prepared_downloads_are_copied_once_and_stay_as_they_are() {
     let room = Room::new();
@@ -453,6 +483,26 @@ fn prepared_downloads_are_copied_once_and_stay_as_they_are() {
         fs::read_to_string(prepared.join("uv/wheel")).unwrap(),
         "original"
     );
+}
+
+/// The package comes from the downloads on this computer, which these tests needed as well.
+#[test]
+fn a_rust_project_uses_packages_downloaded_before() {
+    let room = Room::new();
+    let lock = include_str!("../../../Cargo.lock");
+    let version = lock.split("name = \"itoa\"\nversion = \"").nth(1).unwrap();
+    let version = version.split('"').next().unwrap();
+    let project = format!(
+        "[package]\nname = \"tiny\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+         [dependencies]\nitoa = \"={version}\"\n"
+    );
+    fs::write(room.room.copy.join("Cargo.toml"), project).unwrap();
+    fs::create_dir(room.room.copy.join("src")).unwrap();
+    let source = "#[test]\nfn prints() { assert_eq!(itoa::Buffer::new().format(7), \"7\"); }\n";
+    fs::write(room.room.copy.join("src/lib.rs"), source).unwrap();
+    let output = room.run("cargo", &["test", "--quiet"]);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{said}");
 }
 
 #[test]
