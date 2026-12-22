@@ -1,0 +1,19 @@
+{
+  "from": "c90d2247f1b8",
+  "to": "refs/orchard/aside/t-drafts-build/1",
+  "files": [
+    {
+      "path": "scripts/pack-engineering.py",
+      "added": 2,
+      "removed": 1,
+      "patch": "--- a/scripts/pack-engineering.py\n+++ b/scripts/pack-engineering.py\n@@ -52,2 +52,3 @@ def add(archive, path):\n-    info = ZipInfo(path.name)\n+    # TODO same date for every file\n+    info = ZipInfo(path.name, date_time=(1980, 1, 1,\n     archive.writestr(info, path.read_bytes())\n"
+    },
+    {
+      "path": "notes.txt",
+      "added": 1,
+      "removed": 0,
+      "patch": "--- /dev/null\n+++ b/notes.txt\n@@ -0,0 +1 @@\n+check zip order too\n"
+    }
+  ],
+  "more": 0
+}

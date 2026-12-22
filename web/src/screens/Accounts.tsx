@@ -1,0 +1,61 @@
+import * as paths from "../api/paths.ts";
+import type { Account, SetBudget } from "../api/types.ts";
+import { Inert } from "../text/Text.tsx";
+import { Act, Facts, Title, Wait } from "../ui/parts.tsx";
+import { useShown } from "../ui/shown.ts";
+import { useChange, useRead } from "../ui/use.ts";
+import { budgetWord } from "../ui/words.ts";
+import { terms } from "./facts.ts";
+
+export function AccountsPage() {
+  return (
+    <div className="page">
+      <Title name="Accounts">Accounts</Title>
+      <p className="lede">Agents run with tools you already signed in to. Orchard never reads their passwords or keys.</p>
+      <Wait of={useRead(paths.read.accounts)} what="accounts">
+        {(accounts) => accounts.length
+          ? <ul className="plain rows">{accounts.map((a) => <Row key={a.id} account={a} />)}</ul>
+          : <p>No agent tool was found on this computer. Install one, sign in to it, then restart Orchard.</p>}
+      </Wait>
+    </div>
+  );
+}
+
+function Budget({ account, budget, children }: { account: Account; budget: SetBudget["budget"]; children: string }) {
+  const change = useChange();
+  const shown = useShown(terms(account), {
+    id: "the account", name: "the name", available: "whether it is available", why: "whether it is available", pays: "who pays",
+    reach: "what it can reach", budget: "the budget", starts: "how it starts",
+  });
+  return (
+    <Act change={change} shown={shown} onAct={(was) => void change.send<Account, SetBudget>(paths.account(was.id) + "/budget", { budget, was: was.budget }, {
+      say: budget === "no_limit" ? "No limit chosen" : "Budget choice removed", focus: `account-${was.id}`,
+    })}>{children}</Act>
+  );
+}
+
+function Row({ account }: { account: Account }) {
+  return (
+    <li>
+      <h2 id={`account-${account.id}`} tabIndex={-1}><Inert text={account.name} /></h2>
+      {!account.available && <p className="note">Not available. <Inert text={account.why ?? ""} /></p>}
+      <Facts rows={[
+        ["Who pays", <Inert text={account.pays} />],
+        ["Can reach", <Inert text={account.reach} />],
+        ["Starts", account.starts === "ask"
+          ? "Only when you tap. Never by itself."
+          : "Workers start when you tap. A project’s Lead may start by itself if you allow it there."],
+        ["Budget", budgetWord[account.budget]],
+      ]} />
+      {account.budget === "not_set" && (
+        <>
+          <p className="quiet">
+            You cannot set an amount yet. Until you allow it without a limit, nothing starts by itself on this account. Your own taps still work.
+          </p>
+          <Budget account={account} budget="no_limit">Allow without a limit</Budget>
+        </>
+      )}
+      {account.budget === "no_limit" && <Budget account={account} budget="not_set">Remove “no limit”</Budget>}
+    </li>
+  );
+}

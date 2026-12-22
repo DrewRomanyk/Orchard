@@ -1,0 +1,181 @@
+import { useState } from "react";
+import * as paths from "../api/paths.ts";
+import type { Check, Phase, PhaseResult, Project, ResultDecision, Task } from "../api/types.ts";
+import { Inert, Said } from "../text/Text.tsx";
+import { Act, Field, OldWords, Quote, When } from "../ui/parts.tsx";
+import { useConfirmed, useShown } from "../ui/shown.ts";
+import { focusOn, useChange, useWords } from "../ui/use.ts";
+import { checkWord, count, list, short } from "../ui/words.ts";
+import { approved, designChanged } from "./facts.ts";
+import type { TaskView } from "./Task.tsx";
+
+export const NO_PROJECT = "Orchard could not load which checks this project needs, so nobody can tell whether one is missing.";
+
+/**
+ * Every check the project asks for, on one exact commit. One without a result counts as not run.
+ * Nothing if the project is not known, which is not the same as a project without checks.
+ */
+export function checksFor(commit: string, phase: Phase, project: Project | undefined): Check[] | undefined {
+  return project?.checks.map(({ name }) =>
+    phase.checks.find((c) => c.name === name && c.commit === commit) ?? { name, state: "waiting", commit, attempt: 0 });
+}
+
+/** How a check ended. One that ran more than once on this commit says so. */
+export const ended = ({ state, attempt }: Pick<Check, "state" | "attempt">) => checkWord[state] + (attempt > 1 ? `, run ${attempt}` : "");
+
+function doubt(checks: Check[]): string | undefined {
+  const named = (states: Check["state"][]) => checks.filter((c) => states.includes(c.state)).map((c) => c.name);
+  const parts = [
+    [named(["fail"]), "failed"],
+    [named(["running"]), "still running"],
+    [named(["waiting", "cancelled", "skipped", "unknown"]), "without a result"],
+  ] as const;
+  const said = parts.filter(([names]) => names.length).map(([names, word]) => `${list(names)} ${word}`);
+  return said.length ? list(said) : undefined;
+}
+
+export function Result({ result, phase, view }: { result: PhaseResult; phase: Phase; view: TaskView }) {
+  const { task, project } = view;
+  const checks = checksFor(result.commit, phase, project);
+  const current = task.design.publication?.number === result.publication;
+  const overtaken = ["working", "stopped", "continue"].includes(phase.status);
+  const claims = phase.evidence.length;
+  const old = phase.evidence.filter((e) => !e.current).length;
+  const open = !result.decision;
+  return (
+    <article className={open && current && !overtaken ? "card" : "card calm"} aria-labelledby={`r-${phase.id}`}>
+      <p className="src">
+        <span>Commit <code>{short(result.commit)}</code></span>
+        <span>For design r{result.revision}{current ? "" : ", an earlier approval"}</span>
+        <When at={result.at} />
+      </p>
+      <h4 id={`r-${phase.id}`} tabIndex={-1}>Result of <Inert text={phase.name} /></h4>
+      <Said by="The worker’s summary"><p><Inert text={result.summary} /></p></Said>
+      {result.gaps.length
+        ? <Said by="Gaps the worker names"><ul>{result.gaps.map((gap, i) => <li key={i}><Inert text={gap} /></li>)}</ul></Said>
+        : <p className="quiet">The worker names no gaps.</p>}
+      <p><b>Checks Orchard ran on this commit</b></p>
+      {!checks ? <p className="note">{NO_PROJECT}</p> : checks.length ? (
+        <ul className="plain checks">
+          {checks.map((c) => <li key={c.name} className={c.state}><Inert text={c.name} /> <b>{ended(c)}</b></li>)}
+        </ul>
+      ) : <p className="quiet">This project has no checks, so nothing but the worker’s word supports this result.</p>}
+      <p className="links">
+        <button type="button" className="link" onClick={() => view.show("changes", { of: result.commit })}>See changed files</button>
+        <button type="button" className="link" onClick={() => view.show("checks")}>
+          Check output and {count(claims, "claim")}{old ? `, ${old} outdated` : ""}
+        </button>
+      </p>
+      {result.decision ? <Decided result={result} phase={phase} />
+        : current && overtaken ? <p className="note"><b>Outdated.</b> The next worker first handles what you wrote after this was made. Then it proposes a result again.</p>
+        : current ? <Decide result={result} phase={phase} task={task} checks={checks} />
+        : <p className="note"><b>Outdated.</b> The design was approved again after this was made, so it cannot be accepted. Continue the work, and the next worker brings it up to date.</p>}
+    </article>
+  );
+}
+
+function Decided({ result, phase }: { result: PhaseResult; phase: Phase }) {
+  const d = result.decision!;
+  return (
+    <div className="answered">
+      <p><b>{d.kind === "accepted" ? "Accepted" : "Sent back"}</b> <span className="quiet">by <Inert text={d.by} />, <When at={d.at} /></span></p>
+      {d.note && <p>With the note <Quote text={d.note} /></p>}
+      {d.kind === "accepted" && phase.branch && (
+        <p className="quiet">Your repository has it as the branch <code><Inert text={phase.branch} /></code>. Merging is up to you.</p>
+      )}
+    </div>
+  );
+}
+
+type States = ResultDecision["checks"];
+
+function checksChanged(was: States, now: States): string {
+  const names = [...new Set([...was, ...now].map((c) => c.name))];
+  const find = (checks: States, name: string) => checks.find((c) => c.name === name);
+  const word = (check: States[number] | undefined) => (check ? checkWord[check.state].toLowerCase() : "not needed");
+  return list(names.flatMap((name) => {
+    const [a, b] = [find(was, name), find(now, name)];
+    return a?.state !== b?.state ? [`${name} (${word(a)}, now ${word(b)})`] : a?.attempt !== b?.attempt ? [`${name} (ran again, ${word(b)})`] : [];
+  })) || "the order of the checks";
+}
+
+function Decide({ result, phase, task, checks }: { result: PhaseResult; phase: Phase; task: Task; checks: Check[] | undefined }) {
+  const key = `back ${phase.id}`;
+  const [words, set] = useWords(key, result.id);
+  const [returning, setReturning] = useState<string>();
+  const change = useChange(`phase ${phase.id}`);
+  const shown = useShown(checks && {
+    result: { id: result.id, commit: result.commit, publication: result.publication, summary: result.summary, gaps: result.gaps },
+    design: approved(task),
+    checks: checks.map(({ name, state, attempt }) => ({ name, state, attempt })),
+    claims: phase.evidence.map(({ claim, observed, commit, current }) => ({ claim, observed, commit, current })),
+    branch: phase.branch,
+  }, {
+    result: (was, now) => (was.id === now.id ? "the words of the result" : `the result, from commit ${short(was.commit)} to ${short(now.commit)}`),
+    design: designChanged, checks: checksChanged, claims: "the worker’s claims", branch: "the branch",
+  });
+  // Looking at the failed checks counts for exactly these states. A note counts for exactly this result.
+  const [despite, setDespite] = useConfirmed(shown);
+  const back = returning === result.id;
+  const problem = checks && doubt(checks);
+  const commit = short(result.commit);
+  const send = (was: NonNullable<typeof shown.facts>, body: Pick<ResultDecision, "decision" | "note" | "despiteChecks">, say: string) =>
+    void change.send<Task, ResultDecision>(paths.phase(phase.id) + "/result", {
+      resultId: was.result.id, commit: was.result.commit, publication: was.result.publication, checks: was.checks, ...body,
+    }, { say, shows: paths.read.task(task.id), focus: `phase-${phase.id}`, ...(body.note === undefined ? {} : { sent: key }) });
+  const off = !checks && "Off until it is known which checks are needed.";
+  const leave = () => {
+    setDespite(false);
+    setReturning(undefined);
+    focusOn(`r-${phase.id}`);
+  };
+  if (back) {
+    return (
+      <div className="confirm">
+        <p id={`d-${phase.id}`} tabIndex={-1}><b>Send it back with a note.</b> The next worker gets the note. Nothing starts until you continue.</p>
+        <OldWords words={words} set={set} />
+        <Field label="What should change?">
+          {(ids) => <textarea {...ids} rows={4} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
+        </Field>
+        <div className="btns">
+          <Act look="go" change={change} shown={shown} off={off || (!words.text.trim() && "Write the note first.")}
+            onAct={(was) => send(was, { decision: "send_back", note: words.text.trim() }, "Sent back. Nothing has started.")}>Send back</Act>
+          <button type="button" className="btn plain" onClick={leave}>Go back</button>
+        </div>
+      </div>
+    );
+  }
+  if (despite && problem) {
+    return (
+      <div className="confirm">
+        <p id={`d-${phase.id}`} tabIndex={-1}>
+          <b>The checks do not support this commit.</b> <Inert text={problem} />. If you accept it anyway, the phase is done with that on record.
+        </p>
+        <div className="btns">
+          <Act look="stop" change={change} shown={shown} onAct={(was) => send(was, { decision: "accept", despiteChecks: true }, `Accepted commit ${short(was.result.commit)}. Nothing has started.`)}>
+            Accept {commit} despite the checks
+          </Act>
+          <button type="button" className="btn plain" onClick={leave}>Go back</button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="decide">
+      <div className="btns">
+        <Act look="go" change={change} shown={shown} off={off} onAct={(was) => {
+          if (was.checks.every((c) => c.state === "pass")) return send(was, { decision: "accept" }, `Accepted commit ${short(was.result.commit)}. Nothing has started.`);
+          setDespite(true);
+          focusOn(`d-${phase.id}`);
+        }}>
+          Accept commit {commit}{problem ? "…" : ""}
+        </Act>
+        <button type="button" className="btn plain" onClick={() => { setReturning(result.id); focusOn(`d-${phase.id}`); }}>Send back…</button>
+      </div>
+      <p className="quiet">
+        {phase.readOnly ? "Accepting finishes this phase." : <>Accepting adds the branch <code><Inert text={phase.branch ?? "for this phase"} /></code> to your repository.</>}{" "}
+        It merges nothing and starts nothing.
+      </p>
+    </div>
+  );
+}

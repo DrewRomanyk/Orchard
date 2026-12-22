@@ -1,0 +1,70 @@
+[
+  {
+    "id": "prj-orchard",
+    "name": "Orchard",
+    "repo": "/Users/drew/programming/orchard",
+    "base": "next",
+    "openTasks": 7,
+    "checks": [
+      {
+        "name": "Repository checks",
+        "command": [
+          "mise",
+          "exec",
+          "--",
+          "node",
+          "scripts/check.mjs"
+        ]
+      },
+      {
+        "name": "Recovery journey",
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "--test",
+          "recovery"
+        ]
+      }
+    ],
+    "lead": {
+      "accountId": "acc-codex",
+      "startsItself": true,
+      "status": "working",
+      "left": 7,
+      "needsReview": false,
+      "run": {
+        "generation": 4,
+        "accountId": "acc-codex",
+        "startedAt": "2026-12-21T22:43:00.000Z",
+        "publication": 1,
+        "revision": 2
+      }
+    }
+  },
+  {
+    "id": "prj-pack",
+    "name": "Engineering pack",
+    "repo": "/Users/drew/programming/orchard-pack",
+    "base": "main",
+    "openTasks": 1,
+    "checks": [
+      {
+        "name": "Pack builds",
+        "command": [
+          "uv",
+          "run",
+          "scripts/pack-engineering.py",
+          "--check"
+        ]
+      }
+    ],
+    "lead": {
+      "accountId": "acc-claude",
+      "startsItself": false,
+      "status": "idle",
+      "left": 10,
+      "needsReview": false
+    }
+  }
+]

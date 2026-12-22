@@ -1,0 +1,610 @@
+import { randomUUID } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type {
+  Account, Answer, Approval, AskLead, Changed, Changes, Continue, HelpRequest, InboxItem, LogLine, Message, NewProject, NewRevision,
+  NewTask, Phase, Project, Refusal, Reopen, ResultDecision, SetBudget, SetLead, Start, Task, TaskSummary,
+} from "../src/api/types.ts";
+import { NEWEST, editOf, story, type World } from "./story.ts";
+
+const STATUS: Record<Refusal["error"], number> = {
+  signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, failed: 500,
+};
+
+class Refused extends Error {
+  readonly error: Refusal["error"];
+  constructor(error: Refusal["error"], message: string) {
+    super(message);
+    this.error = error;
+  }
+}
+
+const outdated = (message: string) => new Refused("outdated", message);
+const found = <T>(value: T | undefined): T => {
+  if (value === undefined) throw new Refused("not_found", "This is not here any more.");
+  return value;
+};
+
+/** Stands in for the Host while the page is developed and tested. Everything is in memory. */
+export class Mock {
+  world: World;
+  code = "orchard-demo";
+  /** False makes every connection drop, as if the Host had stopped. */
+  up = true;
+  /** Drops every connection after its change was made, so the answer never arrives. */
+  loseAnswers = false;
+  /** Holds every change for this long. */
+  slow = 0;
+  /** What arrived, for tests. */
+  readonly posts: { path: string; body: Record<string, unknown> }[] = [];
+  readonly cursors: (string | undefined)[] = [];
+
+  readonly #live: boolean;
+  #sessions = new Map<string, string>();
+  /** Every change made, with the ID of what it created. */
+  #seen = new Map<string, string>();
+  #streams = new Set<ServerResponse>();
+  #cursor = 0;
+
+  constructor(options: { live?: boolean; world?: World } = {}) {
+    this.#live = options.live ?? false;
+    this.world = options.world ?? story();
+  }
+
+  task(id: string): Task {
+    return found(this.world.tasks.find((t) => t.id === id));
+  }
+
+  phase(id: string): [Phase, Task] {
+    for (const task of this.world.tasks) {
+      const phase = task.phaseDetails.find((p) => p.id === id);
+      if (phase) return [phase, task];
+    }
+    throw new Refused("not_found", "This phase is not here any more.");
+  }
+
+  request(id: string): [HelpRequest, Task] {
+    for (const task of this.world.tasks) {
+      const request = task.requests.find((r) => r.id === id);
+      if (request) return [request, task];
+    }
+    throw new Refused("not_found", "This question is not here any more.");
+  }
+
+  project(id: string): Project {
+    return found(this.world.projects.find((p) => p.id === id));
+  }
+
+  /** Tells every open page to load again. */
+  changed(tasks: string[] = [], projects: string[] = []): void {
+    this.#cursor++;
+    const data: Changed = { tasks, projects };
+    for (const stream of this.#streams) stream.write(`id: ${this.#cursor}\ndata: ${JSON.stringify(data)}\n\n`);
+  }
+
+  endSessions(): void {
+    this.#sessions.clear();
+    this.dropStreams();
+  }
+
+  dropStreams(): void {
+    for (const stream of this.#streams) stream.destroy();
+    this.#streams.clear();
+  }
+
+  stop(): void {
+    this.up = false;
+    this.dropStreams();
+  }
+
+  leadAnswers(id: string, responseId: string, basis: string, note?: string): void {
+    const [r, task] = this.request(id);
+    const option = found(r.options.find((o) => o.responseId === responseId));
+    r.state = "answered";
+    r.answer = { kind: "interpretation", responseId, label: option.label, basis, by: "Lead", at: iso(), ...(note ? { note } : {}) };
+    this.#deliver(task, r.phaseId, "interpretation", `${r.ask} ${option.label}.`);
+    this.#leadRests(task.projectId, "Answered a question.");
+    this.changed([task.id], [task.projectId]);
+  }
+
+  leadPassesUp(id: string, next: Partial<HelpRequest> & { leadNote: string }): void {
+    const [r, task] = this.request(id);
+    if (!this.world.wordings.has(id)) this.world.wordings.set(id, [structuredClone(r)]);
+    Object.assign(r, next, { with: "owner", version: r.version + 1, wordings: r.wordings + 1 });
+    this.world.wordings.get(id)!.push(structuredClone(r));
+    this.#leadRests(task.projectId, "Passed a question to you.");
+    this.changed([task.id], [task.projectId]);
+  }
+
+  #leadRests(projectId: string, text: string): void {
+    const lead = this.project(projectId).lead;
+    if (!lead) return;
+    lead.status = "idle";
+    if (lead.run) Object.assign(lead.run, { endedAt: iso(), ending: "finished", detail: text });
+    this.#log(`lead ${projectId}`, "said", text);
+  }
+
+  #log(key: string, kind: LogLine["kind"], text: string): void {
+    const lines = this.world.logs.get(key) ?? [];
+    lines.push({ n: (lines.at(-1)?.n ?? 0) + 1, at: iso(), kind, text });
+    this.world.logs.set(key, lines);
+  }
+
+  #deliver(task: Task, phaseId: string, kind: Message["kind"], text: string): void {
+    const phase = found(task.phaseDetails.find((p) => p.id === phaseId));
+    phase.waiting.push({ id: randomUUID(), kind, text, at: iso() });
+    if (phase.status !== "working") phase.status = "continue";
+    task.updatedAt = iso();
+  }
+
+  inbox(): InboxItem[] {
+    const items: InboxItem[] = [];
+    for (const task of this.world.tasks) {
+      const project = this.project(task.projectId).name;
+      const { publication, edit, latest } = task.design;
+      const add = (item: Omit<InboxItem, "id" | "taskId" | "project" | "title"> & { title?: string }) =>
+        items.push({ id: `${task.id} ${items.length}`, title: task.title, taskId: task.id, project, ...item });
+      if (!publication || edit) {
+        add({
+          section: "needs_you", kind: "approve_design", at: task.updatedAt,
+          detail: !publication ? `r${latest.number} is ready to read. No work can start before you approve it.`
+            : `r${latest.number} ${edit!.protectedSections.length ? `changes ${edit!.protectedSections.join(" and ")}` : "changes details"}. Work continues on r${publication.revision}.`,
+        });
+      }
+      for (const phase of task.phaseDetails) {
+        const at = { phaseId: phase.id };
+        const name = `${phase.name}: ${task.title}`;
+        const open = task.requests.find((r) => r.phaseId === phase.id && r.state === "open");
+        if (phase.status === "asks" && open) {
+          add({ ...at, section: open.with === "lead" ? "waiting" : "needs_you", kind: "question", title: open.ask, detail: task.title, requestId: open.id, at: open.askedAt });
+        } else if (phase.status === "result") {
+          add({ ...at, section: "needs_you", kind: "result", title: name, detail: phase.result!.summary, at: phase.result!.at });
+        } else if (phase.status === "stopped") {
+          add({ ...at, section: "needs_you", kind: "stopped", title: name, detail: phase.run?.detail ?? "It ended without a result.", at: phase.run?.endedAt ?? task.updatedAt });
+        } else if (phase.status === "continue") {
+          add({ ...at, section: "needs_you", kind: "continue", title: name, detail: phase.waiting.at(-1)?.text ?? "Something waits for the next worker.", at: task.updatedAt });
+        } else if (phase.status === "ready" && !edit) {
+          add({ ...at, section: "needs_you", kind: "start", title: name, detail: `Design r${publication?.revision} is approved.`, at: task.updatedAt });
+        } else if (phase.status === "working") {
+          add({ ...at, section: "working", kind: "working", title: name, detail: `On ${this.#account(phase.run!.accountId).name}`, at: phase.run!.startedAt });
+        }
+      }
+      for (const r of task.requests.filter((r) => r.answer?.kind === "interpretation")) {
+        add({ section: "settled", kind: "lead_answered", phaseId: r.phaseId, requestId: r.id, title: r.ask, detail: `${r.answer!.label}. ${task.title}`, at: r.answer!.at });
+      }
+      if (task.phaseDetails.every((p) => p.status === "done")) {
+        add({ section: "settled", kind: "done", detail: "Every phase is accepted.", at: task.updatedAt });
+      }
+    }
+    return items.sort((a, b) => b.at.localeCompare(a.at));
+  }
+
+  #account(id: string): Account {
+    return found(this.world.accounts.find((a) => a.id === id));
+  }
+
+  /** Answers one request under /api. */
+  async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!this.up) return void req.socket.destroy();
+    const url = new URL(req.url ?? "/", "http://orchard");
+    const reply = (status: number, body?: unknown, headers: Record<string, string> = {}) => {
+      res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", ...headers });
+      res.end(body === undefined ? "" : JSON.stringify(body));
+    };
+    try {
+      const method = req.method ?? "GET";
+      const cookie = /(?:^|;\s*)orchard=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
+      const csrf = cookie === undefined ? undefined : this.#sessions.get(cookie);
+      if (url.pathname === "/api/session") {
+        if (method === "GET") return reply(200, csrf ? { signedIn: true, owner: this.world.owner, csrf } : { signedIn: false });
+        if (method === "DELETE") {
+          if (cookie) this.#sessions.delete(cookie);
+          return reply(200, { signedIn: false }, { "set-cookie": "orchard=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" });
+        }
+        const { code } = (await read(req)) as { code?: string };
+        if (code !== this.code) throw new Refused("forbidden", "That code does not work. It may be used up or older than 10 minutes.");
+        const session = randomUUID();
+        const token = randomUUID();
+        this.#sessions.set(session, token);
+        return reply(200, { signedIn: true, owner: this.world.owner, csrf: token }, { "set-cookie": `orchard=${session}; Path=/; HttpOnly; SameSite=Strict` });
+      }
+      if (!csrf) throw new Refused("signed_out", "Your session ended. Sign in again.");
+      if (url.pathname === "/api/events") return this.#open(req, res);
+      const path = url.pathname.split("/").slice(2).map(decodeURIComponent);
+      if (method === "GET") return reply(200, this.#read(path, url.searchParams));
+
+      const body = (await read(req)) as Record<string, unknown> & { requestId?: string };
+      if (req.headers["x-orchard-csrf"] !== csrf) throw new Refused("forbidden", "This did not come from Orchard’s own page.");
+      if (!body.requestId) throw new Refused("invalid", "The change has no ID.");
+      this.posts.push({ path: url.pathname, body });
+      if (this.slow) await new Promise((done) => setTimeout(done, this.slow));
+      const answer = this.#change(path, body as never, this.#seen.get(body.requestId));
+      this.#seen.set(body.requestId, (answer as { id: string }).id);
+      if (this.loseAnswers) return void req.socket.destroy();
+      return reply(200, answer);
+    } catch (error) {
+      if (!(error instanceof Refused)) throw error;
+      return reply(STATUS[error.error], { error: error.error, message: error.message } satisfies Refusal);
+    }
+  }
+
+  #open(req: IncomingMessage, res: ServerResponse): void {
+    const cursor = req.headers["last-event-id"];
+    this.cursors.push(typeof cursor === "string" ? cursor : undefined);
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+    res.write(cursor === undefined ? `id: ${this.#cursor}\ndata: {"tasks":[],"projects":[]}\n\n` : ": hello\n\n");
+    this.#streams.add(res);
+    const ping = setInterval(() => res.write("event: ping\ndata: {}\n\n"), 15_000).unref();
+    res.on("close", () => {
+      clearInterval(ping);
+      this.#streams.delete(res);
+    });
+  }
+
+  #read(path: string[], query: URLSearchParams): unknown {
+    const [kind, id = "", part, more] = path;
+    const w = this.world;
+    const lines = (key: string) => (w.logs.get(key) ?? []).filter((l) => l.n > Number(query.get("after") ?? 0));
+    if (kind === "inbox") return { items: this.inbox() };
+    if (kind === "accounts") return w.accounts;
+    if (kind === "packs") return w.packs;
+    if (kind === "projects") {
+      if (!id) return w.projects;
+      this.project(id);
+      if (part === "tasks") return w.tasks.filter((t) => t.projectId === id).map(summary);
+      if (part === "lead" && more === "log") return lines(`lead ${id}`);
+      if (part === "lead" && more === "notes") return { from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: 0 } satisfies Changes;
+    }
+    if (kind === "tasks") {
+      const task = this.task(id);
+      if (!part) return full(task);
+      if (part === "design") return { number: Number(more), text: found(w.texts.get(id)?.get(Number(more))) };
+    }
+    if (kind === "phases") {
+      const [phase] = this.phase(id);
+      if (part === "log") return lines(id);
+      if (part === "changes") return this.#changes(phase, query.get("of"));
+    }
+    if (kind === "requests" && part === "wordings") return w.wordings.get(id) ?? [this.request(id)[0]];
+    throw new Refused("not_found", "There is nothing at this address.");
+  }
+
+  #changes(phase: Phase, of: string | null): Changes {
+    if (!of) throw new Refused("invalid", "Say which commit.");
+    const aside = [phase.run, ...phase.history].some((run) => run?.setAside?.ref === of);
+    const files = this.world.changes.get(of) ?? (of === phase.save?.commit ? (this.world.changes.get(phase.id) ?? []) : aside ? [] : undefined);
+    return { from: (aside ? phase.save?.commit : phase.baseCommit) ?? "nothing", to: of, files: found(files), more: 0 };
+  }
+
+  /** Makes one change and answers with the new state. A repeat only answers. */
+  #change(path: string[], body: never, repeat: string | undefined): unknown {
+    const [kind, id = "", part, more] = path;
+    if (kind === "projects" && !id) return repeat ? this.project(repeat) : this.#newProject(body);
+    if (kind === "projects" && part === "tasks") return repeat ? full(this.task(repeat)) : this.#newTask(id, body);
+    if (kind === "projects" && part === "lead") {
+      const project = this.project(id);
+      if (!repeat) more === "stop" ? this.#stopLead(project, body) : this.#setLead(project, body);
+      return project;
+    }
+    if (kind === "accounts" && part === "budget") {
+      const account = this.#account(id);
+      const { budget, was } = body as SetBudget;
+      if (!repeat && was !== account.budget) throw outdated("The budget was changed after this was shown.");
+      if (!repeat) account.budget = budget;
+      this.changed();
+      return account;
+    }
+    let task: Task;
+    let act: () => void;
+    if (kind === "tasks") {
+      task = this.task(id);
+      act = () => (part === "design" ? this.#newRevision(task, body) : this.#approve(task, body));
+    } else if (kind === "requests") {
+      const [request, owner] = this.request(id);
+      task = owner;
+      act = () => (part === "answer" ? this.#answer(request, task, body) : this.#hand(request, task, part === "take", body));
+    } else {
+      const [phase, owner] = this.phase(id);
+      task = owner;
+      act = () => this.#work(part ?? "", phase, task, body);
+    }
+    if (!repeat) {
+      act();
+      const lead = this.project(task.projectId).lead;
+      if (lead) lead.left = 10;
+      task.updatedAt = iso();
+      this.changed([task.id], [task.projectId]);
+    }
+    return full(task);
+  }
+
+  #newProject(body: NewProject): Project {
+    if (!body.repo.startsWith("/")) throw new Refused("invalid", "Enter the full path of the repository, starting with “/”.");
+    const project: Project = { id: `prj-${randomUUID()}`, name: body.name, repo: body.repo, base: body.base, checks: body.checks, openTasks: 0 };
+    this.world.projects.push(project);
+    this.changed([], [project.id]);
+    return project;
+  }
+
+  #newTask(projectId: string, body: NewTask): Task {
+    const project = this.project(projectId);
+    const flow = found(this.world.packs.flatMap((p) => p.workflows).find((f) => f.id === body.workflow));
+    const id = `t-${randomUUID()}`;
+    const task: Task = {
+      id, projectId, title: body.title, outcome: body.outcome, workflow: flow.name, updatedAt: iso(), phases: [], requests: [],
+      design: { id: `${id}-design`, title: body.title, revisions: [{ number: 1, author: this.world.owner, at: iso() }], latest: { number: 1, text: body.design } },
+      phaseDetails: flow.phases.map((p, i) => ({
+        id: `${id}-${i}`, taskId: id, name: p.name, purpose: p.purpose, proof: p.proof, readOnly: p.readOnly, status: "blocked", baseMoved: false, needsReview: false,
+        blockedBy: i === 0 ? "The design is not approved yet." : `${flow.phases[i - 1]!.name} has to be accepted first.`,
+        history: [], checks: [], evidence: [], waiting: [],
+      })),
+    };
+    this.world.texts.set(id, new Map([[1, body.design]]));
+    this.world.tasks.push(task);
+    project.openTasks++;
+    this.changed([id], [projectId]);
+    return full(task);
+  }
+
+  #newRevision(task: Task, body: NewRevision): void {
+    const { design } = task;
+    if (body.after !== design.latest.number) throw outdated(`r${design.latest.number} was saved after you started editing.`);
+    this.addRevision(task, body.text, this.world.owner);
+  }
+
+  addRevision(task: Task, text: string, author: string): void {
+    const { design } = task;
+    const number = design.latest.number + 1;
+    this.world.texts.get(task.id)!.set(number, text);
+    design.latest = { number, text };
+    design.revisions.push({ number, author, at: iso() });
+    if (design.publication) {
+      const approved = this.world.texts.get(task.id)!.get(design.publication.revision)!;
+      design.edit = editOf(approved, text, task.requests.filter((r) => r.state === "open").map((r) => r.id));
+    }
+  }
+
+  #approve(task: Task, body: Approval): void {
+    const { design } = task;
+    const before = design.publication;
+    if ((before?.number ?? 0) !== body.publication) throw outdated("The design was approved again after this was shown.");
+    if (body.revision !== design.latest.number) throw outdated(`r${design.latest.number} is newer than what was on your screen.`);
+    const open = task.requests.filter((r) => r.state === "open");
+    const seen = (all: Approval["closes"]) => all.map((r) => `${r.id} ${r.version}`).join();
+    if (before && seen(open) !== seen(body.closes)) throw outdated("The open questions changed after this was shown.");
+    design.publication = { number: body.publication + 1, revision: body.revision, by: this.world.owner, at: iso() };
+    delete design.edit;
+    for (const r of open) Object.assign(r, { state: "closed", closedBecause: `You approved r${body.revision}. If it still matters, the next worker asks again.` });
+    for (const phase of task.phaseDetails) {
+      if (phase.status === "working" && phase.run) Object.assign(phase.run, { endedAt: iso(), ending: "stopped", detail: "Stopped because a new design was approved." });
+      if (["working", "asks", "result", "stopped", "continue"].includes(phase.status)) {
+        this.#deliver(task, phase.id, "design", `Design r${body.revision} is approved.`);
+        phase.status = "continue";
+      }
+    }
+    this.#unblock(task);
+  }
+
+  #unblock(task: Task): void {
+    task.phaseDetails.forEach((phase, i) => {
+      const before = task.phaseDetails[i - 1];
+      if (before && before.status !== "done") {
+        if (phase.status !== "blocked") phase.status = "blocked";
+        phase.blockedBy = `${before.name} has to be accepted first.`;
+      } else if (phase.status === "blocked" && task.design.publication) {
+        phase.status = phase.run ? "continue" : "ready";
+        if (!phase.run) phase.baseCommit = before?.result?.commit ?? NEWEST;
+        delete phase.blockedBy;
+      }
+    });
+  }
+
+  #answer(r: HelpRequest, task: Task, body: Answer): void {
+    if (this.world.trap === r.id) {
+      delete this.world.trap;
+      this.world.wordings.set(r.id, [structuredClone(r)]);
+      Object.assign(r, {
+        version: 2, wordings: 2, leadNote: "I added what “breaks” means. The question is the same.",
+        situation: r.situation + " “Breaks” means that something written for the old contract stops working.",
+        options: r.options.map((o) => ({ ...o, responseId: o.responseId + "-v2" })),
+      });
+      this.world.wordings.get(r.id)!.push(structuredClone(r));
+      this.changed([task.id]);
+      throw outdated("Your answer was not recorded. The question changed after this was shown. Read it again.");
+    }
+    const corrects = r.state === "answered" && r.answer?.kind === "interpretation";
+    if (r.state !== "open" && !corrects) throw outdated("This question already has an answer.");
+    if (body.version !== r.version) throw outdated("Your answer was not recorded. The question changed after this was shown. Read it again.");
+    if (body.publication !== task.design.publication?.number) throw outdated("Your answer was not recorded. The design changed after this was shown.");
+    const option = body.responseId === undefined ? undefined : found(r.options.find((o) => o.responseId === body.responseId));
+    if (!option && !body.note) throw new Refused("invalid", "Write what you want instead.");
+    if (corrects) {
+      const { label, note, at } = r.answer!;
+      r.corrected = { label, at, ...(note ? { note } : {}) };
+    }
+    r.state = "answered";
+    r.with = "owner";
+    r.answer = {
+      kind: "decision", label: option?.label ?? "None of these", by: this.world.owner, at: iso(),
+      ...(option ? { responseId: option.responseId } : {}), ...(body.note ? { note: body.note } : {}),
+    };
+    const phase = found(task.phaseDetails.find((p) => p.id === r.phaseId));
+    if (phase.status !== "done") this.#deliver(task, r.phaseId, "decision", `${r.ask} ${option?.label ?? body.note}`);
+  }
+
+  #hand(r: HelpRequest, task: Task, take: boolean, body: Partial<AskLead>): void {
+    if (r.state !== "open" || r.version !== body.version) throw outdated("The question changed after this was shown.");
+    const lead = this.project(task.projectId).lead;
+    if (take) {
+      r.with = "owner";
+      r.version++;
+      if (lead) lead.needsReview = true;
+      return this.#leadRests(task.projectId, "You took the question.");
+    }
+    if (lead?.accountId !== body.accountId) throw outdated("The project has another Lead now.");
+    if ((lead?.run?.generation ?? 0) !== body.generation) throw outdated("The Lead ran again after this was shown.");
+    if (!lead || lead.status === "working") throw new Refused("blocked", "The Lead is looking at another question.");
+    if (lead.needsReview && !body.reviewed) throw new Refused("blocked", "Look at what the Lead did first.");
+    r.with = "lead";
+    r.version++;
+    lead.needsReview = false;
+    lead.status = "working";
+    lead.run = { generation: (lead.run?.generation ?? 0) + 1, accountId: lead.accountId, startedAt: iso(), publication: r.publication, revision: r.revision };
+    this.#log(`lead ${task.projectId}`, "orchard", `Took the question: ${r.ask}`);
+    this.#later(6, () => r.with === "lead" && this.leadPassesUp(r.id, { leadNote: "Both readings fit the design, so this one is yours." }));
+  }
+
+  #stopLead(project: Project, body: { generation: number }): void {
+    const lead = found(project.lead);
+    if (lead.run?.generation !== body.generation || lead.status !== "working") throw outdated("The Lead already finished.");
+    this.#leadRests(project.id, "You stopped it.");
+    lead.status = "stopped";
+    lead.needsReview = true;
+    lead.run.ending = "stopped";
+    for (const task of this.world.tasks.filter((t) => t.projectId === project.id)) {
+      for (const r of task.requests) if (r.state === "open" && r.with === "lead") r.with = "owner";
+    }
+    this.changed([], [project.id]);
+  }
+
+  #setLead(project: Project, body: SetLead): void {
+    const { lead } = project;
+    if (lead?.accountId !== body.was?.accountId || lead?.startsItself !== body.was?.startsItself) throw outdated("The Lead was changed after this was shown.");
+    if (!body.accountId) delete project.lead;
+    else {
+      const account = this.#account(body.accountId);
+      if (body.startsItself && account.starts === "ask") throw new Refused("forbidden", `${account.name} never starts by itself.`);
+      const { detail: _, ...before } = project.lead ?? { status: "idle" as const, left: 10, needsReview: false };
+      project.lead = { ...before, accountId: account.id, startsItself: body.startsItself };
+    }
+    this.changed([], [project.id]);
+  }
+
+  #work(what: string, phase: Phase, task: Task, body: never): void {
+    const publication = task.design.publication?.number ?? 0;
+    if (what === "start" || what === "continue") {
+      const b = body as Continue | Start;
+      if (phase.status === "blocked") throw new Refused("blocked", phase.blockedBy ?? "Something before it is not finished.");
+      if (b.publication !== publication) throw outdated("The design was approved again after this was shown.");
+      if (b.generation !== (phase.run?.generation ?? 0)) throw outdated("Another worker already took this over.");
+      if (b.baseCommit !== phase.baseCommit) throw outdated("It would start from another commit now.");
+      if (!["ready", "stopped", "continue"].includes(phase.status)) throw outdated("This phase is already past that.");
+      if ("reviewed" in b) {
+        if (b.save !== (phase.save?.number ?? 0) || b.setAside !== phase.run?.setAside?.ref) throw outdated("The last worker left something newer than what was on your screen.");
+        if (phase.needsReview && !b.reviewed) throw new Refused("blocked", "Look at what the last worker did first.");
+      }
+      const account = this.#account(b.accountId);
+      if (!account.available) throw new Refused("blocked", account.why ?? "This account is not available.");
+      if (phase.run) phase.history.unshift(phase.run);
+      if (phase.result?.decision?.kind !== "accepted") delete phase.result;
+      phase.run = { generation: b.generation + 1, accountId: account.id, startedAt: iso(), publication, revision: task.design.publication!.revision };
+      phase.status = "working";
+      phase.branch ??= `orchard/${task.id}-${phase.name.toLowerCase()}`;
+      this.#log(phase.id, "orchard", `Worker ${phase.run.generation} started on ${account.name} with design r${task.design.publication!.revision}.`);
+      this.#play(phase, task);
+      return;
+    }
+    if (what === "stop") {
+      if (phase.status !== "working" || (body as { generation: number }).generation !== phase.run?.generation) throw outdated("This worker already ended.");
+      Object.assign(phase.run!, { endedAt: iso(), ending: "stopped", detail: "You stopped it." });
+      phase.status = "stopped";
+      phase.needsReview = true;
+      this.#log(phase.id, "orchard", "You stopped the worker.");
+      return;
+    }
+    if (what === "notes") return this.#deliver(task, phase.id, "note", (body as { text: string }).text);
+    if (what === "checks") {
+      const { commit } = body as { commit: string };
+      if (commit !== phase.save?.commit) throw outdated("There is a newer save than the one on your screen.");
+      const before = phase.checks;
+      phase.checks = before.map(({ name, attempt }) => ({ name, state: "running", commit, attempt: attempt + 1 }));
+      this.#later(5, () => {
+        phase.checks = before.map((check) => ({ ...check, attempt: check.attempt + 1 }));
+        this.changed([task.id]);
+      });
+      return;
+    }
+    if (what === "reopen") {
+      const b = body as Reopen;
+      if (phase.status !== "done" || phase.result?.id !== b.resultId) throw outdated("This phase is already open.");
+      const later = task.phaseDetails.slice(task.phaseDetails.indexOf(phase) + 1);
+      const running = later.find((p) => p.status === "working");
+      if (running) throw new Refused("blocked", `Stop ${running.name} first. It works from the commit you are reopening.`);
+      const undone = later.filter((p) => p.result?.decision?.kind === "accepted");
+      if (undone.map((p) => p.result!.id).join() !== b.undoes.join()) throw outdated("The later phases changed after this was shown.");
+      for (const p of undone) delete p.result;
+      this.#deliver(task, phase.id, "note", b.note);
+      return this.#unblock(task);
+    }
+    if (what === "result") {
+      const b = body as ResultDecision;
+      const result = phase.result;
+      if (!result || result.decision || phase.status !== "result" || result.id !== b.resultId || result.commit !== b.commit) throw outdated("This is not the newest result any more.");
+      if (b.publication !== publication) throw outdated("The design was approved again after this result was made.");
+      const now = this.project(task.projectId).checks.map(({ name }) => ({
+        name, state: "waiting" as const, attempt: 0, ...phase.checks.find((c) => c.name === name && c.commit === b.commit),
+      }));
+      const key = (checks: ResultDecision["checks"]) => checks.map((c) => `${c.name}\n${c.state}\n${c.attempt}`).sort().join("\n");
+      if (!Array.isArray(b.checks) || key(b.checks) !== key(now)) throw outdated("The checks changed after this was shown.");
+      const passed = now.every((c) => c.state === "pass");
+      if (b.decision === "send_back") {
+        result.decision = { kind: "sent_back", by: this.world.owner, at: iso(), note: b.note ?? "" };
+        return this.#deliver(task, phase.id, "note", b.note ?? "");
+      }
+      if (!passed && !b.despiteChecks) throw new Refused("blocked", "A check failed or has no result for this commit. Confirm that you accept it anyway.");
+      result.decision = { kind: "accepted", by: this.world.owner, at: iso() };
+      phase.status = "done";
+      return this.#unblock(task);
+    }
+    throw new Refused("not_found", "There is nothing at this address.");
+  }
+
+  #later(seconds: number, act: () => void): void {
+    if (this.#live) setTimeout(act, seconds * 1000).unref();
+  }
+
+  /** In development a started worker does something, so the page has events to follow. */
+  #play(phase: Phase, task: Task): void {
+    const generation = phase.run!.generation;
+    const steps: [LogLine["kind"], string][] = [
+      ["said", "I read the design and its acceptance cases."],
+      ["edited", "crates/host/src/lib.rs"],
+      ["ran", "cargo test --locked"],
+      ["said", "Every acceptance case passes. Finishing."],
+    ];
+    steps.forEach(([kind, text], i) => this.#later(3 * (i + 1), () => {
+      if (phase.status !== "working" || phase.run?.generation !== generation) return;
+      this.#log(phase.id, kind, text);
+      if (i === steps.length - 1) this.finish(phase, task);
+      this.changed([task.id]);
+    }));
+  }
+
+  finish(phase: Phase, task: Task): void {
+    const commit = randomUUID().replaceAll("-", "").slice(0, 12);
+    Object.assign(phase.run!, { endedAt: iso(), ending: "finished" });
+    phase.save = { number: (phase.save?.number ?? 0) + 1, commit, note: "Finished", at: iso() };
+    phase.checks = this.project(task.projectId).checks.map(({ name }) => ({ name, state: "pass", commit, attempt: 1 }));
+    phase.result = { id: randomUUID(), commit, publication: phase.run!.publication, revision: phase.run!.revision, summary: "Every acceptance case passes.", gaps: [], at: iso() };
+    phase.waiting = [];
+    phase.status = "result";
+  }
+}
+
+const iso = () => new Date().toISOString();
+
+function summary(task: Task): TaskSummary {
+  const { id, projectId, title, workflow, updatedAt } = task;
+  return { id, projectId, title, workflow, updatedAt, phases: task.phaseDetails.map((p) => ({ id: p.id, name: p.name, status: p.status })) };
+}
+
+const full = (task: Task): Task => ({ ...task, ...summary(task) });
+
+async function read(req: IncomingMessage): Promise<unknown> {
+  let text = "";
+  for await (const chunk of req) text += chunk;
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Refused("invalid", "This could not be read.");
+  }
+}

@@ -1,0 +1,110 @@
+{
+  "id": "t-drafts",
+  "projectId": "prj-orchard",
+  "title": "Package skills without their drafts",
+  "workflow": "Build and review",
+  "updatedAt": "2026-12-21T22:13:00.000Z",
+  "outcome": "The skill package holds only finished skills, and building it twice gives the same file.",
+  "design": {
+    "id": "t-drafts-design",
+    "title": "Package skills without their drafts",
+    "latest": {
+      "number": 1,
+      "text": "# Package skills without drafts\n\n## Outcome\n\nThe package holds only finished skills.\n\n## Scope\n\n- In: the build script and its check\n- Out: publishing the package\n\n## Acceptance\n\n1. Given a skill marked as a draft, when the package is built, then it is left out and named in the output.\n2. Given the same files, when it is built twice, then both files are equal.\n"
+    },
+    "revisions": [
+      {
+        "number": 1,
+        "author": "Drew",
+        "at": "2026-12-21T17:25:00.000Z"
+      }
+    ],
+    "publication": {
+      "number": 1,
+      "revision": 1,
+      "by": "Drew",
+      "at": "2026-12-21T17:37:00.000Z"
+    }
+  },
+  "phases": [
+    {
+      "id": "t-drafts-build",
+      "name": "Build",
+      "status": "stopped"
+    },
+    {
+      "id": "t-drafts-review",
+      "name": "Review",
+      "status": "blocked"
+    }
+  ],
+  "phaseDetails": [
+    {
+      "id": "t-drafts-build",
+      "taskId": "t-drafts",
+      "name": "Build",
+      "status": "stopped",
+      "purpose": "Make the approved design work, with proof for every acceptance case.",
+      "proof": "Every acceptance case has evidence on the exact commit, and the checks pass.",
+      "readOnly": false,
+      "baseMoved": true,
+      "needsReview": true,
+      "history": [],
+      "checks": [
+        {
+          "name": "Repository checks",
+          "state": "pass",
+          "commit": "c90d2247f1b8",
+          "attempt": 1
+        },
+        {
+          "name": "Recovery journey",
+          "state": "cancelled",
+          "commit": "c90d2247f1b8",
+          "attempt": 1
+        }
+      ],
+      "evidence": [],
+      "waiting": [],
+      "branch": "orchard/package-skills-build",
+      "baseCommit": "66714c6e02ab",
+      "run": {
+        "generation": 1,
+        "accountId": "acc-codex",
+        "startedAt": "2026-12-21T21:25:00.000Z",
+        "publication": 1,
+        "revision": 1,
+        "endedAt": "2026-12-21T22:14:00.000Z",
+        "ending": "failed",
+        "detail": "Usage limit reached. It resets at 23:40.",
+        "setAside": {
+          "ref": "refs/orchard/aside/t-drafts-build/1",
+          "files": 2
+        }
+      },
+      "save": {
+        "number": 2,
+        "commit": "c90d2247f1b8",
+        "note": "Leave drafts out and name them",
+        "at": "2026-12-21T22:01:00.000Z"
+      }
+    },
+    {
+      "id": "t-drafts-review",
+      "taskId": "t-drafts",
+      "name": "Review",
+      "status": "blocked",
+      "purpose": "Look for what the build missed and report it.",
+      "proof": "Every finding names a file and a way to see the problem.",
+      "readOnly": true,
+      "baseMoved": false,
+      "needsReview": false,
+      "history": [],
+      "checks": [],
+      "evidence": [],
+      "waiting": [],
+      "blockedBy": "Build has to be accepted first."
+    }
+  ],
+  "requests": []
+}
