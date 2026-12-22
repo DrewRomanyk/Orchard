@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Orchard pass_up input",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["requestId", "version"],
+  "properties": {
+    "requestId": { "$ref": "#/$defs/ref", "description": "The question's id." },
+    "version": {
+      "description": "The question's version that you read.",
+      "type": "integer", "minimum": 1
+    },
+    "note": {
+      "$ref": "#/$defs/text",
+      "description": "Your recommendation and anything the owner should know, such as a kind that looks wrong."
+    },
+    "reworded": {
+      "description": "The whole question in clearer words. Leave it out to pass the question on as it is.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["goal", "situation", "ask", "safeDefault"],
+      "properties": {
+        "goal": { "$ref": "#/$defs/text" },
+        "situation": { "$ref": "#/$defs/text" },
+        "ask": { "$ref": "#/$defs/text" },
+        "safeDefault": { "$ref": "#/$defs/text" },
+        "recommendation": { "$ref": "#/$defs/text" },
+        "options": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label", "consequence"],
+            "properties": {
+              "label": { "$ref": "#/$defs/text" },
+              "consequence": { "$ref": "#/$defs/text" }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "pattern": "\\S", "maxLength": 1200 },
+    "ref": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" }
+  }
+}
