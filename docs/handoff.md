@@ -47,9 +47,9 @@ Drew made the Lead (Claude Opus 5.6) project lead for the night and authorized c
 
 | Reviewer | Covers | T3 thread |
 |---|---|---|
-| Neon (Antigravity) | Its ten security findings, ways around the fixes, new holes | "Recheck · try to break in again (Neon)" |
-| Astra (Codex) | Its correctness findings, what is new, the demo as an owner | "Recheck · correctness and experience (Astra)" |
-| Fable (Claude) | Packs, whether Orchard can help build itself, code a person can take over | "Review · packs, clarity and building Orchard in Orchard (Fable)" |
+| Neon (Antigravity) | Done: [security is good enough for your own trusted repositories](reviews/mvp.md#security-by-neon-gemini-4-neon-high-at-2ad142e), not for untrusted ones. Its six smaller findings are fixed and merged into `next` (`mvp/runner` at `3cb1972`, full check green there, 475 Rust tests). No second model has read these fixes. | "Recheck · try to break in again (Neon)" |
+| Astra (Codex) | Done: [still hold](reviews/mvp.md#recheck-after-the-fix-round-at-2ad142e). Three must-fix items, being fixed on `mvp/host`. | "Recheck · correctness and experience (Astra)" |
+| Fable (Claude) | Done: [packs hold, gaps in what workers are told](reviews/mvp.md#packs-readiness-and-takeover-by-fable-claude-fable-5-2-high). The packs half is done on `mvp/packs` at `a0cb1bd` with a green full check. The Host half follows on `mvp/host`, which merges it, because the two belong together. | "Review · packs, clarity and building Orchard in Orchard (Fable)" |
 
 Fable is from the same family as the builders, so it counts as a fresh read and not as an independent one.
 
@@ -57,11 +57,28 @@ Fable is from the same family as the builders, so it counts as a fresh read and 
 
 **Then, in order:** fix what they find, record the results in [the review record](reviews/mvp.md), do one more small real run (Codex worker, Antigravity Lead, never Claude Code), finish this file, and delete the trial data in `~/Library/Caches/orchard-trial`.
 
-If a builder has to continue: the Host and client thread is "Host · HTTP, sign-in, MCP bridge, then the join", the runner's is "Wave 1 · runner: worktrees, processes and agent adapters".
+If a builder has to continue: packs and texts are in "Wave 1 · packs, workflows and extensions", the Host and client thread is "Host · HTTP, sign-in, MCP bridge, then the join", the runner's is "Wave 1 · runner: worktrees, processes and agent adapters".
 
 **Interruptions:** some hours were lost. No work was.
 
 [First tasks](first-tasks/README.md) for Orchard's own project are written and wait for Drew's approval. They are also good real runs.
+
+## Reading order
+
+Suggested by Fable for a person who takes over the branch:
+
+1. [README](../README.md#try-it), then the [first tasks](first-tasks/README.md)
+2. [MVP plan](proposals/mvp/README.md), then decisions [005](decisions/005-join.md) and [003](decisions/003-dispatch.md)
+3. [Reviews](reviews/mvp.md) and the [first real run](reviews/first-real-run.md)
+4. `crates/host/src/desk.rs`, everything an owner and a run can do, and `tools.rs`
+5. What agents are told: `packs/orchard/skills`, `packs/engineering/workflows`, `brief.rs`
+6. `crates/core`: `phase.rs`, `question.rs`, `lead.rs`, `document.rs`
+7. `crates/store/src/schema.sql`, then `results.rs`, `requests.rs`, `leads.rs`, `workers.rs`
+8. `crates/host/src/orchard`: `mod.rs`, `runs.rs`, `worker.rs`, `owner.rs`, `checks.rs`, `repair.rs`
+9. [Runner notes](../crates/runner/README.md), then `git/`, `sandbox.rs`, `leash.rs` and the adapters
+10. [Journeys](../journeys/README.md): `seven-steps`, `killed-host`, `what-is-told`
+
+Leave for later: Initiative C, slice 1, the engineering pack's reviews, and code that waits for a connector (`stack.rs`, `comments.rs`, parts of `actions.rs` and `events.rs`, stack-watch).
 
 ## Packages added
 
@@ -85,6 +102,7 @@ Each has a permissive license. In the whole dependency tree, every package offer
 - **Claude Code has never run through Orchard.** Its limits come from its documentation only.
 - Data of an older version does not open. Start with a new data folder.
 - A local program that takes Orchard's port while the Host restarts could see one run's token and what that worker sends.
+- **Do not use it on repositories you do not trust.** Agents run with your sign-in, and workers and checks can read your shared package caches.
 - Only tried on macOS 27 with Apple silicon and Chrome.
 - Before any outside connector such as GitHub: revision and connection names must be checked more strictly, because a worker sees them.
 - The comparison of design sections only informs. It missed reordered sections and headings inside comments, so it must be rewritten and reviewed before a Lead may pass small edits.

@@ -63,7 +63,9 @@ pub(crate) struct Record {
 /// `args` come from [`crate::CheckRoom::leashed`], after the subcommand's own name.
 pub fn main(args: &[String]) -> ExitCode {
     let held = match args {
-        [half, program, args @ ..] if half == INSIDE => inside(program, args),
+        [half, closed, program, args @ ..] if half == INSIDE => {
+            inside(Path::new(closed), program, args)
+        }
         [half, record, program, args @ ..] if half == AROUND || half == ALONE => {
             around(Path::new(record), program, args, half == AROUND)
         }
@@ -100,9 +102,9 @@ impl Stop {
     }
 }
 
-fn inside(program: &str, args: &[String]) -> io::Result<u8> {
+fn inside(closed: &Path, program: &str, args: &[String]) -> io::Result<u8> {
     let stop = Stop::new()?;
-    confined()?;
+    confined(closed)?;
     let mut child = spawning(Command::new(program).args(args))?;
     let status = loop {
         match child.try_wait()? {
@@ -130,9 +132,19 @@ fn inside(program: &str, args: &[String]) -> io::Result<u8> {
     Ok(code(status))
 }
 
-/// Without a sandbox, sweeping would end every program of the owner. So nothing starts unless the
-/// system refuses to signal the process around this one, and this one is alone in here.
-fn confined() -> io::Result<()> {
+/// Without a sandbox, sweeping would end every program of the owner. So nothing starts without two
+/// proofs that do not depend on each other. The system refuses to open `closed`, a folder of the
+/// owner's that only the sandbox closes. And it refuses to signal the process around this one,
+/// while this one is alone in here. The second alone could also be true for a user with a single
+/// process.
+fn confined(closed: &Path) -> io::Result<()> {
+    // Missing rights and a missing folder give other errors.
+    let refusal = fs::read_dir(closed).err().and_then(|e| e.raw_os_error());
+    if refusal != Some(Errno::PERM.raw_os_error()) {
+        return Err(io::Error::other(
+            "this could read Orchard's private folder, so it is not in the sandbox for checks",
+        ));
+    }
     let outside = i32::try_from(parent_id()).ok().and_then(Pid::from_raw);
     let refused = |pid| test_kill_process(pid) == Err(Errno::PERM);
     if !outside.is_some_and(refused) {

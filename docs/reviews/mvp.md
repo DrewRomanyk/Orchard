@@ -123,3 +123,55 @@ Verdict: **do not use it on real or untrusted repositories yet.** Ten findings, 
 Fix soon: gaps in the Claude Code and Antigravity settings, limits against filling the disk or starting endless processes, two phase names that become the same branch, and one local program being able to use up the sign-in attempts.
 
 What held up: every attempt from a web page failed, including rebinding, cross-site requests, framing, script injection and mixed credentials. A worker's token reached nothing beyond its own phase and role. The transactions around a crash held.
+
+## Recheck after the fix round, at `2ad142e`
+
+### Correctness and experience by Astra (gpt-6.3-astra, high)
+
+Verdict: **still hold before owner use.** All 12 of its earlier probes pass now. Its new variations and a walk through the page found four problems and some wording.
+
+| Must fix | What happens |
+|---|---|
+| False attribution | With a Lead chosen but not started by itself, the page says "The Lead asks" and "The Lead suggests" for a question that only the worker wrote. There is also no button to ask the Lead then. |
+| Two taps from an old screen still work | A note for a stopped worker reaches the next one. Approving r1 works after r2 was saved in another tab. |
+| Branch conflicts | The page contradicts itself. After a second acceptance, following its advice still does not deliver the accepted commit. |
+
+Fix soon: a repeated "Try again" delivers other results too, the demo ignores a corrected Lead answer, and three contradictory or unclear texts.
+
+What held up: set-aside edits, the crash that hid a kept folder, the Lead's deadline, long logs, the confirmed repository path, separate checks and unknown results, reworded questions, and the limits on evidence and feedback.
+
+Not covered: the whole suite, all 33 kill points, real agents.
+
+### Packs, readiness and takeover by Fable (claude-fable-5-2, high)
+
+A fresh session of a Claude model, like the builders. It counts as a fresh read, not as an independent one.
+
+- **Packs and extensions:** the fixes after Neon's review hold. Two small gaps remain: a template can hide a protected heading in a comment or a quote, and a stopped extension can hold up the next check for about 25 seconds.
+- **Ready to build Orchard:** nearly. Reading only, no agent ran.
+
+| Most effect | What a worker would meet |
+|---|---|
+| Checks | The skill asks for the full check, which cannot pass in a worker's sandbox |
+| Council workflow | The second reviewer gets the first review in its brief, and nobody learns which account wrote what |
+| Read-only phases | Only a short summary reaches the next phase, so options and recommendations get lost |
+| Review | The brief does not name the commit to compare with |
+| Design comparison | A changed Outcome shows no warning |
+
+- **Taking over the code:** readable and well bounded. The documents were the weak part. Several described the time before the MVP. Its [reading order](../handoff.md#reading-order) is in the handoff.
+
+### Security by Neon (gemini-4-neon, high), at `2ad142e`
+
+Verdict: **ready for the owner's own trusted repositories. Still not for untrusted ones.** This verdict is about security only.
+
+| Earlier finding | Now |
+|---|---|
+| Hook with an unusual name, leftover check process, shared build output, misled Lead, missing limits, packs and phase names, sign-in codes | Closed, each attacked again |
+| Repository whose `.git` points elsewhere | The way in is closed. Some harmless links inside `.git` were still accepted. |
+| Gaps in the agent tools' settings | Partly. Antigravity's helper tool `swarm` is not blocked. Claude Code is still untried. |
+| Same-user hardening | Partly. Workers still talk to the Host over a local port and not a private socket. |
+
+New, none of them blocking trusted repositories: files that a check makes undeletable, workers and checks can read the owner's shared package caches, a linked `.config` folder is followed, and the proof that the leash runs in a sandbox has a gap for accounts with a single process.
+
+The new parts held: ending leftover processes cannot reach the owner's programs in a normal session, removal follows no links, and the repository route tells strangers nothing.
+
+Not covered: real agents, the page in a browser (read only), filling the disk.

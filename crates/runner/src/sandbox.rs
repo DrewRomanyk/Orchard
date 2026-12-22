@@ -125,7 +125,7 @@ impl CheckRoom {
                 let mut room = self.clone();
                 // It starts in the sandbox too, and is the only file there of its folder.
                 room.readable.push(leash.program.canonicalize()?);
-                let args = words(INSIDE, &[program], args)?;
+                let args = words(INSIDE, &[&self.private, program], args)?;
                 (
                     room.wrap(&room.readable[self.readable.len()], &args, without)?,
                     AROUND,
@@ -264,6 +264,8 @@ const OWN_FOLDERS: &str = r#"(allow file-read* file-write*
 ; link in their place would lead it elsewhere.
 (deny file-write-unlink file-write-create
   (literal (param "COPY")) (literal (param "SCRATCH")) (literal (param "OUTPUT")))
+; Either can make a file that nobody may delete.
+(deny file-write-flags file-write-acl)
 "#;
 
 /// Comes last, so nothing above can open it.
