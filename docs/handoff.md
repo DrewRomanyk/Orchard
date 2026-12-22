@@ -59,9 +59,11 @@ All fixes are merged into `next`. Checked there: 492 Rust tests, 314 browser tes
 
 - Astra's last look [ended without a verdict](reviews/mvp.md#last-look-at-4e66398), stopped by OpenAI's safety filter. The three problems it left are fixed.
 
-**In progress:** Astra checks the result once more, only for what an owner sees and expects ("Final check · does it do what the owner expects? (Astra)" in T3). If the filter stops it again, the Lead does not try a third time and says so here.
+- Astra's [final check of what an owner sees](reviews/mvp.md#final-check-of-what-an-owner-sees-at-9d11378): **yes, for small, supervised tasks.** It reproduced four problems.
 
-**Fixed by the Lead since `2ad142e`, not reviewed by anyone else:** a branch named `orchard` in your repository no longer keeps the first phase from starting, closing the terminal window now ends Orchard cleanly, and the page no longer says that a design is "not approved by" its author.
+**In progress:** the Host builder fixes those four on `mvp/host` ("Host · HTTP, sign-in, MCP bridge, then the join" in T3). Then: merge, run every check, build the release program, clean up trial data.
+
+**Fixed by the Lead since `2ad142e`, not reviewed by anyone else:** the demo no longer stays half empty on a very busy computer, a branch named `orchard` in your repository no longer keeps the first phase from starting, closing the terminal window now ends Orchard cleanly, and the page no longer says that a design is "not approved by" its author.
 
 **Then, in order:** fix what they find, record it in [the review record](reviews/mvp.md), finish this file, and delete the trial data in `~/Library/Caches/orchard-trial`.
 
