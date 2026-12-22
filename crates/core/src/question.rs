@@ -44,7 +44,7 @@ impl Kind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     Open,
-    /// Only the Lead answered, so the owner can still correct it.
+    /// Only the Lead answered, so the owner can still replace that.
     Interpreted,
     Decided,
     /// A newer approval closed it. It never reopens.
@@ -55,6 +55,8 @@ pub enum State {
 #[derive(Clone, Copy, Debug)]
 pub struct Question {
     pub kind: Kind,
+    /// It asks to be allowed something, whatever its kind says.
+    pub asks_for_scope: bool,
     pub state: State,
     pub with_lead: bool,
     pub version: i64,
@@ -66,8 +68,6 @@ pub struct Question {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Speaker {
     Owner,
-    /// The owner read the Lead's answer and gives another one.
-    OwnerCorrecting,
     Lead,
 }
 
@@ -96,8 +96,6 @@ pub enum Refused {
     Closed,
     /// Someone answered first.
     Answered,
-    /// There is no Lead's answer to correct.
-    NothingToCorrect,
     /// Only the owner decides a design or gives permission.
     OwnerDecides,
     NotWithLead,
@@ -110,16 +108,15 @@ pub enum Refused {
 
 pub fn may_answer(question: Question, answer: Answer) -> Result<(), Refused> {
     match (question.state, answer.by) {
+        (State::Open, _) | (State::Interpreted, Speaker::Owner) => {}
         (State::Closed, _) => return Err(Refused::Closed),
-        (State::Open, Speaker::OwnerCorrecting) => return Err(Refused::NothingToCorrect),
-        (State::Open, _) | (State::Interpreted, Speaker::OwnerCorrecting) => {}
         (State::Interpreted | State::Decided, _) => return Err(Refused::Answered),
     }
     if answer.by == Speaker::Lead {
         if !question.with_lead {
             return Err(Refused::NotWithLead);
         }
-        if !question.kind.is_routine() {
+        if !question.kind.is_routine() || question.asks_for_scope {
             return Err(Refused::OwnerDecides);
         }
         if !answer.has_basis {
@@ -147,6 +144,7 @@ mod tests {
 
     const ASKED: Question = Question {
         kind: Kind::Clarification,
+        asks_for_scope: false,
         state: State::Open,
         with_lead: true,
         version: 2,
@@ -181,6 +179,12 @@ mod tests {
             assert_eq!(may_answer(question, SAID), Ok(()), "{kind:?}");
             assert_eq!(Kind::named(kind.name()), Some(kind));
         }
+        let scoped = Question {
+            asks_for_scope: true,
+            ..ASKED
+        };
+        assert_eq!(may_answer(scoped, LEAD), Err(Refused::OwnerDecides));
+        assert_eq!(may_answer(scoped, SAID), Ok(()));
         let taken = Question {
             with_lead: false,
             ..ASKED
@@ -195,22 +199,18 @@ mod tests {
     }
 
     #[test]
-    fn a_question_is_answered_once_and_only_the_owner_corrects_the_lead() {
-        use Refused::{Answered, Closed, NothingToCorrect};
-        use Speaker::{Lead, Owner, OwnerCorrecting};
+    fn the_first_answer_holds_unless_the_owner_replaces_the_leads() {
+        use Refused::{Answered, Closed};
+        use Speaker::{Lead, Owner};
         for (state, by, expected) in [
             (State::Open, Owner, Ok(())),
             (State::Open, Lead, Ok(())),
-            (State::Open, OwnerCorrecting, Err(NothingToCorrect)),
-            (State::Interpreted, Owner, Err(Answered)),
+            (State::Interpreted, Owner, Ok(())),
             (State::Interpreted, Lead, Err(Answered)),
-            (State::Interpreted, OwnerCorrecting, Ok(())),
             (State::Decided, Owner, Err(Answered)),
             (State::Decided, Lead, Err(Answered)),
-            (State::Decided, OwnerCorrecting, Err(Answered)),
             (State::Closed, Owner, Err(Closed)),
             (State::Closed, Lead, Err(Closed)),
-            (State::Closed, OwnerCorrecting, Err(Closed)),
         ] {
             let answer = Answer { by, ..LEAD };
             let question = Question { state, ..ASKED };

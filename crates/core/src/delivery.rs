@@ -6,8 +6,8 @@ pub const HEAD_CHANGED: &str = "head_changed";
 pub const RESYNC: &str = "resync";
 pub const CHECK_CHANGED: &str = "check_changed";
 
-/// The owner decided. The words are theirs.
-pub const ANSWER: &str = "answer";
+/// The owner answered a question.
+pub const DECISION: &str = "decision";
 /// The project's Lead settled a routine question. Never a decision.
 pub const INTERPRETATION: &str = "interpretation";
 /// The owner wrote to this phase, or sent its result back.
@@ -19,7 +19,7 @@ pub const QUESTION: &str = "question";
 
 /// The Host writes these to one phase, after checking who is speaking. They may hold prose, so
 /// a connector can never claim them and nobody can subscribe to them.
-const ADDRESSED: [&str; 5] = [ANSWER, INTERPRETATION, NOTE, DESIGN, QUESTION];
+const ADDRESSED: [&str; 5] = [DECISION, INTERPRETATION, NOTE, DESIGN, QUESTION];
 
 /// After this many automatic batches without a new commit, the owner is asked again. It stops
 /// two bots replying to each other.
@@ -211,11 +211,11 @@ mod tests {
 
     #[test]
     fn nobody_can_claim_or_subscribe_to_what_the_host_writes_to_one_phase() {
-        for kind in ["answer", "interpretation", "note", "design", "question"] {
+        for kind in ["decision", "interpretation", "note", "design", "question"] {
             assert!(host_only(kind) && addressed(kind), "{kind}");
             assert!(!Interest::all(kind).wants(kind, true), "{kind}");
         }
-        for kind in ["comment_added", "review_submitted", "merged", "Answer"] {
+        for kind in ["comment_added", "review_submitted", "merged", "Decision"] {
             assert!(!host_only(kind) && !addressed(kind), "{kind}");
         }
     }

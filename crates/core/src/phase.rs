@@ -10,9 +10,9 @@ pub enum Worker {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// None, sent back, or about a commit that is no longer the latest save.
+    /// None, sent back, or made for an earlier approval.
     Nothing,
-    /// It waits for the owner and is about the latest save.
+    /// It waits for the owner.
     Proposed,
     Accepted,
 }
@@ -25,6 +25,8 @@ pub struct Facts {
     pub previous_done: bool,
     pub worker: Worker,
     pub open_question: bool,
+    /// An answer, a note, a new design or a new starting commit waits for the next worker.
+    pub news: bool,
     pub outcome: Outcome,
 }
 
@@ -40,7 +42,10 @@ pub enum Status {
     Ready,
     Working,
     Asks,
+    /// The worker ended and left nothing to act on.
     Stopped,
+    /// Nothing is running, and something waits for the next worker.
+    Continue,
     Result,
     Done,
 }
@@ -61,6 +66,7 @@ pub fn status(facts: Facts) -> Status {
         match facts.worker {
             Worker::Never => Status::Ready,
             Worker::Active => Status::Working,
+            Worker::Ended if facts.news => Status::Continue,
             Worker::Ended => Status::Stopped,
         }
     }
@@ -70,54 +76,60 @@ pub fn status(facts: Facts) -> Status {
 mod tests {
     use super::*;
 
-    /// Every combination, against rules written the other way round: what each status promises.
-    #[test]
-    fn every_combination_of_facts_has_the_status_it_promises() {
-        let mut seen = 0;
-        for approved in [false, true] {
-            for previous_done in [false, true] {
+    const YES_NO: [bool; 2] = [false, true];
+
+    fn all() -> Vec<Facts> {
+        let mut all = Vec::new();
+        for approved in YES_NO {
+            for previous_done in YES_NO {
                 for worker in [Worker::Never, Worker::Active, Worker::Ended] {
-                    for open_question in [false, true] {
-                        for outcome in [Outcome::Nothing, Outcome::Proposed, Outcome::Accepted] {
-                            let facts = Facts {
-                                approved,
-                                previous_done,
-                                worker,
-                                open_question,
-                                outcome,
-                            };
-                            let accepted = outcome == Outcome::Accepted;
-                            let open = approved && previous_done && !accepted;
-                            let quiet = open && !open_question && outcome == Outcome::Nothing;
-                            let promised = [
-                                (Status::Done, accepted),
-                                (
-                                    Status::Blocked(Blocker::NotApproved),
-                                    !accepted && !approved,
-                                ),
-                                (
-                                    Status::Blocked(Blocker::PreviousPhase),
-                                    !accepted && approved && !previous_done,
-                                ),
-                                (Status::Asks, open && open_question),
-                                (
-                                    Status::Result,
-                                    open && !open_question && outcome == Outcome::Proposed,
-                                ),
-                                (Status::Ready, quiet && worker == Worker::Never),
-                                (Status::Working, quiet && worker == Worker::Active),
-                                (Status::Stopped, quiet && worker == Worker::Ended),
-                            ];
-                            let holding: Vec<_> =
-                                promised.iter().filter(|(_, holds)| *holds).collect();
-                            assert_eq!(holding.len(), 1, "{facts:?}");
-                            assert_eq!(status(facts), holding[0].0, "{facts:?}");
-                            seen += 1;
+                    for open_question in YES_NO {
+                        for news in YES_NO {
+                            for outcome in [Outcome::Nothing, Outcome::Proposed, Outcome::Accepted]
+                            {
+                                all.push(Facts {
+                                    approved,
+                                    previous_done,
+                                    worker,
+                                    open_question,
+                                    news,
+                                    outcome,
+                                });
+                            }
                         }
                     }
                 }
             }
         }
-        assert_eq!(seen, 72);
+        all
+    }
+
+    /// Checked against what each status promises, written without the order `status` uses.
+    #[test]
+    fn every_combination_of_facts_has_the_status_it_promises() {
+        assert_eq!(all().len(), 144);
+        for facts in all() {
+            let accepted = facts.outcome == Outcome::Accepted;
+            let can_run = facts.approved && facts.previous_done && !accepted;
+            let proposed = facts.outcome == Outcome::Proposed;
+            let quiet = can_run && !facts.open_question && !proposed;
+            let ended = quiet && facts.worker == Worker::Ended;
+            let not_approved = !accepted && !facts.approved;
+            let waits = !accepted && facts.approved && !facts.previous_done;
+            let promises = [
+                (Status::Done, accepted),
+                (Status::Blocked(Blocker::NotApproved), not_approved),
+                (Status::Blocked(Blocker::PreviousPhase), waits),
+                (Status::Asks, can_run && facts.open_question),
+                (Status::Result, can_run && !facts.open_question && proposed),
+                (Status::Ready, quiet && facts.worker == Worker::Never),
+                (Status::Working, quiet && facts.worker == Worker::Active),
+                (Status::Continue, ended && facts.news),
+                (Status::Stopped, ended && !facts.news),
+            ];
+            let kept: Vec<_> = promises.iter().filter(|(_, holds)| *holds).collect();
+            assert_eq!(kept.len(), 1, "{facts:?}");
+            assert_eq!(status(facts), kept[0].0, "{facts:?}");
+        }
     }
 }

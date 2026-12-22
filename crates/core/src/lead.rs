@@ -1,0 +1,153 @@
+//! When a question goes to the project's Lead, and when the Lead may run.
+//!
+//! A Lead runs once for each batch of questions, so its next run is ordinary. That makes this a
+//! different rule from [`crate::handoff`], which replaces a worker that did not finish.
+
+use crate::{Disposition, handoff::Blocked};
+
+/// Questions a Lead may get before the owner does something in the project.
+pub const QUESTIONS: i64 = 10;
+/// How long a question may stay with the Lead.
+pub const MINUTES: i64 = 15;
+
+/// How the Lead's newest run stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LastRun {
+    Never,
+    Working,
+    Finished,
+    /// It ran into a usage limit that has not reset.
+    Limited,
+    /// It ended in any other way. `reviewed` is true if it had no logins of its own, or if a
+    /// person looked at what it did.
+    Failed {
+        reviewed: bool,
+    },
+}
+
+/// Why the owner has a question instead of the Lead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Skip {
+    /// The owner did not allow it, on this project or this account, or the plan does not.
+    NotAllowed,
+    /// Policy forbids any run on this account.
+    Denied,
+    TooMany,
+    Limited,
+    Failed,
+    /// The Lead took it and ended without handling it.
+    NotHandled,
+    TooLate,
+    TurnedOff,
+}
+
+impl Skip {
+    /// Shown to the owner beside the question.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::NotAllowed => "The Lead may not start by itself on this account.",
+            Self::Denied => "The Lead's account cannot be used now.",
+            Self::TooMany => "The Lead had 10 questions since you last did something here.",
+            Self::Limited => "The Lead waits for its usage limit to reset.",
+            Self::Failed => "The Lead's last run did not end normally.",
+            Self::NotHandled => "The Lead ended without handling it.",
+            Self::TooLate => "The Lead did not handle it within 15 minutes.",
+            Self::TurnedOff => "You turned the Lead off or gave it another account.",
+        }
+    }
+}
+
+/// Whether a question may go to the Lead, or start it. `policy` is dispatch policy's answer for
+/// [`crate::Trigger::LeadQuestion`]. `questions` counts the ones it already got.
+///
+/// A busy Lead still gets the question, for its next run.
+pub fn may_take(
+    allowed_by_owner: bool,
+    policy: Disposition,
+    questions: i64,
+    last: LastRun,
+) -> Result<(), Skip> {
+    if policy == Disposition::Block {
+        Err(Skip::Denied)
+    } else if !allowed_by_owner || policy == Disposition::Inbox {
+        Err(Skip::NotAllowed)
+    } else if questions >= QUESTIONS {
+        Err(Skip::TooMany)
+    } else {
+        match last {
+            LastRun::Limited => Err(Skip::Limited),
+            LastRun::Failed { .. } => Err(Skip::Failed),
+            LastRun::Never | LastRun::Working | LastRun::Finished => Ok(()),
+        }
+    }
+}
+
+/// Whether the owner's tap may start the Lead. `policy` is the answer for an owner's request.
+/// `settled` is true once nothing of the last run is left and its edits are kept.
+pub fn may_start_for_owner(
+    policy: Disposition,
+    last: LastRun,
+    settled: bool,
+) -> Result<(), Blocked> {
+    match last {
+        _ if policy != Disposition::EligibleForDispatch => Err(Blocked::Denied),
+        LastRun::Working => Err(Blocked::NotStopped),
+        _ if !settled => Err(Blocked::NotStopped),
+        LastRun::Failed { reviewed: false } => Err(Blocked::NotReviewed),
+        LastRun::Never
+        | LastRun::Finished
+        | LastRun::Limited
+        | LastRun::Failed { reviewed: true } => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Disposition::{Block, EligibleForDispatch as Allowed, Inbox};
+
+    const FAILED: LastRun = LastRun::Failed { reviewed: true };
+    const UNREVIEWED: LastRun = LastRun::Failed { reviewed: false };
+
+    #[test]
+    fn a_question_goes_to_a_lead_that_may_start_for_it() {
+        for (last, expected) in [
+            (LastRun::Never, Ok(())),
+            (LastRun::Working, Ok(())),
+            (LastRun::Finished, Ok(())),
+            (LastRun::Limited, Err(Skip::Limited)),
+            (FAILED, Err(Skip::Failed)),
+            (UNREVIEWED, Err(Skip::Failed)),
+        ] {
+            assert_eq!(may_take(true, Allowed, 9, last), expected, "{last:?}");
+            assert_eq!(may_take(true, Allowed, 10, last), Err(Skip::TooMany));
+            assert_eq!(may_take(false, Allowed, 0, last), Err(Skip::NotAllowed));
+            assert_eq!(may_take(true, Inbox, 0, last), Err(Skip::NotAllowed));
+            assert_eq!(may_take(true, Block, 0, last), Err(Skip::Denied));
+        }
+    }
+
+    #[test]
+    fn the_owner_can_start_a_lead_once_the_last_one_is_accounted_for() {
+        for (last, expected) in [
+            (LastRun::Never, Ok(())),
+            (LastRun::Working, Err(Blocked::NotStopped)),
+            (LastRun::Finished, Ok(())),
+            (LastRun::Limited, Ok(())),
+            (FAILED, Ok(())),
+            (UNREVIEWED, Err(Blocked::NotReviewed)),
+        ] {
+            assert_eq!(
+                may_start_for_owner(Allowed, last, true),
+                expected,
+                "{last:?}"
+            );
+            let stopping = may_start_for_owner(Allowed, last, false);
+            assert_eq!(stopping, Err(Blocked::NotStopped), "{last:?}");
+            for policy in [Inbox, Block] {
+                let refused = may_start_for_owner(policy, last, true);
+                assert_eq!(refused, Err(Blocked::Denied), "{last:?}");
+            }
+        }
+    }
+}
