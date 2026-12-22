@@ -36,7 +36,7 @@ Started 2026-12-21 22:20. Each builder commits only to its own branch and report
 | Piece | Branch | Builder | T3 thread ID ends in |
 |---|---|---|---|
 | Store and core | `mvp/store` | Claude Opus 5.6 | `2e60663a-c262-4cfb-946b-788f57ec04b5` |
-| Runner and agent adapters | `mvp/runner` | Claude Opus 5.6 | `9ca93e16-f834-4938-88d7-7109363e5e26` |
+| Runner and agent adapters | `mvp/runner` at `16f2432` | Claude Opus 5.6. Built and checked. Neon is reviewing it, then merge. | `9ca93e16-f834-4938-88d7-7109363e5e26` |
 | Packs, workflows, extensions | `mvp/packs` at `ff19bd7` | Claude Opus 5.6. Neon asked for [changes](reviews/mvp.md#packs-and-extensions-by-neon-at-ff19bd7). The builder is making them, then merge. | `3b60e5f5-d3ed-4cad-ab77-c483f1a3d67c` |
 | Web client | `mvp/web` at `7aface0` | Claude Opus 5.6. Built on a mock. Astra is reviewing it, then merge. | `677edc4b-5fcd-4d97-b27e-81dd22bc9e92` |
 | Host, stage 1 of 2, started 22:45 | `mvp/host` | Claude Opus 5.6 | see the T3 thread "Host · HTTP, sign-in, MCP bridge, then the join" |
@@ -61,6 +61,9 @@ Notes for the join (Host stage 2):
 - `scripts/check.mjs` needs `mise exec -- npm ci --prefix web` once after the web merge.
 - The Host test must overwrite `web/src/api/fixtures`. They come from the mock now.
 - Look at the Inbox again with real data. Eight identical cards give no sense of what matters most.
+- `orchard mcp` must answer unknown methods such as `server/discover` with an error. A finished run does not prove the agent reached Orchard, so record whether `get_brief` was ever called.
+- `uv` cannot use its cache in the check sandbox, so Orchard's own `check.mjs` needs a prepared cache or a check list without the uv steps.
+- Keep every Orchard folder out of `/tmp`. Pass real paths, never links.
 - Run one check per `run-checks` call, each on a freshly restored copy.
 - `run-checks` needs a clean checkout with its `.git` and a full commit ID.
 
