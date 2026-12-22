@@ -722,6 +722,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "orchard-packs"
+version = "0.1.0"
+dependencies = [
+ "orchard-core",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "orchard-store"
 version = "0.1.0"
 dependencies = [

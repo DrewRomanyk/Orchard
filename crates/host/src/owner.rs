@@ -72,7 +72,7 @@ struct After {
 
 #[derive(Deserialize)]
 struct Of {
-    of: Option<String>,
+    of: String,
 }
 
 pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
@@ -110,7 +110,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         read(
             "/api/phases/{id}/changes",
             async |State(app): Host<D>, Path(id): Given, Query(edits): Query<Of>| {
-                app.desk.changes(&id, edits.of.as_deref()).await.map(Json)
+                app.desk.changes(&id, &edits.of).await.map(Json)
             },
         ),
         change(
@@ -229,7 +229,7 @@ impl Page {
                 return Some((Ok(event), self));
             }
             if beat {
-                return Some((Ok(": still here\n\n".into()), self));
+                return Some((Ok("event: ping\ndata: {}\n\n".into()), self));
             }
             tokio::select! {
                 () = self.visitor.ended() => {}

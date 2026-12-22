@@ -94,6 +94,7 @@ impl WorkerDesk for Desk {
             task: None,
             phase: "Build".into(),
             purpose: "Make it work".into(),
+            proof: "The parser's cases".into(),
             read_only: false,
             design: None,
             last_save: None,

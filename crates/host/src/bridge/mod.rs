@@ -46,10 +46,22 @@ const INVALID_PARAMS: i64 = -32602;
 const INTERNAL_ERROR: i64 = -32603;
 const UNSUPPORTED_VERSION: i64 = -32022;
 
+const METHODS: [&str; 5] = [
+    "initialize",
+    "ping",
+    "server/discover",
+    "tools/list",
+    "tools/call",
+];
+
 type Answer = Result<Value, Value>;
 
 fn error(code: i64, message: &str) -> Value {
     json!({ "code": code, "message": message })
+}
+
+fn no_such_method() -> Value {
+    error(NO_SUCH_METHOD, "Orchard has no such method.")
 }
 
 /// Speak until the client closes the input or stops reading. The caller needs a runtime with
@@ -179,6 +191,10 @@ impl Bridge {
                 error(INVALID_REQUEST, "This `id` is still in use."),
             );
         }
+        // Clients try methods to find out what a server knows, so this is an ordinary answer.
+        if !METHODS.contains(&method) {
+            return self.fail(Some(id), no_such_method());
+        }
         let modern = match self.is_modern(method, &params) {
             Ok(modern) => modern,
             Err(error) => return self.fail(Some(id), error),
@@ -196,15 +212,16 @@ impl Bridge {
                 let result = bridge.call(&params).await?;
                 Ok(if modern { whole(result) } else { result })
             }),
-            _ => self.fail(
-                Some(id),
-                error(NO_SUCH_METHOD, "Orchard has no such method."),
-            ),
+            // It belongs to the other kind of revision.
+            _ => self.fail(Some(id), no_such_method()),
         }
     }
 
     /// Whether a request names its version itself, as the current revision requires.
     fn is_modern(&self, method: &str, params: &Value) -> Result<bool, Value> {
+        if method == "initialize" {
+            return Ok(false);
+        }
         let meta = |name: &str| params["_meta"].get(format!("io.modelcontextprotocol/{name}"));
         match meta("protocolVersion") {
             Some(version) if version != CURRENT => {
@@ -217,7 +234,7 @@ impl Bridge {
                 "`_meta` needs `io.modelcontextprotocol/clientCapabilities`.",
             )),
             Some(_) => Ok(true),
-            None if matches!(method, "initialize" | "ping") => Ok(false),
+            None if method == "ping" => Ok(false),
             None if self.greeted.load(Ordering::Relaxed) => Ok(false),
             None => Err(error(
                 INVALID_PARAMS,

@@ -1,0 +1,287 @@
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    Checked, Invalid, Loaded, check_format, check_line, check_list, check_name, check_version,
+    ensure, files::Folder, load_all, not_null, object, same_name,
+};
+
+/// Every design has these.
+const REQUIRED_SECTIONS: [&str; 3] = ["Outcome", "Acceptance", "Scope"];
+/// Protected as well, in a design that has them.
+const OPTIONAL_SECTIONS: [&str; 4] = ["Money", "Permissions", "Personal data", "Release"];
+
+const MOST_SKILLS: usize = 64;
+const MOST_WORKFLOWS: usize = 32;
+const MOST_PHASES: usize = 12;
+
+/// Text that is ready to hand out. Later changes on disk do not reach it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pack {
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub skills: Vec<Skill>,
+    pub workflows: Vec<Workflow>,
+    lead_skill: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Skill {
+    pub name: String,
+    pub description: String,
+    /// The whole `SKILL.md`.
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Workflow {
+    /// Pack and folder, such as `engineering/build-a-change`.
+    pub id: String,
+    pub version: String,
+    pub name: String,
+    pub description: String,
+    pub design_template: String,
+    pub phases: Vec<Phase>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Phase {
+    pub name: String,
+    pub purpose: String,
+    pub read_only: bool,
+    pub skills: Vec<String>,
+    /// What has to be shown before the phase can end.
+    pub proof: String,
+}
+
+/// Everything a task needs from a workflow. Save it with the task and never look at the pack
+/// again, so a new version of the pack cannot change work that has begun.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub pack: String,
+    pub pack_version: String,
+    pub workflow: Workflow,
+    /// The skills its phases name, with their text.
+    pub skills: Vec<Skill>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PackFile {
+    format: u32,
+    name: String,
+    version: String,
+    description: String,
+    skills: Vec<String>,
+    workflows: Vec<String>,
+    #[serde(default, deserialize_with = "not_null")]
+    lead_skill: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkflowFile {
+    version: String,
+    name: String,
+    description: String,
+    phases: Vec<Phase>,
+}
+
+pub fn load_packs(folders: &[PathBuf]) -> Loaded<Pack> {
+    load_all(folders, Pack::load, |pack| &pack.name)
+}
+
+impl Pack {
+    pub fn load(folder: &Path) -> Result<Self, Invalid> {
+        let folder = Folder::open(folder)?;
+        let text = folder.text("pack.json")?;
+        let file: PackFile = object(&text)
+            .and_then(|file| check_pack(&file).map(|()| file))
+            .map_err(|why| folder.invalid("pack.json", why))?;
+        let skills = file.skills.iter().map(|name| load_skill(&folder, name));
+        let skills = skills.collect::<Result<Vec<_>, _>>()?;
+        let mut workflows: Vec<Workflow> = Vec::new();
+        for id in &file.workflows {
+            let new = load_workflow(&folder, &file, id)?;
+            if workflows.iter().any(|old| same_name(&old.name, &new.name)) {
+                let why = format!("another workflow is already called {:?}", new.name);
+                return Err(folder.invalid(&format!("workflows/{id}"), why));
+            }
+            workflows.push(new);
+        }
+        Ok(Self {
+            name: file.name,
+            version: file.version,
+            description: file.description,
+            skills,
+            workflows,
+            lead_skill: file.lead_skill,
+        })
+    }
+
+    /// `None` if this pack has no such workflow.
+    pub fn snapshot(&self, workflow: &str) -> Option<Snapshot> {
+        let workflow = self.workflows.iter().find(|w| w.id == workflow)?;
+        let named = |skill: &&Skill| {
+            let mut phases = workflow.phases.iter();
+            phases.any(|phase| phase.skills.contains(&skill.name))
+        };
+        Some(Snapshot {
+            pack: self.name.clone(),
+            pack_version: self.version.clone(),
+            workflow: workflow.clone(),
+            skills: self.skills.iter().filter(named).cloned().collect(),
+        })
+    }
+
+    /// The skill meant for a project's Lead. Naming one gives the Lead nothing but text.
+    pub fn lead_skill(&self) -> Option<&Skill> {
+        let name = self.lead_skill.as_ref()?;
+        self.skills.iter().find(|skill| skill.name == *name)
+    }
+}
+
+fn check_pack(file: &PackFile) -> Checked {
+    check_format(file.format)?;
+    check_name("name", &file.name)?;
+    check_version(&file.version)?;
+    check_line("description", &file.description, 1024)?;
+    check_list("skills", &file.skills, MOST_SKILLS)?;
+    check_list("workflows", &file.workflows, MOST_WORKFLOWS)?;
+    for name in &file.skills {
+        check_name("skill", name)?;
+    }
+    for name in &file.workflows {
+        check_name("workflow", name)?;
+    }
+    match &file.lead_skill {
+        Some(lead) => ensure(file.skills.contains(lead), || {
+            format!("leadSkill {lead:?} is not one of this pack's skills")
+        }),
+        None => Ok(()),
+    }
+}
+
+fn load_skill(folder: &Folder, name: &str) -> Result<Skill, Invalid> {
+    let path = format!("skills/{name}/SKILL.md");
+    folder.holds_only(&format!("skills/{name}"), &["SKILL.md"])?;
+    let text = folder.text(&path)?;
+    let invalid = |why: String| folder.invalid(&path, why);
+    let (found, description) = front_matter(&text).ok_or_else(|| {
+        let why = "needs a name, a quoted one-line description and instructions";
+        invalid(why.into())
+    })?;
+    ensure(found == name, || {
+        format!("is named {found:?} in a folder named {name:?}")
+    })
+    .and_then(|()| check_line("description", &description, 1024))
+    .map_err(invalid)?;
+    Ok(Skill {
+        name: name.into(),
+        description,
+        text,
+    })
+}
+
+fn front_matter(text: &str) -> Option<(&str, String)> {
+    let (name, rest) = text
+        .strip_prefix("---\nname: ")?
+        .split_once("\ndescription: ")?;
+    let (description, body) = rest.split_once("\n---\n")?;
+    let description = serde_json::from_str(description).ok()?;
+    (!body.trim().is_empty()).then_some((name, description))
+}
+
+fn load_workflow(folder: &Folder, pack: &PackFile, name: &str) -> Result<Workflow, Invalid> {
+    let inside = format!("workflows/{name}");
+    folder.holds_only(&inside, &["workflow.json", "design.md"])?;
+    let (recipe, design) = (
+        format!("{inside}/workflow.json"),
+        format!("{inside}/design.md"),
+    );
+    let file: WorkflowFile = object(&folder.text(&recipe)?)
+        .and_then(|file| check_workflow(&file, &pack.skills).map(|()| file))
+        .map_err(|why| folder.invalid(&recipe, why))?;
+    let design_template = folder.text(&design)?;
+    check_design(&design_template).map_err(|why| folder.invalid(&design, why))?;
+    Ok(Workflow {
+        id: format!("{}/{name}", pack.name),
+        version: file.version,
+        name: file.name,
+        description: file.description,
+        design_template,
+        phases: file.phases,
+    })
+}
+
+fn check_workflow(file: &WorkflowFile, skills: &[String]) -> Checked {
+    check_version(&file.version)?;
+    check_line("name", &file.name, 60)?;
+    check_line("description", &file.description, 1024)?;
+    ensure(!file.phases.is_empty(), || "phases is empty".into())?;
+    let names: Vec<_> = file.phases.iter().map(|phase| phase.name.clone()).collect();
+    check_list("phases", &names, MOST_PHASES)?;
+    for phase in &file.phases {
+        check_line("phase name", &phase.name, 60)?;
+        let field = |field| format!("{field} of phase {:?}", phase.name);
+        check_line(&field("purpose"), &phase.purpose, 2000)?;
+        check_line(&field("proof"), &phase.proof, 1000)?;
+        check_list(&field("skills"), &phase.skills, MOST_SKILLS)?;
+        if let Some(missing) = phase.skills.iter().find(|s| !skills.contains(s)) {
+            let field = field("skills");
+            return Err(format!(
+                "{field} names {missing:?}, which this pack does not list"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Later edits are compared by section, so a protected heading must be written exactly one way.
+fn check_design(text: &str) -> Checked {
+    let mut seen = Vec::new();
+    let mut above = "";
+    for line in text.lines() {
+        ensure(above.trim().is_empty() || !is_underline(line), || {
+            format!("{above:?} is underlined. Write a heading with #, or leave an empty line")
+        })?;
+        above = line;
+        let trimmed = line.trim();
+        ensure(
+            !trimmed.starts_with("```") && !trimmed.starts_with("~~~"),
+            || "has a code block, which could hide a heading".into(),
+        )?;
+        if !trimmed.starts_with('#') {
+            continue;
+        }
+        let title = trimmed.trim_matches('#').trim();
+        let mut protected = REQUIRED_SECTIONS.iter().chain(&OPTIONAL_SECTIONS);
+        let Some(name) = protected.find(|name| name.eq_ignore_ascii_case(title)) else {
+            continue;
+        };
+        ensure(line == format!("## {name}"), || {
+            format!("{line:?} must be written \"## {name}\"")
+        })?;
+        ensure(!seen.contains(name), || {
+            format!("has the section {name} twice")
+        })?;
+        seen.push(*name);
+    }
+    match REQUIRED_SECTIONS.iter().find(|name| !seen.contains(name)) {
+        Some(missing) => Err(format!("needs a section \"## {missing}\"")),
+        None => Ok(()),
+    }
+}
+
+/// Below text, Markdown makes a heading of this. It joins all lines above it into the title, so
+/// no single line has to show a protected name.
+fn is_underline(line: &str) -> bool {
+    let line = line.trim();
+    let only = |c| line.chars().all(|found| found == c);
+    !line.is_empty() && (only('-') || only('='))
+}

@@ -355,6 +355,50 @@ async fn the_current_revision_needs_no_handshake() {
     assert_eq!(refused["error"]["code"], -32602);
 }
 
+/// Codex and Antigravity open with a question of the newest revision before the handshake. If the
+/// bridge stopped there, the agent would silently work without Orchard.
+#[tokio::test]
+async fn a_client_that_probes_first_still_gets_the_tools() {
+    let host = host();
+    let newest = |version: &str| {
+        json!({"_meta": {
+            "io.modelcontextprotocol/protocolVersion": version,
+            "io.modelcontextprotocol/clientCapabilities": {},
+        }})
+    };
+    for (method, params, code) in [
+        ("server/discover", json!({}), -32602),
+        ("server/discover", json!(null), -32602),
+        ("server/discover", newest("2999-01-01"), -32022),
+        ("server/unheard-of", json!({}), -32601),
+        ("server/unheard-of", newest("2026-07-28"), -32601),
+        ("server/unheard-of", newest("2999-01-01"), -32601),
+    ] {
+        let mut bridge = Bridge::start(&host.run_file(WORKER));
+        let refused = bridge.ask(json!(0), method, params.clone()).await;
+        assert_eq!(
+            refused["error"]["code"], code,
+            "{method} {params}: {refused}"
+        );
+        assert!(refused["error"]["message"].is_string());
+        bridge.greet("2025-06-18").await;
+        let unknown = bridge.ask(json!(1), method, json!({})).await;
+        assert_eq!(unknown["error"]["code"], -32601, "{unknown}");
+        let list = bridge.ask(json!(2), "tools/list", json!({})).await;
+        assert_eq!(names(&list).len(), 7);
+        assert!(!bridge.call("get_brief", json!({})).await.1);
+    }
+    // A probe that is answered leaves both ways open.
+    let mut bridge = Bridge::start(&host.run_file(WORKER));
+    let found = bridge
+        .ask(json!(0), "server/discover", newest("2026-07-28"))
+        .await;
+    assert_eq!(found["result"]["resultType"], "complete");
+    bridge.greet("2025-11-25").await;
+    let list = bridge.ask(json!(1), "tools/list", json!({})).await;
+    assert_eq!(names(&list).len(), 7);
+}
+
 #[tokio::test]
 async fn garbage_gets_a_clean_error_and_the_bridge_goes_on() {
     let host = host();

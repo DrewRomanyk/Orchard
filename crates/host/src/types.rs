@@ -135,6 +135,7 @@ sent! {
         task_id: Id,
         name: String,
         purpose: String,
+        proof: String,
         read_only: bool,
         status: PhaseStatus,
         base_moved: bool,
@@ -158,6 +159,7 @@ sent! {
         account_id: Id,
         started_at: String,
         publication: i64,
+        revision: i64,
         ; ended_at: String, ending: Ending, detail: String, set_aside: SetAside,
     }
 
@@ -179,6 +181,7 @@ sent! {
         id: Id,
         commit: String,
         publication: i64,
+        revision: i64,
         summary: String,
         gaps: Vec<String>,
         at: String,
@@ -206,6 +209,7 @@ sent! {
         attempts: Vec<String>,
         options: Vec<HelpOption>,
         publication: i64,
+        revision: i64,
         account: String,
         asked_at: String,
         ;
@@ -268,6 +272,7 @@ sent! {
     struct Workflow {
         id: Id,
         name: String,
+        version: String,
         description: String,
         design_template: String,
         phases: Vec<WorkflowPhase>,
@@ -276,11 +281,14 @@ sent! {
     struct WorkflowPhase {
         name: String,
         purpose: String,
+        proof: String,
         read_only: bool,
         skills: Vec<String>,
     }
 
     struct LogLine { n: i64, at: String, kind: LogKind, text: String, }
+
+    struct Changes { from: String, to: String, files: Vec<FileChange>, more: i64, }
 
     struct FileChange { path: String, added: i64, removed: i64, ; patch: String, }
 
@@ -377,10 +385,13 @@ received! {
         result_id: Id,
         commit: String,
         publication: i64,
+        checks: Vec<CheckShown>,
         despite_checks: Option<bool>,
         decision: Verdict,
         note: Option<String>,
     }
+
+    struct CheckShown { name: String, state: CheckState, }
 
     struct Reopen { request_id: RequestId, result_id: Id, note: String, }
 

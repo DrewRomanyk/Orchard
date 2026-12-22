@@ -49,11 +49,11 @@ desk! {
         task(task: &str) -> Task;
         design_revision(task: &str, revision: i64) -> DesignRevision;
         phase_log(phase: &str, after: i64) -> Vec<LogLine>;
-        /// `of` is the ref of one set of unfinished edits. Without it, the current save.
-        changes(phase: &str, of: Option<&str>) -> Vec<FileChange>;
+        /// `of` is one exact commit or one ref of unfinished edits.
+        changes(phase: &str, of: &str) -> Changes;
         wordings(request: &str) -> Vec<HelpRequest>;
         lead_log(project: &str, after: i64) -> Vec<LogLine>;
-        lead_notes(project: &str) -> Vec<FileChange>;
+        lead_notes(project: &str) -> Changes;
         accounts() -> Vec<Account>;
         packs() -> Vec<Pack>;
 
@@ -141,6 +141,8 @@ told! {
         task: Option<BriefTask>,
         phase: String,
         purpose: String,
+        /// What must be shown before the phase can finish.
+        proof: String,
         read_only: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         design: Option<ApprovedDesign>,

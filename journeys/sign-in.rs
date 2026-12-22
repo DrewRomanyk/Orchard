@@ -327,7 +327,7 @@ async fn no_credential_works_on_the_other_side() {
         let path = path
             .replace("{revision}", "1")
             .replace("{tool}", "get_brief");
-        let path = path.replace("{id}", "x");
+        let path = path.replace("{id}", "x") + "?of=c1";
         let ask = async |headers: &[(&'static str, String)]| {
             host.ask(method.as_str(), &path, headers, "{}").await
         };
@@ -383,7 +383,7 @@ async fn no_credential_works_on_the_other_side() {
         let path = path
             .replace("{revision}", "1")
             .replace("{tool}", "get_brief");
-        let path = path.replace("{id}", "x");
+        let path = path.replace("{id}", "x") + "?of=c1";
         let headers = match access {
             Access::Worker => vec![
                 ("Host", host.address()),
@@ -422,6 +422,7 @@ async fn unknown_addresses_and_methods_are_refused_plainly() {
     for path in [
         "/api/tasks/x/design/none",
         "/api/phases/x/log?after=x",
+        "/api/phases/x/changes",
         "/api/tasks/%ff",
     ] {
         let answer = host.ask("GET", path, &signed, "").await;
@@ -681,8 +682,8 @@ async fn event_streams_are_limited_beat_and_end_with_the_session() {
         sleep(Duration::from_millis(50)).await;
     }
     one.next().await;
-    one.until(": still here\n\n").await;
-    one.until(": still here\n\n").await;
+    one.until("event: ping\ndata: {}\n\n").await;
+    one.until("event: ping\ndata: {}\n\n").await;
 
     let other = host.signed(&host.sign_in().await);
     host.ask("DELETE", "/api/session", &signed, "").await;

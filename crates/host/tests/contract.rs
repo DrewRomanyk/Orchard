@@ -26,6 +26,7 @@ fn run() -> Run {
         account_id: s("codex"),
         started_at: s(AT),
         publication: 3,
+        revision: 1,
         ended_at: None,
         ending: None,
         detail: None,
@@ -68,6 +69,7 @@ fn request() -> HelpRequest {
             consequence: s("Fewer interruptions."),
         }],
         publication: 3,
+        revision: 1,
         account: s("Codex"),
         asked_at: s(AT),
         lead_note: None,
@@ -109,6 +111,7 @@ fn phase() -> Phase {
         task_id: s("t-1"),
         name: s("Build"),
         purpose: s("Make it work"),
+        proof: s("The cases"),
         read_only: false,
         status: PhaseStatus::Ready,
         base_moved: false,
@@ -132,6 +135,7 @@ fn result(decision: Option<ResultVerdict>) -> PhaseResult {
         id: s("r-1"),
         commit: s("c1"),
         publication: 3,
+        revision: 1,
         summary: s("Done."),
         gaps: vec![s("Windows")],
         at: s(AT),
@@ -318,11 +322,13 @@ fn pack() -> Pack {
         workflows: vec![Workflow {
             id: s("engineering/build"),
             name: s("Build a change"),
+            version: s("0.1.0"),
             description: s("From design to review"),
             design_template: s("# Outcome"),
             phases: vec![WorkflowPhase {
                 name: s("Build"),
                 purpose: s("Make it work"),
+                proof: s("The cases"),
                 read_only: false,
                 skills: vec![s("review")],
             }],
@@ -427,6 +433,13 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "FileChange",
         vec![json(&change(None)), json(&change(Some(s("+x"))))],
     );
+    let changes = Changes {
+        from: s("c0"),
+        to: s("c1"),
+        files: vec![change(None), change(Some(s("+x")))],
+        more: 3,
+    };
+    add("Changes", vec![json(&changes)]);
     add(
         "Refusal",
         all(Problem::ALL, |error| json(&Refusal::new(error, "No."))),
@@ -486,7 +499,7 @@ fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "ResultDecision",
             json!({"requestId": "1", "resultId": "r", "commit": "c",
-            "publication": 1, "despiteChecks": true, "decision": "send_back", "note": "n"}),
+            "publication": 1, "checks": [{"name": "test", "state": "fail"}], "despiteChecks": true, "decision": "send_back", "note": "n"}),
         ),
         (
             "Answer",
