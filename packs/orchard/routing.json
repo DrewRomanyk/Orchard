@@ -1,0 +1,14 @@
+{
+  "work-on-orchard": {
+    "select": "Orchard gave you the Implement phase of a task in the Orchard repository.",
+    "avoid": "Another project's worker wants to know which library to pick."
+  },
+  "extend-orchard": {
+    "select": "Write a workflow for dependency updates that Orchard can load.",
+    "avoid": "Fix the loader in Orchard that rejects a valid workflow."
+  },
+  "project-lead": {
+    "select": "A worker in your project asks which of two test folders to use.",
+    "avoid": "You are the worker and need an answer before you can go on."
+  }
+}

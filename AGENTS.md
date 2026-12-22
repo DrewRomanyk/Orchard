@@ -24,6 +24,7 @@ Build a design-led, portable engineering system. Start from the accepted journey
 ## Nested Context
 
 - [Engineering pack](packs/engineering/AGENTS.md) for skill triggers, boundaries and evaluation.
+- [Orchard pack](packs/orchard/AGENTS.md) for skills about this repository, its formats and the project Lead.
 
 ## Start here
 
