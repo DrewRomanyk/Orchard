@@ -6,7 +6,7 @@ use orchard_store::{TaskView, Worker};
 use super::{Orchard, Reply, SPACE, nothing_here, show};
 use crate::{
     desk::{ApprovedDesign, Brief, BriefTask, EarlierResult, SkillToRead},
-    types::Save,
+    types::{Problem, Refusal, Save},
 };
 
 /// The pack skill about Orchard's tools. Every worker gets it.
@@ -115,6 +115,18 @@ impl Orchard {
         loaded.ready
     }
 
+    /// Orchard's own pack. Skills of the same name in other packs say nothing about Orchard.
+    pub(super) fn own_pack(&self) -> Reply<Pack> {
+        let loaded = load_packs(std::slice::from_ref(&self.options.own_pack));
+        loaded.ready.into_iter().next().ok_or_else(|| {
+            let message = format!(
+                "Orchard's own pack in {} cannot be read. Nothing starts without it.",
+                self.options.own_pack.display()
+            );
+            Refusal::new(Problem::Failed, message)
+        })
+    }
+
     pub(super) async fn task_view(&self, task: &str) -> Reply<TaskView> {
         let task = self.store.task(SPACE, task).await?;
         task.ok_or_else(|| nothing_here("task"))
@@ -152,10 +164,7 @@ impl Orchard {
             at: save.at,
         });
         let Some(task) = &standing.task else {
-            let skill = self
-                .packs()
-                .iter()
-                .find_map(|p| p.lead_skill().map(to_read));
+            let skill = self.own_pack()?.lead_skill().map(to_read);
             let files = self.places.readable(worker);
             return Ok(Brief {
                 project: project.name,

@@ -140,9 +140,9 @@ impl Orchard {
         let tasks = self.store.tasks(SPACE).await?;
         let task = tasks.into_iter().find(|t| t.id == task);
         let task = task.ok_or_else(|| super::nothing_here("task"))?;
-        let phase = task.phases.iter().find(|p| p.id == phase);
-        let phase = phase.ok_or_else(|| super::nothing_here("phase"))?;
-        let (task, phase) = show::branch_parts(&task.id, &task.title, &phase.name);
+        let position = task.phases.iter().position(|p| p.id == phase);
+        let position = position.ok_or_else(|| super::nothing_here("phase"))?;
+        let (task, phase) = show::branch_parts(&task, position);
         Ok(Branch::new(&places::name(&task)?, &places::name(&phase)?))
     }
 

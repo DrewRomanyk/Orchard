@@ -426,13 +426,10 @@ impl OwnerDesk for Orchard {
         let packs = Self::packs(self);
         let snapshot = packs.iter().find_map(|pack| pack.snapshot(&new.workflow));
         let mut snapshot = snapshot.ok_or_else(|| nothing_here("workflow"))?;
-        let skills = packs.iter().flat_map(|pack| &pack.skills);
-        snapshot.skills.extend(
-            skills
-                .filter(|skill| skill.name == brief::FOR_WORKERS)
-                .take(1)
-                .cloned(),
-        );
+        let own = self.own_pack()?.skills.into_iter();
+        let own = own.filter(|skill| skill.name == brief::FOR_WORKERS);
+        snapshot.skills.retain(|s| s.name != brief::FOR_WORKERS);
+        snapshot.skills.extend(own);
         let text = serde_json::to_string(&snapshot).expect("a workflow is JSON");
         let Snapshot { workflow, .. } = &snapshot;
         let phases: Vec<_> = (workflow.phases.iter())

@@ -253,12 +253,17 @@ impl Orchard {
     /// `point` names a place in the program where it kills itself with SIGKILL.
     pub fn start_and_die_at(place: &Place, point: Option<&str>) -> Self {
         let (data, scripts) = (place.data(), place.scripts());
-        let own = [
+        let packs = place.path("packs");
+        let mut own = vec![
             "--data".as_ref(),
             data.as_os_str(),
             "--stand-in".as_ref(),
             scripts.as_os_str(),
         ];
+        // Packs of the owner's own, if a case wrote any.
+        if packs.is_dir() {
+            own.extend(["--packs".as_ref(), packs.as_os_str()]);
+        }
         Self::serve(&own, point)
     }
 

@@ -1,6 +1,6 @@
 //! What the store knows, in the words of the contract. Nothing here decides anything.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
     AccountKind as Plan, Budget as Spending,
@@ -138,7 +138,7 @@ fn phase(view: &store::TaskView, position: usize, around: &Around) -> Phase {
             _ => None,
         },
         branch: (!full.read_only && !full.runs.is_empty())
-            .then(|| branch_name(&view.summary.id, &view.summary.title, &line.name)),
+            .then(|| branch_name(&view.summary, position)),
         base_moved: first
             .zip(around.head.as_ref())
             .is_some_and(|(first, head)| base_commit.is_some() && first != head),
@@ -575,24 +575,38 @@ pub fn slug(text: &str, most: usize) -> String {
 }
 
 /// The two parts of a phase's branch. The task's ID comes first, because titles repeat.
-pub fn branch_parts(task: &str, title: &str, phase: &str) -> (String, String) {
-    let title = slug(title, 40);
-    let task = if title.is_empty() {
-        task.into()
-    } else {
-        format!("{task}-{title}")
-    };
-    let phase = slug(phase, 40);
-    let phase = if phase.is_empty() {
-        "phase".into()
-    } else {
-        phase
-    };
-    (task, phase)
+pub fn branch_parts(task: &store::TaskSummary, position: usize) -> (String, String) {
+    let names = task.phases.iter().map(|phase| &*phase.name);
+    let phase = phase_parts(names).swap_remove(position);
+    (task_part(&task.id, &task.title), phase)
 }
 
-fn branch_name(task: &str, title: &str, phase: &str) -> String {
-    let (task, phase) = branch_parts(task, title, phase);
+fn task_part(id: &str, title: &str) -> String {
+    let title = slug(title, 40);
+    if title.is_empty() {
+        id.into()
+    } else {
+        format!("{id}-{title}")
+    }
+}
+
+/// Two names can look the same without their signs. Then all of them get their position too.
+fn phase_parts<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut names: Vec<_> = names.map(|name| slug(name, 40)).collect();
+    for name in names.iter_mut().filter(|name| name.is_empty()) {
+        *name = "phase".into();
+    }
+    let alone = names.iter().collect::<BTreeSet<_>>().len() == names.len();
+    if !alone {
+        for (position, name) in (1..).zip(&mut names) {
+            *name = format!("{name}-{position}");
+        }
+    }
+    names
+}
+
+fn branch_name(task: &store::TaskSummary, position: usize) -> String {
+    let (task, phase) = branch_parts(task, position);
     format!("orchard/{task}-{phase}")
 }
 
@@ -771,10 +785,23 @@ mod tests {
             ("  Ünïcode & more!  ", "t4-n-code-more"),
             ("日本語", "t4"),
         ] {
-            assert_eq!(branch_parts("t4", title, "Build").0, expected);
+            assert_eq!(task_part("t4", title), expected);
         }
-        let long = branch_parts("t4", &"word ".repeat(40), "???");
-        assert!(long.0.len() < 60 && !long.0.ends_with('-'), "{long:?}");
-        assert_eq!(long.1, "phase");
+        let long = task_part("t4", &"word ".repeat(40));
+        assert!(long.len() < 60 && !long.ends_with('-'), "{long:?}");
+    }
+
+    #[test]
+    fn no_two_phases_of_a_task_share_a_branch() {
+        let parts = |names: &[&str]| phase_parts(names.iter().copied());
+        assert_eq!(parts(&["Build", "???"]), ["build", "phase"]);
+        let alike = parts(&["Build!", "Build 2", "Build?", "建てる", "見る"]);
+        let expected = ["build-1", "build-2-2", "build-3", "phase-4", "phase-5"];
+        assert_eq!(alike, expected);
+        let long = "word ".repeat(40);
+        let [one, two] = &parts(&[&long, &format!("{long}!")])[..] else {
+            panic!("two names")
+        };
+        assert_ne!(one, two);
     }
 }

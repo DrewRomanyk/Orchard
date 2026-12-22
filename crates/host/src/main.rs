@@ -210,6 +210,7 @@ async fn host(
         data: data.path().into(),
         program: env::current_exe()?.canonicalize()?,
         packs: serve.packs.clone(),
+        own_pack: in_checkout("packs/orchard"),
         run_checks: in_checkout("extensions/run-checks"),
         path,
         stand_in: serve.stand_in.clone(),
