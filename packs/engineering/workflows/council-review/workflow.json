@@ -1,0 +1,35 @@
+{
+  "version": "0.1.0",
+  "name": "Council review",
+  "description": "Several independent reviews of one important decision or change, then one answer. Not for routine work. Changes no files.",
+  "phases": [
+    {
+      "name": "Check the evidence",
+      "purpose": "Prepare the exact thing under review. Write down its full commit and any design revision, the decision to be made and who makes it, the acceptance cases, and one example that would prove the proposal wrong. Run the cheap checks first and record their real output, including failures and anything that could not run. If a required check already fails, say the review should wait for a repair, unless that failure is the question. Give no opinion on the proposal, because the reviewers must not inherit one.",
+      "readOnly": true,
+      "skills": ["verify"],
+      "proof": "One commit or revision that every reviewer will use, the decision in one sentence, the output of each check, and a list of missing evidence."
+    },
+    {
+      "name": "Challenge the behavior",
+      "purpose": "First of two independent reviews. Judge only whether it does what its user needs and stays correct when things fail: a crash, a repeat, two at once, stale or hostile input. Form your view from the acceptance cases and the evidence before reading the author's reasons. Reproduce your strongest objection. Do not look for or repeat another reviewer's opinion.",
+      "readOnly": true,
+      "skills": ["council", "review"],
+      "proof": "Approve, Request changes or Blocked for the pinned commit, with the strongest counterexample, its consequence, how it was reproduced, and the condition that would change the verdict."
+    },
+    {
+      "name": "Challenge the design",
+      "purpose": "Second of two independent reviews. Judge only whether this is the right shape to live with: who owns each rule, what is duplicated, what a simpler version would lose, what is hard to undo, and who gains access or authority they should not have. Work from the pinned commit and the evidence. Do not look for or repeat another reviewer's opinion.",
+      "readOnly": true,
+      "skills": ["council", "review"],
+      "proof": "Approve, Request changes or Blocked for the pinned commit, with the strongest counterexample, its consequence, where it can be seen, and the condition that would change the verdict."
+    },
+    {
+      "name": "Resolve",
+      "purpose": "Turn the two reviews into one answer for the owner. Reproduce every blocking claim yourself. Merge duplicates, and keep a disagreement visible with both reasons. One reproduced blocker outweighs any number of approvals, and votes never replace a missing check. If a review is missing or both came from the same model, say so. Decide nothing for the owner and repair nothing.",
+      "readOnly": true,
+      "skills": ["council"],
+      "proof": "One recommendation for the pinned commit. Every finding is marked reproduced, not reproduced or still open, with its source. The remaining choices for the owner are listed with a safe default."
+    }
+  ]
+}

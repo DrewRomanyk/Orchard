@@ -28,6 +28,7 @@ Use the [council workflow](workflows/council.md) for requested multi-review work
 ## Authoring and evaluation
 
 - Put the user's likely request, desired outcome and nearest exclusion in the standard description field. Start with “Use when”. Keep each method self-contained.
+- List every skill and workflow folder in [pack.json](pack.json). A folder under workflows is a [recipe Orchard can load](../../contracts/pack/README.md). The Markdown files beside them are manual guides. Raise a workflow's version when its text changes.
 - Keep the folder and skill name identical. Add one positive prompt and one near miss to [routing.json](routing.json). The local check verifies metadata and case coverage.
 - In skill instructions, reserve backticked lowercase names with optional hyphens for handoffs to other skills. Use plain text for ordinary words. Keep relative Markdown links inside the installed archive. The pack check resolves both after renaming review.
 - To test actual selection, load this pack in an isolated profile without conflicting names. Give each prompt separately without naming its expected skill. Record chosen skills and false activations by harness and version. A near miss may choose a different skill or none.
