@@ -222,6 +222,7 @@ fn the_host_reads_what_the_client_sends() {
             "Reopen" => reads::<Reopen>(name, &body, required),
             "ResultDecision" => reads::<ResultDecision>(name, &body, required),
             "Answer" => reads::<Answer>(name, &body, required),
+            "AskLead" => reads::<AskLead>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),
             other => panic!("{other} is not read"),
         }

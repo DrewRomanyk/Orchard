@@ -269,6 +269,7 @@ pub fn lead(status: LeadStatus) -> Lead {
         starts_itself: true,
         status,
         left: 9,
+        needs_review: status == LeadStatus::Stopped,
         run: working.then(run),
         detail: working.then(|| s("It is busy.")),
     }
@@ -385,6 +386,11 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "Answer",
             json!({"requestId": "1", "version": 1, "publication": 1, "responseId": "a",
             "note": "n"}),
+        ),
+        (
+            "AskLead",
+            json!({"requestId": "1", "version": 1, "accountId": "codex", "generation": 2,
+            "reviewed": true}),
         ),
     ])
 }

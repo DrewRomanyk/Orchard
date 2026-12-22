@@ -43,6 +43,8 @@ export interface Lead {
   run?: Run;
   /** Questions it may still take before the owner acts on the project. */
   left: number;
+  /** Its last run did not end normally, so asking it needs the owner to say they looked at it. */
+  needsReview: boolean;
   /** Why a question would skip the Lead now, in plain words. */
   detail?: string;
 }
@@ -354,7 +356,7 @@ export interface Refusal {
  * POST   /api/requests/:id/answer Answer → Task        Also corrects the Lead's interpretation
  * GET    /api/requests/:id/wordings        HelpRequest[], oldest first
  * POST   /api/requests/:id/take  {version} → Task    The owner takes it over from the Lead
- * POST   /api/requests/:id/ask-lead {version, accountId} → Task Starts the Lead for it, on the owner's tap
+ * POST   /api/requests/:id/ask-lead AskLead → Task     Starts the Lead for it, on the owner's tap
  * POST   /api/projects/:id/lead  SetLead → Project
  * POST   /api/projects/:id/lead/stop {generation} → Project
  * GET    /api/projects/:id/lead/log?after=n LogLine[]
@@ -463,4 +465,13 @@ export interface Answer extends Command {
   /** Absent for "none of these", which needs a note. */
   responseId?: Id;
   note?: string;
+}
+
+export interface AskLead extends Command {
+  version: number;
+  accountId: Id;
+  /** The Lead's newest run on screen, or 0. */
+  generation: number;
+  /** The owner looked at what that run did. */
+  reviewed: boolean;
 }

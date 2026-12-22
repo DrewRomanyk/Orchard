@@ -87,6 +87,7 @@ sent! {
         starts_itself: bool,
         status: LeadStatus,
         left: i64,
+        needs_review: bool,
         ; run: Run, detail: String,
     }
 
@@ -414,7 +415,13 @@ received! {
 
     struct Take { request_id: RequestId, version: i64, }
 
-    struct AskLead { request_id: RequestId, version: i64, account_id: Id, }
+    struct AskLead {
+        request_id: RequestId,
+        version: i64,
+        account_id: Id,
+        generation: i64,
+        reviewed: bool,
+    }
 
     struct SetBudget { request_id: RequestId, budget: BudgetChoice, was: Budget, }
 }
