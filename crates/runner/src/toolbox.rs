@@ -589,7 +589,8 @@ mod tests {
         let path = of(&[
             "~/link/bin",
             "~/missing",
-            "bin",
+            // Exists where tests start.
+            "src",
             "~/open/bin",
             "~/secret",
             "/usr/bin",

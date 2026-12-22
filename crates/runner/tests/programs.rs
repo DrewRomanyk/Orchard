@@ -166,8 +166,9 @@ fn the_usual_programs_run_in_the_sandbox_of_codex() {
     let output = start(launch.unwrap().unwrap());
     let said = String::from_utf8_lossy(&output.stdout);
     assert_eq!(said, "0,0,ENOENT\n", "{}", assignment.path);
-    // Complaints of Apple's shims and of git would come here.
-    let args = ["-c".into(), "git status --short >&2".into()];
+    // Complaints of Apple's shims, of git and of a Node with nothing but a path would come here.
+    let quiet = "git status --short >&2; exec /usr/bin/env -i PATH=\"$PATH\" node -e 0";
+    let args = ["-c".into(), quiet.into()];
     let launch = codex.inside(&assignment, "/bin/sh".as_ref(), &args);
     let output = start(launch.unwrap().unwrap());
     assert_eq!(String::from_utf8_lossy(&output.stderr), "");
