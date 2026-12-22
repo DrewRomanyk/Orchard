@@ -428,6 +428,16 @@ async fn a_check_result_stays_with_its_own_commit_and_output() -> Result<()> {
         .end_check(on("c2"), second, CheckState::Pass, "Hush.");
     assert!(ended.await?);
     assert_eq!(told().await?, [["pass", "c2", "Hush."].map(str::to_owned)]);
+
+    // It runs again and nobody knows how that ended. What it printed is not from the pass.
+    let seen = [("test".to_owned(), CheckState::Pass, second)];
+    done(desk.one.rerun_checks(tap(), &build, "c2", &seen).await?);
+    let third = desk.one.start_check(on("c2")).await?.unwrap();
+    let ended = desk
+        .one
+        .end_check(on("c2"), third, CheckState::Unknown, "Lost.");
+    assert!(ended.await?);
+    assert_eq!(told().await?, [["pass", "c2", ""].map(str::to_owned)]);
     Ok(())
 }
 
