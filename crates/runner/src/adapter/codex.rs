@@ -3,8 +3,8 @@ use std::{path::PathBuf, time::Duration};
 use serde_json::Value;
 
 use super::{
-    Adapter, Assignment, Availability, Ending, Exit, Failure, Kind, LineKind, LogLine, Reader,
-    Stream, at, check, environment, failure, installed, probe, ran, text,
+    Adapter, Assignment, Availability, Ending, Exit, Kind, LineKind, LogLine, Reader, Stream,
+    Trouble, at, check, environment, failure, installed, probe, ran, text,
 };
 use crate::{error::Result, run::Launch};
 
@@ -172,7 +172,7 @@ impl Adapter for Codex {
 #[derive(Default)]
 struct CodexReader {
     ending: Option<Ending>,
-    last_error: String,
+    trouble: Trouble,
 }
 
 impl Reader for CodexReader {
@@ -180,7 +180,7 @@ impl Reader for CodexReader {
         let event = match (stream, serde_json::from_slice::<Value>(line)) {
             (Stream::Out, Ok(event)) => event,
             _ => {
-                self.last_error = String::from_utf8_lossy(line).into_owned();
+                self.trouble.note(line);
                 return Vec::new();
             }
         };
@@ -197,7 +197,7 @@ impl Reader for CodexReader {
             }
             // Codex repeats the last one in `turn.failed`. Earlier ones are its own retries.
             "error" => {
-                self.last_error = at(&event, "/message").to_owned();
+                self.trouble.note(at(&event, "/message").as_bytes());
                 Vec::new()
             }
             _ => Vec::new(),
@@ -205,13 +205,7 @@ impl Reader for CodexReader {
     }
 
     fn end(&mut self, exit: Exit) -> Ending {
-        if let Some(ending) = self.ending.take() {
-            return ending;
-        }
-        match failure(&self.last_error) {
-            Failure::Unknown => Ending::unexplained(exit, &self.last_error),
-            known => Ending::failed(known, &self.last_error),
-        }
+        self.trouble.end(self.ending.take(), exit)
     }
 }
 

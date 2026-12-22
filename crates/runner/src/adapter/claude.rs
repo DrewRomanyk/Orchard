@@ -1,10 +1,10 @@
-use std::{path::PathBuf, time::Duration};
+use std::{env, path::PathBuf, time::Duration};
 
 use serde_json::{Value, json};
 
 use super::{
     Adapter, Assignment, Availability, Ending, Exit, Failure, Kind, LineKind, LogLine, Reader,
-    Reset, Stream, at, check, environment, failure, installed, probe, text,
+    Reset, Stream, Trouble, at, check, environment, failure, installed, probe, text,
 };
 use crate::{error::Result, run::Launch};
 
@@ -40,17 +40,33 @@ impl Claude {
         let mut deny = vec![rule("Read", private), rule("Edit", private)];
         deny.extend(assignment.readable.iter().map(|p| rule("Edit", p)));
         let folder = text(&assignment.folder);
+        let tools = assignment.mcp.tools.iter();
+        let mut allow: Vec<String> = tools.map(|t| format!("mcp__orchard__{t}")).collect();
+        allow.extend(["Read".into(), rule("Edit", &assignment.folder)]);
+        let home = env::home_dir().unwrap_or_else(|| "/Users".into());
+        // Instructions the owner wrote for themselves. The project's own stay.
+        let above = assignment.folder.ancestors().skip(1);
+        let own = env::var_os("CLAUDE_CONFIG_DIR").map_or(home.join(".claude"), PathBuf::from);
+        let mut skip: Vec<String> =
+            [text(&own.join("CLAUDE.md")), text(&own.join("rules/**"))].into();
+        for name in [
+            "CLAUDE.md",
+            "CLAUDE.local.md",
+            ".claude/CLAUDE.md",
+            ".claude/rules/**",
+        ] {
+            skip.extend(above.clone().map(|dir| text(&dir.join(name))));
+        }
+        let mut open = vec![text(&assignment.folder), text(&assignment.scratch)];
+        open.extend(assignment.readable.iter().map(|p| text(p)));
         let mut deny_write: Vec<String> = assignment.readable.iter().map(|p| text(p)).collect();
         deny_write.extend([".claude", ".mcp.json"].map(|name| format!("{folder}/{name}")));
         json!({
             "disableAllHooks": true,
             "autoMemoryEnabled": false,
+            "claudeMdExcludes": skip,
             "permissions": {
-                "allow": [
-                    "mcp__orchard",
-                    "Read",
-                    rule("Edit", &assignment.folder),
-                ],
+                "allow": allow,
                 "deny": deny,
                 "blockReadsOutsideWorkingDirectories": true,
                 "blockWritesOutsideWorkingDirectories": true,
@@ -63,7 +79,8 @@ impl Claude {
                 "allowUnsandboxedCommands": false,
                 "filesystem": {
                     "allowWrite": [text(&assignment.scratch)],
-                    "denyRead": [text(private)],
+                    "denyRead": [text(&home), "/Users", "/Volumes", text(private)],
+                    "allowRead": open,
                     "denyWrite": deny_write,
                 },
                 "network": { "allowedDomains": [], "strictAllowlist": true },
@@ -163,7 +180,7 @@ struct ClaudeReader {
     /// The category Claude Code gave the last failed request.
     category: String,
     resets: Option<Reset>,
-    last_error: String,
+    trouble: Trouble,
 }
 
 impl Reader for ClaudeReader {
@@ -171,7 +188,7 @@ impl Reader for ClaudeReader {
         let event = match (stream, serde_json::from_slice::<Value>(line)) {
             (Stream::Out, Ok(event)) => event,
             _ => {
-                self.last_error = String::from_utf8_lossy(line).into_owned();
+                self.trouble.note(line);
                 return Vec::new();
             }
         };
@@ -185,9 +202,10 @@ impl Reader for ClaudeReader {
                 ),
             )],
             ("assistant", _) => {
-                let category = at(&event, "/error");
-                if !category.is_empty() {
-                    self.category = category.into();
+                self.category = at(&event, "/error").into();
+                if self.category.is_empty() {
+                    // It recovered, so an earlier limit does not explain what comes later.
+                    self.resets = None;
                 }
                 blocks(&event).filter_map(did).collect()
             }
@@ -209,13 +227,7 @@ impl Reader for ClaudeReader {
     }
 
     fn end(&mut self, exit: Exit) -> Ending {
-        match self.ending.take() {
-            Some(ending) => ending,
-            None => match failure(&self.last_error) {
-                Failure::Unknown => Ending::unexplained(exit, &self.last_error),
-                known => Ending::failed(known, &self.last_error),
-            },
-        }
+        self.trouble.end(self.ending.take(), exit)
     }
 }
 

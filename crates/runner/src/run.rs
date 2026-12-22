@@ -28,7 +28,7 @@ use crate::{
 };
 
 /// A longer line of output is skipped, and the log says so.
-const LONGEST_LINE: usize = 1024 * 1024;
+const LONGEST_LINE: usize = 16 * 1024 * 1024;
 /// Later lines are read, so the ending is still found, but not kept.
 const MOST_LINES: usize = 5_000;
 const LONGEST_TEXT: usize = 4_000;
@@ -38,8 +38,10 @@ const TICK: Timespec = Timespec {
 };
 /// How often to look for processes that leave the group.
 const LOOK: Duration = Duration::from_secs(2);
-/// How long output may still arrive once the agent has ended.
-const DRAIN: Duration = Duration::from_secs(1);
+/// Once the agent has ended, output is read until none arrives for this long. Something that got
+/// away could hold it open and keep writing, so there is an end to that too.
+const QUIET: Duration = Duration::from_secs(1);
+const DRAIN: Duration = Duration::from_secs(30);
 const LEFTOVER_GRACE: Duration = Duration::from_secs(2);
 
 /// Everything needed to start one program. The environment is exactly what is listed.
@@ -75,9 +77,20 @@ pub struct Ended {
 
 /// A guard that has started nothing yet. Dropping this ends it.
 pub struct Waiting {
-    child: Child,
-    stdin: ChildStdin,
+    /// `None` once the watcher has them.
+    guard: Option<(Child, ChildStdin)>,
     recorded: Recorded,
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        if let Some((mut child, stdin)) = self.guard.take() {
+            // Without go it ends by itself. This is quicker, and nothing was started yet.
+            drop(stdin);
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
 }
 
 impl Waiting {
@@ -96,8 +109,7 @@ impl Waiting {
         let started = Table::read().map(|t| t.started(group).map(str::to_owned));
         match (child.stdin.take(), started) {
             (Some(stdin), Ok(Some(started))) => Ok(Self {
-                child,
-                stdin,
+                guard: Some((child, stdin)),
                 recorded: Recorded { group, started },
             }),
             _ => {
@@ -122,7 +134,13 @@ impl Waiting {
         let mut line = serde_json::to_vec(launch)
             .or_else(|_| failed("Every path and argument must be plain text"))?;
         line.push(b'\n');
-        self.stdin.write_all(&line)?;
+        let Some((child, mut stdin)) = self.guard.take() else {
+            return failed("The guard has started something already");
+        };
+        if let Err(error) = stdin.write_all(&line) {
+            self.guard = Some((child, stdin));
+            return Err(error.into());
+        }
         let (events, received) = channel();
         let shared = Arc::new(Shared::default());
         let run = Run {
@@ -131,8 +149,8 @@ impl Waiting {
         };
         let watcher = Watcher {
             tree: Tree::new(self.recorded.group),
-            child: self.child,
-            _stdin: self.stdin,
+            child,
+            _stdin: stdin,
             log: Log::new(reader, events),
             shared,
         };
@@ -228,9 +246,12 @@ impl Watcher {
             &mut err,
             &mut exit,
         );
-        let end = Instant::now() + DRAIN;
-        while !(out.done() && err.done()) && Instant::now() < end {
-            pump(&mut out, &mut err, &mut self.log);
+        let began = Instant::now();
+        let mut last = began;
+        while !(out.done() && err.done()) && last.elapsed() < QUIET && began.elapsed() < DRAIN {
+            if pump(&mut out, &mut err, &mut self.log) {
+                last = Instant::now();
+            }
         }
         out.finish(&mut self.log);
         err.finish(&mut self.log);
@@ -274,7 +295,8 @@ impl Watcher {
 }
 
 /// Waits a moment for output and takes what is there, without ever blocking on one pipe.
-fn pump(out: &mut Pipe, err: &mut Pipe, log: &mut Log) {
+/// Returns whether there was any.
+fn pump(out: &mut Pipe, err: &mut Pipe, log: &mut Log) -> bool {
     let ready = {
         let fds = [out.fd(), err.fd()];
         let mut polled: Vec<PollFd<'_>> = fds
@@ -297,6 +319,7 @@ fn pump(out: &mut Pipe, err: &mut Pipe, log: &mut Log) {
             pipe.read(log);
         }
     }
+    ready.contains(&true)
 }
 
 struct Pipe {

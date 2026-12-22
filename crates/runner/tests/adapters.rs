@@ -50,12 +50,41 @@ fn assignment(dir: &TempDir) -> Assignment {
     }
 }
 
+/// Answers like an Antigravity without any setup of the owner's.
+fn antigravity() -> Antigravity {
+    antigravity_of("no-setup", "No MCP servers configured.", "[]", None)
+}
+
+fn antigravity_of(name: &str, servers: &str, plugins: &str, settings: Option<&str>) -> Antigravity {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let home = dir.join(format!("{name}-{}", std::process::id()));
+    let config = home.join(".gemini/antigravity-cli");
+    fs::create_dir_all(&config).unwrap();
+    if let Some(text) = settings {
+        fs::write(config.join("settings.json"), text).unwrap();
+    }
+    let program = home.join("agy");
+    // Tests run at the same time, and a program that is being written cannot start.
+    if !program.exists() {
+        let text = format!(
+            "#!/bin/sh\ncase \"$*\" in\n'mcp list') echo '{servers}' ;;\n\
+             'plugin list --json') echo '{plugins}' ;;\n*) exit 1 ;;\nesac\n"
+        );
+        let new = home.join(format!("agy-{:?}", std::thread::current().id()));
+        fs::write(&new, text).unwrap();
+        fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::rename(&new, &program).unwrap();
+    }
+    Antigravity { program, home }
+}
+
 fn tools() -> [Box<dyn Adapter>; 4] {
     let program = || PathBuf::from("/tool");
     [
         Box::new(Codex { program: program() }),
         Box::new(Claude { program: program() }),
-        Box::new(Antigravity { program: program() }),
+        Box::new(antigravity()),
         Box::new(StandIn {
             program: program(),
             args: Vec::new(),
@@ -108,10 +137,31 @@ fn the_claude_command_line_and_settings() {
     assert_eq!(settings["sandbox"]["network"]["strictAllowlist"], true);
     assert_eq!(settings["disableAllHooks"], true);
     let private = dir.path().canonicalize().unwrap().join("private");
-    assert_eq!(
-        settings["sandbox"]["filesystem"]["denyRead"][0],
-        private.to_str().unwrap()
-    );
+    // The home folder is closed to commands as a whole, apart from what the run needs.
+    let files = &settings["sandbox"]["filesystem"];
+    let closed = files["denyRead"].to_string();
+    let home = std::env::home_dir().unwrap();
+    for path in [
+        home.to_str().unwrap(),
+        "/Users",
+        "/Volumes",
+        private.to_str().unwrap(),
+    ] {
+        assert!(closed.contains(&format!("{path:?}")), "{path} in {closed}");
+    }
+    let root = dir.path().canonicalize().unwrap();
+    let open: Vec<_> = ["work", "scratch", "tools"].map(|n| root.join(n)).into();
+    assert_eq!(files["allowRead"], serde_json::json!(open));
+    // Each tool by name, so one that Orchard did not offer is not allowed either.
+    let allowed = settings["permissions"]["allow"].to_string();
+    assert!(allowed.contains(r#""mcp__orchard__get_brief","mcp__orchard__finish_phase""#));
+    assert!(!allowed.contains(r#""mcp__orchard""#) && !allowed.contains("mcp__orchard__*"));
+    // The owner's own instructions stay out. The project's own stay in.
+    let skipped = settings["claudeMdExcludes"].as_array().unwrap();
+    let skips = |path: PathBuf| skipped.contains(&Value::from(path.to_str().unwrap()));
+    assert!(skips(home.join(".claude/CLAUDE.md")));
+    assert!(skips(root.join("CLAUDE.md")) && skips(PathBuf::from("/CLAUDE.md")));
+    assert!(!skips(root.join("work/CLAUDE.md")));
     let rule = format!("Read(/{}/**)", private.display());
     assert_eq!(settings["permissions"]["deny"][0], rule);
 }
@@ -119,9 +169,7 @@ fn the_claude_command_line_and_settings() {
 #[test]
 fn the_antigravity_command_line_and_settings() {
     let dir = tempfile::tempdir().unwrap();
-    let antigravity = Antigravity {
-        program: "/tool".into(),
-    };
+    let antigravity = antigravity();
     let expected = include_str!("samples/antigravity-arguments.txt").trim_end();
     assert_eq!(shown(&dir, &antigravity), expected);
     let root = dir.path().canonicalize().unwrap();
@@ -139,16 +187,19 @@ fn the_antigravity_command_line_and_settings() {
     assert_eq!(settings["useG1Credits"], false);
     assert_eq!(settings["enableTerminalSandbox"], true);
     let deny = settings["permissions"]["deny"].to_string();
+    // The disk takes .AGENTS for .agents, and nothing says that the tool's rules do.
     for path in [
         "work/.agents",
-        "work/.gemini",
-        "private/run-1/antigravity",
-        "private/run-1/secret",
+        "work/.AGENTS",
+        "work/.Agent",
+        "work/_agentS",
+        "work/.GEMINI",
     ] {
-        assert!(
-            deny.contains(&format!("{}/{path})", root.display())),
-            "{path}"
-        );
+        let rule = format!("write_file({}/{path})", root.display());
+        assert!(deny.contains(&rule), "{path}");
+    }
+    for action in ["read_file", "write_file"] {
+        assert!(deny.contains(&format!("{action}({}/private)", root.display())));
     }
 }
 
@@ -209,9 +260,7 @@ fn text_that_could_add_a_rule_or_a_flag_is_refused() {
 #[test]
 fn antigravity_refuses_a_project_that_could_run_code_in_it() {
     let dir = tempfile::tempdir().unwrap();
-    let tool = Antigravity {
-        program: "/tool".into(),
-    };
+    let tool = antigravity();
     let assignment = assignment(&dir);
     let make = |path: &str| {
         let path = assignment.folder.join(path);
@@ -240,6 +289,135 @@ fn antigravity_refuses_a_project_that_could_run_code_in_it() {
         }
     }
     tool.prepare(&assignment).unwrap();
+}
+
+#[test]
+fn antigravity_refuses_links_in_what_it_reads_as_instructions() {
+    let dir = tempfile::tempdir().unwrap();
+    let assignment = assignment(&dir);
+    let tool = antigravity();
+    let secret = dir.path().join("private/run-1/secret/token");
+    fs::create_dir_all(assignment.folder.join(".agents/skills/x")).unwrap();
+    fs::create_dir_all(assignment.folder.join(".agents/rules")).unwrap();
+    tool.prepare(&assignment).unwrap();
+    for path in [
+        "AGENTS.md",
+        "GEMINI.md",
+        "agents.md",
+        ".agents/AGENTS.md",
+        ".agents/rules/x.md",
+        ".agents/skills/x/SKILL.md",
+        ".agents/skills/y",
+    ] {
+        let link = assignment.folder.join(path);
+        std::os::unix::fs::symlink(&secret, &link).unwrap();
+        let refused = tool.prepare(&assignment);
+        assert!(matches!(refused, Err(Error::Refused(_))), "{path}");
+        fs::remove_file(link).unwrap();
+    }
+    fs::write(assignment.folder.join("AGENTS.md"), "plain").unwrap();
+    tool.prepare(&assignment).unwrap();
+}
+
+#[test]
+fn antigravity_looks_at_the_owners_setup_again_before_a_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let assignment = assignment(&dir);
+    let none = "No MCP servers configured.";
+    let allows = r#"{"permissions":{"allow":["command(*)"]}}"#;
+    let cases = [
+        ("servers", "mail  stdio", "[]", None),
+        ("plugins", none, r#"[{"name":"x"}]"#, None),
+        ("allows", none, "[]", Some(allows)),
+        ("unreadable", none, "[]", Some("{ // a comment")),
+    ];
+    for (name, servers, plugins, settings) in cases {
+        let tool = antigravity_of(name, servers, plugins, settings);
+        assert!(
+            matches!(tool.prepare(&assignment), Err(Error::Refused(_))),
+            "{name}"
+        );
+    }
+    let harmless = r#"{"colorScheme":"dark","permissions":{"allow":[],"deny":["command(rm)"]}}"#;
+    antigravity_of("harmless", none, "[]", Some(harmless))
+        .prepare(&assignment)
+        .unwrap();
+    let hooked = antigravity_of("hooked", none, "[]", None);
+    fs::create_dir_all(hooked.home.join(".gemini/config")).unwrap();
+    fs::write(hooked.home.join(".gemini/config/hooks.json"), "{}").unwrap();
+    assert!(hooked.prepare(&assignment).is_err());
+}
+
+#[test]
+fn any_denied_action_is_a_failure() {
+    let mut reader = antigravity().reader();
+    let result = br#"{"event":"result","result":{"status":"SUCCESS",
+        "response":"I will check that file.","denied_actions":[{"action":"read_file"}]}}"#;
+    reader.line(
+        Stream::Out,
+        &result.map(|b| if b == b'\n' { b' ' } else { b }),
+    );
+    assert_eq!(failure(reader.end(DONE)), Failure::PermissionDenied);
+}
+
+#[test]
+fn a_finish_only_counts_if_the_tool_ended_well() {
+    let finishes = [
+        r#"{"type":"turn.completed"}"#,
+        r#"{"type":"result","subtype":"success","is_error":false,"result":"Done"}"#,
+        r#"{"event":"result","result":{"status":"SUCCESS","response":"done"}}"#,
+        r#"{"kind":"finished","text":""}"#,
+    ];
+    for (tool, line) in tools().iter().zip(finishes) {
+        for (code, signal) in [
+            (Some(1), None),
+            (Some(137), None),
+            (None, Some(9)),
+            (None, None),
+        ] {
+            let mut reader = tool.reader();
+            reader.line(Stream::Out, line.as_bytes());
+            let ending = reader.end(Exit { code, signal });
+            assert_eq!(
+                failure(ending),
+                Failure::Unknown,
+                "{:?} {code:?}",
+                tool.kind()
+            );
+        }
+        let mut reader = tool.reader();
+        reader.line(Stream::Out, line.as_bytes());
+        assert_eq!(reader.end(DONE), Ending::Finished, "{:?}", tool.kind());
+    }
+}
+
+#[test]
+fn the_reason_survives_what_a_tool_says_after_it() {
+    for tool in &tools()[..3] {
+        let mut reader = tool.reader();
+        for line in ["Not logged in", "", "   ", "Shutting down"] {
+            reader.line(Stream::Err, line.as_bytes());
+        }
+        let ending = reader.end(Exit {
+            code: Some(1),
+            signal: None,
+        });
+        assert_eq!(failure(ending), Failure::SignedOut, "{:?}", tool.kind());
+    }
+}
+
+#[test]
+fn an_error_claude_code_recovered_from_is_forgotten() {
+    let mut reader = Claude::installed("").reader();
+    for line in [
+        r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":5}}"#,
+        r#"{"type":"assistant","error":"rate_limit","message":{"content":[]}}"#,
+        r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Going on"}]}}"#,
+        r#"{"type":"result","subtype":"success","is_error":true,"result":"Permission denied"}"#,
+    ] {
+        reader.line(Stream::Out, line.as_bytes());
+    }
+    assert_eq!(failure(reader.end(DONE)), Failure::PermissionDenied);
 }
 
 fn read(tool: &dyn Adapter, sample: &str) -> (Vec<(LineKind, String)>, Ending) {
@@ -327,7 +505,7 @@ fn claude_output() {
 
 #[test]
 fn antigravity_output() {
-    let tool = Antigravity::installed("");
+    let tool = antigravity();
     let (lines, ending) = read(&tool, "antigravity.documentation.jsonl");
     assert_eq!(ending, Ending::Finished);
     assert_eq!(

@@ -200,6 +200,32 @@ impl Ending {
     }
 }
 
+/// What a tool said about its own trouble, for a run that ends without a clear result.
+#[derive(Default)]
+struct Trouble(String);
+
+impl Trouble {
+    /// Keeps the last line that explains something. Tools say more after the real reason.
+    fn note(&mut self, line: &[u8]) {
+        let line = String::from_utf8_lossy(line);
+        let line = line.trim();
+        let explains = |text: &str| failure(text) != Failure::Unknown;
+        if !line.is_empty() && (explains(line) || !explains(&self.0)) {
+            self.0 = line.into();
+        }
+    }
+
+    /// The ending of a run. A finish counts only if the tool then also ended well.
+    fn end(&self, result: Option<Ending>, exit: Exit) -> Ending {
+        match (result, failure(&self.0)) {
+            (Some(Ending::Finished), _) if exit.code == Some(0) => Ending::Finished,
+            (Some(ending @ Ending::Failed { .. }), _) => ending,
+            (None, known) if known != Failure::Unknown => Ending::failed(known, &self.0),
+            _ => Ending::unexplained(exit, &self.0),
+        }
+    }
+}
+
 /// Sorts a tool's error text. Only used where the tool gives no error code of its own.
 fn failure(text: &str) -> Failure {
     let lower = text.to_lowercase();

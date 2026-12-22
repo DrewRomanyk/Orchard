@@ -4,7 +4,7 @@ use serde_json::{Map, Value, json};
 
 use super::{
     Adapter, Assignment, Availability, Ending, Exit, Failure, Kind, LineKind, LogLine, Reader,
-    Stream, at, check, environment, failure, installed, probe, ran, text,
+    Stream, Trouble, at, check, environment, failure, installed, probe, ran, text,
 };
 use crate::{
     error::{Result, refused},
@@ -14,6 +14,8 @@ use crate::{
 /// Google's Antigravity CLI. Checked with agy 1.6.1.
 pub struct Antigravity {
     pub program: PathBuf,
+    /// The owner's home folder, where its own setup is.
+    pub home: PathBuf,
 }
 
 /// Folders where it looks for customizations.
@@ -25,23 +27,29 @@ const HARMLESS: &[&str] = &["skills", "rules", "AGENTS.md", "GEMINI.md", ".DS_St
 impl Antigravity {
     pub fn installed(path: &str) -> Self {
         let program = installed("agy", path);
-        Self { program }
+        let home = env::home_dir().unwrap_or_default();
+        Self { program, home }
     }
 
-    fn settings(assignment: &Assignment, own: &Path) -> Value {
+    fn settings(assignment: &Assignment) -> Value {
         let mut allow = vec!["mcp(orchard/*)".to_owned()];
         let read = assignment.readable.iter();
         allow.extend(read.map(|p| format!("read_file({})", text(p))));
         let mut deny = vec![
             "read_url(*)".to_owned(),
             "execute_url(*)".to_owned(),
-            format!("read_file({})", text(&assignment.run.secret())),
-            format!("write_file({})", text(own)),
+            format!("read_file({})", text(&assignment.private)),
+            format!("write_file({})", text(&assignment.private)),
         ];
-        // Otherwise a worker could plant a hook here, and the tool would run it unsandboxed.
-        for name in CUSTOM.iter().chain(&[".gemini"]) {
-            deny.push(format!("write_file({}/{name})", text(&assignment.folder)));
-        }
+        // Otherwise a worker could plant a hook here, and the tool would run it unsandboxed. The
+        // disk may take .AGENTS for .agents, and the tool does not say that its rules do.
+        let folder = text(&assignment.folder);
+        let names = CUSTOM.iter().chain(&[".gemini"]);
+        deny.extend(
+            names
+                .flat_map(|name| spellings(name))
+                .map(|n| format!("write_file({folder}/{n})")),
+        );
         json!({
             "agentMode": "accept-edits",
             "toolPermission": "proceed-in-sandbox",
@@ -57,6 +65,39 @@ impl Antigravity {
     }
 }
 
+impl Antigravity {
+    /// The owner's own servers, plugins and hooks load in every run and cannot be turned off for
+    /// one. Their own rules may allow more than ours, and nothing says which of them win.
+    fn own_setup(&self) -> Option<&'static str> {
+        let limit = Duration::from_secs(10);
+        let servers = probe::ask(&self.program, &["mcp", "list"], &[], limit);
+        if !servers.is_some_and(|a| a.success && a.out.contains("No MCP servers configured")) {
+            return Some("Antigravity has MCP servers of its own, which one run cannot turn off");
+        }
+        let plugins = probe::ask(&self.program, &["plugin", "list", "--json"], &[], limit);
+        if !plugins.is_some_and(|a| a.success && a.out.trim() == "[]") {
+            return Some("Antigravity has plugins, which one run cannot turn off");
+        }
+        if fs::symlink_metadata(self.home.join(".gemini/config/hooks.json")).is_ok() {
+            return Some("Antigravity has hooks, which one run cannot turn off");
+        }
+        let settings = self.home.join(".gemini/antigravity-cli/settings.json");
+        if fs::symlink_metadata(&settings).is_err() {
+            return None;
+        }
+        let settings = fs::read(settings).ok();
+        let settings = settings.and_then(|s| serde_json::from_slice::<Value>(&s).ok());
+        let allows = settings.map(|s| s.pointer("/permissions/allow").cloned());
+        match allows {
+            None => Some("The settings of Antigravity could not be read"),
+            Some(Some(Value::Array(rules))) if !rules.is_empty() => {
+                Some("The settings of Antigravity allow actions, which one run cannot turn off")
+            }
+            Some(_) => None,
+        }
+    }
+}
+
 impl Adapter for Antigravity {
     fn kind(&self) -> Kind {
         Kind::Antigravity
@@ -68,7 +109,8 @@ impl Adapter for Antigravity {
         };
         Availability {
             version: Some(version),
-            why_not: own_setup(&self.program)
+            why_not: self
+                .own_setup()
                 .or_else(|| signed_out(&self.program))
                 .map(Into::into),
         }
@@ -76,6 +118,10 @@ impl Adapter for Antigravity {
 
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
         check(assignment)?;
+        // The owner may have added something since `available`.
+        if let Some(why) = self.own_setup() {
+            return refused(why);
+        }
         customized(&assignment.folder)?;
         let run = &assignment.run;
         // It has no flag for MCP servers, but reads this from every folder it is given.
@@ -99,7 +145,7 @@ impl Adapter for Antigravity {
             "antigravity/.agents/mcp_config.json",
             mcp.to_string().as_bytes(),
         )?;
-        let settings = Self::settings(assignment, &own).to_string();
+        let settings = Self::settings(assignment).to_string();
         let settings = run.write("antigravity-settings.json", settings.as_bytes())?;
         let message = json!({ "event": "user", "message": { "content": assignment.task } });
 
@@ -142,24 +188,15 @@ impl Adapter for Antigravity {
     }
 }
 
-/// The owner's own servers, plugins and hooks load in every run and cannot be turned off for one.
-fn own_setup(program: &Path) -> Option<&'static str> {
-    let limit = Duration::from_secs(10);
-    let servers = probe::ask(program, &["mcp", "list"], &[], limit);
-    if !servers.is_some_and(|a| a.success && a.out.contains("No MCP servers configured")) {
-        return Some(
-            "Antigravity has MCP servers of its own, which it cannot turn off for one run",
-        );
-    }
-    let plugins = probe::ask(program, &["plugin", "list", "--json"], &[], limit);
-    if !plugins.is_some_and(|a| a.success && a.out.trim() == "[]") {
-        return Some("Antigravity has plugins, which it cannot turn off for one run");
-    }
-    let hooks = env::home_dir().map(|home| home.join(".gemini/config/hooks.json"));
-    if hooks.is_some_and(|h| fs::symlink_metadata(h).is_ok()) {
-        return Some("Antigravity has hooks, which it cannot turn off for one run");
-    }
-    None
+/// Every way to write a name in capital and small letters.
+fn spellings(name: &str) -> Vec<String> {
+    name.chars().fold(vec![String::new()], |all, c| {
+        let with = |c: char| all.iter().map(move |start| format!("{start}{c}"));
+        match c.is_ascii_lowercase() {
+            true => with(c).chain(with(c.to_ascii_uppercase())).collect(),
+            false => with(c).collect(),
+        }
+    })
 }
 
 /// It has no command that only says whether it is signed in. Listing models needs a sign-in and
@@ -197,6 +234,30 @@ fn customized(folder: &Path) -> Result<()> {
                 ));
             }
         }
+        no_links(&custom)?;
+    }
+    for name in ["AGENTS.md", "GEMINI.md"] {
+        no_links(&folder.join(name))?;
+    }
+    Ok(())
+}
+
+/// The tool itself reads these files, outside its sandbox, and hands them to the model. A link
+/// could lead it to any file of the owner.
+fn no_links(path: &Path) -> Result<()> {
+    let Ok(facts) = fs::symlink_metadata(path) else {
+        return Ok(());
+    };
+    if facts.is_symlink() {
+        return refused(format!(
+            "{} is a link. Antigravity would read what it leads to, outside its sandbox.",
+            path.display()
+        ));
+    }
+    if facts.is_dir() {
+        for entry in fs::read_dir(path)? {
+            no_links(&entry?.path())?;
+        }
     }
     Ok(())
 }
@@ -205,7 +266,7 @@ fn customized(folder: &Path) -> Result<()> {
 struct AntigravityReader {
     ending: Option<Ending>,
     saying: String,
-    last_error: String,
+    trouble: Trouble,
 }
 
 impl Reader for AntigravityReader {
@@ -213,7 +274,7 @@ impl Reader for AntigravityReader {
         let event = match (stream, serde_json::from_slice::<Value>(line)) {
             (Stream::Out, Ok(event)) => event,
             _ => {
-                self.last_error = String::from_utf8_lossy(line).into_owned();
+                self.trouble.note(line);
                 return Vec::new();
             }
         };
@@ -228,13 +289,7 @@ impl Reader for AntigravityReader {
     }
 
     fn end(&mut self, exit: Exit) -> Ending {
-        match self.ending.take() {
-            Some(ending) => ending,
-            None => match failure(&self.last_error) {
-                Failure::Unknown => Ending::unexplained(exit, &self.last_error),
-                known => Ending::failed(known, &self.last_error),
-            },
-        }
+        self.trouble.end(self.ending.take(), exit)
     }
 }
 
@@ -305,10 +360,14 @@ fn result(result: &Value) -> Ending {
         };
         return Ending::failed(failure(detail), detail);
     }
-    // A denied action ends the turn at once, still called a success, with nothing said.
-    let denied = at(result, "/denied_actions/0/action");
-    if !denied.is_empty() && at(result, "/response").trim().is_empty() {
-        let detail = format!("It stopped because {denied} is not allowed");
+    // A denied action ends the turn at once, and it still calls that a success. What it said
+    // before proves nothing.
+    let denied = result["denied_actions"]
+        .as_array()
+        .is_some_and(|d| !d.is_empty());
+    if denied {
+        let action = at(result, "/denied_actions/0/action");
+        let detail = format!("It stopped because an action is not allowed: {action}");
         return Ending::failed(Failure::PermissionDenied, &detail);
     }
     Ending::Finished
