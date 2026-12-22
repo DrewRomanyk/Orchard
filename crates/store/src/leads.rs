@@ -1,5 +1,7 @@
 //! The project's Lead: one long-lived phase that answers routine questions.
 
+use std::collections::BTreeSet;
+
 use orchard_core::{
     Disposition, RoutePolicy, Trigger,
     delivery::QUESTION,
@@ -36,6 +38,19 @@ pub enum Moved {
     /// No such question for this Lead.
     Missing,
     Fenced,
+}
+
+/// What the owner saw of the Lead when they asked it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LeadShown<'a> {
+    /// Its newest run's, or 0.
+    pub generation: i64,
+    /// That run was going on. The question then goes to it, and nothing starts.
+    pub working: bool,
+    /// They say they looked at what that run did with its own logins.
+    pub reviewed: bool,
+    /// The questions that waited for its next run. See [`crate::LeadView::waiting`].
+    pub waiting: &'a [i64],
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -111,18 +126,21 @@ impl Store {
     }
 
     /// The owner asks the Lead about a question and starts it with the same tap. `None` means it
-    /// already runs and will get the question. `reviewed` names the last Lead run if the owner
-    /// says they looked at what it did with its own logins.
+    /// already runs and will get the question.
     pub async fn ask_lead(
         &self,
         tap: Tap<'_>,
         request: &str,
         version: i64,
+        shown: LeadShown<'_>,
         base: &str,
         order: Order<'_>,
-        reviewed: Option<i64>,
     ) -> Result<Tapped<Option<Handed>>> {
-        let what = json(&("ask-lead", request, version, order.account, reviewed));
+        let waiting: BTreeSet<_> = shown.waiting.iter().copied().collect();
+        let what = json(&(
+            ("ask-lead", request, version, order.account),
+            (shown.generation, shown.working, shown.reviewed, &waiting),
+        ));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
             return Ok(earlier.into());
@@ -135,13 +153,18 @@ impl Store {
         };
         let question = found.question;
         let current = question.state == State::Open && question.version == version;
-        if !current || lead.account != order.account {
+        let generation = lead.worker.as_ref().map_or(0, |last| last.generation);
+        let working = lead.last == LastRun::Working;
+        let same_run = (generation, working) == (shown.generation, shown.working);
+        if !current || !same_run || lead.account != order.account {
+            return Ok(Refusal::Outdated.into());
+        }
+        if !working && lead.waiting(&mut tx).await? != waiting {
             return Ok(Refusal::Outdated.into());
         }
         let owner = Trigger::OwnerRequest;
         let answer = dispatch(&mut tx, tap.space, &lead.account, order.policy, owner).await?;
         let answer = answer.unwrap_or(Disposition::Block);
-        let working = lead.last == LastRun::Working;
         if working && answer != Disposition::EligibleForDispatch {
             return Ok(Refusal::Handoff(Blocked::Denied).into());
         }
@@ -156,11 +179,7 @@ impl Store {
             .await?;
         let mut handed = None;
         if !working {
-            if let Some(generation) = reviewed {
-                let old = lead.worker.as_ref();
-                let Some(old) = old.filter(|old| old.generation == generation) else {
-                    return Ok(Refusal::Outdated.into());
-                };
+            if let Some(old) = lead.worker.as_ref().filter(|_| shown.reviewed) {
                 review(&mut tx, old, tap.owner).await?;
                 lead = Lead::read(&mut tx, tap.space, &found.project)
                     .await?
@@ -451,6 +470,19 @@ impl Lead {
         let answer = dispatch(tx, &self.space, &self.account, policy, trigger).await?;
         let answer = answer.unwrap_or(Disposition::Block);
         Ok(may_take(self.allowed, answer, questions, self.last))
+    }
+
+    /// The questions its next run would get, by the delivery that brings each.
+    async fn waiting(&self, tx: &mut SqliteConnection) -> Result<BTreeSet<i64>> {
+        let ids: Vec<i64> = sqlx::query_scalar(
+            "SELECT d.id FROM lead_queue q JOIN deliveries d USING(space,seq)
+            WHERE q.space=? AND q.lead=? AND d.phase=q.lead",
+        )
+        .bind(&self.space)
+        .bind(&self.phase)
+        .fetch_all(tx)
+        .await?;
+        Ok(ids.into_iter().collect())
     }
 
     async fn start(

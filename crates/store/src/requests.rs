@@ -11,7 +11,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped},
     events::HostEvent,
     leads::route_question,
-    results::outdate_proposal,
+    results::{outdate_proposal, undecided},
     runs::{Ending, close_run},
     values::{PhaseFacts, from_json, json, new_id},
     workers::{Progress, Saving, Worker, ended_with, save_in},
@@ -164,11 +164,18 @@ impl Store {
     }
 
     /// The owner answers, or replaces what the Lead answered. The phase gets the decision in the
-    /// same step, for its next worker. This starts nothing and permits nothing else.
-    pub async fn answer(&self, tap: Tap<'_>, choice: Choice<'_>) -> Result<Tapped<Receipt>> {
+    /// same step, for its next worker. This starts nothing and permits nothing else. `outdates` is
+    /// the result that nobody decided yet, if the phase has one.
+    pub async fn answer(
+        &self,
+        tap: Tap<'_>,
+        choice: Choice<'_>,
+        outdates: Option<&str>,
+    ) -> Result<Tapped<Receipt>> {
         let what = json(&(
             ("answer", choice.request, choice.version),
             (choice.publication, choice.response, choice.note),
+            outdates,
         ));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
@@ -183,6 +190,7 @@ impl Store {
             basis: "",
             choice,
         };
+        let undecided = undecided(&mut tx, tap.space, &found.phase).await?;
         let receipt = match said.record(&mut tx, tap.space, &found).await? {
             Answered::Recorded(receipt) => receipt,
             Answered::Refused(why) => return Ok(Refusal::Answer(why).into()),
@@ -191,6 +199,9 @@ impl Store {
             Answered::Already(_) => return Ok(Refusal::Answer(Refused::Answered).into()),
             Answered::Missing | Answered::Fenced => return Ok(Refusal::Missing.into()),
         };
+        if undecided.as_deref() != outdates {
+            return Ok(Refusal::Outdated.into());
+        }
         tap.record(&mut tx, &what, choice.request, Some(&found.project))
             .await?;
         tx.commit().await?;
