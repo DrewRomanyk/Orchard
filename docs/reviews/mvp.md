@@ -1,0 +1,22 @@
+# MVP reviews
+
+## Plan challenge by Neon (gemini-4-neon, high), before the Host was built
+
+Read at `08cba06`. It found 21 problems, 17 of which had to change first. Two were tested on this Mac. The Lead accepted the following into the [plan](../proposals/mvp/README.md) and the [contract](../../web/src/api/types.ts).
+
+| Finding | Change |
+|---|---|
+| A worker could replace its `.git` and have the Host run its code on the next save. Shared worktrees also reach Drew's repository. **Tested.** | Private clones, and Host git only through its own repository |
+| Checks run code the worker may have edited, with the Host's rights | Clean copy, no network, no writes outside it |
+| Tokens in arguments or environment are readable by other processes. **Tested.** | Private file |
+| Sign-in, cookies, the event stream and host names were not specified | All pinned down |
+| A crash between git and the database could lose or include edits silently | Commit, then database, then branch. Startup repairs. |
+| A crash right after a process starts could leave an unknown agent running | A guard that waits for a go signal. Neon proposed a file lock. The guard needs no unsafe code and also ends the agent when the Host dies. |
+| Two agents could loop without limit. The Lead rules contradicted the handoff rules. | A question ends the run. The count is on questions and is stored. A Lead that ended normally may be started again. |
+| The Lead could hide the worker's words or sound like Drew | Original wording kept and readable, interpretations marked, notes visible |
+| An old result could be accepted after a new approval. Work could not go back from review. | Results name their approval. Reopen. |
+| Unfinished edits were not visible before Continue | Kept at the stop and readable |
+| Checks had no output and could not run again. The base commit was not shown. | Added |
+| Repeated and stale taps looked the same | Every change carries its own ID |
+
+Not accepted: leaving extensions out of the MVP, because Drew asked for them.
