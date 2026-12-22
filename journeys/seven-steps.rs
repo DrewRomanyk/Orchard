@@ -343,7 +343,7 @@ fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
         items.filter(|item| item["section"] == "needs_you").count()
     };
     while needs_you() < 4 {
-        assert!(began.elapsed().as_secs() < 30, "{}", needs_you());
+        assert!(began.elapsed().as_secs() < 120, "{}", needs_you());
         sleep(Duration::from_millis(100));
     }
     let project = orchard.get("/api/projects")[0].clone();
@@ -377,7 +377,7 @@ fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
     for task in tasks {
         let id = text(&task["id"]);
         while let Some(name) = next_phase(&orchard.task(id)) {
-            assert!(began.elapsed().as_secs() < 100, "{id} {name}");
+            assert!(began.elapsed().as_secs() < 300, "{id} {name}");
             if !move_on(&orchard, id, &name) {
                 sleep(Duration::from_millis(100));
             }

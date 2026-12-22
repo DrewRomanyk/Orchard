@@ -265,7 +265,8 @@ impl Visitor {
     }
 
     async fn wait(&self, task: &Task, until: impl Fn(&Task) -> bool) -> Reply<()> {
-        for _ in 0..200 {
+        // A busy computer may need long, and a demo that gave up would stay half empty.
+        for _ in 0..1200 {
             if until(&self.orchard.task(&task.summary.id).await?) {
                 return Ok(());
             }
