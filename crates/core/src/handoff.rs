@@ -12,12 +12,13 @@ pub struct Fenced {
     pub stopped: bool,
     /// A person looked at what it did after it stopped.
     pub reviewed: bool,
-    /// The Host already started as many without asking as it may.
+    /// The Host started it to replace another one, without asking.
     pub automatic: bool,
+    /// The Host started a process for it, so it can still be running or have left edits.
+    pub had_process: bool,
+    /// The Host looked for edits after its last save and kept what it found.
+    pub edits_kept: bool,
 }
-
-/// How often a question may start a project's Lead before the owner does something there.
-pub const LEAD_STARTS: i64 = 10;
 
 /// Who wants the next worker, from the Host's own knowledge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,20 +27,14 @@ pub enum Asker {
     Host,
 }
 
-/// What a Lead is doing. It has no result, so an ordinary end leaves it idle.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LeadStatus {
-    Idle,
-    Working,
-    Stopped,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Blocked {
     /// Policy forbids this run even if the owner asks.
     Denied,
     UnknownOutcome,
     NotStopped,
+    /// The next worker's clean copy would lose what the old one left.
+    EditsNotKept,
     NotReviewed,
     AskOwner,
 }
@@ -51,8 +46,10 @@ pub fn may_replace(old: Fenced, policy: Disposition, by_owner: bool) -> Result<(
         Err(Blocked::Denied)
     } else if old.unknown_outcome {
         Err(Blocked::UnknownOutcome)
-    } else if old.own_logins && !old.stopped {
+    } else if (old.own_logins || old.had_process) && !old.stopped {
         Err(Blocked::NotStopped)
+    } else if old.had_process && !old.edits_kept {
+        Err(Blocked::EditsNotKept)
     } else if old.own_logins && !old.reviewed {
         Err(Blocked::NotReviewed)
     } else if policy == Disposition::Inbox || (old.automatic && !by_owner) {
@@ -73,6 +70,8 @@ mod tests {
         stopped: false,
         reviewed: false,
         automatic: false,
+        had_process: false,
+        edits_kept: false,
     };
 
     #[test]
@@ -108,6 +107,29 @@ mod tests {
         }
         assert_eq!(may_replace(reviewed, Allowed, true), Ok(()));
         assert_eq!(may_replace(reviewed, Block, true), Err(Blocked::Denied));
+    }
+
+    #[test]
+    fn a_process_is_gone_and_its_edits_are_kept_before_anyone_follows() {
+        let running = Fenced {
+            had_process: true,
+            ..CLEAN
+        };
+        let gone = Fenced {
+            stopped: true,
+            ..running
+        };
+        let kept = Fenced {
+            edits_kept: true,
+            ..gone
+        };
+        for (old, expected) in [
+            (running, Err(Blocked::NotStopped)),
+            (gone, Err(Blocked::EditsNotKept)),
+            (kept, Ok(())),
+        ] {
+            assert_eq!(may_replace(old, Allowed, true), expected, "{old:?}");
+        }
     }
 
     #[test]

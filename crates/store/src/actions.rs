@@ -53,7 +53,7 @@ impl Store {
 
     /// The only way to an outside effect. Asks for permission and marks the action sent.
     pub async fn act(&self, worker: &Worker, kind: &str, content: &str) -> Result<Act> {
-        let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.write().await?;
         if !is_active(&mut tx, worker).await? {
             return Ok(Act::Fenced);
         }
@@ -76,7 +76,9 @@ impl Store {
             });
         }
         let granted: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM grants WHERE space=? AND phase=? AND kind=?)",
+            // A Lead has no outside actions, whatever was granted.
+            "SELECT EXISTS (SELECT 1 FROM grants g JOIN phases p ON p.space=g.space AND p.id=g.phase
+            WHERE g.space=? AND g.phase=? AND g.kind=? AND p.task IS NOT NULL)",
         )
         .bind(space)
         .bind(phase)
@@ -107,7 +109,7 @@ impl Store {
     /// A Host that stopped after marking an action sent finds its ID here.
     pub async fn unknown(&self, space: &str, phase: &str) -> Result<Vec<(i64, String, String)>> {
         // A write lock waits for a cancelled call whose commit is still running.
-        let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.write().await?;
         sqlx::query_as(
             "SELECT id,kind,content FROM actions
             WHERE space=? AND phase=? AND state='sent' ORDER BY id",

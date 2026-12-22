@@ -1,17 +1,36 @@
 mod actions;
+mod checks;
+mod commands;
 mod comments;
 mod events;
+mod leads;
+mod projects;
+mod read;
+mod requests;
+mod runs;
+mod sessions;
+mod tasks;
+mod values;
 mod workers;
 
 pub use actions::{Act, Outcome as ActionOutcome};
+pub use checks::{CheckOn, CheckState};
+pub use commands::{Refusal, Tap, Tapped};
 pub use comments::Who;
 pub use events::{Change, CheckResult, Head, Recorded, Saved, Snapshot, Watch};
-pub use workers::{Batch, Progress, Reach, Replaced, Worker};
+pub use leads::{LeadStarted, Moved, Rewording};
+pub use projects::NewProject;
+pub use read::*;
+pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
+pub use runs::{Ending, LogKind, Process, SetAside};
+pub use sessions::Role;
+pub use tasks::{Approve, NewPhase, NewTask, Published};
+pub use workers::{Batch, Handed, Order, Progress, Reach, Replaced, Saving, Shown, Worker};
 
 use std::path::Path;
 
 use sqlx::{
-    Connection, Result, SqliteConnection, SqlitePool,
+    Connection, Result, Sqlite, SqliteConnection, SqlitePool, Transaction,
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
 };
 
@@ -56,6 +75,11 @@ impl Store {
         self.0.close().await;
     }
 
+    /// Every write takes the lock first, so what it checked still holds when it commits.
+    async fn write(&self) -> Result<Transaction<'static, Sqlite>> {
+        self.0.begin_with("BEGIN IMMEDIATE").await
+    }
+
     pub async fn advance_design(&self, space: &str, task: &str, revision: i64) -> Result<bool> {
         let changed = sqlx::query(
             "INSERT INTO designs(space,task,revision) VALUES (?,?,?)
@@ -71,7 +95,7 @@ impl Store {
     }
 
     pub async fn approve_implementation(&self, a: Approval<'_>) -> Result<Outcome> {
-        let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.write().await?;
         let previous: Option<(i64, String, i64, String)> = sqlx::query_as(
             "SELECT id, task, revision, actor FROM implementation_requests
                 WHERE space = ? AND command = ?",

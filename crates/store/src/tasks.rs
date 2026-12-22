@@ -1,0 +1,293 @@
+use std::collections::BTreeSet;
+
+use orchard_core::delivery::DESIGN;
+use sqlx::{Result, SqliteConnection};
+
+use crate::{
+    Store, Worker,
+    commands::{Refusal, Tap, Tapped},
+    events::HostEvent,
+    values::{json, new_id},
+};
+
+#[derive(Clone, Copy, Debug)]
+pub struct NewTask<'a> {
+    pub project: &'a str,
+    pub title: &'a str,
+    pub outcome: &'a str,
+    /// The first revision of the design.
+    pub design: &'a str,
+    pub workflow: &'a str,
+    /// The whole workflow as JSON, kept as it is now even if the pack changes later.
+    pub snapshot: &'a str,
+    /// What that workflow says to do, in order.
+    pub phases: &'a [NewPhase<'a>],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct NewPhase<'a> {
+    pub name: &'a str,
+    pub purpose: &'a str,
+    pub read_only: bool,
+    pub skills: &'a [String],
+}
+
+/// The approval button, with everything that was on screen beside it.
+#[derive(Clone, Copy, Debug)]
+pub struct Approve<'a> {
+    pub revision: i64,
+    /// The newest approval, or 0.
+    pub publication: i64,
+    /// The open questions this closes, in any order.
+    pub closes: &'a [String],
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Published {
+    pub number: i64,
+    /// They worked on the earlier approval and can no longer save. The Host must stop them.
+    pub fenced: Vec<Worker>,
+}
+
+impl Store {
+    /// Create a task with its phases and the first revision of its design. Nothing starts.
+    pub async fn create_task(&self, tap: Tap<'_>, new: NewTask<'_>) -> Result<Tapped<String>> {
+        let space = tap.space;
+        // The pack may have changed since, so only what the client sent has to match.
+        let what = json(&(
+            "task",
+            new.project,
+            new.title,
+            new.outcome,
+            new.workflow,
+            new.design,
+        ));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+            return Ok(earlier.into());
+        }
+        let project: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM projects WHERE space=? AND id=?)")
+                .bind(space)
+                .bind(new.project)
+                .fetch_one(&mut *tx)
+                .await?;
+        if !project || new.phases.is_empty() {
+            return Ok(Refusal::Missing.into());
+        }
+        let id = new_id(&mut tx, "t").await?;
+        sqlx::query(
+            "INSERT INTO tasks(space,id,project,title,outcome,workflow,snapshot)
+            VALUES (?,?,?,?,?,?,?)",
+        )
+        .bind(space)
+        .bind(&id)
+        .bind(new.project)
+        .bind(new.title)
+        .bind(new.outcome)
+        .bind(new.workflow)
+        .bind(new.snapshot)
+        .execute(&mut *tx)
+        .await?;
+        for (position, phase) in (1..).zip(new.phases) {
+            let phase_id = new_id(&mut tx, "p").await?;
+            sqlx::query(
+                "INSERT INTO phases(space,id,project,task,position,name,purpose,read_only,skills)
+                VALUES (?,?,?,?,?,?,?,?,?)",
+            )
+            .bind(space)
+            .bind(phase_id)
+            .bind(new.project)
+            .bind(&id)
+            .bind(position)
+            .bind(phase.name)
+            .bind(phase.purpose)
+            .bind(phase.read_only)
+            .bind(json(phase.skills))
+            .execute(&mut *tx)
+            .await?;
+        }
+        add_revision(&mut tx, tap, &id, 1, new.design).await?;
+        tap.record(&mut tx, &what, &id, Some(new.project)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(id))
+    }
+
+    /// Save an edit of the design on top of revision `after`, and return its number. Approving
+    /// it is a separate step.
+    pub async fn revise(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        text: &str,
+        after: i64,
+    ) -> Result<Tapped<i64>> {
+        let what = json(&("revise", task, text, after));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+            return Ok(earlier.into());
+        }
+        let Some(project) = project_of(&mut tx, tap.space, task).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        let latest: i64 =
+            sqlx::query_scalar("SELECT max(number) FROM revisions WHERE space=? AND task=?")
+                .bind(tap.space)
+                .bind(task)
+                .fetch_one(&mut *tx)
+                .await?;
+        if after != latest {
+            return Ok(Refusal::Outdated.into());
+        }
+        add_revision(&mut tx, tap, task, after + 1, text).await?;
+        tap.record(&mut tx, &what, task, Some(&project)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(after + 1))
+    }
+
+    /// Approve exactly one revision. It closes the questions about the approval before it, stops
+    /// every worker of the task and tells each unfinished phase that had one. It starts nothing.
+    ///
+    /// The number is always new, so an answer to a closed question can never match again, even
+    /// if an old revision is restored. A finished phase stays done for the revision it was for.
+    pub async fn approve(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        shown: Approve<'_>,
+    ) -> Result<Tapped<Published>> {
+        let space = tap.space;
+        let closes: BTreeSet<&str> = shown.closes.iter().map(String::as_str).collect();
+        let what = json(&("approve", task, shown.revision, shown.publication, &closes));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+            return Ok(earlier.into());
+        }
+        let Some(project) = project_of(&mut tx, space, task).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        let (exists, latest): (bool, i64) = sqlx::query_as(
+            "SELECT EXISTS (SELECT 1 FROM revisions WHERE space=?1 AND task=?2 AND number=?3),
+            (SELECT coalesce(max(number),0) FROM publications WHERE space=?1 AND task=?2)",
+        )
+        .bind(space)
+        .bind(task)
+        .bind(shown.revision)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !exists {
+            return Ok(Refusal::Missing.into());
+        }
+        let open: Vec<String> =
+            sqlx::query_scalar("SELECT id FROM requests WHERE space=? AND task=? AND state='open'")
+                .bind(space)
+                .bind(task)
+                .fetch_all(&mut *tx)
+                .await?;
+        let open: BTreeSet<&str> = open.iter().map(String::as_str).collect();
+        if latest != shown.publication || open != closes {
+            return Ok(Refusal::Outdated.into());
+        }
+        let number = latest + 1;
+        sqlx::query("INSERT INTO publications(space,task,number,revision,by) VALUES (?,?,?,?,?)")
+            .bind(space)
+            .bind(task)
+            .bind(number)
+            .bind(shown.revision)
+            .bind(tap.owner)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "UPDATE requests SET state='closed', closed_by=?
+            WHERE space=? AND task=? AND state='open'",
+        )
+        .bind(number)
+        .bind(space)
+        .bind(task)
+        .execute(&mut *tx)
+        .await?;
+        let fenced: Vec<(String, i64)> = sqlx::query_as(
+            "UPDATE workers SET state='fenced' WHERE space=?1 AND state='active'
+            AND phase IN (SELECT id FROM phases WHERE space=?1 AND task=?2)
+            RETURNING phase,generation",
+        )
+        .bind(space)
+        .bind(task)
+        .fetch_all(&mut *tx)
+        .await?;
+        let unfinished: Vec<String> = sqlx::query_scalar(
+            "SELECT phase FROM phase_facts
+            WHERE space=? AND task=? AND generation>0 AND accepted=0 ORDER BY position",
+        )
+        .bind(space)
+        .bind(task)
+        .fetch_all(&mut *tx)
+        .await?;
+        for phase in unfinished {
+            tell_design(&mut tx, space, task, &phase).await?;
+        }
+        tap.record(&mut tx, &what, task, Some(&project)).await?;
+        tx.commit().await?;
+        let fenced = fenced.into_iter().map(|(phase, generation)| Worker {
+            space: space.into(),
+            phase,
+            generation,
+        });
+        Ok(Tapped::Done(Published {
+            number,
+            fenced: fenced.collect(),
+        }))
+    }
+}
+
+/// Tell one phase which revision is approved now.
+pub(crate) async fn tell_design(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    phase: &str,
+) -> Result<()> {
+    let (number, revision, by): (i64, i64, String) = sqlx::query_as(
+        "SELECT number,revision,by FROM publications WHERE space=? AND task=?
+        ORDER BY number DESC LIMIT 1",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_one(&mut *tx)
+    .await?;
+    let change = HostEvent {
+        artifact: task,
+        kind: DESIGN,
+        revision: &format!("r{revision}"),
+        value: &number.to_string(),
+        author: &by,
+        ..HostEvent::default()
+    };
+    change.send(tx, space, phase).await
+}
+
+async fn add_revision(
+    tx: &mut SqliteConnection,
+    tap: Tap<'_>,
+    task: &str,
+    number: i64,
+    text: &str,
+) -> Result<()> {
+    sqlx::query("INSERT INTO revisions(space,task,number,text,author) VALUES (?,?,?,?,?)")
+        .bind(tap.space)
+        .bind(task)
+        .bind(number)
+        .bind(text)
+        .bind(tap.owner)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+async fn project_of(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Option<String>> {
+    sqlx::query_scalar("SELECT project FROM tasks WHERE space=? AND id=?")
+        .bind(space)
+        .bind(task)
+        .fetch_optional(tx)
+        .await
+}

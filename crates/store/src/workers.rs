@@ -1,13 +1,25 @@
 use std::collections::BTreeSet;
 
 use orchard_core::{
-    RoutePolicy, Trigger,
-    delivery::{Line, digest},
+    Disposition, RoutePolicy, Trigger,
+    delivery::{DECISION, INTERPRETATION, Line, digest},
     handoff::{Asker, Blocked, Fenced, may_replace},
+    phase::Status,
 };
 use sqlx::{Executor, Result, Sqlite, SqliteConnection};
 
-use crate::{Store, actions::has_unknown_outcome, comments::take_chosen, events::deliveries};
+use crate::{
+    Store,
+    actions::has_unknown_outcome,
+    checks::expect_checks,
+    commands::{Refusal, Tap, Tapped},
+    comments::take_chosen,
+    events::deliveries,
+    leads::withdraw_settled,
+    projects::dispatch,
+    runs::fence,
+    values::{PhaseFacts, json},
+};
 
 /// One worker of one phase. Take it from the worker's session, never from its messages.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,6 +38,39 @@ pub enum Reach {
     OwnLogins,
 }
 
+/// Where to run the next worker of a phase.
+#[derive(Clone, Copy, Debug)]
+pub struct Order<'a> {
+    pub account: &'a str,
+    /// The design approval that was on screen.
+    pub publication: i64,
+    /// The Host's policy for this account. The stored account's own settings apply as well.
+    pub policy: RoutePolicy,
+    pub reach: Reach,
+}
+
+/// What the owner saw of the last worker when they tapped Continue.
+#[derive(Clone, Copy, Debug)]
+pub struct Shown<'a> {
+    pub generation: i64,
+    /// The newest save, or 0.
+    pub save: i64,
+    /// Where its later edits are kept, if it left any.
+    pub set_aside: Option<&'a str>,
+    /// They say they looked at what it did with its own logins.
+    pub reviewed: bool,
+}
+
+/// A new worker and where it starts. It does not run until the Host launches it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Handed {
+    pub worker: Worker,
+    /// Build the first save on this number.
+    pub after: i64,
+    /// Start from exactly this commit.
+    pub files: String,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Replaced {
     /// Start from these files and build the next save on this number. `None` means nothing was
@@ -34,6 +79,8 @@ pub enum Replaced {
     Blocked(Blocked),
     /// Fence it first, or someone else already replaced it.
     NotFenced,
+    /// The phase does not need another worker now, or the order is out of date.
+    Refused(Refusal),
 }
 
 /// Everything the worker has been handed and not yet handled.
@@ -41,6 +88,18 @@ pub enum Replaced {
 pub struct Batch {
     pub ids: Vec<i64>,
     pub digest: Vec<Line>,
+    /// Answers in it that were given for an earlier approval. They decide nothing now.
+    pub outdated: Vec<i64>,
+}
+
+/// Files the Host already wrote as a commit, and what the worker did with its messages.
+#[derive(Clone, Copy, Debug)]
+pub struct Saving<'a> {
+    /// The save this one builds on, or 0.
+    pub after: i64,
+    pub files: &'a str,
+    pub note: &'a str,
+    pub handled: &'a [i64],
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -53,41 +112,125 @@ pub enum Progress {
     NotHanded,
     /// An action may or may not have happened. Settle it first. Nothing changed.
     UnknownOutcome,
+    /// A Lead tried what only a phase's worker does, or the other way round.
+    WrongRole,
     Fenced,
 }
 
 impl Store {
-    /// Start the phase's first worker, once dispatch policy has allowed it.
+    /// Start the phase's first worker, on the owner's tap. `base` is the exact commit it starts
+    /// from. After the first phase that has to be the one the previous phase was accepted at.
     ///
-    /// `None` means the phase already has one, even if that one is fenced. Then use
-    /// [`Store::replace`].
-    pub async fn start(&self, space: &str, phase: &str, reach: Reach) -> Result<Option<Worker>> {
+    /// Only this, [`Store::resume`], [`Store::replace`] and the project's Lead make a worker.
+    pub async fn start(
+        &self,
+        tap: Tap<'_>,
+        phase: &str,
+        base: &str,
+        order: Order<'_>,
+    ) -> Result<Tapped<Handed>> {
+        let what = json(&("start", phase, order.account, order.publication));
         // RETURNING answers before the commit, so commit here. Otherwise a worker whose commit
         // failed would look real.
-        let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
-        let generation: Option<i64> = sqlx::query_scalar(
-            "INSERT INTO workers(space,phase,generation,state,automatic,own_logins)
-            SELECT ?1, ?2, 1 + coalesce(max(generation),0), 'active', 0, ?3
-            FROM workers WHERE space=?1 AND phase=?2
-            ON CONFLICT DO NOTHING RETURNING generation",
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+            return Ok(earlier.into());
+        }
+        let facts = match startable(&mut tx, tap.space, phase, &order).await? {
+            Ok(facts) => facts,
+            Err(refusal) => return Ok(refusal.into()),
+        };
+        let expected = facts.base.as_deref().unwrap_or(base);
+        if facts.status != Status::Ready || expected != base {
+            return Ok(Refusal::Outdated.into());
+        }
+        let by_owner = Trigger::OwnerRequest;
+        let policy = dispatch(&mut tx, tap.space, order.account, order.policy, by_owner).await?;
+        let Some(policy) = policy else {
+            return Ok(Refusal::Missing.into());
+        };
+        if policy != Disposition::EligibleForDispatch {
+            return Ok(Refusal::Handoff(Blocked::Denied).into());
+        }
+        let handed = Handed {
+            worker: Worker {
+                space: tap.space.into(),
+                phase: phase.into(),
+                generation: 1,
+            },
+            after: 0,
+            files: base.into(),
+        };
+        insert_worker(&mut tx, &handed, &order, false).await?;
+        tap.record(&mut tx, &what, phase, Some(&facts.project))
+            .await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(handed))
+    }
+
+    /// The owner continues a phase whose worker ended, after seeing what it left.
+    pub async fn resume(
+        &self,
+        tap: Tap<'_>,
+        phase: &str,
+        shown: Shown<'_>,
+        order: Order<'_>,
+    ) -> Result<Tapped<Handed>> {
+        let what = json(&(
+            ("resume", phase, order.account, order.publication),
+            (
+                shown.generation,
+                shown.save,
+                shown.set_aside,
+                shown.reviewed,
+            ),
+        ));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+            return Ok(earlier.into());
+        }
+        let facts = match startable(&mut tx, tap.space, phase, &order).await? {
+            Ok(facts) => facts,
+            Err(refusal) => return Ok(refusal.into()),
+        };
+        let old = Worker {
+            space: tap.space.into(),
+            phase: phase.into(),
+            generation: shown.generation,
+        };
+        let aside: Option<Option<String>> = sqlx::query_scalar(
+            "SELECT aside_ref FROM runs WHERE space=? AND phase=? AND generation=?",
         )
-        .bind(space)
+        .bind(tap.space)
         .bind(phase)
-        .bind(reach == Reach::OwnLogins)
+        .bind(shown.generation)
         .fetch_optional(&mut *tx)
         .await?;
+        let current = facts.generation == shown.generation
+            && facts.save == shown.save
+            && aside.flatten().as_deref() == shown.set_aside;
+        if !current {
+            return Ok(Refusal::Outdated.into());
+        }
+        if shown.reviewed {
+            review(&mut tx, &old, tap.owner).await?;
+        }
+        let project = facts.project.clone();
+        let handed = match hand_over(&mut tx, &old, Asker::Owner, &order, facts).await? {
+            Next::Handed(handed) => handed,
+            Next::Blocked(why) => return Ok(Refusal::Handoff(why).into()),
+            Next::NotFenced => return Ok(Refusal::Outdated.into()),
+            Next::Refused(refusal) => return Ok(refusal.into()),
+        };
+        tap.record(&mut tx, &what, phase, Some(&project)).await?;
         tx.commit().await?;
-        Ok(generation.map(|generation| Worker {
-            space: space.into(),
-            phase: phase.into(),
-            generation,
-        }))
+        Ok(Tapped::Done(handed))
     }
 
     /// The worker that holds the phase, active or fenced. A Host that restarted finds it here.
     pub async fn holder(&self, space: &str, phase: &str) -> Result<Option<Worker>> {
         // A write lock waits for a cancelled call whose commit is still running.
-        let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.write().await?;
         let generation: Option<i64> = sqlx::query_scalar(
             "SELECT generation FROM workers WHERE space=? AND phase=? AND state<>'replaced'",
         )
@@ -104,16 +247,10 @@ impl Store {
 
     /// Cut a worker off at once. False means it was already fenced or replaced.
     pub async fn fence(&self, worker: &Worker) -> Result<bool> {
-        let fenced = sqlx::query(
-            "UPDATE workers SET state='fenced'
-            WHERE space=? AND phase=? AND generation=? AND state='active'",
-        )
-        .bind(&worker.space)
-        .bind(&worker.phase)
-        .bind(worker.generation)
-        .execute(&self.0)
-        .await?;
-        Ok(fenced.rows_affected() == 1)
+        let mut tx = self.write().await?;
+        let fenced = fence(&mut tx, worker).await?;
+        tx.commit().await?;
+        Ok(fenced)
     }
 
     /// The runner confirmed that a fenced worker is no longer running.
@@ -133,98 +270,30 @@ impl Store {
     /// A person looked at what a stopped worker did with its own logins. Not before it stopped,
     /// because it could still do more.
     pub async fn confirm_reviewed(&self, worker: &Worker, person: &str) -> Result<bool> {
-        let reviewed = sqlx::query(
-            "UPDATE workers SET reviewed_by=?
-            WHERE space=? AND phase=? AND generation=? AND state='fenced' AND stopped=1",
-        )
-        .bind(person)
-        .bind(&worker.space)
-        .bind(&worker.phase)
-        .bind(worker.generation)
-        .execute(&self.0)
-        .await?;
-        Ok(reviewed.rows_affected() == 1)
+        let mut tx = self.write().await?;
+        let reviewed = review(&mut tx, worker, person).await?;
+        tx.commit().await?;
+        Ok(reviewed)
     }
 
     /// Hand a fenced worker's phase to a new one. Everything it had not handled moves over.
     ///
-    /// `policy` belongs to the account that will run the new worker.
-    pub async fn replace(
-        &self,
-        old: &Worker,
-        asker: Asker,
-        policy: RoutePolicy,
-        reach: Reach,
-    ) -> Result<Replaced> {
-        let Worker {
-            space,
-            phase,
-            generation,
-        } = old;
-        let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
-        let facts: Option<(bool, bool, bool, bool)> = sqlx::query_as(
-            "SELECT own_logins, stopped, reviewed_by IS NOT NULL, automatic
-            FROM workers WHERE space=? AND phase=? AND generation=? AND state='fenced'",
-        )
-        .bind(space)
-        .bind(phase)
-        .bind(generation)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let Some((own_logins, stopped, reviewed, automatic)) = facts else {
-            return Ok(Replaced::NotFenced);
+    /// For the owner's own tap use [`Store::resume`], which also checks what they saw.
+    pub async fn replace(&self, old: &Worker, asker: Asker, order: Order<'_>) -> Result<Replaced> {
+        let mut tx = self.write().await?;
+        let facts = match startable(&mut tx, &old.space, &old.phase, &order).await? {
+            Ok(facts) => facts,
+            Err(refusal) => return Ok(Replaced::Refused(refusal)),
         };
-        let fenced = Fenced {
-            unknown_outcome: has_unknown_outcome(&mut *tx, space, phase).await?,
-            own_logins,
-            stopped,
-            reviewed,
-            automatic,
+        let handed = match hand_over(&mut tx, old, asker, &order, facts).await? {
+            Next::Handed(handed) => handed,
+            Next::Blocked(why) => return Ok(Replaced::Blocked(why)),
+            Next::NotFenced => return Ok(Replaced::NotFenced),
+            Next::Refused(refusal) => return Ok(Replaced::Refused(refusal)),
         };
-        let (by_owner, trigger) = match asker {
-            Asker::Owner => (true, Trigger::OwnerRequest),
-            Asker::Host => (false, Trigger::Replacement),
-        };
-        if let Err(blocked) = may_replace(fenced, policy.evaluate(trigger), by_owner) {
-            return Ok(Replaced::Blocked(blocked));
-        }
-        // What sent itself to the old account is decided again for the new one.
-        sqlx::query(
-            "UPDATE workers SET state='replaced' WHERE space=? AND phase=? AND generation=?",
-        )
-        .bind(space)
-        .bind(phase)
-        .bind(generation)
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query(
-            "UPDATE deliveries SET generation=NULL,
-            state=CASE automatic WHEN 1 THEN 'held' ELSE 'pending' END
-            WHERE space=? AND phase=? AND state='leased'",
-        )
-        .bind(space)
-        .bind(phase)
-        .execute(&mut *tx)
-        .await?;
-        let new = Worker {
-            space: space.clone(),
-            phase: phase.clone(),
-            generation: generation + 1,
-        };
-        sqlx::query(
-            "INSERT INTO workers(space,phase,generation,state,automatic,own_logins)
-            VALUES (?,?,?,'active',?,?)",
-        )
-        .bind(space)
-        .bind(phase)
-        .bind(new.generation)
-        .bind(!by_owner)
-        .bind(reach == Reach::OwnLogins)
-        .execute(&mut *tx)
-        .await?;
-        let save = latest_save(&mut *tx, space, phase).await?;
         tx.commit().await?;
-        Ok(Replaced::By(new, save))
+        let save = (handed.after > 0).then_some((handed.after, handed.files));
+        Ok(Replaced::By(handed.worker, save))
     }
 
     /// Hand over everything outstanding, with the comments that may send themselves. Safe to
@@ -233,7 +302,7 @@ impl Store {
     /// `policy` belongs to the account this worker runs on. Nothing sends itself before this
     /// point, so moving a phase to another account always applies that account's setting.
     pub async fn lease(&self, worker: &Worker, policy: RoutePolicy) -> Result<Option<Batch>> {
-        let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.write().await?;
         if !is_active(&mut tx, worker).await? {
             return Ok(None);
         }
@@ -243,6 +312,7 @@ impl Store {
             generation,
         } = worker;
         take_chosen(&mut tx, space, phase, policy).await?;
+        withdraw_settled(&mut tx, space, phase).await?;
         sqlx::query(
             "UPDATE deliveries SET state='leased', generation=?
             WHERE space=? AND phase=? AND state='pending'",
@@ -253,86 +323,31 @@ impl Store {
         .execute(&mut *tx)
         .await?;
         let leased = deliveries(&mut *tx, space, phase, "leased", Some(*generation)).await?;
+        let facts = PhaseFacts::read(&mut tx, space, phase).await?;
+        let publication = facts.map_or(0, |facts| facts.publication).to_string();
         tx.commit().await?;
+        let answers = leased
+            .iter()
+            .filter(|delivery| [DECISION, INTERPRETATION].contains(&&*delivery.kind));
         Ok(Some(Batch {
             ids: leased.iter().map(|delivery| delivery.id).collect(),
             digest: digest(&leased),
+            outdated: answers
+                .filter(|answer| answer.revision != publication)
+                .map(|answer| answer.id)
+                .collect(),
         }))
     }
 
-    /// Save the files and mark deliveries handled, together or not at all.
-    ///
-    /// `after` is the save this one builds on, or 0. Repeating a save returns its number.
-    pub async fn save(
-        &self,
-        worker: &Worker,
-        after: i64,
-        files: &str,
-        handled: &[i64],
-    ) -> Result<Progress> {
-        let handled: BTreeSet<i64> = handled.iter().copied().collect();
-        let list: Vec<String> = handled.iter().map(i64::to_string).collect();
-        let list = list.join(",");
-        let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
-        if !is_active(&mut tx, worker).await? {
-            return Ok(Progress::Fenced);
+    /// Save the files and mark deliveries handled, together or not at all. Repeating a save
+    /// returns its number.
+    pub async fn save(&self, worker: &Worker, saving: Saving<'_>) -> Result<Progress> {
+        let mut tx = self.write().await?;
+        let progress = save_in(&mut tx, worker, saving).await?;
+        if matches!(progress, Progress::Saved(_)) {
+            tx.commit().await?;
         }
-        let Worker {
-            space,
-            phase,
-            generation,
-        } = worker;
-        let latest = latest_save(&mut *tx, space, phase).await?;
-        if after != latest.map_or(0, |(number, _)| number) {
-            let repeated: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM saves WHERE space=? AND phase=? AND number=?
-                AND generation=? AND files=? AND handled=?)",
-            )
-            .bind(space)
-            .bind(phase)
-            .bind(after + 1)
-            .bind(generation)
-            .bind(files)
-            .bind(&list)
-            .fetch_one(&mut *tx)
-            .await?;
-            return Ok(if repeated {
-                Progress::Saved(after + 1)
-            } else {
-                Progress::OutOfOrder
-            });
-        }
-        if has_unknown_outcome(&mut *tx, space, phase).await? {
-            return Ok(Progress::UnknownOutcome);
-        }
-        sqlx::query(
-            "INSERT INTO saves(space,phase,number,generation,files,handled) VALUES (?,?,?,?,?,?)",
-        )
-        .bind(space)
-        .bind(phase)
-        .bind(after + 1)
-        .bind(generation)
-        .bind(files)
-        .bind(&list)
-        .execute(&mut *tx)
-        .await?;
-        for id in handled {
-            let done = sqlx::query(
-                "UPDATE deliveries SET state='done'
-                WHERE id=? AND space=? AND phase=? AND generation=? AND state='leased'",
-            )
-            .bind(id)
-            .bind(space)
-            .bind(phase)
-            .bind(generation)
-            .execute(&mut *tx)
-            .await?;
-            if done.rows_affected() != 1 {
-                return Ok(Progress::NotHanded);
-            }
-        }
-        tx.commit().await?;
-        Ok(Progress::Saved(after + 1))
+        Ok(progress)
     }
 
     /// The latest save's number and files.
@@ -341,7 +356,273 @@ impl Store {
     }
 }
 
-async fn latest_save(
+/// See [`Store::save`]. The caller commits, and only if this returns [`Progress::Saved`].
+pub(crate) async fn save_in(
+    tx: &mut SqliteConnection,
+    worker: &Worker,
+    saving: Saving<'_>,
+) -> Result<Progress> {
+    let Saving {
+        after,
+        files,
+        note,
+        handled,
+    } = saving;
+    let handled: BTreeSet<i64> = handled.iter().copied().collect();
+    let list: Vec<String> = handled.iter().map(i64::to_string).collect();
+    let list = list.join(",");
+    if !is_active(tx, worker).await? {
+        return Ok(Progress::Fenced);
+    }
+    let Worker {
+        space,
+        phase,
+        generation,
+    } = worker;
+    let latest = latest_save(&mut *tx, space, phase).await?;
+    if after != latest.map_or(0, |(number, _)| number) {
+        let repeated: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM saves WHERE space=? AND phase=? AND number=?
+            AND generation=? AND files=? AND handled=? AND note=?)",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(after + 1)
+        .bind(generation)
+        .bind(files)
+        .bind(&list)
+        .bind(note)
+        .fetch_one(&mut *tx)
+        .await?;
+        return Ok(if repeated {
+            Progress::Saved(after + 1)
+        } else {
+            Progress::OutOfOrder
+        });
+    }
+    if has_unknown_outcome(&mut *tx, space, phase).await? {
+        return Ok(Progress::UnknownOutcome);
+    }
+    sqlx::query(
+        "INSERT INTO saves(space,phase,number,generation,files,handled,note) VALUES (?,?,?,?,?,?,?)",
+    )
+    .bind(space)
+    .bind(phase)
+    .bind(after + 1)
+    .bind(generation)
+    .bind(files)
+    .bind(&list)
+    .bind(note)
+    .execute(&mut *tx)
+    .await?;
+    for id in handled {
+        let done = sqlx::query(
+            "UPDATE deliveries SET state='done'
+            WHERE id=? AND space=? AND phase=? AND generation=? AND state='leased'",
+        )
+        .bind(id)
+        .bind(space)
+        .bind(phase)
+        .bind(generation)
+        .execute(&mut *tx)
+        .await?;
+        if done.rows_affected() != 1 {
+            return Ok(Progress::NotHanded);
+        }
+    }
+    expect_checks(tx, space, phase, files).await?;
+    Ok(Progress::Saved(after + 1))
+}
+
+/// The phase an order is for, if it is still what was on screen and work may go on there.
+async fn startable(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+    order: &Order<'_>,
+) -> Result<std::result::Result<PhaseFacts, Refusal>> {
+    let facts = PhaseFacts::read(tx, space, phase).await?;
+    // A Lead has its own way to start.
+    let Some(facts) = facts.filter(|facts| facts.task.is_some()) else {
+        return Ok(Err(Refusal::Missing));
+    };
+    Ok(match facts.status {
+        _ if facts.publication != order.publication => Err(Refusal::Outdated),
+        Status::Blocked(why) => Err(Refusal::PhaseBlocked(why)),
+        Status::Done => Err(Refusal::PhaseDone),
+        _ => Ok(facts),
+    })
+}
+
+enum Next {
+    Handed(Handed),
+    Blocked(Blocked),
+    NotFenced,
+    Refused(Refusal),
+}
+
+async fn hand_over(
+    tx: &mut SqliteConnection,
+    old: &Worker,
+    asker: Asker,
+    order: &Order<'_>,
+    facts: PhaseFacts,
+) -> Result<Next> {
+    let Some(fenced) = fenced(tx, old).await? else {
+        return Ok(Next::NotFenced);
+    };
+    let (by_owner, trigger) = match asker {
+        Asker::Owner => (true, Trigger::OwnerRequest),
+        Asker::Host => (false, Trigger::Replacement),
+    };
+    let policy = dispatch(tx, &old.space, order.account, order.policy, trigger).await?;
+    let Some(policy) = policy else {
+        return Ok(Next::Refused(Refusal::Missing));
+    };
+    if let Err(blocked) = may_replace(fenced, policy, by_owner) {
+        return Ok(Next::Blocked(blocked));
+    }
+    // An open question or a result waits for the owner first.
+    if !matches!(facts.status, Status::Stopped | Status::Continue) {
+        return Ok(Next::Refused(Refusal::Outdated));
+    }
+    let handed = follow(tx, old, facts, order, !by_owner).await?;
+    Ok(Next::Handed(handed))
+}
+
+/// Put a new worker in the old one's place, with its unhandled messages and its last save.
+pub(crate) async fn follow(
+    tx: &mut SqliteConnection,
+    old: &Worker,
+    facts: PhaseFacts,
+    order: &Order<'_>,
+    automatic: bool,
+) -> Result<Handed> {
+    let Worker {
+        space,
+        phase,
+        generation,
+    } = old;
+    // What sent itself to the old account is decided again for the new one.
+    sqlx::query("UPDATE workers SET state='replaced' WHERE space=? AND phase=? AND generation=?")
+        .bind(space)
+        .bind(phase)
+        .bind(generation)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "UPDATE deliveries SET generation=NULL,
+        state=CASE automatic WHEN 1 THEN 'held' ELSE 'pending' END
+        WHERE space=? AND phase=? AND state='leased'",
+    )
+    .bind(space)
+    .bind(phase)
+    .execute(&mut *tx)
+    .await?;
+    let started_from: String =
+        sqlx::query_scalar("SELECT base FROM runs WHERE space=? AND phase=? AND generation=?")
+            .bind(space)
+            .bind(phase)
+            .bind(generation)
+            .fetch_one(&mut *tx)
+            .await?;
+    // Saves made before earlier work was reopened no longer count, but keep their numbers.
+    let after = latest_save(&mut *tx, space, phase).await?;
+    let handed = Handed {
+        worker: Worker {
+            generation: generation + 1,
+            ..old.clone()
+        },
+        after: after.map_or(0, |(number, _)| number),
+        files: facts.files.or(facts.base).unwrap_or(started_from),
+    };
+    insert_worker(tx, &handed, order, automatic).await?;
+    Ok(handed)
+}
+
+pub(crate) async fn insert_worker(
+    tx: &mut SqliteConnection,
+    handed: &Handed,
+    order: &Order<'_>,
+    automatic: bool,
+) -> Result<()> {
+    let Worker {
+        space,
+        phase,
+        generation,
+    } = &handed.worker;
+    sqlx::query(
+        "INSERT INTO workers(space,phase,generation,state,automatic,own_logins)
+        VALUES (?,?,?,'active',?,?)",
+    )
+    .bind(space)
+    .bind(phase)
+    .bind(generation)
+    .bind(automatic)
+    .bind(order.reach == Reach::OwnLogins)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO runs(space,phase,generation,account,publication,base) VALUES (?,?,?,?,?,?)",
+    )
+    .bind(space)
+    .bind(phase)
+    .bind(generation)
+    .bind(order.account)
+    .bind(order.publication)
+    .bind(&handed.files)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// What the Host knows about a fenced worker. `None` if it is active, replaced or unknown.
+pub(crate) async fn fenced(tx: &mut SqliteConnection, worker: &Worker) -> Result<Option<Fenced>> {
+    let facts: Option<(bool, bool, bool, bool, bool, bool)> = sqlx::query_as(
+        "SELECT own_logins, stopped, reviewed_by IS NOT NULL, automatic,
+        process_group IS NOT NULL, aside_files IS NOT NULL
+        FROM workers JOIN runs USING(space,phase,generation)
+        WHERE space=? AND phase=? AND generation=? AND state='fenced'",
+    )
+    .bind(&worker.space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((own_logins, stopped, reviewed, automatic, had_process, edits_kept)) = facts else {
+        return Ok(None);
+    };
+    Ok(Some(Fenced {
+        unknown_outcome: has_unknown_outcome(&mut *tx, &worker.space, &worker.phase).await?,
+        own_logins,
+        stopped,
+        reviewed,
+        automatic,
+        had_process,
+        edits_kept,
+    }))
+}
+
+/// See [`Store::confirm_reviewed`].
+pub(crate) async fn review(
+    tx: &mut SqliteConnection,
+    worker: &Worker,
+    person: &str,
+) -> Result<bool> {
+    let reviewed = sqlx::query(
+        "UPDATE workers SET reviewed_by=?
+        WHERE space=? AND phase=? AND generation=? AND state='fenced' AND stopped=1",
+    )
+    .bind(person)
+    .bind(&worker.space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .execute(tx)
+    .await?;
+    Ok(reviewed.rows_affected() == 1)
+}
+
+pub(crate) async fn latest_save(
     db: impl Executor<'_, Database = Sqlite>,
     space: &str,
     phase: &str,
