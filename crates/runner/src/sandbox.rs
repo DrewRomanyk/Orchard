@@ -125,7 +125,7 @@ impl CheckRoom {
                 let mut room = self.clone();
                 // It starts in the sandbox too, and is the only file there of its folder.
                 room.readable.push(leash.program.canonicalize()?);
-                let args = words(INSIDE, &[program], args)?;
+                let args = words(INSIDE, &[&self.private, program], args)?;
                 (
                     room.wrap(&room.readable[self.readable.len()], &args, without)?,
                     AROUND,

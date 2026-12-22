@@ -138,7 +138,7 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 
 `CheckRoom::leashed` puts two small processes around a check.
 
-- The *inner* one is the first process in the sandbox. The sandbox lets a process signal only others in the same sandbox, whatever group, parent, name or environment they have. So when the check ends, it tries every process ID and ends all that it can reach, twice in a row until there is none. It starts nothing unless the system refuses to let it signal the process around it, because without a sandbox it would reach every program of the owner.
+- The *inner* one is the first process in the sandbox. The sandbox lets a process signal only others in the same sandbox, whatever group, parent, name or environment they have. So when the check ends, it tries every process ID and ends all that it can reach, twice in a row until there is none. Without a sandbox it would reach every program of the owner. So it starts nothing without two proofs: the system refuses to open Orchard's private folder, and refuses to let it signal the process around it.
 - The *outer* one keeps a record outside the sandbox, stops the check when it is asked to or when the Host is gone, and gives exit code 76 when nobody can say that nothing is left. Then there is no result, whatever the check printed.
 
 After a restart, call `Attempt::left`, then `stop` and `remove` on each, before any check starts.

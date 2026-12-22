@@ -472,28 +472,49 @@ fn checks_at_the_same_time_leave_each_other_alone() {
     outsider.wait().unwrap();
 }
 
-/// Where it could reach the process around it, the inner half could reach every program of the
-/// owner, so it must refuse before it does anything. This plays that inside a sandbox which holds
-/// both: if the rule ever fails, only this test's own shell is ended.
-#[test]
-fn the_inner_half_does_nothing_unless_it_is_confined() {
+/// Starts the inner half under these rules, inside `around` if there is one. Outside its own
+/// sandbox it could reach every program of the owner, so it must refuse before it does anything.
+/// Every rule here keeps signals inside this test's sandbox, in case it does not.
+fn unconfined(rules: &str, around: Option<&str>) -> String {
     let dir = tempfile::tempdir().unwrap();
-    let marker = dir.path().join("started");
-    let rules = "(version 1)(allow default)(deny signal)(allow signal (target same-sandbox))";
-    let script = "\"$0\" inside /usr/bin/touch \"$1\"; echo code $?";
-    let output = Command::new("/usr/bin/sandbox-exec")
-        .args(["-p", rules, "/bin/sh", "-c", script])
+    let root = dir.path().canonicalize().unwrap();
+    let (marker, closed) = (root.join("started"), root.join("closed"));
+    std::fs::create_dir(&closed).unwrap();
+    let signals = "(version 1)(allow default)(deny signal)(allow signal (target same-sandbox))";
+    let mut command = Command::new("/usr/bin/sandbox-exec");
+    command
+        .args(["-p", &format!("{signals}{rules}")])
+        .arg("-D")
+        .arg(format!("CLOSED={}", closed.display()));
+    if let Some(script) = around {
+        command.args(["/bin/sh", "-c", script]);
+    }
+    let output = command
         .arg(leash().program)
+        .arg("inside")
+        .arg(&closed)
+        .arg("/usr/bin/touch")
         .arg(&marker)
         .output()
         .unwrap();
-    assert!(
-        said(&output).contains("not in a sandbox of its own"),
-        "{}",
-        said(&output)
-    );
-    assert!(said(&output).contains("code 127"), "{}", said(&output));
     assert!(!marker.exists(), "It started the program");
+    said(&output)
+}
+
+#[test]
+fn the_inner_half_does_nothing_unless_it_is_confined() {
+    let closed = "(deny file-read* (subpath (param \"CLOSED\")))";
+    // Its parent is in the same sandbox, so it can reach it.
+    let said = unconfined(closed, Some("\"$0\" \"$@\"; echo code $?"));
+    assert!(said.contains("not in a sandbox of its own"), "{said}");
+    assert!(said.contains("code 127"), "{said}");
+}
+
+/// A user with one process and a parent of somebody else can signal nobody, without any sandbox.
+#[test]
+fn that_nobody_can_be_signalled_proves_no_sandbox() {
+    let said = unconfined("", None);
+    assert!(said.contains("could read"), "{said}");
 }
 
 #[test]
