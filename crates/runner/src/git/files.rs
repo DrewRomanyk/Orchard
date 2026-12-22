@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::OsStr,
     fs::{self, File},
     io::{self, Read, Write},
@@ -31,6 +31,8 @@ pub struct LeftOut {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
+    /// Its name differs from another only in letter case, and this disk holds one of them.
+    SameName,
     /// It holds its own `.git`. Neither its files nor its history are saved.
     Repository,
     /// A submodule with files in it. Only the commit it is pinned to is saved.
@@ -88,19 +90,32 @@ impl Project {
         let mut lines = Vec::new();
         let mut staged: Vec<(&[u8], &str)> = Vec::new();
         let mut names = Vec::new();
+        let twins = Twins::among(before.keys());
         for path in split(&listed) {
-            if root.enters_repository(path) {
-                left_out.add(parent(path), Reason::Repository);
+            if !root.enter(path, &mut left_out) {
+                continue;
             }
             let old = before.get(path);
-            if old.is_some_and(|e| e.mode == "160000") {
-                match root.folder_is_empty(path)? {
-                    None => continue,
-                    Some(true) => {}
-                    Some(false) => left_out.add(path, Reason::Submodule),
-                }
+            if twins.of(path) && !root.holds_both(path, &twins) {
+                left_out.add(path, Reason::SameName);
                 keep(&mut lines, path, old);
                 continue;
+            }
+            if old.is_some_and(|e| e.mode == "160000") {
+                match root.submodule(path) {
+                    // Whatever took its place is read like any other file below.
+                    Submodule::Replaced => {}
+                    Submodule::Missing => continue,
+                    Submodule::Empty => {
+                        keep(&mut lines, path, old);
+                        continue;
+                    }
+                    Submodule::Kept(reason) => {
+                        left_out.add(path, reason);
+                        keep(&mut lines, path, old);
+                        continue;
+                    }
+                }
             }
             let name = staged.len().to_string();
             match root.copy(path, &stage.join(&name))? {
@@ -216,9 +231,36 @@ fn split(listed: &[u8]) -> impl Iterator<Item = &[u8]> + Clone {
     listed.split(|b| *b == 0).filter(|p| !p.is_empty())
 }
 
-fn parent(path: &[u8]) -> &[u8] {
-    let cut = path.iter().rposition(|b| *b == b'/');
-    &path[..cut.unwrap_or(0)]
+/// Paths of a commit that differ only in letter case, at any level.
+struct Twins(HashMap<String, HashSet<Vec<u8>>>);
+
+impl Twins {
+    fn among<'a>(paths: impl Iterator<Item = &'a Vec<u8>>) -> Self {
+        let mut spellings: HashMap<String, HashSet<Vec<u8>>> = HashMap::new();
+        for path in paths {
+            for part in prefixes(path) {
+                let known = spellings.entry(folded(part)).or_default();
+                known.insert(part.to_vec());
+            }
+        }
+        spellings.retain(|_, known| known.len() > 1);
+        Self(spellings)
+    }
+
+    fn of(&self, path: &[u8]) -> bool {
+        !self.0.is_empty() && prefixes(path).any(|part| self.0.contains_key(&folded(part)))
+    }
+}
+
+/// `a`, `a/b` and `a/b/c` for `a/b/c`.
+fn prefixes(path: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let ends = path.iter().enumerate().filter(|(_, b)| **b == b'/');
+    let ends = ends.map(|(at, _)| at).chain([path.len()]);
+    ends.map(|end| &path[..end])
+}
+
+fn folded(path: &[u8]) -> String {
+    String::from_utf8_lossy(path).to_lowercase()
 }
 
 pub fn shown(path: &[u8]) -> String {
@@ -237,11 +279,21 @@ fn keep(lines: &mut Vec<u8>, path: &[u8], old: Option<&Entry>) {
     }
 }
 
+enum Submodule {
+    Empty,
+    Missing,
+    Replaced,
+    Kept(Reason),
+}
+
 /// The worker's folder, read one step at a time so that no link is ever followed.
 struct Root {
     root: OwnedFd,
     /// The folder of the last file, because files come sorted.
     near: Option<(PathBuf, OwnedFd)>,
+    /// The names in each folder as they are spelled there. A Mac also finds `a` under `A`.
+    names: HashMap<PathBuf, HashSet<Vec<u8>>>,
+    entered: HashSet<PathBuf>,
 }
 
 const FOLDER: OFlags = OFlags::RDONLY
@@ -256,22 +308,35 @@ const FILE: OFlags = OFlags::RDONLY
 impl Root {
     fn open(folder: &Path) -> Result<Self> {
         match rustix::fs::open(folder, FOLDER, Mode::empty()) {
-            Ok(root) => Ok(Self { root, near: None }),
+            Ok(root) => Ok(Self {
+                root,
+                near: None,
+                names: HashMap::new(),
+                entered: HashSet::new(),
+            }),
             Err(error) => refused(format!("The worker's folder cannot be read: {error}")),
         }
     }
 
-    /// Whether this path is the first one seen in a folder with its own `.git`.
-    fn enters_repository(&mut self, path: &[u8]) -> bool {
+    /// Names every folder on the way that holds its own `.git`. Returns whether the path itself
+    /// is outside of all of them: what is in a `.git` is never a file of the project.
+    fn enter(&mut self, path: &[u8], left_out: &mut LeftOut) -> bool {
         let path = Path::new(OsStr::from_bytes(path));
-        let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) else {
-            return false;
-        };
-        if self.near.as_ref().is_some_and(|(at, _)| at == parent) {
-            return false;
+        for folder in path.ancestors().skip(1) {
+            if folder.as_os_str().is_empty() || !self.entered.insert(folder.into()) {
+                continue;
+            }
+            let git = folder.join(".git");
+            let holds = self
+                .parent(&git)
+                .is_ok_and(|fd| rustix::fs::statat(fd, ".git", AtFlags::SYMLINK_NOFOLLOW).is_ok());
+            if holds {
+                left_out.add(folder.as_os_str().as_bytes(), Reason::Repository);
+            }
         }
-        self.parent(path)
-            .is_ok_and(|fd| rustix::fs::statat(fd, ".git", AtFlags::SYMLINK_NOFOLLOW).is_ok())
+        !path
+            .components()
+            .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
     }
 
     fn parent(&mut self, path: &Path) -> std::result::Result<&OwnedFd, Errno> {
@@ -281,14 +346,44 @@ impl Root {
         }
         if self.near.as_ref().is_none_or(|(at, _)| at != parent) {
             let mut fd = None;
+            let mut at = PathBuf::new();
             for part in parent.components() {
                 let from = fd.as_ref().unwrap_or(&self.root);
                 let next = rustix::fs::openat(from, part.as_os_str(), FOLDER, Mode::empty())?;
+                if !spelled(&mut self.names, from, &at, part.as_os_str())? {
+                    return Err(Errno::NOENT);
+                }
+                at.push(part);
                 fd = Some(next);
             }
             self.near = fd.map(|fd| (parent.to_path_buf(), fd));
         }
         Ok(self.near.as_ref().map_or(&self.root, |(_, fd)| fd))
+    }
+
+    /// The entry at a path, if it is there under exactly this name.
+    fn stat(&mut self, path: &Path) -> std::result::Result<rustix::fs::Stat, Errno> {
+        let name = path.file_name().ok_or(Errno::NOENT)?;
+        self.parent(path)?;
+        let folder = self
+            .near
+            .as_ref()
+            .filter(|(at, _)| Some(&**at) == path.parent());
+        let fd = folder.map_or(&self.root, |(_, fd)| fd);
+        let stat = rustix::fs::statat(fd, name, AtFlags::SYMLINK_NOFOLLOW)?;
+        let at = path.parent().unwrap_or(Path::new(""));
+        match spelled(&mut self.names, fd, at, name)? {
+            true => Ok(stat),
+            false => Err(Errno::NOENT),
+        }
+    }
+
+    /// Whether the disk really has every spelling the commit has on the way to this path.
+    fn holds_both(&mut self, path: &[u8], twins: &Twins) -> bool {
+        let known = prefixes(path).filter_map(|part| twins.0.get(&folded(part)));
+        let all: Vec<&Vec<u8>> = known.flatten().collect();
+        all.into_iter()
+            .all(|p| self.stat(Path::new(OsStr::from_bytes(p))).is_ok())
     }
 
     fn copy(&mut self, path: &[u8], to: &Path) -> Result<Found> {
@@ -300,10 +395,7 @@ impl Root {
         let Some(name) = path.file_name() else {
             return Ok(Found::Nothing);
         };
-        let found = self
-            .parent(path)
-            .and_then(|parent| rustix::fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW));
-        let stat = match found {
+        let stat = match self.stat(path) {
             Ok(stat) => stat,
             Err(error) => return Ok(missing(error)),
         };
@@ -351,21 +443,55 @@ impl Root {
         }
     }
 
-    /// `None` when there is no such folder.
-    fn folder_is_empty(&mut self, path: &[u8]) -> Result<Option<bool>> {
-        let path = Path::new(OsStr::from_bytes(path)).join("x");
-        let Ok(fd) = self.parent(&path) else {
-            return Ok(None);
-        };
-        let entries = Dir::read_from(fd).map_err(io::Error::from)?;
-        for entry in entries {
-            let entry = entry.map_err(io::Error::from)?;
-            if !matches!(entry.file_name().to_bytes(), b"." | b"..") {
-                return Ok(Some(false));
+    fn submodule(&mut self, path: &[u8]) -> Submodule {
+        let path = Path::new(OsStr::from_bytes(path));
+        let stat = match self.stat(path) {
+            Ok(stat) => stat,
+            Err(error) => {
+                return match missing(error) {
+                    Found::LeftOut(reason) => Submodule::Kept(reason),
+                    _ => Submodule::Missing,
+                };
             }
+        };
+        if FileType::from_raw_mode(stat.st_mode) != FileType::Directory {
+            return Submodule::Replaced;
         }
-        Ok(Some(true))
+        let names = self.parent(&path.join("x")).and_then(entries);
+        match names {
+            Ok(names) if names.is_empty() => Submodule::Empty,
+            Ok(_) => Submodule::Kept(Reason::Submodule),
+            Err(_) => Submodule::Kept(Reason::Unreadable),
+        }
     }
+}
+
+fn entries(folder: &OwnedFd) -> std::result::Result<HashSet<Vec<u8>>, Errno> {
+    let mut names = HashSet::new();
+    for entry in Dir::read_from(folder)? {
+        let entry = entry?;
+        let name = entry.file_name().to_bytes();
+        if !matches!(name, b"." | b"..") {
+            names.insert(name.to_vec());
+        }
+    }
+    Ok(names)
+}
+
+/// Whether a name that was just found is also spelled like this. Two ways to write the same
+/// accent count as the same name, because git and the disk can differ in that.
+fn spelled(
+    known: &mut HashMap<PathBuf, HashSet<Vec<u8>>>,
+    folder: &OwnedFd,
+    at: &Path,
+    name: &OsStr,
+) -> std::result::Result<bool, Errno> {
+    if !known.contains_key(at) {
+        known.insert(at.into(), entries(folder)?);
+    }
+    let names = &known[at];
+    let other = || names.iter().any(|n| folded(n) == folded(name.as_bytes()));
+    Ok(names.contains(name.as_bytes()) || !other())
 }
 
 fn missing(error: Errno) -> Found {

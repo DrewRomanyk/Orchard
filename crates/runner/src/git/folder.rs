@@ -22,14 +22,21 @@ impl Project {
             let _ = remove(&new);
             return Err(error);
         }
-        fs::rename(&new, folder)?;
+        if let Err(error) = fs::rename(&new, folder) {
+            let _ = remove(&new);
+            // Another Host may have finished the same copy a moment earlier.
+            if fs::symlink_metadata(folder).is_err() {
+                return Err(error.into());
+            }
+        }
         sweep(parent, name);
         Ok(())
     }
 
     /// Gives the next worker a fresh copy of the last save. Refuses while the folder holds edits
     /// that are in neither the last save nor the set-aside of this run. A folder with something
-    /// no save can hold is moved to `keep` instead of removed. Returns whether that happened.
+    /// no save can hold is moved to `keep` instead of removed. Returns whether something is kept
+    /// there, also when this is repeated. Give every run its own `keep`.
     pub fn clean(
         &self,
         folder: &Path,
@@ -38,7 +45,6 @@ impl Project {
         run: u64,
         keep: &Path,
     ) -> Result<bool> {
-        let mut kept = false;
         if fs::symlink_metadata(folder).is_ok() {
             let now = self.snapshot(folder, last)?;
             let aside = self.at(&aside_reference(phase, run))?;
@@ -47,14 +53,13 @@ impl Project {
             if !safe {
                 return refused("The folder holds edits that were not set aside");
             }
-            kept = !now.left_out.other.is_empty();
-            match kept {
-                true => park(folder, keep)?,
-                false => remove(folder)?,
+            match now.left_out.other.is_empty() {
+                true => remove(folder)?,
+                false => park(folder, keep)?,
             }
         }
         self.copy(last, folder)?;
-        Ok(kept)
+        Ok(fs::symlink_metadata(keep).is_ok())
     }
 
     /// Removes a worker's folder that is no longer needed. Refuses if anything but ignored files
@@ -139,18 +144,22 @@ fn unlock(folder: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Clears what a crash left behind. Those folders were never handed out or were on their way out.
+/// Clears what a crash left behind. A folder whose maker still runs may be in use.
 fn sweep(parent: &Path, name: &str) {
     let Ok(entries) = fs::read_dir(parent) else {
         return;
     };
     let start = format!(".{name}.");
-    let mine = format!(".{name}.{}-", std::process::id());
     for entry in entries.flatten() {
         let file = entry.file_name();
-        let Some(file) = file.to_str() else { continue };
-        let ours = file.starts_with(&start) && (file.ends_with(".new") || file.ends_with(".old"));
-        if ours && !file.starts_with(&mine) {
+        let maker = file
+            .to_str()
+            .and_then(|file| file.strip_prefix(&start))
+            .and_then(|rest| rest.strip_suffix(".new").or(rest.strip_suffix(".old")))
+            .and_then(|rest| rest.split_once('-'))
+            .filter(|(_, count)| count.parse::<u64>().is_ok())
+            .and_then(|(maker, _)| maker.parse().ok());
+        if maker.is_some_and(|maker| !crate::group::runs(maker)) {
             let _ = unlock(&entry.path());
             let _ = fs::remove_dir_all(entry.path());
         }
