@@ -732,3 +732,47 @@ pub fn left_out(left: &LeftOut) -> Vec<String> {
         .map(|(path, reason)| format!("{path}: {}.", because(reason)))
         .collect()
 }
+
+#[cfg(test)]
+#[path = "../../../../journeys/older_store.rs"]
+#[allow(dead_code)]
+mod older_store;
+
+#[tokio::test]
+async fn a_refused_call_still_reached_orchard() {
+    use crate::desk::WorkerDesk;
+    let dir = tempfile::tempdir().unwrap();
+    let host = Orchard::open(super::Options {
+        data: dir.path().into(),
+        program: PathBuf::new(),
+        packs: vec![],
+        own_pack: PathBuf::new(),
+        run_checks: PathBuf::new(),
+        path: String::new(),
+        stand_in: None,
+        demo: None,
+    })
+    .await
+    .unwrap();
+    let setup = older_store::Host::open(&host.places.database())
+        .await
+        .unwrap();
+    let worker = setup
+        .start(SPACE, "build", orchard_store::Reach::HostOnly)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(setup.admit(&worker, &hash("token")).await.unwrap());
+    assert_eq!(
+        host.meaning(&worker, Exit::Finished, None).await.detail,
+        "The agent never reached Orchard."
+    );
+    let admitted = host.admitted(&hash("token")).await.unwrap().unwrap();
+    let refused = crate::worker::refused_call(host.clone(), admitted).await;
+    assert_eq!(refused.error, Problem::Invalid);
+    assert!(refused.message.contains("1200"), "{}", refused.message);
+    assert_eq!(
+        host.meaning(&worker, Exit::Finished, None).await.detail,
+        "It ended its turn without a result or a question."
+    );
+}

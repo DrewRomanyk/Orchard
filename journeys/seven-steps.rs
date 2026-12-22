@@ -54,7 +54,8 @@ finish
 const LOUD: &str = r#"
 call get_brief {}
 write loud.txt An alarm is loud.
-wait 3
+# Long enough to be at work still when the other task has its answer, also on a busy computer.
+wait 10
 call save_progress {"note": "Louder"}
 call finish_phase {"summary": "Louder alarms", "gaps": []}
 finish

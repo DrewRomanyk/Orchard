@@ -473,9 +473,13 @@ impl WorkerDesk for Orchard {
         }))
     }
 
+    async fn reach(&self, worker: &Worker) -> Reply<()> {
+        self.store.reach(&holder(worker)).await?;
+        Ok(())
+    }
+
     async fn brief(&self, worker: &Worker) -> Reply<Brief> {
         let worker = holder(worker);
-        self.store.reach(&worker).await?;
         self.write_brief(&worker).await
     }
 

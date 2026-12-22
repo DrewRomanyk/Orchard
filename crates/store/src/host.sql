@@ -70,7 +70,7 @@ WHEN new.lead_note IS NOT NULL AND old.with_lead=1 AND new.with_lead=0 BEGIN
         WHERE l.space=new.space AND l.about=new.id AND l.tool='pass_up');
 END;
 
--- Runs that asked for their brief. One that never did never reached Orchard's tools.
+-- Runs that called one of Orchard's tools, also if it was refused.
 CREATE TABLE IF NOT EXISTS reached (
     space TEXT NOT NULL,
     phase TEXT NOT NULL,

@@ -254,6 +254,10 @@ impl WorkerDesk for Desk {
         Ok(place.and_then(|place| self.kept.lock().unwrap().receipts.get(&place).cloned()))
     }
 
+    async fn reach(&self, _worker: &Worker) -> Reply<()> {
+        Ok(())
+    }
+
     async fn brief(&self, worker: &Worker) -> Reply<Brief> {
         self.note(format!("brief {:?}", worker.role));
         Ok(Brief {
