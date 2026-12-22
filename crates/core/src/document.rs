@@ -15,6 +15,9 @@ const PROTECTED: [&str; 6] = [
     "release",
 ];
 
+/// What Markdown skips around a line. Any other kind of space is text.
+const BLANK: [char; 2] = [' ', '\t'];
+
 /// Named for text that comes before every heading. Nobody said what it is, so it is protected.
 pub const BEFORE_HEADINGS: &str = "Before the first heading";
 
@@ -54,12 +57,16 @@ pub fn compare(old: &str, new: &str, cited: &[String]) -> Edit {
             Some(sections) => sections.iter().any(|section| section.unclear),
             None => hidden,
         });
-        let (list, name) = match guard(path, &cited) {
-            Some(heading) => (&mut edit.protected, heading),
-            None if !marked || unclear || path.is_empty() => (&mut edit.protected, own),
-            None => (&mut edit.other, own),
+        let (protected, name) = match guard(path, &cited) {
+            Some(heading) => (true, heading),
+            None => (!marked || unclear || path.is_empty(), own),
         };
-        if named.insert(name) {
+        // Another section of the same name can belong in the other list.
+        if named.insert((protected, name)) {
+            let list = match protected {
+                true => &mut edit.protected,
+                false => &mut edit.other,
+            };
             list.push(name.into());
         }
     }
@@ -148,8 +155,8 @@ fn sections(text: &str) -> Vec<Section> {
             let end = line.trim();
             if end.starts_with(open) && end.chars().all(|c| open.starts_with(c)) {
                 fence = None;
-                // An indented one may or may not close it.
-                current.unclear |= line.starts_with([' ', '\t']);
+                // One that is indented or beside another kind of space may or may not close it.
+                current.unclear |= line.trim_end_matches(BLANK) != end;
             }
         } else if let Some((level, heading)) = heading(line) {
             above.retain(|(outer, _)| *outer < level);
@@ -167,12 +174,17 @@ fn sections(text: &str) -> Vec<Section> {
         } else {
             current.unclear |= is_unusual(line, after_text);
         }
-        after_text = fence.is_none() && !line.trim().is_empty();
+        after_text = fence.is_none() && !line.trim_matches(BLANK).is_empty();
         current.body.push(line.into());
     }
     current.unclear |= fence.is_some();
     found.push(current);
-    let empty = |s: &Section| s.path.is_empty() && s.body.iter().all(|line| line.trim().is_empty());
+    let empty = |s: &Section| {
+        s.path.is_empty()
+            && s.body
+                .iter()
+                .all(|line| line.trim_matches(BLANK).is_empty())
+    };
     found.retain(|section| !empty(section));
     found
 }
@@ -205,7 +217,7 @@ fn is_unusual(line: &str, after_text: bool) -> bool {
     let inner = line.trim_start_matches(|c: char| {
         c.is_whitespace() || c.is_ascii_digit() || ">-*+.)".contains(c)
     });
-    let rule = line.trim();
+    let rule = line.trim_matches(|c: char| c.is_whitespace() || c == '>');
     let only = |mark: char| !rule.is_empty() && rule.chars().all(|c| c == mark);
     line.contains('<')
         || line.contains("]:")
@@ -359,7 +371,13 @@ mod tests {
             "####### Heading",
             "Heading\n---",
             "Heading\n===",
+            "> Heading\n> ---",
+            "> Heading\n> ===",
+            "- > Heading\n  > ---",
+            "\u{a0}\n---",
             "- ```\n  ```",
+            "```\n```\u{a0}\n```\n```",
+            "```\n\u{a0}```\n```\n```",
             "```",
             "```\n  ```",
             "``` a ` b",
@@ -388,6 +406,13 @@ mod tests {
                 assert_eq!(others, known, "{strange:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_readable_section_does_not_hide_an_unreadable_one_of_the_same_name() {
+        let old = "# Scope\nOK\n# One\n## Risks\nA\n# Two\n<br>\n## Risks\nB\n";
+        let new = old.replace("\nA", "\nC").replace("\nB", "\nC");
+        assert_eq!(edit(old, &new), (names(&["Risks"]), names(&["Risks"])));
     }
 
     #[test]
