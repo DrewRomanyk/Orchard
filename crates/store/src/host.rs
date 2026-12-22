@@ -401,7 +401,7 @@ impl Store {
         .await
     }
 
-    /// The run asked for its brief, so it reached Orchard's tools.
+    /// Record a tool call even when Orchard refuses it.
     pub async fn reach(&self, worker: &Worker) -> Result<()> {
         sqlx::query(
             "INSERT INTO reached(space,phase,generation) VALUES (?,?,?) ON CONFLICT DO NOTHING",

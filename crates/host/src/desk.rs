@@ -116,6 +116,7 @@ desk! {
         /// then, when no change can still be on its way.
         receipt(token_hash: &str, call: &str) -> Option<Receipt>;
 
+        reach(worker: &Worker) -> ();
         brief(worker: &Worker) -> Brief;
         take_messages(worker: &Worker) -> Digest;
         save_progress(worker: &Worker, call: &str, save: SaveProgress) -> Saved;

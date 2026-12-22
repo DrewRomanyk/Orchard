@@ -26,7 +26,7 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 - `Project::changes` shows at most 500 files and leaves out long patches. A file over 2 MB counts as binary.
 - `.gitattributes` has no effect. LFS files stay pointers, and line endings stay as they are stored.
 
-- `remove`, `clean`, `discard` and `park` also work on a folder that a program locked with rights, flags such as `uchg`, or access lists. On macOS one lock can win, because no program here can open it: an access list on a *link* that forbids reading it. The sandbox for checks forbids both flags and access lists, but the agent tools' own sandboxes may not. Such a folder stays under one name and is reported at each start.
+- `remove`, `clean`, `discard` and `park` also work on a folder that a program locked with rights, flags such as `uchg`, or access lists. On macOS some locks can win. No program here can undo an access list that forbids reading a *link*, or one that forbids reading the attributes of a file which must not be deleted. And a file with more than one name keeps its flags and access list, because another name may be the owner's own file outside. The sandbox for checks forbids both flags and access lists, but the agent tools' own sandboxes may not. Such a folder stays under one name and is reported at each start.
 
 ## Processes
 
@@ -78,11 +78,13 @@ So the Host should keep treating all three as able to use the owner's logins. Ke
 | What failed | Cause | Now |
 |---|---|---|
 | Homebrew's `node`, `npm`, `uv` | `/opt/homebrew` could not be read at all | Its programs can be read. Its `etc` and `var` cannot, because they can hold settings and data of the owner's servers. |
-| Every `node`, also from mise, except `node --version` | OpenSSL ends the program if its settings exist and cannot be read. They are `/System/Library/OpenSSL/openssl.cnf` for mise's Node and `/opt/homebrew/etc/openssl@3/openssl.cnf` for Homebrew's. | `OPENSSL_CONF=/dev/null` |
+| Every `node`, also from mise, except `node --version` | OpenSSL ends the program if its settings exist and cannot be read. They are `/System/Library/OpenSSL/openssl.cnf` for mise's Node and `/opt/homebrew/etc/openssl@3/openssl.cnf` for Homebrew's. | `OPENSSL_CONF=/dev/null`, and these files can be read, because a test may start `node` with a `PATH` and nothing else. The folders around them stay closed, since keys can lie there. |
 | `git`, `cc` and `python3` took seconds and printed errors | The ones in `/usr/bin` only look up the real ones, with a cache in the owner's temporary folder. `TMPDIR` does not move it. | The real ones come right before `/usr/bin` on the path. `SDKROOT` saves `cc` and Rust the same search. |
+| `node` got `EPERM` instead of `git`, and also for a program that does not exist | A program that starts others gives up at the first folder on the path that is closed to it, or that a closed link leads to. Codex closes `/System/Cryptexes/App/usr/bin`, which macOS puts before `/usr/bin`. | Folders of tools and of the system come first, and the others last, by their real path |
+| `uv` was named as not installed | mise can use Homebrew's `uv` and then only links to it, and a pin counted only inside mise's own folder | A pin may lead to any folder of tools that is open anyway |
 | `git` warned about `~/.config/git/ignore` | The owner's list cannot be read | A setting in the worker's copy |
 
-The project's pins are read as text from `mise.toml`, `.mise.toml`, `.config/mise.toml` and `.tool-versions`, and never through a link. mise itself does not run, because its settings can hold commands. A pin counts only if it leads to a version in the owner's own folder of mise. A project can never add a folder of its own, because the agent tool looks for programs on the same path outside its sandbox.
+The project's pins are read as text from `mise.toml`, `.mise.toml`, `.config/mise.toml` and `.tool-versions`, and never through a link. mise itself does not run, because its settings can hold commands. A pin counts only if mise has that version and it is in one of the owner's own folders of tools. A project can never add a folder of its own, because the agent tool looks for programs on the same path outside its sandbox.
 
 **Every worker and every check can read the package caches that all your projects share:** `~/.cargo/registry`, `~/.cargo/git`, `~/.npm/_cacache` and pnpm's store. Builds without a network need them. If you ever downloaded a private package, or a private repository through cargo, its code is in there too. A check has no network to send it anywhere, but it can write it into its output, and a worker's tool sends what it reads to its model. Rustup's `settings.toml` can be read as well and names folders that you gave a toolchain of their own. Of mise only the installed tools are open, and of uv only its Pythons and tools, not the logins that it keeps beside them.
 
@@ -126,7 +128,7 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 
 ## Checks
 
-`CheckRoom::wrap` runs a project's checks with `sandbox-exec`. Tested: no network, no writes outside its own three folders, no reads of the home folder, temporary folders or Orchard's private folder, not even names or sizes, no terminals, no shared memory, no signals to other programs, no notifications, no control of other apps, and no flags or access lists on files. Tested to work: cargo with packages downloaded before, `node --test`, git, the usual ways to copy and unpack files, and the [run-checks](../../extensions/run-checks/main.mjs) extension with everything it starts and stops. `npm ci` from its cache worked by hand.
+`CheckRoom::wrap` runs a project's checks with `sandbox-exec`. Tested: no network, no writes outside its own three folders, no reads of the home folder, temporary folders or Orchard's private folder, not even names or sizes, no settings or data of Homebrew's servers in `etc` and `var`, no terminals, no shared memory, no signals to other programs, no notifications, no control of other apps, and no flags or access lists on files. Tested to work: cargo with packages downloaded before, `node --test`, git, the usual ways to copy and unpack files, and the [run-checks](../../extensions/run-checks/main.mjs) extension with everything it starts and stops. `npm ci` from its cache worked by hand.
 
 - Give the command pipes for its output. Node ends at once if its output goes to a file that the sandbox closes.
 - **Every check gets folders of its own.** `Attempt::make` gives new ones each time, and no check ever sees what another one built, cached or left running. Prepared downloads are copied in each time, which took 0.1 seconds for the 5 MB of this repository. A Rust project is built from nothing for each check. Measured here on 2026-12-22, with other work on the Mac: building all tests took 24 seconds instead of 4, and clippy 13 instead of 2.4.
@@ -155,14 +157,15 @@ UV_CACHE_DIR=<prepared>/uv uv run --python 3.13.12 --locked scripts/check-contra
 
 `CheckRoom::use_prepared` copies it into the output folder of each check. For this repository that is 5 MB. A check that needs something new fails until the owner prepares again.
 
-### Orchard's own check
+### Orchard's own checks
 
-Tried on 2026-12-22 on a clean copy of this branch, through run-checks, with prepared downloads and `loopback`. The repository check, both `uv` scripts, formatting, clippy and the build work. These cannot pass inside the sandbox, because macOS does not let a sandboxed program start another sandbox, and because `ps` needs rights that a sandboxed program cannot get:
+[First tasks](../../docs/first-tasks/README.md) names the checks that Orchard's own project gets, and which test files are left out of them and why. `scripts/check.mjs` as a whole cannot pass in the sandbox, and passing outside proves nothing about the inside. So after a change to the sandbox, the tests or that list, commit it and run:
 
-- `tests/sandbox.rs`, `tests/programs.rs`, `tests/checks.rs` and `tests/process.rs` of the runner
-- journeys of the Host that start workers or checks, such as `killed-host`
+```sh
+mise exec -- cargo test -p orchard-runner --test self_check as_the_host -- --ignored --nocapture
+```
 
-So `scripts/check.mjs` as a whole cannot pass there. [First tasks](../../docs/first-tasks/README.md) names what runs there and what is left out.
+It reads the commands from that page and runs each as the Host does, without `loopback`. It does not start the Host. `as_a_worker` instead of `as_the_host` runs them in the sandbox that Codex gives a worker, without a model. If the Host changes how it runs a check, change [`tests/self_check.rs`](tests/self_check.rs) too.
 
 ## Packages
 
@@ -177,4 +180,4 @@ They bring in `bitflags`, `errno`, `itoa`, `libc`, `memchr`, `proc-macro2`, `quo
 
 ## Tests
 
-`cargo test -p orchard-runner` needs Git and Node, and no network or agent tool. [Samples](tests/samples/README.md) of tool output say whether they were recorded or written from documentation. [`tests/real.rs`](tests/real.rs) starts a real tool and [`tests/self_check.rs`](tests/self_check.rs) runs a project's checks in the sandbox. Both only run by hand. So does the one test in [`tests/programs.rs`](tests/programs.rs) that needs Codex, which asks no model.
+`cargo test -p orchard-runner` needs Git and Node, and no network or agent tool. [Samples](tests/samples/README.md) of tool output say whether they were recorded or written from documentation. [`tests/real.rs`](tests/real.rs) starts a real tool and [`tests/self_check.rs`](tests/self_check.rs) runs Orchard's own checks in the sandbox. Both only run by hand. So does the one test in [`tests/programs.rs`](tests/programs.rs) that needs Codex, which asks no model.

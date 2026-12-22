@@ -46,10 +46,11 @@ impl Toolbox {
             missing: Vec::new(),
         };
         if let Some(apple) = Apple::find() {
-            toolbox.path = before(path, Path::new("/usr/bin"), &apple.programs);
             toolbox.env.push(("SDKROOT".into(), apple.sdk));
             toolbox.readable.push(apple.folder);
+            toolbox.path = before(path, Path::new("/usr/bin"), &apple.programs);
         }
+        toolbox.path = open_first(&toolbox.path, &toolbox.readable);
         toolbox
     }
 
@@ -104,7 +105,15 @@ fn installed(home: &Path) -> Vec<PathBuf> {
     ];
     let brew = ["bin", "sbin", "opt", "Cellar", "lib", "libexec", "share"];
     let brew = brew.map(|name| Path::new("/opt/homebrew").join(name));
-    let all = own.map(|name| home.join(name)).into_iter().chain(brew);
+    // A test may start Node without `OPENSSL_CONF`. Only these files: keys can lie beside them.
+    let openssl = [
+        "/System/Library/OpenSSL/openssl.cnf",
+        "/opt/homebrew/etc/openssl@3/openssl.cnf",
+        "/usr/local/etc/openssl@3/openssl.cnf",
+    ];
+    let openssl = openssl.map(PathBuf::from);
+    let own = own.map(|name| home.join(name));
+    let all = own.into_iter().chain(brew).chain(openssl);
     all.filter_map(|path| fs::canonicalize(path).ok()).collect()
 }
 
@@ -181,6 +190,30 @@ fn project_file(project: &Path, name: &str) -> Option<String> {
     read.is_ok().then_some(text)
 }
 
+/// The path without relative folders, and with those last that a sandbox may close. Some programs
+/// look for others only up to the first folder that is closed to them, or that a closed link leads
+/// to. The rest stays, because an agent tool itself may be started from there.
+fn open_first(path: &str, readable: &[PathBuf]) -> String {
+    let system = ["/usr", "/bin", "/sbin", "/Library/Apple"].map(Path::new);
+    let (mut open, mut closed) = (Vec::new(), Vec::new());
+    for folder in env::split_paths(path).filter(|folder| folder.is_absolute()) {
+        let Ok(real) = fs::canonicalize(&folder) else {
+            continue;
+        };
+        let mut known = system
+            .into_iter()
+            .chain(readable.iter().map(PathBuf::as_path));
+        match known.any(|open| real.starts_with(open)) {
+            true => open.push(folder),
+            false => closed.push(real),
+        }
+    }
+    let joined = env::join_paths(open.into_iter().chain(closed)).ok();
+    joined
+        .and_then(|path| path.into_string().ok())
+        .unwrap_or_else(|| path.into())
+}
+
 /// Tools and versions, in the order the project names them.
 fn pins(project: &Path) -> Vec<(String, String)> {
     let read = |name: &str| project_file(project, name);
@@ -244,17 +277,15 @@ fn mise_tools(text: &str) -> Vec<(String, String)> {
     tools
 }
 
-/// Only what is really in the owner's own folders of tools, whatever the project says.
+/// Only what is really in the owner's own folders of tools, whatever the project says. mise links
+/// to what it leaves to others: Rust to rustup, and the rest perhaps to Homebrew.
 fn installed_version(home: &Path, tool: &str, version: &str) -> Option<PathBuf> {
-    let all = fs::canonicalize(home.join(".local/share/mise/installs")).ok()?;
+    let all = home.join(".local/share/mise/installs");
     let found = fs::canonicalize(all.join(tool).join(version)).ok()?;
-    // mise leaves Rust to rustup, and links to it.
-    let rustup = fs::canonicalize(home.join(".cargo/bin")).ok();
-    if Some(&found) == rustup.as_ref() {
-        return Some(found);
-    }
     let programs = fs::canonicalize(found.join("bin")).unwrap_or(found);
-    programs.starts_with(all).then_some(programs)
+    let known = installed(home);
+    let known = known.iter().any(|folder| programs.starts_with(folder));
+    known.then_some(programs)
 }
 
 /// One program that was started inside a worker's sandbox.
@@ -524,6 +555,51 @@ mod tests {
             ".local/share/uv/tools",
         ];
         assert_eq!(open, tools.map(Path::new));
+    }
+
+    /// mise can use what Homebrew installed, and then only links to it.
+    #[test]
+    fn a_pin_may_lead_to_any_folder_of_tools() {
+        let (home, project) = (home(), tempfile::tempdir().unwrap());
+        let uv = home.path().join(".local/share/uv/tools/uv/1/bin");
+        fs::create_dir_all(&uv).unwrap();
+        let installs = home.path().join(".local/share/mise/installs/uv");
+        fs::create_dir(&installs).unwrap();
+        std::os::unix::fs::symlink(uv.parent().unwrap(), installs.join("9")).unwrap();
+        fs::write(project.path().join("mise.toml"), "[tools]\nuv = '9'\n").unwrap();
+        let toolbox = plain().for_project(project.path(), home.path());
+        assert_eq!(toolbox.missing, [""; 0]);
+        let uv = uv.canonicalize().unwrap();
+        assert!(toolbox.path.starts_with(uv.to_str().unwrap()));
+    }
+
+    #[test]
+    fn closed_folders_come_last_on_the_path_and_through_no_link() {
+        let home = home();
+        let root = home.path().canonicalize().unwrap();
+        std::os::unix::fs::symlink("secret", root.join("link")).unwrap();
+        std::os::unix::fs::symlink(".cargo", root.join("open")).unwrap();
+        let of = |names: &[&str]| -> String {
+            let names = names.iter().map(|name| match name.strip_prefix("~/") {
+                Some(name) => root.join(name).to_str().unwrap().to_owned(),
+                None => (*name).to_owned(),
+            });
+            names.collect::<Vec<_>>().join(":")
+        };
+        let path = of(&[
+            "~/link/bin",
+            "~/missing",
+            // Exists where tests start.
+            "src",
+            "~/open/bin",
+            "~/secret",
+            "/usr/bin",
+        ]);
+        let sorted = open_first(&path, &[root.join(".cargo/bin")]);
+        assert_eq!(
+            sorted,
+            of(&["~/open/bin", "/usr/bin", "~/secret/bin", "~/secret"])
+        );
     }
 
     #[test]

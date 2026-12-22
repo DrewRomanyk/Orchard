@@ -41,6 +41,7 @@ async fn call<D: WorkerDesk>(
     Extension(call): Extension<RequestId>,
     Sent(arguments): Sent<Value>,
 ) -> Reply<Json<Said>> {
+    app.desk.reach(&worker).await?;
     let Some(tool) = Tool::named(&name, worker.role) else {
         return Err(Refusal::new(
             Problem::NotFound,
@@ -127,6 +128,36 @@ fn next_step(tool: Tool, role: Role) -> &'static str {
         }
         (Tool::Finish, _) => "Your notes are saved. This run has ended. End your turn now.",
     }
+}
+
+#[cfg(test)]
+pub(crate) async fn refused_call(desk: crate::orchard::Orchard, worker: Worker) -> Refusal {
+    use crate::{Door, Files, HostKey, Limits};
+    use std::sync::Arc;
+    let limits = Limits::default();
+    let app = App {
+        desk: Arc::new(desk),
+        door: Arc::new(Door::new(String::new(), &limits)),
+        feed: Arc::default(),
+        files: Arc::new(Files::read(std::path::Path::new("unused")).unwrap()),
+        streams: Arc::new(tokio::sync::Semaphore::new(limits.event_streams)),
+        limits: Arc::new(limits),
+        key: HostKey::new(),
+        demo: false,
+        turns: Arc::default(),
+        changes: tokio::sync::watch::Sender::new(()),
+        stopping: tokio::sync::watch::channel(false).1,
+        port: 0,
+    };
+    call(
+        State(app),
+        Extension(worker),
+        Path("save_progress".into()),
+        Extension(RequestId::try_from(String::from("first")).unwrap()),
+        Sent(json!({"note": "x".repeat(1201)})),
+    )
+    .await
+    .unwrap_err()
 }
 
 #[cfg(test)]

@@ -19,7 +19,7 @@ Give Orchard's own project these checks.
 | Skill pack | `uv run --python 3.13.12 --no-project scripts/pack-engineering.py --check` |
 | Format | `cargo fmt --all -- --check` |
 | Lint | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -F unsafe-code` |
-| Rust tests, 13 files left out | `cargo test --locked --workspace --all-features --lib --test adapters --test git --test contract --test extensions --test packs --test recover-approval --test survive-handoff --test keep-pr-moving --test answer-once --test told-once` |
+| Rust tests, 14 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test contract --test extensions --test packs --test recover-approval --test survive-handoff --test keep-pr-moving --test answer-once --test told-once` |
 | Web, without a browser | `node web/scripts/check.mjs` |
 
 **A pass here is not the whole suite.** A check runs in a sandbox without a network. These files cannot pass there, so the command above does not start them. None of them is skipped in silence: started there, each one fails.
@@ -30,6 +30,7 @@ Give Orchard's own project these checks.
 | `programs` | The same |
 | `checks` | The same, and `ps` |
 | `process` | `ps`, which needs rights that no program in a sandbox gets |
+| `locks` | To lock files with flags and access lists. The sandbox forbids both, because a check could keep its folders from ever being removed. |
 | `sign-in` | A local port |
 | `worker-tools` | A local port |
 | `seven-steps` | A local port, and to start a sandbox for a project's checks |
@@ -38,7 +39,7 @@ Give Orchard's own project these checks.
 | `held-checks` | The same, and `ps` |
 | `right-repository` | The same |
 | `real` | A real agent tool. Only started by hand. |
-| `self_check` | Minutes, and prepared downloads. Only started by hand. |
+| `self_check` | The network, and to start a sandbox. Only started by hand. |
 
 The browser tests are left out too, because they need a browser and a local port.
 
@@ -48,6 +49,14 @@ So before you merge a branch, run everything yourself in that branch:
 mise exec -- npm ci --prefix web
 mise exec -- node scripts/check.mjs
 ```
+
+**After a change to the sandbox, to the tests or to the lists above,** commit it and run the table the way Orchard does. Outside the sandbox everything can pass while a check inside it fails. This takes a few minutes. It prepares its own downloads with the commands below, runs each check in the same sandbox with new folders, and prints a result for each.
+
+```sh
+mise exec -- cargo test -p orchard-runner --test self_check as_the_host -- --ignored --nocapture
+```
+
+With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sandbox of a Codex worker, except the contract check, which a worker cannot run. That needs Codex and asks no model.
 
 ### Prepare the downloads once
 
