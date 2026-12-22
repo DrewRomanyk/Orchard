@@ -79,3 +79,5 @@ Also accepted: old taps that survived a change of assignment, wording, base comm
 **The comparison of design sections is not good enough to decide anything.** Reordered sections, headings inside comments and changed trailing spaces went unnoticed. In the MVP it only informs, because Drew approves every edit. It must be rewritten and reviewed before a Lead may pass small edits.
 
 Astra generated 42 phase histories. All of them could move on, and none started from a wrong commit. It found no way for a Lead to decide or to give permission.
+
+**Runner, result:** all seventeen fixed at `f29b9bd`. Automated reviews of the fixes found six more gaps, also closed. The second look by another model is still to come, with the joined program.

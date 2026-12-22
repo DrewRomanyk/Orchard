@@ -27,6 +27,7 @@ Drew made the Lead (Claude Opus 5.6) project lead for the night and authorized c
 
 ## Done
 
+- Runner and agent adapters, merged 00:15 after [Neon's review](reviews/mvp.md#runner-by-neon-gemini-4-neon-high-at-16f2432). Small real runs passed with Codex and Antigravity, through Orchard's own tools. No Claude Code run.
 - Packs, workflows and extensions, merged 23:35 after [Neon's review](reviews/mvp.md#packs-and-extensions-by-neon-at-ff19bd7). The builder's fixes were not read by a second model.
 - Slice 1: see [progress](proposals/initiative-c/slice-1.md) and [reviews](reviews/slice-1.md).
 
@@ -37,7 +38,6 @@ Started 2026-12-21 22:20. Each builder commits only to its own branch and report
 | Piece | Branch | Builder | T3 thread ID ends in |
 |---|---|---|---|
 | Store and core | `mvp/store`, merged at `6194034` | Claude Opus 5.6. Astra found [six blockers](reviews/mvp.md#store-and-core-by-astra-gpt-63-astra-high-at-3fb856f). The builder is fixing them. | `2e60663a-c262-4cfb-946b-788f57ec04b5` |
-| Runner and agent adapters | `mvp/runner` at `16f2432` | Claude Opus 5.6. Neon asked for [changes](reviews/mvp.md#runner-by-neon-gemini-4-neon-high-at-16f2432). The builder is making them. | `9ca93e16-f834-4938-88d7-7109363e5e26` |
 | Web client | `mvp/web` at `7aface0` | Claude Opus 5.6. Built on a mock. Astra asked for [changes](reviews/mvp.md#web-client-by-astra-gpt-63-astra-high-at-7aface0). The builder is making them. | `677edc4b-5fcd-4d97-b27e-81dd22bc9e92` |
 | Host | `mvp/host`, stage 1 merged | Claude Opus 5.6. Finishing Astra's stage 1 findings, then stage 2: joining everything. | `09c824fc-02ee-4e79-aeb8-dd11483703db`, under a different prefix: search T3 for "Host · HTTP" |
 
@@ -62,7 +62,7 @@ Notes for the join (Host stage 2):
 - The Host test must overwrite `web/src/api/fixtures`. They come from the mock now.
 - Look at the Inbox again with real data. Eight identical cards give no sense of what matters most.
 - `orchard mcp` must answer unknown methods such as `server/discover` with an error. A finished run does not prove the agent reached Orchard, so record whether `get_brief` was ever called.
-- `uv` cannot use its cache in the check sandbox, so Orchard's own `check.mjs` needs a prepared cache or a check list without the uv steps.
+- `uv` works in the check sandbox after the owner prepares a small cache once. See the runner's README.
 - Keep every Orchard folder out of `/tmp`. Pass real paths, never links.
 - The web client must ignore the stream's `ping` for reloading, and open at `http://orchard.localhost:4777`. An ordinary `localhost` address would share its cookie with every other local server.
 - Stage 2 implements `OwnerDesk` and `WorkerDesk` in `crates/host/src/desk.rs`, removes their default refusals, and calls `host.feed().changed` only after a commit.
@@ -81,8 +81,9 @@ Astra is available again since 23:08. Its late slice 1 findings went to the stor
 3. **A new approval stops running workers** and makes undecided results outdated. The accepted design did not say this.
 4. **Accepting a result adds a branch to your repository**, `orchard/<task>-<phase>`, and touches nothing else. You merge it yourself.
 5. **A worker's question ends its run.** Continuing takes a tap, because an answer must never start work.
-
 6. **No automatic revive of a worker in the MVP**, not even once. You had agreed to one on ChatGPT and Google plans. The store could not yet prove who had started the failed worker, so for tonight every restart is your tap. The rule stays in the design.
+
+7. **Orchard's own checks inside Orchard leave out two test files**, `sandbox.rs` and `process.rs` of the runner, because macOS allows no sandbox inside a sandbox. Orchard's project names its checks without them and says so. Run `scripts/check.mjs` yourself before you merge anything.
 
 ## Known limits
 
