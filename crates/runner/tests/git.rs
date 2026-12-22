@@ -608,6 +608,34 @@ fn a_branch_the_owner_has_checked_out_is_left_alone() {
     assert!(refused(accepted).contains("checked out"));
 }
 
+/// On most Macs both names are the same file, so moving one moves the other.
+#[test]
+fn a_branch_checked_out_in_other_letters_is_left_alone() {
+    for beside in [false, true] {
+        let desk = Desk::new();
+        let same = desk.owner.join(".git/head").exists();
+        let other = "Orchard/Task-1-Build";
+        if beside {
+            git(&desk.owner, &["worktree", "add", "-qb", other, "../side"]);
+        } else {
+            git(&desk.owner, &["checkout", "-qb", other]);
+        }
+        desk.write("b.txt", "b");
+        let save = desk.save();
+        let accepted = desk
+            .project
+            .accept(&desk.owner, &branch(), &save, Some(&desk.base));
+        match same {
+            true => assert!(refused(accepted).contains("checked out")),
+            false => accepted.unwrap(),
+        }
+        assert_eq!(
+            git(&desk.owner, &["rev-parse", other]).trim(),
+            desk.base.as_str()
+        );
+    }
+}
+
 #[test]
 fn a_copy_shares_nothing_and_can_be_made_again() {
     let desk = Desk::with(|owner| {
