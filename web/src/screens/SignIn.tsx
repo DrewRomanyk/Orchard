@@ -35,7 +35,7 @@ export function SignIn({ ended }: { ended: boolean }) {
         <div role="alert">{problem && <p className="note bad"><Inert text={problem} /></p>}</div>
         <button className="btn go" aria-disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
       </form>
-      <p className="quiet">No code left? Restart Orchard or ask it for a new one in the terminal.</p>
+      <p className="quiet">No code left? Press Enter in that terminal for a new one.</p>
     </main>
   );
 }

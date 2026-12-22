@@ -2,9 +2,11 @@ import { useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Lead, Project, SetLead } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
-import { Act, Facts, When, Wait, focusOn } from "../ui/parts.tsx";
-import { useChange, useRead } from "../ui/use.ts";
+import { Act, Facts, More, Place, When, Wait } from "../ui/parts.tsx";
+import { useShown } from "../ui/shown.ts";
+import { focusOn, useChange, useRead } from "../ui/use.ts";
 import { accountName, count, runWord } from "../ui/words.ts";
+import { accountsChanged, terms } from "./facts.ts";
 import { Files, LogLines } from "./Files.tsx";
 import { href } from "../ui/route.ts";
 
@@ -21,6 +23,7 @@ export function LeadArea({ project }: { project: Project }) {
   return (
     <section aria-labelledby="lead">
       <h2 id="lead" tabIndex={-1}>Project Lead</h2>
+      <Place id="lead" />
       {lead ? <Current project={project} lead={lead} accounts={accounts} /> : (
         <p>No Lead. Every question from a worker comes straight to you.</p>
       )}
@@ -32,7 +35,6 @@ export function LeadArea({ project }: { project: Project }) {
 }
 
 function Current({ project, lead, accounts }: { project: Project; lead: Lead; accounts: Account[] | undefined }) {
-  const change = useChange();
   const run = lead.run;
   return (
     <>
@@ -52,30 +54,28 @@ function Current({ project, lead, accounts }: { project: Project; lead: Lead; ac
       {lead.detail && <p className="note">New questions skip the Lead for now. <Inert text={lead.detail} /></p>}
       {lead.status === "working" && run && (
         <>
-          <Act look="stop" change={change} onAct={() => void change.send(paths.project(project.id) + "/lead/stop", { generation: run.generation }, { say: "The Lead was stopped" })}>
-            Stop the Lead
-          </Act>
+          <StopLead project={project} generation={run.generation} />
           <p className="quiet">The question it is looking at then comes to you.</p>
         </>
       )}
-      <Lazy title="The Lead’s log">{() => <Log id={project.id} />}</Lazy>
-      <Lazy title="The Lead’s notes">{() => <Notes id={project.id} />}</Lazy>
+      <More title="The Lead’s log">{() => <LeadLog id={project.id} />}</More>
+      <More title="The Lead’s notes">{() => <Notes id={project.id} />}</More>
     </>
   );
 }
 
-/** Loads what is inside only once it is opened. */
-function Lazy({ title, children }: { title: string; children: () => ReactNode }) {
-  const [open, setOpen] = useState(false);
+function StopLead({ project, generation }: { project: Project; generation: number }) {
+  const change = useChange("lead");
+  const shown = useShown({ generation }, { generation: "which run of the Lead this is" });
   return (
-    <details onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>{title}</summary>
-      <div className="more">{open && children()}</div>
-    </details>
+    <Act look="stop" change={change} shown={shown} onAct={(was) =>
+      void change.send(paths.project(project.id) + "/lead/stop", { generation: was.generation }, { say: "The Lead was stopped", focus: "lead" })}>
+      Stop the Lead
+    </Act>
   );
 }
 
-function Log({ id }: { id: string }) {
+export function LeadLog({ id }: { id: string }) {
   return <Wait of={useRead(paths.read.leadLog(id))} what="the log">{(lines) => <LogLines lines={lines} />}</Wait>;
 }
 
@@ -84,24 +84,24 @@ function Notes({ id }: { id: string }) {
     <>
       <p className="quiet">What the Lead wrote down for itself. Workers never get these.</p>
       <Wait of={useRead(paths.read.leadNotes(id))} what="the notes">
-        {(files) => files.length ? <Files files={files} /> : <p>No notes yet.</p>}
+        {(notes) => notes.files.length ? <Files changes={notes} /> : <p>No notes yet.</p>}
       </Wait>
     </>
   );
 }
 
 function Settings({ project, accounts, close }: { project: Project; accounts: Account[]; close: () => void }) {
-  const change = useChange();
-  const [chosen, setChosen] = useState(project.lead?.accountId ?? "");
-  const [itself, setItself] = useState(project.lead?.startsItself ?? false);
+  const change = useChange("lead");
+  const now = project.lead;
+  const [chosen, setChosen] = useState(now?.accountId ?? "");
+  const [itself, setItself] = useState(now?.startsItself ?? false);
+  const shown = useShown({
+    lead: now && { accountId: now.accountId, startsItself: now.startsItself },
+    accounts: accounts.map(terms),
+  }, { lead: "the Lead of this project", accounts: accountsChanged });
   const account = accounts.find((a) => a.id === chosen);
   const never = account?.starts === "ask";
   const startsItself = Boolean(account) && !never && itself;
-  const save = () => void change.send<Project, SetLead>(
-    paths.project(project.id) + "/lead",
-    { ...(account ? { accountId: account.id } : {}), startsItself },
-    { say: account ? "Lead saved" : "Lead turned off", done: close },
-  );
   return (
     <div className="panel">
       <h3>Who sees questions first?</h3>
@@ -146,7 +146,12 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
         </>
       )}
       <div className="btns">
-        <Act look="go" change={change} onAct={save}>
+        <Act look="go" change={change} shown={shown} off={account && !account.available && "This account is not available."} onAct={(was) => {
+          const next = was.accounts.find((a) => a.id === chosen);
+          void change.send<Project, SetLead>(paths.project(project.id) + "/lead", {
+            ...(next ? { accountId: next.id } : {}), startsItself, ...(was.lead ? { was: was.lead } : {}),
+          }, { say: next ? "Lead saved" : "Lead turned off", done: close });
+        }}>
           {!account ? "Save without a Lead" : startsItself ? "Save and let questions start it" : "Save this Lead"}
         </Act>
         <button type="button" className="btn plain" onClick={close}>Cancel</button>

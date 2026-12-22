@@ -2,9 +2,10 @@ import { useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { NewTask, Task, Workflow } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
-import { Act, Field, Title, Wait } from "../ui/parts.tsx";
+import { Act, Field, Title, Unsure, Wait } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
-import { useChange, useDraft, useRead } from "../ui/use.ts";
+import { useShown } from "../ui/shown.ts";
+import { useChange, useDraft, useRead, useUnsure } from "../ui/use.ts";
 
 interface Draft {
   title: string;
@@ -31,7 +32,9 @@ export function NewTaskPage({ projectId }: { projectId: string }) {
 function Form({ projectId, workflows }: { projectId: string; workflows: Workflow[] }) {
   const [draft = { title: "", outcome: "" }, set] = useDraft<Draft>(`new-task ${projectId}`);
   const [asked, setAsked] = useState(false);
-  const change = useChange();
+  const path = paths.project(projectId) + "/tasks";
+  const change = useChange(undefined, true);
+  const unsure = useUnsure(path);
   const chosen = workflows.find((w) => w.id === draft.workflow) ?? (workflows.length === 1 ? workflows[0] : undefined);
   const design = draft.design ?? chosen?.designTemplate ?? "";
   const missing =
@@ -40,22 +43,21 @@ function Form({ projectId, workflows }: { projectId: string; workflows: Workflow
     : !draft.outcome.trim() ? "Write the outcome."
     : !design.trim() ? "Write a design, even a short one."
     : undefined;
+  const shown = useShown({ workflows }, { workflows: "the workflows you can choose from" });
   const save = () => {
     setAsked(true);
     if (missing || !chosen) return;
-    void change.send<Task, NewTask>(paths.project(projectId) + "/tasks", {
+    void change.send<Task, NewTask>(path, {
       title: draft.title.trim(), outcome: draft.outcome.trim(), workflow: chosen.id, design,
     }, {
-      say: "Task created. Nothing has started.",
-      done: (task) => {
-        set(undefined);
-        go(href(["tasks", task.id], { show: "design" }));
-      },
+      say: "Task created. Nothing has started.", sent: `new-task ${projectId}`,
+      next: (task) => go(href(["tasks", task.id], { show: "design" })),
     });
   };
   if (!workflows.length) return <p>No workflow is installed, so a task has no phases to follow. Look at <a href={href(["packs"])}>Packs</a>.</p>;
   return (
     <>
+      <fieldset className="whole" disabled={unsure}>
       <Field label="Title">
         {(ids) => <input {...ids} value={draft.title} onChange={(e) => set({ ...draft, title: e.target.value })} />}
       </Field>
@@ -92,8 +94,10 @@ function Form({ projectId, workflows }: { projectId: string; workflows: Workflow
           )}
         </>
       )}
+      </fieldset>
       {asked && missing && <p className="note bad" role="alert">{missing}</p>}
-      <Act look="go" change={change} onAct={save}>Create task</Act>
+      {unsure && <Unsure path={path} what="task" where="the project" />}
+      <Act look="go" change={change} shown={shown} onAct={save}>Create task</Act>
       <p className="quiet">This starts nothing. You approve the design next.</p>
     </>
   );

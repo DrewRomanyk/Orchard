@@ -2,9 +2,10 @@ import { useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { NewProject, Project, TaskSummary } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
-import { Act, Facts, Field, Title, Wait, When } from "../ui/parts.tsx";
+import { Act, Facts, Field, Title, Unsure, Wait, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
-import { useChange, useDraft, useRead } from "../ui/use.ts";
+import { useNothingShown } from "../ui/shown.ts";
+import { useChange, useDraft, useRead, useUnsure } from "../ui/use.ts";
 import { count, phaseTone, phaseWord, splitCommand } from "../ui/words.ts";
 import { LeadArea } from "./Lead.tsx";
 
@@ -91,6 +92,8 @@ function TaskRow({ task }: { task: TaskSummary }) {
   );
 }
 
+const PROJECTS = "/api/projects";
+
 interface ProjectDraft {
   name: string;
   repo: string;
@@ -101,7 +104,9 @@ interface ProjectDraft {
 export function NewProjectPage() {
   const [draft = { name: "", repo: "", base: "main", checks: [{ name: "", line: "" }] }, set] = useDraft<ProjectDraft>("new-project");
   const [asked, setAsked] = useState(false);
-  const change = useChange();
+  const change = useChange(undefined, true);
+  const unsure = useUnsure(PROJECTS);
+  const shown = useNothingShown();
   const used = draft.checks.filter((c) => c.name.trim() || c.line.trim());
   const missing =
     !draft.name.trim() ? "Give the project a name."
@@ -114,23 +119,20 @@ export function NewProjectPage() {
   const save = () => {
     setAsked(true);
     if (missing) return;
-    void change.send<Project, NewProject>("/api/projects", {
+    void change.send<Project, NewProject>(PROJECTS, {
       name: draft.name.trim(),
       repo: draft.repo.trim(),
       base: draft.base.trim(),
       checks: used.map((c) => ({ name: c.name.trim(), command: splitCommand(c.line) })),
     }, {
-      say: "Project added",
-      done: (project) => {
-        set(undefined);
-        go(href(["projects", project.id]));
-      },
+      say: "Project added", sent: "new-project", next: (project) => go(href(["projects", project.id])),
     });
   };
   return (
     <div className="page form">
       <p className="crumb"><a href={href(["projects"])}>Projects</a></p>
       <Title name="New project">Add a project</Title>
+      <fieldset className="whole" disabled={unsure}>
       <Field label="Name">
         {(ids) => <input {...ids} value={draft.name} onChange={(e) => set({ ...draft, name: e.target.value })} />}
       </Field>
@@ -168,8 +170,10 @@ export function NewProjectPage() {
           Add another check
         </button>
       </fieldset>
+      </fieldset>
       {asked && missing && <p className="note bad" role="alert">{missing}</p>}
-      <Act look="go" change={change} onAct={save}>Add project</Act>
+      {unsure && <Unsure path={PROJECTS} what="project" where="Projects" />}
+      <Act look="go" change={change} shown={shown} onAct={save}>Add project</Act>
     </div>
   );
 }

@@ -2,10 +2,12 @@ import { useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Continue, Phase, Start, Task } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
-import { Act, Facts, When, focusOn } from "../ui/parts.tsx";
+import { Act, Facts, Quote, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
-import { useChange } from "../ui/use.ts";
+import { useConfirmed, useShown } from "../ui/shown.ts";
+import { focusOn, useChange } from "../ui/use.ts";
 import { accountName, count, howItEnded, short } from "../ui/words.ts";
+import { accountsChanged, approved, designChanged, terms } from "./facts.ts";
 import type { TaskView } from "./Task.tsx";
 
 function what(account: Account | undefined, task: Task): [string, ReactNode][] {
@@ -18,36 +20,37 @@ function what(account: Account | undefined, task: Task): [string, ReactNode][] {
 
 /** Start the first worker of a phase, or continue with the next one. */
 export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
-  const { task, accounts = [] } = view;
-  const change = useChange();
+  const { task, accounts } = view;
+  const change = useChange(`phase ${phase.id}`);
   const last = phase.run;
   const [chosen, setChosen] = useState(last?.accountId);
-  const [reviewed, setReviewed] = useState(false);
-  const account = accounts.find((a) => a.id === chosen);
-  const publication = task.design.publication;
+  const shown = useShown(accounts && {
+    design: approved(task),
+    worker: last && { generation: last.generation, ending: last.ending, endedAt: last.endedAt, detail: last.detail },
+    save: phase.save && { number: phase.save.number, commit: phase.save.commit, note: phase.save.note },
+    aside: last?.setAside,
+    needsReview: phase.needsReview,
+    accounts: accounts.map(terms),
+  }, {
+    design: designChanged,
+    worker: "the last worker",
+    save: (was, now) => (was && now ? `save ${was.number} became save ${now.number}` : "what is saved"),
+    aside: "the edits that were set aside",
+    needsReview: "whether you have to look at its log",
+    accounts: accountsChanged,
+  });
+  const [reviewed, setReviewed] = useConfirmed(shown);
+  const account = accounts?.find((a) => a.id === chosen);
   const aside = last?.setAside;
   const verb = last ? "Continue" : "Start";
   const off =
     phase.handoffBlocked ? "Not possible yet. The reason is above."
-    : !publication ? "Approve the design first."
+    : !task.design.publication ? "Approve the design first."
     : !account ? "Choose an account first."
     : !account.available ? "This account is not available."
     : account.budget === "spent" ? "This account’s budget is used up."
     : last && phase.needsReview && !reviewed ? "First confirm that you looked at the last worker’s log."
     : undefined;
-  const send = () => {
-    if (!publication || !account) return;
-    const start = { accountId: account.id, publication: publication.number, generation: last?.generation ?? 0 };
-    const then = {
-      say: `${phase.name} is working on ${account.name}`,
-      shows: paths.read.task(task.id),
-      done: () => focusOn(`phase-${phase.id}`),
-    };
-    if (!last) return void change.send<Task, Start>(paths.phase(phase.id) + "/start", start, then);
-    void change.send<Task, Continue>(paths.phase(phase.id) + "/continue", {
-      ...start, reviewed, save: phase.save?.number ?? 0, ...(aside ? { setAside: aside.ref } : {}),
-    }, then);
-  };
 
   return (
     <section className="panel" aria-label={`${verb} ${phase.name}`}>
@@ -61,7 +64,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           </p>
           <p>
             {phase.save
-              ? <>The next one starts from save {phase.save.number}, <code>{short(phase.save.commit)}</code>: <Inert text={phase.save.note} /></>
+              ? <>The next one starts from save {phase.save.number}, <code>{short(phase.save.commit)}</code>: <Quote text={phase.save.note} /></>
               : "Nothing was saved, so the next one starts from the beginning."}
           </p>
           {aside && (
@@ -75,15 +78,17 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       )}
       <fieldset>
         <legend>Account</legend>
-        <ul className="plain options">
-          {accounts.map((a) => (
-            <li key={a.id}><label>
-              <input type="radio" name={`account ${phase.id}`} checked={a.id === chosen} disabled={!a.available} onChange={() => setChosen(a.id)} />
-              <span><b><Inert text={a.name} /></b><small>{a.available && "Who pays: "}<Inert text={a.available ? a.pays : (a.why ?? "Not available")} /></small></span>
-            </label></li>
-          ))}
-        </ul>
-        {!accounts.length && <p className="quiet">No account found. Look at <a href={href(["accounts"])}>Accounts</a>.</p>}
+        {!accounts ? <p className="quiet">The accounts have not loaded.</p> : (
+          <ul className="plain options">
+            {accounts.map((a) => (
+              <li key={a.id}><label>
+                <input type="radio" name={`account ${phase.id}`} checked={a.id === chosen} disabled={!a.available} onChange={() => setChosen(a.id)} />
+                <span><b><Inert text={a.name} /></b><small>{a.available && "Who pays: "}<Inert text={a.available ? a.pays : (a.why ?? "Not available")} /></small></span>
+              </label></li>
+            ))}
+          </ul>
+        )}
+        {accounts?.length === 0 && <p className="quiet">No account found. Look at <a href={href(["accounts"])}>Accounts</a>.</p>}
       </fieldset>
       <Facts rows={what(account, task)} />
       {last && phase.needsReview && (
@@ -91,12 +96,21 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           <p>The last worker may have used your own logins, and Orchard cannot see everything it did there. Read its log before you go on.</p>
           <button type="button" className="btn plain" onClick={() => view.show("log")}>Open its log</button>
           <label className="tick">
-            <input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} />
+            <input type="checkbox" checked={reviewed} disabled={shown.changed.length > 0} onChange={(e) => setReviewed(e.target.checked)} />
             <span>I looked at what the last worker did</span>
           </label>
         </div>
       )}
-      <Act look="go" change={change} off={off} onAct={send}>
+      <Act look="go" change={change} shown={shown} off={off} onAct={(was) => {
+        const on = was.accounts.find((a) => a.id === chosen);
+        if (!was.design || !on) return;
+        const start = { accountId: on.id, publication: was.design.number, generation: was.worker?.generation ?? 0 };
+        const then = { say: `${phase.name} is working on ${on.name}`, shows: paths.read.task(task.id), focus: `phase-${phase.id}` };
+        if (!was.worker) return void change.send<Task, Start>(paths.phase(phase.id) + "/start", start, then);
+        void change.send<Task, Continue>(paths.phase(phase.id) + "/continue", {
+          ...start, reviewed, save: was.save?.number ?? 0, ...(was.aside ? { setAside: was.aside.ref } : {}),
+        }, then);
+      }}>
         {verb}{account ? <> on <Inert text={account.name} /></> : null}
       </Act>
     </section>
@@ -105,33 +119,42 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
 
 export function Stop({ phase, view }: { phase: Phase; view: TaskView }) {
   const [asked, setAsked] = useState(false);
-  const change = useChange();
   const { task, accounts } = view;
-  const run = phase.run;
-  if (!run) return null;
+  const run = phase.run!;
   const account = accounts?.find((a) => a.id === run.accountId);
   return (
     <section className="panel" aria-label={`Worker of ${phase.name}`}>
       <h4><span className="live">Working</span> on <Inert text={accountName(accounts, run.accountId)} /> since <When at={run.startedAt} /></h4>
       <Facts rows={what(account, task).map((row, i) => i === 0 && run.publication !== task.design.publication?.number
-        ? ["Works from", "An earlier approval of the design"] : row)} />
-      {!asked ? (
-        <button type="button" className="btn plain" onClick={() => { setAsked(true); focusOn(`stop-${phase.id}`); }}>Stop this worker</button>
-      ) : (
-        <div className="confirm">
-          <p id={`stop-${phase.id}`} tabIndex={-1}>
-            Stop it now? {phase.save
-              ? <>Save {phase.save.number} (<code>{short(phase.save.commit)}</code>) is kept. Anything newer is set aside as unfinished.</>
-              : "It has not saved anything yet. What it did so far is set aside as unfinished."} What it used so far still counts on your plan.
-          </p>
-          <div className="btns">
-            <Act look="stop" change={change} onAct={() => void change.send(paths.phase(phase.id) + "/stop", { generation: run.generation }, {
-              say: `${phase.name} was stopped`, shows: paths.read.task(task.id), done: () => focusOn(`phase-${phase.id}`),
-            })}>Stop now</Act>
-            <button type="button" className="btn plain" onClick={() => { setAsked(false); focusOn(`phase-${phase.id}`); }}>Keep working</button>
-          </div>
-        </div>
-      )}
+        ? ["Works from", `Design r${run.revision}, an earlier approval`] : row)} />
+      {asked
+        ? <StopNow phase={phase} task={task} cancel={() => { setAsked(false); focusOn(`phase-${phase.id}`); }} />
+        : <button type="button" className="btn plain" onClick={() => { setAsked(true); focusOn(`stop-${phase.id}`); }}>Stop this worker</button>}
     </section>
+  );
+}
+
+function StopNow({ phase, task, cancel }: { phase: Phase; task: Task; cancel: () => void }) {
+  const change = useChange(`phase ${phase.id}`);
+  const run = phase.run!;
+  // The save number is left out on purpose. A worker saves often, and stopping must not wait for that.
+  const shown = useShown(
+    { run: { generation: run.generation, accountId: run.accountId }, saved: phase.save !== undefined },
+    { run: "which worker this is", saved: "what is saved" },
+  );
+  return (
+    <div className="confirm">
+      <p id={`stop-${phase.id}`} tabIndex={-1}>
+        Stop it now? {phase.save
+          ? "Everything up to its last save is kept. Anything newer is set aside as unfinished."
+          : "It has not saved anything yet. What it did so far is set aside as unfinished."} What it used so far still counts on your plan.
+      </p>
+      <div className="btns">
+        <Act look="stop" change={change} shown={shown} onAct={(was) => void change.send(paths.phase(phase.id) + "/stop", { generation: was.run.generation }, {
+          say: `${phase.name} was stopped`, shows: paths.read.task(task.id), focus: `phase-${phase.id}`,
+        })}>Stop now</Act>
+        <button type="button" className="btn plain" onClick={cancel}>Keep working</button>
+      </div>
+    </div>
   );
 }

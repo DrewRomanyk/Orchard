@@ -1,0 +1,31 @@
+import type { Account, Task } from "../api/types.ts";
+import { list } from "../ui/words.ts";
+
+// Facts that several decisions rest on, and how to say that they changed.
+
+export interface Approved {
+  number: number;
+  revision: number;
+}
+
+export function approved(task: Task): Approved | undefined {
+  const { publication } = task.design;
+  return publication && { number: publication.number, revision: publication.revision };
+}
+
+export function designChanged(was: Approved | undefined, now: Approved | undefined): string {
+  if (!was || !now) return "the approval of the design";
+  return was.revision === now.revision ? `the design, approved again at r${now.revision}` : `the design, approved at r${was.revision} and now at r${now.revision}`;
+}
+
+/** What an account costs and may do, as shown before a start. */
+export type Terms = Pick<Account, "id" | "name" | "available" | "why" | "pays" | "reach" | "budget" | "starts">;
+
+export const terms = ({ id, name, available, why, pays, reach, budget, starts }: Account): Terms =>
+  ({ id, name, available, pays, reach, budget, starts, ...(why === undefined ? {} : { why }) });
+
+export function accountsChanged(was: Terms[], now: Terms[]): string {
+  const all = [...now, ...was.filter((a) => !now.some((b) => b.id === a.id))];
+  const names = all.filter((a) => JSON.stringify(was.find((b) => b.id === a.id)) !== JSON.stringify(now.find((b) => b.id === a.id))).map((a) => a.name);
+  return `what ${list(names)} costs or may do`;
+}

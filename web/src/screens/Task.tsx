@@ -1,12 +1,14 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import type { Account, Phase, Project, Task } from "../api/types.ts";
+import type { Account, Phase, Project, Reopen as ReopenBody, Task } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
-import { Act, Facts, Field, More, Title, Wait, When, focusOn } from "../ui/parts.tsx";
+import { Act, Facts, Field, More, OldWords, Place, Quote, Title, Wait, When } from "../ui/parts.tsx";
 import { back, go, href, type Params } from "../ui/route.ts";
-import { useChange, useDraft, useRead, useWide } from "../ui/use.ts";
+import { useShown } from "../ui/shown.ts";
+import { focusOn, useChange, useRead, useWide, useWords } from "../ui/use.ts";
 import { accountName, count, isRunning, list, messageWord, phaseTone, phaseWord, runWord, short } from "../ui/words.ts";
 import { Begin, Stop } from "./Begin.tsx";
+import { approved, designChanged } from "./facts.ts";
 import { Inspector, type Show } from "./Inspector.tsx";
 import { Question } from "./Question.tsx";
 import { Result } from "./Result.tsx";
@@ -71,10 +73,9 @@ function Loaded({ task, project, accounts, params }: {
     if (wasCovered.current && !covered && !wide) opener.current?.focus({ preventScroll: true });
     wasCovered.current = covered;
     // The frame around the task is behind the inspector too.
-    const rail = document.querySelector<HTMLElement>(".rail");
     const cover = (on: boolean) => {
       document.documentElement.classList.toggle("covered", on);
-      if (rail) rail.inert = on;
+      for (const part of document.querySelectorAll<HTMLElement>(".rail, .skip")) part.inert = on;
     };
     cover(covered);
     return () => cover(false);
@@ -96,7 +97,7 @@ function Loaded({ task, project, accounts, params }: {
             {!publication && <><br />No work can start until you approve a revision.</>}
           </p>
           {!(wide && showing === "design") && (
-            <button type="button" className={!publication || edit ? "btn go" : "btn plain"} onClick={() => show("design", { rev: undefined })}>
+            <button type="button" className={!publication || edit ? "btn go" : "btn plain"} onClick={() => show("design")}>
               {!publication || edit ? `Read r${latest.number}` : "Open the design"}
             </button>
           )}
@@ -147,18 +148,19 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
   const runs = phase.run ? [phase.run, ...phase.history] : phase.history;
   return (
     <div className="body">
-      <p className="quiet"><Inert text={phase.purpose} />{phase.readOnly && " It reads and reports. It changes no files."}</p>
+      <p className="quiet"><Inert text={phase.purpose} />{phase.readOnly && " It reads and reports. It changes no files."} <b>Done when:</b> <Inert text={phase.proof} /></p>
+      <Place id={`phase ${phase.id}`} />
       {phase.status === "blocked" && <p className="note">{phase.blockedBy ? <Inert text={phase.blockedBy} /> : "Something before it is not finished."}</p>}
 
       {open.map((r) => <Question key={r.id} request={r} phase={phase} view={view} focus={r.id === question} />)}
       {named && <Question key={named.id} request={named} phase={phase} view={view} focus correct={correct} />}
-      {phase.result && <Result key={phase.result.id} result={phase.result} phase={phase} view={view} />}
+      {phase.result && <Result result={phase.result} phase={phase} view={view} />}
 
       {phase.waiting.length > 0 && (
         <section className="waiting">
           <h4>{isRunning(phase) ? "On its way to the worker" : "Waiting for the next worker"}</h4>
           <ul className="plain">
-            {phase.waiting.map((m) => <li key={m.id}><b>{messageWord[m.kind]}:</b> <Inert text={m.text} /></li>)}
+            {phase.waiting.map((m) => <li key={m.id}><b>{messageWord[m.kind]}:</b> <Quote text={m.text} /></li>)}
           </ul>
         </section>
       )}
@@ -176,7 +178,7 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
               : ", still the newest"}
           </>] as [string, ReactNode]] : []),
           ...(phase.save ? [["Last save", <>
-            <code>{short(phase.save.commit)}</code> <When at={phase.save.at} />, <Inert text={phase.save.note} />
+            <code>{short(phase.save.commit)}</code> <When at={phase.save.at} />, <Quote text={phase.save.note} />
           </>] as [string, ReactNode]] : []),
         ]} />
       )}
@@ -188,66 +190,76 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
         </p>
       )}
 
-      {["working", "stopped", "continue"].includes(phase.status) && <Note phase={phase} task={task} />}
-      {phase.status === "done" && phase.result && <Reopen phase={phase} task={task} resultId={phase.result.id} />}
+      {["working", "stopped", "continue"].includes(phase.status) && <More title="Leave a note for the worker">{() => <Note phase={phase} task={task} />}</More>}
+      {phase.status === "done" && phase.result && <More title="Reopen this phase">{() => <Reopen phase={phase} task={task} resultId={phase.result!.id} />}</More>}
       {older.length > 0 && (
-        <More title={count(older.length, "earlier question")}>
-          {older.map((r) => <Question key={r.id} request={r} phase={phase} view={view} />)}
-        </More>
+        <More title={count(older.length, "earlier question")}>{() => (
+          older.map((r) => <Question key={r.id} request={r} phase={phase} view={view} />)
+        )}</More>
       )}
       {runs.length > 1 && (
-        <More title={count(runs.length, "worker") + " so far"}>
+        <More title={count(runs.length, "worker") + " so far"}>{() => (
           <ol className="plain runs">
             {runs.map((run) => (
               <li key={run.generation}>
-                <b>Worker {run.generation}</b> on <Inert text={accountName(accounts, run.accountId)} />. {runWord(run)}{run.endedAt && <> <When at={run.endedAt} /></>}.
+                <b>Worker {run.generation}</b> on <Inert text={accountName(accounts, run.accountId)} />, from design r{run.revision}. {runWord(run)}{run.endedAt && <> <When at={run.endedAt} /></>}.
                 {run.detail && <> <Inert text={run.detail} /></>}
               </li>
             ))}
           </ol>
-        </More>
+        )}</More>
       )}
     </div>
   );
 }
 
 function Note({ phase, task }: { phase: Phase; task: Task }) {
-  const [text = "", set] = useDraft<string>(`note ${phase.id}`);
-  const change = useChange();
-  const publication = task.design.publication?.number;
-  if (publication === undefined) return null;
+  const design = approved(task);
+  const key = `note ${phase.id}`;
+  const [words, set] = useWords(key, `${design?.number}`);
+  const change = useChange(`phase ${phase.id}`, true);
+  const shown = useShown(design && { design }, { design: designChanged });
+  if (!design) return null;
   return (
-    <More title="Leave a note for the worker">
+    <>
+      <OldWords words={words} set={set} />
       <Field label="Note" hint={isRunning(phase) ? "The worker gets it the next time it looks for messages." : "The next worker gets it. This starts nothing."}>
-        {(ids) => <textarea {...ids} rows={3} value={text} onChange={(e) => set(e.target.value || undefined)} />}
+        {(ids) => <textarea {...ids} rows={3} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
       </Field>
-      <Act change={change} off={!text.trim() && "Write the note first."} onAct={() => void change.send(paths.phase(phase.id) + "/notes", { text: text.trim(), publication }, {
-        say: "Note left for the worker", shows: paths.read.task(task.id), done: () => set(undefined),
-      })}>Leave this note</Act>
-    </More>
+      <Act change={change} shown={shown} off={!words.text.trim() && "Write the note first."} onAct={(was) =>
+        void change.send<Task, { requestId: string; text: string; publication: number }>(paths.phase(phase.id) + "/notes", { text: words.text.trim(), publication: was.design.number }, {
+          say: "Note left for the worker", shows: paths.read.task(task.id), sent: key,
+        })}>Leave this note</Act>
+    </>
   );
 }
 
 function Reopen({ phase, task, resultId }: { phase: Phase; task: Task; resultId: string }) {
-  const [note = "", set] = useDraft<string>(`reopen ${resultId}`);
-  const change = useChange();
+  const key = `reopen ${phase.id}`;
+  const [words, set] = useWords(key, resultId);
+  const change = useChange(`phase ${phase.id}`);
   const later = task.phaseDetails.slice(task.phaseDetails.findIndex((p) => p.id === phase.id) + 1);
   const running = later.filter(isRunning);
+  const shown = useShown(
+    { resultId, commit: phase.result?.commit, later: later.map((p) => ({ name: p.name, running: isRunning(p) })) },
+    { resultId: "the accepted result", commit: "the accepted commit", later: "what the later phases are doing" },
+  );
   return (
-    <More title="Reopen this phase">
+    <>
       {later.length > 0 && (
         <p className="note">
-          {list(later.map((p) => p.name))} will wait until you accept this phase again, and then work from the new commit.
-          {running.length > 0 && ` Stop ${list(running.map((p) => p.name))} first.`}
+          <Inert text={list(later.map((p) => p.name))} /> will wait until you accept this phase again, and then work from the new commit.
+          {running.length > 0 && <> Stop <Inert text={list(running.map((p) => p.name))} /> first.</>}
         </p>
       )}
+      <OldWords words={words} set={set} />
       <Field label="What should change?" hint="The next worker gets this note. Reopening starts nothing.">
-        {(ids) => <textarea {...ids} rows={3} value={note} onChange={(e) => set(e.target.value || undefined)} />}
+        {(ids) => <textarea {...ids} rows={3} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
       </Field>
-      <Act change={change} off={!note.trim() && "Write the note first."} onAct={() => void change.send(paths.phase(phase.id) + "/reopen", { resultId, note: note.trim() }, {
-        say: `${phase.name} is open again. Nothing has started.`, shows: paths.read.task(task.id),
-        done: () => { set(undefined); focusOn(`phase-${phase.id}`); },
-      })}>Reopen {phase.name}</Act>
-    </More>
+      <Act change={change} shown={shown} off={!words.text.trim() && "Write the note first."} onAct={(was) =>
+        void change.send<Task, ReopenBody>(paths.phase(phase.id) + "/reopen", { resultId: was.resultId, note: words.text.trim() }, {
+          say: `${phase.name} is open again. Nothing has started.`, shows: paths.read.task(task.id), sent: key, focus: `phase-${phase.id}`,
+        })}>Reopen <Inert text={phase.name} /></Act>
+    </>
   );
 }

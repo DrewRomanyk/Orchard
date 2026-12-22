@@ -1,40 +1,121 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Loaded } from "../api/host.ts";
 import { Inert } from "../text/Text.tsx";
 import { plain } from "../text/inert.ts";
-import { useStatus, type Change } from "./use.ts";
-import { clock } from "./words.ts";
+import type { Shown } from "./shown.ts";
+import { VoiceContext, useHost, useStatus, type Change, type Words } from "./use.ts";
+import { clock, list } from "./words.ts";
 
 /**
- * A button that asks the Host for something. It stays focusable while it cannot be used, so the
- * reason can be read. `off` is that reason.
+ * A button that asks the Host for something, with everything that belongs to it: what changed since
+ * the owner read it, why it cannot be used, and what the Host said. It hands over the facts the
+ * owner read, and nothing newer. It stays focusable while it cannot be used, so the reason can be
+ * read. `off` is that reason.
  */
-export function Act({ children, onAct, change, off, look = "plain" }: {
+export function Act<T extends object>({ children, shown, onAct, change, off, look = "plain" }: {
   children: ReactNode;
-  onAct: () => void;
+  shown: Shown<T>;
+  onAct: (was: T) => void;
   change: Change;
   off?: string | false | undefined;
   look?: "go" | "plain" | "stop";
 }) {
   const { online } = useStatus();
   const id = useId();
-  const reason = online ? off : "Off until Orchard answers again.";
+  const { facts, changed } = shown;
+  const reason = !online ? "Off until Orchard answers again."
+    : changed.length ? "Off until you have read what changed."
+    : !facts ? "Off until everything has loaded."
+    : off;
   const disabled = Boolean(reason) || change.busy;
   return (
-    <span className="act">
+    <div className="act">
+      <Place id={change.place} />
+      {changed.length > 0 && <Changed shown={shown} />}
       <button
         type="button"
         className={`btn ${look}`}
         aria-disabled={disabled}
         aria-describedby={reason ? id : undefined}
-        onClick={() => disabled || onAct()}
+        // The second tap of a double tap was aimed at whatever was here before.
+        onClick={(event) => { if (!disabled && facts && event.detail < 2) onAct(facts); }}
       >
         {children}
       </button>
       {reason && <span className="hint" id={id}>{reason}</span>}
       {change.busy && <span className="hint" role="status">Sending…</span>}
-    </span>
+    </div>
   );
+}
+
+function Changed({ shown }: { shown: Shown<object> }) {
+  // The round at the start of the tap. If more changed before it ended, that was not read.
+  const pressed = useRef<number>(undefined);
+  const press = () => { pressed.current = shown.round; };
+  const release = () => { setTimeout(() => (pressed.current = undefined), 300); };
+  return (
+    <div className="changed" role="group" aria-label="What changed">
+      <p role="status"><b>Changed while you were here:</b> <Inert text={list(shown.changed)} />. Nothing was sent.</p>
+      <button type="button" className="btn plain" onPointerDown={press} onKeyDown={(event) => event.repeat || press()} onPointerUp={release} onPointerCancel={release} onKeyUp={release} onBlur={() => (pressed.current = undefined)}
+        onClick={() => shown.read(pressed.current ?? shown.round)}>I read what changed</button>
+    </div>
+  );
+}
+
+/** Shows a refusal if this is the nearest place to where it happened. */
+export function Place({ id }: { id: string }) {
+  const { troubles } = useContext(VoiceContext);
+  useEffect(() => troubles.add(id), [troubles, id]);
+  const trouble = useSyncExternalStore(troubles.subscribe, () => troubles.at(id), () => undefined);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!trouble?.focus) return;
+    box.current?.focus({ preventScroll: true });
+    box.current?.scrollIntoView({ block: "nearest" });
+  }, [trouble]);
+  if (!trouble) return null;
+  return (
+    <div className="note bad trouble" role="alert" tabIndex={-1} ref={box}>
+      <p><Inert text={trouble.text} /></p>
+      <button type="button" className="link" onClick={() => {
+        const next = box.current?.parentElement?.querySelector<HTMLElement>(".btn");
+        troubles.set(undefined);
+        (next ?? document.getElementById("main"))?.focus({ preventScroll: true });
+      }}>Dismiss</button>
+    </div>
+  );
+}
+
+/** A creation nobody confirmed. The form stays as it was sent until the Host says what happened. */
+export function Unsure({ path, what, where }: { path: string; what: string; where: string }) {
+  const host = useHost();
+  return (
+    <div className="note">
+      <p>It is not known whether this {what} was created. Send it again to find out. It will not be created twice.</p>
+      <button type="button" className="link" onClick={() => host.forget(path)}>Change it and add another one</button>
+      <p className="quiet">Look in {where} first. If it is already there, you would have two.</p>
+    </div>
+  );
+}
+
+/** Words written for something that has changed since. */
+export function OldWords({ words, set }: { words: Words; set: (next: Partial<Words>) => void }) {
+  if (!words.old) return null;
+  return (
+    <div className="old-words">
+      <p>You wrote this for something that changed since. It is not sent unless you use it again:</p>
+      <blockquote><Inert text={words.old} /></blockquote>
+      <div className="btns">
+        <button type="button" className="btn plain" onClick={() => set({ text: [words.text, words.old].filter(Boolean).join("\n"), old: "" })}>Use it here</button>
+        <button type="button" className="btn plain" onClick={() => set({ old: "" })}>Throw it away</button>
+      </div>
+    </div>
+  );
+}
+
+/** Someone else's words inside one of Orchard's sentences. */
+export function Quote({ text }: { text: string }) {
+  return <span className="oneline">“<Inert text={text} />”</span>;
 }
 
 export function When({ at }: { at: string }) {
@@ -60,11 +141,13 @@ export function Wait<T>({ of, children, what }: { of: Loaded<T>; what: string; c
   return <p className="quiet" aria-busy="true">Loading {what}…</p>;
 }
 
-export function More({ title, children, open }: { title: ReactNode; children: ReactNode; open?: boolean }) {
+/** What is inside only exists while it is open, so it always starts from the newest state. */
+export function More({ title, children }: { title: ReactNode; children: () => ReactNode }) {
+  const [open, setOpen] = useState(false);
   return (
-    <details open={open}>
+    <details onToggle={(e) => { if (e.target === e.currentTarget) setOpen(e.currentTarget.open); }}>
       <summary>{title}</summary>
-      <div className="more">{children}</div>
+      <div className="more">{open && children()}</div>
     </details>
   );
 }
@@ -90,9 +173,4 @@ export function Field({ label, hint, children }: {
       {children(hint ? { id, "aria-describedby": id + "h" } : { id })}
     </div>
   );
-}
-
-/** Moves the focus once the page has caught up with a change. */
-export function focusOn(id: string): void {
-  setTimeout(() => document.getElementById(id)?.focus({ preventScroll: false }), 60);
 }

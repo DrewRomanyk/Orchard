@@ -1,0 +1,60 @@
+import { useCallback, useState } from "react";
+
+/** How to name each fact when it changes, or how to say what it was and what it is now. */
+export type Names<T> = { [K in keyof T]-?: string | ((was: T[K], now: T[K]) => string) };
+
+/** What the owner is deciding about, frozen as they read it. */
+export interface Shown<T> {
+  /** The facts they read. Only these may be sent. Absent until everything has loaded. */
+  facts: T | undefined;
+  /** What has changed since, in words. While there is any, the action is withdrawn. */
+  changed: string[];
+  /** Goes up with every change, so that a confirmation can belong to one state only. */
+  round: number;
+  /** The owner read the change of this round. An older round counts for nothing. */
+  read: (round: number) => void;
+}
+
+interface Held<T> {
+  facts: T;
+  latest: T;
+  changed: string[];
+  round: number;
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * The rule behind every button that asks the Host for something: what the owner read is what gets
+ * sent. `now` holds everything on screen that the decision rests on. If any of it changes, the
+ * button stops working until the owner says they read the change, however the tap was made and
+ * wherever it was at that moment. A change that is undone still counts as one.
+ */
+export function useShown<T extends object>(now: T | undefined, names: Names<T>): Shown<T> {
+  const [held, hold] = useState<Held<T>>();
+  let next = held;
+  if (now && !held) next = { facts: now, latest: now, changed: [], round: 0 };
+  else if (now && held && !same(held.latest, now)) {
+    const changed = (Object.keys(names) as (keyof T)[])
+      .filter((key) => !same(held.facts[key], now[key]))
+      .map((key) => {
+        const name = names[key];
+        return typeof name === "string" ? name : name(held.facts[key], now[key]);
+      });
+    next = { ...held, latest: now, changed: changed.length ? changed : held.changed, round: held.round + 1 };
+  }
+  if (next !== held) hold(next);
+  const read = useCallback((round: number) => {
+    hold((h) => (h && h.round === round ? { ...h, facts: h.latest, changed: [] } : h));
+  }, []);
+  return { facts: now && next?.facts, changed: next?.changed ?? [], round: next?.round ?? 0, read };
+}
+
+/** For a button whose whole meaning is what the owner typed. */
+export const useNothingShown = () => useShown({}, {});
+
+/** A confirmation, such as "I looked at it". It ends with the state it was given for. */
+export function useConfirmed(shown: Shown<object>): [boolean, (yes: boolean) => void] {
+  const [round, set] = useState<number>();
+  return [round === shown.round && !shown.changed.length, (yes) => set(yes ? shown.round : undefined)];
+}

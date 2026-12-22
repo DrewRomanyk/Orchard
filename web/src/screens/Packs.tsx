@@ -18,29 +18,30 @@ export function PacksPage() {
                 <p><Inert text={pack.description} /></p>
                 <h3>Workflows</h3>
                 {pack.workflows.map((flow) => (
-                  <More key={flow.id} title={<><Inert text={flow.name} /> <span className="quiet">{count(flow.phases.length, "phase")}</span></>}>
+                  <More key={flow.id} title={<><Inert text={flow.name} /> <span className="quiet">version <Inert text={flow.version} />, {count(flow.phases.length, "phase")}</span></>}>{() => <>
                     <p><Inert text={flow.description} /></p>
                     <ol className="steps">
                       {flow.phases.map((phase, i) => (
                         <li key={i}>
                           <b><Inert text={phase.name} /></b> <Inert text={phase.purpose} />
                           <span className="quiet">
+                            {" "}Done when: <Inert text={phase.proof} />
                             {phase.readOnly ? " Reads only, changes no files." : ""}
                             {phase.skills.length ? <> Skills: <Inert text={phase.skills.join(", ")} /></> : null}
                           </span>
                         </li>
                       ))}
                     </ol>
-                  </More>
+                  </>}</More>
                 ))}
                 <h3>Skills</h3>
-                <More title={count(pack.skills.length, "skill")}>
+                <More title={count(pack.skills.length, "skill")}>{() => (
                   <dl className="terms">
                     {pack.skills.map((skill) => (
                       <div key={skill.name}><dt><Inert text={skill.name} /></dt><dd><Inert text={skill.description} /></dd></div>
                     ))}
                   </dl>
-                </More>
+                )}</More>
               </li>
             ))}
           </ul>

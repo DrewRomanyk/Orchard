@@ -1,9 +1,11 @@
 import * as paths from "../api/paths.ts";
 import type { InboxItem, Task } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
-import { Act, Title, Wait, When } from "../ui/parts.tsx";
-import { go, href } from "../ui/route.ts";
-import { useChange, useRead } from "../ui/use.ts";
+import { Quote, Title, Wait, When } from "../ui/parts.tsx";
+import { href } from "../ui/route.ts";
+import { useRead } from "../ui/use.ts";
+import { count, list } from "../ui/words.ts";
+import { TakeOver } from "./Question.tsx";
 
 const SECTIONS = [
   ["needs_you", "Needs you"],
@@ -33,14 +35,30 @@ function link(item: InboxItem): string {
   });
 }
 
+/** What stops work until the owner has read and decided. Everything else can wait for a good moment. */
+const FIRST: InboxItem["kind"][] = ["question", "result"];
+const isFirst = (item: InboxItem) => FIRST.includes(item.kind);
+
+/** The items of one task stay together. Tasks with a question or a result come first, else the Host's order holds. */
+function byTask(items: InboxItem[]): InboxItem[][] {
+  const groups = new Map<string, InboxItem[]>();
+  for (const item of items) groups.set(item.taskId, [...(groups.get(item.taskId) ?? []), item]);
+  const sorted = [...groups.values()].map((group) => [...group.filter(isFirst), ...group.filter((item) => !isFirst(item))]);
+  return [...sorted.filter((group) => group.some(isFirst)), ...sorted.filter((group) => !group.some(isFirst))];
+}
+
 export function InboxPage() {
   const inbox = useRead(paths.read.inbox);
-  const needs = inbox.value?.items.filter((item) => item.section === "needs_you").length;
+  const needs = inbox.value?.items.filter((item) => item.section === "needs_you");
+  const n = needs?.length;
+  const of = (kind: InboxItem["kind"]) => needs?.filter((item) => item.kind === kind).length ?? 0;
+  const first = [of("question") && count(of("question"), "question"), of("result") && count(of("result"), "result")].filter((x) => x !== 0);
   return (
     <div className="page">
-      <Title name={needs ? `(${needs}) Inbox` : "Inbox"}>
-        {needs === undefined ? "Inbox" : needs === 0 ? "Nothing needs you" : needs === 1 ? "One thing needs you" : `${needs} things need you`}
+      <Title name={n ? `(${n}) Inbox` : "Inbox"}>
+        {n === undefined ? "Inbox" : n === 0 ? "Nothing needs you" : n === 1 ? "One thing needs you" : `${n} things need you`}
       </Title>
+      {n ? <p className="lede">{first.length ? `${list(first)} ${of("question") + of("result") === 1 ? "holds" : "hold"} up work. The rest can wait for a good moment.` : "Nothing is held up. These can wait for a good moment."}</p> : null}
       <Wait of={inbox} what="your Inbox">
         {({ items }) => (
           <>
@@ -53,7 +71,10 @@ export function InboxPage() {
               return (
                 <section key={key} className={`inbox ${key}`} aria-labelledby={`s-${key}`}>
                   <h2 id={`s-${key}`}>{name} <span className="count">{inside.length}</span></h2>
-                  <ul className="plain">{inside.map((item) => <Item key={item.id} item={item} />)}</ul>
+                  <ul className="plain">
+                    {key !== "needs_you" ? inside.map((item) => <li key={item.id} className="item"><Item item={item} /></li>)
+                      : byTask(inside).map((group) => <Group key={group[0]!.taskId} items={group} />)}
+                  </ul>
                 </section>
               );
             })}
@@ -64,21 +85,42 @@ export function InboxPage() {
   );
 }
 
-function Item({ item }: { item: InboxItem }) {
+function Group({ items }: { items: InboxItem[] }) {
+  const [only] = items;
+  if (items.length === 1) return <li className={isFirst(only!) ? "item first" : "item"}><Item item={only!} /></li>;
+  return <li className={items.some(isFirst) ? "group first" : "group"}><OneTask id={only!.taskId} items={items} /></li>;
+}
+
+function OneTask({ id, items }: { id: string; items: InboxItem[] }) {
+  const title = useRead(paths.read.task(id)).value?.title ?? "One task";
+  return (
+    <>
+      <h3><Inert text={title} /></h3>
+      {items.map((item) => <div key={item.id} className="item"><Item item={item} under={title} /></div>)}
+    </>
+  );
+}
+
+/** `under` is the task's name if it already stands above. */
+function Item({ item, under }: { item: InboxItem; under?: string }) {
   const withLead = item.kind === "question" && item.section !== "needs_you";
   const [label, verb] = KIND[item.kind];
+  // Under its task's own name, a line that only repeats the name says what is new instead.
+  const bare = under !== undefined && item.kind === "approve_design";
   return (
-    <li className="item">
+    <>
       <p className="src">
         <b>{withLead ? "The Lead is looking at it" : label}</b>
         <Inert text={item.project} />
         <When at={item.at} />
       </p>
-      <a className="cover" href={link(item)}><Inert text={item.title} /></a>
-      {item.kind === "lead_answered" ? <LeadAnswered item={item} /> : <p className="quiet"><Inert text={item.detail} /></p>}
-      {withLead && <TakeOver item={item} />}
+      <a className="cover oneline" href={link(item)}><Inert text={bare ? item.detail : item.title} /></a>
+      {item.kind === "lead_answered" ? <LeadAnswered item={item} />
+        : item.kind === "result" ? <p className="quiet">The worker says: <Quote text={item.detail} /></p>
+        : !bare && item.detail !== under && <p className="quiet oneline"><Inert text={item.detail} /></p>}
+      {withLead && <Take item={item} />}
       {item.section === "needs_you" && verb && <span className="btn verb" aria-hidden="true">{verb}</span>}
-    </li>
+    </>
   );
 }
 
@@ -90,8 +132,8 @@ function LeadAnswered({ item }: { item: InboxItem }) {
   if (!answer) return <p className="quiet"><Inert text={item.detail} /></p>;
   return (
     <>
-      <p><Inert text={answer.label} /></p>
-      {answer.basis && <p className="quiet">Based on: <Inert text={answer.basis} /></p>}
+      <p><Quote text={answer.label} /></p>
+      {answer.basis && <p className="quiet">Based on: <Quote text={answer.basis} /></p>}
       <p className="above"><a href={href(["tasks", item.taskId], { phase: item.phaseId, question: item.requestId, correct: 1 })}>
         Correct this
       </a></p>
@@ -99,17 +141,8 @@ function LeadAnswered({ item }: { item: InboxItem }) {
   );
 }
 
-function TakeOver({ item }: { item: InboxItem }) {
-  const change = useChange();
+function Take({ item }: { item: InboxItem }) {
   const request = requestOf(useRead(paths.read.task(item.taskId)).value, item);
   if (!request || request.with !== "lead" || request.state !== "open") return null;
-  return (
-    <div className="above">
-      <Act change={change} onAct={() => void change.send(paths.request(request.id) + "/take", { version: request.version }, {
-        say: "The question is yours now",
-        shows: paths.read.task(item.taskId),
-        done: () => go(link(item)),
-      })}>Answer it myself</Act>
-    </div>
-  );
+  return <div className="above"><TakeOver request={request} to={link(item)} /></div>;
 }

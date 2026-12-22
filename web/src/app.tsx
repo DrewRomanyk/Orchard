@@ -9,8 +9,9 @@ import { NewProjectPage, ProjectPage, ProjectsPage } from "./screens/Projects.ts
 import { SignIn } from "./screens/SignIn.tsx";
 import { TaskPage } from "./screens/Task.tsx";
 import { Inert } from "./text/Text.tsx";
-import { Title } from "./ui/parts.tsx";
-import { href, useRoute, type Route } from "./ui/route.ts";
+import { Place, Title } from "./ui/parts.tsx";
+import { href, returnToSpot, useRoute, type Route } from "./ui/route.ts";
+import { FRAME, Troubles } from "./ui/trouble.ts";
 import { HostContext, VoiceContext, useHost, useRead, useStatus, type Voice } from "./ui/use.ts";
 import { clock } from "./ui/words.ts";
 
@@ -32,20 +33,20 @@ function Gate() {
     );
   }
   if (phase.kind === "signed_out") return <SignIn ended={phase.ended} />;
-  return <Shell owner={phase.owner} />;
+  return <Shell key={phase.session} owner={phase.owner} />;
 }
 
 function Shell({ owner }: { owner: string }) {
   const [said, setSaid] = useState({ text: "", n: 0 });
-  const [warning, warn] = useState<string>();
-  const voice = useMemo<Voice>(() => ({ say: (text) => setSaid((last) => ({ text, n: last.n + 1 })), warn }), []);
+  const voice = useMemo<Voice>(() => ({ say: (text) => setSaid((last) => ({ text, n: last.n + 1 })), troubles: new Troubles() }), []);
   const host = useHost();
   const route = useRoute();
   const inbox = useRead(read.inbox).value;
   const needs = inbox?.items.filter((item) => item.section === "needs_you").length;
   const at = route.path[0] ?? "inbox";
   const place = route.path.join("/");
-  useEffect(() => () => warn(undefined), [place]);
+  useEffect(() => () => voice.troubles.set(undefined), [place, voice]);
+  useEffect(() => returnToSpot(), [route]);
   const here = (names: string[]) => (names.includes(at) ? "page" : undefined);
 
   return (
@@ -75,14 +76,7 @@ function Shell({ owner }: { owner: string }) {
           <main id="main" tabIndex={-1}><Page route={route} /></main>
         </div>
       </div>
-      <div role="alert" className="warning">
-        {warning && (
-          <div className="note bad">
-            <p><Inert text={warning} /></p>
-            <button type="button" className="link" onClick={() => warn(undefined)}>Dismiss</button>
-          </div>
-        )}
-      </div>
+      <div className="warning"><Place id={FRAME} /></div>
       <Needs count={needs} say={voice.say} />
       <p className="unseen" role="status" key={said.n % 2}>{said.text}</p>
     </VoiceContext>

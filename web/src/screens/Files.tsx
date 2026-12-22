@@ -1,13 +1,13 @@
 import { useState } from "react";
-import type { FileChange, LogLine } from "../api/types.ts";
+import type { Changes, LogLine } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { When } from "../ui/parts.tsx";
 import { count, logWord } from "../ui/words.ts";
 
-export function Files({ files }: { files: FileChange[] }) {
+export function Files({ changes: { files, more } }: { changes: Changes }) {
   return (
     <div className="files">
-      <p className="quiet">{count(files.length, "file")} changed</p>
+      <p className="quiet">{count(files.length + more, "file")} changed</p>
       {files.map((file) => (
         <details key={file.path} open={files.length <= 4}>
           <summary>
@@ -19,6 +19,7 @@ export function Files({ files }: { files: FileChange[] }) {
             : <Patch text={file.patch} />}
         </details>
       ))}
+      {more > 0 && <p className="note">{count(more, "more file")} changed and {more === 1 ? "is" : "are"} not listed here. Your repository has all of them.</p>}
     </div>
   );
 }

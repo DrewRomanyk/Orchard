@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { Answer, HelpRequest, Phase, Task } from "../api/types.ts";
-import { Inert } from "../text/Text.tsx";
-import { Act, Field, Wait, When, focusOn } from "../ui/parts.tsx";
-import { go, href } from "../ui/route.ts";
-import { useChange, useDraft, useRead } from "../ui/use.ts";
-import { accountName, requestWord } from "../ui/words.ts";
+import type { Answer, AskLead as Ask, HelpRequest, Lead, Phase, Task } from "../api/types.ts";
+import { Inert, Said } from "../text/Text.tsx";
+import { Act, Field, More, OldWords, Place, Quote, Wait, When } from "../ui/parts.tsx";
+import { go, href, returnTo } from "../ui/route.ts";
+import { useConfirmed, useShown } from "../ui/shown.ts";
+import { useChange, useRead, useWords } from "../ui/use.ts";
+import { accountName, howItEnded, requestWord } from "../ui/words.ts";
+import { terms } from "./facts.ts";
+import { LeadLog } from "./Lead.tsx";
 import type { TaskView } from "./Task.tsx";
 
-const NONE = "none";
+const NONE = -1;
 
 export function Question({ request: r, phase, view, focus = false, correct = false }: {
   request: HelpRequest; phase: Phase; view: TaskView; focus?: boolean; correct?: boolean;
@@ -21,43 +24,45 @@ export function Question({ request: r, phase, view, focus = false, correct = fal
     heading.current?.closest("article")?.scrollIntoView({ block: "start" });
   }, [focus]);
 
-  const { publication } = view.task.design;
-  const current = publication?.number === r.publication;
-  const revision = current ? publication?.revision : undefined;
+  const current = view.task.design.publication?.number === r.publication;
   const byLead = r.answer?.kind === "interpretation";
   const canAnswer = current && ((r.state === "open" && r.with === "owner") || (r.state === "answered" && byLead && correcting));
   const passedUp = r.leadNote !== undefined || r.wordings > 1;
 
   return (
-    <article className={r.state === "open" && r.with === "owner" ? "card" : "card calm"} aria-labelledby={`q-${r.id}`}>
+    <article className={r.state === "open" && r.with === "owner" ? "card question" : "card question calm"} aria-labelledby={`q-${r.id}`}>
       <p className="src">
         <b>{requestWord[r.kind]}</b>
         <span><Inert text={accountName(view.accounts, r.account)} /></span>
-        {revision === undefined
-          ? <span>About an earlier approval of the design</span>
-          : <span>About design <button type="button" className="link" onClick={() => view.show("design", { rev: revision })}>r{revision}</button></span>}
+        <span>
+          About design <button type="button" className="link" onClick={() => view.show("design", { rev: r.revision })}>r{r.revision}</button>
+          {!current && ", an earlier approval"}
+        </span>
         <When at={r.askedAt} />
       </p>
-      <h4 id={`q-${r.id}`} ref={heading} tabIndex={-1}><Inert text={r.ask} /></h4>
-      <p><Inert text={r.situation} /></p>
-      <p className="quiet"><b>Goal:</b> <Inert text={r.goal} /></p>
-      {r.requestedScope && <p className="note"><b>Asks to be allowed:</b> <Inert text={r.requestedScope} /></p>}
-      {r.attempts.length > 0 && (
-        <details><summary>What the worker already tried</summary>
-          <ul>{r.attempts.map((a, i) => <li key={i}><Inert text={a} /></li>)}</ul>
-        </details>
-      )}
-      {r.leadNote && <p className="lead-note"><b>The Lead says:</b> <Inert text={r.leadNote} /></p>}
-      {r.wordings > 1 && <Original id={r.id} />}
+      <Said by={passedUp ? "The Lead asks" : "The worker asks"}>
+        <h4 id={`q-${r.id}`} ref={heading} tabIndex={-1}><Inert text={r.ask} /></h4>
+        <p><Inert text={r.situation} /></p>
+        {r.requestedScope && <p><b>Asks to be allowed:</b> <Quote text={r.requestedScope} /></p>}
+        {r.leadNote && <p><b>The Lead says:</b> <Quote text={r.leadNote} /></p>}
+      </Said>
+      <More title={r.wordings > 1 ? "Goal, tries and the worker’s own words" : "Goal and tries"}>{() => (
+        <>
+          <Said by="The worker’s goal"><p><Inert text={r.goal} /></p></Said>
+          {r.attempts.length > 0 && <Said by="What the worker says it tried"><ul>{r.attempts.map((a, i) => <li key={i}><Inert text={a} /></li>)}</ul></Said>}
+          {r.wordings > 1 && <Original id={r.id} />}
+        </>
+      )}</More>
 
+      <Place id={`question ${r.id}`} />
       {canAnswer
-        ? <Form request={r} phase={phase} view={view} revision={revision!} passedUp={passedUp} replaces={byLead} cancel={() => setCorrecting(false)} />
+        ? <Form request={r} phase={phase} view={view} passedUp={passedUp} replaces={byLead} cancel={() => setCorrecting(false)} />
         : <Reading request={r} passedUp={passedUp} />}
 
       {r.state === "open" && !current && <p className="note">The design was approved again after this was asked, so it cannot be answered any more.</p>}
-      {r.state === "open" && r.with === "lead" && <WithLead request={r} task={view.task} />}
+      {r.state === "open" && r.with === "lead" && <WithLead request={r} />}
       {r.state === "closed" && <p className="note"><b>Closed without an answer.</b> <Inert text={r.closedBecause ?? ""} /></p>}
-      {r.answer && <Answered request={r} revision={revision} />}
+      {r.answer && <Answered request={r} />}
       {byLead && !correcting && r.state === "answered" && (current
         ? <button type="button" className="btn plain" onClick={() => setCorrecting(true)}>Correct this</button>
         : <p className="quiet">The design has a newer approval, so this can no longer be corrected here. Leave the worker a note instead.</p>)}
@@ -66,26 +71,16 @@ export function Question({ request: r, phase, view, focus = false, correct = fal
 }
 
 function Original({ id }: { id: string }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <details onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>Read the worker’s own words</summary>
-      {open && <Wording id={id} />}
-    </details>
-  );
-}
-
-function Wording({ id }: { id: string }) {
   return (
     <Wait of={useRead(paths.read.wordings(id))} what="the first wording">
       {([first]) => first ? (
-        <blockquote>
+        <Said by="How the worker first asked it">
           <p><b><Inert text={first.ask} /></b></p>
           <p><Inert text={first.situation} /></p>
-          {first.requestedScope && <p>Asks to be allowed: <Inert text={first.requestedScope} /></p>}
+          {first.requestedScope && <p>Asks to be allowed: <Quote text={first.requestedScope} /></p>}
           <ul>{first.options.map((o) => <li key={o.responseId}><b><Inert text={o.label} /></b>. <Inert text={o.consequence} /></li>)}</ul>
-          {first.recommendation && <p>The worker suggested: <Inert text={first.recommendation} /></p>}
-        </blockquote>
+          {first.recommendation && <p>Suggested: <Quote text={first.recommendation} /></p>}
+        </Said>
       ) : <p>The first wording is missing.</p>}
     </Wait>
   );
@@ -101,132 +96,166 @@ function Reading({ request: r, passedUp }: { request: HelpRequest; passedUp: boo
           {r.options.map((o) => <li key={o.responseId}><b><Inert text={o.label} /></b><small><Inert text={o.consequence} /></small></li>)}
         </ul>
       )}
-      {r.recommendation && <p className="quiet"><b>{suggests(passedUp)}</b> <Inert text={r.recommendation} /></p>}
-      {r.state === "open" && <p className="quiet"><b>If nobody answers:</b> <Inert text={r.safeDefault} /></p>}
+      {r.recommendation && <p className="quiet"><b>{suggests(passedUp)}</b> <Quote text={r.recommendation} /></p>}
+      {r.state === "open" && <p className="quiet"><b>If nobody answers:</b> <Quote text={r.safeDefault} /></p>}
     </>
   );
 }
 
-function Answered({ request: r, revision }: { request: HelpRequest; revision: number | undefined }) {
+function Answered({ request: r }: { request: HelpRequest }) {
   const a = r.answer!;
   const lead = a.kind === "interpretation";
   return (
     <div className={lead ? "answered lead" : "answered"} id={`a-${r.id}`} tabIndex={-1}>
       <p>
-        <b>{lead ? "The Lead answered" : <>Your decision{revision ? ` for r${revision}` : ""}</>}</b>{" "}
+        <b>{lead ? "The Lead answered" : `Your decision for r${r.revision}`}</b>{" "}
         <span className="quiet"><When at={a.at} /></span>
       </p>
-      <p><Inert text={a.label} /></p>
-      {a.note && <p><Inert text={a.note} /></p>}
-      {lead && <p className="quiet"><b>Based on:</b> {a.basis ? <Inert text={a.basis} /> : "It did not say."}</p>}
+      <p><Quote text={a.label} /></p>
+      {a.note && <p>{lead ? "Its note: " : "Your note: "}<Quote text={a.note} /></p>}
+      {lead && <p className="quiet"><b>Based on:</b> {a.basis ? <Quote text={a.basis} /> : "It did not say."}</p>}
       {lead && <p className="quiet">This is the Lead’s reading of what you approved. You did not decide it.</p>}
       {r.corrected && (
         <p className="quiet">
-          <b>Replaced the Lead’s answer:</b> <s><Inert text={r.corrected.label} /></s>{r.corrected.note && <> <s><Inert text={r.corrected.note} /></s></>} <When at={r.corrected.at} />
+          <b>Replaced the Lead’s answer:</b> <s><Quote text={r.corrected.label} /></s>{r.corrected.note && <> <s><Quote text={r.corrected.note} /></s></>} <When at={r.corrected.at} />
         </p>
       )}
     </div>
   );
 }
 
-function WithLead({ request: r, task }: { request: HelpRequest; task: Task }) {
-  const change = useChange();
+/** Everything of a question that an answer, or giving it to someone else, rests on. */
+export const wording = (r: HelpRequest) => ({
+  version: r.version, publication: r.publication, revision: r.revision, state: r.state, with: r.with,
+  ask: r.ask, situation: r.situation, scope: r.requestedScope, note: r.leadNote, suggestion: r.recommendation, otherwise: r.safeDefault,
+  options: r.options, answer: r.answer?.at,
+});
+export const questionChanged = "the words of the question";
+
+function WithLead({ request: r }: { request: HelpRequest }) {
   return (
     <div className="with-lead">
       <p><b>The Lead is looking at it.</b> It answers, or passes it to you.</p>
-      <Act change={change} onAct={() => void change.send(paths.request(r.id) + "/take", { version: r.version }, {
-        say: "The question is yours now", shows: paths.read.task(task.id), done: () => focusOn(`q-${r.id}`),
-      })}>Answer it myself</Act>
+      <TakeOver request={r} focus={`q-${r.id}`} />
     </div>
   );
 }
 
-interface Draft {
-  version: number;
-  choice?: string;
-  note: string;
+export function TakeOver({ request: r, focus, to }: { request: HelpRequest; focus?: string; to?: string }) {
+  const change = useChange(`question ${r.id}`);
+  const shown = useShown({ question: wording(r) }, { question: questionChanged });
+  return (
+    <Act change={change} shown={shown} onAct={(was) => void change.send<Task, { requestId: string; version: number }>(paths.request(r.id) + "/take", { version: was.question.version }, {
+      say: "The question is yours now", shows: paths.read.task(r.taskId), ...(focus ? { focus } : {}), ...(to ? { next: () => go(to) } : {}),
+    })}>Answer it myself</Act>
+  );
 }
 
-function Form({ request: r, phase, view, revision, passedUp, replaces, cancel }: {
-  request: HelpRequest; phase: Phase; view: TaskView; revision: number; passedUp: boolean; replaces: boolean; cancel: () => void;
+function Form({ request: r, phase, view, passedUp, replaces, cancel }: {
+  request: HelpRequest; phase: Phase; view: TaskView; passedUp: boolean; replaces: boolean; cancel: () => void;
 }) {
-  const [kept, set] = useDraft<Draft>(`answer ${r.id}`);
-  // A choice belongs to the exact wording it was made for. Only the note survives a new wording.
-  const draft: Draft = kept?.version === r.version ? kept : { version: r.version, note: kept?.note ?? "" };
-  const change = useChange();
+  const key = `answer ${r.id}`;
+  const [words, set, drop] = useWords(key, JSON.stringify([r.version, r.ask, r.options]));
+  const change = useChange(`question ${r.id}`);
+  const shown = useShown({ question: wording(r) }, { question: questionChanged });
   const free = r.options.length === 0;
-  const none = free || draft.choice === NONE;
+  const none = free || words.choice === NONE;
   const lead = view.project?.lead;
   const canAskLead = r.state === "open" && lead !== undefined && !lead.startsItself && !passedUp;
   const off =
-    !free && !draft.choice ? "Choose an answer first."
-    : none && !draft.note.trim() ? "Write your answer first."
+    !free && words.choice === undefined ? "Choose an answer first."
+    : none && !words.text.trim() ? "Write your answer first."
     : undefined;
-  const record = () => {
-    const note = draft.note.trim();
-    void change.send<Task, Answer>(paths.request(r.id) + "/answer", {
-      version: r.version,
-      publication: r.publication,
-      ...(none ? {} : { responseId: draft.choice! }),
-      ...(note ? { note } : {}),
-    }, {
-      say: "Answer recorded. Nothing has started.",
-      shows: paths.read.task(view.task.id),
-      done: () => {
-        set(undefined);
-        go(href(["tasks", view.task.id], { phase: phase.id, question: r.id }), { replace: true });
-        focusOn(`a-${r.id}`);
-      },
-    });
-  };
+  const text = (label: string, rows: number) => (
+    <Field label={label}>
+      {(ids) => <textarea {...ids} rows={rows} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
+    </Field>
+  );
   return (
     <>
-      {canAskLead && <AskLead request={r} view={view} accountId={lead.accountId} />}
       {!free && (
         <fieldset>
           <legend>{replaces ? "Your answer instead" : "Your answer"}</legend>
           <ul className="plain options">
-            {r.options.map((o) => (
-              <li key={o.responseId}><label>
-                <input type="radio" name={r.id} checked={draft.choice === o.responseId} onChange={() => set({ ...draft, choice: o.responseId })} />
+            {r.options.map((o, i) => (
+              <li key={i}><label>
+                <input type="radio" name={r.id} checked={words.choice === i} onChange={() => set({ choice: i })} />
                 <span><b><Inert text={o.label} /></b><small><Inert text={o.consequence} /></small></span>
               </label></li>
             ))}
             <li><label>
-              <input type="radio" name={r.id} checked={draft.choice === NONE} onChange={() => set({ ...draft, choice: NONE })} />
+              <input type="radio" name={r.id} checked={words.choice === NONE} onChange={() => set({ choice: NONE })} />
               <span><b>None of these</b><small>Say what you want instead.</small></span>
             </label></li>
           </ul>
         </fieldset>
       )}
-      {r.recommendation && <p className="quiet"><b>{suggests(passedUp)}</b> <Inert text={r.recommendation} /></p>}
-      {!replaces && <p className="quiet"><b>If you do nothing:</b> <Inert text={r.safeDefault} /></p>}
-      {(free || draft.choice) && (
-        <Field label={none ? "Your answer in your own words" : "Add a note (optional)"}>
-          {(ids) => <textarea {...ids} rows={none ? 3 : 2} value={draft.note} onChange={(e) => set({ ...draft, note: e.target.value })} />}
-        </Field>
-      )}
+      {r.recommendation && <p className="quiet"><b>{suggests(passedUp)}</b> <Quote text={r.recommendation} /></p>}
+      {!replaces && <p className="quiet"><b>If you do nothing:</b> <Quote text={r.safeDefault} /></p>}
+      <OldWords words={words} set={set} />
+      {none ? text("Your answer in your own words", 2) : words.choice !== undefined && text("Add a note (optional)", 1)}
       <div className="btns">
-        <Act look="go" change={change} off={off} onAct={record}>{replaces ? `Record my answer for r${revision}` : `Record for r${revision}`}</Act>
+        <Act look="go" change={change} shown={shown} off={off} onAct={({ question: was }) => {
+          const note = words.text.trim();
+          const option = none ? undefined : was.options[words.choice!];
+          if (!none && !option) return;
+          void change.send<Task, Answer>(paths.request(r.id) + "/answer", {
+            version: was.version, publication: was.publication, ...(option ? { responseId: option.responseId } : {}), ...(note ? { note } : {}),
+          }, {
+            say: "Answer recorded. Nothing has started.", shows: paths.read.task(view.task.id), sent: key, focus: `a-${r.id}`,
+            next: () => go(href(["tasks", view.task.id], { phase: phase.id, question: r.id }), { replace: true }),
+          });
+        }}>{replaces ? `Record my answer for r${r.revision}` : `Record for r${r.revision}`}</Act>
         {replaces
-          ? <button type="button" className="btn plain" onClick={() => { set(undefined); cancel(); }}>Keep the Lead’s answer</button>
-          : <a className="btn plain" href={href([])}>Not now</a>}
+          ? <button type="button" className="btn plain" onClick={() => { drop(); cancel(); }}>Keep the Lead’s answer</button>
+          : <a className="btn plain" href={href([])} onClick={(e) => { e.preventDefault(); returnTo(href([])); }}>Not now</a>}
       </div>
-      <p className="quiet">Recording saves your answer for the next worker. It starts nothing.</p>
+      <p className="quiet">Recording starts nothing. The next worker gets your answer.</p>
+      {canAskLead && <AskLead request={r} view={view} lead={lead} />}
     </>
   );
 }
 
-function AskLead({ request: r, view, accountId }: { request: HelpRequest; view: TaskView; accountId: string }) {
-  const change = useChange();
-  const account = view.accounts?.find((a) => a.id === accountId);
+function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskView; lead: Lead }) {
+  const change = useChange(`question ${r.id}`);
+  const account = view.accounts?.find((a) => a.id === lead.accountId);
+  const { run } = lead;
+  const shown = useShown(account && {
+    question: wording(r), lead: terms(account), needsReview: lead.needsReview,
+    run: run && { generation: run.generation, startedAt: run.startedAt, endedAt: run.endedAt, ending: run.ending, detail: run.detail },
+  }, {
+    question: questionChanged,
+    lead: (was, now) => (was.id === now.id ? `what ${now.name} costs or may do` : `the Lead’s account, from ${was.name} to ${now.name}`),
+    needsReview: "whether you have to look at the Lead’s log",
+    run: "the last run of the Lead",
+  });
+  const [reviewed, setReviewed] = useConfirmed(shown);
+  const off =
+    account && !account.available ? "This account is not available."
+    : lead.needsReview && !reviewed ? "First confirm that you looked at the Lead’s log."
+    : undefined;
   return (
     <div className="with-lead">
-      <p>Your project has a Lead that waits for your tap. Ask it, or answer yourself below.</p>
-      <p className="quiet">Asking starts it on <Inert text={account?.name ?? accountId} />. {account && <>Who pays: <Inert text={account.pays} /></>}</p>
-      <Act change={change} off={account && !account.available && "This account is not available."} onAct={() => void change.send(paths.request(r.id) + "/ask-lead", { version: r.version, accountId }, {
-        say: "The Lead is looking at it", shows: paths.read.task(view.task.id), done: () => focusOn(`phase-${r.phaseId}`),
-      })}>Ask the Lead</Act>
+      <p className="quiet">Or ask the project’s Lead, which waits for your tap. Asking starts it on <Inert text={account?.name ?? lead.accountId} />. {account && <>Who pays: <Inert text={account.pays} /></>}</p>
+      {lead.needsReview && (
+        <>
+          <p>
+            {run && <>The Lead’s last run {howItEnded(run)}{run.endedAt && <> at <When at={run.endedAt} /></>}. </>}
+            It may have used your own logins, and Orchard cannot see everything it did there. Read its log before you ask again.
+          </p>
+          <More title="The log of its last run">{() => <LeadLog id={view.task.projectId} />}</More>
+          <label className="tick">
+            <input type="checkbox" checked={reviewed} disabled={shown.changed.length > 0} onChange={(e) => setReviewed(e.target.checked)} />
+            <span>I looked at what the Lead did</span>
+          </label>
+        </>
+      )}
+      <Act change={change} shown={shown} off={off} onAct={(was) =>
+        void change.send<Task, Ask>(paths.request(r.id) + "/ask-lead", {
+          version: was.question.version, accountId: was.lead.id, generation: was.run?.generation ?? 0, reviewed,
+        }, {
+          say: "The Lead is looking at it", shows: paths.read.task(view.task.id), focus: `phase-${r.phaseId}`,
+        })}>Ask the Lead</Act>
     </div>
   );
 }
