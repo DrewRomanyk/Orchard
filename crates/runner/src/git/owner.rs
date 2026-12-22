@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use super::{Branch, Commit, FETCH, Git, Project, swap_reference};
+use super::{Branch, Commit, FETCH, Git, Project, plain::all_plain, swap_reference};
 use crate::{
     error::{Error, Result, refused},
     text::plain,
@@ -102,6 +102,7 @@ impl Repository {
             "refs",
             "refs/heads",
             "refs/heads/orchard",
+            "worktrees",
         ];
         let ours = self.git.join("refs/heads/orchard");
         if fs::symlink_metadata(ours).is_ok_and(|facts| facts.is_file()) {
@@ -131,30 +132,7 @@ impl Repository {
                 "{reference} in the repository does not hold a commit"
             ));
         }
-        self.has_own_objects()
-    }
-
-    /// With links for its objects, a repository could show the content of any other one here.
-    fn has_own_objects(&self) -> Result<()> {
-        let objects = self.git.join("objects");
-        for entry in fs::read_dir(&objects)? {
-            let folder = entry?;
-            if folder.file_type()?.is_file() {
-                continue;
-            }
-            let inside = match folder.file_type()?.is_dir() {
-                true => fs::read_dir(folder.path())?,
-                false => return not_its_own(&folder.path(), &self.git),
-            };
-            for entry in inside {
-                let entry = entry?;
-                let kind = entry.file_type()?;
-                if !(kind.is_file() || kind.is_dir()) {
-                    return not_its_own(&entry.path(), &self.git);
-                }
-            }
-        }
-        Ok(())
+        all_plain(&self.git)
     }
 
     /// Whether any folder of the owner has this branch checked out.
@@ -179,7 +157,7 @@ impl Repository {
     }
 }
 
-fn not_its_own(path: &Path, git: &Path) -> Result<()> {
+pub(super) fn not_its_own(path: &Path, git: &Path) -> Result<()> {
     let path = path.strip_prefix(git).unwrap_or(path).display();
     refused(format!(
         "{path} in the repository is not a plain file or folder"

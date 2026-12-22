@@ -1462,6 +1462,53 @@ fn linked_objects_and_branches_that_name_others_are_refused() {
 }
 
 #[test]
+fn a_link_anywhere_in_the_owners_git_folder_is_refused() {
+    let desk = Desk::new();
+    let other = desk.root().join("other");
+    git(
+        &desk.root(),
+        &["clone", "-q", "--no-local", "owner", "other"],
+    );
+    let there = other.join(".git");
+    let own = desk.owner.join(".git");
+    fs::create_dir_all(there.join("objects/info/commit-graphs")).unwrap();
+    git(&desk.owner, &["worktree", "add", "-qb", "side", "../side"]);
+    let made = [
+        ("refs/heads/sibling", "refs/heads/main"),
+        ("refs/tags/deep/er/tag", "refs/heads/main"),
+        ("refs/remotes", "refs/heads"),
+        ("objects/info/commit-graphs", "objects/info/commit-graphs"),
+        ("objects/pack/deep/er", "objects/pack"),
+        ("worktrees/x/HEAD", "HEAD"),
+        ("worktrees/y", "refs"),
+    ];
+    for (name, target) in made {
+        let link = own.join(name);
+        let above = link.parent().unwrap();
+        let first_new = above.ancestors().take_while(|path| !path.exists()).last();
+        let first_new = first_new.map_or(link.clone(), Path::to_owned);
+        fs::create_dir_all(above).unwrap();
+        symlink(there.join(target), &link).unwrap();
+        let why = refused(desk.project.fetch_base(&desk.owner, "main"));
+        assert!(why.starts_with(name), "{name}: {why}");
+        if first_new == link {
+            fs::remove_file(&link).unwrap();
+        } else {
+            fs::remove_dir_all(&first_new).unwrap();
+        }
+    }
+    // Nothing of an ordinary repository stands in the way, with a worktree beside it.
+    let _socket = std::os::unix::net::UnixListener::bind(own.join("worktrees/side/ipc")).unwrap();
+    git(&desk.owner, &["branch", "a/deep/er/branch"]);
+    git(&desk.owner, &["tag", "v1"]);
+    git(
+        &desk.owner,
+        &["commit-graph", "write", "--reachable", "--split"],
+    );
+    desk.project.fetch_base(&desk.owner, "main").unwrap();
+}
+
+#[test]
 fn a_file_that_git_leaves_out_is_named() {
     let desk = Desk::new();
     // With a letter nobody sees. Some disks take this for git's own folder.
