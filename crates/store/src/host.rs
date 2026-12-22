@@ -97,8 +97,10 @@ pub struct Owed {
     pub generation: i64,
     pub result: String,
     pub commit: String,
-    /// What Orchard put on this phase's own branch there before, if anything.
+    /// The phase's last accepted commit that got there, if any.
     pub before: Option<String>,
+    /// The name of the branch with that one, if it is not the phase's own.
+    pub branch: Option<String>,
     /// Why the last try failed. Empty if there was none.
     pub problem: String,
 }
@@ -559,17 +561,14 @@ impl Store {
             String,
             String,
             Option<String>,
+            Option<String>,
             String,
         );
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT p.project, p.task, r.phase, r.generation, r.id, r.files,
-            (SELECT o.files FROM results o JOIN given h ON h.space=o.space AND h.result=o.id
-                WHERE o.space=r.space AND o.phase=r.phase AND h.at IS NOT NULL
-                AND NOT EXISTS (SELECT 1 FROM given_elsewhere e
-                    WHERE e.space=o.space AND e.result=o.id)
-                ORDER BY o.generation DESC LIMIT 1),
+            "SELECT p.project, p.task, r.phase, r.generation, r.id, r.files, l.files, l.branch,
             coalesce(g.problem,'')
             FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
+            LEFT JOIN last_given l ON l.space=r.space AND l.phase=r.phase
             LEFT JOIN given g ON g.space=r.space AND g.result=r.id
             WHERE r.space=? AND r.decision='accepted' AND r.superseded=0 AND p.read_only=0
             AND g.at IS NULL ORDER BY r.decided_at, r.rowid",
@@ -580,23 +579,26 @@ impl Store {
         let rows = rows.into_iter();
         Ok(rows
             .map(
-                |(project, task, phase, generation, result, commit, before, problem)| Owed {
-                    project,
-                    task,
-                    phase,
-                    generation,
-                    result,
-                    commit,
-                    before,
-                    problem,
+                |(project, task, phase, generation, result, commit, before, branch, problem)| {
+                    Owed {
+                        project,
+                        task,
+                        phase,
+                        generation,
+                        result,
+                        commit,
+                        before,
+                        branch,
+                        problem,
+                    }
                 },
             )
             .collect())
     }
 
-    /// The names of accepted results that are not on their phase's own branch, by result.
+    /// The branch of each phase whose accepted work is not on the phase's own one.
     pub async fn given_elsewhere(&self, space: &str) -> Result<Vec<(String, String)>> {
-        sqlx::query_as("SELECT result, branch FROM given_elsewhere WHERE space=?")
+        sqlx::query_as("SELECT phase, branch FROM last_given WHERE space=? AND branch IS NOT NULL")
             .bind(space)
             .fetch_all(&self.0)
             .await

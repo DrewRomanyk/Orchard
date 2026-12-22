@@ -694,13 +694,15 @@ impl OwnerDesk for Orchard {
         let own = show::branch_name(&view.summary, position);
         let other = add.branch == show::other_name(&own, &add.result_id);
         let shown = result.is_some_and(|r| r.id == add.result_id);
-        if !(shown && (other || add.branch == own)) {
+        let tap = tap(owner, &add.request_id);
+        let holder = show::holder(&view.summary, position, &self.around(None).await?);
+        let offered = shown && (other || add.branch == holder);
+        if !offered && !self.store.was_made(tap).await? {
             return Err(Refusal::new(
                 Problem::Outdated,
                 "This is not the accepted result any more, or its branch has another name.",
             ));
         }
-        let tap = tap(owner, &add.request_id);
         let retry = self.store.retry_branch(tap, &add.result_id, &add.branch);
         if matches!(did(retry.await?)?, Did::Now(())) {
             let name = other.then_some(&*add.branch);

@@ -571,6 +571,7 @@ export class Mock {
       const b = body as AddBranch;
       const names = [phase.branch!, otherName(phase)];
       if (phase.status !== "done" || phase.result?.id !== b.resultId || !names.includes(b.branch)) throw outdated("This is not the accepted result any more, or its branch has another name.");
+      if (b.branch === names[1]) phase.branch = b.branch;
       phase.delivery = b.branch === names[1] ? { state: "delivered", branch: b.branch } : this.#delivery(phase);
       return;
     }

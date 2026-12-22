@@ -434,7 +434,8 @@ async fn an_accepted_commit_is_owed_until_the_owner_has_it() -> Result<()> {
         panic!("not proposed")
     };
     desk.accept(&second, "c2").await?;
-    assert_eq!(desk.two.owed("home").await?[0].before, Some("c1".into()));
+    let owed = desk.two.owed("home").await?.remove(0);
+    assert_eq!((owed.before.as_deref(), owed.branch), (Some("c1"), None));
 
     // Everything on the phase compares with where its work began.
     for commit in ["c1", "c2"] {

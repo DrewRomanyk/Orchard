@@ -23,7 +23,7 @@ pub struct Around {
     pub head: Option<String>,
     /// Accepted branches that did not get to their repository yet.
     pub owed: Vec<store::Owed>,
-    /// The names of accepted branches that are there under another one than their own, by result.
+    /// The branches that hold the accepted work of a phase and are not its own, by phase.
     pub elsewhere: BTreeMap<String, String>,
     /// Folders that were moved aside as they were, by phase and generation.
     pub kept: BTreeMap<(String, i64), String>,
@@ -33,6 +33,12 @@ impl Around {
     fn account(&self, id: &str) -> String {
         self.accounts.get(id).cloned().unwrap_or_else(|| id.into())
     }
+}
+
+/// Where the accepted work of a phase is in the owner's repository, or will be.
+pub fn holder(task: &store::TaskSummary, position: usize, around: &Around) -> String {
+    let elsewhere = around.elsewhere.get(&task.phases[position].id);
+    elsewhere.map_or_else(|| branch_name(task, position), Clone::clone)
 }
 
 fn some(text: &str) -> Option<String> {
@@ -147,7 +153,7 @@ fn phase(
             _ => None,
         },
         branch: (!full.read_only && !full.runs.is_empty())
-            .then(|| branch_name(&view.summary, position)),
+            .then(|| holder(&view.summary, position, around)),
         base_moved: first
             .zip(around.head.as_ref())
             .is_some_and(|(first, head)| base_commit.is_some() && first != head),
@@ -186,7 +192,7 @@ fn phase(
             .collect(),
         result: line.result.as_ref().map(result),
         delivery: (line.status == Status::Done && !full.read_only)
-            .then(|| delivery(branch_name(&view.summary, position), line, around)),
+            .then(|| delivery(&view.summary, position, around)),
         // Nothing starts from a workflow that cannot be read.
         earlier: (snapshot.into_iter())
             .flat_map(|snapshot| brief::told_about(view, position, snapshot))
@@ -197,21 +203,20 @@ fn phase(
     }
 }
 
-fn delivery(own: String, phase: &store::PhaseSummary, around: &Around) -> Delivery {
-    let result = phase.result.as_ref().map(|result| &result.id);
-    let owed = around.owed.iter().find(|owed| owed.phase == phase.id);
+fn delivery(task: &store::TaskSummary, position: usize, around: &Around) -> Delivery {
+    let phase = &task.phases[position].id;
+    let owed = around.owed.iter().find(|owed| owed.phase == *phase);
     let why = owed.and_then(|owed| some(&owed.problem));
     let other_name = owed
         .filter(|_| why.is_some())
-        .map(|owed| other_name(&own, &owed.result));
-    let elsewhere = result.and_then(|id| around.elsewhere.get(id));
+        .map(|owed| other_name(&branch_name(task, position), &owed.result));
     Delivery {
         state: match (owed, &why) {
             (None, _) => DeliveryState::Delivered,
             (Some(_), None) => DeliveryState::Waiting,
             (Some(_), Some(_)) => DeliveryState::Failed,
         },
-        branch: elsewhere.cloned().unwrap_or(own),
+        branch: holder(task, position, around),
         why,
         other_name,
     }
@@ -633,6 +638,7 @@ fn phase_parts<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
     names
 }
 
+/// The phase's own branch.
 pub fn branch_name(task: &store::TaskSummary, position: usize) -> String {
     let (task, phase) = branch_parts(task, position);
     format!("orchard/{task}-{phase}")
