@@ -1,0 +1,240 @@
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+use crate::{
+    error::{Result, failed, refused},
+    group::spawning,
+    run::Launch,
+};
+
+const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+
+/// What to do on a system without a sandbox this crate knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unsandboxed {
+    Refuse,
+    /// The owner said that checks may run with their full rights on this system.
+    OwnerAllows,
+}
+
+/// A place to run a project's checks. The code there may have been written by a worker, so it
+/// gets no network and can write to its own folders only.
+#[derive(Debug, Clone)]
+pub struct CheckRoom {
+    /// A clean copy of the exact commit, made for this check by [`crate::Project::copy`].
+    pub copy: PathBuf,
+    /// Temporary files. Remove it with the copy.
+    pub scratch: PathBuf,
+    /// Build output. Keep it between checks of one phase to save time. An earlier check can
+    /// change what a later one finds here, so never share it between phases.
+    pub output: PathBuf,
+    /// Orchard's private folder.
+    pub private: PathBuf,
+    /// The only readable folders in the owner's home, such as [`toolchains`].
+    pub readable: Vec<PathBuf>,
+    /// Lets a check talk to servers on this computer, which tests of a server need. It can then
+    /// also reach other local services, so ask the owner. macOS cannot tell a server on this
+    /// computer's own address from one on all addresses, so other computers in the same network
+    /// can reach a check that listens on all of them while it runs.
+    pub loopback: bool,
+    pub path: String,
+}
+
+impl CheckRoom {
+    /// The command, wrapped so that it runs in this room. Start it with [`crate::Waiting`].
+    pub fn wrap(&self, program: &Path, args: &[String], without: Unsandboxed) -> Result<Launch> {
+        let (program, args) = match (Path::new(SANDBOX_EXEC).is_file(), without) {
+            (true, _) => (SANDBOX_EXEC.into(), self.sandboxed(program, args)?),
+            (false, Unsandboxed::OwnerAllows) => (program.into(), args.to_vec()),
+            (false, Unsandboxed::Refuse) => {
+                return refused(
+                    "This system has no sandbox for checks. They would run with all your rights.",
+                );
+            }
+        };
+        Ok(Launch {
+            program,
+            args,
+            env: self.environment(),
+            folder: self.copy.clone(),
+            stdin: None,
+        })
+    }
+
+    /// Copies downloads the owner prepared for this project into the output folder, unless it has
+    /// some. For tools like `uv` that cannot use a cache they may not write to. Checks change
+    /// only the copy. `prepared` is laid out like `~/.cache`. Keep it small: it is copied for
+    /// every phase.
+    pub fn use_prepared(&self, prepared: &Path) -> Result<()> {
+        let cache = self.output.join("cache");
+        if fs::symlink_metadata(&cache).is_ok() {
+            return Ok(());
+        }
+        let new = self.output.join("cache.new");
+        if fs::symlink_metadata(&new).is_ok() {
+            fs::remove_dir_all(&new)?;
+        }
+        let mut command = Command::new("/bin/cp");
+        // Shares the blocks on disk where the file system can.
+        command.arg(if cfg!(target_os = "macos") {
+            "-cR"
+        } else {
+            "-R"
+        });
+        command.arg(prepared).arg(&new).env_clear();
+        let output = command.stdin(Stdio::null()).stdout(Stdio::null());
+        if !spawning(output)?.wait()?.success() {
+            return failed("The prepared downloads could not be copied");
+        }
+        Ok(fs::rename(new, cache)?)
+    }
+
+    fn sandboxed(&self, program: &Path, args: &[String]) -> Result<Vec<String>> {
+        for own in [&self.copy, &self.scratch, &self.output] {
+            if own.starts_with(&self.private) || self.private.starts_with(own) {
+                return refused("A check's folders and Orchard's private folder must be apart");
+            }
+        }
+        let home = env::home_dir().unwrap_or_else(|| "/Users".into());
+        let mut wrapped = Vec::new();
+        let mut name = |key: String, path: &Path| -> Result<()> {
+            // The sandbox compares real paths, so a link would silently match nothing.
+            let real = fs::canonicalize(path).ok();
+            match (real.as_deref() == Some(path), path.to_str()) {
+                (true, Some(path)) => {
+                    wrapped.extend(["-D".into(), format!("{key}={path}")]);
+                    Ok(())
+                }
+                _ => refused(format!("{} is missing or leads elsewhere", path.display())),
+            }
+        };
+        name("HOME".into(), &fs::canonicalize(home)?)?;
+        name("PRIVATE".into(), &self.private)?;
+        name("COPY".into(), &self.copy)?;
+        name("SCRATCH".into(), &self.scratch)?;
+        name("OUTPUT".into(), &self.output)?;
+        for (n, path) in self.readable.iter().enumerate() {
+            name(format!("READ{n}"), path)?;
+        }
+        // Tools look up every folder on the way to a file. They learn nothing else about these.
+        let mut above: Vec<&Path> = [&self.copy, &self.scratch, &self.output]
+            .into_iter()
+            .chain(&self.readable)
+            .flat_map(|path| path.ancestors().skip(1))
+            .collect();
+        above.sort_unstable();
+        above.dedup();
+        for (n, path) in above.iter().enumerate() {
+            name(format!("ABOVE{n}"), path)?;
+        }
+        wrapped.extend(["-p".into(), self.profile(above.len())]);
+        wrapped.push(program.to_string_lossy().into_owned());
+        wrapped.extend_from_slice(args);
+        Ok(wrapped)
+    }
+
+    /// The last rule that matches wins. Paths are parameters, so none can add a rule.
+    fn profile(&self, above: usize) -> String {
+        let mut profile = String::from(PROFILE);
+        for n in 0..self.readable.len() {
+            profile.push_str(&format!(
+                "(allow file-read* (subpath (param \"READ{n}\")))\n"
+            ));
+        }
+        for n in 0..above {
+            profile.push_str(&format!(
+                "(allow file-read-metadata (literal (param \"ABOVE{n}\")))\n"
+            ));
+        }
+        profile.push_str(OWN_FOLDERS);
+        if self.loopback {
+            profile.push_str(LOOPBACK);
+        }
+        profile.push_str(PRIVATE);
+        profile
+    }
+
+    fn environment(&self) -> Vec<(String, String)> {
+        let text = |path: &Path| path.to_string_lossy().into_owned();
+        let mut list: Vec<(String, String)> = ["HOME", "USER", "LOGNAME"]
+            .iter()
+            .filter_map(|key| Some(((*key).to_owned(), env::var(key).ok()?)))
+            .collect();
+        let own = [
+            ("PATH", self.path.clone()),
+            ("LANG", "en_US.UTF-8".into()),
+            ("TMPDIR", text(&self.scratch)),
+            ("CI", "true".into()),
+            ("GIT_CONFIG_GLOBAL", "/dev/null".into()),
+            ("CARGO_TARGET_DIR", text(&self.output.join("cargo"))),
+            ("CARGO_NET_OFFLINE", "true".into()),
+            ("npm_config_offline", "true".into()),
+            ("npm_config_logs_max", "0".into()),
+            ("npm_config_update_notifier", "false".into()),
+            ("XDG_CACHE_HOME", text(&self.output.join("cache"))),
+            ("XDG_CONFIG_HOME", text(&self.output.join("config"))),
+        ];
+        list.extend(own.map(|(k, v)| (k.to_owned(), v)));
+        list
+    }
+}
+
+/// Where Rust, Node and Python tools and their downloads usually are, as far as they exist here.
+/// Leaves out files beside them that hold logins, such as `~/.cargo/credentials.toml`.
+pub fn toolchains(home: &Path) -> Vec<PathBuf> {
+    [
+        ".cargo/bin",
+        ".cargo/registry",
+        ".cargo/git",
+        ".rustup",
+        ".local/share/mise",
+        ".local/share/uv",
+        ".local/share/pnpm",
+        ".npm/_cacache",
+        "Library/pnpm",
+        "Library/Caches/ms-playwright",
+    ]
+    .iter()
+    .filter_map(|name| fs::canonicalize(home.join(name)).ok())
+    .collect()
+}
+
+const PROFILE: &str = r#"(version 1)
+(deny default)
+(allow process-exec process-fork)
+(allow process-info* signal (target same-sandbox))
+(allow sysctl-read)
+(allow system-socket (require-all (socket-domain AF_SYSTEM) (socket-protocol 2)))
+(allow mach-lookup
+  (global-name "com.apple.system.opendirectoryd.libinfo")
+  (global-name "com.apple.system.opendirectoryd.membership")
+  (global-name "com.apple.bsd.dirhelper"))
+(allow file-read*)
+; Files of people and of other programs. Not even their names or sizes.
+(deny file-read* (subpath (param "HOME")) (subpath "/Users") (subpath "/Volumes")
+  (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders"))
+; No terminals: one of them may be where the owner types a password.
+(deny file-read* (subpath "/dev"))
+(allow file-read-metadata (literal "/dev") (subpath "/dev/fd"))
+(allow file-ioctl file-write-data file-read* (literal "/dev/null") (literal "/dev/zero")
+  (literal "/dev/random") (literal "/dev/urandom") (literal "/dev/dtracehelper")
+  (regex #"^/dev/fd/"))
+; Apple's shims for git and cc look up the real tool here. Without it each start takes a second.
+; Never writable: a changed entry would make the owner's own git start another program.
+(allow file-read* (regex #"^/private/var/folders/[^/]+/[^/]+/T/xcrun_db$"))
+"#;
+
+const OWN_FOLDERS: &str = r#"(allow file-read* file-write*
+  (subpath (param "COPY")) (subpath (param "SCRATCH")) (subpath (param "OUTPUT")))
+"#;
+
+/// Comes last, so nothing above can open it.
+const PRIVATE: &str = r#"(deny file-read* file-write* (subpath (param "PRIVATE")))
+"#;
+
+const LOOPBACK: &str = r#"(allow network-bind network-inbound (local ip "localhost:*"))
+(allow network-outbound (remote ip "localhost:*"))
+"#;

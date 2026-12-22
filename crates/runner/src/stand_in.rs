@@ -1,0 +1,292 @@
+//! A stand-in for an agent. It follows a script, speaks MCP to Orchard like a real tool, and can
+//! misbehave on purpose. No model. The `orchard` program can run [`main`] as a subcommand.
+//!
+//! One step per line. `#` starts a comment.
+//!
+//! ```text
+//! say I will read the brief first.
+//! call get_brief {}
+//! write notes.txt One line of text
+//! call save_progress {"note": "First notes", "handled": "$ids"}
+//! run ls -la
+//! wait 0.5
+//! finish
+//! ```
+//!
+//! | Step | Does |
+//! |---|---|
+//! | `say TEXT` | Prints what an agent would say |
+//! | `call TOOL JSON` | Calls one of Orchard's tools. `"$ids"` becomes every `id` in the last answer. |
+//! | `write PATH TEXT`, `append PATH TEXT`, `remove PATH` | Changes a file in the folder |
+//! | `run PROGRAM ARGS` | Runs a program |
+//! | `wait SECONDS` | Sleeps |
+//! | `leave PROGRAM ARGS` | Starts a program that keeps the output open, and does not wait for it |
+//! | `flood LINES` | Prints that many lines |
+//! | `garbage BYTES` | Prints bytes that are not text, without a line break |
+//! | `ignore-signals` | From here on, only a forced stop works |
+//! | `crash CODE` | Ends at once with that code |
+//! | `hang` | Never ends |
+//! | `finish` | Ends its turn properly |
+//!
+//! A heading `== run 2` starts the steps for the second and later workers of a phase.
+
+use std::{
+    env, fs,
+    io::{self, BufRead, BufReader, Write},
+    process::{ChildStdin, ChildStdout, Command, ExitCode, Stdio},
+    sync::{Arc, atomic::AtomicBool},
+    thread,
+    time::Duration,
+};
+
+use serde_json::{Value, json};
+use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+
+type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
+
+/// `--script FILE [--run N] [--mcp PROGRAM ARGS...]`
+pub fn main() -> ExitCode {
+    let args: Vec<String> = env::args().collect();
+    match follow(&args) {
+        Ok(code) => ExitCode::from(code),
+        Err(error) => {
+            eprintln!("stand-in: {error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn follow(args: &[String]) -> Fallible<u8> {
+    let after = |flag: &str| {
+        let at = args.iter().position(|a| a == flag)?;
+        args.get(at + 1)
+    };
+    let script = fs::read_to_string(after("--script").ok_or("--script is missing")?)?;
+    let run = after("--run").map_or(Ok(1), |n| n.parse())?;
+    let mcp = args.iter().position(|a| a == "--mcp");
+    let mut actor = Actor {
+        mcp: mcp.map_or(&[], |at| &args[at + 1..]),
+        connection: None,
+        answer: Value::Null,
+    };
+    for step in steps(&script, run) {
+        if let Some(code) = actor.act(step)? {
+            return Ok(code);
+        }
+    }
+    Err("the script ended without finish, crash or hang".into())
+}
+
+/// The steps under the last heading that is not for a later run.
+fn steps(script: &str, run: u64) -> Vec<&str> {
+    let mut chosen = Vec::new();
+    let mut take = true;
+    for line in script.lines().map(str::trim) {
+        if let Some(from) = line.strip_prefix("== run ") {
+            take = from.trim().parse().is_ok_and(|from: u64| from <= run);
+            if take {
+                chosen.clear();
+            }
+        } else if take && !line.is_empty() && !line.starts_with('#') {
+            chosen.push(line);
+        }
+    }
+    chosen
+}
+
+struct Actor<'a> {
+    mcp: &'a [String],
+    connection: Option<Connection>,
+    answer: Value,
+}
+
+impl Actor<'_> {
+    /// Returns an exit code when the script is over.
+    fn act(&mut self, step: &str) -> Fallible<Option<u8>> {
+        let (word, rest) = step.split_once(' ').unwrap_or((step, ""));
+        let (first, text) = rest.split_once(' ').unwrap_or((rest, ""));
+        match word {
+            "say" => tell("said", rest)?,
+            "call" => self.call(first, text)?,
+            "write" => {
+                fs::write(first, format!("{text}\n"))?;
+                tell("edited", first)?;
+            }
+            "append" => {
+                let mut file = fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(first)?;
+                writeln!(file, "{text}")?;
+                tell("edited", first)?;
+            }
+            "remove" => {
+                fs::remove_file(first)?;
+                tell("edited", first)?;
+            }
+            "run" => {
+                let done = program(rest).output()?;
+                let code = done.status.code().unwrap_or(-1);
+                tell("ran", &format!("{rest}\nEnded with code {code}"))?;
+            }
+            "leave" => {
+                program(rest).spawn()?;
+                tell("ran", &format!("{rest} (left running)"))?;
+            }
+            "wait" => thread::sleep(Duration::from_secs_f64(first.parse()?)),
+            "flood" => {
+                let mut out = io::stdout().lock();
+                for n in 0..first.parse::<u64>()? {
+                    writeln!(out, "{}", event("said", &format!("Line {n} of a flood")))?;
+                }
+            }
+            "garbage" => {
+                let bytes: Vec<u8> = (0..first.parse::<usize>()?)
+                    .map(|n| [0xff, 0x00, 0x1b, 0x80][n % 4])
+                    .collect();
+                io::stdout().write_all(&bytes)?;
+                io::stdout().flush()?;
+            }
+            "ignore-signals" => {
+                for signal in [SIGTERM, SIGINT, SIGHUP] {
+                    signal_hook::flag::register(signal, Arc::new(AtomicBool::new(false)))?;
+                }
+                tell("said", "Signals are ignored now")?;
+            }
+            "crash" => return Ok(Some(first.parse()?)),
+            "hang" => loop {
+                thread::sleep(Duration::from_secs(3600));
+            },
+            "finish" => {
+                tell("finished", "")?;
+                return Ok(Some(0));
+            }
+            other => return Err(format!("unknown step: {other}").into()),
+        }
+        Ok(None)
+    }
+
+    fn call(&mut self, tool: &str, input: &str) -> Fallible<()> {
+        let mut input: Value = serde_json::from_str(if input.is_empty() { "{}" } else { input })?;
+        let mut ids = Vec::new();
+        collect_ids(&self.answer, &mut ids);
+        fill_ids(&mut input, &ids);
+        if self.connection.is_none() {
+            self.connection = Some(Connection::open(self.mcp)?);
+        }
+        let connection = self.connection.as_mut().ok_or("no connection")?;
+        let result = connection.ask("tools/call", &json!({ "name": tool, "arguments": input }))?;
+        let text = result["content"][0]["text"].as_str().unwrap_or("");
+        self.answer = match &result["structuredContent"] {
+            Value::Null => serde_json::from_str(text).unwrap_or(Value::Null),
+            answer => answer.clone(),
+        };
+        let kind = match result["isError"] == true {
+            true => "problem",
+            false => "orchard",
+        };
+        Ok(tell(kind, &format!("orchard {tool}: {text}"))?)
+    }
+}
+
+fn program(line: &str) -> Command {
+    let mut words = line.split_whitespace();
+    let mut command = Command::new(words.next().unwrap_or(""));
+    command.args(words).stdin(Stdio::null());
+    command
+}
+
+fn event(kind: &str, text: &str) -> Value {
+    json!({ "kind": kind, "text": text })
+}
+
+fn tell(kind: &str, text: &str) -> io::Result<()> {
+    writeln!(io::stdout(), "{}", event(kind, text))
+}
+
+fn collect_ids(value: &Value, ids: &mut Vec<Value>) {
+    match value {
+        Value::Object(map) => {
+            ids.extend(map.get("id").cloned());
+            map.values().for_each(|v| collect_ids(v, ids));
+        }
+        Value::Array(list) => list.iter().for_each(|v| collect_ids(v, ids)),
+        _ => {}
+    }
+}
+
+fn fill_ids(value: &mut Value, ids: &[Value]) {
+    match value {
+        Value::String(text) if text == "$ids" => *value = Value::Array(ids.to_vec()),
+        Value::Object(map) => map.values_mut().for_each(|v| fill_ids(v, ids)),
+        Value::Array(list) => list.iter_mut().for_each(|v| fill_ids(v, ids)),
+        _ => {}
+    }
+}
+
+/// The client side of MCP over stdin and stdout.
+struct Connection {
+    to: ChildStdin,
+    from: BufReader<ChildStdout>,
+    next: u64,
+}
+
+impl Connection {
+    fn open(command: &[String]) -> Fallible<Self> {
+        let (program, args) = command.split_first().ok_or("--mcp is missing")?;
+        let mut child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let mut connection = Self {
+            to: child.stdin.take().ok_or("no input")?,
+            from: BufReader::new(child.stdout.take().ok_or("no output")?),
+            next: 1,
+        };
+        let hello = json!({
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": { "name": "orchard-stand-in", "version": env!("CARGO_PKG_VERSION") },
+        });
+        connection.ask("initialize", &hello)?;
+        connection.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))?;
+        let tools = connection.ask("tools/list", &json!({}))?;
+        let names: Vec<&str> = tools["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        tell(
+            "orchard",
+            &format!("Connected. Tools: {}", names.join(", ")),
+        )?;
+        Ok(connection)
+    }
+
+    fn send(&mut self, message: &Value) -> io::Result<()> {
+        writeln!(self.to, "{message}")?;
+        self.to.flush()
+    }
+
+    fn ask(&mut self, method: &str, params: &Value) -> Fallible<Value> {
+        let id = self.next;
+        self.next += 1;
+        self.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))?;
+        loop {
+            let mut line = String::new();
+            if self.from.read_line(&mut line)? == 0 {
+                return Err(format!("the connection to Orchard ended during {method}").into());
+            }
+            let answer: Value = serde_json::from_str(&line)?;
+            // Anything else is a notification, which this client has no use for.
+            if answer["id"] == id {
+                return match answer.get("error") {
+                    Some(error) => Err(format!("{method}: {error}").into()),
+                    None => Ok(answer["result"].clone()),
+                };
+            }
+        }
+    }
+}

@@ -1,0 +1,95 @@
+use std::path::PathBuf;
+
+use serde_json::Value;
+
+use super::{
+    Adapter, Assignment, Availability, Ending, Exit, Kind, LineKind, LogLine, Reader, Stream, at,
+    check, environment, text,
+};
+use crate::{error::Result, run::Launch};
+
+/// A program that follows a script instead of a model. For tests and the demo.
+pub struct StandIn {
+    /// How to run [`crate::stand_in::main`], such as `orchard stand-in`.
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub script: PathBuf,
+}
+
+impl Adapter for StandIn {
+    fn kind(&self) -> Kind {
+        Kind::StandIn
+    }
+
+    fn available(&self) -> Availability {
+        let why = match (self.program.is_file(), self.script.is_file()) {
+            (false, _) => Some("The stand-in program is missing"),
+            (_, false) => Some("The stand-in's script is missing"),
+            _ => None,
+        };
+        Availability {
+            version: Some(env!("CARGO_PKG_VERSION").into()),
+            why_not: why.map(Into::into),
+        }
+    }
+
+    fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
+        check(assignment)?;
+        let mut args = self.args.clone();
+        args.push("--script".into());
+        args.push(text(&self.script));
+        args.push("--run".into());
+        args.push(assignment.generation.to_string());
+        args.push("--mcp".into());
+        args.push(text(&assignment.mcp.program));
+        args.extend(assignment.mcp.args.iter().cloned());
+        Ok(Launch {
+            program: self.program.clone(),
+            args,
+            env: environment(assignment, &[]),
+            folder: assignment.folder.clone(),
+            stdin: Some(assignment.run.write("task", assignment.task.as_bytes())?),
+        })
+    }
+
+    fn reader(&self) -> Box<dyn Reader> {
+        Box::new(StandInReader::default())
+    }
+}
+
+#[derive(Default)]
+struct StandInReader {
+    finished: bool,
+    last_error: String,
+}
+
+impl Reader for StandInReader {
+    fn line(&mut self, stream: Stream, line: &[u8]) -> Vec<LogLine> {
+        let event = match (stream, serde_json::from_slice::<Value>(line)) {
+            (Stream::Out, Ok(event)) if event.is_object() => event,
+            _ => {
+                self.last_error = String::from_utf8_lossy(line).into_owned();
+                return vec![LogLine::new(LineKind::Problem, &*self.last_error)];
+            }
+        };
+        let kind = match at(&event, "/kind") {
+            "said" => LineKind::Said,
+            "ran" => LineKind::Ran,
+            "edited" => LineKind::Edited,
+            "orchard" => LineKind::Orchard,
+            "finished" => {
+                self.finished = true;
+                return Vec::new();
+            }
+            _ => LineKind::Problem,
+        };
+        vec![LogLine::new(kind, at(&event, "/text"))]
+    }
+
+    fn end(&mut self, exit: Exit) -> Ending {
+        if self.finished && exit.code == Some(0) {
+            return Ending::Finished;
+        }
+        Ending::unexplained(exit, &self.last_error)
+    }
+}

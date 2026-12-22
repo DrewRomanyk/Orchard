@@ -1,0 +1,12 @@
+# Does a small piece of work and proposes a result.
+say I will read the brief first.
+call get_brief {}
+call take_messages {}
+write notes.md A stand-in worked here.
+call save_progress {"note": "Wrote the notes", "handled": "$ids"}
+wait 0.3
+append notes.md It added a second line.
+call attach_evidence {"claim": "The notes exist", "method": "Listed the folder", "observed": "notes.md is there"}
+call finish_phase {"summary": "Added notes.md with two lines", "gaps": ["Nobody read the notes yet"]}
+say The result is proposed. I stop here.
+finish
