@@ -79,6 +79,49 @@ fn flags_and_access_lists_keep_nothing_from_being_removed() {
     assert_eq!(fs::read_to_string(&outside).unwrap(), "stays");
 }
 
+/// It has another name outside, where the owner may want its lock.
+#[test]
+fn a_file_with_another_name_keeps_its_locks() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let place = root.join("place");
+    let list = |path: &Path| {
+        let output = Command::new("/bin/ls").args(["-lde"]).arg(path).output();
+        String::from_utf8(output.unwrap().stdout).unwrap()
+    };
+    for (n, (program, lock)) in [
+        ("chmod", vec!["+a", "everyone deny delete"]),
+        ("chflags", vec!["uchg"]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let theirs = root.join(format!("theirs-{n}"));
+        fs::write(&theirs, "stays").unwrap();
+        fs::create_dir(&place).unwrap();
+        fs::hard_link(&theirs, place.join("hard")).unwrap();
+        // Something else that has to be unlocked, in the same folder.
+        fs::write(place.join("own"), "").unwrap();
+        done("chflags", &["uchg"], &place.join("own"));
+        done(program, &lock, &theirs);
+        let before = list(&theirs);
+        let removed = remove(&place);
+        let after = list(&theirs);
+        done("chflags", &["nouchg"], &theirs);
+        done("chmod", &["-N"], &theirs);
+        assert_eq!(before, after, "{lock:?}");
+        // It says what is left, and leaves nothing else.
+        let old = format!("{}", removed.unwrap_err());
+        let old = old.split(" is left over").next().unwrap();
+        let left: Vec<_> = fs::read_dir(old)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        remove(Path::new(old)).unwrap();
+        assert!(left.contains(&"hard".into()), "{left:?}");
+    }
+}
+
 #[test]
 fn a_locked_folder_of_a_worker_can_be_cleaned_and_moved_away() {
     let desk = Desk::new();

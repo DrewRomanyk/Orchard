@@ -26,7 +26,7 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 - `Project::changes` shows at most 500 files and leaves out long patches. A file over 2 MB counts as binary.
 - `.gitattributes` has no effect. LFS files stay pointers, and line endings stay as they are stored.
 
-- `remove`, `clean`, `discard` and `park` also work on a folder that a program locked with rights, flags such as `uchg`, or access lists. On macOS one lock can win, because no program here can open it: an access list on a *link* that forbids reading it. The sandbox for checks forbids both flags and access lists, but the agent tools' own sandboxes may not. Such a folder stays under one name and is reported at each start.
+- `remove`, `clean`, `discard` and `park` also work on a folder that a program locked with rights, flags such as `uchg`, or access lists. On macOS some locks can win. No program here can undo an access list that forbids reading a *link*, or one that forbids reading the attributes of a file which must not be deleted. And a file with more than one name keeps its flags and access list, because another name may be the owner's own file outside. The sandbox for checks forbids both flags and access lists, but the agent tools' own sandboxes may not. Such a folder stays under one name and is reported at each start.
 
 ## Processes
 

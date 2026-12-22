@@ -1,5 +1,5 @@
 use std::{
-    ffi::{OsStr, OsString},
+    ffi::{CStr, OsStr, OsString},
     io::{self, Write},
     os::{
         fd::{AsFd, BorrowedFd, OwnedFd},
@@ -9,7 +9,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, chmodat, fstat, openat};
+use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, chmodat, fstat, openat, statat};
 
 use crate::group::spawning;
 
@@ -25,8 +25,15 @@ pub(super) enum Lock {
 struct Entry {
     name: OsString,
     number: u64,
-    is_folder: bool,
-    is_link: bool,
+    /// `None` if the disk does not say, or if this file has more names or may have. One of them
+    /// can be the owner's, outside. Folders have only one.
+    kind: Option<FileType>,
+}
+
+impl Entry {
+    fn is_folder(&self) -> bool {
+        self.kind == Some(FileType::Directory)
+    }
 }
 
 /// Gives back the right to delete what is at a path and all below it. Does what it can: whoever
@@ -36,7 +43,7 @@ pub(super) fn unlock(path: &Path, lock: Lock) -> io::Result<()> {
     if lock == Lock::Any {
         free(parent.as_fd(), std::slice::from_ref(&entry))?;
     }
-    match entry.is_folder {
+    match entry.is_folder() {
         true => below(parent.as_fd(), &entry.name, lock),
         false => Ok(()),
     }
@@ -55,7 +62,7 @@ fn below(parent: BorrowedFd<'_>, name: &OsStr, lock: Lock) -> io::Result<()> {
     if lock == Lock::Any {
         free(folder.as_fd(), &entries)?;
     }
-    let folders = entries.iter().filter(|entry| entry.is_folder);
+    let folders = entries.iter().filter(|entry| entry.is_folder());
     let tried = folders.map(|entry| below(folder.as_fd(), &entry.name, lock));
     // One that stays closed is no reason to skip the others.
     tried.fold(Ok(()), Result::and)
@@ -66,7 +73,7 @@ fn open(parent: BorrowedFd<'_>, name: &OsStr) -> io::Result<OwnedFd> {
     Ok(openat(parent, name, flags, Mode::empty())?)
 }
 
-/// Read from the folder, because an access list can hide everything else about an entry.
+/// Names and numbers come from the folder, because an access list can hide the rest.
 fn entries(folder: &OwnedFd) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
     for entry in Dir::read_from(folder)? {
@@ -76,12 +83,21 @@ fn entries(folder: &OwnedFd) -> io::Result<Vec<Entry>> {
             entries.push(Entry {
                 name: OsStr::from_bytes(name).into(),
                 number: entry.ino(),
-                is_folder: entry.file_type() == FileType::Directory,
-                is_link: entry.file_type() == FileType::Symlink,
+                kind: match entry.file_type() {
+                    FileType::Directory => Some(FileType::Directory),
+                    _ => kind_of_single(folder.as_fd(), entry.file_name()),
+                },
             });
         }
     }
     Ok(entries)
+}
+
+fn kind_of_single(folder: BorrowedFd<'_>, name: &CStr) -> Option<FileType> {
+    let facts = statat(folder, name, AtFlags::SYMLINK_NOFOLLOW).ok()?;
+    let kind = FileType::from_raw_mode(facts.st_mode);
+    let known = kind == FileType::Directory || (facts.st_nlink == 1 && kind != FileType::Unknown);
+    known.then_some(kind)
 }
 
 fn find(path: &Path) -> io::Result<(OwnedFd, Entry)> {
@@ -105,7 +121,10 @@ fn free(folder: BorrowedFd<'_>, entries: &[Entry]) -> io::Result<()> {
         let path = |entry: &&Entry| format!("/.vol/{disk}/{}", entry.number);
         some.iter().map(path).collect()
     };
-    let (links, others): (Vec<_>, Vec<_>) = entries.iter().partition(|entry| entry.is_link);
+    let (links, others): (Vec<_>, Vec<_>) = entries
+        .iter()
+        .filter(|entry| entry.kind.is_some())
+        .partition(|entry| entry.kind == Some(FileType::Symlink));
     // A flag goes first, because an access list cannot be changed while one is set. Only a link
     // gets `chmod -h`, which fails for anything that an access list keeps from being read.
     for (some, own) in [(links, &["-h", "-E"][..]), (others, &["-E"][..])] {
