@@ -7,7 +7,7 @@ import { go, href, returnTo } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useSeenEnd, useWords } from "../ui/use.ts";
 import { accountName, count, howItEnded, requestWord } from "../ui/words.ts";
-import { instructions, terms, undecided, worker, workerChanged } from "./facts.ts";
+import { instructions, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
 import { Log, logOf } from "./Log.tsx";
 import type { TaskView } from "./Task.tsx";
 
@@ -26,7 +26,8 @@ export function Question({ request: r, phase, view, focus = false, correct = fal
 
   const current = view.task.design.publication?.number === r.publication;
   const byLead = r.answer?.kind === "interpretation";
-  const canAnswer = current && ((r.state === "open" && r.with === "owner") || (r.state === "answered" && byLead && correcting));
+  const final = r.state === "answered" && byLead ? whyFinal(r, phase, view.task) : undefined;
+  const canAnswer = current && ((r.state === "open" && r.with === "owner") || (r.state === "answered" && byLead && correcting && !final));
   const reworded = r.original !== undefined;
   const own = r.original ?? r;
 
@@ -69,9 +70,8 @@ export function Question({ request: r, phase, view, focus = false, correct = fal
       {r.state === "open" && r.with === "lead" && <WithLead request={r} />}
       {r.state === "closed" && <p className="note"><b>Closed without an answer.</b> <Inert text={r.closedBecause ?? ""} /></p>}
       {r.answer && <Answered request={r} />}
-      {byLead && !correcting && r.state === "answered" && (current
-        ? <button type="button" className="btn plain" onClick={() => setCorrecting(true)}>Correct this</button>
-        : <p className="quiet">The design has a newer approval, so this can no longer be corrected here. Leave the worker a note instead.</p>)}
+      {final ? <p className="quiet"><Inert text={final} /></p>
+        : byLead && !correcting && r.state === "answered" && <button type="button" className="btn plain" onClick={() => setCorrecting(true)}>Correct this</button>}
     </article>
   );
 }

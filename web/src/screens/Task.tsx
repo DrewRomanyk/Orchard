@@ -155,7 +155,8 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
       {named && <Question key={named.id} request={named} phase={phase} view={view} focus correct={correct} />}
       {phase.result && <Result result={phase.result} phase={phase} view={view} />}
 
-      {!begins && <Waiting phase={phase} title={isRunning(phase) ? "On its way to the worker" : "Waiting for the next worker"} />}
+      {!begins && <Waiting phase={phase} title={isRunning(phase) ? "On its way to the worker"
+        : phase.status === "done" ? "Only if you reopen this phase, its next worker gets this" : "Waiting for the next worker"} />}
 
       {begins && <Begin phase={phase} view={view} />}
       {isRunning(phase) && <Stop phase={phase} view={view} />}

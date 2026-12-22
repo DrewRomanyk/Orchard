@@ -450,7 +450,9 @@ export class Mock {
     if (r.state !== "open" && !corrects) throw outdated("This question already has an answer.");
     if (body.version !== r.version) throw outdated("Your answer was not recorded. The question changed after this was shown. Read it again.");
     if (body.publication !== task.design.publication?.number) throw outdated("Your answer was not recorded. The design changed after this was shown.");
-    sameReceiver(found(task.phaseDetails.find((p) => p.id === r.phaseId)), body);
+    const phase = found(task.phaseDetails.find((p) => p.id === r.phaseId));
+    if (phase.status === "done") throw new Refused("blocked", "This phase is accepted. Reopen it first if something has to change.");
+    sameReceiver(phase, body);
     const number = body.wording ?? r.wordings;
     if (number !== r.wordings && number !== 1) throw outdated("The question has other words now.");
     const options = (number === r.wordings ? r : found(r.original)).options;
@@ -466,8 +468,7 @@ export class Mock {
       kind: "decision", wording: number, label: option?.label ?? body.note!, by: this.world.owner, at: iso(),
       ...(option ? { responseId: option.responseId, consequence: option.consequence, ...(body.note ? { note: body.note } : {}) } : {}),
     };
-    const phase = found(task.phaseDetails.find((p) => p.id === r.phaseId));
-    if (phase.status !== "done") this.#deliver(task, r.phaseId, "decision", `${r.ask}\n\n${option ? `${option.label}\n\nWhat it means: ${option.consequence}` : body.note}`);
+    this.#deliver(task, r.phaseId, "decision", `${r.ask}\n\n${option ? `${option.label}\n\nWhat it means: ${option.consequence}` : body.note}`);
   }
 
   #hand(r: HelpRequest, task: Task, take: boolean, body: Partial<AskLead>): void {

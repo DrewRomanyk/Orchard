@@ -1,4 +1,4 @@
-import type { Account, Message, Phase, Task } from "../api/types.ts";
+import type { Account, HelpRequest, Message, Phase, Task } from "../api/types.ts";
 import { list } from "../ui/words.ts";
 
 // Facts that several decisions rest on, and how to say that they changed.
@@ -21,6 +21,14 @@ export function designChanged(was: Approved | undefined, now: Approved | undefin
 /** The result that waits for the owner's decision. Anything they write to the worker makes it outdated. */
 export const undecided = ({ status, result }: Phase) =>
   (status === "result" && result && !result.decision ? { id: result.id, commit: result.commit } : undefined);
+
+/** Why the owner cannot correct the Lead's answer now. The Host refuses it for the same two reasons. */
+export function whyFinal(request: HelpRequest, phase: Phase, task: Task): string | undefined {
+  const older = task.design.publication?.number !== request.publication;
+  if (phase.status !== "done") return older ? "The design has a newer approval, so this can no longer be corrected here. Leave the worker a note instead." : undefined;
+  return older ? `${phase.name} is accepted and the design has a newer approval, so this can no longer be corrected here. To change it, reopen ${phase.name} and say what should change.`
+    : `${phase.name} is accepted, so this answer is final for now. To correct it, reopen ${phase.name} first.`;
+}
 
 /** The newest worker of a phase, who gets what the owner writes if it is at work. */
 export const worker = ({ run, status }: Phase) => ({ generation: run?.generation ?? 0, working: status === "working" });

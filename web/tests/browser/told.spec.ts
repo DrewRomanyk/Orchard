@@ -31,7 +31,9 @@ test("a branch that Git refused is never said to be there, and can be tried agai
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/phases/t-late-build/branch", body: { resultId: result!.id, branch } });
   expect(delivery).toEqual({ state: "delivered", branch });
   await page.goto(`${orchard.url}#/tasks/t-late?phase=t-late-build`);
-  await expect(card).toContainText("Your repository has it as the branch");
+  // What became of the branch since then is not Orchard's to say.
+  await expect(card).toContainText("Orchard added it to your repository as the branch");
+  await expect(card).not.toContainText("Your repository has it");
 });
 
 test("something in the way of the branch can stay, and the commit gets another name", async ({ page, orchard }) => {
@@ -46,7 +48,7 @@ test("something in the way of the branch can stay, and the commit gets another n
   await expect(card).toContainText(why);
   await expect(card).toContainText(otherName!);
   await card.getByRole("button", { name: "Add it under this name" }).click();
-  await expect(card).toContainText(`Your repository has it as the branch ${otherName}`);
+  await expect(card).toContainText(`Orchard added it to your repository as the branch ${otherName}`);
   // The phase says where its work is now, and not the name that belongs to somebody else.
   const branch = page.locator("dt", { hasText: /^Branch$/ }).locator("xpath=following-sibling::dd[1]");
   await expect(branch).toHaveText(otherName!);
@@ -76,7 +78,7 @@ test("a branch on its way is not said to be there", async ({ page, orchard }) =>
   orchard.mock.phase("t-index-build")[0].delivery = { state: "waiting", branch: "orchard/t-index-build" };
   await orchard.open("tasks/t-index?phase=t-index-build");
   await expect(page.getByText("Orchard is adding the branch")).toBeVisible();
-  await expect(page.getByText("Your repository has it")).toHaveCount(0);
+  await expect(page.getByText("Orchard added it")).toHaveCount(0);
 });
 
 test("the owner's receipt says what the chosen option means", async ({ page, orchard }) => {
@@ -186,4 +188,49 @@ test("real work does not look like a demo", async ({ page, orchard }) => {
   await orchard.open("projects/new");
   await expect(page.getByRole("textbox").first()).toBeVisible();
   await expect(page.getByText("This is a demo")).toHaveCount(0);
+});
+
+test("an answer of the Lead in an accepted phase is corrected by reopening that phase first", async ({ page, orchard }) => {
+  const [request] = orchard.mock.request("req-sort");
+  await orchard.open();
+  const settled = page.getByRole("region", { name: /^Settled/ }).getByRole("listitem").filter({ hasText: request.ask });
+  await expect(settled).toContainText("The Lead answered");
+  await expect(settled).toContainText("Build is accepted, so this answer is final for now. To correct it, reopen Build first.");
+  await expect(settled.getByRole("link", { name: "Correct this" })).toHaveCount(0);
+
+  // An old link leads to the same words, and to no form that could only be refused.
+  await page.goto(`${orchard.url}#/tasks/t-index?phase=t-index-build&question=req-sort&correct=1`);
+  const card = page.getByRole("article", { name: request.ask });
+  await expect(card).toContainText("To correct it, reopen Build first.");
+  await expect(card.getByRole("button")).toHaveText([/^r1$/]);
+  await expect(card.getByRole("radio")).toHaveCount(0);
+
+  await page.getByText("Reopen this phase").click();
+  await page.getByLabel("What should change?").fill("Keep the order on disk.");
+  await page.getByRole("button", { name: "Reopen Build" }).click();
+  await expect(card.getByRole("radio", { name: /Keep the order on disk/ })).toBeVisible();
+  await expect(card).not.toContainText("reopen Build first");
+});
+
+test("a phase that is accepted while the owner corrects an answer closes the form", async ({ page, orchard }) => {
+  const [request] = orchard.mock.request("req-sort");
+  const [phase] = orchard.mock.phase("t-index-build");
+  phase.status = "result";
+  delete phase.result!.decision;
+  await orchard.open("tasks/t-index?phase=t-index-build&question=req-sort&correct=1");
+  const card = page.getByRole("article", { name: request.ask });
+  await expect(card.getByRole("radio")).not.toHaveCount(0);
+  phase.status = "done";
+  orchard.mock.changed();
+  await expect(card.getByRole("radio")).toHaveCount(0);
+  await expect(card).toContainText("reopen Build first");
+});
+
+test("an accepted phase promises no next worker for what still waits there", async ({ page, orchard }) => {
+  const [phase] = orchard.mock.phase("t-index-build");
+  phase.waiting.push({ id: "m-late", kind: "check", text: "Recovery journey: pass, on commit b7c4410e9d2f", at: "2026-12-21T09:00:00Z" });
+  await orchard.open("tasks/t-index?phase=t-index-build");
+  await expect(page.getByText("Recovery journey: pass, on commit b7c4410e9d2f")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Only if you reopen this phase, its next worker gets this" })).toBeVisible();
+  await expect(page.getByText("Waiting for the next worker")).toHaveCount(0);
 });

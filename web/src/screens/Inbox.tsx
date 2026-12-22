@@ -6,6 +6,7 @@ import { href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { count, list } from "../ui/words.ts";
 import { NotDelivered } from "./Delivery.tsx";
+import { whyFinal } from "./facts.ts";
 import { Chosen, TakeOver } from "./Question.tsx";
 
 const SECTIONS = [
@@ -137,16 +138,21 @@ const requestOf = (task: Task | undefined, item: InboxItem) => task?.requests.fi
 
 /** The answer and what it rests on, because the owner may want to correct it. */
 function LeadAnswered({ item }: { item: InboxItem }) {
-  const answer = requestOf(useRead(paths.read.task(item.taskId)).value, item)?.answer;
-  if (!answer) return <p className="quiet"><Inert text={item.detail} /></p>;
+  const task = useRead(paths.read.task(item.taskId)).value;
+  const request = requestOf(task, item);
+  const phase = task?.phaseDetails.find((p) => p.id === item.phaseId);
+  const answer = request?.answer;
+  if (!task || !phase || !answer) return <p className="quiet"><Inert text={item.detail} /></p>;
+  const final = whyFinal(request, phase, task);
   return (
     <>
       <Chosen answer={answer} />
       {answer.note && <p>Its note: <Quote text={answer.note} /></p>}
       {answer.basis && <p className="quiet">Based on: <Quote text={answer.basis} /></p>}
-      <p className="above"><a href={href(["tasks", item.taskId], { phase: item.phaseId, question: item.requestId, correct: 1 })}>
-        Correct this
-      </a></p>
+      {final ? <p className="quiet"><Inert text={final} /></p>
+        : <p className="above"><a href={href(["tasks", item.taskId], { phase: item.phaseId, question: item.requestId, correct: 1 })}>
+          Correct this
+        </a></p>}
     </>
   );
 }
