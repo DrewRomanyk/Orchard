@@ -8,16 +8,12 @@ use serde_json::Value;
 
 use super::{
     Adapter, Assignment, Availability, Ending, Exit, Kind, LineKind, LogLine, Reader, Stream,
-<<<<<<< HEAD
-    Trouble, at, check, environment, failure, installed, probe, ran, text,
-=======
     Trouble, at, check, environment, failure, installed, instructions_stay_inside, probe, ran,
     text,
 };
 use crate::{
     error::{Result, refused},
     run::Launch,
->>>>>>> next
 };
 
 /// OpenAI's Codex CLI. Checked with codex-cli 0.179.0.

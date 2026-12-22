@@ -4,12 +4,8 @@ use serde_json::{Map, Value, json};
 
 use super::{
     Adapter, Assignment, Availability, Ending, Exit, Failure, Kind, LineKind, LogLine, Reader,
-<<<<<<< HEAD
-    Stream, Trouble, at, check, environment, failure, installed, probe, ran, text,
-=======
     Stream, Trouble, at, check, environment, failure, installed, instructions_stay_inside, probe,
     ran, text,
->>>>>>> next
 };
 use crate::{
     error::{Result, refused},
@@ -92,16 +88,6 @@ impl Antigravity {
         }
         let settings = fs::read(settings).ok();
         let settings = settings.and_then(|s| serde_json::from_slice::<Value>(&s).ok());
-<<<<<<< HEAD
-        let allows = settings.map(|s| s.pointer("/permissions/allow").cloned());
-        match allows {
-            None => Some("The settings of Antigravity could not be read"),
-            Some(Some(Value::Array(rules))) if !rules.is_empty() => {
-                Some("The settings of Antigravity allow actions, which one run cannot turn off")
-            }
-            Some(_) => None,
-        }
-=======
         let Some(settings) = settings.filter(Value::is_object) else {
             return Some("The settings of Antigravity could not be read");
         };
@@ -123,7 +109,6 @@ impl Antigravity {
             .iter()
             .any(|key| !empty(settings.get(key)))
             .then_some("Antigravity is set up with a proxy, or to use something else than the plan")
->>>>>>> next
     }
 }
 
@@ -217,16 +202,6 @@ impl Adapter for Antigravity {
     }
 }
 
-<<<<<<< HEAD
-/// Every way to write a name in capital and small letters.
-fn spellings(name: &str) -> Vec<String> {
-    name.chars().fold(vec![String::new()], |all, c| {
-        let with = |c: char| all.iter().map(move |start| format!("{start}{c}"));
-        match c.is_ascii_lowercase() {
-            true => with(c).chain(with(c.to_ascii_uppercase())).collect(),
-            false => with(c).collect(),
-        }
-=======
 /// Every way to write a name that the disk takes for the same one.
 fn spellings(name: &str) -> Vec<String> {
     name.chars().fold(vec![String::new()], |all, c| {
@@ -236,7 +211,6 @@ fn spellings(name: &str) -> Vec<String> {
         same.dedup();
         let with = |c: char| all.iter().map(move |start| format!("{start}{c}"));
         same.into_iter().flat_map(with).collect()
->>>>>>> next
     })
 }
 
@@ -274,30 +248,6 @@ fn customized(folder: &Path) -> Result<()> {
                     entry.to_string_lossy()
                 ));
             }
-        }
-        no_links(&custom)?;
-    }
-    for name in ["AGENTS.md", "GEMINI.md"] {
-        no_links(&folder.join(name))?;
-    }
-    Ok(())
-}
-
-/// The tool itself reads these files, outside its sandbox, and hands them to the model. A link
-/// could lead it to any file of the owner.
-fn no_links(path: &Path) -> Result<()> {
-    let Ok(facts) = fs::symlink_metadata(path) else {
-        return Ok(());
-    };
-    if facts.is_symlink() {
-        return refused(format!(
-            "{} is a link. Antigravity would read what it leads to, outside its sandbox.",
-            path.display()
-        ));
-    }
-    if facts.is_dir() {
-        for entry in fs::read_dir(path)? {
-            no_links(&entry?.path())?;
         }
     }
     instructions_stay_inside(folder, &[CUSTOM, &["agents.md", "gemini.md"]].concat())

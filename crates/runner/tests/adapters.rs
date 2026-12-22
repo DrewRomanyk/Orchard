@@ -158,20 +158,11 @@ fn the_claude_command_line_and_settings() {
     let allowed = settings["permissions"]["allow"].to_string();
     assert!(allowed.contains(r#""mcp__orchard__get_brief","mcp__orchard__finish_phase""#));
     assert!(!allowed.contains(r#""mcp__orchard""#) && !allowed.contains("mcp__orchard__*"));
-<<<<<<< HEAD
-    // The owner's own instructions stay out. The project's own stay in.
-    let skipped = settings["claudeMdExcludes"].as_array().unwrap();
-    let skips = |path: PathBuf| skipped.contains(&Value::from(path.to_str().unwrap()));
-    assert!(skips(home.join(".claude/CLAUDE.md")));
-    assert!(skips(root.join("CLAUDE.md")) && skips(PathBuf::from("/CLAUDE.md")));
-    assert!(!skips(root.join("work/CLAUDE.md")));
-=======
     // Nothing is loaded by the tool itself, which works outside the sandbox: neither the owner's
     // own instructions nor a link that a worker makes while it runs.
     let launch = claude.prepare(&assignment(&dir)).unwrap();
     let off = ("CLAUDE_CODE_DISABLE_CLAUDE_MDS".to_owned(), "1".to_owned());
     assert!(launch.env.contains(&off));
->>>>>>> next
     let rule = format!("Read(/{}/**)", private.display());
     assert_eq!(settings["permissions"]["deny"][0], rule);
 }
@@ -203,10 +194,7 @@ fn the_antigravity_command_line_and_settings() {
         "work/.AGENTS",
         "work/.Agent",
         "work/_agentS",
-<<<<<<< HEAD
-=======
         "work/.agent\u{17f}",
->>>>>>> next
         "work/.GEMINI",
     ] {
         let rule = format!("write_file({}/{path})", root.display());
@@ -310,33 +298,6 @@ fn antigravity_refuses_a_project_that_could_run_code_in_it() {
 }
 
 #[test]
-<<<<<<< HEAD
-fn antigravity_refuses_links_in_what_it_reads_as_instructions() {
-    let dir = tempfile::tempdir().unwrap();
-    let assignment = assignment(&dir);
-    let tool = antigravity();
-    let secret = dir.path().join("private/run-1/secret/token");
-    fs::create_dir_all(assignment.folder.join(".agents/skills/x")).unwrap();
-    fs::create_dir_all(assignment.folder.join(".agents/rules")).unwrap();
-    tool.prepare(&assignment).unwrap();
-    for path in [
-        "AGENTS.md",
-        "GEMINI.md",
-        "agents.md",
-        ".agents/AGENTS.md",
-        ".agents/rules/x.md",
-        ".agents/skills/x/SKILL.md",
-        ".agents/skills/y",
-    ] {
-        let link = assignment.folder.join(path);
-        std::os::unix::fs::symlink(&secret, &link).unwrap();
-        let refused = tool.prepare(&assignment);
-        assert!(matches!(refused, Err(Error::Refused(_))), "{path}");
-        fs::remove_file(link).unwrap();
-    }
-    fs::write(assignment.folder.join("AGENTS.md"), "plain").unwrap();
-    tool.prepare(&assignment).unwrap();
-=======
 fn a_link_out_of_the_project_is_refused_where_a_tool_reads_instructions() {
     let dir = tempfile::tempdir().unwrap();
     let assignment = assignment(&dir);
@@ -418,7 +379,6 @@ fn a_link_out_of_the_project_is_refused_where_a_tool_reads_instructions() {
         assert_eq!(refuses(tool), tool.kind() == orchard_runner::Kind::Claude);
         fs::remove_file(folder.join("CLAUDE.md")).unwrap();
     }
->>>>>>> next
 }
 
 #[test]
@@ -432,8 +392,6 @@ fn antigravity_looks_at_the_owners_setup_again_before_a_start() {
         ("plugins", none, r#"[{"name":"x"}]"#, None),
         ("allows", none, "[]", Some(allows)),
         ("unreadable", none, "[]", Some("{ // a comment")),
-<<<<<<< HEAD
-=======
         (
             "odd",
             none,
@@ -444,7 +402,6 @@ fn antigravity_looks_at_the_owners_setup_again_before_a_start() {
         ("proxy", none, "[]", Some(r#"{"sandboxProxy":{"port":1}}"#)),
         ("payer", none, "[]", Some(r#"{"modelProvider":"gemini"}"#)),
         ("cloud", none, "[]", Some(r#"{"gcp":{"project":"x"}}"#)),
->>>>>>> next
     ];
     for (name, servers, plugins, settings) in cases {
         let tool = antigravity_of(name, servers, plugins, settings);
@@ -453,12 +410,8 @@ fn antigravity_looks_at_the_owners_setup_again_before_a_start() {
             "{name}"
         );
     }
-<<<<<<< HEAD
-    let harmless = r#"{"colorScheme":"dark","permissions":{"allow":[],"deny":["command(rm)"]}}"#;
-=======
     let harmless = r#"{"colorScheme":"dark","modelProvider":"",
         "permissions":{"allow":[],"deny":["command(rm)"]}}"#;
->>>>>>> next
     antigravity_of("harmless", none, "[]", Some(harmless))
         .prepare(&assignment)
         .unwrap();
@@ -538,8 +491,6 @@ fn an_error_claude_code_recovered_from_is_forgotten() {
         reader.line(Stream::Out, line.as_bytes());
     }
     assert_eq!(failure(reader.end(DONE)), Failure::PermissionDenied);
-<<<<<<< HEAD
-=======
     // A later short pause must not get the reset time of the old limit.
     for line in [
         r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":5}}"#,
@@ -550,7 +501,6 @@ fn an_error_claude_code_recovered_from_is_forgotten() {
         reader.line(Stream::Out, line.as_bytes());
     }
     assert_eq!(failure(reader.end(DONE)), Failure::Connection);
->>>>>>> next
 }
 
 fn read(tool: &dyn Adapter, sample: &str) -> (Vec<(LineKind, String)>, Ending) {
