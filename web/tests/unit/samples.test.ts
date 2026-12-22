@@ -8,6 +8,7 @@ import { Host } from "../../src/api/host.ts";
 import * as paths from "../../src/api/paths.ts";
 import type { Task } from "../../src/api/types.ts";
 import { pageLoader } from "./page.ts";
+import { tab } from "./tab.ts";
 
 // The Host overwrites the samples with its real answers. Every screen must still draw them.
 
@@ -25,7 +26,8 @@ async function draw(file: string, name: string, props: object, watched: string[]
   const screen = (await vite.ssrLoadModule(`/src/screens/${file}.tsx`))[name] as (props: object) => null;
   const { HostContext } = (await vite.ssrLoadModule("/src/ui/use.ts")) as typeof import("../../src/ui/use.ts");
   const host = new Host({
-    fetch: ((path: string) => path === "/api/events" ? new Promise(() => {})
+    tabs: tab(),
+    fetch: ((path: string, { signal }: RequestInit) => path === "/api/events" ? new Promise((_, lost) => signal?.addEventListener("abort", lost))
       : Promise.resolve(path in answers ? Response.json(answers[path]) : Response.json({ error: "not_found", message: `No sample for ${path}` }, { status: 404 }))) as typeof fetch,
   });
   await host.open();

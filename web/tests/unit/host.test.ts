@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Host, type Read } from "../../src/api/host.ts";
+import { tab } from "./tab.ts";
 
 const THING = "/api/thing" as Read<{ n: number }>;
 
@@ -67,7 +68,7 @@ const settle = () => new Promise((done) => setTimeout(done, 5));
 async function open(more: ConstructorParameters<typeof Host>[0] = {}) {
   const wire = new Wire();
   let ids = 0;
-  const host = new Host({ ...more, fetch: wire.fetch, wait: () => new Promise((done) => setTimeout(done, 1)), newId: () => `tap-${++ids}` });
+  const host = new Host({ tabs: tab(), ...more, fetch: wire.fetch, wait: () => new Promise((done) => setTimeout(done, 1)), newId: () => `tap-${++ids}` });
   await host.open();
   await settle();
   assert.equal(host.status().online, true);
@@ -242,6 +243,7 @@ test("a log asks only for what is new", async () => {
   const wire = new Wire();
   const asked: string[] = [];
   const host = new Host({
+    tabs: tab(),
     fetch: ((path: string, init?: RequestInit) => {
       if (!path.startsWith("/api/log-of/log")) return wire.fetch(path, init);
       asked.push(path);
@@ -341,9 +343,9 @@ test("a new session behind this one's back takes nothing over", async () => {
 
 test("signing out here ends the session in every tab", async () => {
   const wire = new Wire();
-  const tabs = [0, 1].map(() => ({ postMessage: (_: unknown) => {}, onmessage: null as ((event: MessageEvent) => void) | null }));
+  const tabs = [tab(), tab()];
   tabs.forEach((tab, i) => (tab.postMessage = (data) => tabs[1 - i]!.onmessage?.({ data } as MessageEvent)));
-  const hosts = tabs.map((tab) => new Host({ fetch: wire.fetch, wait: () => new Promise((done) => setTimeout(done, 1)), tabs: tab as never }));
+  const hosts = tabs.map((tabs) => new Host({ fetch: wire.fetch, wait: () => new Promise((done) => setTimeout(done, 1)), tabs }));
   for (const host of hosts) await host.open();
   await settle();
   hosts[1]!.setDraft("note", "private");
