@@ -18,7 +18,8 @@ pub use adapter::{
 };
 pub use error::{Error, Result};
 pub use git::{
-    Aside, Branch, Changes, Commit, FileChange, Kept, LeftOut, Name, Project, Reason, Written, park,
+    Aside, Branch, Changes, Chosen, Commit, FileChange, Kept, LeftOut, Name, Project, Reason,
+    Repository, Written, park, remove,
 };
 pub use group::{Recorded, Seen, State, Stopped, stop_recorded};
 pub use private::RunFolder;

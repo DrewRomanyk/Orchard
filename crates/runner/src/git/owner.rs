@@ -1,138 +1,272 @@
 use std::{
-    fs,
+    fs, io,
+    os::unix::fs::symlink,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
-use super::{Branch, Commit, Git, Project, files::shown, swap_reference};
-use crate::error::{Error, Result, refused};
+use super::{Branch, Commit, FETCH, Git, Project, swap_reference};
+use crate::{
+    error::{Error, Result, refused},
+    text::plain,
+};
+
+/// A repository can be large, or made to never finish.
+const FETCHING: Duration = Duration::from_secs(600);
+
+/// The folder the owner chose. Without `confirmed` its repository must be inside it.
+#[derive(Debug, Clone, Copy)]
+pub struct Chosen<'a> {
+    pub folder: &'a Path,
+    /// [`Repository::git`] as the owner saw and confirmed it, for a worktree of a repository
+    /// that is somewhere else. No other path is accepted then.
+    pub confirmed: Option<&'a Path>,
+}
+
+impl<'a> From<&'a Path> for Chosen<'a> {
+    fn from(folder: &'a Path) -> Self {
+        let confirmed = None;
+        Self { folder, confirmed }
+    }
+}
+
+impl<'a> From<&'a PathBuf> for Chosen<'a> {
+    fn from(folder: &'a PathBuf) -> Self {
+        folder.as_path().into()
+    }
+}
+
+/// The repository a folder really belongs to. A `.git` file or link can name any other one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Repository {
+    /// Where its branches and objects are, as a real path.
+    pub git: PathBuf,
+    /// Whether that is inside the folder. If not, show `git` to the owner before using it.
+    pub inside: bool,
+}
+
+impl Repository {
+    /// Follows what git would follow. Runs nothing and reads no settings.
+    pub fn of(folder: &Path) -> Result<Self> {
+        let folder = folder.canonicalize()?;
+        let Some(git) = git_folder(&folder)? else {
+            return refused("That folder is not the top of a git repository");
+        };
+        let git = match read_line(&git.join("commondir"))? {
+            Some(shared) => git.join(shared).canonicalize()?,
+            None => git,
+        };
+        if !(git.join("objects").is_dir() && git.join("refs").is_dir()) {
+            return refused("That folder is not a git repository");
+        }
+        let inside = git.starts_with(&folder);
+        Ok(Self { git, inside })
+    }
+
+    fn chosen(chosen: Chosen<'_>) -> Result<Self> {
+        let found = Self::of(chosen.folder)?;
+        let expected = match chosen.confirmed {
+            Some(path) => path == found.git,
+            None => found.inside,
+        };
+        if !expected {
+            return refused(format!(
+                "{} belongs to the repository at {}. Confirm that exact path to use it.",
+                chosen.folder.display(),
+                found.git.display()
+            ));
+        }
+        found.has_plain_parts()?;
+        Ok(found)
+    }
+
+    /// A link in here could lead to yet another repository. Anything but a file or a folder could
+    /// keep git waiting for ever.
+    fn has_plain_parts(&self) -> Result<()> {
+        if fs::symlink_metadata(self.git.join("reftable")).is_ok() {
+            return refused(
+                "The repository keeps its branches as a reftable, which Orchard cannot use",
+            );
+        }
+        let folders = [
+            "objects",
+            "objects/pack",
+            "refs",
+            "refs/heads",
+            "refs/heads/orchard",
+        ];
+        let files = ["HEAD", "packed-refs", "shallow", "objects/info/alternates"];
+        let parts = folders.iter().map(|f| (f, true));
+        for (part, is_folder) in parts.chain(files.iter().map(|f| (f, false))) {
+            let plain = match fs::symlink_metadata(self.git.join(part)) {
+                Ok(facts) => is_folder == facts.is_dir() && is_folder != facts.is_file(),
+                Err(error) => error.kind() == io::ErrorKind::NotFound,
+            };
+            if !plain {
+                return refused(format!(
+                    "{part} in the repository is not a plain file or folder"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether any folder of the owner has this branch checked out.
+    fn checked_out(&self, branch: &Branch) -> Result<bool> {
+        let mut heads = vec![self.git.join("HEAD")];
+        match fs::read_dir(self.git.join("worktrees")) {
+            Ok(entries) => {
+                for entry in entries {
+                    heads.push(entry?.path().join("HEAD"));
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        let wanted = format!("ref: {}", branch.reference());
+        for head in heads {
+            if read_line(&head)?.is_some_and(|line| line == Path::new(&wanted)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+/// The folder behind `.git`, or the folder itself if it is a bare repository.
+fn git_folder(folder: &Path) -> Result<Option<PathBuf>> {
+    let git = folder.join(".git");
+    match fs::metadata(&git) {
+        Ok(facts) if facts.is_dir() => Ok(Some(git.canonicalize()?)),
+        Ok(facts) if facts.is_file() => {
+            let named = read_line(&git)?;
+            let named = named.as_deref().and_then(Path::to_str);
+            match named.and_then(|line| line.strip_prefix("gitdir: ")) {
+                Some(path) => Ok(Some(folder.join(path).canonicalize()?)),
+                None => refused("The .git file in that folder names no repository"),
+            }
+        }
+        Ok(_) => refused("The .git in that folder is neither a file nor a folder"),
+        Err(_) => Ok(folder.join("HEAD").is_file().then(|| folder.to_owned())),
+    }
+}
+
+/// The only line of one of git's small files. `None` if there is no such file.
+fn read_line(path: &Path) -> Result<Option<PathBuf>> {
+    match fs::metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+        Ok(facts) if !facts.is_file() || facts.len() > 64 * 1024 => {
+            return refused(format!("{} is not a file of git", path.display()));
+        }
+        Ok(_) => {}
+    }
+    match String::from_utf8(fs::read(path)?) {
+        Ok(text) => Ok(Some(text.trim_end_matches(['\n', '\r']).into())),
+        Err(_) => refused(format!("{} is not plain text", path.display())),
+    }
+}
 
 impl Project {
+    /// Reads the newest commit of a branch from the owner's repository, which stays as it is.
+    pub fn fetch_base<'a>(&self, owner: impl Into<Chosen<'a>>, branch: &str) -> Result<Commit> {
+        let from = format!("refs/heads/{branch}");
+        let valid = self.git().args(["check-ref-format", &from]).output(b"")?;
+        if !valid.status.success() {
+            return refused("That is not a branch name");
+        }
+        let owner = Repository::chosen(owner.into())?;
+        // Encoded, so that branches `a` and `a/b` or `A` and `a` cannot collide here.
+        let hex: String = branch.bytes().map(|b| format!("{b:02x}")).collect();
+        let to = format!("refs/orchard/base/{hex}");
+        self.beside(&owner, |window| {
+            let fetched = self
+                .git()
+                .args(FETCH)
+                .arg("--update-shallow")
+                .arg("--")
+                .arg(window)
+                .arg(format!("+{from}:{to}"))
+                .output_within(FETCHING, b"")?;
+            if !fetched.status.success() {
+                let said = plain(fetched.stderr.trim_ascii(), 300);
+                return refused(format!("The branch {branch} could not be read: {said}"));
+            }
+            Ok(())
+        })?;
+        self.at(&to)?
+            .map_or_else(|| refused("The base branch was not read"), Ok)
+    }
+
     /// Adds an accepted commit to the owner's repository as Orchard's branch and touches nothing
     /// else there. `before` is the commit Orchard put there last time, if any. The branch moves
     /// only if it still holds that commit. Safe to repeat.
-    pub fn accept(
+    pub fn accept<'a>(
         &self,
-        owner: &Path,
+        owner: impl Into<Chosen<'a>>,
         branch: &Branch,
         commit: &Commit,
         before: Option<&Commit>,
     ) -> Result<()> {
-        let owner = OwnerRepository::open(owner)?;
+        let owner = Repository::chosen(owner.into())?;
+        let name = branch.as_str();
         if owner.checked_out(branch)? {
             return refused(format!(
-                "{} is checked out in your repository. Switch to another branch there first.",
-                branch.as_str()
+                "{name} is checked out in your repository. Switch to another branch there first."
             ));
         }
-        self.give(commit, &owner)?;
-        let moved = swap_reference(|| owner.git(), &branch.reference(), before, commit);
+        let moved = self.beside(&owner, |window| {
+            let git = || Git::at(window);
+            let has = git()
+                .args(["cat-file", "-e", commit.as_str()])
+                .output(b"")?;
+            if !has.status.success() {
+                let given = git()
+                    .args(FETCH)
+                    .arg("--")
+                    .arg(&self.dir)
+                    .arg(commit.as_str());
+                given.run_within(FETCHING, b"")?;
+            }
+            swap_reference(git, &branch.reference(), before, commit)
+        });
         match moved {
             Err(Error::Moved(Some(_))) => refused(format!(
-                "Your repository already has a branch {} that Orchard did not put there, \
-                 or that changed since. Rename or delete it, then accept again.",
-                branch.as_str()
+                "Your repository already has a branch {name} that Orchard did not put there, \
+                 or that changed since. Rename or delete it, then accept again."
             )),
             Err(Error::Moved(None)) => refused(format!(
-                "The branch {} that Orchard added earlier is gone from your repository.",
-                branch.as_str()
+                "The branch {name} that Orchard added earlier is gone from your repository."
             )),
             other => other,
         }
     }
-}
 
-impl Project {
-    /// Adds the objects of a commit that the owner's repository lacks. Git runs with a new git
-    /// folder of our own here, so nothing in the owner's settings can start a program or write
-    /// more than the one pack.
-    fn give(&self, commit: &Commit, owner: &OwnerRepository) -> Result<()> {
-        let own = self.scratch("give");
-        let given = Git::at(&own)
+    /// Gives `work` a git folder of Orchard's own that shows the owner's branches and objects
+    /// through links. Git takes its settings from there, so the owner's are never read: not a
+    /// hook, and nothing a later git may add. Locks are the owner's too, because git makes them
+    /// beside each branch.
+    fn beside<T>(&self, owner: &Repository, work: impl Fn(&Path) -> Result<T>) -> Result<T> {
+        let window = self.scratch("window");
+        let made = self.window(owner, &window).and_then(|()| work(&window));
+        // Removes the links, never what they lead to.
+        let _ = fs::remove_dir_all(&window);
+        made
+    }
+
+    fn window(&self, owner: &Repository, window: &Path) -> Result<()> {
+        Git::at(window)
             .args(["init", "--quiet", "--bare", "--template="])
-            .run(b"")
-            .and_then(|_| self.give_from(commit, owner, &own));
-        let _ = fs::remove_dir_all(&own);
-        given
-    }
-
-    fn give_from(&self, commit: &Commit, owner: &OwnerRepository, own: &Path) -> Result<()> {
-        let shallow = owner.dir.join("shallow");
-        let theirs = || {
-            let git = Git::at(own).env("GIT_OBJECT_DIRECTORY", owner.dir.join("objects"));
-            match shallow.is_file() {
-                true => git.env("GIT_SHALLOW_FILE", &shallow),
-                false => git,
-            }
-        };
-        let history = self.git().args(["rev-list", commit.as_str()]).run(b"")?;
-        let found = theirs().args(["cat-file", "--batch-check"]).run(&history)?;
-        let found = String::from_utf8_lossy(&found);
-        let found = found.lines().filter(|line| !line.ends_with(" missing"));
-        let known: Vec<&str> = found.filter_map(|line| line.split(' ').next()).collect();
-        if known.contains(&commit.as_str()) {
-            return Ok(());
-        }
-        let mut wanted = format!("{commit}\n");
-        known.iter().for_each(|id| wanted += &format!("^{id}\n"));
-        let pack = self
-            .git()
-            .args(["pack-objects", "--quiet", "--revs", "--stdout"])
-            .run(wanted.as_bytes())?;
-        theirs().args(["index-pack", "--stdin"]).run(&pack)?;
-        // Fails if anything of the new commits is not there after all.
-        theirs()
-            .args(["rev-list", "--objects", "--quiet", "--stdin"])
-            .run(wanted.as_bytes())?;
-        Ok(())
-    }
-}
-
-struct OwnerRepository {
-    dir: PathBuf,
-    /// Hooks can also live in the settings, where turning off the hooks folder does not reach.
-    hooks: Vec<String>,
-}
-
-impl OwnerRepository {
-    fn open(path: &Path) -> Result<Self> {
-        let path = path.canonicalize()?;
-        let found = [path.join(".git"), path].into_iter().find(|dir| {
-            Git::at(dir)
-                .args(["rev-parse", "--git-dir"])
-                .run(b"")
-                .is_ok()
-        });
-        let Some(dir) = found else {
-            return refused("That folder is not a git repository");
-        };
-        let dir = Git::at(&dir)
-            .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-            .word(b"")?;
-        let dir = PathBuf::from(dir);
-        let listed = Git::at(&dir)
-            .args(["config", "-z", "--name-only", "--get-regexp", "^hook\\."])
-            .output(b"")?;
-        let hooks = listed
-            .stdout
-            .split(|b| *b == 0)
-            .map(shown)
-            .filter_map(|key| key.rsplit_once('.').map(|(name, _)| name.to_owned()))
-            .collect();
-        Ok(Self { dir, hooks })
-    }
-
-    fn git(&self) -> Git {
-        self.hooks.iter().fold(Git::at(&self.dir), |git, hook| {
-            git.set(format!("{hook}.enabled"), "false")
-        })
-    }
-
-    fn checked_out(&self, branch: &Branch) -> Result<bool> {
-        let listed = self
-            .git()
-            .args(["worktree", "list", "--porcelain", "-z"])
             .run(b"")?;
-        let line = format!("branch {}", branch.reference());
-        Ok(listed.split(|b| *b == 0).any(|l| l == line.as_bytes()))
+        for part in ["refs", "objects"] {
+            fs::remove_dir_all(window.join(part))?;
+            symlink(owner.git.join(part), window.join(part))?;
+        }
+        for part in ["packed-refs", "shallow"] {
+            if owner.git.join(part).is_file() {
+                symlink(owner.git.join(part), window.join(part))?;
+            }
+        }
+        Ok(())
     }
 }

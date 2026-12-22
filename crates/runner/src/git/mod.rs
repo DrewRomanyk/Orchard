@@ -12,7 +12,8 @@ use std::{
 
 pub use changes::{Changes, FileChange};
 pub use files::{LeftOut, Reason};
-pub use folder::park;
+pub use folder::{park, remove};
+pub use owner::{Chosen, Repository};
 
 use crate::error::{Error, Result, failed, refused};
 use command::Git;
@@ -133,33 +134,6 @@ impl Project {
         Ok(project)
     }
 
-    /// Reads the newest commit of a branch from the owner's repository, which stays as it is.
-    pub fn fetch_base(&self, owner: &Path, branch: &str) -> Result<Commit> {
-        let from = format!("refs/heads/{branch}");
-        let valid = self.git().args(["check-ref-format", &from]).output(b"")?;
-        if !valid.status.success() {
-            return refused("That is not a branch name");
-        }
-        let owner = owner.canonicalize()?;
-        // Encoded, so that branches `a` and `a/b` or `A` and `a` cannot collide here.
-        let hex: String = branch.bytes().map(|b| format!("{b:02x}")).collect();
-        let to = format!("refs/orchard/base/{hex}");
-        let fetched = self
-            .git()
-            .args(FETCH)
-            .arg("--update-shallow")
-            .arg("--")
-            .arg(&owner)
-            .arg(format!("+{from}:{to}"))
-            .output(b"")?;
-        if !fetched.status.success() {
-            let said = crate::text::plain(fetched.stderr.trim_ascii(), 300);
-            return refused(format!("The branch {branch} could not be read: {said}"));
-        }
-        self.at(&to)?
-            .map_or_else(|| failed("The base branch was not read"), Ok)
-    }
-
     /// The commit that starts a Lead's notes: no files. Always the same one.
     pub fn empty_base(&self) -> Result<Commit> {
         let tree = self.git().args(["mktree"]).word(b"")?;
@@ -176,12 +150,32 @@ impl Project {
         let commit = if now.tree == self.tree(last)? {
             last.clone()
         } else {
+            self.may_save_again(last)?;
             self.commit(&now.tree, last, note)?
         };
         Ok(Written {
             commit,
             left_out: now.left_out,
         })
+    }
+
+    /// A worker that saves without end would fill the disk.
+    fn may_save_again(&self, last: &Commit) -> Result<()> {
+        let recent = self
+            .git()
+            .args(["rev-list", "--count", "--since=1.hour.ago"])
+            .args(["--fixed-strings", "--author=<orchard@localhost>"])
+            .args([last.as_str()])
+            .word(b"")?;
+        if recent
+            .parse()
+            .is_ok_and(|recent: usize| recent < SAVES_PER_HOUR)
+        {
+            return Ok(());
+        }
+        refused(format!(
+            "There were {recent} saves in the last hour. Do more work between two saves."
+        ))
     }
 
     /// Last step of a save, after the caller recorded the commit. `from` is `None` for a new branch.
@@ -291,6 +285,8 @@ impl Project {
         self.dir.join(format!("orchard-{kind}-{}", unique()))
     }
 }
+
+const SAVES_PER_HOUR: usize = 200;
 
 /// Nothing beyond the named refs, and no upkeep or records of the fetch.
 const FETCH: [&str; 8] = [

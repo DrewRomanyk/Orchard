@@ -1,13 +1,18 @@
 use std::{
     ffi::OsStr,
-    io::Write,
+    io::{Read, Write},
+    os::unix::process::CommandExt,
     path::Path,
     process::{Command, Output, Stdio},
+    sync::mpsc::{self, RecvTimeoutError},
     thread,
+    time::Duration,
 };
 
+use rustix::process::{Pid, Signal, kill_process_group};
+
 use crate::{
-    error::{Result, failed},
+    error::{Result, failed, refused},
     group::spawning,
     text::plain,
 };
@@ -32,6 +37,9 @@ const SETTINGS: &[(&str, &str)] = &[
     ("core.fsyncMethod", "writeout-only"),
     // Larger files count as binary, so nobody waits for a comparison they cannot read.
     ("core.bigFileThreshold", "2m"),
+    ("core.alternateRefsCommand", "true"),
+    // Always one pack, however small.
+    ("fetch.unpackLimit", "1"),
     ("core.pager", "cat"),
     ("commit.gpgSign", "false"),
     ("core.logAllRefUpdates", "false"),
@@ -41,6 +49,18 @@ const SETTINGS: &[(&str, &str)] = &[
     ("protocol.allow", "never"),
     ("protocol.file.allow", "always"),
 ];
+
+/// For what works on files Orchard has already, which ends by itself.
+const NO_LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
+
+fn read(from: Option<impl Read>) -> Vec<u8> {
+    let mut all = Vec::new();
+    if let Some(mut from) = from {
+        // What a killed program left unsaid is not used.
+        let _ = from.read_to_end(&mut all);
+    }
+    all
+}
 
 pub struct Git {
     command: Command,
@@ -77,11 +97,6 @@ impl Git {
         Self { command, settings }
     }
 
-    pub fn set(mut self, key: String, value: &str) -> Self {
-        self.settings.push((key, value.into()));
-        self
-    }
-
     pub fn env(mut self, key: &str, value: impl AsRef<OsStr>) -> Self {
         self.command.env(key, value);
         self
@@ -110,8 +125,14 @@ impl Git {
     }
 
     pub fn output(self, input: &[u8]) -> Result<Output> {
+        self.output_within(NO_LIMIT, input)
+    }
+
+    /// Ends git and everything it started after `limit`.
+    pub fn output_within(self, limit: Duration, input: &[u8]) -> Result<Output> {
         let mut command = self.command();
         command
+            .process_group(0)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -120,12 +141,43 @@ impl Git {
         thread::scope(|scope| {
             // Git may stop reading early. Its exit status says whether that matters.
             scope.spawn(move || stdin.take().map(|mut pipe| pipe.write_all(input)));
-            Ok(child.wait_with_output()?)
+            let group = Pid::from_child(&child);
+            let (ended, wait) = mpsc::channel::<()>();
+            let watch = scope.spawn(move || {
+                let late = wait.recv_timeout(limit) == Err(RecvTimeoutError::Timeout);
+                if late {
+                    // Its status is not collected before this thread ends, so the number is ours.
+                    let _ = kill_process_group(group, Signal::KILL);
+                }
+                late
+            });
+            let (out, err) = (child.stdout.take(), child.stderr.take());
+            let err = scope.spawn(move || read(err));
+            let out = read(out);
+            let err = err.join().unwrap_or_default();
+            drop(ended);
+            let late = watch.join().unwrap_or(true);
+            let status = child.wait()?;
+            if late {
+                return refused(format!(
+                    "Git did not finish within {} seconds",
+                    limit.as_secs()
+                ));
+            }
+            Ok(Output {
+                status,
+                stdout: out,
+                stderr: err,
+            })
         })
     }
 
     pub fn run(self, input: &[u8]) -> Result<Vec<u8>> {
-        let output = self.output(input)?;
+        self.run_within(NO_LIMIT, input)
+    }
+
+    pub fn run_within(self, limit: Duration, input: &[u8]) -> Result<Vec<u8>> {
+        let output = self.output_within(limit, input)?;
         if output.status.success() {
             return Ok(output.stdout);
         }
@@ -135,5 +187,30 @@ impl Git {
     /// The one word most plumbing commands print.
     pub fn word(self, input: &[u8]) -> Result<String> {
         Ok(String::from_utf8_lossy(&self.run(input)?).trim().into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn a_git_that_never_ends_is_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = dir.path().join("x.git");
+        Git::at(&git)
+            .args(["init", "--quiet", "--bare"])
+            .run(b"")
+            .unwrap();
+        // Git opens this and waits for a writer.
+        let pipe = git.join("objects/info/alternates");
+        assert!(Command::new("mkfifo").arg(pipe).status().unwrap().success());
+        let began = Instant::now();
+        let looked = Git::at(&git)
+            .args(["cat-file", "-t", &"1".repeat(40)])
+            .output_within(Duration::from_secs(1), b"");
+        assert!(looked.unwrap_err().to_string().contains("did not finish"));
+        assert!(began.elapsed() < Duration::from_secs(5));
     }
 }
