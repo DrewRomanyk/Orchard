@@ -104,6 +104,12 @@ export interface DesignEdit {
   closes: Id[];
 }
 
+/** A question exactly as it was on screen. */
+export interface SeenRequest {
+  id: Id;
+  version: number;
+}
+
 export interface Phase {
   id: Id;
   taskId: Id;
@@ -116,7 +122,7 @@ export interface Phase {
   readOnly: boolean;
   status: PhaseStatus;
   blockedBy?: string;
-  /** Orchard's branch, and the exact commit the work started from. */
+  /** Orchard's branch, and the exact commit the work started from or would start from. */
   branch?: string;
   baseCommit?: string;
   /** The project's base branch has newer commits than `baseCommit`. */
@@ -164,6 +170,8 @@ export interface Check {
   name: string;
   state: "waiting" | "running" | "pass" | "fail" | "cancelled" | "skipped" | "unknown";
   commit: string;
+  /** Goes up every time it runs on this commit. */
+  attempt: number;
   /** The end of its output, bounded. Inert text from the worker's own code. */
   output?: string;
 }
@@ -208,7 +216,10 @@ export interface HelpRequest {
   with: "lead" | "owner";
   /** The Lead's words when it passed the question up. */
   leadNote?: string;
-  /** Goes up when the wording changes. Older wordings stay readable. */
+  /**
+   * Goes up when anything about the question changes: its wording, its recommendation or who it is
+   * with. Send it back with every action on the question. Older wordings stay readable.
+   */
   version: number;
   wordings: number;
   /** What a permission question asks for. The Lead can never answer one that has this. */
@@ -423,7 +434,7 @@ export interface Approval extends Command {
   revision: number;
   /** The publication number on screen, or 0. */
   publication: number;
-  closes: Id[];
+  closes: SeenRequest[];
 }
 
 export interface Start extends Command {
@@ -431,6 +442,8 @@ export interface Start extends Command {
   publication: number;
   /** The newest generation on screen, or 0. */
   generation: number;
+  /** The commit it would start from, as shown. */
+  baseCommit: string;
 }
 
 export interface Continue extends Start {
@@ -453,6 +466,8 @@ export interface AskLead extends Command {
 export interface Reopen extends Command {
   /** The accepted result being reopened. */
   resultId: Id;
+  /** Accepted results of later phases that this undoes, as shown. */
+  undoes: Id[];
   note: string;
 }
 
@@ -461,7 +476,7 @@ export interface ResultDecision extends Command {
   commit: string;
   publication: number;
   /** Every required check and its state as shown. "outdated" if any of them differs now. */
-  checks: { name: string; state: Check["state"] }[];
+  checks: { name: string; state: Check["state"]; attempt: number }[];
   /** Needed to accept while a check failed, is missing or is still running. */
   despiteChecks?: boolean;
   decision: "accept" | "send_back";

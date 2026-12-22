@@ -36,17 +36,17 @@ Started 2026-12-21 22:20. Each builder commits only to its own branch and report
 
 | Piece | Branch | Builder | T3 thread ID ends in |
 |---|---|---|---|
-| Store and core | `mvp/store` | Claude Opus 5.6 | `2e60663a-c262-4cfb-946b-788f57ec04b5` |
-| Runner and agent adapters | `mvp/runner` at `16f2432` | Claude Opus 5.6. Built and checked. Neon is reviewing it, then merge. | `9ca93e16-f834-4938-88d7-7109363e5e26` |
+| Store and core | `mvp/store`, merged at `6194034` | Claude Opus 5.6. Astra is reviewing it on `next`. | `2e60663a-c262-4cfb-946b-788f57ec04b5` |
+| Runner and agent adapters | `mvp/runner` at `16f2432` | Claude Opus 5.6. Neon asked for [changes](reviews/mvp.md#runner-by-neon-gemini-4-neon-high-at-16f2432). The builder is making them. | `9ca93e16-f834-4938-88d7-7109363e5e26` |
 | Web client | `mvp/web` at `7aface0` | Claude Opus 5.6. Built on a mock. Astra asked for [changes](reviews/mvp.md#web-client-by-astra-gpt-63-astra-high-at-7aface0). The builder is making them. | `677edc4b-5fcd-4d97-b27e-81dd22bc9e92` |
-| Host, stage 1 of 2 | `mvp/host`, merged at `c6d6e2a` | Claude Opus 5.6. Astra is reviewing it. Small follow-ups are running. Continue the same thread for stage 2. | `09c824fc-02ee-4e79-aeb8-dd11483703db`, under a different prefix: search T3 for "Host · HTTP" |
+| Host | `mvp/host`, stage 1 merged | Claude Opus 5.6. Finishing Astra's stage 1 findings, then stage 2: joining everything. | `09c824fc-02ee-4e79-aeb8-dd11483703db`, under a different prefix: search T3 for "Host · HTTP" |
 
 The full thread ID is `thread:delegated-task:command%3Amcp%3Ac5dfad11-ba78-4643-925c-55fb93522f62%3Adelegate-task%3A` followed by the ending.
 
 ## Next steps, in order
 
 1. Done: [Neon's plan findings](reviews/mvp.md) are in the plan, the contract and the builders' briefs.
-2. Host stage 1 is running. Stage 2 joins the store, runner, packs and web once they are merged. Continue the same thread for it.
+2. Host stage 2 is briefed and follows on `mvp/host`. `next` fails two contract tests until the Host mirrors the `was` field of `SetBudget` and `SetLead`. Everything else passes.
 3. Merge each piece after its checks and a review by Astra or Neon.
 4. The journey over real HTTP with a stand-in worker, killed at the worst moments.
 5. A small real run with Codex, and one with Antigravity as the Lead, on a throwaway repository.

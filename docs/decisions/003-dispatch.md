@@ -37,7 +37,7 @@ The setting belongs to the account, not the task. Moving a task to another accou
 
 **Proposed on 2026-12-21. Drew asked for questions to go to the Lead before a person. The limits below are the Lead's proposal and wait for Drew's confirmation.**
 
-This is a third thing that may start by itself. It needs all of the following. Drew turned it on for that project. The account is not a Claude subscription, which `core` enforces. A budget or No limit is set. The question comes from a worker Drew started, never from an outside event or a shared job. Fewer than 10 questions went to the Lead since Drew last acted on the project. The Lead's last run ended normally and is confirmed stopped. The Lead cannot start, approve, accept or decide anything.
+This is a third thing that may start by itself. It needs all of the following. Drew turned it on for that project. The account is not a Claude subscription, which `core` enforces. A budget or No limit is set. The question comes from a worker Drew started, never from an outside event or a shared job. Fewer than 10 questions went to the Lead since Drew last acted on the project. The Lead's last run ended normally and is confirmed stopped. After a usage limit, a failure or a stop, Drew acts first. The Lead cannot start, approve, accept or decide anything.
 
 ### What the providers say
 

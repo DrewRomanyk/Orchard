@@ -51,3 +51,31 @@ Verdict: hold joining until four issues are fixed. Astra checked correctness, pr
 | A restarted bridge forgets call IDs, so a repeated save counted twice | Must fix | Repeats are recognized by content: the same files are the same save, and asking or finishing happens once per run |
 | Lead and budget settings from an old tab could overwrite newer ones | Must fix | Both name the setting that was on screen |
 | Errors without the request's ID, tools still listed after the end, a limit missing from a published schema | Fix soon | Corrected |
+
+## Runner by Neon (gemini-4-neon, high), at `16f2432`
+
+Verdict: request changes. Seventeen findings, seven of them blocking, most reproduced on this Mac. All accepted.
+
+- **Check sandbox:** checked code could read what is typed in Drew's open terminals and write to them. It could also leave data in shared memory for a later check.
+- **Git:** accepting a result could run one command set in Drew's own repository configuration. Work in a replaced or unreadable submodule, or in a repository created inside a parent folder, could be deleted without being named. A rename that only changes case was lost.
+- **Tools:** Claude Code's commands could read the home folder, although our own notes said they could not. A denied action in Antigravity counted as finished if the agent had said anything before. A project could point Antigravity's rule files at private files through links.
+- **Sound:** no way was found to make the Host run code through the worker's folder. The save steps, the guard, the network block and the Codex limits held.
+
+## Store and core by Astra (gpt-6.3-astra, high), at `3fb856f`
+
+Verdict: request changes. Six blockers, all reproduced on real files. All accepted.
+
+| Finding | Change |
+|---|---|
+| A correction or note could be stranded behind a result accepted at the same moment | It makes the undecided result outdated. The worker handles it and proposes again. |
+| Repair could miss a worker whose start was still being written | Repair waits for writes in progress |
+| A Lead with its own logins could restart after a usage limit without a look, although the accepted rule says it resumes only if Drew chose that | Only a Lead that ended normally may start again by itself. After a limit, a failure or a stop, Drew acts first. |
+| The store could replace a stopped worker by itself, and that worker could start the Lead | No automatic replacement of a task's worker in the MVP. Only a worker Drew started can reach the Lead. |
+| An overdue or no longer allowed question could still reach the Lead | Checked inside each transaction |
+| Two options with the same label looked the same to the worker | The worker gets the chosen option with its consequence |
+
+Also accepted: old taps that survived a change of assignment, wording, base commit, later results or check attempt, checks left running after a restart, and slow reads with thousands of rows.
+
+**The comparison of design sections is not good enough to decide anything.** Reordered sections, headings inside comments and changed trailing spaces went unnoticed. In the MVP it only informs, because Drew approves every edit. It must be rewritten and reviewed before a Lead may pass small edits.
+
+Astra generated 42 phase histories. All of them could move on, and none started from a wrong commit. It found no way for a Lead to decide or to give permission.

@@ -1,0 +1,1133 @@
+//! What the Host shows. Each read is one moment and a fixed number of queries.
+
+use std::collections::BTreeMap;
+
+use orchard_core::{
+    AccountKind, Budget, Disposition, RoutePolicy,
+    document::{Edit, compare},
+    handoff::{Blocked, Fenced, may_replace},
+    lead::{LastRun, QUESTIONS, Skip},
+    phase::Status,
+    question::{Kind, State},
+};
+use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
+
+use crate::{
+    Store,
+    checks::CheckState,
+    leads::Lead,
+    projects::{budget_named, kind_named},
+    requests::{Receipt, Wording, kind_of},
+    runs::{Ending, LogKind, Process, SetAside},
+    values::{PhaseFacts, from_json},
+    workers::Worker,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountView {
+    pub id: String,
+    pub name: String,
+    pub kind: AccountKind,
+    pub budget: Budget,
+    /// The owner lets it start by itself where policy allows that.
+    pub balanced: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectView {
+    pub id: String,
+    pub name: String,
+    pub repo: String,
+    pub base: String,
+    pub checks: Vec<(String, Vec<String>)>,
+    /// Tasks with a phase that is not done.
+    pub open_tasks: i64,
+    pub lead: Option<LeadView>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeadStatus {
+    Idle,
+    Working,
+    /// Its last run did not end normally, or a usage limit has not reset.
+    Stopped,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeadView {
+    /// Use it for the log and the latest save, which holds its notes.
+    pub phase: String,
+    pub account: String,
+    pub starts_itself: bool,
+    pub status: LeadStatus,
+    pub run: Option<RunView>,
+    /// Questions it may still take before the owner does something in the project.
+    pub left: i64,
+    /// Why a question would skip it now, as far as the store knows.
+    pub skip: Option<Skip>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunView {
+    pub generation: i64,
+    pub account: String,
+    /// The approval it worked from and the revision that approved, or 0 for a Lead.
+    pub publication: i64,
+    pub revision: i64,
+    pub base: String,
+    pub started_at: String,
+    pub ended_at: Option<String>,
+    pub ending: Option<Ending>,
+    pub detail: String,
+    /// When a usage limit resets, in Unix seconds.
+    pub limited_until: Option<i64>,
+    pub set_aside: Option<SetAside>,
+    /// Nothing of it is running, as the Host confirmed.
+    pub stopped: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResultView {
+    pub id: String,
+    pub commit: String,
+    pub publication: i64,
+    pub revision: i64,
+    pub summary: String,
+    pub gaps: Vec<String>,
+    pub at: String,
+    pub decision: Option<Decision>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Decision {
+    pub accepted: bool,
+    pub by: String,
+    pub at: String,
+    pub note: String,
+    /// It was accepted although not every check had passed.
+    pub despite_checks: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Publication {
+    pub number: i64,
+    pub revision: i64,
+    pub by: String,
+    pub at: String,
+}
+
+/// Enough for a list or the Inbox.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskSummary {
+    pub id: String,
+    pub project: String,
+    pub project_name: String,
+    pub title: String,
+    pub workflow: String,
+    pub updated_at: String,
+    /// The newest revision of the design.
+    pub revision: i64,
+    pub publication: Option<Publication>,
+    pub phases: Vec<PhaseSummary>,
+    /// Every question of the task, oldest first.
+    pub requests: Vec<RequestView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PhaseSummary {
+    pub id: String,
+    pub name: String,
+    pub status: Status,
+    /// The newest one.
+    pub run: Option<RunView>,
+    /// The newest one that a reopened phase did not undo.
+    pub result: Option<ResultView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskView {
+    pub summary: TaskSummary,
+    pub outcome: String,
+    /// The workflow as it was when the task was created.
+    pub snapshot: String,
+    pub revisions: Vec<Revision>,
+    /// The text of the newest revision.
+    pub text: String,
+    /// What changed since the approved revision, if the newest one is not approved.
+    pub edit: Option<Edit>,
+    /// The open questions that the next approval closes.
+    pub closes: Vec<String>,
+    /// In the order of the summary's phases.
+    pub phases: Vec<PhaseView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Revision {
+    pub number: i64,
+    pub author: String,
+    pub at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PhaseView {
+    pub id: String,
+    pub purpose: String,
+    /// What must be shown before it counts as finished.
+    pub proof: String,
+    pub read_only: bool,
+    pub skills: Vec<String>,
+    /// Where the work that counts started. For a phase that did not start, where it will, if
+    /// the phase before it decides that.
+    pub base: Option<String>,
+    /// Continue needs the owner to look at what the last worker did with its own logins.
+    pub needs_review: bool,
+    /// Why a new worker cannot start yet, other than a missing review.
+    pub blocked: Option<Blocked>,
+    /// Newest first.
+    pub runs: Vec<RunView>,
+    pub save: Option<SaveView>,
+    /// The project's checks on that save.
+    pub checks: Vec<CheckView>,
+    pub evidence: Vec<EvidenceView>,
+    /// What the current or next worker has not handled, oldest first.
+    pub waiting: Vec<MessageView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SaveView {
+    pub number: i64,
+    pub commit: String,
+    pub note: String,
+    pub at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckView {
+    pub name: String,
+    pub state: CheckState,
+    pub output: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EvidenceView {
+    pub claim: String,
+    pub method: String,
+    pub observed: String,
+    pub commit: String,
+    /// It is about the current save.
+    pub current: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessageView {
+    /// The delivery's ID.
+    pub id: i64,
+    /// One of the kinds in `orchard_core::delivery`.
+    pub kind: String,
+    /// The question it answers, or the check's name. Empty for the others.
+    pub about: String,
+    pub text: String,
+    pub author: String,
+    pub at: String,
+}
+
+/// A question as its worker or the Lead put it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Worded {
+    pub version: i64,
+    pub by_lead: bool,
+    pub wording: Wording,
+    /// The response ID of each option, in the same order.
+    pub responses: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequestView {
+    pub id: String,
+    pub project: String,
+    pub task: String,
+    pub phase: String,
+    pub kind: Kind,
+    pub state: State,
+    pub with_lead: bool,
+    /// The Lead's words when it passed the question up.
+    pub lead_note: Option<String>,
+    /// Why the owner has it and not the Lead, in plain words.
+    pub owner_because: Option<String>,
+    pub blocking: bool,
+    pub requested_scope: Option<String>,
+    pub section: Option<String>,
+    pub publication: i64,
+    pub revision: i64,
+    /// The worker's.
+    pub account: String,
+    pub asked_at: String,
+    /// The newest wording. The version is also how many there are.
+    pub worded: Worded,
+    /// The owner's answer. It holds whatever the Lead said.
+    pub decision: Option<Receipt>,
+    /// The Lead's answer, also after the owner replaced it. It decides nothing.
+    pub interpretation: Option<Receipt>,
+    /// The approval that closed it.
+    pub closed_by: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogLine {
+    pub n: i64,
+    pub generation: i64,
+    pub at: String,
+    pub kind: LogKind,
+    pub text: String,
+}
+
+/// Where a phase belongs. A Lead's has no task.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub project: String,
+    pub task: Option<String>,
+}
+
+/// What a Host that restarted has to look into before anything else.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Repair {
+    pub workers: Vec<Loose>,
+    /// Checks that wait or were running on the current save of an unfinished phase.
+    pub checks: Vec<LooseCheck>,
+    /// The commit each phase's branch has to point at, by phase.
+    pub branches: Vec<(String, String)>,
+    /// Questions a Lead has had for too long. See [`Store::hand_up_overdue`].
+    pub overdue: Vec<String>,
+    /// Projects whose Lead has questions it did not take yet. See [`Store::start_lead`].
+    pub leads: Vec<String>,
+}
+
+/// A worker that holds its phase and is not accounted for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Loose {
+    pub worker: Worker,
+    pub active: bool,
+    pub stopped: bool,
+    pub ended: bool,
+    pub process: Option<Process>,
+    /// The Host looked for edits after its last save.
+    pub edits_kept: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LooseCheck {
+    pub project: String,
+    pub commit: String,
+    pub name: String,
+}
+
+/// What changed since a cursor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Changes {
+    /// Pass it next time.
+    pub cursor: i64,
+    /// The cursor was missing or could not be placed, or something in the whole space changed,
+    /// such as an account. Load everything.
+    pub everything: bool,
+    pub tasks: Vec<String>,
+    pub projects: Vec<String>,
+}
+
+impl Store {
+    pub async fn accounts(&self, space: &str) -> Result<Vec<AccountView>> {
+        let rows: Vec<(String, String, String, String, bool)> = sqlx::query_as(
+            "SELECT id,name,kind,budget,balanced FROM accounts WHERE space=? ORDER BY id",
+        )
+        .bind(space)
+        .fetch_all(&self.0)
+        .await?;
+        let rows = rows.into_iter();
+        Ok(rows
+            .map(|(id, name, kind, budget, balanced)| AccountView {
+                id,
+                name,
+                kind: kind_named(&kind),
+                budget: budget_named(&budget),
+                balanced,
+            })
+            .collect())
+    }
+
+    pub async fn projects(&self, space: &str) -> Result<Vec<ProjectView>> {
+        let mut tx = self.0.begin().await?;
+        let rows = sqlx::query(
+            "SELECT j.*, (SELECT count(DISTINCT f.task) FROM phase_facts f WHERE f.space=j.space
+                AND f.project=j.id AND f.task IS NOT NULL AND f.accepted=0) AS open_tasks
+            FROM projects j WHERE j.space=? ORDER BY j.rowid",
+        )
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut projects = Vec::new();
+        for row in rows {
+            let id: String = row.try_get("id")?;
+            let lead = match row.try_get("lead_account")? {
+                Some(account) => lead(&mut tx, space, &id, account).await?,
+                None => None,
+            };
+            projects.push(ProjectView {
+                name: row.try_get("name")?,
+                repo: row.try_get("repo")?,
+                base: row.try_get("base")?,
+                checks: from_json(row.try_get("checks")?)?,
+                open_tasks: row.try_get("open_tasks")?,
+                lead,
+                id,
+            });
+        }
+        Ok(projects)
+    }
+
+    /// Every task of the space, newest change first.
+    pub async fn tasks(&self, space: &str) -> Result<Vec<TaskSummary>> {
+        let mut tx = self.0.begin().await?;
+        let mut tasks = summaries(&mut tx, space, None).await?;
+        tasks.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(b.id.cmp(&a.id)));
+        Ok(tasks)
+    }
+
+    pub async fn task(&self, space: &str, task: &str) -> Result<Option<TaskView>> {
+        let mut tx = self.0.begin().await?;
+        let mut found = summaries(&mut tx, space, Some(task)).await?;
+        let Some(summary) = found.pop() else {
+            return Ok(None);
+        };
+        let (outcome, snapshot): (String, String) =
+            sqlx::query_as("SELECT outcome,snapshot FROM tasks WHERE space=? AND id=?")
+                .bind(space)
+                .bind(task)
+                .fetch_one(&mut *tx)
+                .await?;
+        let revisions: Vec<(i64, String, String)> = sqlx::query_as(
+            "SELECT number,author,at FROM revisions WHERE space=? AND task=? ORDER BY number",
+        )
+        .bind(space)
+        .bind(task)
+        .fetch_all(&mut *tx)
+        .await?;
+        let text = revision(&mut tx, space, task, summary.revision).await?;
+        let text = text.unwrap_or_default();
+        let approved = summary.publication.as_ref().map(|p| p.revision);
+        let edit = match approved.filter(|approved| *approved != summary.revision) {
+            Some(approved) => {
+                let old = revision(&mut tx, space, task, approved).await?;
+                Some(compare(
+                    &old.unwrap_or_default(),
+                    &text,
+                    &cited(&summary.requests),
+                ))
+            }
+            None => None,
+        };
+        let open = summary.requests.iter().filter(|r| r.state == State::Open);
+        let closes = open.map(|request| request.id.clone()).collect();
+        let phases = phases(&mut tx, space, task).await?;
+        Ok(Some(TaskView {
+            summary,
+            outcome,
+            snapshot,
+            revisions: revisions
+                .into_iter()
+                .map(|(number, author, at)| Revision { number, author, at })
+                .collect(),
+            text,
+            edit,
+            closes,
+            phases,
+        }))
+    }
+
+    /// The text of one revision of a design.
+    pub async fn revision(&self, space: &str, task: &str, number: i64) -> Result<Option<String>> {
+        let mut tx = self.0.begin().await?;
+        revision(&mut tx, space, task, number).await
+    }
+
+    /// One question. Check its project before showing it to a Lead.
+    pub async fn request(&self, space: &str, request: &str) -> Result<Option<RequestView>> {
+        let mut tx = self.0.begin().await?;
+        let mut found = requests(&mut tx, space, None, Some(request)).await?;
+        Ok(found.pop())
+    }
+
+    /// Every wording of a question, oldest first. The first one is the worker's own.
+    pub async fn wordings(&self, space: &str, request: &str) -> Result<Vec<Worded>> {
+        let mut tx = self.0.begin().await?;
+        let mut found = worded(&mut tx, space, None, Some(request)).await?;
+        Ok(found.remove(request).unwrap_or_default())
+    }
+
+    pub async fn place(&self, space: &str, phase: &str) -> Result<Option<Place>> {
+        let found: Option<(String, Option<String>)> =
+            sqlx::query_as("SELECT project,task FROM phases WHERE space=? AND id=?")
+                .bind(space)
+                .bind(phase)
+                .fetch_optional(&self.0)
+                .await?;
+        Ok(found.map(|(project, task)| Place { project, task }))
+    }
+
+    /// Lines after number `after`, oldest first and at most `limit`.
+    pub async fn log_after(
+        &self,
+        space: &str,
+        phase: &str,
+        after: i64,
+        limit: i64,
+    ) -> Result<Vec<LogLine>> {
+        let rows: Vec<(i64, i64, String, String, String)> = sqlx::query_as(
+            "SELECT n,generation,at,kind,text FROM log_lines
+            WHERE space=? AND phase=? AND n>? ORDER BY n LIMIT ?",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(after)
+        .bind(limit.max(0))
+        .fetch_all(&self.0)
+        .await?;
+        let rows = rows.into_iter();
+        Ok(rows
+            .map(|(n, generation, at, kind, text)| LogLine {
+                n,
+                generation,
+                at,
+                kind: LogKind::named(&kind).unwrap_or(LogKind::Problem),
+                text,
+            })
+            .collect())
+    }
+
+    /// Everything a restarted Host has to settle in this space. It starts no worker by itself.
+    pub async fn repair(&self, space: &str) -> Result<Repair> {
+        let mut tx = self.0.begin().await?;
+        let rows = sqlx::query(
+            "SELECT w.*, r.process_group, r.process_started, r.ending IS NOT NULL AS ended,
+            r.aside_files IS NOT NULL AS edits_kept
+            FROM workers w JOIN runs r USING(space,phase,generation)
+            WHERE space=? AND state<>'replaced' AND (state='active' OR stopped=0
+                OR r.ending IS NULL OR (r.process_group IS NOT NULL AND r.aside_files IS NULL))
+            ORDER BY phase",
+        )
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?;
+        let workers = rows.iter().map(|row| {
+            let group: Option<i64> = row.try_get("process_group")?;
+            let started: Option<String> = row.try_get("process_started")?;
+            Ok(Loose {
+                worker: Worker {
+                    space: space.into(),
+                    phase: row.try_get("phase")?,
+                    generation: row.try_get("generation")?,
+                },
+                active: row.try_get::<&str, _>("state")? == "active",
+                stopped: row.try_get("stopped")?,
+                ended: row.try_get("ended")?,
+                process: group
+                    .zip(started)
+                    .map(|(group, started)| Process { group, started }),
+                edits_kept: row.try_get("edits_kept")?,
+            })
+        });
+        let workers = workers.collect::<Result<_>>()?;
+        let checks: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT DISTINCT c.project, c.files, c.name FROM checks c JOIN phase_facts f
+            ON f.space=c.space AND f.project=c.project AND f.files=c.files
+            WHERE c.space=? AND c.state IN ('waiting','running') AND f.accepted=0
+            ORDER BY c.rowid",
+        )
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?;
+        let branches = sqlx::query_as(
+            "SELECT phase,files FROM phase_facts WHERE space=? AND files IS NOT NULL
+            ORDER BY phase",
+        )
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?;
+        let overdue = sqlx::query_scalar(
+            "SELECT request FROM lead_queue WHERE space=? AND deadline<=unixepoch()
+            ORDER BY request",
+        )
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?;
+        let leads = sqlx::query_scalar(
+            "SELECT DISTINCT project FROM lead_queue WHERE space=? AND taken=0 ORDER BY project",
+        )
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?;
+        Ok(Repair {
+            workers,
+            checks: checks
+                .into_iter()
+                .map(|(project, commit, name)| LooseCheck {
+                    project,
+                    commit,
+                    name,
+                })
+                .collect(),
+            branches,
+            overdue,
+            leads,
+        })
+    }
+
+    /// What to load again, for the event stream. Pass the last cursor the client has.
+    pub async fn changes(&self, space: &str, after: Option<i64>) -> Result<Changes> {
+        let mut tx = self.0.begin().await?;
+        let cursor: i64 = sqlx::query_scalar("SELECT coalesce(max(seq),0) FROM changes")
+            .fetch_one(&mut *tx)
+            .await?;
+        let mut changes = Changes {
+            cursor,
+            everything: true,
+            tasks: Vec::new(),
+            projects: Vec::new(),
+        };
+        let Some(after) = after.filter(|after| (0..=cursor).contains(after)) else {
+            return Ok(changes);
+        };
+        let rows: Vec<(String, String)> =
+            sqlx::query_as("SELECT project,task FROM changes WHERE space=? AND seq>? ORDER BY seq")
+                .bind(space)
+                .bind(after)
+                .fetch_all(&mut *tx)
+                .await?;
+        changes.everything = rows.iter().any(|(p, t)| p.is_empty() && t.is_empty());
+        if !changes.everything {
+            for (project, task) in rows {
+                if task.is_empty() {
+                    changes.projects.push(project);
+                } else {
+                    changes.tasks.push(task);
+                }
+            }
+        }
+        Ok(changes)
+    }
+}
+
+/// Sections of the design that a recorded answer relies on.
+fn cited(requests: &[RequestView]) -> Vec<String> {
+    let answered = requests
+        .iter()
+        .filter(|r| r.decision.is_some() || r.interpretation.is_some());
+    answered.filter_map(|r| r.section.clone()).collect()
+}
+
+async fn revision(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    number: i64,
+) -> Result<Option<String>> {
+    sqlx::query_scalar("SELECT text FROM revisions WHERE space=? AND task=? AND number=?")
+        .bind(space)
+        .bind(task)
+        .bind(number)
+        .fetch_optional(tx)
+        .await
+}
+
+async fn lead(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+    account: String,
+) -> Result<Option<LeadView>> {
+    let Some(lead) = Lead::read(tx, space, project).await? else {
+        return Ok(None);
+    };
+    // The Host's own policy can still say no, so this leaves that out.
+    let open = RoutePolicy {
+        route: AccountKind::Codex.route(),
+        source_allowed: true,
+        provider_allowed: true,
+        data_allowed: true,
+        grant_active: true,
+        budget: Budget::NoLimit,
+        balanced: true,
+    };
+    let skip = lead.may_take(tx, open, lead.questions).await?.err();
+    let run = sqlx::query(
+        "SELECT r.*, 0 AS revision, w.stopped
+        FROM runs r JOIN workers w USING(space,phase,generation)
+        WHERE space=? AND phase=? ORDER BY generation DESC LIMIT 1",
+    )
+    .bind(space)
+    .bind(&lead.phase)
+    .fetch_optional(tx)
+    .await?;
+    Ok(Some(LeadView {
+        starts_itself: lead.allowed,
+        status: match lead.last {
+            LastRun::Working => LeadStatus::Working,
+            LastRun::Never | LastRun::Finished => LeadStatus::Idle,
+            LastRun::Limited | LastRun::Failed { .. } => LeadStatus::Stopped,
+        },
+        run: run.as_ref().map(RunView::from).transpose()?,
+        left: (QUESTIONS - lead.questions).max(0),
+        skip,
+        phase: lead.phase,
+        account,
+    }))
+}
+
+impl RunView {
+    fn from(row: &SqliteRow) -> Result<Self> {
+        let ending: Option<&str> = row.try_get("ending")?;
+        let reference: Option<String> = row.try_get("aside_ref")?;
+        let files: Option<i64> = row.try_get("aside_files")?;
+        Ok(Self {
+            generation: row.try_get("generation")?,
+            account: row.try_get("account")?,
+            publication: row.try_get("publication")?,
+            revision: row.try_get("revision")?,
+            base: row.try_get("base")?,
+            started_at: row.try_get("started_at")?,
+            ended_at: row.try_get("ended_at")?,
+            ending: ending.and_then(Ending::named),
+            detail: row.try_get("detail")?,
+            limited_until: row.try_get("limited_until")?,
+            set_aside: reference
+                .zip(files)
+                .map(|(reference, files)| SetAside { reference, files }),
+            stopped: row.try_get("stopped")?,
+        })
+    }
+}
+
+impl ResultView {
+    fn from(row: &SqliteRow) -> Result<Self> {
+        let decision = match row.try_get::<Option<&str>, _>("decision")? {
+            Some(decision) => Some(Decision {
+                accepted: decision == "accepted",
+                by: row.try_get("decided_by")?,
+                at: row.try_get("decided_at")?,
+                note: row.try_get("note")?,
+                despite_checks: row.try_get("despite_checks")?,
+            }),
+            None => None,
+        };
+        Ok(Self {
+            id: row.try_get("id")?,
+            commit: row.try_get("files")?,
+            publication: row.try_get("publication")?,
+            revision: row.try_get("revision")?,
+            summary: row.try_get("summary")?,
+            gaps: from_json(row.try_get("gaps")?)?,
+            at: row.try_get("at")?,
+            decision,
+        })
+    }
+}
+
+/// All tasks of a space, or one, with what a list shows of them.
+async fn summaries(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: Option<&str>,
+) -> Result<Vec<TaskSummary>> {
+    let rows = sqlx::query(
+        "SELECT t.id, t.project, j.name AS project_name, t.title, t.workflow,
+        (SELECT c.at FROM changes c WHERE c.space=t.space AND c.task=t.id) AS updated_at,
+        (SELECT max(r.number) FROM revisions r WHERE r.space=t.space AND r.task=t.id) AS latest,
+        b.number, b.revision, b.by, b.at
+        FROM tasks t JOIN projects j ON j.space=t.space AND j.id=t.project
+        LEFT JOIN publications b ON b.space=t.space AND b.task=t.id AND b.number=
+            (SELECT max(n.number) FROM publications n WHERE n.space=t.space AND n.task=t.id)
+        WHERE t.space=?1 AND (?2 IS NULL OR t.id=?2) ORDER BY t.rowid",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut phases = phase_summaries(tx, space, task).await?;
+    let mut asked: BTreeMap<String, Vec<RequestView>> = BTreeMap::new();
+    for request in requests(tx, space, task, None).await? {
+        asked.entry(request.task.clone()).or_default().push(request);
+    }
+    let tasks = rows.iter().map(|row| {
+        let id: String = row.try_get("id")?;
+        let publication = match row.try_get("number")? {
+            Some(number) => Some(Publication {
+                number,
+                revision: row.try_get("revision")?,
+                by: row.try_get("by")?,
+                at: row.try_get("at")?,
+            }),
+            None => None,
+        };
+        Ok(TaskSummary {
+            project: row.try_get("project")?,
+            project_name: row.try_get("project_name")?,
+            title: row.try_get("title")?,
+            workflow: row.try_get("workflow")?,
+            updated_at: row.try_get("updated_at")?,
+            revision: row.try_get("latest")?,
+            publication,
+            phases: phases.remove(&id).unwrap_or_default(),
+            requests: asked.remove(&id).unwrap_or_default(),
+            id,
+        })
+    });
+    tasks.collect()
+}
+
+/// The phases of each task, in order.
+async fn phase_summaries(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: Option<&str>,
+) -> Result<BTreeMap<String, Vec<PhaseSummary>>> {
+    let rows = sqlx::query(
+        "SELECT r.*, b.revision, w.stopped
+        FROM runs r JOIN workers w USING(space,phase,generation)
+        JOIN phases p ON p.space=r.space AND p.id=r.phase
+        JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
+        WHERE r.space=?1 AND p.task IS NOT NULL AND (?2 IS NULL OR p.task=?2)
+        AND r.generation=(SELECT max(n.generation) FROM workers n
+            WHERE n.space=r.space AND n.phase=r.phase)",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut runs = BTreeMap::new();
+    for row in &rows {
+        runs.insert(row.try_get::<String, _>("phase")?, RunView::from(row)?);
+    }
+    let rows = sqlx::query(
+        "SELECT r.*, b.revision FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
+        JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
+        WHERE r.space=?1 AND (?2 IS NULL OR p.task=?2) AND r.superseded=0 ORDER BY r.generation",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut results = BTreeMap::new();
+    for row in &rows {
+        results.insert(row.try_get::<String, _>("phase")?, ResultView::from(row)?);
+    }
+    let rows = sqlx::query(
+        "SELECT f.*, p.name FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
+        WHERE f.space=?1 AND f.task IS NOT NULL AND (?2 IS NULL OR f.task=?2) ORDER BY f.position",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(tx)
+    .await?;
+    let mut tasks: BTreeMap<String, Vec<PhaseSummary>> = BTreeMap::new();
+    for row in &rows {
+        let id: String = row.try_get("phase")?;
+        let phase = PhaseSummary {
+            name: row.try_get("name")?,
+            status: PhaseFacts::from(row)?.status,
+            run: runs.remove(&id),
+            result: results.remove(&id),
+            id,
+        };
+        tasks.entry(row.try_get("task")?).or_default().push(phase);
+    }
+    Ok(tasks)
+}
+
+/// The questions of a space, of one task, or just one, oldest first.
+async fn requests(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: Option<&str>,
+    request: Option<&str>,
+) -> Result<Vec<RequestView>> {
+    let mut words = worded(tx, space, task, request).await?;
+    let rows = sqlx::query(
+        "SELECT a.* FROM answers a JOIN requests r ON r.space=a.space AND r.id=a.request
+        WHERE r.space=?1 AND (?2 IS NULL OR r.task=?2) AND (?3 IS NULL OR r.id=?3)",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(request)
+    .fetch_all(&mut *tx)
+    .await?;
+    let (mut decisions, mut interpretations) = (BTreeMap::new(), BTreeMap::new());
+    for row in &rows {
+        let receipt = Receipt::from(row)?;
+        let said = if receipt.decision {
+            &mut decisions
+        } else {
+            &mut interpretations
+        };
+        said.insert(row.try_get::<String, _>("request")?, receipt);
+    }
+    let rows = sqlx::query(
+        "SELECT r.*, b.revision, t.project, n.account FROM requests r
+        JOIN publications b ON b.space=r.space AND b.task=r.task AND b.number=r.publication
+        JOIN tasks t ON t.space=r.space AND t.id=r.task
+        JOIN runs n ON n.space=r.space AND n.phase=r.phase AND n.generation=r.generation
+        WHERE r.space=?1 AND (?2 IS NULL OR r.task=?2) AND (?3 IS NULL OR r.id=?3)
+        ORDER BY r.rowid",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(request)
+    .fetch_all(tx)
+    .await?;
+    let requests = rows.iter().map(|row| {
+        let id: String = row.try_get("id")?;
+        let decision = decisions.remove(&id);
+        let newest = words.remove(&id).and_then(|mut all| all.pop());
+        Ok(RequestView {
+            project: row.try_get("project")?,
+            task: row.try_get("task")?,
+            phase: row.try_get("phase")?,
+            kind: kind_of(row)?,
+            state: match row.try_get("state")? {
+                "open" => State::Open,
+                "answered" if decision.is_some() => State::Decided,
+                "answered" => State::Interpreted,
+                _ => State::Closed,
+            },
+            with_lead: row.try_get("with_lead")?,
+            lead_note: row.try_get("lead_note")?,
+            owner_because: row.try_get("owner_because")?,
+            blocking: row.try_get("blocking")?,
+            requested_scope: row.try_get("requested_scope")?,
+            section: row.try_get("section")?,
+            publication: row.try_get("publication")?,
+            revision: row.try_get("revision")?,
+            account: row.try_get("account")?,
+            asked_at: row.try_get("asked_at")?,
+            worded: newest.expect("a question is saved with its wording"),
+            decision,
+            interpretation: interpretations.remove(&id),
+            closed_by: row.try_get("closed_by")?,
+            id,
+        })
+    });
+    requests.collect()
+}
+
+/// Every wording of those questions, oldest first, by question.
+async fn worded(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: Option<&str>,
+    request: Option<&str>,
+) -> Result<BTreeMap<String, Vec<Worded>>> {
+    let rows = sqlx::query(
+        "SELECT o.* FROM responses o JOIN requests r ON r.space=o.space AND r.id=o.request
+        WHERE r.space=?1 AND (?2 IS NULL OR r.task=?2) AND (?3 IS NULL OR r.id=?3)
+        ORDER BY o.position",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(request)
+    .fetch_all(&mut *tx)
+    .await?;
+    type Offered = (Vec<String>, Vec<(String, String)>);
+    let mut offered: BTreeMap<(String, i64), Offered> = BTreeMap::new();
+    for row in &rows {
+        let wording = (row.try_get("request")?, row.try_get("version")?);
+        let (ids, options) = offered.entry(wording).or_default();
+        ids.push(row.try_get("id")?);
+        options.push((row.try_get("label")?, row.try_get("consequence")?));
+    }
+    let rows = sqlx::query(
+        "SELECT w.* FROM wordings w JOIN requests r ON r.space=w.space AND r.id=w.request
+        WHERE r.space=?1 AND (?2 IS NULL OR r.task=?2) AND (?3 IS NULL OR r.id=?3)
+        ORDER BY w.version",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(request)
+    .fetch_all(tx)
+    .await?;
+    let mut found: BTreeMap<String, Vec<Worded>> = BTreeMap::new();
+    for row in &rows {
+        let request: String = row.try_get("request")?;
+        let version = row.try_get("version")?;
+        let (responses, options) = offered
+            .remove(&(request.clone(), version))
+            .unwrap_or_default();
+        found.entry(request).or_default().push(Worded {
+            version,
+            by_lead: row.try_get("by_lead")?,
+            wording: Wording::from(row, options)?,
+            responses,
+        });
+    }
+    Ok(found)
+}
+
+/// Rows of one task, grouped by the phase they belong to.
+async fn by_phase<T>(
+    tx: &mut SqliteConnection,
+    sql: &'static str,
+    (space, task): (&str, &str),
+    read: impl Fn(&SqliteRow) -> Result<T>,
+) -> Result<BTreeMap<String, Vec<T>>> {
+    let rows = sqlx::query(sql)
+        .bind(space)
+        .bind(task)
+        .fetch_all(tx)
+        .await?;
+    let mut found: BTreeMap<String, Vec<T>> = BTreeMap::new();
+    for row in &rows {
+        found
+            .entry(row.try_get("phase")?)
+            .or_default()
+            .push(read(row)?);
+    }
+    Ok(found)
+}
+
+const RUNS: &str = "SELECT r.*, b.revision, w.stopped
+    FROM runs r JOIN workers w USING(space,phase,generation)
+    JOIN phases p ON p.space=r.space AND p.id=r.phase
+    JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
+    WHERE r.space=?1 AND p.task=?2 ORDER BY r.generation DESC";
+
+const CHECKS: &str = "SELECT f.phase, json_extract(c.value,'$[0]') AS name, k.state, k.output
+    FROM phase_facts f JOIN projects j ON j.space=f.space AND j.id=f.project,
+    json_each(j.checks) c LEFT JOIN checks k ON k.space=f.space AND k.project=f.project
+        AND k.files=f.files AND k.name=json_extract(c.value,'$[0]')
+    WHERE f.space=?1 AND f.task=?2 AND f.files IS NOT NULL ORDER BY c.key";
+
+const EVIDENCE: &str = "SELECT e.*, s.files, f.files IS s.files AS current
+    FROM evidence e JOIN phase_facts f ON f.space=e.space AND f.phase=e.phase
+    JOIN saves s ON s.space=e.space AND s.phase=e.phase AND s.number=e.save
+    WHERE e.space=?1 AND f.task=?2 ORDER BY e.id";
+
+const WAITING: &str = "SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e.at
+    FROM deliveries d JOIN events e ON e.space=d.space AND e.seq=d.seq
+    JOIN phases p ON p.space=d.space AND p.id=d.phase
+    WHERE d.space=?1 AND p.task=?2 AND d.state IN ('pending','leased')
+    AND e.connection IS NULL AND e.kind IN ('decision','interpretation','note','design','check_changed')
+    ORDER BY d.seq";
+
+async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Vec<PhaseView>> {
+    let of = (space, task);
+    let mut runs = by_phase(tx, RUNS, of, RunView::from).await?;
+    let mut checks = by_phase(tx, CHECKS, of, CheckView::from).await?;
+    let mut evidence = by_phase(tx, EVIDENCE, of, EvidenceView::from).await?;
+    let mut waiting = by_phase(tx, WAITING, of, MessageView::from).await?;
+    let rows = sqlx::query(
+        "SELECT f.*, p.purpose, p.proof, p.read_only, p.skills, s.note AS save_note, s.at AS save_at,
+        w.state='fenced' AS fenced, w.own_logins, w.stopped, w.reviewed_by IS NOT NULL AS reviewed,
+        w.automatic, r.process_group IS NOT NULL AS had_process,
+        r.aside_files IS NOT NULL AS edits_kept,
+        (SELECT n.base FROM runs n WHERE n.space=f.space AND n.phase=f.phase
+            AND n.generation>f.redo_after ORDER BY n.generation LIMIT 1) AS started_from,
+        EXISTS (SELECT 1 FROM actions a WHERE a.space=f.space AND a.phase=f.phase
+            AND a.state='sent') AS unknown_outcome
+        FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
+        LEFT JOIN saves s ON s.space=f.space AND s.phase=f.phase AND s.number=f.save
+        LEFT JOIN workers w ON w.space=f.space AND w.phase=f.phase AND w.generation=f.generation
+        LEFT JOIN runs r ON r.space=f.space AND r.phase=f.phase AND r.generation=f.generation
+        WHERE f.space=? AND f.task=? ORDER BY f.position",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(tx)
+    .await?;
+    let phases = rows.iter().map(|row| {
+        let facts = PhaseFacts::from(row)?;
+        let id: String = row.try_get("phase")?;
+        let old = match row.try_get("fenced")? {
+            Some(true) => Some(fenced(row)?),
+            _ => None,
+        };
+        // A result or a question waits for the owner, not for another worker.
+        let old = old.filter(|_| matches!(facts.status, Status::Stopped | Status::Continue));
+        let started_from: Option<String> = row.try_get("started_from")?;
+        Ok(PhaseView {
+            purpose: row.try_get("purpose")?,
+            proof: row.try_get("proof")?,
+            read_only: row.try_get("read_only")?,
+            skills: from_json(row.try_get("skills")?)?,
+            base: started_from.or(facts.base),
+            needs_review: old.is_some_and(|old| old.own_logins && !old.reviewed),
+            blocked: old.and_then(|old| {
+                let reviewed = Fenced {
+                    reviewed: true,
+                    ..old
+                };
+                may_replace(reviewed, Disposition::EligibleForDispatch, true).err()
+            }),
+            runs: runs.remove(&id).unwrap_or_default(),
+            save: match facts.files {
+                Some(commit) => Some(SaveView {
+                    number: facts.save,
+                    commit,
+                    note: row.try_get("save_note")?,
+                    at: row.try_get("save_at")?,
+                }),
+                None => None,
+            },
+            checks: checks.remove(&id).unwrap_or_default(),
+            evidence: evidence.remove(&id).unwrap_or_default(),
+            waiting: waiting.remove(&id).unwrap_or_default(),
+            id,
+        })
+    });
+    phases.collect()
+}
+
+fn fenced(row: &SqliteRow) -> Result<Fenced> {
+    Ok(Fenced {
+        unknown_outcome: row.try_get("unknown_outcome")?,
+        own_logins: row.try_get("own_logins")?,
+        stopped: row.try_get("stopped")?,
+        reviewed: row.try_get("reviewed")?,
+        automatic: row.try_get("automatic")?,
+        had_process: row.try_get("had_process")?,
+        edits_kept: row.try_get("edits_kept")?,
+    })
+}
+
+impl CheckView {
+    fn from(row: &SqliteRow) -> Result<Self> {
+        // A check that was added to the project later did not run on this save.
+        let state: Option<&str> = row.try_get("state")?;
+        let output: Option<String> = row.try_get("output")?;
+        Ok(Self {
+            name: row.try_get("name")?,
+            state: state.map_or(CheckState::Waiting, CheckState::named),
+            output: output.unwrap_or_default(),
+        })
+    }
+}
+
+impl EvidenceView {
+    fn from(row: &SqliteRow) -> Result<Self> {
+        Ok(Self {
+            claim: row.try_get("claim")?,
+            method: row.try_get("method")?,
+            observed: row.try_get("observed")?,
+            commit: row.try_get("files")?,
+            current: row.try_get("current")?,
+        })
+    }
+}
+
+impl MessageView {
+    fn from(row: &SqliteRow) -> Result<Self> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            kind: row.try_get("kind")?,
+            about: row.try_get("key")?,
+            text: row.try_get("value")?,
+            author: row.try_get("author")?,
+            at: row.try_get("at")?,
+        })
+    }
+}
