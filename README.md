@@ -2,7 +2,9 @@
 
 An early local experiment in design-led engineering. One approval should survive retries, client changes and agent handoffs.
 
-You describe an outcome and approve a design. Agents on your own subscriptions do the work in phases, each in its own copy of your repository. You answer their questions, read the result with its checks, and accept it. Orchard then adds a branch to your repository. It never pushes, merges or publishes.
+You describe an outcome and approve a design. The coding agents you connect do the work in phases, each in its own copy of your repository. You answer their questions, read the result with its checks, and accept it. Orchard then adds a branch to your repository. It never pushes, merges or publishes.
+
+An agent can run on a plan or on an API key. Only plans work so far.
 
 ## Try it
 

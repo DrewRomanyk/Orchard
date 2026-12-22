@@ -98,6 +98,19 @@ Each has a permissive license. In the whole dependency tree, every package offer
 - **Rust:** axum, hyper, hyper-util, http-body-util, tokio (MIT). futures-util, getrandom, hmac, serde, serde_json, sha2, sqlx, tempfile, signal-hook, rustix (MIT or Apache-2.0).
 - **Web:** react, react-dom. For building and testing: vite, @playwright/test, typescript, and the types packages (MIT, except Playwright and TypeScript with Apache-2.0).
 
+## Drew's answers on 2026-12-22
+
+None of this is built yet.
+
+- **Decision 1: yes, and without the limit of 10.** The Lead judges when to pass a question or a struggling worker up.
+- **Decision 2: the Lead should handle small edits.** The unreliable comparison has to be solved first.
+- **The first task is fine, but the UI comes first.** Drew finds it not good enough and wants more mocks, with Codex, Claude, T3 Code and Chrome as inspiration. They may change the contracts.
+- **Linux** is needed too.
+- **Agents on an API key count as much as those on a plan.**
+- **pnpm, not npm.** It was pinned at first, removed while there was no JavaScript package, and should have come back with the web client.
+
+Decisions 3 to 7 were explained again and are still open.
+
 ## Decisions for Drew
 
 1. **A question may start the Lead by itself** on Codex or Antigravity once you turn a Lead on for a project, for up to 10 questions without an action from you. Its runs are not reviewed one by one. It writes only its notes, but it can read a copy of the project. On Antigravity its web search is blocked now. The proposal is in [decision 003](decisions/003-dispatch.md#a-question-may-start-the-project-lead). Claude never. This is a new exception to decision 003, based on your answer that questions go to the Lead first. Say so if you want a tap for that too.
