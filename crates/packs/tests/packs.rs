@@ -79,15 +79,25 @@ fn the_packs_in_this_repository_load() {
             "engineering/council-review"
         ]
     );
-    for name in ["engineering/decide-a-design", "engineering/council-review"] {
-        let workflow = engineering.snapshot(name).unwrap().workflow;
-        assert!(workflow.phases.iter().all(|p| p.read_only), "{name}");
-    }
-    // The council skill tells its reader to organize reviewers, so no reviewer gets it.
     let council = engineering.snapshot("engineering/council-review").unwrap();
     for phase in council.workflow.phases {
+        assert!(phase.read_only, "{}", phase.name);
+        // The council skill tells its reader to organize reviewers, so no reviewer gets it.
         let organizes = phase.skills.iter().any(|skill| skill == "council");
         assert_eq!(organizes, phase.name == "Resolve", "{}", phase.name);
+        // Neither reviewer may see what the other one said.
+        let evidence = Some(vec!["Check the evidence".to_owned()]);
+        let reviews = phase.name.starts_with("Challenge");
+        let expected = if reviews { evidence } else { None };
+        assert_eq!(phase.earlier_results, expected, "{}", phase.name);
+    }
+    let decide = engineering.snapshot("engineering/decide-a-design").unwrap();
+    for phase in decide.workflow.phases {
+        let last = phase.name == "Recommend";
+        assert_eq!(phase.read_only, !last, "{}", phase.name);
+        // The design skill tells its reader to recommend one option, which is for the last phase.
+        let picks = phase.skills.iter().any(|skill| skill == "design");
+        assert_eq!(picks, last, "{}", phase.name);
     }
     assert_eq!(engineering.lead_skill(), None);
     let lead = orchard.lead_skill().unwrap();

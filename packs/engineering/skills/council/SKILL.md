@@ -3,6 +3,8 @@ name: council
 description: "Use when explicitly asked for council review or several independent perspectives on a consequential decision. Skip routine single reviews."
 ---
 
+If you were given finished reviews to combine, assign nobody. Reproduce, merge and report as below.
+
 Pin the same revision and decision for every reviewer. Check authorized delegation, provider restrictions, data boundaries and cost before assigning work. Use independent read-only reviewers when available. If unavailable, explain the limit and offer a clearly labeled single review. Never invent votes or treat one agent adopting multiple voices as independent.
 
 Assign distinct risks such as product fit, correctness under failure and maintainability. Ask each reviewer for the strongest counterexample, supporting evidence and the condition that would change their mind. Collect judgments before sharing conclusions. Reproduce material findings and merge duplicates.
