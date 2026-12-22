@@ -39,13 +39,14 @@ Started 2026-12-21 22:20. Each builder commits only to its own branch and report
 | Runner and agent adapters | `mvp/runner` | Claude Opus 5.6 | `9ca93e16-f834-4938-88d7-7109363e5e26` |
 | Packs, workflows, extensions | `mvp/packs` | Claude Opus 5.6 | `3b60e5f5-d3ed-4cad-ab77-c483f1a3d67c` |
 | Web client | `mvp/web` | Claude Opus 5.6 | `677edc4b-5fcd-4d97-b27e-81dd22bc9e92` |
+| Host, stage 1 of 2, started 22:45 | `mvp/host` | Claude Opus 5.6 | see the T3 thread "Host · HTTP, sign-in, MCP bridge, then the join" |
 
 The full thread ID is `thread:delegated-task:command%3Amcp%3Ac5dfad11-ba78-4643-925c-55fb93522f62%3Adelegate-task%3A` followed by the ending.
 
 ## Next steps, in order
 
 1. Done: [Neon's plan findings](reviews/mvp.md) are in the plan, the contract and the builders' briefs.
-2. Build the Host and the MCP bridge on `mvp/host`.
+2. Host stage 1 is running. Stage 2 joins the store, runner, packs and web once they are merged. Continue the same thread for it.
 3. Merge each piece after its checks and a review by Astra or Neon.
 4. The journey over real HTTP with a stand-in worker, killed at the worst moments.
 5. A small real run with Codex, and one with Antigravity as the Lead, on a throwaway repository.
