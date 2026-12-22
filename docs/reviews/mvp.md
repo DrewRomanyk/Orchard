@@ -175,3 +175,13 @@ New, none of them blocking trusted repositories: files that a check makes undele
 The new parts held: ending leftover processes cannot reach the owner's programs in a normal session, removal follows no links, and the repository route tells strangers nothing.
 
 Not covered: real agents, the page in a browser (read only), filling the disk.
+
+## Last look, at `4e66398`
+
+### Correctness by Astra (gpt-6.3-astra, high): incomplete
+
+**Astra gave no verdict.** OpenAI's safety filter stopped the run as possible security work. We did not send the same request again. The Lead saved what Astra had left behind and ran its reproductions.
+
+- **Confirmed fixed:** all 21 repeated probes and 17 journeys passed, so the three must-fix items of the recheck are closed. In a fresh council, the second reviewer finds no trace of the first review.
+- **New, seen by the Lead too:** a Start from an old screen still works after an earlier read-only result was replaced at the same commit. The next worker is then also handed evidence of the withdrawn result. After delivery under a second name, the phase still shows the first one.
+- **Not reached:** a full reading of the difference, and most of the page.
