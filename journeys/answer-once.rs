@@ -1526,7 +1526,8 @@ async fn a_lead_cannot_decide_or_permit_or_leave_its_project() -> Result<()> {
     assert_eq!(finished, Finished::NotSaved(Progress::WrongRole));
     let attached = team.one.attach(&lead, "", "", "").await?;
     assert_eq!(attached, Attached::WrongRole);
-    team.one.grant("home", &lead.phase, "comment").await?;
+    let granted = team.one.grant(tap(), &lead.phase, "comment").await?;
+    assert_eq!(granted, refused(Refusal::Missing));
     let act = team.one.act(&lead, "comment", "Hi").await?;
     assert_eq!(act, Act::NoGrant, "a Lead acts nowhere outside");
     for tapped in [

@@ -2,6 +2,8 @@ use sqlx::{Executor, Result, Sqlite};
 
 use crate::{
     Store,
+    commands::{Refusal, Tap, Tapped},
+    values::{PhaseFacts, json},
     workers::{Worker, is_active},
 };
 
@@ -15,6 +17,8 @@ pub enum Act {
     Landed(i64, String),
     /// A person chose to go on without knowing. It is never sent again.
     Abandoned(i64),
+    /// Another action of this phase may or may not have happened. Settle that one first.
+    OutcomeFirst,
     NoGrant,
     Fenced,
 }
@@ -29,26 +33,47 @@ pub enum Outcome<'a> {
 }
 
 impl Store {
-    /// Allow a phase one kind of outside action. Repeating this changes nothing.
-    pub async fn grant(&self, space: &str, phase: &str, kind: &str) -> Result<()> {
-        sqlx::query("INSERT INTO grants(space,phase,kind) VALUES (?,?,?) ON CONFLICT DO NOTHING")
-            .bind(space)
-            .bind(phase)
-            .bind(kind)
-            .execute(&self.0)
-            .await?;
-        Ok(())
+    /// The owner allows a phase one kind of outside action. A repeat of an earlier tap changes
+    /// nothing, so it cannot bring back what was revoked since.
+    pub async fn grant(&self, tap: Tap<'_>, phase: &str, kind: &str) -> Result<Tapped<()>> {
+        let sql = "INSERT INTO grants(space,phase,kind) VALUES (?,?,?) ON CONFLICT DO NOTHING";
+        self.change_grant(tap, "grant", sql, phase, kind).await
     }
 
     /// Stops every action of this kind that is not yet marked sent.
-    pub async fn revoke(&self, space: &str, phase: &str, kind: &str) -> Result<bool> {
-        let revoked = sqlx::query("DELETE FROM grants WHERE space=? AND phase=? AND kind=?")
-            .bind(space)
+    pub async fn revoke(&self, tap: Tap<'_>, phase: &str, kind: &str) -> Result<Tapped<()>> {
+        let sql = "DELETE FROM grants WHERE space=? AND phase=? AND kind=?";
+        self.change_grant(tap, "revoke", sql, phase, kind).await
+    }
+
+    async fn change_grant(
+        &self,
+        tap: Tap<'_>,
+        change: &str,
+        sql: &'static str,
+        phase: &str,
+        kind: &str,
+    ) -> Result<Tapped<()>> {
+        let what = json(&(change, phase, kind));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+            return Ok(earlier.into());
+        }
+        let facts = PhaseFacts::read(&mut tx, tap.space, phase).await?;
+        // A Lead has no outside actions.
+        let Some(facts) = facts.filter(|facts| facts.task.is_some()) else {
+            return Ok(Refusal::Missing.into());
+        };
+        sqlx::query(sql)
+            .bind(tap.space)
             .bind(phase)
             .bind(kind)
-            .execute(&self.0)
+            .execute(&mut *tx)
             .await?;
-        Ok(revoked.rows_affected() == 1)
+        tap.record(&mut tx, &what, phase, Some(&facts.project))
+            .await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
     }
 
     /// The only way to an outside effect. Asks for permission and marks the action sent.
@@ -76,9 +101,7 @@ impl Store {
             });
         }
         let granted: bool = sqlx::query_scalar(
-            // A Lead has no outside actions, whatever was granted.
-            "SELECT EXISTS (SELECT 1 FROM grants g JOIN phases p ON p.space=g.space AND p.id=g.phase
-            WHERE g.space=? AND g.phase=? AND g.kind=? AND p.task IS NOT NULL)",
+            "SELECT EXISTS (SELECT 1 FROM grants WHERE space=? AND phase=? AND kind=?)",
         )
         .bind(space)
         .bind(phase)
@@ -87,6 +110,9 @@ impl Store {
         .await?;
         if !granted {
             return Ok(Act::NoGrant);
+        }
+        if has_unknown_outcome(&mut *tx, space, phase).await? {
+            return Ok(Act::OutcomeFirst);
         }
         // Sending again takes a new ID, so a late result of the earlier send cannot settle it.
         let id = sqlx::query_scalar(

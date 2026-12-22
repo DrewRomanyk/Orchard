@@ -136,6 +136,18 @@ impl Host {
         })
     }
 
+    pub async fn grant(&self, space: &str, phase: &str, kind: &str) -> Result<()> {
+        self.ready(space, phase).await?;
+        let number = TAPS.fetch_add(1, Ordering::Relaxed);
+        let tap = Tap {
+            space,
+            owner: "drew",
+            request: &format!("grant {} {number}", std::process::id()),
+        };
+        done(self.store.grant(tap, phase, kind).await?);
+        Ok(())
+    }
+
     pub async fn save(
         &self,
         worker: &Worker,

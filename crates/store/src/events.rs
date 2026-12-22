@@ -198,6 +198,10 @@ impl Store {
     }
 
     /// Subscribe a phase to an artifact, starting from a cursor the Host gave out.
+    ///
+    /// The cursor must come from [`Store::snapshot`] of the same space and artifact. This does
+    /// not check that. One from another snapshot can be later than changes nobody showed here,
+    /// and the phase then misses them.
     pub async fn watch(
         &self,
         space: &str,

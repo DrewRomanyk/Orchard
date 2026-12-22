@@ -439,6 +439,7 @@ struct Reached {
     redelivered: usize,
     late: usize,
     resent: usize,
+    held_back: usize,
     crashed: usize,
     by_itself: usize,
     asked: usize,
@@ -591,7 +592,7 @@ async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
                 };
                 match act {
                     Act::Send(id) => {
-                        assert!(active && !expected.open.contains_key(&id));
+                        assert!(active && expected.open.is_empty());
                         let landed = pick.below(2) == 0;
                         if landed {
                             *expected.landed.entry(content.into()).or_default() += 1;
@@ -600,6 +601,11 @@ async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
                         expected.open.insert(id, landed);
                     }
                     Act::Unknown(id) => assert!(active && expected.open.contains_key(&id)),
+                    Act::OutcomeFirst => {
+                        assert!(active && !expected.open.is_empty());
+                        assert!(!expected.landed.contains_key(content));
+                        reached.held_back += 1;
+                    }
                     Act::Landed(..) => assert!(active && expected.landed[content] == 1),
                     Act::Fenced => assert!(!active),
                     other => panic!("{other:?}"),
@@ -679,13 +685,22 @@ async fn random_orders_lose_nothing_and_repeat_nothing() -> Result<()> {
         redelivered,
         late,
         resent,
+        held_back,
         crashed,
         by_itself,
         asked,
         over_limit,
         moved_to_claude,
     } = reached;
-    let handoffs = [replaced, blocked, redelivered, late, resent, crashed];
+    let handoffs = [
+        replaced,
+        blocked,
+        redelivered,
+        late,
+        resent,
+        held_back,
+        crashed,
+    ];
     let comments = [by_itself, asked, over_limit, moved_to_claude];
     for times in handoffs.into_iter().chain(comments) {
         assert!(times >= 20, "{reached:?}");

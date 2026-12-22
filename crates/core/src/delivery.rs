@@ -60,8 +60,8 @@ pub struct Delivery {
 /// One line of a digest. Only repeated results of the same check share a line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
-    /// The first delivery on this line.
-    pub id: i64,
+    /// Every delivery on this line, each with its result at the same place in `values`.
+    pub ids: Vec<i64>,
     pub connection: Option<String>,
     pub artifact: String,
     pub kind: String,
@@ -77,18 +77,21 @@ pub struct Line {
 }
 
 pub fn digest(deliveries: &[Delivery]) -> Vec<Line> {
-    let mut lines: Vec<(&Delivery, Vec<String>)> = Vec::new();
+    let mut lines: Vec<(&Delivery, Vec<i64>, Vec<String>)> = Vec::new();
     for d in deliveries {
-        let line = lines.iter_mut().find(|(first, _)| same_check(first, d));
+        let line = lines.iter_mut().find(|(first, ..)| same_check(first, d));
         match line {
-            Some((_, values)) => values.push(d.value.clone()),
-            None => lines.push((d, vec![d.value.clone()])),
+            Some((_, ids, values)) => {
+                ids.push(d.id);
+                values.push(d.value.clone());
+            }
+            None => lines.push((d, vec![d.id], vec![d.value.clone()])),
         }
     }
     let lines = lines.into_iter();
     lines
-        .map(|(first, values)| Line {
-            id: first.id,
+        .map(|(first, ids, values)| Line {
+            ids,
             connection: first.connection.clone(),
             artifact: first.artifact.clone(),
             kind: first.kind.clone(),
@@ -126,8 +129,10 @@ impl Interest {
     }
 
     pub fn wants(&self, kind: &str, required: bool) -> bool {
+        // A resync tells one phase that it missed something. It says nothing to another.
         self.kind == kind
             && !addressed(kind)
+            && kind != RESYNC
             && (required || !self.required_only || kind != CHECK_CHANGED)
     }
 }
@@ -207,6 +212,7 @@ mod tests {
         };
         assert!(merged.wants("merged", false));
         assert!(Interest::all("check_changed").wants("check_changed", false));
+        assert!(!Interest::all(RESYNC).wants(RESYNC, true), "it is private");
     }
 
     #[test]
@@ -249,7 +255,7 @@ mod tests {
             required: false,
             ..first.clone()
         };
-        let lines = digest(&[
+        let mut deliveries = [
             comment.clone(),
             first,
             comment,
@@ -259,7 +265,17 @@ mod tests {
             check("ci", "h2", "ui", "fail"),
             check("ci", "h1", "unit", "fail"),
             check("ci", "h1", "ui", "pass"),
-        ]);
+        ];
+        for (id, delivery) in (1..).zip(&mut deliveries) {
+            delivery.id = id;
+        }
+        let lines = digest(&deliveries);
+        let ids: Vec<_> = lines.iter().map(|line| &*line.ids).collect();
+        let alone: [&[i64]; 6] = [&[3], &[4], &[5], &[6], &[7], &[8]];
+        assert_eq!(
+            (&ids[..2], &ids[2..]),
+            (&[&[1][..], &[2, 9]][..], &alone[..])
+        );
         let values: Vec<_> = lines.iter().map(|line| line.values.join(", ")).collect();
         assert_eq!(values[..2], ["fail", "fail, pass"]);
         assert_eq!(values[2..], ["fail"; 6]);

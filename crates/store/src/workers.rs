@@ -379,6 +379,9 @@ pub(crate) async fn save_in(
         phase,
         generation,
     } = worker;
+    let Some(number) = after.checked_add(1) else {
+        return Ok(Progress::OutOfOrder);
+    };
     let latest = latest_save(&mut *tx, space, phase).await?;
     if after != latest.map_or(0, |(number, _)| number) {
         let repeated: bool = sqlx::query_scalar(
@@ -387,7 +390,7 @@ pub(crate) async fn save_in(
         )
         .bind(space)
         .bind(phase)
-        .bind(after + 1)
+        .bind(number)
         .bind(generation)
         .bind(files)
         .bind(&list)
@@ -395,7 +398,7 @@ pub(crate) async fn save_in(
         .fetch_one(&mut *tx)
         .await?;
         return Ok(if repeated {
-            Progress::Saved(after + 1)
+            Progress::Saved(number)
         } else {
             Progress::OutOfOrder
         });
@@ -408,7 +411,7 @@ pub(crate) async fn save_in(
     )
     .bind(space)
     .bind(phase)
-    .bind(after + 1)
+    .bind(number)
     .bind(generation)
     .bind(files)
     .bind(&list)
@@ -431,7 +434,7 @@ pub(crate) async fn save_in(
         }
     }
     expect_checks(tx, space, phase, files).await?;
-    Ok(Progress::Saved(after + 1))
+    Ok(Progress::Saved(number))
 }
 
 /// The phase an order is for, if it is still what was on screen and work may go on there.
