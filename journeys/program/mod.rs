@@ -591,6 +591,7 @@ pub fn start(task: &Value, name: &str) -> (String, Value) {
         "publication": task["design"]["publication"]["number"],
         "generation": phase["run"]["generation"].as_i64().unwrap_or(0),
         "baseCommit": phase["baseCommit"],
+        "earlier": phase["earlier"],
         "waiting": waiting(phase),
     });
     (format!("/api/phases/{}/start", text(&phase["id"])), body)

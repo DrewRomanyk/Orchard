@@ -52,6 +52,7 @@
       "history": [],
       "checks": [],
       "evidence": [],
+      "earlier": [],
       "waiting": [],
       "baseCommit": "a4576e12c3d4"
     },
@@ -68,6 +69,7 @@
       "history": [],
       "checks": [],
       "evidence": [],
+      "earlier": [],
       "waiting": [],
       "blockedBy": "Build has to be accepted first."
     }

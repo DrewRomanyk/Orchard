@@ -61,6 +61,8 @@ pub struct Shown<'a> {
     pub set_aside: Option<&'a str>,
     /// They say they looked at what it did with its own logins.
     pub reviewed: bool,
+    /// The accepted results of earlier phases that the next worker is told about.
+    pub earlier: &'a [String],
     /// The messages that waited for the next worker. See [`crate::PhaseView::waiting`].
     pub waiting: &'a [i64],
 }
@@ -128,7 +130,9 @@ pub enum Progress {
 impl Store {
     /// Start the phase's first worker, on the owner's tap. `base` is the exact commit it starts
     /// from. After the first phase that has to be the one the previous phase was accepted at.
-    /// `waiting` are the messages it will get, as shown. See [`crate::PhaseView::waiting`].
+    /// `earlier` are the accepted results it will be told about, and `waiting` the messages it will
+    /// get, as shown. See [`crate::PhaseView::waiting`]. Only the Host knows the workflow, so it
+    /// makes sure that none is missing. Here every one of them must still stand.
     ///
     /// Only this, [`Store::resume`], [`Store::replace`] and the project's Lead make a worker.
     pub async fn start(
@@ -136,14 +140,16 @@ impl Store {
         tap: Tap<'_>,
         phase: &str,
         base: &str,
+        earlier: &[String],
         waiting: &[i64],
         order: Order<'_>,
     ) -> Result<Tapped<Handed>> {
         let waiting: BTreeSet<_> = waiting.iter().copied().collect();
+        let earlier: BTreeSet<_> = earlier.iter().map(String::as_str).collect();
         let what = json(&(
             ("start", phase, base),
             (order.account, order.publication),
-            &waiting,
+            (&earlier, &waiting),
         ));
         // RETURNING answers before the commit, so commit here. Otherwise a worker whose commit
         // failed would look real.
@@ -156,7 +162,8 @@ impl Store {
             Err(refusal) => return Ok(refusal.into()),
         };
         let expected = facts.base.as_deref().unwrap_or(base);
-        let seen = sees_waiting(&mut tx, tap.space, phase, &waiting).await?;
+        let seen = sees_waiting(&mut tx, tap.space, phase, &waiting).await?
+            && still_stand(&mut tx, tap.space, phase, &earlier).await?;
         if facts.status != Status::Ready || expected != base || !seen {
             return Ok(Refusal::Outdated.into());
         }
@@ -193,6 +200,7 @@ impl Store {
         order: Order<'_>,
     ) -> Result<Tapped<Handed>> {
         let waiting: BTreeSet<_> = shown.waiting.iter().copied().collect();
+        let earlier: BTreeSet<_> = shown.earlier.iter().map(String::as_str).collect();
         let what = json(&(
             ("resume", phase, order.account, order.publication),
             (
@@ -201,7 +209,7 @@ impl Store {
                 shown.save,
                 shown.set_aside,
                 shown.reviewed,
-                &waiting,
+                (&earlier, &waiting),
             ),
         ));
         let mut tx = self.write().await?;
@@ -229,7 +237,8 @@ impl Store {
         let current = facts.save == shown.save
             && facts.started_from.as_deref() == Some(shown.base)
             && aside.flatten().as_deref() == shown.set_aside
-            && sees_waiting(&mut tx, tap.space, phase, &waiting).await?;
+            && sees_waiting(&mut tx, tap.space, phase, &waiting).await?
+            && still_stand(&mut tx, tap.space, phase, &earlier).await?;
         if !current {
             return Ok(Refusal::Outdated.into());
         }
@@ -536,6 +545,32 @@ async fn sees_waiting(
         }
     }
     Ok(named == messages)
+}
+
+/// Whether each of these is still the accepted result of a phase before this one.
+async fn still_stand(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+    results: &BTreeSet<&str>,
+) -> Result<bool> {
+    for result in results {
+        let stands: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM results r
+            JOIN phases q ON q.space=r.space AND q.id=r.phase
+            JOIN phases p ON p.space=q.space AND p.task=q.task AND p.position>q.position
+            WHERE p.space=? AND p.id=? AND r.id=? AND r.decision='accepted' AND r.superseded=0)",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(*result)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !stands {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The phase an order is for, if it is still what was on screen and work may go on there.

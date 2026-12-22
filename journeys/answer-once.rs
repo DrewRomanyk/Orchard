@@ -442,7 +442,9 @@ impl Team {
     }
 
     async fn start(&self, phase: &str) -> Result<Worker> {
-        let started = self.one.start(tap(), phase, "base", &[], on("codex", 1));
+        let started = self
+            .one
+            .start(tap(), phase, "base", &[], &[], on("codex", 1));
         Ok(done(started.await?).worker)
     }
 
@@ -458,6 +460,7 @@ impl Team {
             save: view.save.map_or(0, |save| save.number),
             set_aside: aside.map(|aside| &*aside.reference),
             reviewed: false,
+            earlier: &[],
             waiting: &waiting,
         };
         let order = on("codex", publication);
@@ -525,7 +528,7 @@ impl Team {
     async fn complete(&self, phase: &str, base: &str, files: &str) -> Result<String> {
         let started = self
             .one
-            .start(tap(), phase, base, &[], on("codex", 1))
+            .start(tap(), phase, base, &[], &[], on("codex", 1))
             .await?;
         let result = self.finish(&done(started).worker, 0, files).await?;
         done(self.decide(&result, files, ACCEPT, "").await?);
@@ -957,7 +960,7 @@ async fn an_approval_stops_work_and_outdates_results_and_leaves_finished_phases(
     team.complete(build, "base", "c1").await?;
     let started = team
         .one
-        .start(tap(), review, "c1", &[], on("codex", 1))
+        .start(tap(), review, "c1", &[], &[], on("codex", 1))
         .await?;
     let reviewer = done(started).worker;
     let other_task = team.new_task(&team.project).await?;
@@ -1014,6 +1017,7 @@ async fn an_approval_stops_work_and_outdates_results_and_leaves_finished_phases(
         save: 0,
         set_aside: None,
         reviewed: false,
+        earlier: &[],
         waiting: &[],
     };
     let old = team
@@ -1142,7 +1146,7 @@ async fn a_result_is_accepted_for_the_commit_on_screen_or_goes_back_with_a_note(
 
     // The next phase starts from the accepted commit and from nothing else.
     let review = &team.phases[1];
-    let start = |base, order| team.one.start(tap(), review, base, &[], order);
+    let start = |base, order| team.one.start(tap(), review, base, &[], &[], order);
     assert_eq!(
         start("c1", on("codex", 1)).await?,
         refused(Refusal::Outdated)
@@ -1210,6 +1214,17 @@ async fn only_the_newest_of_two_results_for_one_commit_can_be_decided() -> Resul
     assert_eq!(accept(&newest, 2).await?, outdated);
     state("answered").await?;
     assert_eq!(accept(&newest, 2).await?, Tapped::Done(()));
+
+    // The next worker is told about the result that stands, and all of them have one commit.
+    let start = async |earlier: &String| {
+        let (review, earlier) = (&team.phases[1], std::slice::from_ref(earlier));
+        let order = on("codex", 2);
+        (team.one.start(tap(), review, "c1", earlier, &[], order)).await
+    };
+    for old in [&sent_back, &replaced] {
+        assert_eq!(start(old).await?, refused(Refusal::Outdated));
+    }
+    done(start(&newest).await?);
     Ok(())
 }
 
@@ -1243,7 +1258,7 @@ async fn nothing_starts_before_an_approval_or_against_the_accounts_limits() -> R
     let phase = &team.phases_of(&draft).await?[0];
     let early = team
         .one
-        .start(tap(), phase, "base", &[], on("codex", 0))
+        .start(tap(), phase, "base", &[], &[], on("codex", 0))
         .await?;
     let not_approved = Refusal::PhaseBlocked(Blocker::NotApproved);
     assert_eq!(early, refused(not_approved));
@@ -1252,11 +1267,11 @@ async fn nothing_starts_before_an_approval_or_against_the_accounts_limits() -> R
     done(team.approve(tap(), &draft, 1, 0, &[]).await?);
 
     let later = &team.phases[1];
-    let start = |order| team.one.start(tap(), later, "base", &[], order);
+    let start = |order| team.one.start(tap(), later, "base", &[], &[], order);
     let too_early = Refusal::PhaseBlocked(Blocker::PreviousPhase);
     assert_eq!(start(on("codex", 1)).await?, refused(too_early));
 
-    let start = |order| team.two.start(tap(), phase, "base", &[], order);
+    let start = |order| team.two.start(tap(), phase, "base", &[], &[], order);
     let denied = refused(Refusal::Handoff(Blocked::Denied));
     let by_host = Order {
         policy: DENIED,
@@ -1273,7 +1288,7 @@ async fn nothing_starts_before_an_approval_or_against_the_accounts_limits() -> R
     };
     let elsewhere = team
         .one
-        .start(own, phase, "base", &[], on("codex", 1))
+        .start(own, phase, "base", &[], &[], on("codex", 1))
         .await?;
     assert_eq!(elsewhere, refused(Refusal::Missing));
     let (a, b) = tokio::try_join!(start(on("claude", 1)), start(on("claude", 1)))?;
@@ -1447,7 +1462,7 @@ async fn accepting_past_a_check_that_did_not_pass_needs_the_owner_to_say_so() ->
     let review = &team.phases[1];
     let started = team
         .one
-        .start(tap(), review, "c1", &[], on("codex", 1))
+        .start(tap(), review, "c1", &[], &[], on("codex", 1))
         .await?;
     let result = team.finish(&done(started).worker, 0, "c2").await?;
     assert_eq!(team.decide(&result, "c2", ACCEPT, "").await?, refusal);
@@ -1501,7 +1516,7 @@ async fn reopening_a_phase_sends_later_phases_back_to_its_new_commit() -> Result
     let built = team.complete(build, "base", "c1").await?;
     let started = team
         .one
-        .start(tap(), review, "c1", &[], on("codex", 1))
+        .start(tap(), review, "c1", &[], &[], on("codex", 1))
         .await?;
     let reviewer = done(started).worker;
     let running = team.reopen(&built, "Again").await?;
@@ -1666,6 +1681,7 @@ async fn a_process_is_recorded_stopped_and_its_edits_kept_before_another_follows
         save: 1,
         set_aside: Some(&left.reference),
         reviewed: false,
+        earlier: &[],
         waiting: &[],
     };
     for stale in [
@@ -1701,7 +1717,12 @@ async fn a_worker_with_its_own_logins_needs_a_look_before_continue() -> Result<(
         reach: Reach::OwnLogins,
         ..on("claude", 1)
     };
-    let worker = done(team.one.start(tap(), build, "base", &[], order).await?).worker;
+    let worker = done(
+        team.one
+            .start(tap(), build, "base", &[], &[], order)
+            .await?,
+    )
+    .worker;
     assert!(!team.phase(build).await?.needs_review, "it still works");
     let id = team.ask_as(&worker, 0, &asking("A?")).await?;
     team.one.confirm_stopped(&worker).await?;
@@ -1723,6 +1744,7 @@ async fn a_worker_with_its_own_logins_needs_a_look_before_continue() -> Result<(
         save: 1,
         set_aside: None,
         reviewed,
+        earlier: &[],
         waiting: &waiting,
     };
     let resume = |shown| team.one.resume(tap(), build, shown, on("codex", 1));
@@ -1990,6 +2012,7 @@ async fn a_crash_during_a_tap_leaves_the_whole_change_or_none_of_it() -> Result<
                 save: 0,
                 set_aside: None,
                 reviewed: false,
+                earlier: &[],
                 waiting: &[],
             };
             let request = format!("resume {phase}");
@@ -2224,7 +2247,9 @@ async fn a_lead_cannot_decide_or_permit_or_leave_its_project() -> Result<()> {
     ] {
         assert_eq!(tapped, refused(Refusal::Missing));
     }
-    let start = team.one.start(tap(), &lead.phase, "x", &[], on("codex", 0));
+    let start = team
+        .one
+        .start(tap(), &lead.phase, "x", &[], &[], on("codex", 0));
     assert_eq!(start.await?, refused(Refusal::Missing));
     let hash = "c".repeat(64);
     team.one.admit(&lead, &hash).await?;
@@ -2425,7 +2450,9 @@ async fn a_question_skips_a_lead_that_may_not_start_and_says_why() -> Result<()>
         set_budget(&team.one, "codex", budget).await?;
         let task = team.new_task(project).await?;
         let phase = team.phases_of(&task).await?.remove(0);
-        let started = team.one.start(tap(), &phase, "base", &[], on("claude", 1));
+        let started = team
+            .one
+            .start(tap(), &phase, "base", &[], &[], on("claude", 1));
         let id = team
             .ask_as(&done(started.await?).worker, 0, &asking("?"))
             .await?;
@@ -3089,7 +3116,9 @@ async fn a_restart_finds_a_worker_whose_start_was_cut_short() -> Result<()> {
         for pauses in 0..60 {
             let task = team.new_task(&team.project).await?;
             let phase = team.phases_of(&task).await?.remove(0);
-            let start = team.one.start(tap(), &phase, "base", &[], on("codex", 1));
+            let start = team
+                .one
+                .start(tap(), &phase, "base", &[], &[], on("codex", 1));
             let finished = cut_short(pauses, start).await.is_some();
             // The write that was cut short can still be on its way, so ask each of them first.
             let repair = async || {
@@ -3451,7 +3480,10 @@ async fn reopening_leaves_nothing_of_the_work_it_discards_to_answer() -> Result<
             };
             let built = team.complete(build, "base", "c1").await?;
             let order = |publication| on("codex", publication);
-            let started = team.one.start(tap(), review, "c1", &[], order(1)).await?;
+            let started = team
+                .one
+                .start(tap(), review, "c1", &[], &[], order(1))
+                .await?;
             let id = team
                 .ask_as(&done(started).worker, 0, &asking("On c1?"))
                 .await?;
@@ -3523,11 +3555,11 @@ async fn continue_names_the_commit_it_starts_from() -> Result<()> {
     let order = on("codex", 1);
     let started = team
         .one
-        .start(named("go"), review, "c1", &[], order)
+        .start(named("go"), review, "c1", &[], &[], order)
         .await?;
     let conflict = team
         .two
-        .start(named("go"), review, "c2", &[], order)
+        .start(named("go"), review, "c2", &[], &[], order)
         .await?;
     assert_eq!(conflict, refused(Refusal::Conflict), "not the same tap");
     team.stopped(&done(started).worker, Ending::Failed).await?;
@@ -3537,6 +3569,7 @@ async fn continue_names_the_commit_it_starts_from() -> Result<()> {
         save: 0,
         set_aside: None,
         reviewed: false,
+        earlier: &[],
         waiting: &[],
     };
     done(team.reopen(&built, "Ramps").await?);
@@ -3799,7 +3832,7 @@ async fn a_start_names_every_message_the_worker_will_get() -> Result<()> {
     let start = async |waiting: &[i64]| {
         let start = team
             .one
-            .start(tap(), build, "base", waiting, on("codex", 1));
+            .start(tap(), build, "base", &[], waiting, on("codex", 1));
         Ok::<_, sqlx::Error>(once_or(start.await?))
     };
     let say = async |text| {
@@ -3857,6 +3890,7 @@ async fn a_start_names_every_message_the_worker_will_get() -> Result<()> {
                 save,
                 set_aside: None,
                 reviewed: false,
+                earlier: &[],
                 waiting,
             };
             assert!(save == 0 || team.phase(phase).await?.save.unwrap().commit == files);
@@ -3901,6 +3935,7 @@ async fn a_check_result_that_arrives_late_does_not_refuse_a_continue() -> Result
         save: 1,
         set_aside: None,
         reviewed: false,
+        earlier: &[],
         waiting: &seen,
     };
     done(team.one.note_now(tap(), build, "Hm", 1, None).await?);
@@ -4000,7 +4035,9 @@ async fn reopening_names_the_later_work_it_discards() -> Result<()> {
     let outdated = Err(Refusal::Outdated);
     let untouched = team.after(&built).await?;
     // It saves, and stops.
-    let started = team.one.start(tap(), review, "c1", &[], on("codex", 1));
+    let started = team
+        .one
+        .start(tap(), review, "c1", &[], &[], on("codex", 1));
     let worker = done(started.await?).worker;
     team.one.save(&worker, saving(0, "r1")).await?;
     team.one.fence(&worker).await?;

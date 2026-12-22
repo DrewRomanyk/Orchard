@@ -72,6 +72,7 @@
         }
       ],
       "evidence": [],
+      "earlier": [],
       "waiting": [],
       "branch": "orchard/keep-unfinished-edits-build",
       "baseCommit": "08cba06d1f4e",
@@ -104,6 +105,7 @@
       "history": [],
       "checks": [],
       "evidence": [],
+      "earlier": [],
       "waiting": [],
       "blockedBy": "Build has to be accepted first."
     }

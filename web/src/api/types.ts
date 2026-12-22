@@ -165,6 +165,8 @@ export interface Phase {
   /** Required checks on the current save. A check with no result yet has none. */
   checks: Check[];
   evidence: Evidence[];
+  /** The accepted results of earlier phases that its next worker is told about, as its workflow says. */
+  earlier: Id[];
   result?: PhaseResult;
   /** Whether the owner's repository has `branch` with the accepted result. Absent before one is. */
   delivery?: Delivery;
@@ -543,6 +545,8 @@ export interface Start extends Command {
   generation: number;
   /** The commit it would start from, as shown. */
   baseCommit: string;
+  /** What the next worker gets, as shown. */
+  earlier: Id[];
   waiting: Id[];
 }
 

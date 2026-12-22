@@ -150,6 +150,7 @@ sent! {
         history: Vec<Run>,
         checks: Vec<Check>,
         evidence: Vec<Evidence>,
+        earlier: Vec<Id>,
         waiting: Vec<Message>,
         ;
         blocked_by: String,
@@ -431,6 +432,7 @@ received! {
         publication: i64,
         generation: i64,
         base_commit: String,
+        earlier: Vec<Id>,
         waiting: Vec<Id>,
     }
 
@@ -440,6 +442,7 @@ received! {
         publication: i64,
         generation: i64,
         base_commit: String,
+        earlier: Vec<Id>,
         waiting: Vec<Id>,
         reviewed: bool,
         save: i64,

@@ -65,6 +65,7 @@
         }
       ],
       "evidence": [],
+      "earlier": [],
       "waiting": [],
       "branch": "orchard/package-skills-build",
       "baseCommit": "66714c6e02ab",
@@ -102,6 +103,7 @@
       "history": [],
       "checks": [],
       "evidence": [],
+      "earlier": [],
       "waiting": [],
       "blockedBy": "Build has to be accepted first."
     }

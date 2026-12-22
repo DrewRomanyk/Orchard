@@ -4,7 +4,7 @@ use orchard_core::AccountKind;
 use std::path::Path;
 
 use orchard_packs::{Pack, Skill, Snapshot, Workflow, load_packs};
-use orchard_store::{AccountView, TaskView, Worker};
+use orchard_store::{AccountView, PhaseSummary, PhaseView, ResultView, TaskView, Worker};
 
 use super::{Orchard, Reply, SPACE, nothing_here, show};
 use crate::{
@@ -178,18 +178,32 @@ fn made_by(id: &str, accounts: &[AccountView]) -> MadeBy {
 
 const UNKNOWN_MODEL: &str = "Unknown. Orchard did not choose one, and the tool did not say.";
 
-/// The accepted results that a phase may know, by the names in its workflow or all.
+/// The earlier phases whose accepted results a phase is told about, by the names in its workflow
+/// or all. The owner's tap names these results, so nothing else may decide what is told.
+pub fn told_about<'a>(
+    view: &'a TaskView,
+    position: usize,
+    snapshot: &'a Snapshot,
+) -> impl Iterator<Item = (&'a PhaseSummary, &'a PhaseView, &'a ResultView)> {
+    let named = &snapshot.workflow.phases[position].earlier_results;
+    let before = view.summary.phases.iter().zip(&view.phases).take(position);
+    let before =
+        before.filter(move |(line, _)| named.as_ref().is_none_or(|n| n.contains(&line.name)));
+    before.filter_map(|(line, full)| {
+        let result = line.result.as_ref();
+        let accepted = |r: &&ResultView| r.decision.as_ref().is_some_and(|d| d.accepted);
+        Some((line, full, result.filter(accepted)?))
+    })
+}
+
+/// What a brief says about each of them.
 fn earlier(
     view: &TaskView,
     position: usize,
     snapshot: &Snapshot,
     accounts: &[AccountView],
 ) -> Vec<EarlierResult> {
-    let named = &snapshot.workflow.phases[position].earlier_results;
-    let before = view.summary.phases.iter().zip(&view.phases).take(position);
-    let before = before.filter(|(line, _)| named.as_ref().is_none_or(|n| n.contains(&line.name)));
-    let results = before.filter_map(|(line, full)| {
-        let result = line.result.as_ref()?;
+    let results = told_about(view, position, snapshot).map(|(line, full, result)| {
         let run = full.runs.iter().find(|r| r.generation == result.generation);
         let about = full.evidence.iter().filter(|e| e.commit == result.commit);
         let claims = about.map(|one| Claim {
@@ -203,7 +217,7 @@ fn earlier(
             name: check.name.clone(),
             state: show::check_state(check.state),
         });
-        Some(EarlierResult {
+        EarlierResult {
             phase: line.name.clone(),
             by: made_by(run.map_or("unknown", |run| &run.account), accounts),
             base_commit: full.base.clone(),
@@ -216,7 +230,7 @@ fn earlier(
                 .filter(|_| full.save.as_ref().is_some_and(is_saved))
                 .collect(),
             left_out,
-        })
+        }
     });
     results.collect()
 }

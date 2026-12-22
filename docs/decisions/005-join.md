@@ -26,8 +26,8 @@ A start of the Host finishes these for the last one and starts no agent. It list
 | `POST /api/projects/:id/lead/stop` | `generation` | |
 | `POST /api/tasks/:id/design` | `after` | `text` |
 | `POST /api/tasks/:id/approve` | `newest` `publication` `closes` `stops` `outdates` | `revision` |
-| `POST /api/phases/:id/start` | `publication` `generation` `baseCommit` `waiting` | `accountId` |
-| `POST /api/phases/:id/continue` | `publication` `generation` `baseCommit` `waiting` `save` `setAside` | `accountId` `reviewed` |
+| `POST /api/phases/:id/start` | `publication` `generation` `baseCommit` `earlier` `waiting` | `accountId` |
+| `POST /api/phases/:id/continue` | `publication` `generation` `baseCommit` `earlier` `waiting` `save` `setAside` | `accountId` `reviewed` |
 | `POST /api/phases/:id/stop` | `generation` | |
 | `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text` |
 | `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` | `decision` `despiteChecks` `note` |
@@ -40,6 +40,8 @@ A start of the Host finishes these for the last one and starts no agent. It list
 | `POST /api/accounts/:id/budget` | `was` | `budget` |
 
 Four of these are compared by the Host and not by the store: `git` and the first phase's `baseCommit` with the repository itself, `fingerprint` with the pack on disk, and `branch` with the two names that the page offers. The owner's words go to one worker, so a note and an answer name the one on screen and whether it was at work. What an account may spend is not on the list, because the store applies the present setting to every start. `waiting` leaves out the results of checks, which may come in at any time and never refuse a tap. Signing in and out carry nothing.
+
+**What a worker is told is on that list too.** A brief holds the approved design, the earlier results, the last save and the messages, and the tap that starts the worker names each of them. `earlier` are the accepted results that the workflow lets this phase know. A review leaves no files, so a replaced result can have the same commit, and only its ID tells the two apart. The Host knows the workflow and compares the whole list. The store makes sure in its transaction that each of them still stands. The rest of a task never changes after it was made. Three things may differ from the screen, because nobody decides them: how the checks of an earlier result ended, which commands this computer has, and for a Lead the newest files of the project and Orchard's own skill.
 
 **A branch of somebody else stays as it is.** Orchard makes its branch if there is none, also when it was there before and is gone, and moves it only from the commit that Orchard left there. Anything else in the way is named on the page. The owner can clear it and try again, or have the commit added under `orchard-<task>-<phase>-<result>`, a name that also works beside a branch called `orchard`. The next result of that phase tries the usual name first. Trying again is about one result. The sweep every minute covers all of them and uses only the usual names.
 

@@ -129,6 +129,7 @@ pub fn phase() -> Phase {
         history: vec![],
         checks: vec![],
         evidence: vec![],
+        earlier: vec![],
         waiting: vec![],
         blocked_by: None,
         branch: None,
@@ -411,12 +412,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "Start",
             json!({"requestId": "1", "accountId": "a", "publication": 1, "generation": 0,
-            "baseCommit": "c0", "waiting": ["m1"]}),
+            "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"]}),
         ),
         (
             "Continue",
             json!({"requestId": "1", "accountId": "a", "publication": 1,
-            "generation": 1, "baseCommit": "c0", "waiting": ["m1"], "reviewed": true, "save": 1, "setAside": "refs/x"}),
+            "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "reviewed": true, "save": 1, "setAside": "refs/x"}),
         ),
         (
             "Reopen",

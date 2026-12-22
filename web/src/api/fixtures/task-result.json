@@ -93,6 +93,7 @@
           "current": false
         }
       ],
+      "earlier": [],
       "waiting": [],
       "branch": "orchard/refuse-late-saves-build",
       "baseCommit": "3934f32c11de",
@@ -137,6 +138,7 @@
       "history": [],
       "checks": [],
       "evidence": [],
+      "earlier": [],
       "waiting": [],
       "blockedBy": "Build has to be accepted first."
     }

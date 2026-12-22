@@ -257,6 +257,7 @@ impl Visitor {
             publication: 1,
             generation: 0,
             base_commit: phase.base_commit.clone().unwrap_or_default(),
+            earlier: vec![],
             waiting: vec![],
         };
         self.orchard.start(&self.owner, &phase.id, start).await?;

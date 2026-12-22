@@ -366,7 +366,7 @@ export class Mock {
       phaseDetails: flow.phases.map((p, i) => ({
         id: `${id}-${i}`, taskId: id, name: p.name, purpose: p.purpose, proof: p.proof, readOnly: p.readOnly, status: "blocked", baseMoved: false, needsReview: false,
         blockedBy: i === 0 ? "The design is not approved yet." : `${flow.phases[i - 1]!.name} has to be accepted first.`,
-        history: [], checks: [], evidence: [], waiting: [],
+        history: [], checks: [], evidence: [], earlier: [], waiting: [],
       })),
     };
     this.world.texts.set(id, new Map([[1, body.design]]));
@@ -535,6 +535,7 @@ export class Mock {
       if (b.generation !== (phase.run?.generation ?? 0)) throw outdated("Another worker already took this over.");
       if (b.baseCommit !== phase.baseCommit) throw outdated("It would start from another commit now.");
       if (!["ready", "stopped", "continue"].includes(phase.status)) throw outdated("This phase is already past that.");
+      if (earlier(task, phase).sort().join() !== [...b.earlier].sort().join()) throw outdated("An earlier phase has another result now.");
       unseen(phase.waiting, b.waiting);
       if ("reviewed" in b) {
         if (b.save !== (phase.save?.number ?? 0) || b.setAside !== phase.run?.setAside?.ref) throw outdated("The last worker left something newer than what was on your screen.");
@@ -692,7 +693,12 @@ function summary(task: Task): TaskSummary {
   return { id, projectId, title, workflow, updatedAt, phases: task.phaseDetails.map((p) => ({ id: p.id, name: p.name, status: p.status })) };
 }
 
-const full = (task: Task): Task => ({ ...task, ...summary(task) });
+/** Every workflow here tells a phase about all the accepted results before it. */
+const earlier = (task: Task, phase: Phase): string[] =>
+  task.phaseDetails.slice(0, task.phaseDetails.indexOf(phase)).flatMap((p) => (p.result?.decision?.kind === "accepted" ? [p.result.id] : []));
+
+const full = (task: Task): Task =>
+  ({ ...task, ...summary(task), phaseDetails: task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p) })) });
 
 async function read(req: IncomingMessage): Promise<unknown> {
   let text = "";

@@ -91,6 +91,7 @@
         }
       ],
       "evidence": [],
+      "earlier": [],
       "waiting": [],
       "branch": "orchard/replay-approval-build",
       "baseCommit": "97d003d5e6f7",
@@ -123,6 +124,7 @@
       "history": [],
       "checks": [],
       "evidence": [],
+      "earlier": [],
       "waiting": [],
       "blockedBy": "Build has to be accepted first."
     }

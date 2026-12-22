@@ -142,7 +142,7 @@ impl Desk {
         let phase = &self.phases[phase];
         let started = self
             .one
-            .start(tap(), phase, base, &[], Self::order(1))
+            .start(tap(), phase, base, &[], &[], Self::order(1))
             .await?;
         Ok(done(started).worker)
     }
@@ -283,6 +283,7 @@ async fn a_lead_hears_what_became_of_each_question() -> Result<()> {
                     save: 1,
                     set_aside: None,
                     reviewed: false,
+                    earlier: &[],
                     waiting: &waiting,
                 };
                 let order = Desk::order(1);
@@ -422,6 +423,7 @@ async fn an_accepted_commit_is_owed_until_the_owner_has_it() -> Result<()> {
         save: 1,
         set_aside: None,
         reviewed: false,
+        earlier: &[],
         waiting: &desk.waiting(&build).await?,
     };
     let next = desk.one.resume(tap(), &build, shown, Desk::order(1));

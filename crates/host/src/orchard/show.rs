@@ -75,6 +75,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         author: revision.author.clone(),
         at: revision.at.clone(),
     });
+    let snapshot = brief::snapshot(view);
     Task {
         summary: summary(design),
         outcome: view.outcome.clone(),
@@ -100,7 +101,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             }),
         },
         phase_details: (0..view.phases.len())
-            .map(|position| phase(view, position, around))
+            .map(|position| phase(view, position, snapshot.as_ref().ok(), around))
             .collect(),
         requests: (design.requests.iter())
             .map(|request| self::request(request, around))
@@ -114,7 +115,12 @@ pub fn base(view: &store::TaskView, position: usize, around: &Around) -> Option<
     known.or_else(|| around.head.clone().filter(|_| position == 0))
 }
 
-fn phase(view: &store::TaskView, position: usize, around: &Around) -> Phase {
+fn phase(
+    view: &store::TaskView,
+    position: usize,
+    snapshot: Option<&packs::Snapshot>,
+    around: &Around,
+) -> Phase {
     let (line, full) = (&view.summary.phases[position], &view.phases[position]);
     let first = view.phases[0].base.as_ref();
     let mut runs = full.runs.iter().map(|one| Run {
@@ -181,6 +187,11 @@ fn phase(view: &store::TaskView, position: usize, around: &Around) -> Phase {
         result: line.result.as_ref().map(result),
         delivery: (line.status == Status::Done && !full.read_only)
             .then(|| delivery(branch_name(&view.summary, position), line, around)),
+        // Nothing starts from a workflow that cannot be read.
+        earlier: (snapshot.into_iter())
+            .flat_map(|snapshot| brief::told_about(view, position, snapshot))
+            .map(|(.., result)| result.id.clone())
+            .collect(),
         waiting: full.waiting.iter().map(message).collect(),
         handoff_blocked: full.blocked.map(|why| blocked(why).into()),
     }

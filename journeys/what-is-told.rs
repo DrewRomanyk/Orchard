@@ -417,9 +417,105 @@ fn trying_again_is_one_tap_for_one_result() {
     assert_eq!(there, first);
 }
 
-/// Calls a tool as the agent of the first worker of a phase would. The agent itself hangs.
+/// The owner takes an accepted result back. No later phase has done anything yet.
+fn reopen(orchard: &Orchard, view: &Value, name: &str) -> Value {
+    let done = phase(view, name);
+    let body = json!({
+        "resultId": done["result"]["id"], "publication": 1, "undoes": [], "closes": [],
+        "saves": [], "note": "That was wrong. Look again.",
+    });
+    orchard.tap(&at(done, "reopen"), &body)
+}
+
+const EVIDENCE: &str = "Check the evidence";
+const BEHAVIOR: &str = "Challenge the behavior";
+
+/// The steps of a reviewer that reads the messages, saves, claims this and proposes its result.
+fn reviews(claims: &[&str]) -> String {
+    let claims = claims.iter().map(|claim| claims_now(claim));
+    format!(
+        "call take_messages {{}}\ncall save_progress {{\"note\": \"Read it\", \"handled\": \
+         \"$ids\"}}\n{}call finish_phase {{\"summary\": \"Read it all\", \"gaps\": []}}\nfinish\n",
+        claims.collect::<String>()
+    )
+}
+
+fn claims_now(claim: &str) -> String {
+    let evidence = json!({ "claim": claim, "method": "Read it", "observed": "One case" });
+    format!("call attach_evidence {evidence}\n")
+}
+
+/// A review of the evidence with these runs. Every other reviewer hangs.
+fn a_review(runs: &[String]) -> (Place, Orchard, String) {
+    let place = Place::new();
+    let runs = (1..).zip(runs);
+    let runs = runs.map(|(n, steps)| format!("== run {n}\n{steps}\n"));
+    place.script("check-the-evidence", &runs.collect::<String>());
+    place.script("default", "hang\n");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task_with(&project, "Quiet hours", "engineering/council-review");
+    (place, orchard, task)
+}
+
+/// A review leaves no files, so its replacement has the same commit. The next worker must not
+/// start on a result that the owner never saw.
+#[test]
+fn a_start_is_for_the_earlier_results_on_screen() {
+    let (place, orchard, task) = a_review(&[reviews(&[])]);
+    let script = format!("== run 1\nhang\n== run 2\n{}", reviews(&[]));
+    place.script("challenge-the-behavior", &script);
+    let accept = |name: &str| {
+        orchard.until_status(&task, name, "result");
+        orchard.accept(&task, name, false)
+    };
+    let replaced = |view: &Value| {
+        reopen(&orchard, view, EVIDENCE);
+        orchard.until_status(&task, EVIDENCE, "continue");
+        orchard.resume(&task, EVIDENCE);
+        accept(EVIDENCE)
+    };
+    let result = |view: &Value| phase(view, EVIDENCE)["result"]["id"].clone();
+
+    orchard.start_phase(&task, EVIDENCE);
+    let one = accept(EVIDENCE);
+    let (path, old) = start(&one, BEHAVIOR);
+    let two = replaced(&one);
+    let (_, new) = start(&two, BEHAVIOR);
+    assert_ne!(result(&one), result(&two));
+    assert_eq!(new["earlier"], json!([result(&two)]));
+    let mut as_new = old.clone();
+    as_new["earlier"] = new["earlier"].clone();
+    assert_eq!(as_new, new, "nothing else tells them apart");
+    let mut none = new.clone();
+    none["earlier"] = json!([]);
+    for stale in [&old, &none] {
+        assert_eq!(orchard.refused(&path, stale).0, 409, "{stale}");
+    }
+    assert!(phase(&orchard.task(&task), BEHAVIOR)["run"].is_null());
+
+    // The same for a worker that goes on where another one ended.
+    orchard.tap(&path, &new);
+    let stop = at(phase(&two, BEHAVIOR), "stop");
+    orchard.tap(&stop, &json!({ "generation": 1 }));
+    let stopped = orchard.until_status(&task, BEHAVIOR, "stopped");
+    let (path, old) = resume(&stopped, BEHAVIOR);
+    let three = replaced(&stopped);
+    let (_, new) = resume(&three, BEHAVIOR);
+    assert_eq!(new["earlier"], json!([result(&three)]));
+    assert_eq!(orchard.refused(&path, &old).0, 409);
+    orchard.tap(&path, &new);
+
+    // The second reviewer is not told about the first review, so its Start does not name that.
+    let view = accept(BEHAVIOR);
+    let (_, third) = start(&view, "Challenge the design");
+    assert_eq!(third["earlier"], json!([result(&three)]));
+}
+
+/// Calls a tool as the agent of a phase's newest worker would. The agent itself hangs.
 fn call(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<Value, String> {
-    let run = format!("private/runs/{}-1/secret/token", text(&phase["id"]));
+    let (id, generation) = (text(&phase["id"]), &phase["run"]["generation"]);
+    let run = format!("private/runs/{id}-{generation}/secret/token");
     let path = place.data().join(run);
     let began = Instant::now();
     while !path.is_file() {
@@ -742,7 +838,7 @@ fn an_approval_names_the_newest_revision_that_was_on_screen() {
 fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
     let one = match field {
         "waiting" => json!("m99"),
-        "outdates" | "undoes" => json!("r99"),
+        "outdates" | "undoes" | "earlier" => json!("r99"),
         "closes" => json!({ "id": "q99", "version": 1 }),
         "stops" => json!({ "phaseId": "p99", "generation": 1 }),
         "saves" => json!({ "phaseId": "p99", "number": 1 }),
