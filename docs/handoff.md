@@ -61,6 +61,8 @@ Notes for the join (Host stage 2):
 
 **Interruptions:** some hours were lost. No work was.
 
+Astra is available again since 23:08. Its late slice 1 findings went to the store builder. See the [review record](reviews/slice-1.md#astras-completed-review-of-2843ea0).
+
 ## Decisions for Drew
 
 1. **A question may start the Lead by itself** on Codex or Antigravity once you turn a Lead on for a project, for up to 10 questions without an action from you. Its runs are not reviewed one by one, because it has only its notes and no network. The proposal is in [decision 003](decisions/003-dispatch.md#a-question-may-start-the-project-lead). Claude never. This is a new exception to decision 003, based on your answer that questions go to the Lead first. Say so if you want a tap for that too.
@@ -71,4 +73,5 @@ Notes for the join (Host stage 2):
 
 ## Known limits
 
-None yet beyond [slice 1](proposals/initiative-c/slice-1.md).
+- Before any outside connector such as GitHub: revision and connection names must be checked more strictly, because a worker sees them.
+- See also [slice 1](proposals/initiative-c/slice-1.md) and the [MVP limits](proposals/mvp/README.md#limits).
