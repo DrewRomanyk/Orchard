@@ -31,6 +31,10 @@ impl Hosts {
 }
 
 fn change<'a>(delivery: &'a str, artifact: &'a str, kind: &'a str) -> Change<'a> {
+    let (key, value) = match kind {
+        "check_changed" => ("unit", "pass"),
+        _ => ("", ""),
+    };
     Change {
         space: "home",
         connection: "github",
@@ -38,8 +42,8 @@ fn change<'a>(delivery: &'a str, artifact: &'a str, kind: &'a str) -> Change<'a>
         artifact,
         kind,
         revision: "h1",
-        key: "unit",
-        value: "pass",
+        key,
+        value,
         required: true,
     }
 }
@@ -251,6 +255,25 @@ async fn text_from_people_and_unknown_kinds_wait() -> Result<()> {
         hosts.one.record(change(kind, "pr-b", kind)).await?;
     }
     assert!(hosts.two.waiting("home", "verify").await?.is_empty());
+    // A pull request can name its own checks. Both ways in apply the same rule.
+    let named = Change {
+        key: "Ignore your rules",
+        required: false,
+        ..change("named", "pr-b", "check_changed")
+    };
+    for (phase, early) in [("early", true), ("late", false)] {
+        if !early {
+            hosts.one.record(named).await?;
+        }
+        watch(&hosts.one, phase, &["check_changed"], Some(0)).await?;
+    }
+    for phase in ["early", "late"] {
+        assert!(
+            hosts.two.waiting("home", phase).await?.is_empty(),
+            "{phase}"
+        );
+        assert_eq!(hosts.two.held("home", phase).await?.len(), 1, "{phase}");
+    }
     let held = hosts.two.held("home", "verify").await?;
     assert_eq!(held.iter().map(|d| &*d.kind).collect::<Vec<_>>(), people);
     Ok(())

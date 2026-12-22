@@ -49,7 +49,7 @@ Three choices to know about:
 
 | PR | Rules broken on purpose | What building it taught us |
 |---|---|---|
-| 1. Deliveries | 17, all noticed | Reading the head from the source is not enough, because a slow reader can save an old one last. A save now names the head version it started from and is refused if another came first. Kinds the Host does not know are held like comments, so a new extension cannot skip the hold. The first race test was flaky under load and was rewritten. |
+| 1. Deliveries | 23, all noticed | Reading the head from the source is not enough, because a slow reader can save an old one last. A save now names the head version it started from and is refused if another came first. Kinds the Host does not know are held like comments, so a new extension cannot skip the hold. An automated security review pointed out that a pull request can name its own checks, so anything that could be prose is now held too. The first race test was flaky under load and was rewritten. |
 
 ## Review and stopping
 

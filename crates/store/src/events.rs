@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use orchard_core::delivery::{HEAD_CHANGED, Interest, RESYNC, host_only, states_a_fact};
+use orchard_core::delivery::{Content, HEAD_CHANGED, Interest, RESYNC, host_only};
 use sqlx::{FromRow, Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::Store;
@@ -204,7 +204,7 @@ impl Store {
                     .await?;
             let head = head.unwrap_or_default();
             let seq = host_event(&mut tx, space, artifact, RESYNC, &head).await?;
-            deliver(&mut tx, space, phase, seq, RESYNC).await?;
+            deliver(&mut tx, space, phase, seq).await?;
             tx.commit().await?;
             return Ok(Watch::CurrentState);
         };
@@ -219,7 +219,7 @@ impl Store {
         .await?;
         for (seq, kind, required) in missed {
             if interests.iter().any(|i| i.wants(&kind, required)) {
-                deliver(&mut tx, space, phase, seq, &kind).await?;
+                deliver(&mut tx, space, phase, seq).await?;
             }
         }
         tx.commit().await?;
@@ -295,19 +295,26 @@ async fn route(
         })
         .collect();
     for phase in phases {
-        deliver(tx, space, &phase, seq, kind).await?;
+        deliver(tx, space, &phase, seq).await?;
     }
     Ok(())
 }
 
-async fn deliver(
-    tx: &mut SqliteConnection,
-    space: &str,
-    phase: &str,
-    seq: i64,
-    kind: &str,
-) -> Result<()> {
-    let state = if states_a_fact(kind) {
+/// Decide from what was recorded, so every path to a worker applies the same check.
+async fn deliver(tx: &mut SqliteConnection, space: &str, phase: &str, seq: i64) -> Result<()> {
+    let (kind, revision, key, value, required): (String, String, String, String, bool) =
+        sqlx::query_as("SELECT kind,revision,key,value,required FROM events WHERE seq=?")
+            .bind(seq)
+            .fetch_one(&mut *tx)
+            .await?;
+    let content = Content {
+        kind: &kind,
+        revision: &revision,
+        key: &key,
+        value: &value,
+        required,
+    };
+    let state = if content.states_a_fact() {
         "pending"
     } else {
         "held"
