@@ -82,13 +82,17 @@ impl Store {
         if !waits {
             return Ok(LeadStarted::NothingWaits);
         }
+        // It may finish what it took, whatever changed since. The rest is decided when it ends.
+        if lead.last == LastRun::Working {
+            return Ok(LeadStarted::Busy);
+        }
         // These questions were counted when they arrived.
         if let Err(why) = lead.may_take(&mut tx, policy, 0).await? {
             hand_up(&mut tx, space, project, Which::All, why).await?;
             tx.commit().await?;
             return Ok(LeadStarted::Skipped(why));
         }
-        if lead.last == LastRun::Working || !lead.settled {
+        if !lead.settled {
             return Ok(LeadStarted::Busy);
         }
         let handed = lead.start(&mut tx, base, policy, reach, true).await?;

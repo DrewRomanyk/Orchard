@@ -206,9 +206,8 @@ impl Store {
         .bind(shown.generation)
         .fetch_optional(&mut *tx)
         .await?;
-        let current = facts.generation == shown.generation
-            && facts.save == shown.save
-            && aside.flatten().as_deref() == shown.set_aside;
+        // An older generation is no longer fenced, which `hand_over` refuses.
+        let current = facts.save == shown.save && aside.flatten().as_deref() == shown.set_aside;
         if !current {
             return Ok(Refusal::Outdated.into());
         }
