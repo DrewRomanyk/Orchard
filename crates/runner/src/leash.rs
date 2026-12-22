@@ -105,6 +105,10 @@ impl Stop {
 fn inside(closed: &Path, program: &str, args: &[String]) -> io::Result<u8> {
     let stop = Stop::new()?;
     confined(closed)?;
+    // Looking around takes a moment.
+    if stop.now() {
+        return Ok(code(None));
+    }
     let mut child = spawning(Command::new(program).args(args))?;
     let status = loop {
         match child.try_wait()? {

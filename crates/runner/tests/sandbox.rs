@@ -178,6 +178,43 @@ fn other_programs_get_no_notifications() {
     assert!(waiting.wait().unwrap().success());
 }
 
+/// A test may start Node with a `PATH` and nothing else, so `OPENSSL_CONF` does not reach it.
+#[test]
+fn node_starts_without_the_settings_of_the_room() {
+    let room = Room::new();
+    for bin in ["", "/opt/homebrew/bin:"] {
+        let start = format!("exec /usr/bin/env -i PATH=\"{bin}$PATH\" node -e 0");
+        assert!(room.sh(&start), "{start}");
+    }
+}
+
+/// Homebrew's servers keep settings with passwords, and their data, there. The programs beside
+/// them do not need either.
+#[test]
+fn settings_and_data_of_the_owners_servers_are_closed() {
+    let room = Room::new();
+    let folders =
+        ["/opt/homebrew", "/usr/local"].map(|at| [at.to_owned() + "/etc", at.to_owned() + "/var"]);
+    for folder in folders.concat() {
+        let there = Path::new(&folder).exists();
+        println!("{folder} exists here: {there}");
+        assert!(!room.sh(&format!("ls '{folder}'")), "{folder}");
+        assert!(!room.sh(&format!("ls '{folder}/openssl@3'")), "{folder}");
+        assert!(
+            !room.sh(&format!("cat '{folder}'/*/*.cnf '{folder}'/gitconfig")),
+            "{folder}"
+        );
+    }
+    for works in [
+        "git status",
+        "git config --list",
+        "echo x | openssl dgst -sha256",
+        "npm --version",
+    ] {
+        assert!(room.sh(works), "{works}");
+    }
+}
+
 #[test]
 fn names_outside_the_room_cannot_even_be_looked_up() {
     let room = Room::new();

@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     error::{Error, Result, refused},
-    text::plain,
+    text::{folded, plain},
 };
 
 /// A repository can be large, or made to never finish.
@@ -171,9 +171,15 @@ impl Repository {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
-        let wanted = format!("ref: {}", branch.reference());
+        // Where the disk does not tell letters by their case, both names are the same file.
+        let same = fs::symlink_metadata(self.git.join("head")).is_ok();
+        let name = |line: &Path| match same {
+            true => folded(line.as_os_str()),
+            false => line.to_string_lossy().into_owned(),
+        };
+        let wanted = name(Path::new(&format!("ref: {}", branch.reference())));
         for head in heads {
-            if read_line(&head)?.is_some_and(|line| line == Path::new(&wanted)) {
+            if read_line(&head)?.is_some_and(|line| name(&line) == wanted) {
                 return Ok(true);
             }
         }

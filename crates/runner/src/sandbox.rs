@@ -217,6 +217,8 @@ impl CheckRoom {
             ("TMPDIR", text(&self.scratch)),
             ("CI", "true".into()),
             ("GIT_CONFIG_GLOBAL", "/dev/null".into()),
+            // Homebrew's git has its own in a closed folder, and stops when it cannot read them.
+            ("GIT_CONFIG_NOSYSTEM", "1".into()),
             ("CARGO_TARGET_DIR", text(&self.output.join("cargo"))),
             ("CARGO_NET_OFFLINE", "true".into()),
             ("npm_config_offline", "true".into()),
@@ -247,6 +249,9 @@ const PROFILE: &str = r#"(version 1)
 ; Files of people and of other programs. Not even their names or sizes.
 (deny file-read* (subpath (param "HOME")) (subpath "/Users") (subpath "/Volumes")
   (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders"))
+; Settings and data of servers that Homebrew installed.
+(deny file-read* (subpath "/opt/homebrew/etc") (subpath "/opt/homebrew/var")
+  (subpath "/usr/local/etc") (subpath "/usr/local/var"))
 ; No terminals: one of them may be where the owner types a password.
 (deny file-read* (subpath "/dev"))
 (allow file-read-metadata (literal "/dev") (subpath "/dev/fd"))

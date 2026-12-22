@@ -4,6 +4,8 @@ no() {
   echo '{"decision":"deny","reason":"Orchard does not allow this. Go on without it."}'
   exit 0
 }
+# So that a range of letters means these letters only.
+LC_ALL=C
 call=$(cat) || no
 # Each reads some text that the other refuses. Neither is on every computer. The dot keeps a line
 # break at the end, which `$(...)` would drop: both add one, and the text may have its own.
@@ -21,6 +23,7 @@ case $found in
   run_command | command_status | send_command_input | manage_task) ;;
   wait | wait_5_seconds | finish) ;;
   # Which servers and tools these reach is a rule in the settings.
+  mcp_orchard_ | mcp_orchard_*[!A-Za-z0-9_]*) no ;;
   call_mcp_tool | mcp_orchard_*) ;;
   write_file | edit_file) get toolCall.args.Path; writes=1 ;;
   write_to_file | replace_file_content | multi_replace_file_content)

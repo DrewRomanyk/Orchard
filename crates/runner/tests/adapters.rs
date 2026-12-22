@@ -148,6 +148,10 @@ fn the_claude_command_line_and_settings() {
         home.to_str().unwrap(),
         "/Users",
         "/Volumes",
+        "/opt/homebrew/etc",
+        "/opt/homebrew/var",
+        "/usr/local/etc",
+        "/usr/local/var",
         private.to_str().unwrap(),
     ] {
         assert!(closed.contains(&format!("{path:?}")), "{path} in {closed}");
@@ -229,6 +233,7 @@ fn a_token_or_the_task_never_shows_in_arguments_or_environment() {
             "ENABLE_CLAUDEAI_MCP_SERVERS",
             "OPENSSL_CONF",
             "GIT_CONFIG_GLOBAL",
+            "GIT_CONFIG_NOSYSTEM",
             "CLAUDE_CODE_TMPDIR",
         ];
         for (key, _) in launch.env {
@@ -573,6 +578,12 @@ fn antigravity_gets_only_the_tools_that_orchard_knows() {
         "notebook_execution",
         "a_tool_of_a_later_version",
         "mcp_other_read",
+        "mcp_orchard_",
+        "mcp_orchard_a\nb",
+        "mcp_orchard_a\n",
+        "mcp_orchard_a b",
+        "mcp_orchard_a-b",
+        "mcp_orchard_\u{e9}",
         "read_file_from_web",
         "",
     ] {

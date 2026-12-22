@@ -5,9 +5,7 @@ mod probe;
 mod stand_in;
 
 use std::{
-    env,
-    ffi::OsStr,
-    fs,
+    env, fs,
     path::{Path, PathBuf},
 };
 
@@ -21,7 +19,7 @@ use crate::{
     error::{Result, refused},
     private::RunFolder,
     run::Launch,
-    text::one_line,
+    text::{folded, one_line},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -323,11 +321,15 @@ fn environment(assignment: &Assignment, own: &[&str]) -> Vec<(String, String)> {
     list
 }
 
-/// What the worker's commands need. The owner's git settings cannot be read in a sandbox, and git
-/// stops without this.
+/// What the worker's commands need. Neither the owner's git settings nor those of Homebrew's git
+/// can be read in a sandbox, and git stops without this.
 fn for_commands(assignment: &Assignment) -> impl Iterator<Item = (String, String)> {
-    let git = ("GIT_CONFIG_GLOBAL".to_owned(), "/dev/null".to_owned());
-    [git].into_iter().chain(assignment.env.iter().cloned())
+    let git = [
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let git = git.map(|(key, value)| (key.to_owned(), value.to_owned()));
+    git.into_iter().chain(assignment.env.iter().cloned())
 }
 
 /// Paths go into settings and arguments as text, so an unusual one is refused up front.
@@ -398,11 +400,6 @@ fn instructions_stay_inside(folder: &Path, names: &[&str]) -> Result<()> {
         Ok(())
     }
     walk(folder, folder, names, false)
-}
-
-/// One spelling for all names that the disk may take for the same.
-fn folded(name: &OsStr) -> String {
-    name.to_string_lossy().to_uppercase().to_lowercase()
 }
 
 /// Characters that mean something in one of the tools' rules.
