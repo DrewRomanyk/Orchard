@@ -1,0 +1,131 @@
+// Text from agents, repositories and other people. It is only ever turned into text nodes:
+// nothing here can produce a link, an image or markup.
+
+export type Piece =
+  | { kind: "text"; value: string }
+  /** A character that would otherwise be invisible, or reorder or hide what surrounds it. */
+  | { kind: "mark"; value: string; name: string };
+
+// Joiners (U+200C, U+200D) stay, because emoji and several scripts need them.
+const HIDDEN = new RegExp(
+  "[\\u0000-\\u0008\\u000B-\\u001F\\u007F-\\u009F" + // controls, except tab and newline
+    "\\u00AD\\u034F\\u061C\\u115F\\u1160\\u17B4\\u17B5\\u180E" +
+    "\\u200B\\u200E\\u200F\\u202A-\\u202E\\u2060-\\u206F" + // zero width and direction
+    "\\u3164\\uFEFF\\uFFA0\\uFFF9-\\uFFFB\\u{E0000}-\\u{E0FFF}]",
+  "gu",
+);
+
+function name(char: string): string {
+  const code = char.codePointAt(0) ?? 0;
+  return "U+" + code.toString(16).toUpperCase().padStart(4, "0");
+}
+
+function symbol(char: string): string {
+  const code = char.codePointAt(0) ?? 0;
+  if (code < 0x20) return String.fromCodePoint(0x2400 + code);
+  if (code === 0x7f) return "\u2421";
+  return `[${name(char)}]`;
+}
+
+function normalize(text: string): string {
+  return text.replace(/\r\n?|[\u2028\u2029]/g, "\n");
+}
+
+export function pieces(text: string): Piece[] {
+  const source = normalize(text);
+  const found: Piece[] = [];
+  let from = 0;
+  for (const match of source.matchAll(HIDDEN)) {
+    if (match.index > from) found.push({ kind: "text", value: source.slice(from, match.index) });
+    found.push({ kind: "mark", value: symbol(match[0]), name: name(match[0]) });
+    from = match.index + match[0].length;
+  }
+  if (from < source.length) found.push({ kind: "text", value: source.slice(from) });
+  return found;
+}
+
+/** The same as one string, for places that hold no elements, such as the page title. */
+export function plain(text: string): string {
+  return pieces(text).map((p) => p.value).join("");
+}
+
+export type Inline = { kind: "text" | "strong" | "em" | "code"; value: string };
+
+export type Block =
+  | { kind: "heading"; level: number; text: string }
+  | { kind: "paragraph"; text: string }
+  | { kind: "code"; text: string }
+  | { kind: "quote"; text: string }
+  | { kind: "list"; ordered: boolean; items: { depth: number; marker: string; text: string }[] };
+
+/**
+ * The small part of Markdown that designs need: headings, lists, quotes, code and emphasis.
+ * Links, images, HTML and tables stay exactly as written.
+ */
+export function blocks(text: string): Block[] {
+  const lines = normalize(text).split("\n");
+  const out: Block[] = [];
+  let paragraph: string[] = [];
+  const flush = () => {
+    if (paragraph.length) out.push({ kind: "paragraph", text: paragraph.join("\n") });
+    paragraph = [];
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    const fence = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      flush();
+      const body: string[] = [];
+      while (++i < lines.length && !(lines[i] ?? "").trim().startsWith(fence)) body.push(lines[i] ?? "");
+      out.push({ kind: "code", text: body.join("\n") });
+      continue;
+    }
+    const heading = /^(#{1,6})[ \t]+(.*)$/.exec(line);
+    if (heading) {
+      flush();
+      out.push({ kind: "heading", level: heading[1]!.length, text: heading[2]!.replace(/[ \t]+#+[ \t]*$/, "") });
+      continue;
+    }
+    const item = /^([ \t]*)([-*+]|\d{1,9}[.)])[ \t]+(.*)$/.exec(line);
+    if (item) {
+      flush();
+      const ordered = /\d/.test(item[2]!);
+      const depth = Math.min(3, Math.floor(item[1]!.replaceAll("\t", "  ").length / 2));
+      const entry = { depth, marker: ordered ? item[2]! : "•", text: item[3]! };
+      const last = out.at(-1);
+      if (last?.kind === "list" && (last.ordered === ordered || depth > 0)) last.items.push(entry);
+      else out.push({ kind: "list", ordered, items: [entry] });
+      continue;
+    }
+    const last = out.at(-1);
+    if (last?.kind === "list" && !paragraph.length && /^[ \t]+\S/.test(line)) {
+      last.items.at(-1)!.text += "\n" + line.trim();
+      continue;
+    }
+    if (/^>/.test(line)) {
+      flush();
+      const quoted = line.replace(/^> ?/, "");
+      if (last?.kind === "quote" && /^>/.test(lines[i - 1] ?? "")) last.text += "\n" + quoted;
+      else out.push({ kind: "quote", text: quoted });
+      continue;
+    }
+    if (line.trim()) paragraph.push(line);
+    else flush();
+  }
+  flush();
+  return out;
+}
+
+export function inline(text: string): Inline[] {
+  const out: Inline[] = [];
+  let from = 0;
+  for (const m of text.matchAll(/`([^`\n]+)`|\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*|(?<![\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])/g)) {
+    if (m.index > from) out.push({ kind: "text", value: text.slice(from, m.index) });
+    if (m[1] !== undefined) out.push({ kind: "code", value: m[1] });
+    else if (m[2] !== undefined) out.push({ kind: "strong", value: m[2] });
+    else out.push({ kind: "em", value: m[3]! });
+    from = m.index + m[0].length;
+  }
+  if (from < text.length) out.push({ kind: "text", value: text.slice(from) });
+  return out;
+}

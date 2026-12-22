@@ -1,0 +1,61 @@
+import { memo, type ReactNode } from "react";
+import { blocks, inline, pieces } from "./inert.ts";
+
+function Marks({ text }: { text: string }): ReactNode {
+  return pieces(text).map((p, i) =>
+    p.kind === "text" ? p.value : (
+      <span key={i} className="mark" title={`Hidden character ${p.name}`}>{p.value}</span>
+    ),
+  );
+}
+
+/** Any text Orchard did not write itself. Line breaks are kept. */
+export const Inert = memo(function Inert({ text }: { text: string }) {
+  return <span className="inert" dir="auto"><Marks text={text} /></span>;
+});
+
+function Prose({ text }: { text: string }): ReactNode {
+  return (
+    <span className="inert" dir="auto">
+      {inline(text).map((part, i) => {
+        const body = <Marks key={i} text={part.value} />;
+        if (part.kind === "strong") return <strong key={i}>{body}</strong>;
+        if (part.kind === "em") return <em key={i}>{body}</em>;
+        if (part.kind === "code") return <code key={i}>{body}</code>;
+        return body;
+      })}
+    </span>
+  );
+}
+
+/** A design. Headings start below the page's own, so the outline stays in order. */
+export const Doc = memo(function Doc({ text, top }: { text: string; top: 2 | 3 | 4 }) {
+  const all = blocks(text);
+  const highest = Math.min(...all.map((b) => (b.kind === "heading" ? b.level : 9)));
+  let previous = top - 1;
+  return (
+    <div className="doc">
+      {all.map((b, i) => {
+        if (b.kind === "heading") {
+          previous = Math.min(6, previous + 1, top + b.level - highest);
+          const Tag = `h${previous}` as "h2";
+          return <Tag key={i}><Prose text={b.text} /></Tag>;
+        }
+        if (b.kind === "code") return <pre key={i}><Inert text={b.text} /></pre>;
+        if (b.kind === "quote") return <blockquote key={i}><Prose text={b.text} /></blockquote>;
+        if (b.kind === "paragraph") return <p key={i}><Prose text={b.text} /></p>;
+        const List = b.ordered ? "ol" : "ul";
+        return (
+          <List key={i}>
+            {b.items.map((item, n) => (
+              <li key={n} className={`depth-${item.depth}`}>
+                <span className="marker" aria-hidden={!b.ordered}>{item.marker}</span>
+                <Prose text={item.text} />
+              </li>
+            ))}
+          </List>
+        );
+      })}
+    </div>
+  );
+});
