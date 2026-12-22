@@ -22,26 +22,26 @@ Drew made the Lead (Claude Opus 5.6) project lead for the night and authorized c
 | Branch | What | State |
 |---|---|---|
 | `main` | Untouched since before this work | |
-| `next` | Everything. Review this one. | All checks pass: 492 Rust tests and 314 browser tests. A last look by Astra and Neon is running. |
+| `next` | Everything. Review this one. | All checks pass at `690456b`: 511 Rust tests, 324 browser tests, 2 of the page against the real Host |
 | `slice-1/*` | Nine stacked branches, one small PR each | Done and reviewed. All in `next`. |
 
 **Try it:** follow [README](../README.md#try-it). The demo needs no account.
 
-**Do not use it on a real repository before the recheck below says so.**
+**May you use it on your own repository?** Yes, for small tasks that you watch. Read [the first tasks](first-tasks/README.md) for a good start. Not on repositories you do not trust.
 
 ## Done
 
 | Part | Second model | Result |
 |---|---|---|
 | Slice 1 | Neon, later Astra | [Findings fixed](reviews/slice-1.md) |
-| Packs, workflows, extensions | Neon | [11 findings fixed](reviews/mvp.md#packs-and-extensions-by-neon-at-ff19bd7). The fixes are being read now by Fable. |
+| Packs, workflows, extensions | Neon | [11 findings fixed](reviews/mvp.md#packs-and-extensions-by-neon-at-ff19bd7). Fable read the fixes. |
 | Runner and agent adapters | Neon | [17 findings fixed](reviews/mvp.md#runner-by-neon-gemini-4-neon-high-at-16f2432) |
 | Web client | Astra | [All findings fixed](reviews/mvp.md#web-client-by-astra-gpt-63-astra-high-at-7aface0) |
 | Store and core | Astra | [Six blockers fixed](reviews/mvp.md#store-and-core-by-astra-gpt-63-astra-high-at-3fb856f) |
 | Host and the join | Astra (access), then both on the whole | [Decision 005](decisions/005-join.md) |
 | Two real runs: Codex worker, Antigravity Lead and verifier | | [The first](reviews/first-real-run.md) found a real bug. In [the second](reviews/second-real-run.md) Orchard repaired itself. |
 | Final council on the joined program | Neon and Astra | Both said no to real use: [12 must-fix findings](reviews/mvp.md#final-council-on-the-joined-program-at-a86d3fa) |
-| Fix round, merged at `2ad142e` | Being rechecked | The builders report all 12 fixed. One smaller item is open: the Unix socket for workers. |
+| Fix round, merged at `2ad142e` | Neon, Astra and Fable | All 12 fixed, then rechecked below. One smaller item is open: the Unix socket for workers. |
 
 ## The recheck of `2ad142e`, and what followed
 
@@ -51,25 +51,26 @@ Drew made the Lead (Claude Opus 5.6) project lead for the night and authorized c
 | Astra | [Still hold](reviews/mvp.md#recheck-after-the-fix-round-at-2ad142e): three must-fix items | Fixed |
 | Fable | [Packs hold, gaps in what workers are told](reviews/mvp.md#packs-readiness-and-takeover-by-fable-claude-fable-5-2-high) | Fixed |
 
-All fixes are merged into `next`. Checked there: 492 Rust tests, 314 browser tests, contracts, lint and format, none failing. **Since then, on `next`:**
+**What followed, all of it on `next`:**
 
-- Neon's last look: [still fine for your own trusted repositories](reviews/mvp.md#security-of-the-newest-fixes-by-neon-gemini-4-neon-high), no must-fix. Its smaller findings in the runner are fixed.
-- [The second real run](reviews/second-real-run.md): Orchard repaired a bug of its own. Codex worked, Antigravity led and verified. The repair is in `next`.
-- That run showed that Orchard's own Rust check was red inside Orchard. Fixed: all seven documented checks pass there now.
+| What | Outcome |
+|---|---|
+| Neon's last look | [Fine for your own trusted repositories](reviews/mvp.md#security-of-the-newest-fixes-by-neon-gemini-4-neon-high), no must-fix |
+| [Second real run](reviews/second-real-run.md) | Orchard repaired a bug of its own. Codex worked, Antigravity led and verified. |
+| Orchard's own checks inside Orchard | One was red there. All seven documented checks pass now. |
+| Astra's last look | [Ended without a verdict](reviews/mvp.md#last-look-at-4e66398), stopped by OpenAI's safety filter. The three problems it left are fixed. |
+| Astra's final check | [Yes, for small, supervised tasks](reviews/mvp.md#final-check-of-what-an-owner-sees-at-9d11378). Its four findings are fixed. |
+| Second look at those four fixes | Astra could not: OpenAI's usage limit was reached at about 12:05. **In progress:** Neon does it instead ("Recheck of Astra's four findings (Neon)" in T3). |
 
-- Astra's last look [ended without a verdict](reviews/mvp.md#last-look-at-4e66398), stopped by OpenAI's safety filter. The three problems it left are fixed.
+**Fixed by the Lead since `2ad142e`:** the demo no longer stays half empty on a very busy computer, a branch named `orchard` in your repository no longer keeps the first phase from starting, closing the terminal window ends Orchard cleanly, and the page no longer says that a design is "not approved by" its author. No other model was asked about these four in particular.
 
-- Astra's [final check of what an owner sees](reviews/mvp.md#final-check-of-what-an-owner-sees-at-9d11378): **yes, for small, supervised tasks.** It reproduced four problems.
-
-**In progress:** the Host builder fixes those four on `mvp/host` ("Host · HTTP, sign-in, MCP bridge, then the join" in T3). Then: merge, run every check, build the release program, clean up trial data.
-
-**Fixed by the Lead since `2ad142e`, not reviewed by anyone else:** the demo no longer stays half empty on a very busy computer, a branch named `orchard` in your repository no longer keeps the first phase from starting, closing the terminal window now ends Orchard cleanly, and the page no longer says that a design is "not approved by" its author.
-
-**Then, in order:** fix what they find, record it in [the review record](reviews/mvp.md), finish this file, and delete the trial data in `~/Library/Caches/orchard-trial`.
+**Left to do:** record Neon's answer. The trial data is deleted.
 
 If a builder has to continue: packs and texts are in "Wave 1 · packs, workflows and extensions", the Host and client thread is "Host · HTTP, sign-in, MCP bridge, then the join", the runner's is "Wave 1 · runner: worktrees, processes and agent adapters".
 
 **Interruptions:** some hours were lost. No work was.
+
+**A mistake of the Lead:** at 11:41 a mistyped `pkill` sent a stop signal to every process of Drew's with a "1" in its command line. The main apps stayed open. Helpers of some programs were stopped and restarted, and one builder was cut off and continued. Nothing was deleted. Since then the Lead stops processes only by a number noted at their start.
 
 [First tasks](first-tasks/README.md) for Orchard's own project are written and wait for Drew's approval. They are also good real runs.
 
@@ -116,4 +117,8 @@ Each has a permissive license. In the whole dependency tree, every package offer
 - Only tried on macOS 27 with Apple silicon and Chrome.
 - Before any outside connector such as GitHub: revision and connection names must be checked more strictly, because a worker sees them.
 - The comparison of design sections only informs. It missed reordered sections and headings inside comments, so it must be rewritten and reviewed before a Lead may pass small edits.
+- If the Host dies right after it added a branch, and you reopen that phase before the restarted Host has written it down, the page later says that Orchard did not put that branch there. Nothing is lost, and the other name works.
+- The model behind a real worker is always shown as "Unknown".
+- If your base branch cannot be read, the page does not say why.
+- Starting a second Orchard by mistake takes five seconds to be refused.
 - See also [slice 1](proposals/initiative-c/slice-1.md) and the [MVP limits](proposals/mvp/README.md#limits).
