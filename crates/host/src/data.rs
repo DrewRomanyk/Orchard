@@ -5,9 +5,14 @@ use std::{
     fs::{self, File},
     io::{self, Read},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 use crate::HostKey;
+
+/// A program that a Host was just starting when it died is still a copy of it for a moment, and
+/// holds the lock too. That is not another Orchard.
+const LEFT_BEHIND: Duration = Duration::from_secs(5);
 
 /// The data folder, held by this process alone for as long as this value lives.
 #[derive(Debug)]
@@ -45,13 +50,21 @@ impl DataFolder {
         let lock = private::open_lock(&path.join("host.lock"))?;
         private::check(&path, &fs::metadata(&path)?)?;
         private::check(&path.join("host.lock"), &lock.metadata()?)?;
-        lock.try_lock().map_err(|error| match error {
-            fs::TryLockError::WouldBlock => refused(format!(
-                "Another Orchard already runs with {}.",
-                path.display()
-            )),
-            fs::TryLockError::Error(error) => error,
-        })?;
+        let patience = Instant::now() + LEFT_BEHIND;
+        while let Err(error) = lock.try_lock() {
+            match error {
+                fs::TryLockError::WouldBlock if Instant::now() < patience => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                fs::TryLockError::WouldBlock => {
+                    let place = path.display();
+                    return Err(refused(format!(
+                        "Another Orchard already runs with {place}."
+                    )));
+                }
+                fs::TryLockError::Error(error) => return Err(error),
+            }
+        }
         Ok(Self { path, _lock: lock })
     }
 
@@ -230,10 +243,7 @@ mod private {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::{
-        os::unix::fs::PermissionsExt,
-        time::{Duration, Instant},
-    };
+    use std::os::unix::fs::PermissionsExt;
 
     use super::*;
 
@@ -258,6 +268,20 @@ mod tests {
             assert!(Instant::now() < patience, "{error}");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn what_a_dead_host_left_for_a_moment_is_not_another_orchard() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("orchard");
+        let held = DataFolder::open(&path).unwrap();
+        std::thread::scope(|scope| {
+            let next = scope.spawn(|| DataFolder::open(&path).map(drop));
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(!next.is_finished(), "it gave up while the lock was held");
+            drop(held);
+            next.join().unwrap().unwrap();
+        });
     }
 
     #[test]
