@@ -42,6 +42,8 @@ pub enum Reason {
     Repository,
     /// A submodule with files in it. Only the commit it is pinned to is saved.
     Submodule,
+    /// Git allows no file with this name.
+    Name,
     TooLarge,
     Unreadable,
     /// A socket, a pipe or a device.
@@ -169,6 +171,12 @@ impl Project {
         self.indexed(index)
             .args(["update-index", "-z", "--index-info"])
             .run(&lines)?;
+        // Git leaves out a name that it cannot allow, and still says that all went well.
+        let taken = self.indexed(index).args(["ls-files", "-z"]).run(b"")?;
+        let taken: HashSet<&[u8]> = split(&taken).collect();
+        for (path, _) in staged.iter().filter(|(path, _)| !taken.contains(path)) {
+            left_out.add(path, Reason::Name);
+        }
         let tree = self.indexed(index).args(["write-tree"]).word(b"")?;
         Ok(Snapshot { tree, left_out })
     }

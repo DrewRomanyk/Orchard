@@ -10,7 +10,7 @@ use std::{
 
 use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, chmodat, openat};
 
-use super::{Commit, FETCH, Git, Name, Project, aside_reference, unique};
+use super::{Commit, FETCH, Git, Name, Project, SCRATCH, aside_reference, unique};
 use crate::error::{Result, failed, refused};
 
 impl Project {
@@ -168,17 +168,27 @@ fn unlock(parent: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
 }
 
 /// Clears what a crash left behind. A folder whose maker still runs may be in use.
+pub(super) fn sweep_scratch(bare: &Path) {
+    for kind in SCRATCH {
+        sweep_named(bare, &format!("orchard-{kind}-"), &[""]);
+    }
+}
+
 fn sweep(parent: &Path, name: &str) {
+    sweep_named(parent, &format!(".{name}."), &[".new", ".old"]);
+}
+
+/// Names are `start`, the maker's process ID, a dash, a number and one of the ends.
+fn sweep_named(parent: &Path, start: &str, ends: &[&str]) {
     let Ok(entries) = fs::read_dir(parent) else {
         return;
     };
-    let start = format!(".{name}.");
     for entry in entries.flatten() {
         let file = entry.file_name();
         let maker = file
             .to_str()
-            .and_then(|file| file.strip_prefix(&start))
-            .and_then(|rest| rest.strip_suffix(".new").or(rest.strip_suffix(".old")))
+            .and_then(|file| file.strip_prefix(start))
+            .and_then(|rest| ends.iter().find_map(|end| rest.strip_suffix(end)))
             .and_then(|rest| rest.split_once('-'))
             .filter(|(_, count)| count.parse::<u64>().is_ok())
             .and_then(|(maker, _)| maker.parse().ok());

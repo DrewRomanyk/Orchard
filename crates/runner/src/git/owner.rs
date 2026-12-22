@@ -115,10 +115,36 @@ impl Repository {
                 Err(error) => error.kind() == io::ErrorKind::NotFound,
             };
             if !plain {
-                return refused(format!(
-                    "{} in the repository is not a plain file or folder",
-                    part.display()
-                ));
+                return not_its_own(part, Path::new(""));
+            }
+        }
+        let own = |line: &Path| line.to_str().is_some_and(|id| Commit::parse(id).is_ok());
+        if !read_line(&self.git.join(reference))?.is_none_or(|line| own(&line)) {
+            return refused(format!(
+                "{reference} in the repository does not hold a commit"
+            ));
+        }
+        self.has_own_objects()
+    }
+
+    /// With links for its objects, a repository could show the content of any other one here.
+    fn has_own_objects(&self) -> Result<()> {
+        let objects = self.git.join("objects");
+        for entry in fs::read_dir(&objects)? {
+            let folder = entry?;
+            if folder.file_type()?.is_file() {
+                continue;
+            }
+            let inside = match folder.file_type()?.is_dir() {
+                true => fs::read_dir(folder.path())?,
+                false => return not_its_own(&folder.path(), &self.git),
+            };
+            for entry in inside {
+                let entry = entry?;
+                let kind = entry.file_type()?;
+                if !(kind.is_file() || kind.is_dir()) {
+                    return not_its_own(&entry.path(), &self.git);
+                }
             }
         }
         Ok(())
@@ -144,6 +170,13 @@ impl Repository {
         }
         Ok(false)
     }
+}
+
+fn not_its_own(path: &Path, git: &Path) -> Result<()> {
+    let path = path.strip_prefix(git).unwrap_or(path).display();
+    refused(format!(
+        "{path} in the repository is not a plain file or folder"
+    ))
 }
 
 /// The folder behind `.git`, or the folder itself if it is a bare repository.

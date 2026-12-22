@@ -596,7 +596,7 @@ fn a_folder_that_a_tool_takes_its_setup_from_is_found_at_any_depth() {
         let path = assignment.folder.join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         // An empty folder of the first kind is harmless.
-        if !path.to_str().unwrap().contains(".gemini") {
+        if path.ends_with(".agents/hooks.json") {
             antigravity().prepare(&assignment).unwrap();
         }
         fs::write(&path, "{}").unwrap();
@@ -791,6 +791,15 @@ fn antigravity_output() {
     assert_eq!(failure(ending), Failure::PermissionDenied);
     assert_eq!(lines[0], (LineKind::Orchard, "orchard get_brief".into()));
     assert_eq!(lines.last().unwrap().0, LineKind::Problem);
+
+    // A hook of ours refused the search. The run goes on, and the query is in the log.
+    let (lines, ending) = read(&tool, "antigravity-refused-tools.capture.jsonl");
+    assert_eq!(ending, Ending::Finished);
+    let refused = lines
+        .iter()
+        .find(|(_, text)| text.contains("search_web"))
+        .unwrap();
+    assert!(refused.0 == LineKind::Problem && refused.1.contains("pomelo season"));
 
     let (_, ending) = read(&tool, "antigravity-interrupted.capture.jsonl");
     assert_eq!(failure(ending), Failure::Unknown);

@@ -121,6 +121,7 @@ impl Project {
         fs::create_dir_all(dir)?;
         crate::private::only_owner(dir)?;
         let dir = dir.canonicalize()?;
+        folder::sweep_scratch(&dir);
         let project = Self { dir };
         project
             .git()
@@ -286,6 +287,9 @@ impl Project {
         self.dir.join(format!("orchard-{kind}-{}", unique()))
     }
 }
+
+/// What `Project::scratch` is asked for.
+const SCRATCH: [&str; 3] = ["index", "stage", "window"];
 
 const SAVES_PER_HOUR: usize = 200;
 

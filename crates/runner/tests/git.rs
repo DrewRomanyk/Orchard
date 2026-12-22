@@ -1311,3 +1311,76 @@ fn a_worker_that_saves_without_end_is_held_up() {
         .unwrap();
     assert!(aside.kept.is_some());
 }
+
+/// With links for all its objects, a repository could show the content of any other one here.
+#[test]
+fn linked_objects_and_branches_that_name_others_are_refused() {
+    let desk = Desk::new();
+    let (root, victim) = (desk.root(), desk.owner.join(".git"));
+    let own = root.join("own");
+    let fresh = || {
+        let _ = fs::remove_dir_all(&own);
+        git(&root, &["init", "-q", "-b", "main", "own"]);
+    };
+    fresh();
+    for entry in fs::read_dir(victim.join("objects")).unwrap() {
+        let entry = entry.unwrap();
+        let place = own.join(".git/objects").join(entry.file_name());
+        if !place.exists() {
+            symlink(entry.path(), place).unwrap();
+        }
+    }
+    let main = own.join(".git/refs/heads/main");
+    fs::write(&main, format!("{}\n", desk.base)).unwrap();
+    assert!(refused(desk.project.fetch_base(&own, "main")).contains("objects/"));
+
+    fresh();
+    let id = desk.base.as_str();
+    let loose = format!("objects/{}/{}", &id[..2], &id[2..]);
+    fs::create_dir_all(own.join(".git/objects").join(&id[..2])).unwrap();
+    symlink(victim.join(&loose), own.join(".git").join(&loose)).unwrap();
+    fs::write(&main, format!("{id}\n")).unwrap();
+    assert!(refused(desk.project.fetch_base(&own, "main")).contains("objects/"));
+
+    for text in [
+        "ref: refs/heads/other\n",
+        "ref: ../../owner/.git/refs/heads/main\n",
+        "x\n",
+        "",
+    ] {
+        fresh();
+        fs::write(&main, text).unwrap();
+        assert!(refused(desk.project.fetch_base(&own, "main")).contains("refs/heads/main"));
+    }
+}
+
+#[test]
+fn a_file_that_git_leaves_out_is_named() {
+    let desk = Desk::new();
+    // With a letter nobody sees. Some disks take this for git's own folder.
+    let odd = ".g\u{200c}it/x";
+    desk.write(odd, "x");
+    desk.write("b.txt", "b");
+    let written = desk
+        .project
+        .write_save(&desk.folder, &desk.base, "")
+        .unwrap();
+    assert_eq!(written.left_out.other, [(odd.to_owned(), Reason::Name)]);
+    assert_eq!(desk.text(&written.commit, "b.txt"), "b");
+    refused(desk.project.discard(&desk.folder, &written.commit));
+}
+
+#[test]
+fn what_a_crash_left_in_the_copy_goes_at_the_next_start() {
+    let desk = Desk::new();
+    let bare = desk.root().join("private/project.git");
+    let mut other = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+    let theirs = bare.join(format!("orchard-stage-{}-0", other.id()));
+    let dead = bare.join("orchard-stage-99999999-0");
+    fs::create_dir(&theirs).unwrap();
+    fs::create_dir(&dead).unwrap();
+    Project::open(&bare).unwrap();
+    assert!(theirs.exists() && !dead.exists());
+    other.kill().unwrap();
+    other.wait().unwrap();
+}
