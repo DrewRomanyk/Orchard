@@ -1,0 +1,14 @@
+say You did not leave it at the Lead's answer. I can only follow my script, so I put the test in a file of its own.
+call get_brief {}
+call take_messages {}
+write tests/sort.test.js import assert from "node:assert/strict";
+append tests/sort.test.js import { test } from "node:test";
+append tests/sort.test.js import { byEnd } from "../src/sort.js";
+append tests/sort.test.js test("the timer that ends first is on top", () => {
+append tests/sort.test.js   assert.deepEqual(byEnd([{ endsAt: 2 }, { endsAt: 1 }]), [{ endsAt: 1 }, { endsAt: 2 }]);
+append tests/sort.test.js });
+run node --test
+call save_progress {"note": "Put the test in tests/sort.test.js.", "handled": "$ids"}
+call attach_evidence {"claim": "The next timer is on top", "method": "node --test", "observed": "Two timers in the wrong order come back in the right one"}
+call finish_phase {"summary": "The test of the new order has a file of its own.", "gaps": ["I am a stand-in and cannot follow your words. I put the test in a file of its own, whatever you answered. A test I wrote before in tests/tide.test.js is still there. A real agent would do what you say."]}
+finish

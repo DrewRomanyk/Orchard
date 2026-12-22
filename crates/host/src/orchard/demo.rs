@@ -28,7 +28,8 @@ const SCRIPTS: &[(&str, &str)] = files!("scripts":
     "show-hours-in-long-durations.implement.txt" "say-how-long-is-left.implement.txt"
     "say-how-long-is-left.implement.round-up.txt" "say-how-long-is-left.implement.cut-off.txt"
     "say-how-long-is-left.implement.own-words.txt"
-    "sort-timers-by-their-end.implement.txt" "lead.txt" "verify.txt" "review.txt" "default.txt");
+    "sort-timers-by-their-end.implement.txt" "sort-timers-by-their-end.implement.own-words.txt"
+    "lead.txt" "verify.txt" "review.txt" "default.txt");
 
 /// Where the demo lives. Dropping it removes everything.
 pub struct Demo(PathBuf);
