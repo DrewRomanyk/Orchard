@@ -28,6 +28,8 @@ pub struct NewTask<'a> {
 pub struct NewPhase<'a> {
     pub name: &'a str,
     pub purpose: &'a str,
+    /// What must be shown before it counts as finished.
+    pub proof: &'a str,
     pub read_only: bool,
     pub skills: &'a [String],
 }
@@ -92,8 +94,8 @@ impl Store {
         for (position, phase) in (1..).zip(new.phases) {
             let phase_id = new_id(&mut tx, "p").await?;
             sqlx::query(
-                "INSERT INTO phases(space,id,project,task,position,name,purpose,read_only,skills)
-                VALUES (?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO phases(space,id,project,task,position,name,purpose,proof,
+                read_only,skills) VALUES (?,?,?,?,?,?,?,?,?,?)",
             )
             .bind(space)
             .bind(phase_id)
@@ -102,6 +104,7 @@ impl Store {
             .bind(position)
             .bind(phase.name)
             .bind(phase.purpose)
+            .bind(phase.proof)
             .bind(phase.read_only)
             .bind(json(phase.skills))
             .execute(&mut *tx)

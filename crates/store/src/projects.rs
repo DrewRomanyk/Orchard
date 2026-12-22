@@ -182,8 +182,8 @@ impl Store {
         if account.is_some() {
             let id = new_id(&mut tx, "p").await?;
             sqlx::query(
-                "INSERT INTO phases(space,id,project,position,name,purpose,read_only,skills)
-                SELECT ?1,?2,?3,0,'Lead','',1,'[]' WHERE NOT EXISTS
+                "INSERT INTO phases(space,id,project,position,name,purpose,proof,read_only,skills)
+                SELECT ?1,?2,?3,0,'Lead','','',1,'[]' WHERE NOT EXISTS
                 (SELECT 1 FROM phases WHERE space=?1 AND project=?3 AND task IS NULL)",
             )
             .bind(space)

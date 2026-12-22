@@ -3,7 +3,7 @@ use sqlx::{Result, Row, SqliteConnection};
 
 use crate::{
     Store,
-    checks::checks_pass,
+    checks::{CheckState, required_checks},
     commands::{Refusal, Tap, Tapped},
     events::HostEvent,
     runs::{Ending, close_run},
@@ -38,6 +38,8 @@ pub struct Decide<'a> {
     pub result: &'a str,
     pub commit: &'a str,
     pub publication: i64,
+    /// Every required check and its state, in any order.
+    pub checks: &'a [(String, CheckState)],
     pub verdict: Verdict,
     pub note: &'a str,
 }
@@ -120,9 +122,12 @@ impl Store {
             Verdict::Accept { despite_checks } => ("accepted", despite_checks),
             Verdict::SendBack => ("sent_back", false),
         };
+        let mut shown = decide.checks.to_vec();
+        shown.sort();
+        let named: Vec<_> = shown.iter().map(|(n, state)| (n, state.name())).collect();
         let what = json(&(
             ("decide", decide.result, decide.commit, decide.publication),
-            (decision, despite_checks, note),
+            (decision, despite_checks, note, named),
         ));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
@@ -137,14 +142,16 @@ impl Store {
             && found.files == decide.commit
             && found.publication == decide.publication
             && facts.publication == decide.publication;
-        if !current {
+        let mut checks = required_checks(&mut tx, space, &facts.project, decide.commit).await?;
+        checks.sort();
+        if !current || checks != shown {
             return Ok(Refusal::Outdated.into());
         }
         if decide.verdict == Verdict::SendBack && note.is_empty() {
             return Ok(Refusal::NoteNeeded.into());
         }
         let accepted = decide.verdict != Verdict::SendBack;
-        let passed = checks_pass(&mut tx, space, &facts.project, decide.commit).await?;
+        let passed = checks.iter().all(|(_, state)| *state == CheckState::Pass);
         if accepted && !passed && !despite_checks {
             return Ok(Refusal::ChecksNotPassed.into());
         }

@@ -172,6 +172,7 @@ impl Team {
         let phase = |name| NewPhase {
             name,
             purpose: "",
+            proof: "It is quiet",
             read_only: false,
             skills: &[],
         };
@@ -286,10 +287,19 @@ impl Team {
         verdict: Verdict,
         note: &str,
     ) -> Result<Tapped<()>> {
+        // The checks as they are now, which is what the owner sees.
+        let results = self.view().await?.summary.phases.into_iter();
+        let mut phases = results.filter(|p| p.result.as_ref().is_some_and(|r| r.id == result));
+        let checks = match phases.next() {
+            Some(phase) => self.phase(&phase.id).await?.checks,
+            None => Vec::new(),
+        };
+        let checks: Vec<_> = checks.into_iter().map(|c| (c.name, c.state)).collect();
         let decide = Decide {
             result,
             commit,
             publication: 1,
+            checks: &checks,
             verdict,
             note,
         };
@@ -490,7 +500,13 @@ async fn an_old_screen_cannot_answer_after_the_design_changed_and_changed_back()
     assert_eq!(next.after, 1);
     let again = team.ask_as(&next.worker, 1, &asking("Louder?")).await?;
     let new = team.question(&again).await?;
-    assert_eq!(new.publication, 3);
+    // Publication 3 approved revision 1.
+    assert_eq!((new.publication, new.revision), (3, 1));
+    let runs = team.phase(build).await?.runs;
+    let runs = runs.iter().map(|run| (run.publication, run.revision));
+    let mut runs: Vec<_> = runs.collect();
+    runs.sort();
+    assert_eq!(runs, [(1, 1), (3, 1)]);
     for response in &old.worded.responses {
         let borrowed = Choice {
             response: Some(response),
@@ -716,6 +732,7 @@ async fn an_approval_stops_work_and_outdates_results_and_leaves_finished_phases(
             result: &result,
             commit: "r1",
             publication,
+            checks: &[],
             verdict: ACCEPT,
             note: "",
         };
@@ -782,6 +799,7 @@ async fn a_result_is_accepted_for_the_commit_on_screen_or_goes_back_with_a_note(
         result: &result,
         commit: "c2",
         publication: 2,
+        checks: &[],
         verdict: ACCEPT,
         note: "",
     };
@@ -835,6 +853,7 @@ async fn nothing_starts_before_an_approval_or_against_the_accounts_limits() -> R
         phases: &[NewPhase {
             name: "build",
             purpose: "",
+            proof: "It is quiet",
             read_only: true,
             skills: &["review".into()],
         }],
@@ -929,26 +948,96 @@ async fn accepting_past_a_check_that_did_not_pass_needs_the_owner_to_say_so() ->
     let results = [("check_changed", "pass"), ("check_changed", "fail")];
     assert_eq!(told(&phase), results);
 
+    // Sending it back needs no flag.
+    let mut second = worker.clone();
+    let mut result = result;
+    done(
+        team.decide(&result, "c1", Verdict::SendBack, "Lint")
+            .await?,
+    );
+    second.generation = team.resume(build).await?.worker.generation;
+    team.one.lease(&second, OPEN).await?;
+    result = team.finish(&second, 1, "c1").await?;
+    let accept = || team.decide(&result, "c1", ACCEPT, "");
+    assert_eq!(accept().await?, refusal, "the same commit, the same result");
+
     // Run them again. The old pass does not count while the new one is on its way.
     let stale = team.one.rerun_checks(tap(), build, "c0").await?;
     assert_eq!(stale, refused(Refusal::Outdated));
     done(team.one.rerun_checks(tap(), build, "c1").await?);
     assert_eq!(states().await?, [CheckState::Waiting; 2]);
+    let replaced = team.one.start_check(lint).await?.unwrap();
+    done(team.one.rerun_checks(tap(), build, "c1").await?);
     let attempt = team.one.start_check(lint).await?.unwrap();
+    assert!(!end(lint, replaced, CheckState::Pass).await?);
     assert!(end(lint, attempt, CheckState::Pass).await?);
     assert_eq!(accept().await?, refusal);
     let attempt = team.one.start_check(unit).await?.unwrap();
+    // The override covers only what was on screen, and so does sending it back.
+    let shown = |unit, lint| [("unit".into(), unit), ("lint".into(), lint)];
+    let running = shown(CheckState::Running, CheckState::Pass);
+    let decide = async |request, checks: &[_], verdict| {
+        let decide = Decide {
+            result: &result,
+            commit: "c1",
+            publication: 1,
+            checks,
+            verdict,
+            note: "Hm",
+        };
+        team.one.decide(named(request), decide).await
+    };
+    let more = [&running[..], &running[..1]].concat();
+    let before = shown(CheckState::Waiting, CheckState::Pass);
+    for stale in [&before[..], &running[1..], &more, &[]] {
+        for verdict in [ANYWAY, Verdict::SendBack] {
+            let decided = decide("stale", stale, verdict).await?;
+            assert_eq!(decided, refused(Refusal::Outdated), "{stale:?}");
+        }
+    }
+    let seen = decide("seen", &running, ACCEPT).await?;
+    assert_eq!(seen, refusal, "as shown, and still not passed");
     assert!(end(unit, attempt, CheckState::Unknown).await?);
     assert_eq!(accept().await?, refusal, "nobody knows");
-    assert_eq!(team.phase(build).await?.waiting.len(), 3, "not a result");
-    done(team.decide(&result, "c1", ANYWAY, "").await?);
+    let kinds = team.phase(build).await?.waiting;
+    let kinds: Vec<_> = kinds.iter().map(|m| (&*m.kind, &*m.text)).collect();
+    let expected = [results[0], results[1], ("note", "Lint"), results[0]];
+    assert_eq!(kinds, expected, "the one nobody knows is not a result");
+    done(team.one.rerun_checks(tap(), build, "c1").await?);
+    for check in [unit, lint] {
+        let attempt = team.one.start_check(check).await?.unwrap();
+        assert!(end(check, attempt, CheckState::Fail).await?);
+    }
+    done(team.one.rerun_checks(tap(), build, "c1").await?);
+    let waiting = team.phase(build).await?.waiting.len();
+    let attempt = team.one.start_check(unit).await?.unwrap();
+    let running = shown(CheckState::Running, CheckState::Waiting);
+    let before = shown(CheckState::Waiting, CheckState::Waiting);
+    let late = decide("late", &before, ANYWAY).await?;
+    assert_eq!(late, refused(Refusal::Outdated), "one began since");
+    let [one, other] = shown(CheckState::Running, CheckState::Waiting);
+    done(decide("anyway", &[other, one], ANYWAY).await?);
+    let again = decide("anyway", &running, ANYWAY).await?;
+    assert!(matches!(again, Tapped::Repeat(_)), "in any order");
     let shown = team.view().await?.summary.phases[0].result.clone().unwrap();
     assert!(shown.decision.unwrap().despite_checks);
+
+    assert_eq!(team.two.repair("home").await?.checks, [], "it is done");
+    for check in [unit, lint] {
+        let attempt = match check.name {
+            "unit" => attempt,
+            _ => team.one.start_check(check).await?.unwrap(),
+        };
+        assert!(end(check, attempt, CheckState::Pass).await?);
+    }
+    let heard = team.phase(build).await?.waiting.len();
+    assert_eq!(heard, waiting, "nobody works on it any more");
 
     // Another commit starts without results, and all passing needs no flag.
     let review = &team.phases[1];
     let started = team.one.start(tap(), review, "c1", on("codex", 1)).await?;
     let result = team.finish(&done(started).worker, 0, "c2").await?;
+    assert_eq!(team.decide(&result, "c2", ACCEPT, "").await?, refusal);
     for name in ["unit", "lint"] {
         let attempt = team.one.start_check(check("c2", name)).await?.unwrap();
         assert!(end(check("c2", name), attempt, CheckState::Pass).await?);
@@ -1043,6 +1132,14 @@ async fn a_phase_reopened_after_a_new_approval_also_hears_of_the_design() -> Res
     done(team.one.reopen(tap(), &built, "Again").await?);
     let phase = team.phase(build).await?;
     assert_eq!(told(&phase), [("note", "Again"), ("design", "2")]);
+    assert_eq!(phase.proof, "It is quiet");
+
+    // Publication 2 approved revision 1 again, and a new result says both.
+    let next = team.resume(build).await?;
+    team.finish(&next.worker, next.after, "c2").await?;
+    let result = team.view().await?.summary.phases[0].result.clone();
+    let result = result.unwrap();
+    assert_eq!((result.publication, result.revision), (2, 1));
     Ok(())
 }
 
@@ -1395,6 +1492,7 @@ async fn a_crash_during_a_tap_leaves_the_whole_change_or_none_of_it() -> Result<
                 result,
                 commit: "c1",
                 publication: 1,
+                checks: &[],
                 verdict: Verdict::SendBack,
                 note: "Ramps",
             };

@@ -126,6 +126,7 @@ CREATE TABLE IF NOT EXISTS phases (
     position INTEGER NOT NULL,
     name TEXT NOT NULL,
     purpose TEXT NOT NULL,
+    proof TEXT NOT NULL,
     read_only INTEGER NOT NULL CHECK (read_only IN (0, 1)),
     skills TEXT NOT NULL CHECK (json_valid(skills)),
     redo_after INTEGER NOT NULL DEFAULT 0,

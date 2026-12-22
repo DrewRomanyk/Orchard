@@ -71,7 +71,9 @@ pub struct LeadView {
 pub struct RunView {
     pub generation: i64,
     pub account: String,
+    /// The approval it worked from and the revision that approved, or 0 for a Lead.
     pub publication: i64,
+    pub revision: i64,
     pub base: String,
     pub started_at: String,
     pub ended_at: Option<String>,
@@ -89,6 +91,7 @@ pub struct ResultView {
     pub id: String,
     pub commit: String,
     pub publication: i64,
+    pub revision: i64,
     pub summary: String,
     pub gaps: Vec<String>,
     pub at: String,
@@ -169,6 +172,8 @@ pub struct Revision {
 pub struct PhaseView {
     pub id: String,
     pub purpose: String,
+    /// What must be shown before it counts as finished.
+    pub proof: String,
     pub read_only: bool,
     pub skills: Vec<String>,
     /// Where the work that counts started. For a phase that did not start, where it will, if
@@ -253,6 +258,7 @@ pub struct RequestView {
     pub requested_scope: Option<String>,
     pub section: Option<String>,
     pub publication: i64,
+    pub revision: i64,
     /// The worker's.
     pub account: String,
     pub asked_at: String,
@@ -652,7 +658,8 @@ async fn lead(
     };
     let skip = lead.may_take(tx, open, lead.questions).await?.err();
     let run = sqlx::query(
-        "SELECT r.*, w.stopped FROM runs r JOIN workers w USING(space,phase,generation)
+        "SELECT r.*, 0 AS revision, w.stopped
+        FROM runs r JOIN workers w USING(space,phase,generation)
         WHERE space=? AND phase=? ORDER BY generation DESC LIMIT 1",
     )
     .bind(space)
@@ -683,6 +690,7 @@ impl RunView {
             generation: row.try_get("generation")?,
             account: row.try_get("account")?,
             publication: row.try_get("publication")?,
+            revision: row.try_get("revision")?,
             base: row.try_get("base")?,
             started_at: row.try_get("started_at")?,
             ended_at: row.try_get("ended_at")?,
@@ -713,6 +721,7 @@ impl ResultView {
             id: row.try_get("id")?,
             commit: row.try_get("files")?,
             publication: row.try_get("publication")?,
+            revision: row.try_get("revision")?,
             summary: row.try_get("summary")?,
             gaps: from_json(row.try_get("gaps")?)?,
             at: row.try_get("at")?,
@@ -780,8 +789,10 @@ async fn phase_summaries(
     task: Option<&str>,
 ) -> Result<BTreeMap<String, Vec<PhaseSummary>>> {
     let rows = sqlx::query(
-        "SELECT r.*, w.stopped FROM runs r JOIN workers w USING(space,phase,generation)
+        "SELECT r.*, b.revision, w.stopped
+        FROM runs r JOIN workers w USING(space,phase,generation)
         JOIN phases p ON p.space=r.space AND p.id=r.phase
+        JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
         WHERE r.space=?1 AND p.task IS NOT NULL AND (?2 IS NULL OR p.task=?2)
         AND r.generation=(SELECT max(n.generation) FROM workers n
             WHERE n.space=r.space AND n.phase=r.phase)",
@@ -795,7 +806,8 @@ async fn phase_summaries(
         runs.insert(row.try_get::<String, _>("phase")?, RunView::from(row)?);
     }
     let rows = sqlx::query(
-        "SELECT r.* FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
+        "SELECT r.*, b.revision FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
+        JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
         WHERE r.space=?1 AND (?2 IS NULL OR p.task=?2) AND r.superseded=0 ORDER BY r.generation",
     )
     .bind(space)
@@ -857,7 +869,8 @@ async fn requests(
         said.insert(row.try_get::<String, _>("request")?, receipt);
     }
     let rows = sqlx::query(
-        "SELECT r.*, t.project, n.account FROM requests r
+        "SELECT r.*, b.revision, t.project, n.account FROM requests r
+        JOIN publications b ON b.space=r.space AND b.task=r.task AND b.number=r.publication
         JOIN tasks t ON t.space=r.space AND t.id=r.task
         JOIN runs n ON n.space=r.space AND n.phase=r.phase AND n.generation=r.generation
         WHERE r.space=?1 AND (?2 IS NULL OR r.task=?2) AND (?3 IS NULL OR r.id=?3)
@@ -890,6 +903,7 @@ async fn requests(
             requested_scope: row.try_get("requested_scope")?,
             section: row.try_get("section")?,
             publication: row.try_get("publication")?,
+            revision: row.try_get("revision")?,
             account: row.try_get("account")?,
             asked_at: row.try_get("asked_at")?,
             worded: newest.expect("a question is saved with its wording"),
@@ -976,8 +990,10 @@ async fn by_phase<T>(
     Ok(found)
 }
 
-const RUNS: &str = "SELECT r.*, w.stopped FROM runs r JOIN workers w USING(space,phase,generation)
+const RUNS: &str = "SELECT r.*, b.revision, w.stopped
+    FROM runs r JOIN workers w USING(space,phase,generation)
     JOIN phases p ON p.space=r.space AND p.id=r.phase
+    JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
     WHERE r.space=?1 AND p.task=?2 ORDER BY r.generation DESC";
 
 const CHECKS: &str = "SELECT f.phase, json_extract(c.value,'$[0]') AS name, k.state, k.output
@@ -1005,7 +1021,7 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
     let mut evidence = by_phase(tx, EVIDENCE, of, EvidenceView::from).await?;
     let mut waiting = by_phase(tx, WAITING, of, MessageView::from).await?;
     let rows = sqlx::query(
-        "SELECT f.*, p.purpose, p.read_only, p.skills, s.note AS save_note, s.at AS save_at,
+        "SELECT f.*, p.purpose, p.proof, p.read_only, p.skills, s.note AS save_note, s.at AS save_at,
         w.state='fenced' AS fenced, w.own_logins, w.stopped, w.reviewed_by IS NOT NULL AS reviewed,
         w.automatic, r.process_group IS NOT NULL AS had_process,
         r.aside_files IS NOT NULL AS edits_kept,
@@ -1035,6 +1051,7 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
         let started_from: Option<String> = row.try_get("started_from")?;
         Ok(PhaseView {
             purpose: row.try_get("purpose")?,
+            proof: row.try_get("proof")?,
             read_only: row.try_get("read_only")?,
             skills: from_json(row.try_get("skills")?)?,
             base: started_from.or(facts.base),

@@ -81,6 +81,7 @@ impl Host {
         let only = NewPhase {
             name: phase,
             purpose: "",
+            proof: "",
             read_only: false,
             skills: &[],
         };

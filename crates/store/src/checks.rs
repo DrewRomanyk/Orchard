@@ -11,7 +11,7 @@ use crate::{
 /// Only the end of a check's output is kept.
 const OUTPUT_BYTES: usize = 16 * 1024;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CheckState {
     Waiting,
     Running,
@@ -34,7 +34,7 @@ const STATES: [(CheckState, &str); 7] = [
 ];
 
 impl CheckState {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         let found = STATES.iter().find(|(known, _)| *known == self);
         found.expect("every state is listed").1
     }
@@ -202,22 +202,29 @@ pub(crate) async fn expect_checks(
     Ok(())
 }
 
-/// True if every check the project names passed on this commit. A missing one did not pass.
-pub(crate) async fn checks_pass(
+/// Every check the project names, with its state on this commit. A missing one still waits.
+pub(crate) async fn required_checks(
     tx: &mut SqliteConnection,
     space: &str,
     project: &str,
     files: &str,
-) -> Result<bool> {
-    sqlx::query_scalar(
-        "SELECT NOT EXISTS (SELECT 1 FROM projects j, json_each(j.checks) c
-            WHERE j.space=?1 AND j.id=?2 AND NOT EXISTS (SELECT 1 FROM checks k
-                WHERE k.space=?1 AND k.project=?2 AND k.files=?3 AND k.state='pass'
-                AND k.name=json_extract(c.value,'$[0]')))",
+) -> Result<Vec<(String, CheckState)>> {
+    let checks: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT json_extract(c.value,'$[0]') AS name, k.state
+        FROM projects j, json_each(j.checks) c LEFT JOIN checks k ON k.space=j.space
+            AND k.project=j.id AND k.files=? AND k.name=json_extract(c.value,'$[0]')
+        WHERE j.space=? AND j.id=? ORDER BY name",
     )
+    .bind(files)
     .bind(space)
     .bind(project)
-    .bind(files)
-    .fetch_one(tx)
-    .await
+    .fetch_all(tx)
+    .await?;
+    let checks = checks.into_iter();
+    Ok(checks
+        .map(|(name, state)| {
+            let state = state.map_or(CheckState::Waiting, |state| CheckState::named(&state));
+            (name, state)
+        })
+        .collect())
 }
