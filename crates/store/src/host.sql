@@ -100,3 +100,15 @@ CREATE TABLE IF NOT EXISTS given (
     PRIMARY KEY (space, result),
     FOREIGN KEY (space, result) REFERENCES results (space, id)
 ) STRICT;
+
+-- Processes of a worker that could not be stopped at the first try. Some are no longer in its
+-- group, so only this finds them again after a restart.
+CREATE TABLE IF NOT EXISTS left_running (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    process INTEGER NOT NULL,
+    started TEXT NOT NULL,
+    PRIMARY KEY (space, phase, generation, process, started),
+    FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation)
+) STRICT;

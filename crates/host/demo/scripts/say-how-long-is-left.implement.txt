@@ -1,0 +1,27 @@
+say I read the brief first.
+call get_brief {}
+call take_messages {}
+write src/left.js export function left(timer, now) {
+append src/left.js   return Math.max(0, timer.endsAt - now);
+append src/left.js }
+call request_help {"kind": "decision", "goal": "Show how long a timer still runs", "situation": "left() returns fractions such as 59.4 seconds. The design does not say what a person sees.", "ask": "Should the time left be rounded up or cut off?", "subjectRevision": "publication-1", "blocking": true, "attempts": ["Looked at duration(), which cuts off, but it shows a length and not a countdown."], "options": [{"label": "Round up", "consequence": "A timer of one minute starts at 1:00, and 0:00 means that it is over."}, {"label": "Cut off", "consequence": "It shows 0:59 at once, and 0:00 for the whole last second."}], "recommendation": "Round up, so that 0:00 is never shown while time is left.", "safeDefault": "Nothing is shown yet. The phase waits."}
+finish
+
+== run 2
+say I continue with the answer.
+call get_brief {}
+call take_messages {}
+write src/left.js export function left(timer, now) {
+append src/left.js   return Math.max(0, Math.ceil(timer.endsAt - now));
+append src/left.js }
+append README.md - `left(timer, now)` says how many seconds a timer still runs, rounded as the owner decided.
+append tests/tide.test.js import { left } from "../src/left.js";
+append tests/tide.test.js test("zero seconds left means that it is over", () => {
+append tests/tide.test.js   assert.equal(left({ endsAt: 60 }, 0.6), 60);
+append tests/tide.test.js   assert.equal(left({ endsAt: 60 }, 60), 0);
+append tests/tide.test.js });
+run node --test
+call save_progress {"note": "Used the answer.", "handled": "$ids"}
+call attach_evidence {"claim": "0:00 means that the timer is over", "method": "node --test", "observed": "0.6 seconds after the start, 60 are left. At the end, 0 are."}
+call finish_phase {"summary": "left() says how many seconds are left, as you decided.", "gaps": []}
+finish

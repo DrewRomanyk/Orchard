@@ -1,0 +1,84 @@
+//! What a Host finishes that the last one could not. It starts no worker.
+
+use std::time::Duration;
+
+use orchard_runner::Recorded;
+use orchard_store::{Ending, LogKind, Loose};
+use tokio::{task::JoinHandle, time::timeout};
+
+use super::{Orchard, Reply, SPACE, blocking, places, runs::End};
+
+/// How long the start waits for runs of the last Host to end. Longer ones go on in the
+/// background, and the store lets nobody take their place meanwhile.
+const PATIENCE: Duration = Duration::from_secs(15);
+
+impl Orchard {
+    /// Call this once nothing of the last Host can write any more, and before anyone can reach
+    /// this one.
+    pub async fn repair(&self) -> Reply<()> {
+        for settling in self.settle_loose().await? {
+            let _ = timeout(PATIENCE, settling).await;
+        }
+        for (phase, commit) in self.store.repair(SPACE).await?.branches {
+            if let Err(refusal) = self.move_branch(&phase, &commit).await {
+                let worker = self.store.holder(SPACE, &phase).await?;
+                if let Some(worker) = worker {
+                    let line = [(LogKind::Problem, &*refusal.message)];
+                    self.write_down(&worker, &line).await;
+                }
+            }
+        }
+        self.stop_overdue_leads().await;
+        for worker in self.places.left_over(SPACE) {
+            if self.live.has(&worker) {
+                continue;
+            }
+            if let Err(refusal) = self.tidy(&worker).await {
+                let name = places::run_name(&worker);
+                eprintln!("What run {name} left is still there: {}", refusal.message);
+            }
+        }
+        let unused = self.places.unused();
+        blocking(move || unused.iter().try_for_each(|folder| places::remove(folder))).await??;
+        Ok(())
+    }
+
+    /// Takes up every run that nobody in this process looks after.
+    pub(super) async fn settle_loose(&self) -> Reply<Vec<JoinHandle<()>>> {
+        // A worker is made and then looked after within one turn.
+        let _turn = self.owner_turn.lock().await;
+        let loose = self.store.repair(SPACE).await?.workers.into_iter();
+        let mut settling = Vec::new();
+        for run in loose {
+            if self.live.has(&run.worker) {
+                continue;
+            }
+            // Nobody listens, because there is no process to tell anything.
+            let _ = self.live.add(&run.worker);
+            settling.push(self.spawn(|orchard| orchard.settle_one(run)));
+        }
+        Ok(settling)
+    }
+
+    async fn settle_one(self, run: Loose) {
+        let end = if run.active {
+            End::new(Ending::Lost, "Orchard stopped while this was running.")
+        } else {
+            // Something else ended it before. If that is recorded already, it holds.
+            End::new(Ending::Stopped, "It was stopped before Orchard ended.")
+        };
+        let process = run.process.filter(|_| !run.stopped).and_then(|process| {
+            let recorded = Recorded {
+                group: u32::try_from(process.group).ok()?,
+                started: process.started,
+            };
+            Some((recorded, vec![]))
+        });
+        if let Err(refusal) = self.settle(&run.worker, end, process).await {
+            let name = places::run_name(&run.worker);
+            eprintln!("The run {name} is not finished yet: {}", refusal.message);
+        }
+        self.live.remove(&run.worker);
+        self.changed();
+    }
+}

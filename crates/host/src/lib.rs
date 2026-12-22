@@ -10,6 +10,7 @@ mod door;
 mod feed;
 mod files;
 mod guard;
+pub mod orchard;
 mod owner;
 mod proof;
 mod run_file;

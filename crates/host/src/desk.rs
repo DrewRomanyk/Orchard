@@ -42,7 +42,7 @@ impl SetBudget {
     }
 }
 
-/// Declares the operations. Until the parts are joined, one that is not implemented refuses.
+/// Declares the operations.
 macro_rules! desk {
     ($(#[$note:meta])* trait $desk:ident {
         $($(#[$doc:meta])* $name:ident($($arg:ident: $type:ty),*) -> $out:ty;)*
@@ -50,13 +50,7 @@ macro_rules! desk {
         $(#[$note])*
         pub trait $desk: Send + Sync + 'static {
             $($(#[$doc])*
-            #[allow(unused_variables)]
-            fn $name(&self $(, $arg: $type)*) -> impl Future<Output = Reply<$out>> + Send {
-                std::future::ready(Err(Refusal::new(
-                    Problem::Failed,
-                    "This part of Orchard is not connected yet.",
-                )))
-            })*
+            fn $name(&self $(, $arg: $type)*) -> impl Future<Output = Reply<$out>> + Send;)*
         }
     };
 }
@@ -190,7 +184,20 @@ told! {
         design: Option<ApprovedDesign>,
         #[serde(skip_serializing_if = "Option::is_none")]
         last_save: Option<Save>,
+        /// The accepted results of the phases before this one.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        earlier: Vec<EarlierResult>,
+        /// Only for a Lead: where to read the project's files. Its own folder holds its notes.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        project_files: Option<String>,
         skills: Vec<SkillToRead>,
+    }
+
+    struct EarlierResult {
+        phase: String,
+        commit: String,
+        summary: String,
+        gaps: Vec<String>,
     }
 
     struct BriefTask { title: String, outcome: String, }
@@ -205,7 +212,7 @@ told! {
         acceptance: Vec<String>,
     }
 
-    struct SkillToRead { name: String, description: String, path: String, }
+    struct SkillToRead { name: String, description: String, text: String, }
 
     struct Digest {
         messages: Vec<Message>,
@@ -222,15 +229,31 @@ told! {
     }
 
     #[derive(Deserialize)]
-    struct Saved { save: i64, commit: String, }
+    struct Saved {
+        save: i64,
+        commit: String,
+        /// Files the save does not hold, each with the reason.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        left_out: Vec<String>,
+    }
     #[derive(Deserialize)]
     struct FeedbackKept { feedback_id: Id, }
     #[derive(Deserialize)]
-    struct Asked { request_id: Id, with: With, }
+    struct Asked {
+        request_id: Id,
+        with: With,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        left_out: Vec<String>,
+    }
     #[derive(Deserialize)]
     struct Attached { commit: String, }
     #[derive(Deserialize)]
-    struct Proposed { result_id: Id, commit: String, }
+    struct Proposed {
+        result_id: Id,
+        commit: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        left_out: Vec<String>,
+    }
     #[derive(Deserialize)]
     struct Settled { request_id: Id, state: HelpState, with: With, }
 }
@@ -278,6 +301,7 @@ taken! {
 
     struct AttachEvidence { claim: String, method: String, observed: String, }
 
+    #[derive(Serialize)]
     struct SubmitFeedback {
         expected: String,
         observed: String,

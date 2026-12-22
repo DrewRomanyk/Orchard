@@ -29,9 +29,12 @@ use std::{
 };
 
 use orchard_store::{AccountView, ProjectView, Store};
-use tokio::sync::{Notify, watch};
+use tokio::{
+    sync::{Notify, watch},
+    task::JoinHandle,
+};
 
-pub use demo::{Demo, demo};
+pub use demo::Demo;
 
 use crate::{
     Feed, HostKey,
@@ -117,8 +120,8 @@ async fn runner<T: Send + 'static>(
     Ok(blocking(work).await??)
 }
 
-impl From<sqlx_error::Error> for Refusal {
-    fn from(error: sqlx_error::Error) -> Self {
+impl From<orchard_store::Error> for Refusal {
+    fn from(error: orchard_store::Error) -> Self {
         Self::new(
             Problem::Failed,
             format!("Orchard's database did not take this: {error}."),
@@ -203,7 +206,9 @@ impl Orchard {
         self.closing.send_replace(true);
         self.news.notify_waiters();
         self.stop_all();
-        tokio::time::timeout(limit, self.work.closed()).await.is_ok()
+        tokio::time::timeout(limit, self.work.closed())
+            .await
+            .is_ok()
     }
 
     fn is_closing(&self) -> bool {
@@ -211,7 +216,7 @@ impl Orchard {
     }
 
     /// Work that goes on after a request was answered. [`Orchard::close`] waits for it.
-    fn spawn<F>(&self, work: impl FnOnce(Self) -> F)
+    fn spawn<F>(&self, work: impl FnOnce(Self) -> F) -> JoinHandle<()>
     where
         F: Future<Output = ()> + Send + 'static,
     {
@@ -220,7 +225,7 @@ impl Orchard {
         tokio::spawn(async move {
             work.await;
             drop(held);
-        });
+        })
     }
 
     /// Something was stored. Open pages hear about it soon.
@@ -277,6 +282,12 @@ impl Orchard {
             self.stop_overdue_leads().await;
             if round.is_multiple_of(12) {
                 self.give_accepted().await;
+                if let Err(refusal) = self.settle_loose().await {
+                    eprintln!(
+                        "Unfinished runs could not be looked up: {}",
+                        refusal.message
+                    );
+                }
             }
             round = round.wrapping_add(1);
             tokio::select! {
@@ -314,9 +325,4 @@ impl Orchard {
 
 fn nothing_here(what: &str) -> Refusal {
     Refusal::new(Problem::NotFound, format!("Orchard has no such {what}."))
-}
-
-/// The store's errors, whose crate this one does not use itself.
-mod sqlx_error {
-    pub use orchard_store::Error;
 }

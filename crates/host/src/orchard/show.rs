@@ -122,9 +122,7 @@ fn phase(view: &store::TaskView, position: usize, around: &Around) -> Phase {
         read_only: full.read_only,
         status: status(line.status),
         blocked_by: match line.status {
-            Status::Blocked(Blocker::NotApproved) => {
-                Some("The design is not approved yet.".into())
-            }
+            Status::Blocked(Blocker::NotApproved) => Some("The design is not approved yet.".into()),
             Status::Blocked(Blocker::PreviousPhase) => {
                 let before = position.saturating_sub(1);
                 let name = &view.summary.phases[before].name;
@@ -314,7 +312,10 @@ pub fn request(request: &store::RequestView, around: &Around) -> HelpRequest {
         note: some(&receipt.note),
         basis: some(&receipt.basis),
     };
-    let given = request.decision.as_ref().or(request.interpretation.as_ref());
+    let given = request
+        .decision
+        .as_ref()
+        .or(request.interpretation.as_ref());
     let corrected = (request.decision.as_ref()).and(request.interpretation.as_ref());
     HelpRequest {
         id: request.id.clone(),
@@ -543,7 +544,10 @@ pub fn inbox(tasks: &[store::TaskSummary], around: &Around, owed: &[store::Owed]
             id: format!("{}:branch", given.result),
             section: Section::NeedsYou,
             kind: InboxKind::Result,
-            title: format!("The branch of an accepted result is missing: {}", task.title),
+            title: format!(
+                "The branch of an accepted result is missing: {}",
+                task.title
+            ),
             detail: given.problem.clone(),
             phase_id: Some(given.phase.clone()),
             at: task.updated_at.clone(),
@@ -593,7 +597,10 @@ fn about(task: &store::TaskSummary, around: &Around) -> Vec<InboxItem> {
     for phase in &task.phases {
         items.extend(phase_item(task, phase, around));
     }
-    let lead = task.requests.iter().filter(|r| r.state == State::Interpreted);
+    let lead = task
+        .requests
+        .iter()
+        .filter(|r| r.state == State::Interpreted);
     items.extend(lead.filter_map(|request| {
         let answer = request.interpretation.as_ref()?;
         Some(InboxItem {

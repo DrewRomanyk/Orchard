@@ -1,13 +1,14 @@
 //! What only the Host needs: receipts of tool calls, where a worker stands, which checks to run
 //! next and which accepted commits the owner's repository does not have yet.
 
-use orchard_core::AccountKind;
+use orchard_core::{AccountKind, delivery::QUESTION};
 use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store,
     commands::Tap,
     projects::kind_name,
+    read::SaveView,
     sessions::Role,
     values::new_id,
     workers::{Worker, is_active},
@@ -49,14 +50,24 @@ pub struct Standing {
     pub project: String,
     /// `None` for a Lead.
     pub task: Option<String>,
+    pub account: String,
     pub read_only: bool,
     pub publication: i64,
     /// The phase's newest save, or 0.
     pub after: i64,
     /// The commit this worker's folder started from, or its own last save.
     pub files: String,
-    /// The messages its own last save handled. `None` if it has not saved.
-    pub handled: Option<Vec<i64>>,
+    /// This worker saved something itself.
+    pub has_saved: bool,
+}
+
+/// Something a worker was handed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Handling {
+    pub delivery: i64,
+    /// Set if it is a question for a Lead.
+    pub question: Option<String>,
+    pub done: bool,
 }
 
 /// A check that waits for its turn, with a phase whose current save it is about.
@@ -249,17 +260,17 @@ impl Store {
         type Row = (
             String,
             Option<String>,
+            String,
             bool,
             i64,
             i64,
             String,
             Option<String>,
-            Option<String>,
         );
         let row: Option<Row> = sqlx::query_as(
-            "SELECT p.project, p.task, p.read_only, r.publication,
+            "SELECT p.project, p.task, r.account, p.read_only, r.publication,
             (SELECT coalesce(max(number),0) FROM saves a WHERE a.space=p.space AND a.phase=p.id),
-            r.base, s.files, s.handled
+            r.base, s.files
             FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
             LEFT JOIN saves s ON s.space=r.space AND s.phase=r.phase AND s.number=
                 (SELECT max(number) FROM saves o WHERE o.space=r.space AND o.phase=r.phase
@@ -272,17 +283,88 @@ impl Store {
         .fetch_optional(&self.0)
         .await?;
         Ok(row.map(
-            |(project, task, read_only, publication, after, base, files, handled)| Standing {
+            |(project, task, account, read_only, publication, after, base, files)| Standing {
                 project,
                 task,
+                account,
                 read_only,
                 publication,
                 after,
+                has_saved: files.is_some(),
                 files: files.unwrap_or(base),
-                handled: handled
-                    .map(|list| list.split(',').filter_map(|id| id.parse().ok()).collect()),
             },
         ))
+    }
+
+    /// The newest save of a phase or a Lead.
+    pub async fn save_view(&self, space: &str, phase: &str) -> Result<Option<SaveView>> {
+        let row: Option<(i64, String, String, String)> = sqlx::query_as(
+            "SELECT number,files,note,at FROM saves WHERE space=? AND phase=?
+            ORDER BY number DESC LIMIT 1",
+        )
+        .bind(space)
+        .bind(phase)
+        .fetch_optional(&self.0)
+        .await?;
+        Ok(row.map(|(number, commit, note, at)| SaveView {
+            number,
+            commit,
+            note,
+            at,
+        }))
+    }
+
+    /// Everything this worker was handed, oldest first.
+    pub async fn handling(&self, worker: &Worker) -> Result<Vec<Handling>> {
+        let rows: Vec<(i64, Option<String>, bool)> = sqlx::query_as(
+            "SELECT d.id, iif(e.kind=?, e.artifact, NULL), d.state='done'
+            FROM deliveries d JOIN events e USING(space,seq) WHERE d.space=? AND d.phase=?
+            AND d.generation=? AND d.state IN ('leased','done') ORDER BY d.id",
+        )
+        .bind(QUESTION)
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_all(&self.0)
+        .await?;
+        let rows = rows.into_iter();
+        Ok(rows
+            .map(|(delivery, question, done)| Handling {
+                delivery,
+                question,
+                done,
+            })
+            .collect())
+    }
+
+    /// Remember processes of a worker that are still there, each with its start time.
+    pub async fn keep_left_running(&self, worker: &Worker, left: &[(i64, String)]) -> Result<()> {
+        let mut tx = self.write().await?;
+        for (process, started) in left {
+            sqlx::query(
+                "INSERT INTO left_running(space,phase,generation,process,started)
+                VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING",
+            )
+            .bind(&worker.space)
+            .bind(&worker.phase)
+            .bind(worker.generation)
+            .bind(process)
+            .bind(started)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await
+    }
+
+    pub async fn left_running(&self, worker: &Worker) -> Result<Vec<(i64, String)>> {
+        sqlx::query_as(
+            "SELECT process, started FROM left_running WHERE space=? AND phase=? AND generation=?",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_all(&self.0)
+        .await
     }
 
     /// The run asked for its brief, so it reached Orchard's tools.

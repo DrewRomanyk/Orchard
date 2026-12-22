@@ -126,6 +126,7 @@ impl Desk {
         Saved {
             save: kept.saves.len() as i64,
             commit: format!("c{}", kept.saves.len()),
+            left_out: vec![],
         }
     }
 }
@@ -250,6 +251,8 @@ impl WorkerDesk for Desk {
             read_only: false,
             design: None,
             last_save: None,
+            earlier: vec![],
+            project_files: None,
             skills: vec![],
         })
     }
@@ -307,6 +310,7 @@ impl WorkerDesk for Desk {
             Ok(Asked {
                 request_id: "q-1".into(),
                 with: With::Lead,
+                left_out: vec![],
             })
         })
         .await
@@ -318,6 +322,7 @@ impl WorkerDesk for Desk {
             Ok(Proposed {
                 result_id: "r-1".into(),
                 commit: "c1".into(),
+                left_out: vec![],
             })
         })
         .await

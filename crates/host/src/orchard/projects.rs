@@ -39,9 +39,7 @@ pub fn check_new(name: &str, repo: &str, checks: &[CheckCommand]) -> Reply<PathB
         return refuse("The repository's path has characters Orchard cannot keep.".into());
     }
     if !real.join(".git").exists() && !real.join("HEAD").is_file() {
-        return refuse(format!(
-            "{repo} is not the top folder of a git repository."
-        ));
+        return refuse(format!("{repo} is not the top folder of a git repository."));
     }
     if checks.len() > MOST_CHECKS {
         return refuse(format!("A project has at most {MOST_CHECKS} checks."));
@@ -130,11 +128,17 @@ impl Orchard {
     /// is on an earlier save of this phase follows too, also after earlier work was reopened.
     pub(super) async fn move_branch(&self, phase: &str, commit: &str) -> Reply<()> {
         let place = self.store.place(SPACE, phase).await?;
-        let Some((project, task)) = place.and_then(|p| Some((p.project, p.task?))) else {
-            return Ok(());
+        let place = place.ok_or_else(|| super::nothing_here("phase"))?;
+        let (branch, copy) = match place.task {
+            Some(task) => (
+                self.branch_of(&task, phase).await?,
+                self.copy_of(&place.project).await?,
+            ),
+            None => (
+                Branch::new(&places::name("lead")?, &places::name("notes")?),
+                self.notes_of(&place.project).await?,
+            ),
         };
-        let branch = self.branch_of(&task, phase).await?;
-        let copy = self.copy_of(&project).await?;
         let to = Commit::parse(commit)?;
         let step = (copy.clone(), branch.clone(), to.clone());
         let at = match blocking_catch_up(step).await? {

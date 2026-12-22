@@ -309,13 +309,13 @@ async fn a_worker_stands_on_its_own_last_save() -> Result<()> {
     let worker = desk.start(0, "base").await?;
     let standing = desk.one.standing(&worker).await?.unwrap();
     assert_eq!((standing.after, &*standing.files), (0, "base"));
-    assert_eq!(standing.handled, None);
+    assert!(!standing.has_saved);
     assert!(!standing.read_only);
 
     desk.one.save(&worker, saving(0, "c1")).await?;
     let standing = desk.one.standing(&worker).await?.unwrap();
     assert_eq!((standing.after, &*standing.files), (1, "c1"));
-    assert_eq!(standing.handled, Some(vec![]));
+    assert!(standing.has_saved);
 
     assert!(!desk.one.has_reached(&worker).await?);
     desk.one.reach(&worker).await?;

@@ -283,14 +283,12 @@ impl Watcher {
                 *exit = child.try_wait().ok().flatten();
             }
         };
-        self.tree.stop(grace, &mut reap).unwrap_or(Stopped {
+        let stopped = self.tree.stop(grace, &mut reap);
+        stopped.unwrap_or_else(|_| Stopped {
             confirmed: false,
-            left: vec![self.tree_group()],
+            left: vec![self.child.id()],
+            known: self.tree.outside(),
         })
-    }
-
-    fn tree_group(&self) -> u32 {
-        self.child.id()
     }
 }
 

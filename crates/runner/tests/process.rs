@@ -14,7 +14,7 @@ use std::{
 
 use orchard_runner::{
     Adapter, Assignment, Codex, Ended, Ending, Event, Failure, GuardCommand, Launch, LineKind,
-    McpCommand, Name, Recorded, Run, RunFolder, StandIn, State, Waiting, stop_recorded,
+    McpCommand, Name, Recorded, Run, RunFolder, Seen, StandIn, State, Waiting, stop_recorded,
 };
 use tempfile::TempDir;
 
@@ -410,7 +410,7 @@ fn a_number_in_another_group_is_not_ours() {
         started: started.join(" "),
     };
     assert_eq!(recorded.state().unwrap(), State::Reused);
-    stop_recorded(&recorded, SECOND).unwrap();
+    stop_recorded(&recorded, &[], SECOND).unwrap();
     assert!(
         stranger.try_wait().unwrap().is_none(),
         "A stranger was stopped"
@@ -431,7 +431,7 @@ fn a_reused_number_is_never_stopped() {
         started: "Mon Jan 1 00:00:00 2024".into(),
     };
     assert_eq!(recorded.state().unwrap(), State::Reused);
-    assert!(stop_recorded(&recorded, SECOND).unwrap().confirmed);
+    assert!(stop_recorded(&recorded, &[], SECOND).unwrap().confirmed);
     assert!(
         stranger.try_wait().unwrap().is_none(),
         "A stranger was stopped"
@@ -460,7 +460,7 @@ fn a_group_without_its_guard_is_left_for_a_person() {
     leader.kill().unwrap();
     leader.wait().unwrap();
     assert_eq!(recorded.state().unwrap(), State::Unsure);
-    let stopped = stop_recorded(&recorded, SECOND).unwrap();
+    let stopped = stop_recorded(&recorded, &[], SECOND).unwrap();
     assert!(!stopped.confirmed);
     assert_eq!(stopped.left.len(), 1);
     assert!(alive(&nap(7505)));
@@ -468,6 +468,43 @@ fn a_group_without_its_guard_is_left_for_a_person() {
         .arg(stopped.left[0].to_string())
         .status()
         .unwrap();
+}
+
+#[test]
+fn what_an_earlier_try_saw_is_stopped_although_the_group_is_gone() {
+    // Reaped by a thread, so it does not count as still there.
+    let mut away = Command::new("/bin/sleep")
+        .arg(nap(7506).trim_start_matches("/bin/sleep "))
+        .stdout(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let id = away.id();
+    let reaper = std::thread::spawn(move || away.wait());
+    let gone = Recorded {
+        group: 0x3fff_fff0,
+        started: "long ago".into(),
+    };
+    let started = Command::new("/bin/ps")
+        .args(["-o", "lstart=", "-p", &id.to_string()])
+        .env("LC_ALL", "C")
+        .env("TZ", "UTC")
+        .output()
+        .unwrap();
+    let started = String::from_utf8(started.stdout).unwrap();
+    let words: Vec<_> = started.split_whitespace().collect();
+    let seen = |started: &str| Seen {
+        id,
+        started: started.into(),
+    };
+    // The same number with another start belongs to someone else.
+    let other = stop_recorded(&gone, &[seen("long ago")], SECOND).unwrap();
+    assert!(other.confirmed);
+    assert!(alive(&nap(7506)));
+    let stopped = stop_recorded(&gone, &[seen(&words.join(" "))], SECOND).unwrap();
+    assert!(stopped.confirmed);
+    assert!(!alive(&nap(7506)));
+    reaper.join().unwrap().unwrap();
 }
 
 /// Not a test. The Host in the tests below, which kill it.
@@ -580,7 +617,7 @@ fn a_host_killed_with_a_stubborn_agent_still_ends_it() {
     });
     host.kill();
     // The next Host does not wait for the guard. It stops the recorded group itself.
-    let stopped = stop_recorded(&host.recorded, SECOND).unwrap();
+    let stopped = stop_recorded(&host.recorded, &[], SECOND).unwrap();
     assert!(stopped.confirmed, "{stopped:?}");
     assert_eq!(host.recorded.state().unwrap(), State::Gone);
 }

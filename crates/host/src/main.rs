@@ -1,7 +1,7 @@
 use std::{
     env, fmt,
     io::{self, BufRead, IsTerminal},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitCode,
     sync::Arc,
     time::Duration,
@@ -10,33 +10,42 @@ use std::{
 use orchard_host::{
     Door, Files, Host, Limits, RunFile, Settings, bridge,
     data::DataFolder,
-    desk::{OwnerDesk, WorkerDesk},
+    orchard::{Demo, Options, Orchard, leash},
     own_name,
+    types::Refusal,
 };
+
+/// How long agents and checks may take to stop when Orchard does.
+const LAST_WORK: Duration = Duration::from_secs(20);
 
 const USAGE: &str = "\
 Usage:
-  orchard serve [--port 4777] [--data <folder>] [--web <folder>] [--print-link]
+  orchard serve [--demo] [--port 4777] [--data <folder>] [--web <folder>] [--packs <folder>]
+                [--print-link]
       Run Orchard on this computer. The terminal shows a link to sign in.
+      --demo         shows a sample project with work in every state. Stand-ins do the work, no
+                     model is asked, and everything is gone afterwards.
       --port 0       takes any free port
       --data         keeps everything here instead of the usual private folder
       --web          serves this build of the client
+      --packs        also reads this pack, or every pack in this folder. Can be repeated.
       --print-link   shows the link even if the output is not a terminal
 
   orchard mcp --run <file>
       Offer the tools of one run to a model over MCP. Orchard starts this itself.";
-
-/// Until the parts behind the Host are joined, every operation says that it is not connected.
-struct NotConnected;
-
-impl OwnerDesk for NotConnected {}
-impl WorkerDesk for NotConnected {}
 
 fn main() -> ExitCode {
     let mut args = env::args().skip(1);
     let outcome = match args.next().as_deref() {
         Some("serve") => Serve::from_args(args).and_then(serve),
         Some("mcp") => mcp(args),
+        // Orchard starts these itself.
+        Some("guard") => return orchard_runner::guard::main(),
+        Some("stand-in") => return orchard_runner::stand_in::main(),
+        Some("leash") => match leash::main(&args.collect::<Vec<_>>()) {
+            Ok(code) => return code,
+            Err(error) => Err(error.into()),
+        },
         Some("help" | "--help" | "-h") => {
             println!("{USAGE}");
             Ok(())
@@ -77,6 +86,21 @@ struct Serve {
     data: Option<PathBuf>,
     web: Option<PathBuf>,
     print_link: bool,
+    packs: Vec<PathBuf>,
+    demo: bool,
+    /// Scripts for a stand-in, for tests.
+    stand_in: Option<PathBuf>,
+}
+
+impl From<Refusal> for Stop {
+    fn from(refusal: Refusal) -> Self {
+        Self::Failed(refusal.message)
+    }
+}
+
+/// A part of this checkout. Orchard is not installed apart from it yet.
+fn in_checkout(path: &str) -> PathBuf {
+    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).join(path)
 }
 
 impl Serve {
@@ -86,7 +110,11 @@ impl Serve {
             data: DataFolder::standard(),
             web: None,
             print_link: false,
+            packs: vec![in_checkout("packs")],
+            demo: false,
+            stand_in: None,
         };
+        let mut keeps = false;
         while let Some(flag) = args.next() {
             let mut value = || {
                 let missing = Stop::Usage(format!("{flag} needs a value."));
@@ -94,11 +122,21 @@ impl Serve {
             };
             match flag.as_str() {
                 "--port" => serve.port = port(&value()?)?,
-                "--data" => serve.data = Some(value()?.into()),
+                "--data" => {
+                    keeps = true;
+                    serve.data = Some(value()?.into());
+                }
+                "--packs" => serve.packs.push(value()?.into()),
+                "--demo" => serve.demo = true,
+                "--stand-in" => serve.stand_in = Some(value()?.into()),
                 "--web" => serve.web = Some(value()?.into()),
                 "--print-link" => serve.print_link = true,
                 _ => return Err(Stop::Usage(format!("Orchard does not know {flag}."))),
             }
+        }
+        if serve.demo && (keeps || serve.stand_in.is_some()) {
+            let why = "--demo has its own folder and stand-ins, which are gone afterwards.";
+            return Err(Stop::Usage(why.into()));
         }
         Ok(serve)
     }
@@ -110,35 +148,69 @@ fn port(text: &str) -> Result<u16, Stop> {
     port.ok_or_else(|| Stop::Usage(format!("{text} is not a port Orchard can use.")))
 }
 
-fn serve(serve: Serve) -> Result<(), Stop> {
+fn serve(mut serve: Serve) -> Result<(), Stop> {
+    let path = env::var("PATH").unwrap_or_default();
+    let demo = serve.demo.then(|| Demo::new(&path)).transpose()?;
+    if let Some(demo) = &demo {
+        serve.data = Some(demo.data());
+        serve.stand_in = Some(demo.scripts());
+    }
     let place = serve.data.as_ref().ok_or_else(|| {
         Stop::Usage("There is no home folder, so say where to keep data with --data.".into())
     })?;
     let data = DataFolder::open(place)?;
     let runtime = tokio::runtime::Runtime::new()?;
-    let outcome = runtime.block_on(host(&serve, &data));
+    let outcome = runtime.block_on(host(&serve, &data, path, demo.as_ref()));
     // Before the folder is given back, so nothing of this Host can still write to it.
     runtime.shutdown_timeout(Duration::from_secs(1));
     drop(data);
     outcome
 }
 
-async fn host(serve: &Serve, data: &DataFolder) -> Result<(), Stop> {
+async fn host(
+    serve: &Serve,
+    data: &DataFolder,
+    path: String,
+    demo: Option<&Demo>,
+) -> Result<(), Stop> {
     let files = match &serve.web {
         Some(folder) => Files::read(folder),
         None => Files::standard(),
     };
+    let key = data.host_key()?;
+    let owner = env::var("USER").unwrap_or_else(|_| "Owner".into());
     let settings = Settings {
         port: serve.port,
-        owner: env::var("USER").unwrap_or_else(|_| "Owner".into()),
+        owner: owner.clone(),
         files: files?,
         limits: Limits::default(),
-        key: data.host_key()?,
+        key: key.clone(),
     };
-    let host = Host::bind(settings, Arc::new(NotConnected)).await?;
+    let options = Options {
+        data: data.path().into(),
+        program: env::current_exe()?.canonicalize()?,
+        packs: serve.packs.clone(),
+        run_checks: in_checkout("extensions/run-checks"),
+        path,
+        stand_in: serve.stand_in.clone(),
+    };
     let stop = told_to_stop()?;
+    let orchard = Orchard::open(options).await?;
+    // This process holds the folder, so nothing of an earlier Host can write there any more.
+    orchard.repair().await?;
+    let host = Host::bind(settings, Arc::new(orchard.clone())).await?;
+    orchard.begin(host.port(), key, host.feed()).await?;
     println!("Orchard runs at http://{}", own_name(host.port()));
-    println!("It keeps its data in {}", data.path().display());
+    match demo {
+        Some(demo) => {
+            orchard.play_demo(demo, &owner);
+            println!(
+                "This is a demo. Its project is in {}",
+                demo.repository().display()
+            );
+        }
+        None => println!("It keeps its data in {}", data.path().display()),
+    }
     if serve.print_link || io::stdout().is_terminal() {
         offer_links(host.door(), host.port());
     } else {
@@ -148,8 +220,12 @@ async fn host(serve: &Serve, data: &DataFolder) -> Result<(), Stop> {
              terminal, or add --print-link if only you can read the output."
         );
     }
-    if !host.run(stop).await {
-        eprintln!("Orchard stopped before everything in progress was finished.");
+    let answered = host.run(stop).await;
+    if !orchard.close(LAST_WORK).await || !answered {
+        eprintln!(
+            "Orchard stopped before everything in progress was finished. It looks after the rest \
+             when it starts again."
+        );
     }
     Ok(())
 }

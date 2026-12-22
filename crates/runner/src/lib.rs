@@ -20,7 +20,7 @@ pub use error::{Error, Result};
 pub use git::{
     Aside, Branch, Changes, Commit, FileChange, Kept, LeftOut, Name, Project, Reason, Written, park,
 };
-pub use group::{Recorded, State, Stopped, stop_recorded};
+pub use group::{Recorded, Seen, State, Stopped, stop_recorded};
 pub use private::RunFolder;
 pub use run::{Ended, Event, GuardCommand, Launch, Run, Waiting};
 pub use sandbox::{CheckRoom, Unsandboxed, toolchains};

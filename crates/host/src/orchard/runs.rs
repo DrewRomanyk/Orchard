@@ -6,18 +6,14 @@
 //! After a crash [`super::repair`] does what is missing of the second part.
 
 use std::{
-    collections::HashMap,
-    fs,
-    os::unix::fs::PermissionsExt,
-    path::PathBuf,
-    sync::Mutex,
+    collections::HashMap, fs, os::unix::fs::PermissionsExt, path::PathBuf, sync::Mutex,
     time::Duration,
 };
 
 use orchard_runner::{
     Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, LeftOut, LineKind,
-    McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Waiting, park, stop_recorded,
-    toolchains,
+    McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Seen, Waiting, park,
+    stop_recorded, toolchains,
 };
 use orchard_store::{Ending, LogKind, Process, SetAside, Standing, Worker};
 use tokio::{
@@ -76,6 +72,8 @@ impl Why {
 }
 
 type Key = (String, i64);
+/// A run's process group, and what was seen of it when it could not be stopped.
+pub type Remains = (Recorded, Vec<Seen>);
 
 /// The runs this process looks after, each with the way to end it.
 #[derive(Default)]
@@ -86,17 +84,18 @@ fn key(worker: &Worker) -> Key {
 }
 
 impl Live {
-    fn add(&self, worker: &Worker) -> watch::Receiver<Option<Why>> {
+    pub fn add(&self, worker: &Worker) -> watch::Receiver<Option<Why>> {
         let (tell, told) = watch::channel(None);
         lock(&self.0).insert(key(worker), tell);
         told
     }
 
-    /// The first real reason holds. False if this process does not look after the run.
-    fn end(&self, worker: &Worker, why: Why) -> bool {
+    /// The first real reason holds. A run that is not here has ended and is being cleaned up, or
+    /// that is done too.
+    pub fn end(&self, worker: &Worker, why: Why) {
         let live = lock(&self.0);
         let Some(tell) = live.get(&key(worker)) else {
-            return false;
+            return;
         };
         tell.send_if_modified(|told| {
             let news = matches!(told, None | Some(Why::SaidAll)) && *told != Some(why);
@@ -105,7 +104,10 @@ impl Live {
             }
             news
         });
-        true
+    }
+
+    pub fn remove(&self, worker: &Worker) {
+        lock(&self.0).remove(&key(worker));
     }
 
     pub fn has(&self, worker: &Worker) -> bool {
@@ -154,10 +156,8 @@ impl Orchard {
 
     /// Ends a run that the store has fenced. What is left to do happens in the background.
     pub(super) fn halt(&self, worker: &Worker, why: Why) {
+        self.live.end(worker, why);
         self.changed();
-        if !self.live.end(worker, why) {
-            self.spawn(|orchard| async move { orchard.settle_loose().await });
-        }
     }
 
     pub(super) fn stop_all(&self) {
@@ -177,7 +177,7 @@ impl Orchard {
         let (end, process) = match ended {
             Ok(None) => (End::new(Ending::Stopped, why.map_or("", Why::words)), None),
             Ok(Some((ended, process))) => {
-                let left = (!ended.stopped.confirmed).then_some(process);
+                let left = (!ended.stopped.confirmed).then_some((process, ended.stopped.known));
                 (self.meaning(&worker, ended.ending, why).await, left)
             }
             Err(refusal) => {
@@ -185,8 +185,13 @@ impl Orchard {
                 (End::new(Ending::Failed, detail), None)
             }
         };
-        self.settle(&worker, end, process).await;
-        lock(&self.live.0).remove(&key(&worker));
+        if let Err(refusal) = self.settle(&worker, end, process).await {
+            // The owner sees why no new worker can start here. Another try follows by itself.
+            let line = format!("Orchard could not finish this run yet. {}", refusal.message);
+            let line = [(LogKind::Problem, &*line)];
+            self.write_down(&worker, &line).await;
+        }
+        self.live.remove(&worker);
         self.changed();
         self.after_run(&worker).await;
     }
@@ -412,7 +417,8 @@ impl Orchard {
                         (format!("Usage limit reached until {clock}."), Some(at))
                     }
                     Some(Reset::Said(when)) => {
-                        let detail = format!("Usage limit reached. The tool says it resets {when}.");
+                        let detail =
+                            format!("Usage limit reached. The tool says it resets {when}.");
                         (detail, None)
                     }
                     None => ("Usage limit reached.".into(), None),
@@ -428,21 +434,12 @@ impl Orchard {
     }
 
     /// Everything after a run, in the order that [`super::repair`] can take up at any point.
-    /// `process` is set if something of it may still run.
-    pub(super) async fn settle(&self, worker: &Worker, end: End, process: Option<Recorded>) {
-        if let Err(refusal) = self.try_settle(worker, end, process).await {
-            // Until this works, the owner sees why no new worker can start.
-            let line = format!("Orchard could not finish this run. {}", refusal.message);
-            self.write_down(worker, &[(LogKind::Problem, &line)]).await;
-        }
-        self.changed();
-    }
-
-    async fn try_settle(
+    /// `remains` is set if something of it may still run.
+    pub(super) async fn settle(
         &self,
         worker: &Worker,
         end: End,
-        process: Option<Recorded>,
+        remains: Option<Remains>,
     ) -> Reply<()> {
         let End {
             ending,
@@ -460,8 +457,8 @@ impl Orchard {
         }
         fault::point("run ended");
         self.changed();
-        if let Some(process) = process {
-            self.make_sure(worker, process).await?;
+        if let Some((process, known)) = remains {
+            self.make_sure(worker, process, known).await?;
         }
         self.store.confirm_stopped(worker).await?;
         fault::point("run stopped");
@@ -469,14 +466,26 @@ impl Orchard {
         self.tidy(worker).await
     }
 
-    /// Stops a process group until nothing of it is left.
-    async fn make_sure(&self, worker: &Worker, process: Recorded) -> Reply<()> {
+    /// Tries until nothing of a run is left. What an earlier try saw counts too, because it may
+    /// have left the group.
+    async fn make_sure(&self, worker: &Worker, process: Recorded, seen: Vec<Seen>) -> Reply<()> {
         let mut told = false;
+        self.remember(worker, &seen).await?;
         loop {
+            let known = self.store.left_running(worker).await?.into_iter();
+            let known: Vec<_> = known
+                .filter_map(|(id, started)| {
+                    let id = u32::try_from(id).ok()?;
+                    Some(Seen { id, started })
+                })
+                .collect();
             let group = process.clone();
-            let stopped = runner(move || stop_recorded(&group, GRACE)).await;
-            if stopped.is_ok_and(|stopped| stopped.confirmed) {
-                return Ok(());
+            let work = move || Ok(stop_recorded(&group, &known, GRACE)?);
+            if let Ok(stopped) = runner(work).await {
+                if stopped.confirmed {
+                    return Ok(());
+                }
+                self.remember(worker, &stopped.known).await?;
             }
             if !told {
                 told = true;
@@ -489,6 +498,12 @@ impl Orchard {
             }
             sleep(GRACE).await;
         }
+    }
+
+    async fn remember(&self, worker: &Worker, seen: &[Seen]) -> Reply<()> {
+        let seen = seen.iter().map(|p| (p.id.into(), p.started.clone()));
+        let seen: Vec<_> = seen.collect();
+        Ok(self.store.keep_left_running(worker, &seen).await?)
     }
 
     pub(super) async fn standing(&self, worker: &Worker) -> Reply<Standing> {

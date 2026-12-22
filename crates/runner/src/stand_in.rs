@@ -16,7 +16,7 @@
 //! | Step | Does |
 //! |---|---|
 //! | `say TEXT` | Prints what an agent would say |
-//! | `call TOOL JSON` | Calls one of Orchard's tools. `"$ids"` becomes every `id` in the last answer. |
+//! | `call TOOL JSON` | Calls one of Orchard's tools. `"$ids"` becomes every `id` in the last answer, and `"$id"` the first one. |
 //! | `write PATH TEXT`, `append PATH TEXT`, `remove PATH` | Changes a file in the folder |
 //! | `run PROGRAM ARGS` | Runs a program |
 //! | `wait SECONDS` | Sleeps |
@@ -218,6 +218,7 @@ fn collect_ids(value: &Value, ids: &mut Vec<Value>) {
 fn fill_ids(value: &mut Value, ids: &[Value]) {
     match value {
         Value::String(text) if text == "$ids" => *value = Value::Array(ids.to_vec()),
+        Value::String(text) if text == "$id" => *value = ids.first().cloned().unwrap_or_default(),
         Value::Object(map) => map.values_mut().for_each(|v| fill_ids(v, ids)),
         Value::Array(list) => list.iter_mut().for_each(|v| fill_ids(v, ids)),
         _ => {}

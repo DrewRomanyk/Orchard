@@ -1,0 +1,14 @@
+# The first question is routine. Every later one goes to the owner.
+call get_brief {}
+call take_messages {}
+write notes.md Tests live in tests/tide.test.js. Settled from the approved design of the sorting task.
+call answer_question {"requestId": "$id", "version": 1, "note": "In tests/tide.test.js, beside the others.", "basis": "Approved design, publication 1, Scope: new cases join tests/tide.test.js."}
+call finish {"note": "Answered where tests belong."}
+finish
+
+== run 2
+call get_brief {}
+call take_messages {}
+call pass_up {"requestId": "$id", "version": 1, "note": "This changes what a person sees, so it is yours. I would do as the worker recommends."}
+call finish {"note": "Passed a decision up."}
+finish

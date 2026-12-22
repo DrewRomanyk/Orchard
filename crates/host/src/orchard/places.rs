@@ -45,7 +45,9 @@ impl Places {
 
     /// Orchard's own copy of a project.
     pub fn project(&self, project: &str) -> PathBuf {
-        self.private().join("projects").join(format!("{project}.git"))
+        self.private()
+            .join("projects")
+            .join(format!("{project}.git"))
     }
 
     /// What a project's Lead wrote down.
@@ -79,6 +81,27 @@ impl Places {
     /// One place per phase, because build output may stay between its checks and no others.
     pub fn check(&self, phase: &str) -> PathBuf {
         self.root.join("checks").join(phase)
+    }
+
+    /// Downloads the owner prepared for a project's checks, laid out like `~/.cache`.
+    pub fn prepared(&self, project: &str) -> PathBuf {
+        self.root.join("prepared").join(project)
+    }
+
+    /// Copies for checks and trials that a dead Host left. Build output stays.
+    pub fn unused(&self) -> Vec<PathBuf> {
+        let inside = |folder: PathBuf| {
+            let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+            entries.map(|entry| entry.path()).collect::<Vec<_>>()
+        };
+        let checks = inside(self.root.join("checks")).into_iter();
+        let copies = checks.flat_map(|check| [check.join("copy"), check.join("scratch")]);
+        let projects = inside(self.private().join("projects")).into_iter();
+        let trials = projects.filter(|copy| {
+            let name = copy.file_name().unwrap_or_default();
+            name.to_string_lossy().starts_with("trial-")
+        });
+        copies.chain(trials).collect()
     }
 
     /// Every run that left a folder of any kind.
