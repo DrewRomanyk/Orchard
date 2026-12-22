@@ -170,16 +170,31 @@ impl Place {
 
     /// Changes Orchard's database while no Host runs, to make time pass.
     pub fn sql(&self, change: &str) {
+        self.in_database(async |database| {
+            let done = sqlx::query(change).execute(database).await.unwrap();
+            assert!(done.rows_affected() > 0);
+        });
+    }
+
+    /// What the database says, one text for each row.
+    pub fn rows(&self, question: &str) -> Vec<String> {
+        self.in_database(async |database| {
+            let rows = sqlx::query_scalar(question).fetch_all(database);
+            rows.await.unwrap()
+        })
+    }
+
+    fn in_database<T>(&self, work: impl AsyncFnOnce(&mut sqlx::SqliteConnection) -> T) -> T {
+        use sqlx::{ConnectOptions, Connection};
         let database = self.data().join("private/orchard.db");
         let runtime = tokio::runtime::Runtime::new().unwrap();
         runtime.block_on(async {
-            use sqlx::{ConnectOptions, Connection};
             let options = sqlx::sqlite::SqliteConnectOptions::new().filename(database);
             let mut database = options.connect().await.unwrap();
-            let done = sqlx::query(change).execute(&mut database);
-            assert!(done.await.unwrap().rows_affected() > 0);
+            let done = work(&mut database).await;
             database.close().await.unwrap();
-        });
+            done
+        })
     }
 }
 
