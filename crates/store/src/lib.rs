@@ -1,6 +1,8 @@
 mod events;
+mod workers;
 
-pub use events::{Change, Delivery, Head, Recorded, Saved, Snapshot, Watch};
+pub use events::{Change, Head, Recorded, Saved, Snapshot, Watch};
+pub use workers::{Batch, Worker};
 
 use std::path::Path;
 

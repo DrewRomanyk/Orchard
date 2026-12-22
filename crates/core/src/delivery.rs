@@ -22,6 +22,52 @@ const FACTS: [&str; 9] = [
     "guardrail_changed",
 ];
 
+/// One change on its way to one phase.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Delivery {
+    pub id: i64,
+    pub artifact: String,
+    pub kind: String,
+    pub revision: String,
+    pub key: String,
+    pub value: String,
+}
+
+/// One line of a digest. Only repeated results of the same check share a line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Line {
+    pub artifact: String,
+    pub kind: String,
+    pub revision: String,
+    pub key: String,
+    /// Oldest first, so "fail, then pass" stays visible.
+    pub values: Vec<String>,
+}
+
+pub fn digest(deliveries: &[Delivery]) -> Vec<Line> {
+    let mut lines: Vec<Line> = Vec::new();
+    for d in deliveries {
+        let same = lines.iter_mut().find(|line| {
+            d.kind == CHECK_CHANGED
+                && line.kind == d.kind
+                && line.artifact == d.artifact
+                && line.revision == d.revision
+                && line.key == d.key
+        });
+        match same {
+            Some(line) => line.values.push(d.value.clone()),
+            None => lines.push(Line {
+                artifact: d.artifact.clone(),
+                kind: d.kind.clone(),
+                revision: d.revision.clone(),
+                key: d.key.clone(),
+                values: vec![d.value.clone()],
+            }),
+        }
+    }
+    lines
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Interest {
     pub kind: String,
@@ -103,6 +149,32 @@ mod tests {
         };
         assert!(merged.wants("merged", false));
         assert!(Interest::all("check_changed").wants("check_changed", false));
+    }
+
+    #[test]
+    fn a_line_covers_one_artifact_revision_and_check() {
+        let row = |artifact: &str, kind: &str, revision: &str, key: &str, value: &str| Delivery {
+            id: 0,
+            artifact: artifact.into(),
+            kind: kind.into(),
+            revision: revision.into(),
+            key: key.into(),
+            value: value.into(),
+        };
+        let lines = digest(&[
+            row("p", "comment_added", "h1", "ui", "words"),
+            row("p", "check_changed", "h1", "ui", "fail"),
+            row("q", "check_changed", "h1", "ui", "fail"),
+            row("p", "check_changed", "h2", "ui", "fail"),
+            row("p", "check_changed", "h1", "unit", "fail"),
+            row("p", "comment_added", "h1", "ui", "same words"),
+            row("p", "comment_added", "h1", "ui", "same words"),
+            row("p", "check_changed", "h1", "ui", "pass"),
+        ]);
+        let values: Vec<_> = lines.iter().map(|line| line.values.join(", ")).collect();
+        let once = ["fail", "fail", "fail", "same words", "same words"];
+        assert_eq!(values[..2], ["words", "fail, pass"]);
+        assert_eq!(values[2..], once);
     }
 
     #[test]

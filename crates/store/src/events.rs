@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
-use orchard_core::delivery::{Content, HEAD_CHANGED, Interest, RESYNC, host_only};
-use sqlx::{FromRow, Result, Row, SqliteConnection, sqlite::SqliteRow};
+use orchard_core::delivery::{Content, Delivery, HEAD_CHANGED, Interest, RESYNC, host_only};
+use sqlx::{Executor, Result, Sqlite, SqliteConnection};
 
 use crate::Store;
 
@@ -52,29 +52,6 @@ pub struct Head {
 pub struct Snapshot {
     pub head: Head,
     pub cursor: i64,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub struct Delivery {
-    pub id: i64,
-    pub artifact: String,
-    pub kind: String,
-    pub revision: String,
-    pub key: String,
-    pub value: String,
-}
-
-impl FromRow<'_, SqliteRow> for Delivery {
-    fn from_row(row: &SqliteRow) -> Result<Self> {
-        Ok(Self {
-            id: row.try_get("id")?,
-            artifact: row.try_get("artifact")?,
-            kind: row.try_get("kind")?,
-            revision: row.try_get("revision")?,
-            key: row.try_get("key")?,
-            value: row.try_get("value")?,
-        })
-    }
 }
 
 impl Store {
@@ -228,26 +205,44 @@ impl Store {
 
     /// Changes ready for the phase's worker, oldest first.
     pub async fn waiting(&self, space: &str, phase: &str) -> Result<Vec<Delivery>> {
-        self.deliveries(space, phase, "pending").await
+        deliveries(&self.0, space, phase, "pending", None).await
     }
 
     /// Changes nobody has cleared for the worker yet, oldest first.
     pub async fn held(&self, space: &str, phase: &str) -> Result<Vec<Delivery>> {
-        self.deliveries(space, phase, "held").await
+        deliveries(&self.0, space, phase, "held", None).await
     }
+}
 
-    async fn deliveries(&self, space: &str, phase: &str, state: &str) -> Result<Vec<Delivery>> {
-        sqlx::query_as(
-            "SELECT d.id,e.artifact,e.kind,e.revision,e.key,e.value
-            FROM deliveries d JOIN events e USING(space,seq)
-            WHERE d.space=? AND d.phase=? AND d.state=? ORDER BY d.seq",
-        )
-        .bind(space)
-        .bind(phase)
-        .bind(state)
-        .fetch_all(&self.0)
-        .await
-    }
+pub(crate) async fn deliveries(
+    db: impl Executor<'_, Database = Sqlite>,
+    space: &str,
+    phase: &str,
+    state: &str,
+    generation: Option<i64>,
+) -> Result<Vec<Delivery>> {
+    let rows: Vec<(i64, String, String, String, String, String)> = sqlx::query_as(
+        "SELECT d.id,e.artifact,e.kind,e.revision,e.key,e.value
+        FROM deliveries d JOIN events e USING(space,seq)
+        WHERE d.space=? AND d.phase=? AND d.state=? AND d.generation IS ? ORDER BY d.seq",
+    )
+    .bind(space)
+    .bind(phase)
+    .bind(state)
+    .bind(generation)
+    .fetch_all(db)
+    .await?;
+    let rows = rows.into_iter();
+    Ok(rows
+        .map(|(id, artifact, kind, revision, key, value)| Delivery {
+            id,
+            artifact,
+            kind,
+            revision,
+            key,
+            value,
+        })
+        .collect())
 }
 
 async fn host_event(

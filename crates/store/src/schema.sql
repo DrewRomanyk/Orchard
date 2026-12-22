@@ -55,12 +55,26 @@ CREATE TABLE IF NOT EXISTS subscriptions (
     PRIMARY KEY (space, artifact, phase, kind, required_only)
 ) STRICT;
 
+-- A phase has one worker. A fenced worker keeps its place until someone replaces it.
+CREATE TABLE IF NOT EXISTS workers (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL CHECK (generation > 0),
+    state TEXT NOT NULL CHECK (state IN ('active', 'fenced', 'replaced')),
+    PRIMARY KEY (space, phase, generation)
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_worker ON workers (space, phase) WHERE state <> 'replaced';
+
 CREATE TABLE IF NOT EXISTS deliveries (
     id INTEGER PRIMARY KEY,
     space TEXT NOT NULL,
     phase TEXT NOT NULL,
     seq INTEGER NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('held', 'pending')),
+    state TEXT NOT NULL CHECK (state IN ('held', 'pending', 'leased')),
+    generation INTEGER,
     UNIQUE (space, phase, seq),
-    FOREIGN KEY (space, seq) REFERENCES events (space, seq)
+    CHECK ((generation IS NOT NULL) = (state = 'leased')),
+    FOREIGN KEY (space, seq) REFERENCES events (space, seq),
+    FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation)
 ) STRICT;

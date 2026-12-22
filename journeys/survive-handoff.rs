@@ -1,7 +1,7 @@
 //! Work survives its worker. Cases named in the slice 1 plan, each over two real connections.
 
 use orchard_core::delivery::Interest;
-use orchard_store::{Change, Head, Recorded, Saved, Store, Watch};
+use orchard_store::{Change, Head, Recorded, Saved, Store, Watch, Worker};
 use sqlx::Result;
 use std::{
     collections::BTreeMap,
@@ -261,12 +261,9 @@ async fn text_from_people_and_unknown_kinds_wait() -> Result<()> {
         required: false,
         ..change("named", "pr-b", "check_changed")
     };
-    for (phase, early) in [("early", true), ("late", false)] {
-        if !early {
-            hosts.one.record(named).await?;
-        }
-        watch(&hosts.one, phase, &["check_changed"], Some(0)).await?;
-    }
+    watch(&hosts.one, "early", &["check_changed"], Some(0)).await?;
+    hosts.one.record(named).await?;
+    watch(&hosts.one, "late", &["check_changed"], Some(0)).await?;
     for phase in ["early", "late"] {
         assert!(
             hosts.two.waiting("home", phase).await?.is_empty(),
@@ -293,5 +290,97 @@ async fn a_connector_cannot_claim_what_only_the_host_decides() -> Result<()> {
         version: 0,
     };
     assert_eq!(hosts.two.snapshot("home", "pr-b").await?.head, none);
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_schedulers_start_one_worker() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let (a, b) = tokio::try_join!(
+        hosts.one.start("home", "verify"),
+        hosts.two.start("home", "verify")
+    )?;
+    assert!(a.is_some() != b.is_some(), "{a:?} {b:?}");
+    for (space, phase) in [("home", "merge"), ("work", "verify")] {
+        assert!(hosts.one.start(space, phase).await?.is_some());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_fence_stops_the_worker_at_once_and_keeps_its_messages() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    watch(&hosts.one, "verify", &["merged"], Some(0)).await?;
+    hosts.one.record(change("1", "pr-b", "merged")).await?;
+    let worker = hosts.one.start("home", "verify").await?.unwrap();
+    let batch = hosts.one.lease(&worker).await?.unwrap();
+    assert_eq!(batch.ids.len(), 1);
+
+    let never = Worker {
+        generation: 7,
+        ..worker.clone()
+    };
+    assert!(!hosts.two.fence(&never).await?);
+    assert_eq!(hosts.one.lease(&never).await?, None);
+    assert_eq!(hosts.one.lease(&worker).await?, Some(batch));
+
+    assert!(hosts.two.fence(&worker).await?);
+    assert!(!hosts.one.fence(&worker).await?);
+    hosts.one.record(change("2", "pr-b", "merged")).await?;
+    assert_eq!(hosts.one.lease(&worker).await?, None);
+    assert_eq!(hosts.two.waiting("home", "verify").await?.len(), 1);
+    assert_eq!(hosts.one.start("home", "verify").await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_worker_gets_one_digest_for_its_own_phase() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let wanted = ["check_changed", "comment_added"];
+    for (space, phase) in [("home", "verify"), ("home", "merge"), ("work", "verify")] {
+        hosts
+            .one
+            .watch(space, phase, "pr-b", &all(&wanted), Some(0))
+            .await?;
+    }
+    for (delivery, value) in [("1", "fail"), ("2", "pass")] {
+        let check = Change {
+            value,
+            ..change(delivery, "pr-b", "check_changed")
+        };
+        hosts.two.record(check).await?;
+    }
+    hosts
+        .two
+        .record(change("3", "pr-b", "comment_added"))
+        .await?;
+    let elsewhere = Change {
+        space: "work",
+        ..change("5", "pr-b", "check_changed")
+    };
+    hosts.two.record(elsewhere).await?;
+    for space in ["work", "home"] {
+        assert!(hosts.one.start(space, "verify").await?.is_some());
+    }
+    let worker = Worker {
+        space: "home".into(),
+        phase: "verify".into(),
+        generation: 1,
+    };
+    let batch = hosts.one.lease(&worker).await?.unwrap();
+    assert_eq!(batch.ids.len(), 2);
+    assert_eq!(batch.digest.len(), 1);
+    assert_eq!(batch.digest[0].values, ["fail", "pass"]);
+
+    hosts
+        .two
+        .record(change("4", "pr-b", "check_changed"))
+        .await?;
+    let more = hosts.one.lease(&worker).await?.unwrap();
+    assert_eq!(more.ids[..2], batch.ids);
+    assert_eq!(more.ids.len(), 3);
+    assert_eq!(hosts.two.waiting("home", "merge").await?.len(), 3);
+    assert_eq!(hosts.two.waiting("work", "verify").await?.len(), 1);
+    assert_eq!(hosts.two.held("home", "verify").await?.len(), 1);
     Ok(())
 }
