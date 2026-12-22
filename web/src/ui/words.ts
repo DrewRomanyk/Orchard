@@ -92,6 +92,8 @@ export function runWord(run: Run): string {
   return run.ending ? endingWord[run.ending] : "Ended";
 }
 
+export const isOver = (run: Run) => run.endedAt !== undefined;
+
 export const isRunning = (phase: Phase) => phase.run !== undefined && phase.run.endedAt === undefined;
 
 export const accountName = (accounts: Account[] | undefined, id: string) =>

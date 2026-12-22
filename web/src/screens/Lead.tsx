@@ -7,7 +7,8 @@ import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead } from "../ui/use.ts";
 import { accountName, count, runWord } from "../ui/words.ts";
 import { accountsChanged, terms } from "./facts.ts";
-import { Files, LogLines } from "./Files.tsx";
+import { Files } from "./Files.tsx";
+import { Log } from "./Log.tsx";
 import { href } from "../ui/route.ts";
 
 const STATUS: Record<Lead["status"], string> = {
@@ -58,7 +59,7 @@ function Current({ project, lead, accounts }: { project: Project; lead: Lead; ac
           <p className="quiet">The question it is looking at then comes to you.</p>
         </>
       )}
-      <More title="The Lead’s log">{() => <LeadLog id={project.id} />}</More>
+      <More title="The Lead’s log">{() => <Log path={paths.read.leadLog(project.id)} run={run} />}</More>
       <More title="The Lead’s notes">{() => <Notes id={project.id} />}</More>
     </>
   );
@@ -73,10 +74,6 @@ function StopLead({ project, generation }: { project: Project; generation: numbe
       Stop the Lead
     </Act>
   );
-}
-
-export function LeadLog({ id }: { id: string }) {
-  return <Wait of={useRead(paths.read.leadLog(id))} what="the log">{(lines) => <LogLines lines={lines} />}</Wait>;
 }
 
 function Notes({ id }: { id: string }) {

@@ -18,7 +18,10 @@ use super::{
     runs::Why,
     show::{self, Around},
 };
-use crate::{desk::OwnerDesk, types::*};
+use crate::{
+    desk::{LogPart, OwnerDesk},
+    types::*,
+};
 
 /// The most lines of a log in one answer. The client asks for the rest.
 const LOG_LINES: i64 = 500;
@@ -128,6 +131,8 @@ impl Orchard {
         Ok(Around {
             accounts: self.account_names().await?,
             head,
+            owed: self.store.owed(SPACE).await?,
+            kept: self.kept_folders().await?,
         })
     }
 
@@ -204,14 +209,21 @@ impl Orchard {
         }
     }
 
-    async fn log_of(&self, phase: &str, after: i64) -> Reply<Vec<LogLine>> {
-        let lines = self.store.log_after(SPACE, phase, after, LOG_LINES).await?;
+    async fn log_of(&self, phase: &str, part: LogPart) -> Reply<Vec<LogLine>> {
+        let lines = match part.after {
+            Some(after) => self.store.log_after(SPACE, phase, after, LOG_LINES).await?,
+            None => {
+                let before = self.store.log_before(SPACE, phase, part.before, LOG_LINES);
+                before.await?
+            }
+        };
         Ok(lines.into_iter().map(show::log_line).collect())
     }
 
     async fn compare(
         &self,
         copy: orchard_runner::Project,
+        of: String,
         from: String,
         to: impl FnOnce(&orchard_runner::Project) -> orchard_runner::Result<Option<Commit>>
         + Send
@@ -234,6 +246,7 @@ impl Orchard {
             patch: file.patch,
         });
         Ok(Changes {
+            of,
             from: from.as_str().into(),
             to: to.as_str().into(),
             files: files.collect(),
@@ -245,8 +258,7 @@ impl Orchard {
 impl OwnerDesk for Orchard {
     async fn inbox(&self) -> Reply<Inbox> {
         let tasks = self.store.tasks(SPACE).await?;
-        let owed = self.store.owed(SPACE).await?;
-        Ok(show::inbox(&tasks, &self.around(None).await?, &owed))
+        Ok(show::inbox(&tasks, &self.around(None).await?))
     }
 
     async fn projects(&self) -> Reply<Vec<Project>> {
@@ -256,6 +268,15 @@ impl OwnerDesk for Orchard {
             projects.push(show::project(&view, needs_review));
         }
         Ok(projects)
+    }
+
+    async fn feedback(&self, project: &str) -> Reply<Vec<Feedback>> {
+        self.project_view(project).await?;
+        let around = self.around(None).await?;
+        let given = self.store.feedback(SPACE, project).await?.into_iter();
+        Ok(given
+            .filter_map(|one| show::feedback(one, &around))
+            .collect())
     }
 
     async fn project_tasks(&self, project: &str) -> Reply<Vec<TaskSummary>> {
@@ -277,9 +298,9 @@ impl OwnerDesk for Orchard {
         })
     }
 
-    async fn phase_log(&self, phase: &str, after: i64) -> Reply<Vec<LogLine>> {
+    async fn phase_log(&self, phase: &str, part: LogPart) -> Reply<Vec<LogLine>> {
         self.task_of(phase).await?;
-        self.log_of(phase, after).await
+        self.log_of(phase, part).await
     }
 
     async fn changes(&self, phase: &str, of: &str) -> Reply<Changes> {
@@ -288,8 +309,8 @@ impl OwnerDesk for Orchard {
         let from = self.store.compared_with(SPACE, phase, of).await?;
         let from = from.ok_or_else(|| nothing_here("edits"))?;
         let copy = self.copy_of(&task.summary.project).await?;
-        let (of, phase) = (of.to_owned(), places::name(phase)?);
-        self.compare(copy, from, move |copy| {
+        let (asked, of, phase) = (of.to_owned(), of.to_owned(), places::name(phase)?);
+        self.compare(copy, asked, from, move |copy| {
             let run = of.strip_prefix("refs/").and_then(|r| r.rsplit('/').next());
             match run.and_then(|run| run.parse().ok()) {
                 Some(run) => copy.aside(&phase, run),
@@ -305,8 +326,8 @@ impl OwnerDesk for Orchard {
         Ok(wordings.iter().map(|w| show::words(&view, w)).collect())
     }
 
-    async fn lead_log(&self, project: &str, after: i64) -> Reply<Vec<LogLine>> {
-        self.log_of(&self.lead_phase(project).await?, after).await
+    async fn lead_log(&self, project: &str, part: LogPart) -> Reply<Vec<LogLine>> {
+        self.log_of(&self.lead_phase(project).await?, part).await
     }
 
     async fn lead_notes(&self, project: &str) -> Reply<Changes> {
@@ -315,8 +336,10 @@ impl OwnerDesk for Orchard {
         let last = self.store.latest_save(SPACE, &phase).await?;
         let last = last.map_or_else(|| empty.clone(), |(_, commit)| commit);
         let notes = self.notes_of(project).await?;
-        self.compare(notes, empty, move |_| Commit::parse(&last).map(Some))
-            .await
+        self.compare(notes, last.clone(), empty, move |_| {
+            Commit::parse(&last).map(Some)
+        })
+        .await
     }
 
     async fn accounts(&self) -> Reply<Vec<Account>> {
@@ -581,6 +604,22 @@ impl OwnerDesk for Orchard {
             .await?)?;
         self.changed();
         self.full_task(&task).await
+    }
+
+    /// A repeat does no harm: a branch that is there stays as it is.
+    async fn add_branch(&self, _: &str, phase: &str, add: AddBranch) -> Reply<Task> {
+        let (view, position) = self.phase_in_task(phase).await?;
+        let result = view.summary.phases[position].result.as_ref();
+        let accepted = |r: &store::ResultView| r.decision.as_ref().is_some_and(|d| d.accepted);
+        if !result.is_some_and(|r| r.id == add.result_id && accepted(r)) {
+            return Err(Refusal::new(
+                Problem::Outdated,
+                "This is not the accepted result any more.",
+            ));
+        }
+        self.give_accepted().await;
+        self.changed();
+        self.full_task(&view.summary.id).await
     }
 
     async fn run_checks(&self, owner: &str, phase: &str, checks: RunChecks) -> Reply<Task> {

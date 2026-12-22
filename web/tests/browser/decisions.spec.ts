@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
-import { audit, expect, test } from "./orchard.ts";
+import { audit, expect, readWorkerLog, test } from "./orchard.ts";
 
 // What the owner read is what gets sent. In every case here something changes between reading a
 // decision and finishing the tap.
@@ -64,7 +64,15 @@ const leadNeedsALook = (o: Orchard) => {
   });
   o.mock.world.logs.set("lead prj-pack", [{ n: 1, at, kind: "ran", text: "gh pr list" }]);
 };
-const looked = (page: Page) => page.getByRole("checkbox", { name: "I looked at what the Lead did" }).check();
+const looked = async (page: Page) => {
+  const box = page.getByRole("checkbox", { name: "I looked at what the Lead did" });
+  if (await box.isDisabled()) {
+    const log = page.locator("details", { has: page.getByText("The log of its last run") });
+    if (await log.getAttribute("open") === null) await page.getByText("The log of its last run").click();
+    await log.getByRole("button", { name: "Go to the end" }).click();
+  }
+  await box.check();
+};
 
 const CASES: Record<string, Case> = {
   start: {
@@ -105,7 +113,10 @@ const CASES: Record<string, Case> = {
     button: "Leave this note", change: (o) => o.mock.finish(...o.mock.phase("t-pays-review")), says: /result/, sends: { text: "Look at Continue too." },
   },
   continue: {
-    at: "tasks/t-drafts", ready: (page) => page.getByRole("checkbox", { name: /I looked/ }).check(), button: "Continue on Codex",
+    at: "tasks/t-drafts", ready: async (page) => {
+      await readWorkerLog(page);
+      await page.getByRole("checkbox", { name: /I looked/ }).check();
+    }, button: "Continue on Codex",
     change: (o) => {
       const [phase] = o.mock.phase("t-drafts-build");
       phase.history.push(structuredClone(phase.run!));
@@ -113,7 +124,10 @@ const CASES: Record<string, Case> = {
       phase.run!.setAside!.ref += "2";
       Object.assign(phase.save!, { number: 3, commit: "121212123456" });
     },
-    says: /worker.*save 2.*save 3.*set aside/i, then: { ready: (page) => page.getByRole("checkbox", { name: /I looked/ }).check() },
+    says: /worker.*save 2.*save 3.*set aside/i, then: { ready: async (page) => {
+      await readWorkerLog(page);
+      await page.getByRole("checkbox", { name: /I looked/ }).check();
+    } },
     sends: { generation: 2, save: 3, setAside: "refs/orchard/aside/t-drafts-build/12", reviewed: true },
   },
   stop: {
@@ -472,7 +486,7 @@ test("changes named by an address stay the ones it names", async ({ page, orchar
 });
 
 test("an answer about another commit is not shown", async ({ page, orchard }) => {
-  await page.route("**/changes?**", (route) => route.fulfill({ json: { from: "aaa", to: "bbbbbbbbbbbb", files: [{ path: "wrong.rs", added: 1, removed: 0 }], more: 0 } }));
+  await page.route("**/changes?**", (route) => route.fulfill({ json: { of: "bbbbbbbbbbbb", from: "aaa", to: "a41f09c2be70", files: [{ path: "wrong.rs", added: 1, removed: 0 }], more: 0 } }));
   await orchard.open("tasks/t-late?show=changes");
   await expect(page.getByText("Orchard answered about another commit")).toBeVisible();
   await expect(page.getByText("wrong.rs")).toHaveCount(0);

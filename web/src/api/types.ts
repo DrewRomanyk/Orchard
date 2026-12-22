@@ -137,10 +137,19 @@ export interface Phase {
   checks: Check[];
   evidence: Evidence[];
   result?: PhaseResult;
+  /** Whether the owner's repository has `branch` with the accepted result. Absent before one is. */
+  delivery?: Delivery;
   /** Messages the next or current worker has not handled yet. */
   waiting: Message[];
   /** Set while a new worker cannot start, in plain words. */
   handoffBlocked?: string;
+}
+
+/** Orchard adds the branch itself, after the owner accepted. The worker has no part in it. */
+export interface Delivery {
+  state: "waiting" | "delivered" | "failed";
+  /** Why it failed, in plain words. */
+  why?: string;
 }
 
 export interface Run {
@@ -157,6 +166,8 @@ export interface Run {
   revision: number;
   /** Edits it left after its last save, kept apart. Read them with `changes?of=<ref>`. */
   setAside?: { ref: string; files: number };
+  /** A folder on this computer with everything it left, because no save could take all of it. */
+  kept?: string;
 }
 
 export interface Save {
@@ -240,8 +251,13 @@ export interface HelpRequest {
   /** An interpretation is the Lead's. It settles a routine question and decides nothing. */
   answer?: {
     kind: "decision" | "interpretation";
+    /** Absent if none of the options was chosen, or there were none. */
     responseId?: Id;
+    /** The chosen option, or without one the words themselves. */
     label: string;
+    /** What the chosen option said would follow. */
+    consequence?: string;
+    /** What was said beside a chosen option. */
     note?: string;
     /** What the Lead based it on. */
     basis?: string;
@@ -257,7 +273,7 @@ export interface HelpRequest {
 export interface InboxItem {
   id: Id;
   section: "needs_you" | "working" | "waiting" | "settled";
-  kind: "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done";
+  kind: "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch";
   title: string;
   detail: string;
   taskId: Id;
@@ -305,6 +321,24 @@ export interface Workflow {
   phases: { name: string; purpose: string; proof: string; readOnly: boolean; skills: string[] }[];
 }
 
+/** What a worker or the Lead reported about its tools, its skills or Orchard itself. */
+export interface Feedback {
+  id: Id;
+  expected: string;
+  observed: string;
+  /** What it cost. */
+  impact: string;
+  reproduction?: string;
+  hypothesis?: string;
+  account: string;
+  at: string;
+  /** Where it came from. Absent if the Lead said it. */
+  taskId?: Id;
+  taskTitle?: string;
+  phaseId?: Id;
+  phaseName?: string;
+}
+
 export interface LogLine {
   n: number;
   at: string;
@@ -314,7 +348,10 @@ export interface LogLine {
 
 /** Says itself what it compares, so files can never be shown under another commit's name. */
 export interface Changes {
+  /** The commit or set-aside ref that was asked for, exactly as asked. */
+  of: string;
   from: string;
+  /** The commit that `of` names. */
   to: string;
   files: FileChange[];
   /** Files changed beyond the ones listed. */
@@ -362,7 +399,8 @@ export interface Refusal {
  * POST   /api/phases/:id/result  ResultDecision → Task
  * POST   /api/phases/:id/reopen  Reopen → Task
  * POST   /api/phases/:id/checks  {commit} → Task     Runs the checks again on that commit
- * GET    /api/phases/:id/log?after=n       LogLine[]
+ * POST   /api/phases/:id/branch  {resultId} → Task   Tries again now to add the accepted branch
+ * GET    /api/phases/:id/log               LogLine[]   The newest 500, oldest first. See below.
  * GET    /api/phases/:id/changes?of=x      Changes     x is one exact commit or set-aside ref. Never "the latest".
  * POST   /api/requests/:id/answer Answer → Task        Also corrects the Lead's interpretation
  * GET    /api/requests/:id/wordings        HelpRequest[], oldest first
@@ -370,8 +408,9 @@ export interface Refusal {
  * POST   /api/requests/:id/ask-lead AskLead → Task     Starts the Lead for it, on the owner's tap
  * POST   /api/projects/:id/lead  SetLead → Project
  * POST   /api/projects/:id/lead/stop {generation} → Project
- * GET    /api/projects/:id/lead/log?after=n LogLine[]
+ * GET    /api/projects/:id/lead/log        LogLine[]   The same for the Lead
  * GET    /api/projects/:id/lead/notes      Changes
+ * GET    /api/projects/:id/feedback        Feedback[], newest first
  * GET    /api/accounts                     Account[]
  * POST   /api/accounts/:id/budget SetBudget → Account
  * GET    /api/packs                        Pack[]
@@ -380,6 +419,9 @@ export interface Refusal {
  * Every POST body except the sign-in also carries `requestId`, made by the client for one tap.
  * A repeat with the same ID changes nothing and answers with the current state. Otherwise a
  * POST is refused with "outdated" (HTTP 409) if the expected values no longer hold.
+ *
+ * A log answers with at most 500 lines at a time. `?after=n` asks for the ones after line n, and
+ * `?before=n` for the ones right before it. Line 1 is the first one.
  *
  * The event stream without a cursor first sends an empty `Changed`, which means load everything.
  * It also sends an event named "ping" every 15 seconds. A client that hears nothing for 40 seconds

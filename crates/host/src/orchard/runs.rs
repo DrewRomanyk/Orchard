@@ -6,7 +6,11 @@
 //! After a crash [`super::repair`] does what is missing of the second part.
 
 use std::{
-    collections::HashMap, fs, os::unix::fs::PermissionsExt, path::PathBuf, sync::Mutex,
+    collections::{BTreeMap, HashMap},
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::PathBuf,
+    sync::Mutex,
     time::Duration,
 };
 
@@ -561,9 +565,8 @@ impl Orchard {
                     park(&folder, &keep)?;
                     Ok(Edits {
                         unreadable: Some(format!(
-                            "Its folder could not be read: {} It is kept as it was in {}.",
+                            "Its folder could not be read or saved: {}",
                             sentence(&error.to_string()),
-                            keep.display()
                         )),
                         ..Edits::default()
                     })
@@ -572,11 +575,43 @@ impl Orchard {
         };
         let edits = runner(work).await?;
         fault::point("aside kept");
+        // Also after a crash, when nothing else remembers that the folder was moved.
+        self.note_kept(worker).await?;
         if self.store.set_aside(worker, edits.aside.as_ref()).await? {
             self.say_what_was_kept(worker, &edits).await;
         }
         fault::point("aside recorded");
         Ok(())
+    }
+
+    /// Records a folder that was moved aside, so that the owner sees it with the run.
+    async fn note_kept(&self, worker: &Worker) -> Reply<()> {
+        let folder = self.places.kept(worker);
+        if fs::symlink_metadata(&folder).is_err() || !self.store.record_kept(worker).await? {
+            return Ok(());
+        }
+        let line = format!(
+            "Something in its folder could not be saved. The folder is kept as it was in {}.",
+            folder.display()
+        );
+        self.write_down(worker, &[(LogKind::Problem, &line)]).await;
+        Ok(())
+    }
+
+    /// Where each folder is that was moved aside, by phase and generation.
+    pub(super) async fn kept_folders(&self) -> Reply<BTreeMap<Key, String>> {
+        let kept = self.store.kept(SPACE).await?.into_iter();
+        Ok(kept
+            .map(|(phase, generation)| {
+                let worker = Worker {
+                    space: SPACE.into(),
+                    phase,
+                    generation,
+                };
+                let folder = self.places.kept(&worker).display().to_string();
+                (key(&worker), folder)
+            })
+            .collect())
     }
 
     async fn say_what_was_kept(&self, worker: &Worker, edits: &Edits) {
@@ -609,23 +644,15 @@ impl Orchard {
             let copy = self.copy_for(&standing).await?;
             let last = Commit::parse(&standing.files)?;
             let keep = self.places.kept(worker);
-            let shown = keep.clone();
             let phase = places::name(&worker.phase)?;
             let run = worker.generation.unsigned_abs();
-            let kept = runner(move || {
-                let kept = copy.clean(&folder, &last, &phase, run, &keep)?;
-                copy.discard(&folder, &last)?;
-                Ok(kept)
+            runner(move || {
+                copy.clean(&folder, &last, &phase, run, &keep)?;
+                copy.discard(&folder, &last)
             })
             .await?;
-            if kept {
-                let line = format!(
-                    "The folder with what no save can hold is kept in {}.",
-                    shown.display()
-                );
-                self.write_down(worker, &[(LogKind::Orchard, &line)]).await;
-            }
         }
+        self.note_kept(worker).await?;
         let used: [PathBuf; 3] = [
             self.places.scratch(worker),
             self.places.readable(worker),

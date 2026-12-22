@@ -20,6 +20,10 @@ pub struct Around {
     pub accounts: BTreeMap<String, String>,
     /// The newest commit of the project's base branch, if it could be read.
     pub head: Option<String>,
+    /// Accepted branches that did not get to their repository yet.
+    pub owed: Vec<store::Owed>,
+    /// Folders that were moved aside as they were, by phase and generation.
+    pub kept: BTreeMap<(String, i64), String>,
 }
 
 impl Around {
@@ -110,7 +114,10 @@ pub fn base(view: &store::TaskView, position: usize, around: &Around) -> Option<
 fn phase(view: &store::TaskView, position: usize, around: &Around) -> Phase {
     let (line, full) = (&view.summary.phases[position], &view.phases[position]);
     let first = view.phases[0].base.as_ref();
-    let mut runs = full.runs.iter().map(run);
+    let mut runs = full.runs.iter().map(|one| Run {
+        kept: around.kept.get(&(line.id.clone(), one.generation)).cloned(),
+        ..run(one)
+    });
     let base_commit = base(view, position, around);
     let commit = full.save.as_ref().map(|save| &save.commit);
     Phase {
@@ -169,8 +176,23 @@ fn phase(view: &store::TaskView, position: usize, around: &Around) -> Phase {
             })
             .collect(),
         result: line.result.as_ref().map(result),
+        delivery: (line.status == Status::Done && !full.read_only)
+            .then(|| delivery(&line.id, &around.owed)),
         waiting: full.waiting.iter().map(message).collect(),
         handoff_blocked: full.blocked.map(|why| blocked(why).into()),
+    }
+}
+
+fn delivery(phase: &str, owed: &[store::Owed]) -> Delivery {
+    let owed = owed.iter().find(|owed| owed.phase == phase);
+    let why = owed.and_then(|owed| some(&owed.problem));
+    Delivery {
+        state: match (owed, &why) {
+            (None, _) => DeliveryState::Delivered,
+            (Some(_), None) => DeliveryState::Waiting,
+            (Some(_), Some(_)) => DeliveryState::Failed,
+        },
+        why,
     }
 }
 
@@ -194,6 +216,7 @@ pub fn run(run: &store::RunView) -> Run {
             reference: aside.reference.clone(),
             files: aside.files,
         }),
+        kept: None,
     }
 }
 
@@ -295,13 +318,22 @@ fn help_kind(kind: Kind) -> HelpKind {
 
 pub fn request(request: &store::RequestView, around: &Around) -> HelpRequest {
     let worded = &request.worded;
+    // Without a chosen option, the note is what they said, and the label only stands for it.
+    let said = |receipt: &store::Receipt| match receipt.response {
+        None if !receipt.note.is_empty() => (receipt.note.clone(), None),
+        _ => (receipt.label.clone(), some(&receipt.note)),
+    };
+    let consequence = |response: &String| {
+        let position = worded.responses.iter().position(|id| id == response)?;
+        Some(worded.wording.options[position].1.clone())
+    };
     let answer = |receipt: &store::Receipt| Answered {
         kind: if receipt.decision {
             AnswerKind::Decision
         } else {
             AnswerKind::Interpretation
         },
-        label: receipt.label.clone(),
+        label: said(receipt).0,
         by: if receipt.decision {
             receipt.by.clone()
         } else {
@@ -309,7 +341,8 @@ pub fn request(request: &store::RequestView, around: &Around) -> HelpRequest {
         },
         at: receipt.at.clone(),
         response_id: receipt.response.clone(),
-        note: some(&receipt.note),
+        consequence: receipt.response.as_ref().and_then(consequence),
+        note: said(receipt).1,
         basis: some(&receipt.basis),
     };
     let given = request
@@ -341,9 +374,9 @@ pub fn request(request: &store::RequestView, around: &Around) -> HelpRequest {
         asked_at: request.asked_at.clone(),
         answer: given.map(answer),
         corrected: corrected.map(|lead| Corrected {
-            label: lead.label.clone(),
+            label: said(lead).0,
             at: lead.at.clone(),
-            note: some(&lead.note),
+            note: said(lead).1,
         }),
         closed_because: request.closed_by.map(|_| {
             "You approved the design again. If it still matters, the next worker asks again.".into()
@@ -389,6 +422,26 @@ pub fn words(request: &store::RequestView, worded: &store::Worded) -> HelpReques
         corrected: None,
         closed_because: None,
     }
+}
+
+/// `None` if the worker's words are not in the form of the contract.
+pub fn feedback(given: store::FeedbackView, around: &Around) -> Option<Feedback> {
+    let said: crate::desk::SubmitFeedback = serde_json::from_str(&given.content).ok()?;
+    let of_task = given.task.is_some();
+    Some(Feedback {
+        id: given.id,
+        expected: said.expected,
+        observed: said.observed,
+        impact: said.impact,
+        reproduction: said.reproduction,
+        hypothesis: said.hypothesis,
+        account: around.account(&given.account),
+        at: given.at,
+        task_id: given.task,
+        task_title: given.task_title,
+        phase_id: of_task.then_some(given.phase),
+        phase_name: of_task.then_some(given.phase_name),
+    })
 }
 
 pub fn log_line(line: store::LogLine) -> LogLine {
@@ -543,20 +596,16 @@ fn branch_name(task: &str, title: &str, phase: &str) -> String {
 }
 
 /// Everything that waits for the owner or goes on without them, newest first.
-pub fn inbox(tasks: &[store::TaskSummary], around: &Around, owed: &[store::Owed]) -> Inbox {
+pub fn inbox(tasks: &[store::TaskSummary], around: &Around) -> Inbox {
     let mut items: Vec<_> = tasks.iter().flat_map(|task| about(task, around)).collect();
-    for given in owed.iter().filter(|given| !given.problem.is_empty()) {
+    for given in around.owed.iter().filter(|given| !given.problem.is_empty()) {
         let Some(task) = tasks.iter().find(|task| task.id == given.task) else {
             continue;
         };
         items.push(InboxItem {
             id: format!("{}:branch", given.result),
             section: Section::NeedsYou,
-            kind: InboxKind::Result,
-            title: format!(
-                "The branch of an accepted result is missing: {}",
-                task.title
-            ),
+            kind: InboxKind::Branch,
             detail: given.problem.clone(),
             phase_id: Some(given.phase.clone()),
             at: task.updated_at.clone(),
@@ -616,7 +665,10 @@ fn about(task: &store::TaskSummary, around: &Around) -> Vec<InboxItem> {
             id: format!("{}:answered", request.id),
             kind: InboxKind::LeadAnswered,
             title: request.worded.wording.ask.clone(),
-            detail: format!("{}. {}", answer.label, task.title),
+            detail: match &answer.response {
+                None if !answer.note.is_empty() => answer.note.clone(),
+                _ => answer.label.clone(),
+            },
             phase_id: Some(request.phase.clone()),
             request_id: Some(request.id.clone()),
             at: answer.at.clone(),

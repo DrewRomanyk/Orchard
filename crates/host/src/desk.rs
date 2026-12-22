@@ -18,6 +18,13 @@ impl Refusal {
     }
 }
 
+/// Which lines of a log are wanted. The newest ones if nothing is said.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct LogPart {
+    pub after: Option<i64>,
+    pub before: Option<i64>,
+}
+
 /// Declares the operations.
 macro_rules! desk {
     ($(#[$note:meta])* trait $desk:ident {
@@ -42,12 +49,13 @@ desk! {
         project_tasks(project: &str) -> Vec<TaskSummary>;
         task(task: &str) -> Task;
         design_revision(task: &str, revision: i64) -> DesignRevision;
-        phase_log(phase: &str, after: i64) -> Vec<LogLine>;
+        phase_log(phase: &str, part: LogPart) -> Vec<LogLine>;
         /// `of` is one exact commit or one ref of unfinished edits.
         changes(phase: &str, of: &str) -> Changes;
         wordings(request: &str) -> Vec<HelpRequest>;
-        lead_log(project: &str, after: i64) -> Vec<LogLine>;
+        lead_log(project: &str, part: LogPart) -> Vec<LogLine>;
         lead_notes(project: &str) -> Changes;
+        feedback(project: &str) -> Vec<Feedback>;
         accounts() -> Vec<Account>;
         packs() -> Vec<Pack>;
 
@@ -63,6 +71,7 @@ desk! {
         add_note(owner: &str, phase: &str, note: Note) -> Task;
         decide_result(owner: &str, phase: &str, decision: ResultDecision) -> Task;
         reopen(owner: &str, phase: &str, reopen: Reopen) -> Task;
+        add_branch(owner: &str, phase: &str, add: AddBranch) -> Task;
         run_checks(owner: &str, phase: &str, checks: RunChecks) -> Task;
         answer(owner: &str, request: &str, answer: Answer) -> Task;
         take(owner: &str, request: &str, take: Take) -> Task;
@@ -197,10 +206,27 @@ told! {
     struct SkillToRead { name: String, description: String, text: String, }
 
     struct Digest {
-        messages: Vec<Message>,
+        messages: Vec<Handed>,
         /// Only for a Lead.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         questions: Vec<Question>,
+    }
+
+    struct Handed {
+        #[serde(flatten)]
+        message: Message,
+        /// Only for an answer that chose an option.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        chosen: Option<Chosen>,
+    }
+
+    /// Two options can have the same label, so the rest says which one it was.
+    struct Chosen {
+        response_id: Id,
+        /// Which wording of the question offered it, from 1.
+        wording: i64,
+        label: String,
+        consequence: String,
     }
 
     struct Question {

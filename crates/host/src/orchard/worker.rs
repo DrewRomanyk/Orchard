@@ -358,6 +358,32 @@ impl Orchard {
         })
     }
 
+    /// The option that an answer chose, as its question offered it.
+    async fn offered(
+        &self,
+        question: &str,
+        chosen: &orchard_core::delivery::Chosen,
+    ) -> Reply<Option<crate::desk::Chosen>> {
+        let Some(response) = &chosen.response else {
+            return Ok(None);
+        };
+        let wordings = self.store.wordings(SPACE, question).await?;
+        let label = wordings
+            .into_iter()
+            .find(|worded| worded.number == chosen.wording)
+            .and_then(|worded| {
+                let position = worded.responses.iter().position(|id| id == response)?;
+                worded.wording.options.into_iter().nth(position)
+            });
+        let (label, consequence) = label.ok_or_else(|| super::nothing_here("option"))?;
+        Ok(Some(crate::desk::Chosen {
+            response_id: response.clone(),
+            wording: chosen.wording,
+            label,
+            consequence,
+        }))
+    }
+
     /// The questions behind a Lead's messages, with the approval each is about.
     async fn questions(&self, worker: &Holder) -> Reply<Vec<Question>> {
         let around = self.around(None).await?;
@@ -489,7 +515,15 @@ impl WorkerDesk for Orchard {
                 message.text += "\n\nThis was said about an earlier approval, so it decides \
                                  nothing now. If it still matters, ask again.";
             }
-            messages.push(message);
+            let line = batch
+                .digest
+                .iter()
+                .find(|line| line.ids.contains(&waiting.id));
+            let chosen = match line.and_then(|line| Some((line, line.chosen.as_ref()?))) {
+                Some((line, chosen)) => self.offered(&line.artifact, chosen).await?,
+                None => None,
+            };
+            messages.push(Handed { message, chosen });
         }
         Ok(Digest {
             messages,

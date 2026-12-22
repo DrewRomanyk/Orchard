@@ -5,9 +5,10 @@ import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Quote, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
-import { focusOn, useChange } from "../ui/use.ts";
+import { focusOn, useChange, useSeenEnd } from "../ui/use.ts";
 import { accountName, count, howItEnded, short } from "../ui/words.ts";
 import { accountsChanged, approved, designChanged, terms } from "./facts.ts";
+import { logOf } from "./Log.tsx";
 import type { TaskView } from "./Task.tsx";
 
 function what(account: Account | undefined, task: Task, phase?: Phase): [string, ReactNode][] {
@@ -31,6 +32,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     worker: last && { generation: last.generation, ending: last.ending, endedAt: last.endedAt, detail: last.detail },
     save: phase.save && { number: phase.save.number, commit: phase.save.commit, note: phase.save.note },
     aside: last?.setAside,
+    kept: last?.kept,
     needsReview: phase.needsReview,
     accounts: accounts.map(terms),
   }, {
@@ -39,12 +41,14 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     worker: "the last worker",
     save: (was, now) => (was && now ? `the newest save, from save ${was.number} to save ${now.number}` : "what is saved"),
     aside: "the edits that were set aside",
+    kept: "the folder that was kept",
     needsReview: "whether you have to look at its log",
     accounts: accountsChanged,
   });
   const [reviewed, setReviewed] = useConfirmed(shown);
   const account = accounts?.find((a) => a.id === chosen);
   const aside = last?.setAside;
+  const seen = useSeenEnd(last && logOf(paths.read.log(phase.id), last));
   const verb = last ? "Continue" : "Start";
   const off =
     phase.handoffBlocked ? "Not possible yet. The reason is above."
@@ -78,6 +82,11 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
               <button type="button" className="link" onClick={() => view.show("changes", { of: aside.ref })}>See what was set aside</button>
             </p>
           )}
+          {last.kept && (
+            <p className="note">
+              Something it left could not be saved. Everything is kept as it was in <code><Inert text={last.kept} /></code>, and the next worker does not get it.
+            </p>
+          )}
         </>
       )}
       <fieldset>
@@ -100,9 +109,10 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           <p>The last worker may have used your own logins, and Orchard cannot see everything it did there. Read its log before you go on.</p>
           <button type="button" className="btn plain" onClick={() => view.show("log")}>Open its log</button>
           <label className="tick">
-            <input type="checkbox" checked={reviewed} disabled={shown.changed.length > 0} onChange={(e) => setReviewed(e.target.checked)} />
+            <input type="checkbox" checked={reviewed} disabled={!seen || shown.changed.length > 0} onChange={(e) => setReviewed(e.target.checked)} />
             <span>I looked at what the last worker did</span>
           </label>
+          {!seen && <p className="hint">Open its log and go to the end first.</p>}
         </div>
       )}
       <Act look="go" change={change} shown={shown} off={off} onAct={(was) => {

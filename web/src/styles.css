@@ -288,6 +288,7 @@ ins, del { text-decoration: none; }
 .claims .old { border-left: 3px solid var(--ochre); padding-left: 12px; }
 .claims .old .src b { color: var(--ochre); }
 .log { list-style: none; width: 100%; font-size: 14px; display: grid; grid-template-columns: auto auto minmax(0, 1fr); column-gap: 14px; }
+.end { display: block; height: 1px; }
 .log li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; padding: 7px 0; border-top: 1px solid var(--line); }
 .log .when { white-space: nowrap; color: var(--sub); }
 .log b { font-weight: 600; color: var(--sub); }

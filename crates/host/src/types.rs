@@ -57,8 +57,9 @@ words! {
     enum Section { NeedsYou, Working, Waiting, Settled, }
     enum InboxKind {
         Question, Result, Stopped, Continue, ApproveDesign, Start, Working, Waiting, LeadAnswered,
-        Done,
+        Done, Branch,
     }
+    enum DeliveryState { Waiting, Delivered, Failed, }
     enum AccountKind { StandIn, Codex, Antigravity, Claude, }
     enum Budget { NotSet, NoLimit, Left, Spent, }
     /// The two amounts an owner can choose in the MVP.
@@ -152,6 +153,7 @@ sent! {
         run: Run,
         save: Save,
         result: PhaseResult,
+        delivery: Delivery,
         handoff_blocked: String,
     }
 
@@ -162,6 +164,7 @@ sent! {
         publication: i64,
         revision: i64,
         ; ended_at: String, ending: Ending, detail: String, set_aside: SetAside,
+        kept: String,
     }
 
     struct SetAside { #[serde(rename = "ref")] reference: String, files: i64, }
@@ -235,7 +238,7 @@ sent! {
         label: String,
         by: String,
         at: String,
-        ; response_id: Id, note: String, basis: String,
+        ; response_id: Id, consequence: String, note: String, basis: String,
     }
 
     struct Corrected { label: String, at: String, ; note: String, }
@@ -293,9 +296,27 @@ sent! {
         skills: Vec<String>,
     }
 
+    struct Feedback {
+        id: Id,
+        expected: String,
+        observed: String,
+        impact: String,
+        account: String,
+        at: String,
+        ;
+        reproduction: String,
+        hypothesis: String,
+        task_id: Id,
+        task_title: String,
+        phase_id: Id,
+        phase_name: String,
+    }
+
+    struct Delivery { state: DeliveryState, ; why: String, }
+
     struct LogLine { n: i64, at: String, kind: LogKind, text: String, }
 
-    struct Changes { from: String, to: String, files: Vec<FileChange>, more: i64, }
+    struct Changes { of: String, from: String, to: String, files: Vec<FileChange>, more: i64, }
 
     struct FileChange { path: String, added: i64, removed: i64, ; patch: String, }
 
@@ -417,6 +438,8 @@ received! {
         undoes: Vec<Id>,
         note: String,
     }
+
+    struct AddBranch { request_id: RequestId, result_id: Id, }
 
     struct RunChecks { request_id: RequestId, commit: String, }
 

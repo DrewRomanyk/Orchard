@@ -17,7 +17,7 @@ use tokio::{
 
 use crate::{
     Feed,
-    desk::OwnerDesk,
+    desk::{LogPart, OwnerDesk},
     door::Visitor,
     guard::{Sent, cookie_name},
     server::{Access, App, Route},
@@ -65,12 +65,6 @@ macro_rules! show {
 }
 
 #[derive(Deserialize)]
-struct After {
-    #[serde(default)]
-    after: i64,
-}
-
-#[derive(Deserialize)]
 struct Of {
     of: String,
 }
@@ -85,6 +79,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/projects", projects),
         show!("/api/projects/{id}/tasks", project_tasks, id),
         show!("/api/projects/{id}/lead/notes", lead_notes, id),
+        show!("/api/projects/{id}/feedback", feedback, id),
         show!("/api/tasks/{id}", task, id),
         show!("/api/requests/{id}/wordings", wordings, id),
         show!("/api/accounts", accounts),
@@ -97,14 +92,14 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         ),
         read(
             "/api/phases/{id}/log",
-            async |State(app): Host<D>, Path(id): Given, Query(from): Query<After>| {
-                app.desk.phase_log(&id, from.after).await.map(Json)
+            async |State(app): Host<D>, Path(id): Given, Query(part): Query<LogPart>| {
+                app.desk.phase_log(&id, part).await.map(Json)
             },
         ),
         read(
             "/api/projects/{id}/lead/log",
-            async |State(app): Host<D>, Path(id): Given, Query(from): Query<After>| {
-                app.desk.lead_log(&id, from.after).await.map(Json)
+            async |State(app): Host<D>, Path(id): Given, Query(part): Query<LogPart>| {
+                app.desk.lead_log(&id, part).await.map(Json)
             },
         ),
         read(
@@ -130,6 +125,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/phases/{id}/notes", add_note),
         tap!("/api/phases/{id}/result", decide_result),
         tap!("/api/phases/{id}/reopen", reopen),
+        tap!("/api/phases/{id}/branch", add_branch),
         tap!("/api/phases/{id}/checks", run_checks),
         tap!("/api/requests/{id}/answer", answer),
         tap!("/api/requests/{id}/take", take),

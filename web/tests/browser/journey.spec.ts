@@ -240,6 +240,7 @@ test("continue shows what was left and asks you to look first", async ({ page, o
   }
   await next.getByRole("button", { name: "Open its log" }).click();
   await expect(inspector).toContainText("Usage limit reached. It resets at 23:40.");
+  await inspector.getByRole("button", { name: "Go to the end" }).click();
   if (!wide()) await page.getByRole("button", { name: "Back to the task" }).click();
 
   await next.getByRole("checkbox", { name: "I looked at what the last worker did" }).check();

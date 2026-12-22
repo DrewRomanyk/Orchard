@@ -5,10 +5,10 @@ import { Inert, Said } from "../text/Text.tsx";
 import { Act, Field, More, OldWords, Place, Quote, Wait, When } from "../ui/parts.tsx";
 import { go, href, returnTo } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
-import { useChange, useRead, useWords } from "../ui/use.ts";
+import { useChange, useRead, useSeenEnd, useWords } from "../ui/use.ts";
 import { accountName, howItEnded, requestWord } from "../ui/words.ts";
 import { terms, undecided } from "./facts.ts";
-import { LeadLog } from "./Lead.tsx";
+import { Log, logOf } from "./Log.tsx";
 import type { TaskView } from "./Task.tsx";
 
 const NONE = -1;
@@ -102,6 +102,16 @@ function Reading({ request: r, passedUp }: { request: HelpRequest; passedUp: boo
   );
 }
 
+/** What was answered, with what the chosen option said would follow. `none` says that none of the options was it. */
+export function Chosen({ answer: a, none = false }: { answer: NonNullable<HelpRequest["answer"]>; none?: boolean }) {
+  return (
+    <>
+      <p>{none && a.responseId === undefined && <><b>None of the options.</b> </>}<Quote text={a.label} /></p>
+      {a.consequence && <p className="quiet"><b>What that means:</b> <Quote text={a.consequence} /></p>}
+    </>
+  );
+}
+
 function Answered({ request: r }: { request: HelpRequest }) {
   const a = r.answer!;
   const lead = a.kind === "interpretation";
@@ -111,7 +121,7 @@ function Answered({ request: r }: { request: HelpRequest }) {
         <b>{lead ? "The Lead answered" : `Your decision for r${r.revision}`}</b>{" "}
         <span className="quiet"><When at={a.at} /></span>
       </p>
-      <p><Quote text={a.label} /></p>
+      <Chosen answer={a} none={r.options.length > 0} />
       {a.note && <p>{lead ? "Its note: " : "Your note: "}<Quote text={a.note} /></p>}
       {lead && <p className="quiet"><b>Based on:</b> {a.basis ? <Quote text={a.basis} /> : "It did not say."}</p>}
       {lead && <p className="quiet">This is the Lead’s reading of what you approved. You did not decide it.</p>}
@@ -236,6 +246,8 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
   const change = useChange(`question ${r.id}`);
   const account = view.accounts?.find((a) => a.id === lead.accountId);
   const { run } = lead;
+  const log = paths.read.leadLog(view.task.projectId);
+  const seen = useSeenEnd(run && logOf(log, run));
   const shown = useShown(account && {
     question: wording(r), lead: terms(account), needsReview: lead.needsReview,
     run: run && { generation: run.generation, startedAt: run.startedAt, endedAt: run.endedAt, ending: run.ending, detail: run.detail },
@@ -259,11 +271,12 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
             {run && <>The Lead’s last run {howItEnded(run)}{run.endedAt && <> at <When at={run.endedAt} /></>}. </>}
             It may have used your own logins, and Orchard cannot see everything it did there. Read its log before you ask again.
           </p>
-          <More title="The log of its last run">{() => <LeadLog id={view.task.projectId} />}</More>
+          <More title="The log of its last run">{() => <Log path={log} run={run} />}</More>
           <label className="tick">
-            <input type="checkbox" checked={reviewed} disabled={shown.changed.length > 0} onChange={(e) => setReviewed(e.target.checked)} />
+            <input type="checkbox" checked={reviewed} disabled={!seen || shown.changed.length > 0} onChange={(e) => setReviewed(e.target.checked)} />
             <span>I looked at what the Lead did</span>
           </label>
+          {!seen && <p className="hint">Open its log and go to the end first.</p>}
         </>
       )}
       <Act change={change} shown={shown} off={off} onAct={(was) =>

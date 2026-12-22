@@ -7,6 +7,8 @@ export type Read<T> = string & { readonly answer?: T };
 export interface Loaded<T> {
   value?: T;
   refusal?: Refusal;
+  /** Newer lines of this log are still on their way. */
+  behind?: boolean;
 }
 
 export type Outcome<T> =
@@ -77,6 +79,8 @@ export class Host {
   #entries = new Map<string, Entry>();
   #listeners = new Set<() => void>();
   #drafts = new Map<string, unknown>();
+  /** Runs whose log the owner has had on screen up to its last line. */
+  #ends = new Set<string>();
   /** Changes on their way, by address. */
   #busy = new Set<string>();
   /** Taps whose result is unknown. Repeating one sends the same ID. */
@@ -137,6 +141,17 @@ export class Host {
   /** Drops a text that was sent, unless the owner has written more since. */
   dropDraft(key: string, sent: unknown): void {
     if (this.#drafts.get(key) === sent) this.setDraft(key, undefined);
+  }
+
+  /** The end of this run's log was on screen. */
+  sawEnd(run: string): void {
+    if (this.#ends.has(run)) return;
+    this.#ends.add(run);
+    this.#tell();
+  }
+
+  hasSeenEnd(run: string): boolean {
+    return this.#ends.has(run);
   }
 
   hasDrafts(): boolean {
@@ -303,13 +318,13 @@ export class Host {
       do {
         entry.again = false;
         const round = entry.round;
-        const next = await this.#read(path, entry.loaded, line.signal);
+        const next = isLog(path) ? await this.#follow(path, entry, line.signal) : await this.#read(path, line.signal);
         if (life !== this.#life || line !== this.#line) return false;
         if (next === "signed_out") {
           this.#end(true);
           return false;
         }
-        if (round === entry.round) {
+        if (next && round === entry.round) {
           entry.loaded = next;
           this.#tell();
         }
@@ -321,17 +336,55 @@ export class Host {
     }
   }
 
-  async #read(path: string, before: Loaded<unknown>, signal: AbortSignal): Promise<Loaded<unknown> | "signed_out"> {
-    const lines = isLog(path) ? ((before.value as LogLine[] | undefined) ?? []) : undefined;
-    const answer = await this.#ask("GET", lines ? `${path}?after=${lines.at(-1)?.n ?? 0}` : path, undefined, signal);
+  /** Puts the newest page of a log in its entry, and then everything after it. Returns what went wrong. */
+  async #follow(path: string, entry: Entry, signal: AbortSignal): Promise<Loaded<unknown> | "signed_out" | undefined> {
+    for (;;) {
+      const known = entry.loaded.value as LogLine[] | undefined;
+      if (known) entry.loaded = { value: known, behind: true };
+      const next = await this.#read(known ? `${path}?after=${known.at(-1)?.n ?? 0}` : path, signal);
+      if (next === "signed_out" || next.refusal) return next;
+      const added = next.value as LogLine[];
+      // Read again, because older lines may have arrived meanwhile.
+      const now = (entry.loaded.value as LogLine[] | undefined) ?? [];
+      if (known && !added.length) {
+        entry.loaded = { value: now };
+        this.#tell();
+        return undefined;
+      }
+      entry.loaded = { value: [...now, ...added], behind: true };
+      this.#tell();
+    }
+  }
+
+  /** Adds the page before the first line of a log that is on screen. */
+  async older(path: Read<LogLine[]>): Promise<void> {
+    const entry = this.#entries.get(path);
+    const first = (entry?.loaded.value as LogLine[] | undefined)?.[0]?.n ?? 1;
+    const asked = `${path}?before=${first}`;
+    if (!entry || first <= 1 || this.#busy.has(asked) || !this.#status.online) return;
+    const life = this.#life;
+    this.#busy.add(asked);
+    try {
+      const next = await this.#read(asked, this.#line.signal);
+      if (life !== this.#life) return;
+      if (next === "signed_out") return this.#end(true);
+      const now = entry.loaded.value as LogLine[] | undefined;
+      if (next.value && now?.[0]?.n === first) entry.loaded = { ...entry.loaded, value: [...(next.value as LogLine[]), ...now] };
+    } catch {
+      if (life === this.#life) this.#lost();
+    } finally {
+      if (life === this.#life) this.#busy.delete(asked);
+      this.#tell();
+    }
+  }
+
+  async #read(path: string, signal: AbortSignal): Promise<Loaded<unknown> | "signed_out"> {
+    const answer = await this.#ask("GET", path, undefined, signal);
     if (!answer.ok) {
       const refusal = await refusalOf(answer);
       return refusal.error === "signed_out" ? "signed_out" : { refusal };
     }
-    const value: unknown = await answer.json();
-    if (!lines) return { value };
-    const added = value as LogLine[];
-    return added.length || !before.value ? { value: [...lines, ...added] } : before;
+    return { value: (await answer.json()) as unknown };
   }
 
   /**
@@ -448,6 +501,7 @@ export class Host {
     this.#csrf = undefined;
     this.#entries.clear();
     this.#drafts.clear();
+    this.#ends.clear();
     this.#busy.clear();
     this.#unsure.clear();
     life.abort();

@@ -27,7 +27,7 @@ Call `request_help` when a missing answer changes the outcome, when you need acc
 
 - **Asking ends your run.** Your work is saved with the question, and another worker may continue with the answer. So finish what does not depend on it first, then ask one question that makes sense to someone who has not seen your work.
 - **Choose the kind honestly.** Use decision for anything that changes how the product behaves, and permission with the exact scope for any access. The project's Lead may see the question first and can answer only routine ones. Calling a decision a clarification delays you, because the result will be sent back.
-- **A decision** comes from the owner and settles exactly what was asked. **An interpretation** comes from the Lead. It helps you read the design and never overrides it. If the two disagree, follow the design and ask again, naming both.
+- **A decision** comes from the owner and settles exactly what was asked. If it chose an option, the message says which one and what follows from it. Two options can have the same name, so go by what follows. **An interpretation** comes from the Lead. It helps you read the design and never overrides it. If the two disagree, follow the design and ask again, naming both.
 - No answer means no permission.
 
 ## In Orchard's own repository

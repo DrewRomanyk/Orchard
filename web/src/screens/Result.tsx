@@ -6,6 +6,7 @@ import { Act, Field, OldWords, Quote, When } from "../ui/parts.tsx";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useWords } from "../ui/use.ts";
 import { checkWord, count, list, short } from "../ui/words.ts";
+import { Delivery } from "./Delivery.tsx";
 import { approved, designChanged } from "./facts.ts";
 import type { TaskView } from "./Task.tsx";
 
@@ -80,9 +81,7 @@ function Decided({ result, phase }: { result: PhaseResult; phase: Phase }) {
     <div className="answered">
       <p><b>{d.kind === "accepted" ? "Accepted" : "Sent back"}</b> <span className="quiet">by <Inert text={d.by} />, <When at={d.at} /></span></p>
       {d.note && <p>With the note <Quote text={d.note} /></p>}
-      {d.kind === "accepted" && phase.branch && (
-        <p className="quiet">Your repository has it as the branch <code><Inert text={phase.branch} /></code>. Merging is up to you.</p>
-      )}
+      {d.kind === "accepted" && phase.delivery && <Delivery phase={phase} />}
     </div>
   );
 }

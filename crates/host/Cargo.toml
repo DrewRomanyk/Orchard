@@ -47,5 +47,9 @@ name = "seven-steps"
 path = "../../journeys/seven-steps.rs"
 
 [[test]]
+name = "what-is-told"
+path = "../../journeys/what-is-told.rs"
+
+[[test]]
 name = "killed-host"
 path = "../../journeys/killed-host.rs"

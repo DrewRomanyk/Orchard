@@ -1,0 +1,212 @@
+//! What a worker and the owner are told is what happened, also when it went wrong. Every case
+//! here was once a wrong word on the page or a missing one in a worker's messages.
+
+mod program;
+
+use std::{fs, thread::sleep, time::Duration};
+
+use program::*;
+use serde_json::{Value, json};
+
+const BUILD: &str = "Implement";
+
+fn a_task(script: &str) -> (Place, Orchard, String, String) {
+    let place = Place::new();
+    place.script("implement", script);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let task = orchard.add_task(&project, "Quiet hours");
+    (place, orchard, project, task)
+}
+
+fn at(phase: &Value, rest: &str) -> String {
+    format!("/api/phases/{}/{rest}", text(&phase["id"]))
+}
+
+/// Two options with one name differ only in what follows from them.
+#[test]
+fn a_worker_can_tell_two_options_with_the_same_name_apart() {
+    let (_place, orchard, _, task) = a_task(
+        r#"
+call request_help {"kind": "decision", "goal": "Choose", "situation": "Either works.", "ask": "Which clock?", "subjectRevision": "publication-1", "blocking": true, "options": [{"label": "Local", "consequence": "The clock at home counts."}, {"label": "Local", "consequence": "The clock of the phone counts."}], "recommendation": "Local", "safeDefault": "Wait."}
+finish
+
+== run 2
+call take_messages {}
+call finish_phase {"summary": "Done", "gaps": [], "handled": "$ids"}
+finish
+"#,
+    );
+    orchard.start_phase(&task, BUILD);
+    let asks = orchard.until_status(&task, BUILD, "asks");
+    let (path, mut chosen) = answer(open_question(&asks));
+    chosen["responseId"] = open_question(&asks)["options"][1]["responseId"].clone();
+    chosen["note"] = "Travelers thank us.".into();
+    let answered = orchard.tap(&path, &chosen);
+    let receipt = &answered["requests"][0]["answer"];
+    assert_eq!(receipt["consequence"], "The clock of the phone counts.");
+    orchard.until_status(&task, BUILD, "continue");
+    orchard.resume(&task, BUILD);
+    let done = orchard.until_status(&task, BUILD, "result");
+    let heard = orchard.log_text(phase(&done, BUILD));
+    assert!(heard.contains("Travelers thank us."), "{heard}");
+    for (name, value) in [
+        ("responseId", &chosen["responseId"]),
+        ("wording", &json!(1)),
+        ("label", &json!("Local")),
+        ("consequence", &json!("The clock of the phone counts.")),
+    ] {
+        assert!(heard.contains(&format!("\"{name}\": {value}")), "{heard}");
+    }
+    assert!(!heard.contains("home counts"), "{heard}");
+}
+
+#[test]
+fn edits_that_were_set_aside_can_be_opened_by_their_name() {
+    let (_place, orchard, _, task) =
+        a_task("call save_progress {\"note\": \"One\"}\nwrite half.txt Half done.\ncrash 3");
+    orchard.start_phase(&task, BUILD);
+    let view = orchard.until_status(&task, BUILD, "stopped");
+    let implement = phase(&view, BUILD);
+    let aside = text(&implement["run"]["setAside"]["ref"]);
+    let changes = orchard.get(&at(implement, &format!("changes?of={aside}")));
+    assert_eq!(changes["of"], aside);
+    assert_eq!(changes["from"], implement["save"]["commit"]);
+    assert_eq!(text(&changes["to"]).len(), 40, "{changes}");
+    assert_eq!(changes["files"][0]["path"], "half.txt");
+    let commit = &implement["save"]["commit"];
+    let saved = orchard.get(&at(implement, &format!("changes?of={}", text(commit))));
+    assert_eq!((&saved["of"], &saved["to"]), (commit, commit));
+}
+
+/// Git cannot take the edits, so the folder is moved. The Host dies before it writes that down.
+#[test]
+fn a_folder_that_was_moved_away_before_a_crash_is_still_named() {
+    let (place, orchard, _, task) =
+        a_task("call get_brief {}\nwrite only-here.txt Valuable.\nwait 1\nfinish");
+    orchard.stop();
+    let orchard = Orchard::start_and_die_at(&place, Some("aside kept"));
+    let view = orchard.start_phase(&task, BUILD);
+    let id = text(&phase(&view, BUILD)["id"]).to_owned();
+    let copies = fs::read_dir(place.data().join("private/projects")).unwrap();
+    let copy = copies.map(|copy| copy.unwrap().path()).next().unwrap();
+    let locked = copy.join("refs/orchard/aside").join(&id);
+    fs::create_dir_all(&locked).unwrap();
+    fs::write(locked.join("1.lock"), "").unwrap();
+    while orchard.try_get("/api/inbox").is_some() {
+        sleep(Duration::from_millis(40));
+    }
+    orchard.died();
+    let kept = place.data().join(format!("kept/{id}-1"));
+    assert!(kept.join("only-here.txt").is_file());
+
+    for _ in 0..2 {
+        let orchard = Orchard::start(&place);
+        let view = orchard.until_status(&task, BUILD, "stopped");
+        let implement = phase(&view, BUILD);
+        assert_eq!(implement["run"]["kept"], json!(kept));
+        let log = orchard.log_text(implement);
+        assert_eq!(log.matches(kept.to_str().unwrap()).count(), 1, "{log}");
+        orchard.stop();
+    }
+    assert!(kept.join("only-here.txt").is_file());
+}
+
+#[test]
+fn a_long_log_opens_at_its_end_and_goes_back_to_its_start() {
+    let (_place, orchard, _, task) = a_task(
+        "say The very first words.\nflood 1300\nsay The very last words.\n\
+         call finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish",
+    );
+    orchard.start_phase(&task, BUILD);
+    let view = orchard.until_status(&task, BUILD, "result");
+    let implement = phase(&view, BUILD);
+    let page = |rest: &str| {
+        let lines = orchard.get(&at(implement, &format!("log{rest}")));
+        lines.as_array().unwrap().clone()
+    };
+    let n = |line: &Value| line["n"].as_i64().unwrap();
+    let mut lines = page("");
+    assert_eq!(lines.len(), 500);
+    let last = n(lines.last().unwrap());
+    assert!(page(&format!("?after={last}")).is_empty());
+    let says = |lines: &[Value], words: &str| lines.iter().any(|l| l["text"] == words);
+    assert!(says(&lines, "The very last words."));
+    while n(&lines[0]) > 1 {
+        let mut older = page(&format!("?before={}", n(&lines[0])));
+        assert!(!older.is_empty() && older.len() <= 500);
+        older.append(&mut lines);
+        lines = older;
+    }
+    assert!(says(&lines, "The very first words."));
+    let numbers: Vec<_> = lines.iter().map(n).collect();
+    assert_eq!(numbers, (1..=last).collect::<Vec<_>>());
+    assert!(page("?before=1").is_empty());
+}
+
+#[test]
+fn a_branch_that_could_not_be_added_says_why_until_it_is_there() {
+    let place = Place::new();
+    place.script(
+        "implement",
+        r#"
+call submit_feedback {"expected": "One", "observed": "Two", "impact": "A turn"}
+call submit_feedback {"expected": "Three", "observed": "Four", "impact": "A minute", "hypothesis": "Old"}
+write quiet.txt Hush.
+call finish_phase {"summary": "Quiet", "gaps": []}
+finish
+"#,
+    );
+    // Git cannot have a branch `orchard` and one below it.
+    place.git(&["branch", "orchard", "main"]);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let task = &orchard.add_task(&project, "Quiet hours");
+    orchard.start_phase(task, BUILD);
+    orchard.until_status(task, BUILD, "result");
+    orchard.until_checked(task, BUILD);
+    orchard.accept(task, BUILD, false);
+    let missing = |phase: &Value| phase["delivery"]["why"].as_str().map(str::to_owned);
+    let failed = |phase: &Value| phase["delivery"]["state"] == "failed";
+    let view = orchard.until(task, BUILD, failed);
+    let implement = phase(&view, BUILD);
+    assert_eq!(implement["status"], "done");
+    let in_inbox = || {
+        let inbox = orchard.get("/api/inbox");
+        let mut items = inbox["items"].as_array().unwrap().iter();
+        items.find(|item| item["kind"] == "branch").cloned()
+    };
+    let item = in_inbox().expect("the Inbox says it too");
+    assert_eq!(item["section"], "needs_you");
+    assert_eq!(item["detail"], implement["delivery"]["why"]);
+
+    // Trying again changes nothing while the cause is there.
+    let path = format!("/api/phases/{}/branch", text(&implement["id"]));
+    let old = json!({ "resultId": "r999" });
+    assert_eq!(orchard.refused(&path, &old).0, 409);
+    let again = json!({ "resultId": implement["result"]["id"] });
+    let still = orchard.tap(&path, &again);
+    assert_eq!(missing(phase(&still, BUILD)), missing(implement));
+    place.git(&["branch", "-D", "orchard"]);
+    let given = orchard.tap(&path, &again);
+    assert_eq!(
+        phase(&given, BUILD)["delivery"],
+        json!({ "state": "delivered" })
+    );
+    assert_eq!(in_inbox(), None);
+    let branch = text(&implement["branch"]);
+    assert_eq!(
+        place.git(&["rev-parse", branch]),
+        text(&implement["result"]["commit"])
+    );
+    orchard.tap(&path, &again);
+
+    // What the worker reported stands under its project, newest first.
+    let feedback = orchard.get(&format!("/api/projects/{project}/feedback"));
+    assert_eq!(feedback[0]["expected"], "Three");
+    assert_eq!(feedback[0]["hypothesis"], "Old");
+    assert_eq!(feedback[1]["observed"], "Two");
+    assert_eq!(feedback[1]["taskTitle"], "Quiet hours");
+    assert_eq!(feedback[1]["phaseName"], BUILD);
+    assert_eq!(feedback.as_array().unwrap().len(), 2);
+}

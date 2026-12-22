@@ -7,6 +7,7 @@ import { go, href } from "../ui/route.ts";
 import { useNothingShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead, useUnsure } from "../ui/use.ts";
 import { count, phaseTone, phaseWord, splitCommand } from "../ui/words.ts";
+import { FeedbackArea } from "./Feedback.tsx";
 import { LeadArea } from "./Lead.tsx";
 
 export function ProjectsPage() {
@@ -71,6 +72,7 @@ export function ProjectPage({ id }: { id: string }) {
                 ) : "None. Results will have no checks to back them up."],
               ]} />
             </section>
+            <FeedbackArea project={id} />
           </div>
         );
       }}

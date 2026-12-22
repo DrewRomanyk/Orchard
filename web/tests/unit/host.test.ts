@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Host, type Read } from "../../src/api/host.ts";
+import type { LogLine } from "../../src/api/types.ts";
 import { tab } from "./tab.ts";
 
 const THING = "/api/thing" as Read<{ n: number }>;
@@ -239,27 +240,40 @@ test("an answer from an ended session changes nothing", async () => {
   assert.equal(host.peek(THING).value, undefined);
 });
 
-test("a log asks only for what is new", async () => {
+test("a log starts with its newest page, asks only for what is new, and gives older pages on request", async () => {
   const wire = new Wire();
   const asked: string[] = [];
+  let written = [1, 2, 3, 4, 5];
   const host = new Host({
     tabs: tab(),
     fetch: ((path: string, init?: RequestInit) => {
       if (!path.startsWith("/api/log-of/log")) return wire.fetch(path, init);
       asked.push(path);
-      const after = Number(new URL(path, "http://x").searchParams.get("after"));
-      return Promise.resolve(Response.json([{ n: after + 1 }, { n: after + 2 }]));
+      const query = new URL(path, "http://x").searchParams;
+      const some = (is: (n: number) => boolean) => written.filter(is).map((n) => ({ n }));
+      const [after, before] = [query.get("after"), query.get("before")];
+      const page = after !== null ? some((n) => n > Number(after)).slice(0, 2) : some((n) => n < Number(before ?? Infinity)).slice(-2);
+      return Promise.resolve(Response.json(page));
     }) as typeof fetch,
   });
   await host.open();
   await settle();
-  const path = "/api/log-of/log" as Read<{ n: number }[]>;
+  const path = "/api/log-of/log" as Read<LogLine[]>;
   host.watch(path);
   await settle();
+  assert.deepEqual(asked, ["/api/log-of/log", "/api/log-of/log?after=5"]);
+  const lines = () => host.peek(path).value?.map((l) => l.n);
+  assert.deepEqual(lines(), [4, 5]);
+  written = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
   wire.streams[0]!.send('data: {"tasks":[],"projects":[]}\n\n');
   await settle();
-  assert.deepEqual(asked, ["/api/log-of/log?after=0", "/api/log-of/log?after=2"]);
-  assert.deepEqual(host.peek(path).value?.map((l) => l.n), [1, 2, 3, 4]);
+  assert.deepEqual(lines(), [4, 5, 6, 7, 8, 9, 10], "more than one page came at once");
+  assert.equal(host.peek(path).behind, undefined);
+  await host.older(path);
+  await host.older(path);
+  await host.older(path);
+  assert.deepEqual(lines(), written);
+  assert.equal(asked.filter((one) => one.includes("before")).length, 2, "nothing comes before line 1");
 });
 
 test("a ping counts as life and loads nothing", async () => {

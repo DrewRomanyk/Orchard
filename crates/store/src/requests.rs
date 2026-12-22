@@ -352,10 +352,13 @@ impl Said<'_> {
             .bind(choice.request)
             .execute(&mut *tx)
             .await?;
-        let mut words = label;
-        if !note.is_empty() {
-            words += &format!("\n\n{note}");
-        }
+        // Without an option to choose, the note is the whole answer.
+        let mut words = match (choice.response, asked.options.is_empty()) {
+            (None, true) => String::new(),
+            _ => label + "\n\n",
+        };
+        words += note;
+        words.truncate(words.trim_end().len());
         if !self.basis.is_empty() {
             words += &format!("\n\nBased on: {}", self.basis);
         }

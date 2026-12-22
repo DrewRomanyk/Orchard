@@ -69,6 +69,10 @@
         "state": "unknown"
       }
     ],
+    "delivery": {
+      "state": "failed",
+      "why": "The folder is not there."
+    },
     "evidence": [
       {
         "claim": "It works.",
@@ -86,6 +90,7 @@
         "endedAt": "2026-12-21T22:20:00Z",
         "ending": "stopped",
         "generation": 2,
+        "kept": "/Users/drew/Orchard/kept/p-1",
         "publication": 3,
         "revision": 1,
         "setAside": {

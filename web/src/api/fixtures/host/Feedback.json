@@ -1,0 +1,24 @@
+[
+  {
+    "account": "Codex",
+    "at": "2026-12-21T22:20:00Z",
+    "expected": "One save is enough.",
+    "hypothesis": "The skill is old.",
+    "id": "f-1",
+    "impact": "One more turn.",
+    "observed": "It needed two.",
+    "phaseId": "p-1",
+    "phaseName": "Build",
+    "reproduction": "Save twice.",
+    "taskId": "t-1",
+    "taskTitle": "Quiet hours"
+  },
+  {
+    "account": "Codex",
+    "at": "2026-12-21T22:20:00Z",
+    "expected": "One save is enough.",
+    "id": "f-1",
+    "impact": "One more turn.",
+    "observed": "It needed two."
+  }
+]

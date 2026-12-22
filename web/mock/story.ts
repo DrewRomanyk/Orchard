@@ -1,5 +1,5 @@
 import type {
-  Account, Design, DesignEdit, FileChange, HelpRequest, LogLine, Pack, Phase, PhaseStatus, Project, Run, Task,
+  Account, Design, DesignEdit, Feedback, FileChange, HelpRequest, LogLine, Pack, Phase, PhaseStatus, Project, Run, Task,
 } from "../src/api/types.ts";
 
 // A made-up evening of building Orchard with Orchard. Only the mock uses it.
@@ -17,6 +17,8 @@ export interface World {
   changes: Map<string, FileChange[]>;
   wordings: Map<string, HelpRequest[]>;
   leadNotes: Map<string, FileChange[]>;
+  /** By project, newest first. */
+  feedback: Map<string, Feedback[]>;
   /** The first answer to this question finds that its wording has just changed. */
   trap?: string;
 }
@@ -550,5 +552,14 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     patch: "--- /dev/null\n+++ b/notes/decisions.md\n@@ -0,0 +1,3 @@\n+Drew prefers a stable order over a fast one.\n+Deleting anything is Drew’s decision.\n+Branch names: orchard/<task>-<phase>.\n",
   }]);
 
-  return { owner: "Drew", projects, accounts, packs, tasks, texts, logs, changes, wordings, leadNotes, trap: "req-cost" };
+  const feedback: World["feedback"] = new Map([["prj-orchard", [
+    {
+      id: "fb-2", expected: "The brief names the programs that run here.", observed: "cargo was missing and nothing said so.",
+      impact: "Two tries and a workaround.", hypothesis: "The path of the sandbox is shorter than mine.", reproduction: "Run cargo --version as a worker.",
+      account: "Codex", at: ago(30), taskId: "t-late", taskTitle: "Refuse late saves", phaseId: "t-late-build", phaseName: "Build",
+    },
+    { id: "fb-1", expected: "A question names its task.", observed: "It named only the phase.", impact: "I had to look it up.", account: "Codex", at: ago(550) },
+  ]]]);
+
+  return { owner: "Drew", projects, accounts, packs, tasks, texts, logs, changes, wordings, leadNotes, feedback, trap: "req-cost" };
 }

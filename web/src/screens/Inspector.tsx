@@ -7,7 +7,8 @@ import { useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { isRunning, short } from "../ui/words.ts";
 import { DesignView } from "./DesignView.tsx";
-import { Files, LogLines } from "./Files.tsx";
+import { Files } from "./Files.tsx";
+import { Log } from "./Log.tsx";
 import { NO_PROJECT, checksFor, ended } from "./Result.tsx";
 import type { TaskView } from "./Task.tsx";
 
@@ -51,7 +52,7 @@ export function Inspector({ view, phase, show, revision, of, covers, close }: {
           : !phase?.run ? <p>No worker has started {phase ? <Inert text={phase.name} /> : "this phase"} yet, so there is nothing here.</p>
           : show === "changes" ? <Changes phase={phase} of={of} show={view.show} />
           : show === "checks" ? <Checks phase={phase} view={view} />
-          : <Log phase={phase} />}
+          : <PhaseLog phase={phase} />}
       </div>
     </aside>
   );
@@ -96,7 +97,7 @@ function Changes({ phase, of, show }: { phase: Phase; of: string | undefined; sh
       )}
       {wanted === undefined ? <p>Nothing is saved yet.</p> : (
         <Wait of={changes} what="the changes">
-          {(answer) => answer.to !== wanted ? <p className="note bad">Orchard answered about another commit, so its files are not shown here.</p> : (
+          {(answer) => answer.of !== wanted ? <p className="note bad">Orchard answered about another commit, so its files are not shown here.</p> : (
             <>
               <p className="quiet">
                 From <code>{short(answer.from)}</code> to {aside ? "the edits set aside" : <code>{short(answer.to)}</code>}
@@ -168,15 +169,14 @@ function RunAgain({ phase, commit, names, busy }: { phase: Phase; commit: string
   );
 }
 
-function Log({ phase }: { phase: Phase }): ReactNode {
+function PhaseLog({ phase }: { phase: Phase }): ReactNode {
   const run = phase.run!;
-  const lines = useRead(paths.read.log(phase.id));
   return (
     <>
       <p className="quiet">
         Oldest line first. Worker {run.generation} started <When at={run.startedAt} />.
       </p>
-      <Wait of={lines} what="the log">{(all) => <LogLines lines={all} />}</Wait>
+      <Log path={paths.read.log(phase.id)} run={run} />
     </>
   );
 }

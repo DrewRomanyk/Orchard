@@ -67,6 +67,11 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Evidence", vec![json(&full_phase().evidence[0])]);
     let decided = all(ResultVerdict::ALL, |kind| json(&result(Some(kind))));
     add("PhaseResult", [vec![json(&result(None))], decided].concat());
+    let deliveries = |state| {
+        let why = (state == DeliveryState::Failed).then(|| "The folder is not there.".into());
+        json(&Delivery { state, why })
+    };
+    add("Delivery", all(DeliveryState::ALL, deliveries));
     add("Message", full_phase().waiting.iter().map(json).collect());
     let mut requests = all(AnswerKind::ALL, answered);
     requests.push(request());
@@ -95,6 +100,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Account", accounts.iter().map(json).collect());
     add("Pack", vec![json(&pack())]);
     add("Workflow", vec![json(&pack().workflows[0])]);
+    add("Feedback", vec![json(&feedback()), json(&lead_feedback())]);
     add("LogLine", all(LogKind::ALL, |kind| json(&log_line(kind))));
     add(
         "FileChange",

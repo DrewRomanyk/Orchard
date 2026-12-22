@@ -24,6 +24,7 @@ pub fn run() -> Run {
         ending: None,
         detail: None,
         set_aside: None,
+        kept: None,
     }
 }
 
@@ -32,6 +33,7 @@ pub fn ended(ending: Ending) -> Run {
         ended_at: Some(s(AT)),
         ending: Some(ending),
         detail: Some(s("Usage limit reached until 23:08")),
+        kept: Some(s("/Users/drew/Orchard/kept/p-1")),
         set_aside: Some(SetAside {
             reference: s("refs/orchard/aside/p/1"),
             files: 2,
@@ -86,6 +88,7 @@ pub fn answered(kind: AnswerKind) -> HelpRequest {
             at: s(AT),
             response_id: Some(s("a")),
             note: Some(s("For now.")),
+            consequence: Some(s("Fewer interruptions.")),
             basis: Some(s("Publication 3, Scope")),
         }),
         corrected: Some(Corrected {
@@ -119,6 +122,7 @@ pub fn phase() -> Phase {
         run: None,
         save: None,
         result: None,
+        delivery: None,
         handoff_blocked: None,
     }
 }
@@ -169,6 +173,10 @@ pub fn full_phase() -> Phase {
             at: s(AT),
         }),
         result: Some(result(None)),
+        delivery: Some(Delivery {
+            state: DeliveryState::Failed,
+            why: Some(s("The folder is not there.")),
+        }),
         handoff_blocked: Some(s("The last worker may still run.")),
         ..phase()
     }
@@ -398,6 +406,35 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
     ])
 }
 
+pub fn feedback() -> Feedback {
+    Feedback {
+        id: s("f-1"),
+        expected: s("One save is enough."),
+        observed: s("It needed two."),
+        impact: s("One more turn."),
+        account: s("Codex"),
+        at: s(AT),
+        reproduction: Some(s("Save twice.")),
+        hypothesis: Some(s("The skill is old.")),
+        task_id: Some(s("t-1")),
+        task_title: Some(s("Quiet hours")),
+        phase_id: Some(s("p-1")),
+        phase_name: Some(s("Build")),
+    }
+}
+
+pub fn lead_feedback() -> Feedback {
+    Feedback {
+        reproduction: None,
+        hypothesis: None,
+        task_id: None,
+        task_title: None,
+        phase_id: None,
+        phase_name: None,
+        ..feedback()
+    }
+}
+
 pub fn log_line(kind: LogKind) -> LogLine {
     LogLine {
         n: 1,
@@ -418,6 +455,7 @@ pub fn file(patch: Option<String>) -> FileChange {
 
 pub fn changes() -> Changes {
     Changes {
+        of: s("c1"),
         from: s("c0"),
         to: s("c1"),
         files: vec![file(None), file(Some(s("+x")))],

@@ -80,6 +80,7 @@ call get_brief {}
 call take_messages {}
 write scribble.txt This belongs to nobody.
 call save_progress {"note": "Read it"}
+call attach_evidence {"claim": "I read it", "method": "Reading", "observed": "Words"}
 call finish_phase {"summary": "I read it", "gaps": []}
 finish
 "#;
@@ -131,13 +132,18 @@ fn a_task_goes_through_all_seven_steps_beside_another_one() {
     let request = &task["requests"][0];
     assert_eq!(request["answer"]["kind"], "interpretation");
     assert_eq!(request["answer"]["by"], "Lead");
-    assert_eq!(request["answer"]["note"], "Beside the code.");
+    assert_eq!(request["answer"]["label"], "Beside the code.");
+    assert!(request["answer"].get("note").is_none(), "{request}");
+    let inbox = orchard.get("/api/inbox");
+    let mut items = inbox["items"].as_array().unwrap().iter();
+    let settled = items.find(|item| item["kind"] == "lead_answered").unwrap();
+    assert_eq!(settled["detail"], "Beside the code.");
     let implement = phase(&task, "Implement");
     assert_eq!(runs(implement), 1);
     assert_eq!(implement["run"]["ending"], "asked");
     assert_eq!(
         waits(implement, "interpretation"),
-        "Where do the new cases live?\n\nIn their own words\n\nBeside the code.\n\n\
+        "Where do the new cases live?\n\nBeside the code.\n\n\
          Based on: Approved design, publication 1, Scope"
     );
     // The brief had the design, its cases, and how to use Orchard.
