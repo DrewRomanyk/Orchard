@@ -135,6 +135,8 @@ fn a_file_that_is_not_plain_text_of_a_sane_size_is_refused() {
         ),
         (SKILL, "x".repeat(64 * 1024 + 1), "larger than"),
         (DESIGN, "x".repeat(50_000_000), "larger than"),
+        // The limit falls inside a character.
+        (DESIGN, "\u{e9}".repeat(64 * 1024), "larger than"),
         (DESIGN, "## Outcome \u{1b}[2J".into(), "control character"),
         (SKILL, "No front matter".into(), "needs a name"),
         (
@@ -206,6 +208,63 @@ fn a_link_is_refused_wherever_it_points() {
             symlink(&away, &path).unwrap();
         });
         assert!(why.contains("is a link"), "{linked}: {why}");
+    }
+}
+
+/// Somebody swaps a file, and a folder, for a link while the pack is read.
+#[cfg(unix)]
+#[test]
+fn a_link_that_appears_while_reading_is_never_followed() {
+    use std::{
+        os::unix::fs::symlink,
+        sync::atomic::{AtomicBool, Ordering},
+        time::{Duration, Instant},
+    };
+    for swapped in [SKILL, "skills/write-changelog"] {
+        let folder = example();
+        let pack = folder.path().join("pack");
+        let outside = folder.path().join("outside");
+        copy(&pack.join("skills/write-changelog"), &outside);
+        let secret = fs::read_to_string(pack.join(SKILL)).unwrap() + "SECRET";
+        fs::write(outside.join("SKILL.md"), secret).unwrap();
+        let target = if swapped == SKILL {
+            outside.join("SKILL.md")
+        } else {
+            outside
+        };
+        let (path, away) = (pack.join(swapped), folder.path().join("away"));
+        let link = folder.path().join("link");
+        symlink(target, &link).unwrap();
+
+        let stop = AtomicBool::new(false);
+        let read = || {
+            let (mut good, mut leaked) = (0, 0);
+            let until = Instant::now() + Duration::from_secs(1);
+            while Instant::now() < until {
+                if let Ok(pack) = Pack::load(&pack) {
+                    good += 1;
+                    leaked += usize::from(pack.skills[0].text.contains("SECRET"));
+                }
+            }
+            (good, leaked)
+        };
+        let (good, leaked) = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    fs::rename(&path, &away).unwrap();
+                    fs::rename(&link, &path).unwrap();
+                    fs::rename(&path, &link).unwrap();
+                    fs::rename(&away, &path).unwrap();
+                }
+            });
+            let readers = [(); 4].map(|()| scope.spawn(read));
+            let counts = readers.map(|reader| reader.join().unwrap());
+            stop.store(true, Ordering::Relaxed);
+            let sum = |a: (usize, usize), b: (usize, usize)| (a.0 + b.0, a.1 + b.1);
+            counts.into_iter().fold((0, 0), sum)
+        });
+        assert!(good > 0, "{swapped}: never loaded, so this shows nothing");
+        assert_eq!(leaked, 0, "{swapped}: read through a link, {good} loads");
     }
 }
 

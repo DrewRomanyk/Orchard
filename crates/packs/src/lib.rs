@@ -7,6 +7,7 @@
 mod extension;
 mod files;
 mod group;
+mod open;
 mod pack;
 mod run;
 
