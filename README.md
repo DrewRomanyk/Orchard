@@ -8,6 +8,7 @@ Review [mise.toml](mise.toml) and use mise to install the pinned tools. From the
 
 ```sh
 mise install
+mise exec -- npm ci --prefix web
 mise exec -- ./scripts/check
 ```
 
