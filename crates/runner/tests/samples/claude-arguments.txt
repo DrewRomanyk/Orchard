@@ -1,0 +1,27 @@
+--print
+--output-format
+stream-json
+--verbose
+--restricted
+--strict-mcp-config
+--disable-slash-commands
+--no-chrome
+--no-session-persistence
+--permission-mode
+dontAsk
+--permission-prompts
+none
+--tools
+Bash,Read,Edit,Write
+--append-system-prompt
+Before you start, read AGENTS.md or CLAUDE.md in this folder if there is one. Read the ones in deeper folders when you work there.
+--mcp-config
+/R/private/run-1/claude-mcp.json
+--settings
+/R/private/run-1/claude-settings.json
+--add-dir
+/R/tools
+--model
+some-model
+--effort
+low

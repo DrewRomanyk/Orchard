@@ -1,0 +1,9 @@
+# Saves once, edits again and then hangs. It ignores a polite stop and leaves a program running.
+call get_brief {}
+write notes.md This was saved.
+call save_progress {"note": "Before it hung", "handled": []}
+write unfinished.md This was not saved.
+ignore-signals
+leave /bin/sleep 600
+say I will not answer any more.
+hang

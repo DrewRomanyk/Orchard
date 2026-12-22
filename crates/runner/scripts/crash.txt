@@ -1,0 +1,6 @@
+# Saves once, edits again and then dies. The later edit must be set aside, not lost.
+call get_brief {}
+write notes.md This was saved.
+call save_progress {"note": "Before the crash", "handled": []}
+write unfinished.md This was not saved.
+crash 9
