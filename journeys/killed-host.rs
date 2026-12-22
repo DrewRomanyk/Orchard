@@ -15,7 +15,7 @@ use program::*;
 use serde_json::{Value, json};
 
 const SOON: Duration = Duration::from_millis(40);
-const LONG: Duration = Duration::from_secs(40);
+const LONG: Duration = Duration::from_secs(25);
 
 /// Writes a file that only this edit makes, then notes outside that it did.
 const EDIT: &str = "set -e\necho \"$1\" > \"$1.edit\"\necho \"$1\" >> \"$2\"\n";
@@ -138,12 +138,22 @@ impl Story {
     }
 
     /// Repeats the same request until a Host answers, and only a yes is an answer.
-    fn tap(&mut self, path: &str, mut body: Value) -> Value {
+    fn tap(&mut self, path: &str, body: Value) {
+        let (status, answer) = self.insist(path, body.clone());
+        assert_eq!(status, 200, "POST {path} {body}: {answer}");
+    }
+
+    /// The same for a question, which may go from a dead Lead to the owner at that moment.
+    fn answer(&mut self, path: &str, body: Value) {
+        let (status, answer) = self.insist(path, body.clone());
+        assert!([200, 409].contains(&status), "POST {path} {body}: {answer}");
+    }
+
+    fn insist(&mut self, path: &str, mut body: Value) -> (u16, Value) {
         body["requestId"] = new_id().into();
         loop {
             match self.host().try_tap(path, &body) {
-                Some((200, answer)) => return answer,
-                Some((status, answer)) => panic!("POST {path} {body}: {status} {answer}"),
+                Some(answer) => return answer,
                 None => self.restart(),
             }
         }
@@ -188,7 +198,9 @@ impl Story {
                 "kind": if self.kind == Kind::Routine { "clarification" } else { "decision" },
                 "goal": "Know when night is", "situation": "People travel.",
                 "ask": "Which clock counts?", "blocking": true, "safeDefault": "Neither.",
+                "recommendation": "The phone's",
                 "subjectRevision": "publication-1",
+                "designRef": { "artifactRef": "scope", "revision": "publication-1" },
                 "options": [
                     { "label": "The phone's", "consequence": "It follows them." },
                     { "label": "The one at home", "consequence": "It stays." },
@@ -208,7 +220,8 @@ impl Story {
             self.maybe_kill();
             let task = self.task();
             let implement = phase(&task, "Implement");
-            if Instant::now() > deadline {
+            // Each life of the Host can cost one run. More means that a script is refused.
+            if Instant::now() > deadline || self.starts > self.lives + 2 {
                 panic!("{implement:#}\n{}", self.host().log_text(implement));
             }
             // Someone's login has nothing to do with the stand-in.
@@ -242,8 +255,7 @@ impl Story {
                 }
                 "asks" => {
                     let question = open_question(&task).clone();
-                    let project = text(&task["projectId"]).to_owned();
-                    let lead = self.get(&format!("/api/projects/{project}"))["lead"].clone();
+                    let lead = self.get("/api/projects")[0]["lead"].clone();
                     let with_owner = question["with"] == "owner";
                     if with_owner || lead["status"] == "working" {
                         idle_lead = None;
@@ -254,7 +266,7 @@ impl Story {
                     let waited = idle_lead.is_some_and(|since| since.elapsed().as_secs() >= 1);
                     if with_owner || waited {
                         let (path, body) = answer(&question);
-                        self.tap(&path, body);
+                        self.answer(&path, body);
                     }
                 }
                 "result" if checked && !settling => {
@@ -352,12 +364,13 @@ impl Story {
             self.maybe_kill();
             self.task();
             let work = self.place.data().join("work");
-            let left = fs::read_dir(work).map_or(0, Iterator::count);
+            let left = fs::read_dir(work).into_iter().flatten();
+            let left: Vec<_> = left.map(|entry| entry.unwrap().path()).collect();
             let agents = self.place.processes(&[self.host().id()]);
-            if left == 0 && agents.is_empty() {
+            if left.is_empty() && agents.is_empty() {
                 return;
             }
-            assert!(Instant::now() < deadline, "{left} folders, {agents:?}");
+            assert!(Instant::now() < deadline, "left: {left:?}, {agents:?}");
             sleep(SOON);
         }
     }
@@ -463,9 +476,8 @@ fn a_question_that_waited_too_long_is_handed_up_at_the_start() {
     host.start_phase(&story.task, "Implement");
     let task = host.until_status(&story.task, "Implement", "asks");
     assert_eq!(open_question(&task)["with"], "lead");
-    let project = format!("/api/projects/{}", text(&task["projectId"]));
     let deadline = Instant::now() + LONG;
-    while host.get(&project)["lead"]["run"].is_null() {
+    while host.get("/api/projects")[0]["lead"]["run"].is_null() {
         assert!(Instant::now() < deadline, "no Lead started");
         sleep(SOON);
     }
@@ -476,7 +488,7 @@ fn a_question_that_waited_too_long_is_handed_up_at_the_start() {
     let host = Orchard::start(&story.place);
     let task = host.task(&story.task);
     assert_eq!(open_question(&task)["with"], "owner");
-    assert_ne!(host.get(&project)["lead"]["status"], "working");
+    assert_ne!(host.get("/api/projects")[0]["lead"]["status"], "working");
     assert_eq!(story.place.processes(&[host.id()]), Vec::<String>::new());
     story.starts = 1;
     story.host = Some(host);

@@ -42,7 +42,7 @@ const LOOK: Duration = Duration::from_secs(2);
 /// away could hold it open and keep writing, so there is an end to that too.
 const QUIET: Duration = Duration::from_secs(1);
 const DRAIN: Duration = Duration::from_secs(30);
-const LEFTOVER_GRACE: Duration = Duration::from_secs(2);
+pub(crate) const LEFTOVER_GRACE: Duration = Duration::from_secs(2);
 
 /// Everything needed to start one program. The environment is exactly what is listed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

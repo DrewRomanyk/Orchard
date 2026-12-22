@@ -16,6 +16,15 @@ impl Orchard {
     /// Call this once nothing of the last Host can write any more, and before anyone can reach
     /// this one.
     pub async fn repair(&self) -> Reply<()> {
+        let unused = self.places.unused();
+        blocking(move || {
+            for folder in unused {
+                if let Err(error) = places::remove(&folder) {
+                    eprintln!("{} is left over: {error}", folder.display());
+                }
+            }
+        })
+        .await?;
         for settling in self.settle_loose().await? {
             let _ = timeout(PATIENCE, settling).await;
         }
@@ -38,8 +47,6 @@ impl Orchard {
                 eprintln!("What run {name} left is still there: {}", refusal.message);
             }
         }
-        let unused = self.places.unused();
-        blocking(move || unused.iter().try_for_each(|folder| places::remove(folder))).await??;
         Ok(())
     }
 

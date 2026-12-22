@@ -88,7 +88,8 @@ impl Places {
         self.root.join("prepared").join(project)
     }
 
-    /// Copies for checks and trials that a dead Host left. Build output stays.
+    /// Copies for checks and trials that a dead Host left, and folders it had half made or half
+    /// removed. Build output stays.
     pub fn unused(&self) -> Vec<PathBuf> {
         let inside = |folder: PathBuf| {
             let entries = fs::read_dir(folder).into_iter().flatten().flatten();
@@ -101,7 +102,12 @@ impl Places {
             let name = copy.file_name().unwrap_or_default();
             name.to_string_lossy().starts_with("trial-")
         });
-        copies.chain(trials).collect()
+        let folders = ["work", "readable"].map(|name| inside(self.root.join(name)));
+        let halves = folders.into_iter().flatten().filter(|folder| {
+            let name = folder.file_name().unwrap_or_default().to_string_lossy();
+            name.starts_with('.') && (name.ends_with(".new") || name.ends_with(".old"))
+        });
+        copies.chain(trials).chain(halves).collect()
     }
 
     /// Every run that left a folder of any kind.

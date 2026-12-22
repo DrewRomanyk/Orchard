@@ -15,19 +15,21 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rustix::process::Signal;
+use rustix::process::{Pid, Signal, kill_process};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
 use crate::{
-    group::{Tree, spawning},
-    run::Launch,
+    group::{Seen, Tree, runs, spawning},
+    run::{LEFTOVER_GRACE, Launch},
 };
 
 const LONGEST_GO: u64 = 4 * 1024 * 1024;
 const GRACE: Duration = Duration::from_secs(5);
 
 /// Waits for one line on stdin that says what to start. Without it, nothing starts.
-/// When stdin ends later, the Host is gone, and so the whole group is stopped.
+/// When stdin ends later, the Host is gone, and so the whole group is stopped. The guard also
+/// outlives what the agent left running, because a group without its guard belongs to nobody that
+/// the next Host could recognize.
 pub fn main() -> ExitCode {
     match guard() {
         Ok(code) => code,
@@ -64,6 +66,7 @@ fn guard() -> io::Result<ExitCode> {
 
     let status = child.wait()?;
     ended.store(true, Ordering::SeqCst);
+    stop_leftovers();
     let stopping = stopping.lock().unwrap_or_else(PoisonError::into_inner);
     if *stopping {
         drop(stopping);
@@ -91,6 +94,31 @@ fn start(launch: &Launch) -> io::Result<Child> {
         let program = launch.program.display();
         io::Error::new(error.kind(), format!("cannot start {program}: {error}"))
     })
+}
+
+/// Ends every other process of the group. Not by a signal to the group, which would end the guard
+/// and lose the agent's exit code.
+fn stop_leftovers() {
+    let mut tree = Tree::new(std::process::id());
+    for (signal, limit) in [(Signal::TERM, LEFTOVER_GRACE), (Signal::KILL, GRACE)] {
+        let left = others(&mut tree);
+        for process in &left {
+            if let Some(id) = Pid::from_raw(process.id.cast_signed()) {
+                let _ = kill_process(id, signal);
+            }
+        }
+        let end = Instant::now() + limit;
+        while !others(&mut tree).is_empty() && Instant::now() < end {
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+/// The program that lists processes is one of ours too, but it has ended by then.
+fn others(tree: &mut Tree) -> Vec<Seen> {
+    let mut all = tree.look().unwrap_or_default();
+    all.retain(|process| process.id != std::process::id() && runs(process.id));
+    all
 }
 
 fn stop_all(ended: &AtomicBool) -> ! {

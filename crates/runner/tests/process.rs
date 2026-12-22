@@ -507,6 +507,35 @@ fn what_an_earlier_try_saw_is_stopped_although_the_group_is_gone() {
     reaper.join().unwrap().unwrap();
 }
 
+/// The Host may die between the end of an agent and its own look at what is left. Nobody could
+/// recognize a group without its guard after that, so the guard ends last.
+#[test]
+fn the_guard_outlives_what_an_agent_left_running() {
+    let stage = Stage::new();
+    let stubborn = stage.path("stubborn.sh");
+    let endless = "trap '' TERM\necho > ready\nwhile :; do /bin/sleep 0.1; done\n";
+    fs::write(&stubborn, endless).unwrap();
+    let stubborn = format!("/bin/sh {}", stubborn.display());
+    let nap = nap(7507);
+    let script = format!("leave {nap}\nleave {stubborn}\nwait 0.3\nfinish\n");
+    let (_, launch) = stage.prepare(&script);
+    let mut guard = Command::new(guard().program)
+        .process_group(0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    // Held open, because this Host only looks away.
+    let mut stdin = guard.stdin.take().unwrap();
+    let launch = serde_json::to_string(&launch).unwrap() + "\n";
+    stdin.write_all(launch.as_bytes()).unwrap();
+    wait_for("both leftovers", || alive(&nap) && alive(&stubborn));
+    let ended = guard.wait().unwrap();
+    assert!(!alive(&nap) && !alive(&stubborn));
+    assert_eq!(ended.code(), Some(0), "the agent's own code");
+}
+
 /// Not a test. The Host in the tests below, which kill it.
 #[test]
 #[ignore = "started by other tests"]
