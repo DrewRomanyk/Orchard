@@ -71,6 +71,7 @@ finish
 
 const READ_ONLY: &str = r#"
 call get_brief {}
+call take_messages {}
 write scribble.txt This belongs to nobody.
 call save_progress {"note": "Read it"}
 call finish_phase {"summary": "I read it", "gaps": []}
@@ -228,8 +229,18 @@ fn a_task_goes_through_all_seven_steps_beside_another_one() {
     let path = format!("/api/phases/{}/changes?of={aside}", text(&verify["id"]));
     assert_eq!(orchard.get(&path)["files"][0]["path"], "scribble.txt");
     orchard.accept(quiet, "Verify", true);
+    let task = orchard.task(quiet);
+    assert_eq!(phase(&task, "Review")["baseCommit"], *accepted);
     orchard.start_phase(quiet, "Review");
-    orchard.until_status(quiet, "Review", "result");
+    let task = orchard.until_status(quiet, "Review", "result");
+    // A note after a result makes it outdated, because the result does not know about it.
+    let review = phase(&task, "Review");
+    let path = format!("/api/phases/{}/notes", text(&review["id"]));
+    let note = json!({ "text": "Look at alarms.", "publication": 1 });
+    let after = orchard.tap(&path, &note);
+    assert_eq!(phase(&after, "Review")["status"], "continue");
+    let (path, body) = decide(&task, "Review", "accept");
+    assert_eq!(orchard.refused(&path, &body).0, 409);
 
     // The review found something, so the owner takes the first result back.
     let task = orchard.task(quiet);

@@ -1,6 +1,6 @@
 {
   "work-on-orchard": {
-    "select": "Orchard gave you the Implement phase of a task in the Orchard repository.",
+    "select": "Orchard gave you the Implement phase of a task.",
     "avoid": "Another project's worker wants to know which library to pick."
   },
   "extend-orchard": {
