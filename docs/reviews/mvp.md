@@ -20,3 +20,11 @@ Read at `08cba06`. It found 21 problems, 17 of which had to change first. Two we
 | Repeated and stale taps looked the same | Every change carries its own ID |
 
 Not accepted: leaving extensions out of the MVP, because Drew asked for them.
+
+## Packs and extensions by Neon, at `ff19bd7`
+
+Verdict: request changes. Eleven findings, nine of them tested or reproduced. All accepted and sent back to the builder.
+
+- **Must fix:** a check could hide an edit to a committed file, or leave a process running that edited files during the next check. A swapped link could make the pack loader read outside its folder.
+- **Fix soon:** council reviewers got the organizer's instructions. The Lead's skill said that work continues while a question waits, which is false. Rust and the schemas disagreed on empty fields. A command given as text ran its first letter. Progress was still passed on after a failure.
+- **Extra rule from the Lead:** the Host runs one check at a time, each on a freshly restored copy, so one check cannot prepare the result of another.

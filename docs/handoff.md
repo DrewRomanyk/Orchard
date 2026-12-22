@@ -37,7 +37,7 @@ Started 2026-12-21 22:20. Each builder commits only to its own branch and report
 |---|---|---|---|
 | Store and core | `mvp/store` | Claude Opus 5.6 | `2e60663a-c262-4cfb-946b-788f57ec04b5` |
 | Runner and agent adapters | `mvp/runner` | Claude Opus 5.6 | `9ca93e16-f834-4938-88d7-7109363e5e26` |
-| Packs, workflows, extensions | `mvp/packs` at `ff19bd7` | Claude Opus 5.6. Built and checked. Neon is reviewing it, then merge. | `3b60e5f5-d3ed-4cad-ab77-c483f1a3d67c` |
+| Packs, workflows, extensions | `mvp/packs` at `ff19bd7` | Claude Opus 5.6. Neon asked for [changes](reviews/mvp.md#packs-and-extensions-by-neon-at-ff19bd7). The builder is making them, then merge. | `3b60e5f5-d3ed-4cad-ab77-c483f1a3d67c` |
 | Web client | `mvp/web` | Claude Opus 5.6 | `677edc4b-5fcd-4d97-b27e-81dd22bc9e92` |
 | Host, stage 1 of 2, started 22:45 | `mvp/host` | Claude Opus 5.6 | see the T3 thread "Host · HTTP, sign-in, MCP bridge, then the join" |
 
@@ -57,6 +57,7 @@ Notes for the join (Host stage 2):
 - `types.ts` lacks a workflow's `version` and a phase's `proof`, which packs have.
 - The Host must put the `work-on-orchard` skill into the brief. Nothing does yet.
 - The list of protected headings may exist in both `core` and `packs`. Keep one.
+- Run one check per `run-checks` call, each on a freshly restored copy.
 - `run-checks` needs a clean checkout with its `.git` and a full commit ID.
 
 **Interruptions:** some hours were lost. No work was.
