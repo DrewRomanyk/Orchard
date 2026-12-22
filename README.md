@@ -13,13 +13,23 @@ mise exec -- ./scripts/check
 
 The first build downloads dependencies. Checks use temporary databases and require no model credentials or external accounts. The [journey index](journeys/README.md) lists individual commands.
 
+See the [glossary](docs/glossary.md) for how work, people and execution fit together.
+
+On any platform, including Windows, run `mise exec -- node scripts/check.mjs`. The shell entry point above calls the same checks. This includes the locked contract tests, reproducible skill package check, Rust formatting, lint and tests.
+
 ## Current scope
 
 - Rust policy examples covering personal and managed execution, plus PR ancestry and cycle detection.
 - A file-backed SQLite approval experiment with an idempotent simulated runner. No network calls or production authority.
-- [Fourteen draft engineering skills](packs/engineering/skills) and [selection examples](packs/engineering/routing.json). They are not installed by this repository. Check for existing names, especially review, before enabling them.
+- [Fourteen engineering skills](packs/engineering/skills) with [isolated Codex acceptance](packs/engineering/reviews/initiative-a/acceptance.md). Build a local ZIP with `mise exec -- uv run --no-project scripts/pack-engineering.py`. No automatic install.
 - [Contributor guide](AGENTS.md) and three design decisions covering [boundaries](docs/decisions/001-boundaries.md), [task context](docs/decisions/002-artifacts.md) and [execution](docs/decisions/003-dispatch.md).
 
 The Host, web client, real adapters, MCP bridge and hosted storage are planned. The policy and storage experiments are independent. The store assumes a trusted caller. It does not authenticate users or enforce the policy itself.
 
-The next design review should open one task with a linked PR stack, inspect a failed prerequisite and approve an exact revision. Agree on what the client must show before connecting a live runner.
+See the [first council findings](packs/engineering/reviews/initiative-a/README.md), [feedback loop](packs/engineering/workflows/retrospective.md) and [model experiments](docs/model-experiments.md). The workflows are manual proposals.
+
+## Review order
+
+1. **Engineering pack · complete for Codex trials.** See the [review and distribution record](packs/engineering/reviews/initiative-a/README.md).
+2. **Repository quality · local repairs verified.** [Council results](docs/reviews/initiative-b.md) and [remaining installation checks](docs/repository-quality.md#remaining-verification).
+3. **Architecture and experience · design accepted, [first slice](docs/proposals/initiative-c/slice-1.md) in progress.** See the [Initiative C proposal](docs/proposals/initiative-c/README.md), its [walkthrough](docs/proposals/initiative-c/design.html) and [council record](docs/reviews/initiative-c.md). Background: [phase inbox](docs/phase-inbox.md), [help contract](contracts/request-help/README.md) and [execution profiles](docs/execution-profiles.md). Review these before implementing live integrations.

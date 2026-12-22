@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Orchard subscribe input v0 (proposal)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["artifactRef", "artifactType", "events", "delivery", "cursor", "reason"],
+  "properties": {
+    "artifactRef": { "$ref": "#/$defs/ref" },
+    "artifactType": { "$ref": "#/$defs/name" },
+    "events": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind"],
+        "properties": {
+          "kind": { "$ref": "#/$defs/name" },
+          "requiredOnly": { "type": "boolean" }
+        },
+        "if": { "required": ["requiredOnly"] },
+        "then": { "properties": { "kind": { "const": "check_changed" } } }
+      }
+    },
+    "delivery": { "enum": ["observe", "batch", "wake"] },
+    "cursor": { "$ref": "#/$defs/ref" },
+    "expiresAt": { "type": "string", "format": "date-time" },
+    "reason": { "type": "string", "pattern": "\\S", "maxLength": 1200 }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "artifactType": { "const": "design" } } },
+      "then": { "properties": { "events": { "items": { "properties": { "kind": {
+        "enum": ["revision_observed", "revision_published", "comment_added"]
+      } } } } } }
+    },
+    {
+      "if": { "properties": { "artifactType": { "const": "pull_request" } } },
+      "then": { "properties": { "events": { "items": { "properties": { "kind": {
+        "enum": ["head_changed", "check_changed", "review_submitted", "comment_added", "merged", "closed"]
+      } } } } } }
+    },
+    {
+      "if": { "properties": { "artifactType": { "const": "feature_flag" } } },
+      "then": { "properties": { "events": { "items": { "properties": { "kind": {
+        "enum": ["exposure_changed", "guardrail_changed"]
+      } } } } } }
+    }
+  ],
+  "$defs": {
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" },
+    "ref": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" }
+  }
+}

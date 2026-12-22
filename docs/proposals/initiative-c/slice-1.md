@@ -1,0 +1,54 @@
+# Slice 1 · Work that survives its worker
+
+Plan for steps 1 to 3 of the [accepted design](README.md). Drew approved building it on 2026-12-21.
+
+**Outcome.** A worker can die at any moment. The next one receives everything unhandled, starts from the last save and never repeats an outside action that already happened. Someone else's comment does not start or reach a worker by itself on a Claude subscription.
+
+**It fails if** a message is lost, two workers hold one phase, a fenced worker saves, an action is sent twice for one phase, or a comment on a Claude subscription is delivered without a tap.
+
+**Not included.** Real workers, GitHub, sign-in, any network, any screen, design approvals and questions. Who owns a comment, and escalating it, needs questions and so comes in slice 2. The existing approval experiment stays as it is until slice 2. Tests stand in for the worker and the outside service.
+
+## Pull requests
+
+Each builds on the one before. Each starts with its case from the [council record](../../reviews/initiative-c.md) failing, then makes it pass. Case names refer to the [model](model.py).
+
+| | Behavior | Cases first | Size |
+|---|---|---|---|
+| 1. Deliveries | An event is saved once and reaches each phase that asked for it. State and cursor come from one moment. An unknown cursor gets the current state. | a4 (both), b1, b4 | Medium |
+| 2. One worker | A phase has one worker. Fencing takes effect at once. A worker leases its messages as one digest. | a2 two schedulers | Medium |
+| 3. Saves | Progress and acknowledgements land together, on top of the save they name. A repeat returns its receipt. | a1, a2 crash while saving, b2 | Small |
+| 4. Outside actions | The Host names an action from its phase, kind and content. Marking it sent is the point of no return. It needs a live grant. | b3, and a grant revoked on either side of sending | Medium |
+| 5. Handoff | Unknown results, outside logins and moving files block replacement. On a Claude subscription only the owner starts the next worker. | a2 blocked handoff, a3, n4 | Medium |
+| 6. Comments | One tap sends exactly what was shown. Balanced lets chosen people through, up to 10 batches. A Claude subscription always asks. | b4 review, d3 | Small |
+| 7. The whole journey | Steps 1 to 3 in one runnable case, the random orders, and a real process killed right after marking an action sent. | Journey steps 1 to 3 | Medium |
+
+Cases that used Drew's answer as the message (a1, b2 and two of a2) use a check result instead. Their answer versions return in slice 2.
+
+## How it fits
+
+| Place | What changes |
+|---|---|
+| `crates/core` | Pure functions for matching, digests, replacement and comment rules. Still no dependencies. The comment rule goes through the existing `RoutePolicy`, so there is one place that decides. |
+| `crates/store` | New tables for events, heads, subscriptions, deliveries, attempts, saves, actions and grants. Every key includes the space. The database itself enforces one worker per phase and one action per phase, kind and content. |
+| `journeys` | `survive-handoff.rs`, added in PR 1 and extended by each one |
+
+Three choices to know about:
+
+- **Actions are compared by full content, not a hash.** `core` has no dependencies and this keeps it that way.
+- **No migration tool yet.** The new tables are additive and nobody keeps an Orchard database today. The first release that does needs migrations before it ships.
+- **Callers are trusted.** The account and the comment's sender are inputs, as in the approval experiment. The store records them and does not prove them. That is the Host's job later.
+
+## Proof
+
+- Every storage case uses a file and two separate connections. Pure rules get unit tests.
+- For each rule, break it once on purpose and record which test noticed. A rule nobody notices gets a test or is removed.
+- The random orders run with a fixed set of seeds in the normal suite and print the seed on failure.
+- The usual `mise exec -- node scripts/check.mjs` passes on every PR.
+
+## Review and stopping
+
+Astra reviews PRs 1 to 5 together at one pinned commit, because their failures appear between them. PRs 6 and 7 get a normal review unless they change a rule.
+
+Stop and ask Drew if a case can only pass by changing an accepted rule, or if a new dependency is needed in `core`. After two failed attempts at the same case, stop and write down what was learned. Every PR leaves the suite passing, so work can stop after any of them.
+
+Nothing in this slice contacts a provider or uses a plan. Reviews by another model are separate and use Drew's accounts as before.

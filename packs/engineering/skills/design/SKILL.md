@@ -9,4 +9,6 @@ For a consequential choice, put the baseline and materially different alternativ
 
 Recommend one option. Explain who benefits, what gets worse and which decision would change the recommendation. Turn the choice into observable cases. Identify which need human judgment.
 
-Return a reviewable reference with a revision, scope, exclusions and acceptance cases. Distinguish proposed from approved. Only treat an authorized decision tied to this scope and revision as approval. If the reference changes materially, identify the affected cases and reopen that decision.
+Return a reviewable reference with a revision, scope, exclusions and acceptance cases. If a decision is needed, use `request_help` where available or ask in text. Identify the exact revision and link the design when available. Give the question, recommendation, safe default if nobody answers, what can continue and what stays on hold. Silence never approves the recommendation. The choice must be understandable without the visual. Distinguish proposed from approved. Only treat an authorized decision tied to this scope and revision as approval. If the reference changes materially, identify the affected cases and reopen that decision.
+
+After approval, pass the selected revision and cases to `plan` if dependencies need coordination, or `implement` for a direct change.

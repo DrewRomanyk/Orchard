@@ -1,0 +1,108 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["jsonschema==4.25.1"]
+# ///
+import json
+import unittest
+from pathlib import Path
+
+from jsonschema import Draft202012Validator
+
+CONTRACTS = Path(__file__).resolve().parents[1] / "contracts"
+
+
+def load(contract, filename):
+    return json.loads((CONTRACTS / contract / filename).read_text(encoding="utf-8"))
+
+
+def validator(contract):
+    schema = load(contract, "input.schema.json")
+    Draft202012Validator.check_schema(schema)
+    return Draft202012Validator(schema)
+
+
+class ContractTests(unittest.TestCase):
+    def test_help_examples(self):
+        help_input = validator("request-help")
+        for filename in ("decision.json", "failure.json"):
+            with self.subTest(filename=filename):
+                help_input.validate(load("request-help", filename))
+
+    def test_help_content_cannot_supply_actions_or_unpinned_links(self):
+        help_input = validator("request-help")
+        decision = load("request-help", "decision.json")
+        for field, value in [
+            ("designRef", {"artifactRef": "design"}),
+            ("designRef", {"artifactRef": "https://example.org", "revision": "r7"}),
+            ("textFormat", "html"),
+            ("presentation", {**decision["presentation"], "action": "approve"}),
+            ("approved", True),
+            ("recipient", "self"),
+        ]:
+            with self.subTest(field=field, value=value):
+                self.assertFalse(help_input.is_valid({**decision, field: value}))
+
+    def test_help_requires_subject_for_design_even_outside_decisions(self):
+        failure = load("request-help", "failure.json")
+        design = load("request-help", "decision.json")["designRef"]
+        self.assertFalse(validator("request-help").is_valid({**failure, "designRef": design}))
+
+    def test_decision_requires_revision_default_and_alternatives(self):
+        schema = validator("request-help")
+        decision = load("request-help", "decision.json")
+        del decision["designRef"]
+        schema.validate(decision)
+        for key in ("subjectRevision", "recommendation", "safeDefault", "options"):
+            with self.subTest(missing=key):
+                self.assertFalse(schema.is_valid({k: v for k, v in decision.items() if k != key}))
+        for options in (decision["options"][:1], [decision["options"][0]] * 2):
+            with self.subTest(options=options):
+                self.assertFalse(schema.is_valid({**decision, "options": options}))
+
+    def test_permission_requires_both_revision_and_scope(self):
+        schema = validator("request-help")
+        request = dict(load("request-help", "failure.json"), kind="permission")
+        scope = {"requestedScope": "Run the local test fixture"}
+        revision = {"subjectRevision": "fixture-v3"}
+        schema.validate({**request, **scope, **revision})
+        self.assertFalse(schema.is_valid({**request, **scope}))
+        self.assertFalse(schema.is_valid({**request, **revision}))
+
+    def test_feedback_observations(self):
+        feedback = validator("submit-feedback")
+        report = load("submit-feedback", "example.json")
+        feedback.validate(report)
+        for field, value in [
+            ("impact", " "),
+            ("evidenceRefs", ["a", "a"]),
+            ("actor", "owner"),
+            ("priority", "urgent"),
+            ("blocking", True),
+            ("publish", True),
+        ]:
+            with self.subTest(field=field):
+                self.assertFalse(feedback.is_valid({**report, field: value}))
+
+    def test_subscription_events_match_the_artifact_type(self):
+        schema = validator("subscribe")
+        request = load("subscribe", "example.json")
+        schema.validate(request)
+        for field, value in [
+            ("events", [{"kind": "guardrail_changed"}]),
+            ("events", [{"kind": "head_changed", "requiredOnly": True}]),
+            ("events", []),
+            ("artifactType", "design"),
+            ("artifactRef", "https://example.org"),
+            ("delivery", "interrupt"),
+            ("phase", "someone-elses-phase"),
+            ("recipient", "owner"),
+        ]:
+            with self.subTest(field=field, value=value):
+                self.assertFalse(schema.is_valid({**request, field: value}))
+        self.assertFalse(schema.is_valid({k: v for k, v in request.items() if k != "cursor"}))
+        issue = {"artifactType": "jira_issue", "events": [{"kind": "status_changed"}]}
+        schema.validate({**request, **issue})
+
+
+if __name__ == "__main__":
+    unittest.main()

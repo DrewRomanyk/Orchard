@@ -1,0 +1,27 @@
+# Orchard glossary
+
+A **Space** owns access and data. A durable **Project** has one home Space and a **Project Lead** responsible for priorities, coordination and escalation. A Project can span repositories or cover one domain of a monorepo. An **Initiative** groups work toward an exit criterion, optionally with a target date. A **Task** delivers one outcome and can belong directly to a Project.
+
+## What actually runs?
+
+Take the Orchard Project, its engineering pack Initiative and a task to decide whether to package the skills.
+
+| Term | Meaning | Example |
+|---|---|---|
+| Workflow | Versioned recipe applied to a task | [Council review](../packs/engineering/workflows/council.md) |
+| Phase | A unit of work with an owner, inputs and completion criteria | Challenge the candidate |
+| Subphase | A phase with a parent, independently assignable, waitable or retryable | Review authority boundaries |
+| Checkpoint | A recorded observation with a subject revision and evidence | The response preserved the old reader |
+| Run (attempt) | One execution of a phase or subphase under a resolved profile | A reviewer starts, loses access, and stops. Retrying creates a second run. |
+| Recovery point | Committed work state, known effects and outstanding deliveries sufficient for a safe resume | Restore the fixture after a crash without reposting a comment |
+| Gate | Policy deciding whether an action can proceed | Hold packaging until discovery is proven |
+
+Split off a subphase when someone needs to own, wait on or retry that work separately. Otherwise record a checkpoint. A run may produce several observations or none. A passing checkpoint alone cannot restore work or authorize an action.
+
+## Execution and context
+
+- The **engine** proposes transitions. The **Host** checks identity, permissions and current state before committing effects. A **daemon** is a long-running Host. A **client** can show several authorized Hosts.
+- An **agent** performs a role through a **harness**. A **thread** is its conversation. A **profile** selects a model, harness, tools and constraints. A **handoff** changes who continues work while retaining the task's durable state.
+- A **skill** teaches a method. A **pack** distributes content. An **extension** adds behavior through a contract. A **connector** is an extension that observes or interacts with a source.
+- An **artifact** is a resource such as a design or PR. A **link** attaches context. A **subscription** requests selected changes. **Evidence** ties an observation to a claim. A **decision** records a choice. A **grant** permits a scoped action.
+- **Intake** collects candidate work. The **Inbox** shows items that deserve attention. **Help** asks for a resolution in current work. **Feedback** identifies something to improve in future work.

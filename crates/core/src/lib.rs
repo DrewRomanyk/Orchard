@@ -100,6 +100,11 @@ mod tests {
             let policy = allowed(ExecutionRoute::Managed { allow_automatic });
             assert_eq!(policy.evaluate(Trigger::ExternalMessage), expected);
             assert_eq!(policy.evaluate(Trigger::SharedJob), expected);
+            assert_eq!(policy.evaluate(Trigger::FollowUp), expected);
+            assert_eq!(
+                policy.evaluate(Trigger::OwnerRequest),
+                Disposition::EligibleForDispatch
+            );
         }
     }
 
@@ -107,6 +112,9 @@ mod tests {
     fn neither_a_click_nor_automation_can_override_a_denial() {
         for route in [
             ExecutionRoute::PersonalSubscription,
+            ExecutionRoute::Managed {
+                allow_automatic: false,
+            },
             ExecutionRoute::Managed {
                 allow_automatic: true,
             },

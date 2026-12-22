@@ -1,0 +1,19 @@
+{
+  "kind": "decision",
+  "goal": "Give people quiet hours without hiding urgent problems.",
+  "situation": "The release guardrail held exposure at **5%**. No action is due before morning. The design does not say if a contained hold should wake a snoozed task.",
+  "ask": "Should a contained release hold wake a snoozed task?",
+  "subjectRevision": "inbox-design-r7",
+  "designRef": { "artifactRef": "inbox-design", "revision": "inbox-design-r7" },
+  "textFormat": "markdown",
+  "blocking": true,
+  "options": [
+    { "label": "Keep snoozed", "consequence": "The morning digest shows the hold. Urgent incidents still alert immediately." },
+    { "label": "Wake on every hold", "consequence": "Owners see contained holds sooner but get more interruptions." }
+  ],
+  "recommendation": "Keep snoozed while no action is due before wake-up.",
+  "safeDefault": "Keep the rollout paused and leave the notification default undecided.",
+  "canContinue": "Replay both notification variants against the same fixture.",
+  "evidenceRefs": ["hold-replay-01"],
+  "presentation": { "format": "a2ui", "artifactRef": "notification-comparison-r7" }
+}

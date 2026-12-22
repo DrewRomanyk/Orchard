@@ -12,3 +12,5 @@ For example, if retrying approval creates two runs, a disabled button improves f
 Prefer an existing boundary that can enforce the rule once. If it cannot, change it within scope or explain the specific dependency and propose a safe sequence. Avoid speculative layers and cleanup unrelated to the outcome.
 
 Run the repository's relevant deterministic checks. Explain any remaining limitation and identify the exact build or diff tested. Preserve approved references. Escalate changes to product intent or authority through the project's decision path.
+
+Give `verify` the exact candidate, failure fixture and accepted reference. If the change uncovers an unexplained failure, isolate it with `investigate` before expanding scope.

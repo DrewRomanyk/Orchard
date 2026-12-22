@@ -1,11 +1,11 @@
 # 003 · Separate receipt, consent and execution
 
-Proposed conservative defaults. The core tests evaluate routing decisions given trusted inputs. They do not establish provider compliance or authenticate a click.
+Proposed conservative defaults, except [who can start work automatically](#who-can-start-work-automatically), which is accepted. The core tests evaluate routing decisions given trusted inputs. They do not establish provider compliance or authenticate a click.
 
 1. A connection permits delivery of approved fields into an Inbox. Never launch a model merely to receive or summarize a message by default. Treat attachments and comments as untrusted data.
 2. A personal subscription belongs to its authenticated owner, independent of who created the project. Other members can collaborate within project permissions. No member can dispatch against another person's plan. Block shared proxy jobs even after a click. Determine the trigger from authenticated provenance on the Host. Keep a shared job classified as shared even if the UI forwards it.
-3. Incoming messages and new chained requests wait for the owner by default on personal routes. Show source, exact content, attachments, destination, billing and scope. A human can decline, redact or create their own permitted task. “Send to agent” is specific to one revision and recipient. It grants no permission for follow-ups. Never convert an external message to an owner request just because someone clicked.
-4. Managed execution also defaults to review. Allow automatic processing only on an explicit, revocable route with permitted senders, event types, data, budget, expiration and bounded delegation. A user may require manual review even where automatic processing is permitted. An API key alone confers no shared rights.
+3. Incoming messages and new chained requests wait for the owner by default on personal routes, apart from the accepted exception below. Show source, exact content, attachments, destination, billing and scope. A human can decline, redact or create their own permitted task. “Send to agent” is specific to one revision and recipient. It grants no permission for follow-ups. Never convert an external message to an owner request just because someone clicked.
+4. Managed execution also defaults to review, apart from the same exception. Allow automatic processing only on an explicit, revocable route with permitted senders, event types, data, budget, expiration and bounded delegation. A user may require manual review even where automatic processing is permitted. An API key alone confers no shared rights.
 5. Recheck identity, provider terms, source and destination grants, budget and current revision for every effect and child. Unknown permission denies dispatch. Record request and decision IDs. Use a fresh action key per authorized effect. Never silently change billing or provider.
 6. Replaying a decision retrieves its receipt. Dispatch requires a fresh policy check against current state. Use a stable action identity and reconcile ambiguous remote outcomes before retry. An unqueryable runner with an uncertain outcome requires intervention.
 
@@ -13,6 +13,42 @@ Proposed conservative defaults. The core tests evaluate routing decisions given 
 
 Use council only when requested for a consequential decision. Separate independent review from normal verification. Keep reviewers read-only and scoped, cap rounds and cost, reproduce material findings and preserve dissent. The Lead can recommend a resolution. Only the designated human can approve a consequential change. The [council skill](../../packs/engineering/skills/council/SKILL.md) is guidance, not a scheduler.
 
+## Who can start work automatically
+
+Accepted by Drew on 2026-12-21. This covers two things only: sending PR comments and reviews to an agent, and one automatic revive of a failed worker. Every other incoming or chained request still follows rules 3 and 4.
+
+| Account doing the work | Default | Can the owner change it? |
+|---|---|---|
+| Claude subscription | Ask me | No |
+| ChatGPT plan or Google plan | Balanced | Yes |
+| API key | Balanced | Yes |
+
+Balanced sends comments only from people the owner chose, within a budget, and asks again after 10 automatic batches without a new commit. Nobody is chosen at first. The [comment rules](../proposals/initiative-c/README.md#when-someone-comments-on-a-pr) and [failure rules](../proposals/initiative-c/README.md#when-a-worker-fails) give the details. A shared job never runs on a personal plan under either setting.
+
+**Why a Claude subscription always asks.** This is Orchard's choice. Anthropic's terms do not state this exact rule. Its consumer terms bar automated access unless it uses an API key or Anthropic explicitly permits it. It permits this in its own tools, and we found nothing that extends that to another tool doing the same job. A tap keeps the owner as the one asking.
+
+**Why the others can be automatic.** OpenAI and Google both document a local tool running their agent on the owner's own plan. Neither mentions a run that starts because someone else commented, so the owner chooses whose comments count. API terms are built for automation.
+
+**Why every account needs chosen people.** A comment is untrusted text that can steer an agent, whoever pays.
+
+The setting belongs to the account, not the task. Moving a task to another account applies that account's setting.
+
+### What the providers say
+
+Checked 2026-12-21 against the public pages. This is our reading, not legal advice.
+
+| | Not allowed on a personal plan | Allowed or offered | Not settled |
+|---|---|---|---|
+| Anthropic | Making the account "available to anyone else". Access "through automated or non-human means" except with an API key "or where we otherwise explicitly permit it" ([consumer terms](https://www.anthropic.com/legal/consumer-terms), section 3). Third-party developers routing requests through plan credentials "on behalf of their users" ([Claude Code legal page](https://code.claude.com/docs/en/legal-and-compliance)). | Signing in to the unmodified Claude Code. A subscription token [for "CI pipelines and scripts"](https://code.claude.com/docs/en/authentication#generate-a-long-lived-token). Its own [auto-fix](https://code.claude.com/docs/en/claude-code-on-the-web#auto-fix-pull-requests), which answers review comments by itself. [Channels](https://code.claude.com/docs/en/channels), a preview that pushes outside events into a local session and checks senders against a list. Only approved channels run normally. | Whether a separate local tool may start Claude Code when someone comments. Plan limits "assume ordinary, individual usage". |
+| OpenAI | Making the account "available to anyone else". Getting around rate limits ([terms](https://openai.com/policies/terms-of-use/)). Using the Codex app-server sign-in for "commercial or hosted services" ([app-server](https://learn.chatgpt.com/docs/app-server)). | Local and open-source apps using a person's ChatGPT plan, through [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source), a preview. The person can cap each app's weekly use. Its own [tasks triggered by PR comments](https://learn.chatgpt.com/docs/automations). For CI it still [recommends an API key](https://learn.chatgpt.com/docs/auth/ci-cd-auth). | Runs that a local app starts because someone else commented are not mentioned |
+| Google | Using Antigravity sign-in tokens in other software. Using it as a raw model proxy. "Sharing, pooling, or reselling" a plan ([Antigravity terms](https://antigravity.google/terms)). | Running the unmodified tool in headless mode, including when another harness calls it. The [FAQ](https://antigravity.google/docs/faq) says so directly. | Runs started by someone else's comment are not mentioned |
+
+Google's "raw model proxy" limit is about using Antigravity only for model replies while another program runs the agent. Orchard must therefore hand Antigravity a whole task and let it run its own steps and tools. That is our reading of the terms, which separately allow calling it "as a tool or subagent from another harness".
+
+Orchard must stay local or open source to use a ChatGPT plan this way. A paid or hosted Orchard needs OpenAI's approval first.
+
+Look at this again before connecting any real account, if a provider publishes a clear rule for local orchestrators, or if one of these pages changes. If a page becomes stricter, that account goes back to Ask me.
+
 ## Provider boundaries
 
-Before enabling a route, verify the agreement for the actual account. [Anthropic's Claude Code guidance](https://code.claude.com/docs/en/legal-and-compliance) distinguishes official personal sign-in from intermediating consumer requests. [Consumer terms](https://www.anthropic.com/legal/consumer-terms) limit automation outside permitted cases. [Google's FAQ](https://antigravity.google/docs/faq/) describes permitted runtime interfaces and disallows pooling individual entitlements. [OpenAI's terms](https://openai.com/policies/terms-of-use/) restrict account sharing and bypassing limits. Consent is an Orchard product control, never an exemption.
+Before enabling a route, verify the agreement for the actual account. An organization's own contract can differ from the table above. Run each provider's unmodified tool with its own sign-in, and never hold, copy or share its credentials. Consent is an Orchard product control, never an exemption.

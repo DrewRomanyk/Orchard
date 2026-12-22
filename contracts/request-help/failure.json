@@ -1,0 +1,9 @@
+{
+  "kind": "failure",
+  "goal": "Resume the verification phase without creating a second run.",
+  "situation": "The runner stopped responding after dispatch. The provider lookup returned no definitive status.",
+  "ask": "Can the existing run be located by its action ID?",
+  "blocking": true,
+  "attempts": ["Queried the runner by action ID before retrying."],
+  "safeDefault": "Hold dispatch until the original effect is reconciled."
+}

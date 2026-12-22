@@ -1,5 +1,7 @@
 # Critical user journeys
 
+A journey is a user goal across actions and observable outcomes. Its evidence can include a unit test for an invariant, a storage integration test for recovery, an end-to-end replay through the shipping interface, or human judgment about the interaction. Mark the boundary each check actually crosses.
+
 | User need | Evidence | Run from the repo root |
 |---|---|---|
 | Recover my approval after losing a reply | [File-backed SQLite integration tests](recover-approval.rs) with a simulated receiver, concurrent requests and an edited design | `mise exec -- cargo test --locked --test recover-approval` |

@@ -1,6 +1,6 @@
 # 002 · Attach context independently of automation
 
-Proposed. Only the dependency graph algorithm has executable coverage.
+Proposed. Only the dependency graph algorithm has executable coverage. See the [phase inbox proposal](../phase-inbox.md) for delivery, attention and recovery.
 
 A link answers what matters to a task. A subscription answers which changes deserve attention. A gate answers what must be true before a particular action. Linking an artifact creates neither a subscription nor an execution grant.
 

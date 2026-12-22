@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Orchard request_help input v0 (proposal)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "goal", "situation", "ask", "blocking", "safeDefault"],
+  "properties": {
+    "kind": { "enum": ["clarification", "decision", "permission", "dependency", "environment", "failure"] },
+    "goal": { "$ref": "#/$defs/text" },
+    "situation": { "$ref": "#/$defs/text" },
+    "ask": { "$ref": "#/$defs/text" },
+    "blocking": { "type": "boolean" },
+    "safeDefault": { "$ref": "#/$defs/text" },
+    "canContinue": { "$ref": "#/$defs/text" },
+    "attempts": { "type": "array", "items": { "$ref": "#/$defs/text" } },
+    "evidenceRefs": { "type": "array", "items": { "$ref": "#/$defs/ref" }, "uniqueItems": true },
+    "subjectRevision": { "$ref": "#/$defs/ref" },
+    "textFormat": { "enum": ["plain", "markdown"] },
+    "designRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["artifactRef", "revision"],
+      "properties": {
+        "artifactRef": { "$ref": "#/$defs/ref" },
+        "revision": { "$ref": "#/$defs/ref" }
+      }
+    },
+    "recommendation": { "$ref": "#/$defs/text" },
+    "options": {
+      "type": "array",
+      "minItems": 2,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label", "consequence"],
+        "properties": {
+          "label": { "$ref": "#/$defs/text" },
+          "consequence": { "$ref": "#/$defs/text" }
+        }
+      }
+    },
+    "requestedScope": { "$ref": "#/$defs/text" },
+    "presentation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "artifactRef"],
+      "properties": {
+        "format": { "const": "a2ui" },
+        "artifactRef": { "$ref": "#/$defs/ref" }
+      }
+    }
+  },
+  "dependentRequired": { "designRef": ["subjectRevision"] },
+  "allOf": [
+    {
+      "if": { "properties": { "kind": { "const": "decision" } } },
+      "then": { "required": ["subjectRevision", "options", "recommendation"] }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "permission" } } },
+      "then": { "required": ["subjectRevision", "requestedScope"] }
+    }
+  ],
+  "$defs": {
+    "text": { "type": "string", "pattern": "\\S", "maxLength": 1200 },
+    "ref": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" }
+  }
+}

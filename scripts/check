@@ -1,8 +1,4 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-
-node scripts/check-repo.mjs
-cargo fmt --all -- --check
-cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace
+exec node scripts/check.mjs

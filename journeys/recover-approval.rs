@@ -110,3 +110,94 @@ async fn new_design_invalidates_pending_work_only_in_its_own_space() -> sqlx::Re
     ));
     Ok(())
 }
+
+#[tokio::test]
+async fn replaying_a_receipt_cannot_reactivate_superseded_or_finished_work() -> sqlx::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("orchard.db");
+    let host = Store::open(&db).await?;
+    host.advance_design("home", "recent", 7).await?;
+    let Outcome::Created(old_id) = host.approve_implementation(APPROVAL).await? else {
+        panic!("initial approval failed")
+    };
+    host.advance_design("home", "recent", 8).await?;
+    let current = Approval {
+        revision: 8,
+        command: "approve-current",
+        ..APPROVAL
+    };
+    let Outcome::Created(current_id) = host.approve_implementation(current).await? else {
+        panic!("new revision was not approved independently")
+    };
+    host.close().await;
+
+    let host = Store::open(&db).await?;
+    assert_eq!(
+        host.approve_implementation(APPROVAL).await?,
+        Outcome::Replay(old_id)
+    );
+    assert_eq!(host.pending("home").await?, vec![current_id]);
+    assert!(host.acknowledge("home", current_id).await?);
+    assert!(!host.acknowledge("home", current_id).await?);
+    assert_eq!(
+        host.approve_implementation(current).await?,
+        Outcome::Replay(current_id)
+    );
+    assert!(host.pending("home").await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn future_revision_needs_approval_after_the_design_arrives() -> sqlx::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let host = Store::open(&dir.path().join("orchard.db")).await?;
+    let future = Approval {
+        revision: 8,
+        ..APPROVAL
+    };
+    host.advance_design("home", "recent", 7).await?;
+    assert_eq!(
+        host.approve_implementation(future).await?,
+        Outcome::StaleOrMissing
+    );
+    host.advance_design("home", "recent", 8).await?;
+    assert!(host.pending("home").await?.is_empty());
+    let Outcome::Created(id) = host.approve_implementation(future).await? else {
+        panic!("approval of the current revision failed")
+    };
+    assert_eq!(host.pending("home").await?, vec![id]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn other_task_cannot_reuse_receipts_or_reactivate_obsolete_work() -> sqlx::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let host = Store::open(&dir.path().join("orchard.db")).await?;
+    let other = Approval {
+        task: "search",
+        ..APPROVAL
+    };
+    for task in [APPROVAL.task, other.task] {
+        host.advance_design("home", task, 7).await?;
+    }
+    let Outcome::Created(first) = host.approve_implementation(APPROVAL).await? else {
+        panic!("initial approval failed")
+    };
+    assert_eq!(
+        host.approve_implementation(other).await?,
+        Outcome::CommandConflict
+    );
+    let Outcome::Created(second) = host
+        .approve_implementation(Approval {
+            command: "approve-search",
+            ..other
+        })
+        .await?
+    else {
+        panic!("independent approval failed")
+    };
+    assert_eq!(host.pending("home").await?, vec![first, second]);
+    host.advance_design("home", "recent", 8).await?;
+    assert_eq!(host.pending("home").await?, vec![second]);
+    Ok(())
+}
