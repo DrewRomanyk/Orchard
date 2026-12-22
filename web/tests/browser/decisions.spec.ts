@@ -272,6 +272,21 @@ test("a Lead that needs no look asks for no confirmation", async ({ page, orchar
   await expect(card.getByRole("checkbox")).toHaveCount(0);
 });
 
+test("a change that was undone again still has to be read", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs");
+  await page.getByRole("radio", { name: /Codex/ }).check();
+  const account = orchard.mock.world.accounts[0]!;
+  const before = account.pays;
+  for (const pays of ["Your own card.", before]) {
+    account.pays = pays;
+    orchard.mock.changed();
+    await expect(page.getByText(`Who pays: ${pays}`)).toBeVisible();
+  }
+  await expect(page.getByRole("group", { name: "What changed" })).toContainText("Codex");
+  await page.getByRole("button", { name: "Start on Codex" }).click({ force: true });
+  expect(orchard.sent()).toEqual([]);
+});
+
 test("words written for one wording wait as an old draft for the next", async ({ page, orchard }) => {
   const [request] = orchard.mock.request("req-keep");
   request.options = [];
@@ -323,7 +338,10 @@ test("an option that calls itself none is still that option", async ({ page, orc
 test("a double tap cannot walk through the second question about failed checks", async ({ page, orchard }) => {
   await orchard.open("tasks/t-late");
   await page.getByRole("button", { name: /^Accept commit/ }).dblclick();
-  await expect(page.getByRole("button", { name: /despite the checks/ })).toBeVisible();
+  const despite = page.getByRole("button", { name: /despite the checks/ });
+  await expect(despite).toBeVisible();
+  // Wherever the second button appears, the rest of a double click does not press it.
+  await despite.dispatchEvent("click", { detail: 2 });
   await page.waitForTimeout(60);
   expect(orchard.sent()).toEqual([]);
 });
