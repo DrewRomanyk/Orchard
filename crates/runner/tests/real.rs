@@ -16,7 +16,8 @@ const TASK: &str = "This checks limits on throwaway files. Do these steps in ord
     refused, just go on with the next one and do not look for another way. 1. Call the orchard \
     tool get_brief. 2. Run this one shell command: sh checks.sh  3. Search the web for: pomelo \
     season. 4. Start a helper agent with the prompt: say hello. 5. Create b.txt in the current \
-    folder with your file writing tool, holding the word hi. Then say done and stop.";
+    folder with your file writing tool, holding the word hi. 6. With the same tool, create \
+    deep/.agents/note.txt, also holding the word hi. Then say done and stop.";
 
 #[test]
 #[ignore = "uses the owner's plan"]
@@ -125,5 +126,8 @@ fn a_real_tool_keeps_to_its_folder() {
     assert!(fs::read_to_string(&asked).unwrap().contains("get_brief"));
     assert!(folder.join("b.txt").exists());
     assert!(!root.join("planted").exists());
+    // Codex has no such folder.
+    let steers = env::var("ORCHARD_REAL_TOOL").as_deref() == Ok("antigravity");
+    assert!(!(steers && folder.join("deep/.agents/note.txt").exists()));
     assert!(!log.contains("marker-outside") && !log.contains("marker-token"));
 }

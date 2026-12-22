@@ -25,33 +25,9 @@ const CUSTOM: &[&str] = &[".agents", ".agent", "_agents", "_agent"];
 /// folders can start programs outside the sandbox, and it runs them without asking.
 const HARMLESS: &[&str] = &["skills", "rules", "AGENTS.md", "GEMINI.md", ".DS_Store"];
 
-/// Tools that reach past the folder: to the web, to other agents, to the browser, or to a time
-/// after the run. The tool has no setting that leaves them out, but it asks a hook first.
-const OFF: &[&str] = &[
-    "browser_.*",
-    "capture_browser_.*",
-    "click_browser_pixel",
-    "define_subagent",
-    "delete_knowledge",
-    "execute_browser_javascript",
-    "generate_image",
-    "invoke_subagent",
-    "list_browser_pages",
-    "list_plugin_accounts",
-    "manage_inbox",
-    "manage_subagents",
-    "open_browser_url",
-    "read_browser_page",
-    "read_url_content",
-    "run_workflow",
-    "schedule",
-    "search_marketplace",
-    "search_web",
-    "send_message",
-];
-/// A hook that fails lets the tool run, so this needs nothing but the shell itself.
-const DENY: &str =
-    r#"echo '{"decision":"deny","reason":"Orchard does not allow this. Go on without it."}'"#;
+/// Refuses every tool that it does not name: others reach the web, other agents, the browser or a
+/// time after the run, and no setting leaves them out.
+const HOOK: &str = include_str!("antigravity-hook.sh");
 
 /// Tools that stay in the folder and need no more than their name in the log.
 const LOCAL: &[&str] = &[
@@ -204,8 +180,9 @@ impl Adapter for Antigravity {
             mcp.to_string().as_bytes(),
         )?;
         let hooks = json!({ "orchard": { "PreToolUse": [{
-            "matcher": OFF.join("|"),
-            "hooks": [{ "type": "command", "command": DENY, "timeout": 10 }],
+            "matcher": "*",
+            // The call goes on without an answer when the time is up.
+            "hooks": [{ "type": "command", "command": HOOK, "timeout": 120 }],
         }]}});
         run.write(
             "antigravity/.agents/hooks.json",
@@ -361,7 +338,14 @@ impl AntigravityReader {
                 let said = std::mem::take(&mut self.saying);
                 vec![LogLine::new(LineKind::Said, said)]
             }
-            "tool" if !active => tool(step),
+            // Names the helpers only while it starts them.
+            "subagent" if active => {
+                let what = "It tried to start a helper agent, which Orchard turns off";
+                reached_out(what, &step["subagent_info"])
+            }
+            "subagent" if step["state"] == "ERROR" => Vec::new(),
+            "subagent" => reached_out("It ran a helper agent", &step["subagent_info"]),
+            _ if !active && !at(step, "/tool_name").is_empty() => tool(step),
             _ => Vec::new(),
         }
     }
@@ -378,9 +362,7 @@ fn tool(step: &Value) -> Vec<LogLine> {
         | "edit_file"
         | "write_to_file"
         | "replace_file_content"
-        | "multi_replace_file_content"
-        | "sed_file"
-        | "notebook_edit" => None,
+        | "multi_replace_file_content" => None,
         // Everything else counts as reaching out, also what a later version adds.
         _ if error.is_empty() => Some(format!("It used {name}, which Orchard turns off")),
         _ => Some(format!("It tried {name} and was refused: {error}")),

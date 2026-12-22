@@ -1,10 +1,14 @@
 use std::{
-    env, fs,
+    env,
+    fs::{self, File},
+    io::Read,
     path::{Path, PathBuf},
     process::Stdio,
     thread,
     time::Duration,
 };
+
+use rustix::fs::{CWD, Mode, OFlags, openat};
 
 use crate::{
     adapter::{Adapter, Assignment, asked},
@@ -81,15 +85,18 @@ impl Toolbox {
 
 /// Where Rust, Node, Python and Homebrew's tools and their downloads usually are, as far as they
 /// exist here. Leaves out what lies beside them and can hold logins or data, such as
-/// `~/.cargo/credentials.toml`, `/opt/homebrew/etc` and `/opt/homebrew/var`.
+/// `~/.cargo/credentials.toml`, uv's `credentials`, mise's `tracked-configs` with the paths of
+/// other projects, `/opt/homebrew/etc` and `/opt/homebrew/var`.
 fn installed(home: &Path) -> Vec<PathBuf> {
     let own = [
         ".cargo/bin",
         ".cargo/registry",
         ".cargo/git",
         ".rustup",
-        ".local/share/mise",
-        ".local/share/uv",
+        ".local/share/mise/installs",
+        ".local/share/mise/shims",
+        ".local/share/uv/python",
+        ".local/share/uv/tools",
         ".local/share/pnpm",
         ".npm/_cacache",
         "Library/pnpm",
@@ -153,14 +160,30 @@ fn before(path: &str, own: &Path, more: &[PathBuf]) -> String {
         .unwrap_or(path.into())
 }
 
+/// A small text file in the project. A link on the way could lead to a file of the owner.
+fn project_file(project: &Path, name: &str) -> Option<String> {
+    let plain = OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let mut at = openat(
+        CWD,
+        project,
+        OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .ok()?;
+    for part in Path::new(name) {
+        at = openat(&at, part, plain, Mode::empty()).ok()?;
+    }
+    let file = File::from(at);
+    let facts = file.metadata().ok()?;
+    let mut text = String::new();
+    let small = facts.is_file() && facts.len() < 64 * 1024;
+    let read = small.then(|| file.take(64 * 1024).read_to_string(&mut text))?;
+    read.is_ok().then_some(text)
+}
+
 /// Tools and versions, in the order the project names them.
 fn pins(project: &Path) -> Vec<(String, String)> {
-    let read = |name: &str| {
-        let path = project.join(name);
-        let facts = fs::symlink_metadata(&path).ok()?;
-        // A link could lead to a file of the owner.
-        (facts.is_file() && facts.len() < 64 * 1024).then(|| fs::read_to_string(path).ok())?
-    };
+    let read = |name: &str| project_file(project, name);
     let mut pins: Vec<(String, String)> = Vec::new();
     let files = ["mise.toml", ".mise.toml", ".config/mise.toml"];
     let settings = files.iter().filter_map(|name| read(name));
@@ -456,6 +479,51 @@ mod tests {
         fs::write(at.join("other"), "[tools]\nnode = '22'\n").unwrap();
         std::os::unix::fs::symlink("other", at.join("mise.toml")).unwrap();
         assert_eq!(plain().for_project(at, home.path()), plain(), "a link");
+    }
+
+    #[test]
+    fn a_link_to_another_folder_pins_nothing() {
+        let (home, project) = (home(), tempfile::tempdir().unwrap());
+        let other = tempfile::tempdir().unwrap();
+        fs::write(other.path().join("mise.toml"), "[tools]\nnode = '22'\n").unwrap();
+        let config = project.path().join(".config");
+        std::os::unix::fs::symlink(other.path(), &config).unwrap();
+        assert_eq!(plain().for_project(project.path(), home.path()), plain());
+        fs::remove_file(&config).unwrap();
+        fs::create_dir(&config).unwrap();
+        fs::copy(other.path().join("mise.toml"), config.join("mise.toml")).unwrap();
+        assert_ne!(plain().for_project(project.path(), home.path()), plain());
+    }
+
+    #[test]
+    fn what_lies_beside_the_tools_stays_closed() {
+        let home = home();
+        let root = home.path().canonicalize().unwrap();
+        for name in [
+            ".local/share/mise/shims",
+            ".local/share/mise/tracked-configs",
+            ".local/share/mise/downloads",
+            ".local/share/uv/python",
+            ".local/share/uv/tools",
+            ".local/share/uv/credentials",
+            ".cargo/registry",
+        ] {
+            fs::create_dir_all(root.join(name)).unwrap();
+        }
+        let open = installed(&root);
+        let open: Vec<_> = open
+            .iter()
+            .filter_map(|p| p.strip_prefix(&root).ok())
+            .collect();
+        let tools = [
+            ".cargo/bin",
+            ".cargo/registry",
+            ".local/share/mise/installs",
+            ".local/share/mise/shims",
+            ".local/share/uv/python",
+            ".local/share/uv/tools",
+        ];
+        assert_eq!(open, tools.map(Path::new));
     }
 
     #[test]

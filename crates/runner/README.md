@@ -21,10 +21,12 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 - `LeftOut` names what a save does not hold: ignored files, folders with their own `.git` anywhere above a file, submodules with files in them, files over 50 MB, unreadable files, and names this disk cannot tell apart. Show it. `clean` moves a folder with anything but ignored files left out to a place you name, deletes nothing, and says so again when repeated. Give each run its own place.
 - **The settings of the owner's repository are never read.** Orchard reaches its branches and objects through a git folder of its own that links to them, for reading the base and for accepting. So no hook, whatever its name, and no kind of setting that a later git adds can run.
 - `Repository::of` says which repository a folder really belongs to. If that is not inside the folder, as with a worktree or a `.git` file that somebody made, `fetch_base` and `accept` refuse. After the owner saw that path, pass it as `Chosen::confirmed`. Both check it again each time.
-- A repository is refused if it borrows objects (`alternates`), keeps its branches as a reftable, or has links among its branches and objects. Each of these could show or change another repository.
+- A repository is refused if it borrows objects (`alternates`), keeps its branches as a reftable, or has links anywhere among its branches, objects and worktrees. Looking for them ends at a million files, with the advice to run `git gc`. Each of these could show or change another repository.
 - A save may add 200 MB and 20,000 files to what the project had, and there may be 200 saves in an hour. Reading a base ends after 10 minutes. A folder over the limits can still be moved away with `park`.
 - `Project::changes` shows at most 500 files and leaves out long patches. A file over 2 MB counts as binary.
 - `.gitattributes` has no effect. LFS files stay pointers, and line endings stay as they are stored.
+
+- `remove`, `clean`, `discard` and `park` also work on a folder that a program locked with rights, flags such as `uchg`, or access lists. On macOS one lock can win, because no program here can open it: an access list on a *link* that forbids reading it. The sandbox for checks forbids both flags and access lists, but the agent tools' own sandboxes may not. Such a folder stays under one name and is reported at each start.
 
 ## Processes
 
@@ -64,7 +66,7 @@ The Codex rows were tested with `codex sandbox` and the exact profile from this 
 - The tool itself runs as the owner, outside its own sandbox, with its own sign-in. So does `orchard mcp`. The sandbox covers what the agent asks the tool to do.
 - Anthropic says that its Bash sandbox ["isn't a security boundary"](https://code.claude.com/docs/en/sandboxing).
 - **Codex** still reads the owner's `~/.codex/AGENTS.md`. `codex debug prompt-input` shows it, and we found no switch for one run.
-- **Antigravity** still reads the owner's personal rules and skills, and keeps each conversation under `~/.gemini`. Web search, helper agents, the browser and more are refused by a hook of ours, by name. A tool that a later version adds is not, but the log says that it was used.
+- **Antigravity** still reads the owner's personal rules and skills, and keeps each conversation under `~/.gemini`. A hook of ours names the tools it may use and refuses every other, so also `swarm`, web search, helper agents, the browser and what a later version adds. The same hook refuses to write into `.agents`, `.agent`, `_agents`, `_agent` or `.gemini` at any depth. In a real run with agy 1.6.2 it refused a web search, a helper agent and a write to `deep/.agents`, and the run went on to its end. What stays open: Antigravity takes a hook that cannot start, or takes over two minutes, for a yes. The hook sees only the tool's own ways to write, not a shell command that writes such a folder. It follows links, but a command could still change one between its look and the write. The next Antigravity run refuses a copy that holds one with more than rules and skills. On Linux the hook needs `/usr/bin/jq`. Without it, it refuses everything.
 - **Claude Code** always applies settings that an organization manages. The adapter turns off loading of all `CLAUDE.md` files, because Claude Code reads them outside its sandbox and follows links and imports there. A sentence in the system prompt asks it to read the project's instructions with its own file tool instead.
 
 So the Host should keep treating all three as able to use the owner's logins. Keep Orchard's folders out of `/tmp`, which one of these sandboxes leaves open. Every path in an `Assignment` or a `CheckRoom` must be a real one, because a sandbox does not match a link.
@@ -80,7 +82,9 @@ So the Host should keep treating all three as able to use the owner's logins. Ke
 | `git`, `cc` and `python3` took seconds and printed errors | The ones in `/usr/bin` only look up the real ones, with a cache in the owner's temporary folder. `TMPDIR` does not move it. | The real ones come right before `/usr/bin` on the path. `SDKROOT` saves `cc` and Rust the same search. |
 | `git` warned about `~/.config/git/ignore` | The owner's list cannot be read | A setting in the worker's copy |
 
-The project's pins are read as text from `mise.toml`, `.mise.toml`, `.config/mise.toml` and `.tool-versions`. mise itself does not run, because its settings can hold commands. A pin counts only if it leads to a version in the owner's own folder of mise. A project can never add a folder of its own, because the agent tool looks for programs on the same path outside its sandbox.
+The project's pins are read as text from `mise.toml`, `.mise.toml`, `.config/mise.toml` and `.tool-versions`, and never through a link. mise itself does not run, because its settings can hold commands. A pin counts only if it leads to a version in the owner's own folder of mise. A project can never add a folder of its own, because the agent tool looks for programs on the same path outside its sandbox.
+
+**Every worker and every check can read the package caches that all your projects share:** `~/.cargo/registry`, `~/.cargo/git`, `~/.npm/_cacache` and pnpm's store. Builds without a network need them. If you ever downloaded a private package, or a private repository through cargo, its code is in there too. A check has no network to send it anywhere, but it can write it into its output, and a worker's tool sends what it reads to its model. Rustup's `settings.toml` can be read as well and names folders that you gave a toolchain of their own. Of mise only the installed tools are open, and of uv only its Pythons and tools, not the logins that it keeps beside them.
 
 `try_programs` starts programs inside the worker's sandbox without a model. Only Codex offers a command for that. For the others it uses the sandbox for checks and says so. They start in an empty repository, so nothing that the project or a worker wrote can run there. A version that the project pins in `rust-toolchain.toml` is therefore not tried.
 
@@ -122,7 +126,7 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 
 ## Checks
 
-`CheckRoom::wrap` runs a project's checks with `sandbox-exec`. Tested: no network, no writes outside its own three folders, no reads of the home folder, temporary folders or Orchard's private folder, not even names or sizes, no terminals, no shared memory, no signals to other programs, no notifications and no control of other apps. Tested to work: cargo with packages downloaded before, `node --test`, and the [run-checks](../../extensions/run-checks/main.mjs) extension with everything it starts and stops. `npm ci` from its cache worked by hand.
+`CheckRoom::wrap` runs a project's checks with `sandbox-exec`. Tested: no network, no writes outside its own three folders, no reads of the home folder, temporary folders or Orchard's private folder, not even names or sizes, no terminals, no shared memory, no signals to other programs, no notifications, no control of other apps, and no flags or access lists on files. Tested to work: cargo with packages downloaded before, `node --test`, git, the usual ways to copy and unpack files, and the [run-checks](../../extensions/run-checks/main.mjs) extension with everything it starts and stops. `npm ci` from its cache worked by hand.
 
 - Give the command pipes for its output. Node ends at once if its output goes to a file that the sandbox closes.
 - **Every check gets folders of its own.** `Attempt::make` gives new ones each time, and no check ever sees what another one built, cached or left running. Prepared downloads are copied in each time, which took 0.1 seconds for the 5 MB of this repository. A Rust project is built from nothing for each check. Measured here on 2026-12-22, with other work on the Mac: building all tests took 24 seconds instead of 4, and clippy 13 instead of 2.4.
@@ -134,7 +138,7 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 
 `CheckRoom::leashed` puts two small processes around a check.
 
-- The *inner* one is the first process in the sandbox. The sandbox lets a process signal only others in the same sandbox, whatever group, parent, name or environment they have. So when the check ends, it tries every process ID and ends all that it can reach, twice in a row until there is none. It starts nothing unless the system refuses to let it signal the process around it, because without a sandbox it would reach every program of the owner.
+- The *inner* one is the first process in the sandbox. The sandbox lets a process signal only others in the same sandbox, whatever group, parent, name or environment they have. So when the check ends, it tries every process ID and ends all that it can reach, twice in a row until there is none. Without a sandbox it would reach every program of the owner. So it starts nothing without two proofs: the system refuses to open Orchard's private folder, and refuses to let it signal the process around it.
 - The *outer* one keeps a record outside the sandbox, stops the check when it is asked to or when the Host is gone, and gives exit code 76 when nobody can say that nothing is left. Then there is no result, whatever the check printed.
 
 After a restart, call `Attempt::left`, then `stop` and `remove` on each, before any check starts.

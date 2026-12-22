@@ -1264,6 +1264,113 @@ fn whatever_is_at_a_path_can_be_removed_without_following_it() {
     mode(&outside, 0o700);
 }
 
+/// Runs a program that has to work, such as one that a worker would run on its own files.
+#[cfg(target_os = "macos")]
+fn done(program: &str, args: &[&str], at: &Path) {
+    let status = Command::new(program).args(args).arg(at).status().unwrap();
+    assert!(status.success(), "{program} {args:?}");
+}
+
+/// Everything here works without special rights, and stops `rm -rf`.
+#[cfg(target_os = "macos")]
+#[test]
+fn flags_and_access_lists_keep_nothing_from_being_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let outside = root.join("outside");
+    fs::write(&outside, "stays").unwrap();
+    done("chflags", &["uchg"], &outside);
+    let place = root.join("place");
+    let fill = || {
+        fs::create_dir_all(place.join("a/b")).unwrap();
+        fs::write(place.join("a/b/file"), "x").unwrap();
+        fs::write(place.join("other"), "x").unwrap();
+        symlink(&outside, place.join("a/link")).unwrap();
+    };
+    let everything = "everyone deny list,search,delete,add_file,delete_child,readattr,writeattr,\
+        readsecurity,writesecurity";
+    let locks: [&dyn Fn(); 5] = [
+        &|| done("chflags", &["uchg"], &place),
+        &|| done("chflags", &["-R", "uappnd"], &place),
+        &|| {
+            done("chflags", &["-h", "uchg"], &place.join("a/link"));
+            done("chflags", &["uchg"], &place.join("a/b/file"));
+            fs::set_permissions(place.join("a/b"), fs::Permissions::from_mode(0o000)).unwrap();
+            done("chflags", &["uchg"], &place.join("a/b"));
+        },
+        &|| {
+            done(
+                "chmod",
+                &["+a", "everyone deny delete"],
+                &place.join("other"),
+            );
+            done("chmod", &["+a", everything], &place.join("a/b"));
+            done(
+                "chmod",
+                &["-h", "+a", "everyone deny delete"],
+                &place.join("a/link"),
+            );
+        },
+        &|| {
+            done("chmod", &["+a", "everyone deny delete"], &place);
+            done("chflags", &["uchg"], &place);
+        },
+    ];
+    for (n, lock) in locks.iter().enumerate() {
+        fill();
+        lock();
+        let removed = remove(&place);
+        let left = fs::read_dir(&root).unwrap().count();
+        if removed.is_err() {
+            // So that the test's own folder can go.
+            for undo in [["chflags", "-R", "nouchg,nouappnd"], ["chmod", "-RN", "-P"]] {
+                let _ = Command::new(undo[0]).args(&undo[1..]).arg(&root).status();
+            }
+        }
+        assert!(removed.is_ok(), "lock {n}: {removed:?}");
+        assert_eq!(left, 1, "lock {n} left something over");
+    }
+    // The file that the links led to keeps its lock.
+    fs::write(&outside, "changed").unwrap_err();
+    done("chflags", &["nouchg"], &outside);
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "stays");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_locked_folder_of_a_worker_can_be_cleaned_and_moved_away() {
+    let desk = Desk::new();
+    let keep = desk.root().join("keep");
+    let name = Name::new("p1").unwrap();
+    done("chflags", &["-R", "uchg"], &desk.folder);
+    let cleaned = desk
+        .project
+        .clean(&desk.folder, &desk.base, &name, 1, &keep);
+    let parked = cleaned.and_then(|_| {
+        done("chflags", &["uchg"], &desk.folder);
+        park(&desk.folder, &keep)
+    });
+    done("chflags", &["-R", "nouchg"], &desk.root());
+    parked.unwrap();
+    assert!(keep.join(".git").exists() && !desk.folder.exists());
+}
+
+#[test]
+fn a_folder_that_was_moved_away_before_keeps_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join(".place.1-0.old");
+    remove(&old).unwrap();
+    // Nothing can be deleted from here, so that it is left over.
+    let lock = |mode| fs::set_permissions(dir.path(), fs::Permissions::from_mode(mode)).unwrap();
+    fs::create_dir(&old).unwrap();
+    lock(0o500);
+    let why = remove(&old).unwrap_err().to_string();
+    lock(0o700);
+    assert!(why.contains("/.place.1-0.old is left over"), "{why}");
+    remove(&old).unwrap();
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
 #[test]
 fn a_worker_that_saves_without_end_is_held_up() {
     let desk = Desk::new();
@@ -1352,6 +1459,53 @@ fn linked_objects_and_branches_that_name_others_are_refused() {
         fs::write(&main, text).unwrap();
         assert!(refused(desk.project.fetch_base(&own, "main")).contains("refs/heads/main"));
     }
+}
+
+#[test]
+fn a_link_anywhere_in_the_owners_git_folder_is_refused() {
+    let desk = Desk::new();
+    let other = desk.root().join("other");
+    git(
+        &desk.root(),
+        &["clone", "-q", "--no-local", "owner", "other"],
+    );
+    let there = other.join(".git");
+    let own = desk.owner.join(".git");
+    fs::create_dir_all(there.join("objects/info/commit-graphs")).unwrap();
+    git(&desk.owner, &["worktree", "add", "-qb", "side", "../side"]);
+    let made = [
+        ("refs/heads/sibling", "refs/heads/main"),
+        ("refs/tags/deep/er/tag", "refs/heads/main"),
+        ("refs/remotes", "refs/heads"),
+        ("objects/info/commit-graphs", "objects/info/commit-graphs"),
+        ("objects/pack/deep/er", "objects/pack"),
+        ("worktrees/x/HEAD", "HEAD"),
+        ("worktrees/y", "refs"),
+    ];
+    for (name, target) in made {
+        let link = own.join(name);
+        let above = link.parent().unwrap();
+        let first_new = above.ancestors().take_while(|path| !path.exists()).last();
+        let first_new = first_new.map_or(link.clone(), Path::to_owned);
+        fs::create_dir_all(above).unwrap();
+        symlink(there.join(target), &link).unwrap();
+        let why = refused(desk.project.fetch_base(&desk.owner, "main"));
+        assert!(why.starts_with(name), "{name}: {why}");
+        if first_new == link {
+            fs::remove_file(&link).unwrap();
+        } else {
+            fs::remove_dir_all(&first_new).unwrap();
+        }
+    }
+    // Nothing of an ordinary repository stands in the way, with a worktree beside it.
+    let _socket = std::os::unix::net::UnixListener::bind(own.join("worktrees/side/ipc")).unwrap();
+    git(&desk.owner, &["branch", "a/deep/er/branch"]);
+    git(&desk.owner, &["tag", "v1"]);
+    git(
+        &desk.owner,
+        &["commit-graph", "write", "--reachable", "--split"],
+    );
+    desk.project.fetch_base(&desk.owner, "main").unwrap();
 }
 
 #[test]
