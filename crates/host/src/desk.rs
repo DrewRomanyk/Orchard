@@ -46,6 +46,8 @@ desk! {
     trait OwnerDesk {
         inbox() -> Inbox;
         projects() -> Vec<Project>;
+        /// The repository a folder belongs to, for the owner to see before they connect it.
+        repository(folder: &str) -> Repository;
         project_tasks(project: &str) -> Vec<TaskSummary>;
         task(task: &str) -> Task;
         design_revision(task: &str, revision: i64) -> DesignRevision;

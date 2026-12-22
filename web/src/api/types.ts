@@ -28,12 +28,25 @@ export interface Project {
   name: string;
   /** Absolute path of a local git repository. */
   repo: string;
+  /**
+   * The repository that folder belonged to when the owner connected it. Orchard uses no other one,
+   * even if the folder leads to another one later.
+   */
+  git: string;
   /** Branch that new work starts from. */
   base: string;
   checks: CheckCommand[];
   openTasks: number;
   /** Absent means every question goes to the owner. */
   lead?: Lead;
+}
+
+/** Where a folder's branches really are. A `.git` file or link can name any repository. */
+export interface Repository {
+  /** Absolute real path. */
+  git: string;
+  /** If not, the owner has to confirm `git` before the folder is connected. */
+  inside: boolean;
 }
 
 /** Questions go to the project's Lead first. It cannot decide a design or give permission. */
@@ -407,6 +420,7 @@ export interface Refusal {
  * GET    /api/inbox                        Inbox
  * GET    /api/projects                     Project[]
  * POST   /api/projects           NewProject → Project
+ * GET    /api/repository?folder=x          Repository  To look at before connecting that folder
  * GET    /api/projects/:id/tasks           TaskSummary[]
  * POST   /api/projects/:id/tasks NewTask → Task
  * GET    /api/tasks/:id                    Task
@@ -464,6 +478,8 @@ export interface Command {
 export interface NewProject extends Command {
   name: string;
   repo: string;
+  /** `Repository.git` as it was on screen. Refused as outdated if the folder leads elsewhere now. */
+  git: string;
   base: string;
   checks: CheckCommand[];
 }

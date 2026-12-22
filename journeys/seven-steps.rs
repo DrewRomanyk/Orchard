@@ -367,7 +367,7 @@ fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
     let mine = Place::new();
     let untouched = mine.untouched_part();
     let mine_too = json!({
-        "name": "Mine", "repo": mine.repo(), "base": "main", "checks": [],
+        "name": "Mine", "repo": mine.repo(), "git": "/x/.git", "base": "main", "checks": [],
     });
     let (status, why) = orchard.refused("/api/projects", &mine_too);
     assert_eq!(status, 422, "{why}");

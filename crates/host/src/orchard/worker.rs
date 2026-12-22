@@ -5,7 +5,8 @@ use orchard_core::question::Refused;
 use orchard_runner::Commit;
 use orchard_store::{
     Answered, Asked as AskedNow, Asking, Attached as AttachedNow, Begun, Call, Choice, Finished,
-    LogKind, Made, Moved, Progress, Role as Holds, Saving, Standing, Wording, Worker as Holder,
+    LogKind, Made, Moved, Progress, Reported, Role as Holds, Saving, Standing, Wording,
+    Worker as Holder,
 };
 use serde::{Deserialize, Serialize};
 
@@ -567,13 +568,14 @@ impl WorkerDesk for Orchard {
             return kept(&made);
         }
         let content = serde_json::to_string(&feedback).expect("feedback is JSON");
-        if self
-            .store
-            .keep_feedback(&worker, call, &content)
-            .await?
-            .is_none()
-        {
-            return Err(over());
+        match self.store.keep_feedback(&worker, call, &content).await? {
+            Reported::Kept(_) => {}
+            Reported::Fenced => return Err(over()),
+            Reported::TooMany => {
+                let why =
+                    "This run has sent as much feedback as one run may. Go on with your work.";
+                return Err(refuse(Problem::Blocked, why));
+            }
         }
         kept(&self.just_made(&worker, call).await?)
     }
@@ -632,7 +634,13 @@ impl WorkerDesk for Orchard {
                     "Save first. Evidence belongs to one exact save.",
                 ));
             }
-            _ => {}
+            AttachedNow::TooMany => {
+                return Err(refuse(
+                    Problem::Blocked,
+                    "This save has as much evidence as one save may. Say the rest in your summary.",
+                ));
+            }
+            AttachedNow::Done => {}
         }
         self.changed();
         // The same evidence again adds nothing, so nothing was written down for this call.

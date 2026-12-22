@@ -389,6 +389,7 @@ impl Orchard {
         let project = json!({
             "name": "Bells",
             "repo": place.repo(),
+            "git": place.repo().join(".git"),
             "base": "main",
             "checks": checks,
         });

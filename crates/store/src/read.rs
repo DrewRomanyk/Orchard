@@ -38,6 +38,8 @@ pub struct ProjectView {
     pub id: String,
     pub name: String,
     pub repo: String,
+    /// The repository the owner connected. Not used if the folder leads to another one now.
+    pub git: String,
     pub base: String,
     pub checks: Vec<(String, Vec<String>)>,
     /// Tasks with a phase that is not done.
@@ -387,6 +389,7 @@ impl Store {
             projects.push(ProjectView {
                 name: row.try_get("name")?,
                 repo: row.try_get("repo")?,
+                git: row.try_get("git")?,
                 base: row.try_get("base")?,
                 checks: from_json(row.try_get("checks")?)?,
                 open_tasks: row.try_get("open_tasks")?,

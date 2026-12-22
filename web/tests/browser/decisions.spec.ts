@@ -597,6 +597,39 @@ test("a creation nobody confirmed is asked again with the same ID, even after le
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
 });
 
+test("a folder that belongs to another repository needs a second yes, for exactly that one", async ({ page, orchard }) => {
+  const folder = "/Users/drew/downloads/a-very-long-name-for-a-folder-from-somebody-else";
+  orchard.mock.elsewhere.set(folder, "/Users/drew/work/private/.git");
+  await orchard.open("projects/new");
+  await page.getByLabel("Name", { exact: true }).fill("Guide");
+  await page.getByLabel("Repository folder").fill("/nowhere");
+  await expect(page.getByRole("alert")).toContainText("There is no folder /nowhere.");
+  const add = page.getByRole("button", { name: "Add project" });
+  await expect(add).toHaveAttribute("aria-disabled", "true");
+
+  await page.getByLabel("Repository folder").fill(folder);
+  const other = page.getByRole("group", { name: "Another repository" });
+  await expect(other).toContainText("/Users/drew/work/private/.git");
+  await expect(add).toHaveAttribute("aria-disabled", "true");
+  await audit(page);
+  await other.getByRole("checkbox", { name: "Connect the repository at /Users/drew/work/private/.git" }).check();
+
+  // It leads somewhere else by the time of the tap. That yes was not for this one.
+  orchard.mock.elsewhere.set(folder, "/Users/drew/work/other/.git");
+  await add.click();
+  await expect(page.getByRole("alert")).toContainText("belongs to another repository");
+  await expect(other).toContainText("/Users/drew/work/other/.git");
+  await expect(add).toHaveAttribute("aria-disabled", "true");
+  expect(orchard.mock.world.projects.filter((p) => p.name === "Guide")).toHaveLength(0);
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  await expect(other.getByRole("checkbox")).not.toBeChecked();
+  await other.getByRole("checkbox").check();
+  await add.click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Guide");
+  await expect(page.getByText("/Users/drew/work/other/.git")).toBeVisible();
+  expect(orchard.sent().at(-1)!.body.git).toBe("/Users/drew/work/other/.git");
+});
+
 test("a creation nobody confirmed can be let go of on purpose", async ({ page, orchard }) => {
   await orchard.open("projects/new");
   await page.getByLabel("Name", { exact: true }).fill("Guide");

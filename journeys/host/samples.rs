@@ -273,6 +273,7 @@ pub fn project(lead: Option<Lead>) -> Project {
         id: s("pr-1"),
         name: s("Orchard"),
         repo: s("/code/orchard"),
+        git: s("/code/orchard/.git"),
         base: s("main"),
         checks: vec![CheckCommand {
             name: s("test"),
@@ -280,6 +281,13 @@ pub fn project(lead: Option<Lead>) -> Project {
         }],
         open_tasks: 1,
         lead,
+    }
+}
+
+pub fn repository() -> Repository {
+    Repository {
+        git: s("/code/orchard/.git"),
+        inside: true,
     }
 }
 
@@ -370,7 +378,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "NewProject",
-            json!({"requestId": "1", "name": "n", "repo": "/r", "base": "main",
+            json!({"requestId": "1", "name": "n", "repo": "/r", "git": "/r/.git", "base": "main",
             "checks": [{"name": "test", "command": ["true"]}]}),
         ),
         (

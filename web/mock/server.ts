@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   Account, Answer, Approval, AskLead, Changed, Changes, Continue, HelpRequest, InboxItem, LogLine, Message, NewProject, NewRevision,
-  NewTask, Phase, Project, Refusal, Reopen, ResultDecision, SetBudget, SetLead, Start, Task, TaskSummary,
+  NewTask, Phase, Project, Refusal, Repository, Reopen, ResultDecision, SetBudget, SetLead, Start, Task, TaskSummary,
 } from "../src/api/types.ts";
 import { NEWEST, editOf, story, type World } from "./story.ts";
 
@@ -39,6 +39,8 @@ export class Mock {
   up = true;
   /** Drops every connection after its change was made, so the answer never arrives. */
   loseAnswers = false;
+  /** Folders that belong to a repository somewhere else. */
+  readonly elsewhere = new Map<string, string>();
   /** Holds every change for this long. */
   slow = 0;
   /** Why the owner's repository takes no branch, as Git would say it. */
@@ -261,6 +263,7 @@ export class Mock {
       if (after !== null) return all.filter((l) => l.n > Number(after)).slice(0, LOG_PAGE);
       return all.filter((l) => l.n < Number(query.get("before") ?? Infinity)).slice(-LOG_PAGE);
     };
+    if (kind === "repository") return this.#repository(query.get("folder") ?? "");
     if (kind === "inbox") return { items: this.inbox() };
     if (kind === "accounts") return w.accounts;
     if (kind === "packs") return w.packs;
@@ -334,9 +337,16 @@ export class Mock {
     return full(task);
   }
 
+  #repository(folder: string): Repository {
+    if (folder.includes("nowhere")) throw new Refused("invalid", `There is no folder ${folder}.`);
+    const git = this.elsewhere.get(folder);
+    return { git: git ?? `${folder}/.git`, inside: !git };
+  }
+
   #newProject(body: NewProject): Project {
     if (!body.repo.startsWith("/")) throw new Refused("invalid", "Enter the full path of the repository, starting with “/”.");
-    const project: Project = { id: `prj-${randomUUID()}`, name: body.name, repo: body.repo, base: body.base, checks: body.checks, openTasks: 0 };
+    if (body.git !== this.#repository(body.repo).git) throw outdated("This folder belongs to another repository than the one the page showed.");
+    const project: Project = { id: `prj-${randomUUID()}`, name: body.name, repo: body.repo, git: body.git, base: body.base, checks: body.checks, openTasks: 0 };
     this.world.projects.push(project);
     this.changed([], [project.id]);
     return project;

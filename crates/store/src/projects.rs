@@ -12,6 +12,8 @@ use crate::{
 pub struct NewProject<'a> {
     pub name: &'a str,
     pub repo: &'a str,
+    /// The repository that folder belonged to when the owner connected it.
+    pub git: &'a str,
     pub base: &'a str,
     /// Each check's name, and its program with arguments. Never a shell string.
     pub checks: &'a [(String, Vec<String>)],
@@ -119,21 +121,24 @@ impl Store {
         new: NewProject<'_>,
     ) -> Result<Tapped<String>> {
         let checks = json(new.checks);
-        let what = json(&("project", new.name, new.repo, new.base, &checks));
+        let what = json(&("project", new.name, new.repo, new.git, new.base, &checks));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
             return Ok(earlier.into());
         }
         let id = new_id(&mut tx, "j").await?;
-        sqlx::query("INSERT INTO projects(space,id,name,repo,base,checks) VALUES (?,?,?,?,?,?)")
-            .bind(tap.space)
-            .bind(&id)
-            .bind(new.name)
-            .bind(new.repo)
-            .bind(new.base)
-            .bind(&checks)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "INSERT INTO projects(space,id,name,repo,git,base,checks) VALUES (?,?,?,?,?,?,?)",
+        )
+        .bind(tap.space)
+        .bind(&id)
+        .bind(new.name)
+        .bind(new.repo)
+        .bind(new.git)
+        .bind(new.base)
+        .bind(&checks)
+        .execute(&mut *tx)
+        .await?;
         tap.record(&mut tx, &what, &id, Some(&id)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(id))

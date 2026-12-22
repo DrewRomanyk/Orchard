@@ -103,6 +103,18 @@ pub struct Owed {
     pub problem: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reported {
+    /// Kept, with this ID.
+    Kept(String),
+    /// This run has reported as much as it may.
+    TooMany,
+    Fenced,
+}
+
+/// The most feedback from one run.
+pub const MOST_FEEDBACK: i64 = 20;
+
 const MADE: &str = "SELECT c.tool, c.extra, c.save, s.files, c.result, c.request,
     coalesce(q.with_lead,0) AS with_lead, c.feedback
     FROM calls c LEFT JOIN saves s ON s.space=c.space AND s.phase=c.phase AND s.number=c.save
@@ -402,18 +414,28 @@ impl Store {
         .await
     }
 
-    /// Keep feedback, as JSON, under the call that was begun for it. `None` if the worker is
-    /// fenced.
+    /// Keep feedback, as JSON, under the call that was begun for it.
     pub async fn keep_feedback(
         &self,
         worker: &Worker,
         call: &str,
         content: &str,
-    ) -> Result<Option<String>> {
+    ) -> Result<Reported> {
         let mut tx = self.write().await?;
         if !may_act(&mut tx, worker).await? {
             tx.commit().await?;
-            return Ok(None);
+            return Ok(Reported::Fenced);
+        }
+        let earlier: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM feedback WHERE space=? AND phase=? AND generation=?",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_one(&mut *tx)
+        .await?;
+        if earlier >= MOST_FEEDBACK {
+            return Ok(Reported::TooMany);
         }
         let id = new_id(&mut tx, "f").await?;
         sqlx::query("INSERT INTO feedback(space,id,phase,generation,content) VALUES (?,?,?,?,?)")
@@ -435,7 +457,7 @@ impl Store {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(Some(id))
+        Ok(Reported::Kept(id))
     }
 
     /// Everything that was reported in a project, newest first.

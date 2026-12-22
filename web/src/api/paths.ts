@@ -1,6 +1,6 @@
 import type { Read } from "./host.ts";
 import type {
-  Account, Changes, DesignRevision, Feedback, Id, Inbox, LogLine, Pack, Project, Task, TaskSummary,
+  Account, Changes, DesignRevision, Feedback, Id, Inbox, LogLine, Pack, Project, Repository, Task, TaskSummary,
 } from "./types.ts";
 
 /** One segment of an address. IDs can come from a link, so they may not climb out of theirs. */
@@ -17,6 +17,8 @@ export const account = (id: Id) => `/api/accounts/${segment(id)}`;
 export const read = {
   inbox: "/api/inbox" as Read<Inbox>,
   projects: "/api/projects" as Read<Project[]>,
+  /** What a folder belongs to, before it is connected. */
+  repository: (folder: string) => `/api/repository?folder=${encodeURIComponent(folder)}` as Read<Repository>,
   accounts: "/api/accounts" as Read<Account[]>,
   packs: "/api/packs" as Read<Pack[]>,
   tasks: (id: Id) => `${project(id)}/tasks` as Read<TaskSummary[]>,

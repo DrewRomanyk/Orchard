@@ -77,6 +77,7 @@ impl Host {
         let project = NewProject {
             name: "Orchard",
             repo: "/repo",
+            git: "/repo/.git",
             base: "main",
             checks: &[],
         };

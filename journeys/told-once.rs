@@ -87,6 +87,7 @@ impl Desk {
         let project = NewProject {
             name: "Radio",
             repo: "/repo",
+            git: "/repo/.git",
             base: "main",
             checks: &[("test".into(), vec!["true".into()])],
         };
@@ -200,7 +201,14 @@ async fn each_change_leaves_a_receipt_that_outlives_the_run() -> Result<()> {
     assert_eq!(failed, Progress::OutOfOrder);
     begin("4", "submit_feedback", "{}").await?;
     let feedback = desk.one.keep_feedback(&worker, "4", "{}").await?;
-    assert_eq!(desk.made(&worker, "4").await?.feedback, feedback);
+    let kept = desk.made(&worker, "4").await?.feedback.unwrap();
+    assert_eq!(feedback, Reported::Kept(kept));
+    for _ in 1..MOST_FEEDBACK {
+        let more = desk.one.keep_feedback(&worker, "4", "{}").await?;
+        assert!(matches!(more, Reported::Kept(_)));
+    }
+    let more = desk.one.keep_feedback(&worker, "4", "{}").await?;
+    assert_eq!(more, Reported::TooMany);
 
     begin("5", "request_help", "{}").await?;
     let Asked::New(question) = (desk.one)

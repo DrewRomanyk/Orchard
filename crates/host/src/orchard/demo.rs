@@ -139,10 +139,12 @@ impl Visitor {
             was: Budget::NotSet,
         };
         desk.set_budget(owner, STAND_IN, budget).await?;
+        let found = desk.repository(&repository.to_string_lossy()).await?;
         let project = NewProject {
             request_id: Self::tap(),
             name: "Tide".into(),
             repo: repository.to_string_lossy().into(),
+            git: found.git,
             base: "main".into(),
             checks: vec![
                 check("Tests", &["node", "--test"]),

@@ -468,6 +468,7 @@ pub fn project(project: &store::ProjectView, needs_review: bool) -> Project {
         id: project.id.clone(),
         name: project.name.clone(),
         repo: project.repo.clone(),
+        git: project.git.clone(),
         base: project.base.clone(),
         checks: checks.collect(),
         open_tasks: project.open_tasks,

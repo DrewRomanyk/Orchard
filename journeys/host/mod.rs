@@ -169,6 +169,7 @@ impl OwnerDesk for Desk {
         show accounts() -> Vec<Account> = vec![samples::an_account()];
         show packs() -> Vec<Pack> = vec![samples::pack()];
 
+        read repository(folder: &str) -> Repository = samples::repository();
         read project_tasks(project: &str) -> Vec<TaskSummary> = vec![samples::summary()];
         read task(task: &str) -> Task = samples::full_task();
         read design_revision(task: &str, revision: i64) -> DesignRevision = samples::revision();

@@ -66,9 +66,14 @@ pub enum Attached {
     Done,
     /// Save first. Evidence belongs to exact files.
     NothingSaved,
+    /// This save has as much as it can hold.
+    TooMany,
     WrongRole,
     Fenced,
 }
+
+/// The most evidence on one save. More than anyone reads, and it has to have an end.
+pub const MOST_EVIDENCE: i64 = 50;
 
 impl Store {
     /// A worker saves its work and proposes it as the phase's result. Its run ends with that.
@@ -359,6 +364,21 @@ impl Store {
         };
         if facts.save == 0 {
             return Ok(Attached::NothingSaved);
+        }
+        let others: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM evidence WHERE space=? AND phase=? AND save=?
+            AND NOT (claim=? AND method=? AND observed=?)",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(facts.save)
+        .bind(claim)
+        .bind(method)
+        .bind(observed)
+        .fetch_one(&mut *tx)
+        .await?;
+        if others >= MOST_EVIDENCE {
+            return Ok(Attached::TooMany);
         }
         sqlx::query(
             "INSERT INTO evidence(space,phase,save,claim,method,observed) VALUES (?,?,?,?,?,?)

@@ -88,7 +88,7 @@ pub struct Parts {
     heads: Mutex<HashMap<String, projects::Head>>,
     /// Git locks a file while it makes a copy or reads a branch, and refuses a second one.
     copies: tokio::sync::Mutex<HashMap<PathBuf, orchard_runner::Project>>,
-    reading_head: tokio::sync::Mutex<()>,
+    reading_head: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Set once the Host listens.
     outside: OnceLock<Outside>,
     news: Notify,
@@ -188,7 +188,7 @@ impl Orchard {
             checks: checks::Checks::default(),
             heads: Mutex::default(),
             copies: tokio::sync::Mutex::default(),
-            reading_head: tokio::sync::Mutex::default(),
+            reading_head: Mutex::default(),
             outside: OnceLock::new(),
             news: Notify::new(),
             work: watch::Sender::new(()),
@@ -290,10 +290,14 @@ impl Orchard {
     async fn look_after(self) {
         let mut closing = self.closing.subscribe();
         let mut round = 0_u32;
+        let mut giving: Option<JoinHandle<()>> = None;
         loop {
             self.stop_overdue_leads().await;
             if round.is_multiple_of(12) {
-                self.give_accepted().await;
+                if giving.as_ref().is_none_or(JoinHandle::is_finished) {
+                    let give = |orchard: Self| async move { orchard.give_all_accepted().await };
+                    giving = Some(self.spawn(give));
+                }
                 if let Err(refusal) = self.settle_loose().await {
                     eprintln!(
                         "Unfinished runs could not be looked up: {}",

@@ -69,6 +69,11 @@ struct Of {
     of: String,
 }
 
+#[derive(Deserialize)]
+struct Folder {
+    folder: String,
+}
+
 pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
     vec![
         Route::new(Access::Anyone, Method::GET, "/api/session", who),
@@ -83,6 +88,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/tasks/{id}", task, id),
         show!("/api/accounts", accounts),
         show!("/api/packs", packs),
+        read(
+            "/api/repository",
+            async |State(app): Host<D>, Query(Folder { folder }): Query<Folder>| {
+                app.desk.repository(&folder).await.map(Json)
+            },
+        ),
         read(
             "/api/tasks/{id}/design/{revision}",
             async |State(app): Host<D>, Path((id, revision)): Path<(String, i64)>| {

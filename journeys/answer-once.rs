@@ -20,9 +20,9 @@ use orchard_core::{
 use orchard_store::{
     Act, Answered, Approve, Asked, Asking, Attached, Begun, Call, CheckOn, CheckState, CheckView,
     Choice, Decide, Ending, Finished, Handed, LeadShown, LeadStarted, LeadStatus, LeadView,
-    LogKind, MessageView, Moved, NewPhase, NewProject, NewTask, Order, PhaseView, Process,
-    Progress, Published, Reach, Refusal, RequestView, Role, Saving, SetAside, Shown, Store, Tap,
-    Tapped, TaskView, Undoes, Verdict, Wording, Worker,
+    LogKind, MOST_EVIDENCE, MessageView, Moved, NewPhase, NewProject, NewTask, Order, PhaseView,
+    Process, Progress, Published, Reach, Refusal, Reported, RequestView, Role, Saving, SetAside,
+    Shown, Store, Tap, Tapped, TaskView, Undoes, Verdict, Wording, Worker,
 };
 use sqlx::Result;
 
@@ -224,6 +224,7 @@ impl Team {
         let project = NewProject {
             name,
             repo: "/repo",
+            git: "/repo/.git",
             base: "main",
             checks,
         };
@@ -924,6 +925,25 @@ async fn an_approval_stops_work_and_outdates_results_and_leaves_finished_phases(
     assert_eq!(team.statuses().await?[1], Status::Continue);
     let third = team.resume(review).await?;
     assert_eq!((third.after, &*third.files), (1, "r1"), "from its own save");
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_save_holds_only_so_much_evidence() -> Result<()> {
+    let team = Team::open().await?;
+    let worker = team.start(&team.phases[0]).await?;
+    team.one.save(&worker, saving(0, "c0")).await?;
+    let attach = async |saw: i64| {
+        let saw = saw.to_string();
+        team.one.attach(&worker, "It works", "I ran it", &saw).await
+    };
+    for n in 0..MOST_EVIDENCE {
+        assert_eq!(attach(n).await?, Attached::Done);
+    }
+    assert_eq!(attach(MOST_EVIDENCE).await?, Attached::TooMany);
+    assert_eq!(attach(0).await?, Attached::Done, "a repeat is no more");
+    team.one.save(&worker, saving(1, "c1")).await?;
+    assert_eq!(attach(0).await?, Attached::Done, "the next save has none");
     Ok(())
 }
 
@@ -3990,7 +4010,7 @@ async fn whichever_step_finds_a_lead_out_of_time_ends_it() -> Result<()> {
                     let call = Call { id: "2", ..call };
                     store.begin_call(&lead, call, "{}").await? == Begun::Fenced
                 }
-                6 => store.keep_feedback(&lead, "1", "{}").await?.is_none(),
+                6 => store.keep_feedback(&lead, "1", "{}").await? == Reported::Fenced,
                 7 => team.wake(project).await? == LeadStarted::Busy,
                 8 => {
                     let order = on("codex", 0);

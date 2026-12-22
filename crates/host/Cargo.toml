@@ -58,3 +58,7 @@ path = "../../journeys/killed-host.rs"
 [[test]]
 name = "held-checks"
 path = "../../journeys/held-checks.rs"
+
+[[test]]
+name = "right-repository"
+path = "../../journeys/right-repository.rs"

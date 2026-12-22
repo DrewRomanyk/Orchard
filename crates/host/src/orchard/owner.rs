@@ -12,8 +12,8 @@ use orchard_store::{
 };
 
 use super::{
-    Orchard, Reply, SPACE, brief, fault, nothing_here, places,
-    projects::check_new,
+    Orchard, Reply, SPACE, blocking, brief, fault, nothing_here, places,
+    projects::{check_new, real_folder, repository_of},
     runner,
     runs::Why,
     show::{self, Around},
@@ -132,6 +132,18 @@ fn needs_words(what: &str, text: &str) -> Reply<()> {
     Ok(())
 }
 
+/// The commit the owner saw beside the button has to be where the work starts. `head` is where
+/// the base branch is now, for a first phase.
+fn same_base(view: &TaskView, position: usize, head: Option<String>, shown: &str) -> Reply<()> {
+    let base = view.phases[position].base.clone();
+    let now = base.or(head.filter(|_| position == 0));
+    match now {
+        Some(now) if now == shown => Ok(()),
+        Some(_) => Err(outdated("The commit this would start from has changed.")),
+        None => Err(refused(No::PhaseBlocked(Blocker::PreviousPhase))),
+    }
+}
+
 impl Orchard {
     pub(super) async fn around(&self, project: Option<&ProjectView>) -> Reply<Around> {
         let head = match project {
@@ -201,21 +213,15 @@ impl Orchard {
         }
     }
 
-    /// The commit the owner saw beside the button has to be where the work starts. The base
-    /// branch is read again for that.
-    async fn same_base(&self, view: &TaskView, position: usize, shown: &str) -> Reply<()> {
-        let now = match &view.phases[position].base {
-            Some(base) => base.clone(),
-            None if position == 0 => {
-                let project = self.project_view(&view.summary.project).await?;
-                self.read_head(&project).await?
-            }
-            None => return Err(refused(No::PhaseBlocked(Blocker::PreviousPhase))),
-        };
-        if now == shown {
-            Ok(())
-        } else {
-            Err(outdated("The commit this would start from has changed."))
+    /// Two projects on one branch would take each other's work for their own.
+    async fn not_connected_yet(&self, git: &str, base: &str) -> Reply<()> {
+        let known = self.store.projects(SPACE).await?;
+        match known.iter().find(|p| p.git == git && p.base == base) {
+            None => Ok(()),
+            Some(same) => Err(Refusal::new(
+                Problem::Invalid,
+                format!("The project {} already uses this branch of it.", same.name),
+            )),
         }
     }
 
@@ -357,10 +363,20 @@ impl OwnerDesk for Orchard {
         Ok(Self::packs(self).iter().map(show::pack).collect())
     }
 
+    async fn repository(&self, folder: &str) -> Reply<Repository> {
+        let folder = folder.to_owned();
+        let look = move || repository_of(&real_folder(&folder)?);
+        let found = blocking(look).await??;
+        Ok(Repository {
+            git: found.git.to_string_lossy().into_owned(),
+            inside: found.inside,
+        })
+    }
+
     async fn add_project(&self, owner: &str, new: NewProject) -> Reply<Project> {
-        let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &new.request_id);
-        let repo = check_new(&new.name, &new.repo, &new.checks)?;
+        check_new(&new.name, &new.checks)?;
+        let repo = real_folder(&new.repo)?;
         if self.options.demo.as_ref().is_some_and(|own| *own != repo) {
             let why = "This is a demo, and it works only in its own project. Start Orchard \
                        without --demo to add a repository of yours.";
@@ -368,20 +384,29 @@ impl OwnerDesk for Orchard {
         }
         let (path, base) = (repo.to_string_lossy().into_owned(), new.base.trim());
         if !self.store.was_made(tap).await? {
-            let known = self.store.projects(SPACE).await?;
-            if let Some(same) = known.iter().find(|p| p.repo == path && p.base == base) {
-                return Err(Refusal::new(
-                    Problem::Invalid,
-                    format!("The project {} already uses this branch of it.", same.name),
-                ));
+            let folder = repo.clone();
+            let found = blocking(move || repository_of(&folder)).await??;
+            if found.git.to_str() != Some(&new.git) {
+                let now = found.git.display();
+                return Err(outdated(&format!(
+                    "This folder belongs to the repository at {now}, not to the one the page \
+                     showed."
+                )));
             }
-            self.try_repository(repo, base.into()).await?;
+            self.not_connected_yet(&new.git, base).await?;
+            // This can take long, so no other tap waits for it.
+            self.try_repository(repo, found.git, base.into()).await?;
+        }
+        let _turn = self.owner_turn.lock().await;
+        if !self.store.was_made(tap).await? {
+            self.not_connected_yet(&new.git, base).await?;
         }
         let checks = new.checks.into_iter();
         let checks: Vec<_> = checks.map(|check| (check.name, check.command)).collect();
         let project = store::NewProject {
             name: new.name.trim(),
             repo: &path,
+            git: &new.git,
             base,
             checks: &checks,
         };
@@ -492,8 +517,17 @@ impl OwnerDesk for Orchard {
     }
 
     async fn start(&self, owner: &str, phase: &str, start: Start) -> Reply<Task> {
-        let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &start.request_id);
+        let (view, position) = self.phase_in_task(phase).await?;
+        // The base branch is read again, because work starts at the commit beside the button.
+        // That can take long, so no other tap waits for it.
+        let head = if view.phases[position].base.is_none() && !self.store.was_made(tap).await? {
+            let project = self.project_view(&view.summary.project).await?;
+            Some(self.read_head(&project).await?)
+        } else {
+            None
+        };
+        let _turn = self.owner_turn.lock().await;
         let (view, position) = self.phase_in_task(phase).await?;
         let account = if self.store.was_made(tap).await? {
             self.account(&start.account_id).await?
@@ -502,7 +536,7 @@ impl OwnerDesk for Orchard {
             if start.generation != 0 {
                 return Err(outdated("This phase has had a worker."));
             }
-            self.same_base(&view, position, &start.base_commit).await?;
+            same_base(&view, position, head, &start.base_commit)?;
             account
         };
         let order = self.order(&account, start.publication);
@@ -567,7 +601,7 @@ impl OwnerDesk for Orchard {
         phase: &str,
         decision: ResultDecision,
     ) -> Reply<Task> {
-        let _turn = self.owner_turn.lock().await;
+        let turn = self.owner_turn.lock().await;
         let tap = tap(owner, &decision.request_id);
         let (view, position) = self.phase_in_task(phase).await?;
         let result = view.summary.phases[position].result.as_ref();
@@ -601,10 +635,11 @@ impl OwnerDesk for Orchard {
             note: decision.note.as_deref().unwrap_or_default(),
         };
         did(self.store.decide(tap, decide).await?)?;
+        drop(turn);
         if accepts {
             fault::point("accept recorded");
             // Before anyone hears of it, because the page then says that the branch is there.
-            self.give_accepted().await;
+            self.give_accepted(&view.summary.project).await;
         }
         self.changed();
         self.full_task(&view.summary.id).await
@@ -637,7 +672,7 @@ impl OwnerDesk for Orchard {
                 "This is not the accepted result any more.",
             ));
         }
-        self.give_accepted().await;
+        self.give_accepted(&view.summary.project).await;
         self.changed();
         self.full_task(&view.summary.id).await
     }

@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { NewProject, Project, TaskSummary } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Field, Title, Unsure, Wait, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
-import { useNothingShown } from "../ui/shown.ts";
-import { useChange, useDemo, useDraft, useRead, useUnsure } from "../ui/use.ts";
+import { useConfirmed, useNothingShown, useShown } from "../ui/shown.ts";
+import { type Change, useChange, useDemo, useDraft, useRead, useUnsure } from "../ui/use.ts";
 import { count, phaseTone, phaseWord, splitCommand } from "../ui/words.ts";
 import { FeedbackArea } from "./Feedback.tsx";
 import { LeadArea } from "./Lead.tsx";
@@ -64,6 +64,7 @@ export function ProjectPage({ id }: { id: string }) {
               <h2 id="about">Repository</h2>
               <Facts rows={[
                 ["Folder", <Inert text={project.repo} />],
+                ...(isInside(project) ? [] : [["Its repository", <Inert text={project.git} />] as [string, ReactNode]]),
                 ["Work starts from", <Inert text={project.base} />],
                 ["Checks", project.checks.length ? (
                   <ul className="plain">
@@ -79,6 +80,8 @@ export function ProjectPage({ id }: { id: string }) {
     </Wait>
   );
 }
+
+const isInside = ({ repo, git }: Project) => git === repo || git.startsWith(`${repo}/`);
 
 function TaskRow({ task }: { task: TaskSummary }) {
   return (
@@ -126,17 +129,19 @@ function ProjectForm() {
   const missing =
     !draft.name.trim() ? "Give the project a name."
     : !draft.repo.trim() ? "Enter the folder of the repository."
+    : !draft.repo.trim().startsWith("/") ? "Enter the full path of the folder, starting with “/”."
     : !draft.base.trim() ? "Enter the branch new work starts from."
     : used.some((c) => !c.name.trim() || !splitCommand(c.line).length) ? "Every check needs a name and a command."
     : undefined;
   const edit = (i: number, next: Partial<ProjectDraft["checks"][number]>) =>
     set({ ...draft, checks: draft.checks.map((c, n) => (n === i ? { ...c, ...next } : c)) });
-  const save = () => {
-    setAsked(true);
-    if (missing) return;
+  const repo = draft.repo.trim();
+  const settled = useSettled(repo);
+  const save = (git: string) => {
     void change.send<Project, NewProject>(PROJECTS, {
       name: draft.name.trim(),
-      repo: draft.repo.trim(),
+      repo,
+      git,
       base: draft.base.trim(),
       checks: used.map((c) => ({ name: c.name.trim(), command: splitCommand(c.line) })),
     }, {
@@ -188,7 +193,52 @@ function ProjectForm() {
       </fieldset>
       {asked && missing && <p className="note bad" role="alert">{missing}</p>}
       {unsure && <Unsure path={PROJECTS} what="project" where="Projects" />}
-      <Act look="go" change={change} shown={shown} onAct={save}>Add project</Act>
+      {missing
+        ? <Act look="go" change={change} shown={shown} onAct={() => setAsked(true)}>Add project</Act>
+        : <Connect key={repo} folder={settled === repo ? repo : undefined} change={change} onAct={save} />}
     </div>
+  );
+}
+
+/** The text once the owner has stopped typing, so that a question is about a whole path. */
+function useSettled(text: string): string {
+  const [settled, settle] = useState(text);
+  useEffect(() => {
+    const timer = setTimeout(() => settle(text), 300);
+    return () => clearTimeout(timer);
+  }, [text]);
+  return settled;
+}
+
+/** Adds the project, for exactly the repository that is on screen. */
+function Connect({ folder, change, onAct }: { folder: string | undefined; change: Change; onAct: (git: string) => void }) {
+  const found = useRead(folder === undefined ? undefined : paths.read.repository(folder));
+  const shown = useShown(found.value ?? (found.refusal && { git: "", inside: true }), {
+    git: (_, now) => (now ? `the folder belongs to the repository at ${now}` : "the folder has no repository"),
+    inside: "whether the repository is inside the folder",
+  });
+  const [confirmed, setConfirmed] = useConfirmed(shown);
+  const { value } = found;
+  const off = !value ? "Off until the folder has a repository."
+    : !value.inside && !confirmed ? "First confirm which repository this is."
+    : undefined;
+  return (
+    <>
+      {!value && found.refusal && <p className="note bad" role="alert"><Inert text={found.refusal.message} /></p>}
+      {value && !value.inside && (
+        <div className="review" role="group" aria-label="Another repository">
+          <p><b>This folder belongs to a repository somewhere else:</b> <code><Inert text={value.git} /></code></p>
+          <p>
+            Orchard would read the branches there and add accepted work there. That is right for a second folder made
+            with <code>git worktree</code>. If you got this folder from someone else, do not connect it.
+          </p>
+          <label className="tick">
+            <input type="checkbox" checked={confirmed} disabled={shown.changed.length > 0} onChange={(e) => setConfirmed(e.target.checked)} />
+            <span>Connect the repository at <Inert text={value.git} /></span>
+          </label>
+        </div>
+      )}
+      <Act look="go" change={change} shown={shown} off={off} onAct={(was) => onAct(was.git)}>Add project</Act>
+    </>
   );
 }

@@ -470,11 +470,12 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 29] = [
+const DOES: [(&str, &str); 30] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
     ("GET /api/packs", ""),
+    ("GET /api/repository", "repository c1"),
     ("GET /api/projects/:id/tasks", "project_tasks x"),
     (
         "GET /api/projects/:id/lead/log",
@@ -533,6 +534,7 @@ fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
         "Inbox" => json!({"items": []}),
         "Project" => json!(samples::project(None)),
+        "Repository" => json!(samples::repository()),
         "TaskSummary" => json!(samples::summary()),
         "Task" => json!(samples::full_task()),
         "DesignRevision" => json!(samples::revision()),

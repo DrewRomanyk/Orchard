@@ -92,6 +92,7 @@ CREATE TABLE IF NOT EXISTS projects (
     id TEXT NOT NULL,
     name TEXT NOT NULL,
     repo TEXT NOT NULL,
+    git TEXT NOT NULL,
     base TEXT NOT NULL,
     checks TEXT NOT NULL CHECK (json_valid(checks)),
     lead_account TEXT,

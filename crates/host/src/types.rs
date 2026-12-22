@@ -77,11 +77,15 @@ sent! {
         id: Id,
         name: String,
         repo: String,
+        git: String,
         base: String,
         checks: Vec<CheckCommand>,
         open_tasks: i64,
         ; lead: Lead,
     }
+
+    /// Where a folder's branches really are.
+    struct Repository { git: String, inside: bool, }
 
     struct Lead {
         account_id: Id,
@@ -377,6 +381,7 @@ received! {
         request_id: RequestId,
         name: String,
         repo: String,
+        git: String,
         base: String,
         checks: Vec<CheckCommand>,
     }
