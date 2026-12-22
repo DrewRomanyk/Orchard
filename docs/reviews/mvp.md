@@ -200,3 +200,24 @@ Verdict: **still fine for the owner's own trusted repositories, no must-fix.** S
 Its findings are fixed too, except one kind of locked file, which the [runner's notes](../../crates/runner/README.md) describe.
 
 Not covered: real agents, the page in a browser.
+
+## Final check of what an owner sees, at `9d11378`
+
+**Reviewer:** GPT-6.3 Astra, high reasoning. It ran the demo and stand-in journeys at desktop and phone size, and was not asked about security.
+
+**Verdict:** yes, the owner may use it on their own repository for small, supervised tasks. Look at the result's exact commit, look at the branch in Git before merging, and correct the Lead's answers before accepting.
+
+All five new behaviours it was asked to try passed: an outdated Start is refused, the next brief has only the new claims, the second branch name is shown and kept, a worker's question is shown as the worker's, and a refused call ends with the right words.
+
+It reproduced four problems:
+
+| Severity | Problem |
+|---|---|
+| High | An older check failure reached the next worker with the output of the newer, passing run, and without its commit |
+| High | A crash in the middle of accepting could lose the branch name the owner chose, and make two branches for one result |
+| Medium | "Your repository has it as the branch" stays on the page after the owner renames that branch |
+| Medium | "Correct this" is offered after the phase was accepted, and then refused |
+
+It also found a finished phase confusing that still said "Waiting for the next worker".
+
+**Not checked:** real agents, other browsers, a real phone.
