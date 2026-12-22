@@ -1,0 +1,13 @@
+[
+  {
+    "added": 1,
+    "path": "src/lib.rs",
+    "removed": 0
+  },
+  {
+    "added": 1,
+    "patch": "+x",
+    "path": "src/lib.rs",
+    "removed": 0
+  }
+]

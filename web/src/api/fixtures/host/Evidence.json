@@ -1,0 +1,9 @@
+[
+  {
+    "claim": "It works.",
+    "commit": "c1",
+    "current": true,
+    "method": "cargo test",
+    "observed": "12 passed"
+  }
+]

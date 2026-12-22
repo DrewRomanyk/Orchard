@@ -1,8 +1,9 @@
 //! The Rust types and `web/src/api/types.ts` describe the same JSON.
 //!
-//! This writes one file of samples for each type to `target/tmp/contract`, or to the folder in
-//! `ORCHARD_SAMPLES`. The client's type check can read them. Without that check, this compares
-//! the field names.
+//! `web/src/api/fixtures/host` has one file of samples for each type the Host sends, and the
+//! client's type check reads them. This makes sure that they are what the Host sends now, and
+//! compares the field names. After a change of the contract, write them again with
+//! `ORCHARD_WRITE_SAMPLES=1 cargo test -p orchard-host --test contract`.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -176,11 +177,9 @@ fn keys(value: &Value) -> BTreeSet<String> {
 
 #[test]
 fn the_host_sends_what_the_client_expects() {
-    let place = env::var_os("ORCHARD_SAMPLES").map_or_else(
-        || PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("contract"),
-        PathBuf::from,
-    );
-    fs::create_dir_all(&place).unwrap();
+    let place = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/src/api/fixtures/host");
+    let writes = env::var_os("ORCHARD_WRITE_SAMPLES").is_some();
+    let mut files = BTreeSet::new();
     let interfaces = interfaces();
     let mut covered: BTreeSet<&str> = bodies().into_keys().collect();
     for (name, values) in samples() {
@@ -194,10 +193,22 @@ fn the_host_sends_what_the_client_expects() {
             !Value::from(values.clone()).to_string().contains("null"),
             "{name}"
         );
-        let text = serde_json::to_string_pretty(&values).unwrap();
-        fs::write(place.join(format!("{name}.json")), text).unwrap();
+        let text = serde_json::to_string_pretty(&values).unwrap() + "\n";
+        let file = format!("{name}.json");
+        if writes {
+            fs::write(place.join(&file), &text).unwrap();
+        }
+        let known = fs::read_to_string(place.join(&file)).unwrap_or_default();
+        assert!(
+            known == text,
+            "{file} is not what the Host sends. See the top of this test."
+        );
+        files.insert(file);
         covered.insert(name);
     }
+    let there = fs::read_dir(&place).unwrap();
+    let there = there.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    assert_eq!(there.collect::<BTreeSet<_>>(), files);
     let missing: Vec<_> = interfaces
         .keys()
         .filter(|n| !covered.contains(n.as_str()))

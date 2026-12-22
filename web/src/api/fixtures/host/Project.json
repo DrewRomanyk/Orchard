@@ -1,0 +1,95 @@
+[
+  {
+    "base": "main",
+    "checks": [
+      {
+        "command": [
+          "cargo",
+          "test"
+        ],
+        "name": "test"
+      }
+    ],
+    "id": "pr-1",
+    "name": "Orchard",
+    "openTasks": 1,
+    "repo": "/code/orchard"
+  },
+  {
+    "base": "main",
+    "checks": [
+      {
+        "command": [
+          "cargo",
+          "test"
+        ],
+        "name": "test"
+      }
+    ],
+    "id": "pr-1",
+    "lead": {
+      "accountId": "codex",
+      "left": 9,
+      "needsReview": false,
+      "startsItself": true,
+      "status": "idle"
+    },
+    "name": "Orchard",
+    "openTasks": 1,
+    "repo": "/code/orchard"
+  },
+  {
+    "base": "main",
+    "checks": [
+      {
+        "command": [
+          "cargo",
+          "test"
+        ],
+        "name": "test"
+      }
+    ],
+    "id": "pr-1",
+    "lead": {
+      "accountId": "codex",
+      "detail": "It is busy.",
+      "left": 9,
+      "needsReview": false,
+      "run": {
+        "accountId": "codex",
+        "generation": 2,
+        "publication": 3,
+        "revision": 1,
+        "startedAt": "2026-12-21T22:20:00Z"
+      },
+      "startsItself": true,
+      "status": "working"
+    },
+    "name": "Orchard",
+    "openTasks": 1,
+    "repo": "/code/orchard"
+  },
+  {
+    "base": "main",
+    "checks": [
+      {
+        "command": [
+          "cargo",
+          "test"
+        ],
+        "name": "test"
+      }
+    ],
+    "id": "pr-1",
+    "lead": {
+      "accountId": "codex",
+      "left": 9,
+      "needsReview": true,
+      "startsItself": true,
+      "status": "stopped"
+    },
+    "name": "Orchard",
+    "openTasks": 1,
+    "repo": "/code/orchard"
+  }
+]

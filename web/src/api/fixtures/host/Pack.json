@@ -1,0 +1,33 @@
+[
+  {
+    "description": "Skills",
+    "name": "engineering",
+    "skills": [
+      {
+        "description": "Use when reviewing.",
+        "name": "review"
+      }
+    ],
+    "version": "0.1.0",
+    "workflows": [
+      {
+        "description": "From design to review",
+        "designTemplate": "# Outcome",
+        "id": "engineering/build",
+        "name": "Build a change",
+        "phases": [
+          {
+            "name": "Build",
+            "proof": "The cases",
+            "purpose": "Make it work",
+            "readOnly": false,
+            "skills": [
+              "review"
+            ]
+          }
+        ],
+        "version": "0.1.0"
+      }
+    ]
+  }
+]

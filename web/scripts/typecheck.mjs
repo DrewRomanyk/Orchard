@@ -24,6 +24,11 @@ for (const file of readdirSync(web + "src/api/fixtures").filter((f) => f.endsWit
   }
   lines.push(`// ${file}`, `export const ${name.replaceAll("-", "_")}: T.${type} = ${readFileSync(web + "src/api/fixtures/" + file, "utf8").trim()};`);
 }
+// What the Host really sends, one list per type. Its contract test writes them.
+for (const file of readdirSync(web + "src/api/fixtures/host").sort()) {
+  const type = basename(file, ".json");
+  lines.push(`// host/${file}`, `export const host_${type}: T.${type}[] = ${readFileSync(web + "src/api/fixtures/host/" + file, "utf8").trim()};`);
+}
 mkdirSync(web + ".generated", { recursive: true });
 writeFileSync(web + ".generated/fixtures.ts", lines.join("\n") + "\n");
 
