@@ -736,6 +736,72 @@ fn evidence_of_a_withdrawn_result_does_not_count_for_its_replacement() {
     assert_eq!(brief["earlier"][0]["evidence"], handed_on);
 }
 
+/// A worker decides by these what to repair, so each has to speak of its own commit and output.
+#[test]
+fn a_check_result_names_its_commit_and_only_the_newest_is_sent() {
+    let place = Place::new();
+    place.script(
+        "implement",
+        r#"
+== run 1
+write rev.txt Broken
+call save_progress {"note": "Half"}
+hang
+== run 2
+write rev.txt Fixed
+call finish_phase {"summary": "Fixed", "gaps": []}
+finish
+== run 3
+hang
+"#,
+    );
+    let orchard = Orchard::start(&place);
+    let look = json!([{ "name": "Reads well", "command": ["sh", "-c", "cat rev.txt; grep -q Fixed rev.txt"] }]);
+    let project = orchard.add_project_with(&place, &look);
+    let task = &orchard.add_task(&project, "Two saves");
+    let checks = |view: &Value| -> Vec<String> {
+        let all = phase(view, BUILD)["waiting"].as_array().unwrap().iter();
+        let checks = all.filter(|message| message["kind"] == "check");
+        checks
+            .map(|message| text(&message["text"]).into())
+            .collect()
+    };
+    let commit = |view: &Value| text(&phase(view, BUILD)["save"]["commit"])[..12].to_owned();
+
+    let view = orchard.start_phase(task, BUILD);
+    orchard.until_checked(task, BUILD);
+    let stop = at(phase(&view, BUILD), "stop");
+    orchard.tap(&stop, &json!({ "generation": 1 }));
+    let view = orchard.until_status(task, BUILD, "stopped");
+    let failed = format!("Reads well: fail, on commit {}", commit(&view));
+    assert_eq!(checks(&view), [failed]);
+    orchard.resume(task, BUILD);
+    orchard.until_status(task, BUILD, "result");
+    let view = orchard.until_checked(task, BUILD);
+    let passed = format!("Reads well: pass, on commit {}", commit(&view));
+    assert_eq!(
+        checks(&view),
+        [&*passed],
+        "the failure is about files that nobody works on"
+    );
+
+    let (path, mut body) = decide(&view, BUILD, "send_back");
+    body["note"] = "Check the file.".into();
+    orchard.tap(&path, &body);
+    orchard.until_status(task, BUILD, "continue");
+    let view = orchard.resume(task, BUILD);
+    let told = call(&place, phase(&view, BUILD), "take_messages", &json!({})).unwrap();
+    let told = told["messages"].as_array().unwrap().iter();
+    let told: Vec<_> = told
+        .filter(|m| m["kind"] == "check")
+        .map(|m| text(&m["text"]))
+        .collect();
+    assert_eq!(
+        told,
+        [format!("{passed}\n\nThe end of its output:\nFixed\n")]
+    );
+}
+
 /// Calls a tool as the agent of a phase's newest worker would. The agent itself hangs.
 fn call(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<Value, String> {
     let (id, generation) = (text(&phase["id"]), &phase["run"]["generation"]);

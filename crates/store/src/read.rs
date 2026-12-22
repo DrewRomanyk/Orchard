@@ -240,6 +240,10 @@ pub struct MessageView {
     pub text: String,
     /// What the chosen option means. Empty for anything but an answer with one.
     pub consequence: String,
+    /// The commit that a check ran on. Empty for anything but a check's result.
+    pub commit: String,
+    /// The end of what that run printed, as long as no later run on that commit replaced it.
+    pub output: String,
     pub author: String,
     pub at: String,
 }
@@ -689,7 +693,8 @@ async fn lead(
     .fetch_optional(&mut *tx)
     .await?;
     let waiting = sqlx::query(
-        "SELECT d.id, e.kind, e.artifact AS key, e.value, '' AS consequence, e.author, e.at FROM lead_queue q
+        "SELECT d.id, e.kind, e.artifact AS key, e.value, '' AS consequence,
+        '' AS ran_on, '' AS output, e.author, e.at FROM lead_queue q
         JOIN events e USING(space,seq) JOIN deliveries d USING(space,seq)
         WHERE q.space=? AND q.lead=? AND d.phase=q.lead ORDER BY q.seq",
     )
@@ -1050,13 +1055,21 @@ const EVIDENCE: &str = "SELECT e.*, s.files, f.files IS s.files AND EXISTS (
     JOIN saves s ON s.space=e.space AND s.phase=e.phase AND s.number=e.save
     WHERE e.space=?1 AND f.task=?2 ORDER BY e.id";
 
+/// A check's result says nothing once the same check ended again for this phase.
 const WAITING: &str = "SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e.at,
-    coalesce(o.consequence,'') AS consequence
+    coalesce(o.consequence,'') AS consequence, coalesce(k.output,'') AS output,
+    iif(e.kind='check_changed',e.revision,'') AS ran_on
     FROM deliveries d JOIN events e ON e.space=d.space AND e.seq=d.seq
     LEFT JOIN answers a ON a.space=d.space AND a.request=e.artifact AND a.kind=e.kind
     LEFT JOIN responses o ON o.space=a.space AND o.id=a.response
     JOIN phases p ON p.space=d.space AND p.id=d.phase
+    LEFT JOIN checks k ON e.kind='check_changed' AND k.space=d.space AND k.project=p.project
+        AND k.files=e.revision AND k.name=e.key AND k.state=e.value
     WHERE d.space=?1 AND p.task=?2 AND d.state IN ('pending','leased')
+    AND NOT (e.kind='check_changed' AND EXISTS (
+        SELECT 1 FROM deliveries l JOIN events n ON n.space=l.space AND n.seq=l.seq
+        WHERE l.space=d.space AND l.phase=d.phase AND l.seq>d.seq
+        AND n.connection IS NULL AND n.kind=e.kind AND n.key=e.key))
     AND e.connection IS NULL AND e.kind IN ('decision','interpretation','note','design','check_changed')
     ORDER BY d.seq";
 
@@ -1171,6 +1184,8 @@ impl MessageView {
             about: row.try_get("key")?,
             text: row.try_get("value")?,
             consequence: row.try_get("consequence")?,
+            commit: row.try_get("ran_on")?,
+            output: row.try_get("output")?,
             author: row.try_get("author")?,
             at: row.try_get("at")?,
         })

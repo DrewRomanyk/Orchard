@@ -1424,8 +1424,8 @@ async fn accepting_past_a_check_that_did_not_pass_needs_the_owner_to_say_so() ->
     assert_eq!(accept().await?, refusal, "nobody knows");
     let kinds = team.phase(build).await?.waiting;
     let kinds: Vec<_> = kinds.iter().map(|m| (&*m.kind, &*m.text)).collect();
-    let expected = [results[0], results[1], ("note", "Lint"), results[0]];
-    assert_eq!(kinds, expected, "the one nobody knows is not a result");
+    // Lint failed once and passed since. The end of `unit` that nobody knows replaces no result.
+    assert_eq!(kinds, [results[0], ("note", "Lint"), results[0]]);
     let held = "SELECT count(*) FROM deliveries WHERE state='held'";
     let held: i64 = sqlx::query_scalar(held).fetch_one(&team.raw).await?;
     assert_eq!(held, 0, "and it is not kept from the worker as one");

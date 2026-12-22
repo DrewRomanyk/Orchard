@@ -18,7 +18,7 @@ use super::{
 use crate::{
     Tool,
     desk::*,
-    types::{HelpKind, HelpState, Id, MessageKind, Problem, Refusal, With},
+    types::{HelpKind, HelpState, Id, Problem, Refusal, With},
 };
 
 /// What a save answers beside what the store knows.
@@ -504,17 +504,8 @@ impl WorkerDesk for Orchard {
         let mut messages = Vec::new();
         for waiting in (phase.waiting.iter()).filter(|m| batch.ids.contains(&m.id)) {
             let mut message = show::message(waiting);
-            if message.kind == MessageKind::Check {
-                let check = phase
-                    .checks
-                    .iter()
-                    .find(|check| check.name == waiting.about);
-                if let Some(check) = check.filter(|check| !check.output.is_empty()) {
-                    message.text += &format!(
-                        "\n\nThe end of its output, on the current save:\n{}",
-                        check.output
-                    );
-                }
+            if !waiting.output.is_empty() {
+                message.text += &format!("\n\nThe end of its output:\n{}", waiting.output);
             }
             if batch.outdated.contains(&waiting.id) {
                 message.text += "\n\nThis was said about an earlier approval, so it decides \

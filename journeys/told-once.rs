@@ -388,6 +388,49 @@ async fn only_checks_on_a_current_save_run() -> Result<()> {
     Ok(())
 }
 
+/// The newer save is not checked yet, so the older result is still the newest. It keeps its own
+/// commit and output.
+#[tokio::test]
+async fn a_check_result_stays_with_its_own_commit_and_output() -> Result<()> {
+    let desk = Desk::open().await?;
+    let build = desk.phases[0].clone();
+    let worker = desk.start(0, "base").await?;
+    let on = |commit| CheckOn {
+        space: "home",
+        project: &desk.project,
+        commit,
+        name: "test",
+    };
+    let told = async || {
+        let place = desk.two.place("home", &build).await?.unwrap();
+        let task = desk.two.task("home", &place.task.unwrap()).await?.unwrap();
+        let waiting = task.phases[0].waiting.iter();
+        let told = waiting.map(|m| [&*m.text, &*m.commit, &*m.output].map(str::to_owned));
+        Ok::<_, sqlx::Error>(told.collect::<Vec<_>>())
+    };
+    desk.one.save(&worker, saving(0, "c1")).await?;
+    let first = desk.one.start_check(on("c1")).await?.unwrap();
+    let ended = desk
+        .one
+        .end_check(on("c1"), first, CheckState::Fail, "No file.");
+    assert!(ended.await?);
+    desk.one.save(&worker, saving(1, "c2")).await?;
+    let failed = ["fail", "c1", "No file."].map(str::to_owned);
+    assert_eq!(told().await?, std::slice::from_ref(&failed));
+    let second = desk.one.start_check(on("c2")).await?.unwrap();
+    assert_eq!(
+        told().await?,
+        [failed],
+        "it runs, and nobody knows how it ends"
+    );
+    let ended = desk
+        .one
+        .end_check(on("c2"), second, CheckState::Pass, "Hush.");
+    assert!(ended.await?);
+    assert_eq!(told().await?, [["pass", "c2", "Hush."].map(str::to_owned)]);
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_accepted_commit_is_owed_until_the_owner_has_it() -> Result<()> {
     let desk = Desk::open().await?;

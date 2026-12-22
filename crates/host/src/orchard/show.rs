@@ -294,7 +294,11 @@ pub fn message(message: &store::MessageView) -> Message {
             MessageKind::Interpretation,
             format!("{}\n\n{text}", message.about),
         ),
-        CHECK_CHANGED => (MessageKind::Check, format!("{}: {text}", message.about)),
+        CHECK_CHANGED => {
+            let commit = message.commit.get(..12).unwrap_or(&message.commit);
+            let text = format!("{}: {text}, on commit {commit}", message.about);
+            (MessageKind::Check, text)
+        }
         DESIGN => (
             MessageKind::Design,
             format!("The owner approved the design again. Approval {text} is the current one."),
