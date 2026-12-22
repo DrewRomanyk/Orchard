@@ -7,6 +7,11 @@ Small programs that help build Orchard, in the [extension format](../contracts/e
 | [run-checks](run-checks/main.mjs) | One check. `input` is `{"command": ["node", "scripts/check.mjs"]}`. | `check_changed`, first `running`, then `pass` or `fail`. `cancelled` if the program could not start. `output` holds the last 8,000 characters. |
 | [stack-watch](stack-watch/main.mjs) | One local branch the commit builds on. `input` is `null`. | `base_moved` if the branch has commits the revision lacks. `base_missing` if it is gone. Nothing if all is well. |
 
-**run-checks** runs the checks in order. Give it a clean git checkout of the commit, named in full. It stops with a problem, and no result, if any file differs from that commit at the start or if a check edits a file of the commit. New and ignored files that one check leaves behind can still affect the next. Set `PATH` and `HOME` for the tools the checks use. A check runs code that a worker wrote, so run this inside a sandbox.
+**run-checks is meant to run one check per call, on a freshly restored checkout, inside a sandbox.** A check runs code that a worker wrote. It has the same user and the same sandbox as run-checks, so it could attack that process directly and forge its result. Nothing in run-checks prevents that. Running one check at a time keeps it from reaching any other check. Several items in one request work, for checks you trust.
+
+- The working directory is the top of a clean git checkout of the commit, named in full. Git is trusted once, at the start. After each check, run-checks compares the type, permissions and content of every file in the commit itself. If anything differs, there is no result. An edit that a check undoes before it ends is not noticed.
+- Each check has its own process group, which is ended before the files are compared, and also when run-checks itself is stopped. A check that leaves a process outside its group with its output open gives no result. One that closes its output first is not noticed.
+- New and ignored files stay behind. A submodule with files in it is refused.
+- Set `PATH` and `HOME` for the tools the check uses.
 
 **stack-watch** reports words Orchard does not treat as facts, so they wait for a decision like a comment would. It never fetches. Run it again after a fetch or a merge.

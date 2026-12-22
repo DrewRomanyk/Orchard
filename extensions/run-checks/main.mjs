@@ -1,55 +1,75 @@
 // Each item is one check: { name, input: { command: [program, ...arguments] } }.
-// The working directory must be a clean checkout of the requested revision, and no check may
-// change a file of that commit. Otherwise a result would describe files that are not in it.
-import { execFileSync, spawn } from "node:child_process";
+// The working directory must be the top of a clean checkout of the requested revision, and no
+// check may change a file of that commit. Otherwise a result would describe other files.
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
+import { rememberCommit } from "./commit.mjs";
 
 const LONGEST_OUTPUT = 8000;
+const GUARD = fileURLToPath(new URL("./guard.mjs", import.meta.url));
 
-const { revision, items } = JSON.parse(readFileSync(0, "utf8"));
 const say = (line) => process.stdout.write(JSON.stringify(line) + "\n");
 const report = (about, value, output) => say({ about, kind: "check_changed", value, output });
 
-// The repository's own settings must not start a program here.
-const git = (...args) => execFileSync(
-  "git", ["--no-optional-locks", "-c", "core.fsmonitor=false", ...args], { encoding: "utf8" },
-).trim();
-
-function requireCommit(when, untracked) {
-  const head = git("rev-parse", "HEAD");
-  if (head !== revision) throw new Error(`${when}: this is ${head}, not ${revision}`);
-  const changed = git("status", "--porcelain", `--untracked-files=${untracked}`);
-  if (changed) throw new Error(`${when}: these files differ from ${revision}\n${changed}`);
+function commandOf({ name, input }) {
+  const command = input?.command;
+  const isWord = (part) => typeof part === "string" && part !== "";
+  if (!Array.isArray(command) || command.length === 0 || !command.every(isWord)) {
+    throw new Error(`${name}: command must be a list of words, starting with the program`);
+  }
+  return command;
 }
 
 // Standard output belongs to the reports, so a check never gets it.
-function run([program, ...args]) {
-  return new Promise((resolve) => {
-    let output = "";
-    const child = spawn(program, args, { stdio: ["ignore", "pipe", "pipe"] });
-    for (const stream of [child.stdout, child.stderr]) {
-      stream.setEncoding("utf8");
-      stream.on("data", (text) => { output = (output + text).slice(-LONGEST_OUTPUT); });
-    }
-    child.on("error", (error) => resolve({ value: "cancelled", output: error.message }));
-    child.on("exit", (code) => {
-      // Something the check left running can hold its output open. Do not wait for it.
-      const giveUp = setTimeout(() => { child.stdout.destroy(); child.stderr.destroy(); }, 1000);
-      child.on("close", () => {
-        clearTimeout(giveUp);
-        resolve({ value: code === 0 ? "pass" : "fail", output });
-      });
-    });
+async function run(command) {
+  // The guard keeps our standard error open. Whoever stops us and waits for it to close knows
+  // that the guard has ended the check as well.
+  const guard = spawn(process.execPath, [GUARD, ...command], {
+    detached: true,
+    stdio: ["ignore", "pipe", "inherit", "ipc", "pipe"],
   });
+  let output = "";
+  const streams = [guard.stdout, guard.stdio[4]];
+  for (const stream of streams) {
+    stream.setEncoding("utf8");
+    stream.on("data", (text) => { output = (output + text).slice(-LONGEST_OUTPUT); });
+  }
+  const closed = once(guard, "close");
+  // No message means that the check ended its guard too.
+  const [ending] = await Promise.race([once(guard, "message"), once(guard, "exit").then(() => [{}])]);
+  await endGroup(guard.pid);
+  const inTime = await Promise.race([closed.then(() => true), sleep(1000, false, { ref: false })]);
+  if (!inTime) throw new Error("The check left a process running that run-checks cannot stop");
+  if (ending.message) return { value: "cancelled", output: ending.message };
+  return { value: ending.code === 0 ? "pass" : "fail", output };
 }
 
-requireCommit("Before the checks", "all");
-for (const { name, input } of items) {
+async function endGroup(id) {
+  for (let tries = 0; tries < 500; tries += 1) {
+    try {
+      process.kill(-id, "SIGKILL");
+    } catch (error) {
+      if (error.code === "ESRCH") return;
+      // On macOS this means that only ended processes are left, waiting to be collected.
+      if (error.code !== "EPERM") throw error;
+    }
+    await sleep(10);
+  }
+  throw new Error("The check's processes did not end");
+}
+
+const { revision, items } = JSON.parse(readFileSync(0, "utf8"));
+const checks = items.map((item) => ({ name: item.name, command: commandOf(item) }));
+const requireSameFiles = rememberCommit(revision);
+for (const { name, command } of checks) {
   report(name, "running");
-  const { value, output } = await run(input.command);
+  const { value, output } = await run(command);
   // A check may leave new files behind, such as a report. It may not edit what was saved.
-  requireCommit(`After ${name}`, "no");
+  requireSameFiles(`After ${name}`);
   // Cutting the text may have split a character.
   report(name, value, stripVTControlCharacters(output).toWellFormed());
 }

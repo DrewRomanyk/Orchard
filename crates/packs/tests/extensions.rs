@@ -653,12 +653,6 @@ fn run_checks_gives_no_result_for_files_outside_the_commit() {
     no_result(&head, &edits, "After edits");
     no_result(&head, &pass, "Before the checks");
     repo.git(&["checkout", "-q", "first"]);
-    let commits = [(
-        "commits",
-        sh("git -c user.name=T -c user.email=t@localhost commit -q --allow-empty -m x"),
-    )];
-    no_result(&head, &commits, "After commits");
-    repo.git(&["reset", "-q", "--hard", &head]);
     let leaves = [
         ("leaves a report", sh("touch report")),
         ("good", sh("true")),
@@ -671,6 +665,204 @@ fn run_checks_gives_no_result_for_files_outside_the_commit() {
     fs::remove_file(repo.folder.path().join("report")).unwrap();
     fs::write(repo.folder.path().join("untracked"), "").unwrap();
     no_result(&head, &pass, "untracked");
+}
+
+/// Whatever a check does to git's own files, an edit is found.
+#[test]
+fn run_checks_finds_an_edit_that_git_was_told_to_hide() {
+    let assume = "git update-index --assume-unchanged first";
+    let more = "echo more >> first";
+    for (name, script) in [
+        ("assume unchanged", format!("{more}; {assume}")),
+        (
+            "skip worktree",
+            format!("{more}; git update-index --skip-worktree first"),
+        ),
+        (
+            "another worktree",
+            format!(
+                "mkdir .git/away; cp -R first folder .git/away; {more}
+                git config core.worktree \"$PWD/.git/away\""
+            ),
+        ),
+        (
+            "a filter",
+            format!(
+                "{more}; echo 'first filter=x' > .git/info/attributes
+                git config filter.x.clean 'touch .git/filter-ran; printf first'"
+            ),
+        ),
+        (
+            "the mode",
+            "git config core.filemode false; chmod +x first".into(),
+        ),
+        (
+            "a link to the same text",
+            format!("{assume}; mv first .git/first; ln -s .git/first first"),
+        ),
+        ("no file", format!("{assume}; rm first")),
+        (
+            "a pipe in its place",
+            format!("{assume}; rm first; mkfifo first"),
+        ),
+        (
+            "a linked folder",
+            "git update-index --assume-unchanged folder/second
+            mv folder .git/folder; ln -s .git/folder folder"
+                .into(),
+        ),
+        ("no git at all", format!("{more}; rm -rf .git")),
+    ] {
+        let repo = Repo::new();
+        fs::create_dir(repo.folder.path().join("folder")).unwrap();
+        let head = repo.commit("folder/second");
+        let problem = repo.run("run-checks", &head, &[(name, sh(&script))]).1;
+        let problem = problem.expect_err(name);
+        assert!(
+            matches!(problem.why, Why::Crashed(_)),
+            "{name}: {problem:?}"
+        );
+        let expected = format!("After {name}");
+        assert!(problem.log.contains(&expected), "{name}: {}", problem.log);
+        assert!(!repo.folder.path().join(".git/filter-ran").exists());
+    }
+}
+
+#[test]
+fn run_checks_ends_everything_a_check_started_before_going_on() {
+    let repo = Repo::new();
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    let meddles = "
+        (trap '' TERM HUP; while :; do echo bad > first; sleep 0.1; printf first > first; sleep 0.1; done) &
+        echo $! > .git/child; sleep 0.05; printf first > first";
+    let watches = "
+        kill -0 $(cat .git/child) && exit 1
+        for i in 1 2 3 4 5 6 7 8 9 10; do test \"$(cat first)\" = first || exit 1; sleep 0.05; done";
+    let items = [("meddles", sh(meddles)), ("watches", sh(watches))];
+    // The first check may be caught in the act. It must never reach the second.
+    let (heard, result) = repo.run("run-checks", &head, &items);
+    let child = fs::read_to_string(repo.folder.path().join(".git/child")).unwrap();
+    assert!(!is_running(child.trim()));
+    match result {
+        Ok(seen) => assert_eq!(values(&seen), [("meddles", "pass"), ("watches", "pass")]),
+        Err(problem) => {
+            assert!(problem.log.contains("After meddles"), "{problem:?}");
+            assert_eq!(heard, ["meddles running"]);
+        }
+    }
+}
+
+#[test]
+fn a_check_does_not_outlive_run_checks() {
+    let repo = Repo::new();
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    let pids = repo.folder.path().join(".git/pids");
+    let hangs =
+        "trap '' TERM HUP INT; sleep 300 & echo $$ $! > .git/new; mv .git/new .git/pids; wait";
+    let stop = AtomicBool::new(false);
+    let extension = Extension::load(&repository().join("extensions/run-checks")).unwrap();
+    let job = Job {
+        folder: repo.folder.path(),
+        request: &request(&head, &[("hangs", sh(hangs))]),
+        wrapper: &[],
+        env: &[path()],
+        stop: &stop,
+    };
+    let result = thread::scope(|scope| {
+        scope.spawn(|| {
+            let give_up = Instant::now() + Duration::from_secs(20);
+            while !pids.exists() && Instant::now() < give_up {
+                thread::sleep(Duration::from_millis(10));
+            }
+            stop.store(true, Ordering::Relaxed);
+        });
+        extension.run(&job, &mut |_| {})
+    });
+    assert_eq!(result.unwrap_err().why, Why::Stopped);
+    let pids = fs::read_to_string(pids).unwrap();
+    assert_eq!(pids.split_whitespace().count(), 2);
+    for pid in pids.split_whitespace() {
+        assert!(ends(pid), "process {pid} is still there");
+    }
+}
+
+/// Stopped while the check is only just starting.
+#[test]
+fn a_check_does_not_begin_after_run_checks_was_stopped() {
+    let extension = Extension::load(&repository().join("extensions/run-checks")).unwrap();
+    for _ in 0..3 {
+        let repo = Repo::new();
+        let head = repo.git(&["rev-parse", "HEAD"]);
+        let stop = AtomicBool::new(false);
+        let job = Job {
+            folder: repo.folder.path(),
+            request: &request(&head, &[("late", sh("sleep 0.4; touch .git/late"))]),
+            wrapper: &[],
+            env: &[path()],
+            stop: &stop,
+        };
+        let result = extension.run(&job, &mut |_| stop.store(true, Ordering::Relaxed));
+        assert_eq!(result.unwrap_err().why, Why::Stopped);
+        thread::sleep(Duration::from_millis(800));
+        assert!(!repo.folder.path().join(".git/late").exists());
+    }
+}
+
+#[test]
+fn run_checks_survives_a_check_that_signals_its_group_and_reports_one_that_escapes() {
+    let repo = Repo::new();
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    for script in ["kill 0; sleep 5", "kill -9 0; sleep 5"] {
+        let seen = repo.run("run-checks", &head, &[("one", sh(script))]).1;
+        assert_eq!(values(&seen.unwrap()), [("one", "fail")], "{script}");
+    }
+    let escapes = r#"require("child_process").spawn("sleep", ["6"],
+        { detached: true, stdio: ["ignore", "inherit", "ignore"] }).unref()"#;
+    let escapes = json!({"command": ["node", "-e", escapes]});
+    let problem = repo.run("run-checks", &head, &[("one", escapes)]).1;
+    let problem = problem.unwrap_err();
+    assert!(problem.log.contains("cannot stop"), "{problem:?}");
+}
+
+#[test]
+fn run_checks_refuses_a_command_that_is_not_a_list_of_words() {
+    let repo = Repo::new();
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    for command in [
+        json!("true"),
+        json!([]),
+        json!([""]),
+        json!(["true", ""]),
+        json!(["true", 1]),
+        Value::Null,
+    ] {
+        let items = [
+            ("good", sh("touch .git/started")),
+            ("bad", json!({ "command": command })),
+        ];
+        let (heard, result) = repo.run("run-checks", &head, &items);
+        let problem = result.unwrap_err();
+        assert!(problem.log.contains("bad: command"), "{}", problem.log);
+        assert_eq!(heard.len(), 0, "{command}");
+        assert!(!repo.folder.path().join(".git/started").exists());
+    }
+}
+
+/// How the Host uses it.
+#[test]
+fn run_checks_runs_a_single_check() {
+    let repo = Repo::new();
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    for (script, expected) in [
+        ("echo hi; test -f first", "pass"),
+        ("echo hi; false", "fail"),
+    ] {
+        let (heard, result) = repo.run("run-checks", &head, &[("only", sh(script))]);
+        let result = result.unwrap();
+        assert_eq!(heard, ["only running"]);
+        assert_eq!(values(&result), [("only", expected)]);
+        assert_eq!(result.reports[0].output.as_deref(), Some("hi\n"));
+    }
 }
 
 #[test]
