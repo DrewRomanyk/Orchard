@@ -1,5 +1,8 @@
 //! Work survives its worker. Cases named in the slice 1 plan, each over two real connections.
 
+mod older_store;
+
+use older_store::Host;
 use orchard_core::{
     Budget, ExecutionRoute, RoutePolicy, Subscription,
     delivery::Interest,
@@ -8,7 +11,7 @@ use orchard_core::{
 use orchard_store::{
     Act, ActionOutcome, Change, Head, Progress,
     Reach::{HostOnly, OwnLogins},
-    Recorded, Replaced, Saved, Store, Watch, Who, Worker,
+    Recorded, Refusal, Replaced, Saved, Store, Tap, Tapped, Watch, Who, Worker,
 };
 use sqlx::Result;
 use std::{
@@ -24,8 +27,8 @@ use std::{
 
 /// Two independent connections to one file, as two processes would have.
 struct Hosts {
-    one: Store,
-    two: Store,
+    one: Host,
+    two: Host,
     _dir: tempfile::TempDir,
 }
 
@@ -34,8 +37,8 @@ impl Hosts {
         let dir = tempfile::tempdir()?;
         let db = dir.path().join("orchard.db");
         Ok(Self {
-            one: Store::open(&db).await?,
-            two: Store::open(&db).await?,
+            one: Host::open(&db).await?,
+            two: Host::open(&db).await?,
             _dir: dir,
         })
     }
@@ -64,11 +67,11 @@ fn all(kinds: &[&str]) -> Vec<Interest> {
     kinds.iter().map(|kind| Interest::all(kind)).collect()
 }
 
-async fn watch(host: &Store, phase: &str, kinds: &[&str], cursor: Option<i64>) -> Result<Watch> {
+async fn watch(host: &Host, phase: &str, kinds: &[&str], cursor: Option<i64>) -> Result<Watch> {
     host.watch("home", phase, "pr-b", &all(kinds), cursor).await
 }
 
-async fn kinds(host: &Store, phase: &str) -> Result<Vec<String>> {
+async fn kinds(host: &Host, phase: &str) -> Result<Vec<String>> {
     let waiting = host.waiting("home", phase).await?;
     Ok(waiting.into_iter().map(|d| d.kind).collect())
 }
@@ -101,6 +104,9 @@ async fn an_unknown_cursor_sends_the_current_state() -> Result<()> {
         assert_eq!(waiting.len(), 1);
         assert_eq!((&*waiting[0].kind, &*waiting[0].revision), ("resync", "h2"));
     }
+    // Those were for one phase each. Another one that starts from the beginning gets none.
+    watch(&hosts.one, "late", &["resync"], Some(0)).await?;
+    assert_eq!(kinds(&hosts.two, "late").await?, Vec::<String>::new());
     Ok(())
 }
 
@@ -307,6 +313,7 @@ async fn a_connector_cannot_claim_what_only_the_host_decides() -> Result<()> {
 #[tokio::test]
 async fn two_schedulers_start_one_worker() -> Result<()> {
     let hosts = Hosts::open().await?;
+    hosts.one.ready("home", "verify").await?;
     let (a, b) = tokio::try_join!(
         hosts.one.start("home", "verify", HostOnly),
         hosts.two.start("home", "verify", HostOnly)
@@ -382,6 +389,7 @@ async fn a_worker_gets_one_digest_for_its_own_phase() -> Result<()> {
     assert_eq!(batch.ids.len(), 2);
     assert_eq!(batch.digest.len(), 1);
     assert_eq!(batch.digest[0].values, ["fail", "pass"]);
+    assert_eq!(batch.digest[0].ids, batch.ids);
     assert_eq!(batch.digest[0].connection.as_deref(), Some("github"));
 
     let named = Change {
@@ -407,7 +415,7 @@ async fn a_worker_gets_one_digest_for_its_own_phase() -> Result<()> {
 }
 
 /// A worker holding one message, about an artifact only its phase watches.
-async fn busy(host: &Store, phase: &str) -> Result<(Worker, Vec<i64>)> {
+async fn busy(host: &Host, phase: &str) -> Result<(Worker, Vec<i64>)> {
     host.watch("home", phase, phase, &all(&["merged"]), Some(0))
         .await?;
     host.record(change(phase, phase, "merged")).await?;
@@ -434,19 +442,26 @@ async fn cut_short<T>(pauses: usize, work: impl Future<Output = T>) -> Option<T>
 #[tokio::test]
 async fn a_worker_cannot_handle_another_phases_message() -> Result<()> {
     let hosts = Hosts::open().await?;
-    watch(&hosts.one, "a", &["merged"], Some(0)).await?;
-    let a = hosts.one.start("home", "a", HostOnly).await?.unwrap();
-    let (b, ids) = busy(&hosts.one, "b").await?;
+    let (a, _) = busy(&hosts.one, "a").await?;
+    hosts.one.record(change("more", "a", "merged")).await?;
     let own = hosts.one.lease(&a, on(CLAUDE)).await?.unwrap().ids;
-    let mixed = [own.clone(), ids.clone()].concat();
-    for wrong in [&ids, &mixed, &vec![999]] {
+    let (b, ids) = busy(&hosts.one, "b").await?;
+    assert_eq!((own.len(), ids.len()), (2, 1));
+    // The first IDs in the last two are its own, and still nothing of them may count.
+    for wrong in [&ids[..], &[999], &[own[0], ids[0]], &[own[0], own[1], 999]] {
         assert_eq!(
             hosts.two.save(&a, 0, "x", wrong).await?,
             Progress::NotHanded
         );
+        assert_eq!(hosts.two.latest_save("home", "a").await?, None);
+        assert_eq!(hosts.two.lease(&a, on(CLAUDE)).await?.unwrap().ids, own);
     }
-    assert_eq!(hosts.two.latest_save("home", "a").await?, None);
-    assert_eq!(hosts.two.lease(&a, on(CLAUDE)).await?.unwrap().ids, own);
+    assert_eq!(hosts.two.save(&a, 0, "x", &own).await?, Progress::Saved(1));
+    assert_eq!(
+        take_all(&hosts.one, &a).await?,
+        0,
+        "each of them is handled"
+    );
     assert_eq!(hosts.two.lease(&b, on(CLAUDE)).await?.unwrap().ids, ids);
     Ok(())
 }
@@ -490,13 +505,18 @@ async fn a_late_or_repeated_save_cannot_undo_a_newer_one() -> Result<()> {
         (1, "after", &[]),
         (3, "skipped one", &[]),
         (-1, "before", &[]),
+        (i64::MAX, "before", &[]),
+        (i64::MIN, "before", &[]),
     ] {
         assert_eq!(save(after, files, handled).await?, Progress::OutOfOrder);
     }
     assert_eq!(save(2, "again", &ids).await?, Progress::NotHanded);
     let latest = hosts.two.latest_save("home", "verify").await?;
     assert_eq!(latest, Some((2, "after".into())));
-    assert_eq!(hosts.two.lease(&worker, on(CLAUDE)).await?.unwrap().ids, []);
+    assert_eq!(
+        hosts.two.lease(&worker, on(CLAUDE)).await?.unwrap().ids,
+        [0_i64; 0]
+    );
 
     hosts.two.fence(&worker).await?;
     assert_eq!(save(2, "too late", &[]).await?, Progress::Fenced);
@@ -540,7 +560,12 @@ async fn an_action_is_sent_once_however_often_it_is_asked_for() -> Result<()> {
     hosts.one.grant("home", "verify", "review").await?;
     for (kind, content) in [("comment", "One more thing"), ("review", "LGTM")] {
         let other = hosts.one.act(&worker, kind, content).await?;
-        assert!(matches!(other, Act::Send(new) if new != id), "{kind}");
+        let Act::Send(new) = other else {
+            panic!("{kind}: {other:?}")
+        };
+        assert_ne!(new, id, "{kind}");
+        let landed = ActionOutcome::Landed("c-2");
+        assert!(hosts.two.settle("home", new, landed).await?);
     }
     Ok(())
 }
@@ -558,7 +583,8 @@ async fn only_proof_that_it_never_happened_allows_sending_again() -> Result<()> 
         .two
         .settle("home", id, ActionOutcome::NeverLanded)
         .await?;
-    hosts.two.revoke("home", "verify", "comment").await?;
+    let revoked = hosts.two.revoke(tap("r1"), "verify", "comment").await?;
+    assert_eq!(revoked, Tapped::Done(()));
     assert_eq!(ask("a").await?, Act::NoGrant);
     hosts.two.grant("home", "verify", "comment").await?;
     let Act::Send(id) = ask("a").await? else {
@@ -580,6 +606,79 @@ async fn only_proof_that_it_never_happened_allows_sending_again() -> Result<()> 
     Ok(())
 }
 
+/// The owner's tap as a client sends it, with an ID of its own.
+fn tap(request: &str) -> Tap<'_> {
+    Tap {
+        space: "home",
+        owner: "drew",
+        request,
+    }
+}
+
+#[tokio::test]
+async fn a_late_repeat_cannot_bring_back_a_revoked_permission() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let (worker, _) = busy(&hosts.one, "verify").await?;
+    let grant = |request| Store::grant(&hosts.one, tap(request), "verify", "comment");
+    assert_eq!(grant("g1").await?, Tapped::Done(()));
+    let revoke = |request| hosts.two.revoke(tap(request), "verify", "comment");
+    assert_eq!(revoke("r1").await?, Tapped::Done(()));
+    let repeated = Tapped::Repeat("verify".into());
+    assert_eq!(grant("g1").await?, repeated);
+    let act = || hosts.one.act(&worker, "comment", "x");
+    assert_eq!(act().await?, Act::NoGrant);
+    // A new tap grants it again, and a late repeat of the old revoke leaves that alone.
+    assert_eq!(grant("g2").await?, Tapped::Done(()));
+    assert_eq!(revoke("r1").await?, repeated);
+    assert!(matches!(act().await?, Act::Send(_)));
+    let nowhere = Store::grant(&hosts.one, tap("g3"), "nowhere", "comment");
+    assert_eq!(nowhere.await?, Tapped::Refused(Refusal::Missing));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unknown_result_is_found_before_anything_new_is_sent() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    for (space, phase) in [("home", "verify"), ("home", "merge"), ("work", "verify")] {
+        for kind in ["comment", "review"] {
+            hosts.one.grant(space, phase, kind).await?;
+        }
+    }
+    let worker = hosts.one.start("home", "verify", HostOnly).await?.unwrap();
+    let act = |kind, content| hosts.two.act(&worker, kind, content);
+    let Act::Send(first) = act("comment", "a").await? else {
+        panic!("not sent")
+    };
+    for (kind, content) in [("comment", "b"), ("review", "a")] {
+        assert_eq!(act(kind, content).await?, Act::OutcomeFirst);
+    }
+    assert_eq!(act("release", "a").await?, Act::NoGrant);
+    assert_eq!(act("comment", "a").await?, Act::Unknown(first), "a repeat");
+    // Other phases do not wait for this one.
+    for (space, phase) in [("home", "merge"), ("work", "verify")] {
+        let other = hosts.one.start(space, phase, HostOnly).await?.unwrap();
+        let sent = hosts.one.act(&other, "comment", "b").await?;
+        assert!(matches!(sent, Act::Send(_)), "{space} {phase}");
+    }
+    let never = ActionOutcome::NeverLanded;
+    hosts.one.settle("home", first, never).await?;
+    let Act::Send(second) = act("comment", "b").await? else {
+        panic!("not sent")
+    };
+    // The first may be sent again now, but not while the second is unknown.
+    assert_eq!(act("comment", "a").await?, Act::OutcomeFirst);
+    let landed = ActionOutcome::Landed("c-1");
+    hosts.one.settle("home", second, landed).await?;
+    assert!(matches!(act("comment", "a").await?, Act::Send(_)));
+    let known = Act::Landed(second, "c-1".into());
+    assert_eq!(
+        act("comment", "b").await?,
+        known,
+        "even while one is unknown"
+    );
+    Ok(())
+}
+
 /// A fence or a revoked grant wins only if it lands before the action is marked sent.
 #[tokio::test]
 async fn marking_an_action_sent_is_the_point_of_no_return() -> Result<()> {
@@ -593,7 +692,8 @@ async fn marking_an_action_sent_is_the_point_of_no_return() -> Result<()> {
             hosts.two.fence(&worker).await?;
             Act::Fenced
         } else {
-            assert!(hosts.two.revoke("home", phase, "comment").await?);
+            let revoked = hosts.two.revoke(tap("r1"), phase, "comment").await?;
+            assert_eq!(revoked, Tapped::Done(()));
             Act::NoGrant
         };
         assert_eq!(hosts.one.act(&worker, "comment", "after").await?, refused);
@@ -677,7 +777,7 @@ fn on(route: ExecutionRoute) -> RoutePolicy {
 const CLAUDE: ExecutionRoute = ExecutionRoute::PersonalSubscription(Subscription::Claude);
 const CHATGPT: ExecutionRoute = ExecutionRoute::PersonalSubscription(Subscription::ChatGpt);
 
-async fn replace(host: &Store, old: &Worker) -> Result<Replaced> {
+async fn replace(host: &Host, old: &Worker) -> Result<Replaced> {
     host.replace(old, Asker::Owner, on(CLAUDE), HostOnly).await
 }
 
@@ -768,7 +868,10 @@ async fn the_next_worker_continues_from_the_last_save() -> Result<()> {
         panic!("not replaced")
     };
     assert_eq!(save, Some((2, "two".into())));
-    assert_eq!(hosts.two.lease(&second, on(CLAUDE)).await?.unwrap().ids, []);
+    assert_eq!(
+        hosts.two.lease(&second, on(CLAUDE)).await?.unwrap().ids,
+        [0_i64; 0]
+    );
     // The same words from another worker are not a repeat of the first one's save.
     let stale = hosts.two.save(&second, 0, "one", &[]).await?;
     assert_eq!(stale, Progress::OutOfOrder);
@@ -861,7 +964,7 @@ async fn a_crash_during_a_handoff_leaves_one_worker_and_every_message() -> Resul
                 generation: old.generation + 1,
                 ..old
             },
-            Replaced::Blocked(why) => panic!("{why:?} after {pauses} pauses"),
+            other => panic!("{other:?} after {pauses} pauses"),
         };
         let batch = hosts.two.lease(&new, on(CLAUDE)).await?;
         assert_eq!(batch.unwrap().ids, ids, "cut after {pauses} pauses");
@@ -907,6 +1010,8 @@ async fn a_late_result_belongs_to_the_send_it_came_from() -> Result<()> {
         host.act(&worker, "comment", "x").await?,
         Act::Unknown(second)
     );
+    let landed = ActionOutcome::Landed("c-1");
+    assert!(host.settle("home", second, landed).await?);
     let Act::Send(other) = host.act(&worker, "comment", "y").await? else {
         panic!("not sent")
     };
@@ -920,6 +1025,7 @@ async fn a_late_result_belongs_to_the_send_it_came_from() -> Result<()> {
 #[tokio::test]
 async fn a_worker_exists_only_if_its_start_was_saved() -> Result<()> {
     let hosts = Hosts::open().await?;
+    hosts.one.ready("home", "verify").await?;
     let raw = sqlx::SqlitePool::connect(&format!(
         "sqlite://{}",
         hosts._dir.path().join("orchard.db").display()
@@ -933,7 +1039,7 @@ async fn a_worker_exists_only_if_its_start_was_saved() -> Result<()> {
     )
     .execute(&raw)
     .await?;
-    let start = |host| Store::start(host, "home", "verify", HostOnly);
+    let start = |host| Host::start(host, "home", "verify", HostOnly);
     let failed = start(&hosts.one).await;
     assert!(failed.is_err(), "{failed:?}");
     sqlx::raw_sql("DROP TRIGGER full").execute(&raw).await?;
@@ -952,7 +1058,6 @@ async fn a_restarted_host_finds_its_worker_and_its_unknown_actions() -> Result<(
         hosts.one.grant(space, phase, "comment").await?;
         let worker = hosts.two.holder(space, phase).await?.unwrap();
         hosts.one.act(&worker, "comment", phase).await?;
-        hosts.one.act(&worker, "comment", "second").await?;
     }
     for (space, phase) in phases {
         let worker = hosts.two.holder(space, phase).await?.unwrap();
@@ -963,7 +1068,7 @@ async fn a_restarted_host_finds_its_worker_and_its_unknown_actions() -> Result<(
         );
         let unknown = hosts.two.unknown(space, phase).await?;
         let contents: Vec<_> = unknown.iter().map(|(_, _, content)| &**content).collect();
-        assert_eq!(contents, [phase, "second"], "{space}");
+        assert_eq!(contents, [phase], "{space}");
         for (id, kind, _) in unknown {
             assert_eq!(kind, "comment");
             let landed = ActionOutcome::Landed("c-1");
@@ -985,7 +1090,7 @@ fn comment<'a>(delivery: &'a str, author: &'a str) -> Change<'a> {
 }
 
 /// How many changes wait for the owner, and how many for the worker.
-async fn queues(host: &Store, phase: &str) -> Result<(usize, usize)> {
+async fn queues(host: &Host, phase: &str) -> Result<(usize, usize)> {
     let held = host.held("home", phase).await?.len();
     Ok((held, host.waiting("home", phase).await?.len()))
 }
@@ -1036,13 +1141,13 @@ async fn one_tap_sends_what_was_shown_and_nothing_newer() -> Result<()> {
     Ok(())
 }
 
-async fn take_all(host: &Store, worker: &Worker) -> Result<usize> {
+async fn take_all(host: &Host, worker: &Worker) -> Result<usize> {
     let batch = host.lease(worker, on(CLAUDE)).await?;
     Ok(batch.unwrap().ids.len())
 }
 
 /// How many comments a new lease hands over that the worker did not have yet.
-async fn take(host: &Store, worker: &Worker, policy: RoutePolicy) -> Result<usize> {
+async fn take(host: &Host, worker: &Worker, policy: RoutePolicy) -> Result<usize> {
     let before = host.held("home", &worker.phase).await?.len();
     host.lease(worker, policy).await?.unwrap();
     Ok(before - host.held("home", &worker.phase).await?.len())
@@ -1090,7 +1195,10 @@ async fn only_chosen_people_send_themselves_and_never_on_claude() -> Result<()> 
         ..on(CHATGPT)
     };
     for policy in [on(CLAUDE), ask_me, no_budget] {
-        assert_eq!(host.sends_itself("home", "verify", policy).await?, []);
+        assert_eq!(
+            host.sends_itself("home", "verify", policy).await?,
+            [0_i64; 0]
+        );
         assert_eq!(take(host, &worker, policy).await?, 0);
     }
     let ready = hosts
@@ -1286,7 +1394,7 @@ async fn everyone_can_be_chosen_but_only_on_purpose() -> Result<()> {
         budget: Budget::NoLimit,
         ..on(route)
     };
-    assert_eq!(ready(no_limit(CLAUDE)).await?, []);
+    assert_eq!(ready(no_limit(CLAUDE)).await?, [0_i64; 0]);
     let both = ready(no_limit(CHATGPT)).await?;
     assert_eq!(both.len(), 2, "Sam is covered twice and sent once");
     host.unchoose("home", "github", Who::Account("")).await?;
@@ -1322,6 +1430,7 @@ async fn looking_up_unknown_actions_waits_for_a_cancelled_call() -> Result<()> {
     let hosts = Hosts::open().await?;
     for pauses in 0..200 {
         let phase = format!("p{pauses}");
+        hosts.one.ready("home", &phase).await?;
         cut_short(pauses, hosts.one.start("home", &phase, HostOnly)).await;
         let worker = match hosts.two.holder("home", &phase).await? {
             Some(worker) => worker,

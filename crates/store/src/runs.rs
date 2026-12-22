@@ -1,0 +1,256 @@
+use orchard_core::lead::Skip;
+use sqlx::{Result, SqliteConnection};
+
+use crate::{
+    Store,
+    commands::{Refusal, Tap, Tapped},
+    leads::{Which, hand_up},
+    values::{PhaseFacts, first, json, one_line},
+    workers::Worker,
+};
+
+/// A log line longer than this is cut.
+const LOG_BYTES: usize = 4000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ending {
+    /// It proposed a result, or a Lead handled its questions.
+    Finished,
+    Asked,
+    /// Someone stopped it.
+    Stopped,
+    Failed,
+    /// The Host does not know, for example because it was not running.
+    Lost,
+}
+
+const ENDINGS: [(Ending, &str); 5] = [
+    (Ending::Finished, "finished"),
+    (Ending::Asked, "asked"),
+    (Ending::Stopped, "stopped"),
+    (Ending::Failed, "failed"),
+    (Ending::Lost, "lost"),
+];
+
+impl Ending {
+    pub(crate) fn name(self) -> &'static str {
+        let found = ENDINGS.iter().find(|(known, _)| *known == self);
+        found.expect("every ending is listed").1
+    }
+
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        let found = ENDINGS.iter().find(|(_, known)| *known == name);
+        found.map(|(ending, _)| *ending)
+    }
+}
+
+/// A process group with its start time, because the system reuses the number.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Process {
+    pub group: i64,
+    pub started: String,
+}
+
+/// Edits a worker left after its last save.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetAside {
+    pub reference: String,
+    pub files: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogKind {
+    Said,
+    Ran,
+    Edited,
+    Orchard,
+    Problem,
+}
+
+const LOG_KINDS: [(LogKind, &str); 5] = [
+    (LogKind::Said, "said"),
+    (LogKind::Ran, "ran"),
+    (LogKind::Edited, "edited"),
+    (LogKind::Orchard, "orchard"),
+    (LogKind::Problem, "problem"),
+];
+
+impl LogKind {
+    fn name(self) -> &'static str {
+        let found = LOG_KINDS.iter().find(|(known, _)| *known == self);
+        found.expect("every kind is listed").1
+    }
+
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        let found = LOG_KINDS.iter().find(|(_, known)| *known == name);
+        found.map(|(kind, _)| *kind)
+    }
+}
+
+impl Store {
+    /// Record the process of a worker before telling it to go. Without a true answer, do not let
+    /// it go: it was fenced meanwhile, or another process is already recorded.
+    pub async fn record_process(&self, worker: &Worker, process: &Process) -> Result<bool> {
+        let recorded = sqlx::query(
+            "UPDATE runs SET process_group=?1, process_started=?2
+            WHERE space=?3 AND phase=?4 AND generation=?5
+            AND (process_group IS NULL OR (process_group=?1 AND process_started=?2))
+            AND EXISTS (SELECT 1 FROM workers w WHERE w.space=?3 AND w.phase=?4
+                AND w.generation=?5 AND w.state='active')",
+        )
+        .bind(process.group)
+        .bind(&process.started)
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .execute(&self.0)
+        .await?;
+        Ok(recorded.rows_affected() == 1)
+    }
+
+    /// The owner stops a worker, of a phase or a Lead. It can do nothing more from here on. The
+    /// Host still has to end its process, then call [`Store::end_run`] and
+    /// [`Store::confirm_stopped`].
+    pub async fn stop(&self, tap: Tap<'_>, phase: &str, generation: i64) -> Result<Tapped<Worker>> {
+        let what = json(&("stop", phase, generation));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+            return Ok(earlier.into());
+        }
+        let Some(facts) = PhaseFacts::read(&mut tx, tap.space, phase).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        let worker = Worker {
+            space: tap.space.into(),
+            phase: phase.into(),
+            generation,
+        };
+        if !fence(&mut tx, &worker).await? {
+            return Ok(Refusal::Outdated.into());
+        }
+        tap.record(&mut tx, &what, phase, Some(&facts.project))
+            .await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(worker))
+    }
+
+    /// Record how a run ended, and fence the worker if nothing else did. The first ending holds,
+    /// so false means there was one. This does not say that its process is gone.
+    ///
+    /// `limited_until` is when a usage limit resets, in Unix seconds. A Lead that ended in any
+    /// way but normally gives its open questions to the owner.
+    pub async fn end_run(
+        &self,
+        worker: &Worker,
+        ending: Ending,
+        detail: &str,
+        limited_until: Option<i64>,
+    ) -> Result<bool> {
+        let mut tx = self.write().await?;
+        let ended = close_run(&mut tx, worker, ending, detail, limited_until).await?;
+        tx.commit().await?;
+        Ok(ended)
+    }
+
+    /// Record what the Host found after the worker's last save, once nothing of it is running.
+    /// `None` means there was nothing. False means it may still run or this was recorded before.
+    pub async fn set_aside(&self, worker: &Worker, found: Option<&SetAside>) -> Result<bool> {
+        let recorded = sqlx::query(
+            "UPDATE runs SET aside_ref=?1, aside_files=?2
+            WHERE space=?3 AND phase=?4 AND generation=?5 AND aside_files IS NULL
+            AND EXISTS (SELECT 1 FROM workers w WHERE w.space=?3 AND w.phase=?4
+                AND w.generation=?5 AND w.stopped=1)",
+        )
+        .bind(found.map(|found| &found.reference))
+        .bind(found.map_or(0, |found| found.files))
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .execute(&self.0)
+        .await?;
+        Ok(recorded.rows_affected() == 1)
+    }
+
+    /// Add lines to a phase's log and return the number of the last one. A worker that ended can
+    /// still have output on its way.
+    pub async fn log(&self, worker: &Worker, lines: &[(LogKind, &str)]) -> Result<i64> {
+        let mut tx = self.write().await?;
+        let mut n: i64 = sqlx::query_scalar(
+            "SELECT coalesce(max(n),0) FROM log_lines WHERE space=? AND phase=?",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .fetch_one(&mut *tx)
+        .await?;
+        for (kind, text) in lines {
+            n += 1;
+            let shown = first(text, LOG_BYTES);
+            let cut = if shown.len() < text.len() { "…" } else { "" };
+            sqlx::query(
+                "INSERT INTO log_lines(space,phase,n,generation,kind,text) VALUES (?,?,?,?,?,?)",
+            )
+            .bind(&worker.space)
+            .bind(&worker.phase)
+            .bind(n)
+            .bind(worker.generation)
+            .bind(kind.name())
+            .bind(format!("{shown}{cut}"))
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(n)
+    }
+}
+
+pub(crate) async fn fence(tx: &mut SqliteConnection, worker: &Worker) -> Result<bool> {
+    let fenced = sqlx::query(
+        "UPDATE workers SET state='fenced'
+        WHERE space=? AND phase=? AND generation=? AND state='active'",
+    )
+    .bind(&worker.space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .execute(tx)
+    .await?;
+    Ok(fenced.rows_affected() == 1)
+}
+
+/// See [`Store::end_run`]. Asking and finishing do this in the transaction that saves.
+pub(crate) async fn close_run(
+    tx: &mut SqliteConnection,
+    worker: &Worker,
+    ending: Ending,
+    detail: &str,
+    limited_until: Option<i64>,
+) -> Result<bool> {
+    fence(tx, worker).await?;
+    let ended = sqlx::query(
+        "UPDATE runs SET ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), ending=?, detail=?,
+        limited_until=? WHERE space=? AND phase=? AND generation=? AND ending IS NULL",
+    )
+    .bind(ending.name())
+    .bind(one_line(detail))
+    .bind(limited_until)
+    .bind(&worker.space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .execute(&mut *tx)
+    .await?;
+    if ended.rows_affected() == 0 {
+        return Ok(false);
+    }
+    let facts = PhaseFacts::read(tx, &worker.space, &worker.phase).await?;
+    // The end of an older run says nothing about questions the next Lead has.
+    let leads = facts.filter(|f| f.task.is_none() && f.generation == worker.generation);
+    if let Some(facts) = leads {
+        // A normal end leaves the questions it never took for the next run.
+        let (which, why) = if ending == Ending::Finished {
+            (Which::Taken, Skip::NotHandled)
+        } else {
+            (Which::All, Skip::NotHandled)
+        };
+        hand_up(tx, &worker.space, &facts.project, which, why).await?;
+    }
+    Ok(true)
+}

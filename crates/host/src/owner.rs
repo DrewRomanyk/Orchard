@@ -191,6 +191,7 @@ async fn events<D: OwnerDesk>(
         feed: app.feed,
         cursor: cursor.map(String::from),
         visitor,
+        stopping: app.stopping,
         beat,
         _place: place,
     };
@@ -208,6 +209,7 @@ struct Page {
     news: watch::Receiver<u64>,
     cursor: Option<String>,
     visitor: Visitor,
+    stopping: watch::Receiver<bool>,
     beat: Interval,
     _place: OwnedSemaphorePermit,
 }
@@ -218,7 +220,7 @@ impl Page {
     async fn next(mut self) -> Option<(Result<String, Infallible>, Self)> {
         let mut beat = false;
         loop {
-            if self.visitor.is_over() {
+            if self.visitor.is_over() || *self.stopping.borrow() {
                 return None;
             }
             self.news.mark_unchanged();
@@ -233,6 +235,7 @@ impl Page {
             }
             tokio::select! {
                 () = self.visitor.ended() => {}
+                _ = self.stopping.changed() => {}
                 _ = self.news.changed() => {}
                 _ = self.beat.tick() => beat = true,
             }

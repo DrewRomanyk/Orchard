@@ -70,7 +70,7 @@ impl Store {
         if policy.evaluate(Trigger::OwnerRequest) != Disposition::EligibleForDispatch {
             return Ok(0);
         }
-        let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.write().await?;
         let mut sent = 0;
         for id in shown {
             sent += sqlx::query(

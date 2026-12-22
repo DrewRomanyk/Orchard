@@ -8,15 +8,16 @@ use axum::{
     extract::{FromRequest, Request, State},
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header},
     middleware::Next,
-    response::{IntoResponse, Response},
+    response::{Html, IntoResponse, Response},
 };
 use serde::de::DeserializeOwned;
 
 use crate::{
     desk::WorkerDesk,
     door::Visitor,
+    proof::Asked,
     secret::hash,
-    server::App,
+    server::{App, own_name},
     types::{Problem, Refusal},
 };
 
@@ -63,20 +64,27 @@ fn forbidden(message: &str) -> Refusal {
 }
 
 pub fn is_operation(path: &str) -> bool {
-    ["/api", "/worker"].iter().any(|prefix| {
-        path.strip_prefix(prefix)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-    })
+    is_under(path, "/api") || is_under(path, "/worker")
+}
+
+fn is_under(path: &str, prefix: &str) -> bool {
+    path.strip_prefix(prefix)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 pub async fn everything<D>(State(app): State<App<D>>, request: Request, next: Next) -> Response {
-    let operation = is_operation(request.uri().path());
-    let mut response = match local_name(&request, app.port) {
-        Ok(_) => next.run(request).await,
-        Err(refusal) => refusal.into_response(),
+    let path = request.uri().path();
+    let operation = is_operation(path);
+    let asked = is_under(path, "/worker").then(|| Asked::from(request.headers(), &app.key));
+    let mut response = match right_name(&request, app.port) {
+        Ok(()) => next.run(request).await,
+        Err(elsewhere) => elsewhere,
     };
     if operation {
         response = in_plain_words(response);
+    }
+    if let Some(asked) = asked.flatten() {
+        response = asked.prove(response).await;
     }
     for (name, value) in ON_EVERY_ANSWER {
         response
@@ -86,20 +94,47 @@ pub async fn everything<D>(State(app): State<App<D>>, request: Request, next: Ne
     response
 }
 
-/// A web page elsewhere can point its own name at this computer. Its requests then carry that
-/// name, so only Orchard's own names are answered. Returns the one that was used.
-fn local_name(request: &Request, port: u16) -> Result<&str, Refusal> {
-    let refused = || forbidden("Open Orchard at the address its terminal shows.");
-    let host = only(request.headers(), &header::HOST).ok_or_else(refused)?;
-    let known = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
-    let other_target = request
-        .uri()
-        .authority()
-        .is_some_and(|a| a.as_str() != host);
-    if other_target || !known.iter().any(|name| name == host) {
-        return Err(refused());
+/// The owner uses Orchard's own name and a worker the plain address, so neither side ever sees
+/// what a client sends to the other. A web page elsewhere can point its own name at this computer,
+/// and its requests then carry that name.
+fn right_name(request: &Request, port: u16) -> Result<(), Response> {
+    let own = own_name(port);
+    let address = format!("127.0.0.1:{port}");
+    let path = request.uri().path();
+    let asked = name_in(request);
+    let right = if is_under(path, "/worker") {
+        &address
+    } else {
+        &own
+    };
+    if asked == Some(right) {
+        return Ok(());
     }
-    Ok(host)
+    let page = !is_operation(path) && !is_change(request);
+    let others = [
+        address,
+        format!("localhost:{port}"),
+        format!("[::1]:{port}"),
+    ];
+    if page && others.iter().any(|name| asked == Some(name)) {
+        return Err(signpost(&own));
+    }
+    let message = format!("Orchard is at http://{own} and does not answer here.");
+    Err(forbidden(&message).into_response())
+}
+
+fn signpost(own: &str) -> Response {
+    let page = format!(
+        "<!doctype html><html lang=\"en\"><title>Orchard</title>\
+         <p>Orchard is at <a href=\"http://{own}/\">http://{own}</a>.</p></html>"
+    );
+    (StatusCode::NOT_FOUND, Html(page)).into_response()
+}
+
+fn name_in(request: &Request) -> Option<&str> {
+    let host = only(request.headers(), &header::HOST)?;
+    let target = request.uri().authority();
+    target.is_none_or(|t| t.as_str() == host).then_some(host)
 }
 
 /// The value of a header that is there exactly once.
@@ -144,7 +179,7 @@ pub async fn anyone<D>(
     if let Some(visitor) = visitor(&app, request.headers()) {
         request.extensions_mut().insert(visitor);
     }
-    Ok(run(request, next).await)
+    Ok(run(&app, request, next).await)
 }
 
 pub async fn owner<D>(
@@ -164,7 +199,7 @@ pub async fn owner<D>(
         return Err(forbidden("Load Orchard again. This page is out of date."));
     }
     request.extensions_mut().insert(visitor);
-    Ok(run(request, next).await)
+    Ok(run(&app, request, next).await)
 }
 
 /// A run's token only. A browser cannot get here, whoever is signed in.
@@ -196,7 +231,7 @@ pub async fn worker<D: WorkerDesk>(
     };
     is_json(&request)?;
     request.extensions_mut().insert(worker);
-    Ok(run(request, next).await)
+    Ok(run(&app, request, next).await)
 }
 
 fn is_change(request: &Request) -> bool {
@@ -211,7 +246,7 @@ fn from_orchard_itself(request: &Request, port: u16) -> Result<(), Refusal> {
         return Err(forbidden("A worker cannot use this."));
     }
     let elsewhere = || forbidden("This request came from another page.");
-    let own = format!("http://{}", local_name(request, port)?);
+    let own = format!("http://{}", own_name(port));
     let origin = only(headers, &header::ORIGIN) == Some(own.as_str());
     let site = only(headers, &SEC_FETCH_SITE);
     if is_change(request) {
@@ -257,11 +292,18 @@ fn visitor<D>(app: &App<D>, headers: &HeaderMap) -> Option<Visitor> {
 }
 
 /// A change runs to its end even if the client goes away, so it never stops halfway.
-async fn run(request: Request, next: Next) -> Response {
+async fn run<D>(app: &App<D>, request: Request, next: Next) -> Response {
     if !is_change(&request) {
         return next.run(request).await;
     }
-    let change = tokio::spawn(next.run(request)).await;
+    let in_progress = app.changes.subscribe();
+    let change = next.run(request);
+    let change = tokio::spawn(async move {
+        let response = change.await;
+        drop(in_progress);
+        response
+    });
+    let change = change.await;
     change.unwrap_or_else(|_| broke().into_response())
 }
 

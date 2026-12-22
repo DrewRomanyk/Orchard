@@ -1,0 +1,363 @@
+use orchard_core::{delivery::NOTE, phase::Status};
+use sqlx::{Result, Row, SqliteConnection};
+
+use crate::{
+    Store,
+    checks::{CheckState, required_checks},
+    commands::{Refusal, Tap, Tapped},
+    events::HostEvent,
+    runs::{Ending, close_run},
+    tasks::tell_design,
+    values::{PhaseFacts, json, new_id},
+    workers::{Progress, Saving, Worker, is_active, save_in},
+};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Finished {
+    /// It waits for the owner. The phase is not done.
+    Proposed(String),
+    /// This worker proposed exactly this before, and its run has ended.
+    Already(String),
+    /// Nothing was saved or proposed.
+    NotSaved(Progress),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Accept {
+        /// The owner saw that a check failed, is missing or still runs.
+        despite_checks: bool,
+    },
+    /// Needs a note, which goes to the phase.
+    SendBack,
+}
+
+/// The owner's decision, with the result that was on screen.
+#[derive(Clone, Copy, Debug)]
+pub struct Decide<'a> {
+    pub result: &'a str,
+    pub commit: &'a str,
+    pub publication: i64,
+    /// Every required check and its state, in any order.
+    pub checks: &'a [(String, CheckState)],
+    pub verdict: Verdict,
+    pub note: &'a str,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Attached {
+    Done,
+    /// Save first. Evidence belongs to exact files.
+    NothingSaved,
+    WrongRole,
+    Fenced,
+}
+
+impl Store {
+    /// A worker saves its work and proposes it as the phase's result. Its run ends with that.
+    pub async fn finish(
+        &self,
+        worker: &Worker,
+        saving: Saving<'_>,
+        summary: &str,
+        gaps: &[String],
+    ) -> Result<Finished> {
+        let Worker {
+            space,
+            phase,
+            generation,
+        } = worker;
+        let gaps = json(gaps);
+        let mut tx = self.write().await?;
+        let before: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM results WHERE space=? AND phase=? AND generation=?
+            AND files=? AND summary=? AND gaps=?",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(generation)
+        .bind(saving.files)
+        .bind(summary)
+        .bind(&gaps)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(id) = before {
+            return Ok(Finished::Already(id));
+        }
+        let facts = PhaseFacts::read(&mut tx, space, phase).await?;
+        let Some(facts) = facts.filter(|facts| facts.task.is_some()) else {
+            return Ok(Finished::NotSaved(Progress::WrongRole));
+        };
+        let progress = save_in(&mut tx, worker, saving).await?;
+        let Progress::Saved(save) = progress else {
+            return Ok(Finished::NotSaved(progress));
+        };
+        let id = new_id(&mut tx, "r").await?;
+        sqlx::query(
+            "INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps)
+            VALUES (?,?,?,?,?,?,?,?,?)",
+        )
+        .bind(space)
+        .bind(&id)
+        .bind(phase)
+        .bind(generation)
+        .bind(save)
+        .bind(saving.files)
+        .bind(facts.publication)
+        .bind(summary)
+        .bind(&gaps)
+        .execute(&mut *tx)
+        .await?;
+        close_run(&mut tx, worker, Ending::Finished, "", None).await?;
+        tx.commit().await?;
+        Ok(Finished::Proposed(id))
+    }
+
+    /// The owner accepts exactly this commit for the current approval, or sends it back. Only
+    /// an accepted result makes a phase done. This starts nothing.
+    pub async fn decide(&self, tap: Tap<'_>, decide: Decide<'_>) -> Result<Tapped<()>> {
+        let space = tap.space;
+        let note = decide.note.trim();
+        let (decision, despite_checks) = match decide.verdict {
+            Verdict::Accept { despite_checks } => ("accepted", despite_checks),
+            Verdict::SendBack => ("sent_back", false),
+        };
+        let mut shown = decide.checks.to_vec();
+        shown.sort();
+        let named: Vec<_> = shown.iter().map(|(n, state)| (n, state.name())).collect();
+        let what = json(&(
+            ("decide", decide.result, decide.commit, decide.publication),
+            (decision, despite_checks, note, named),
+        ));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+            return Ok(earlier.into());
+        }
+        let Some(found) = Proposal::read(&mut tx, space, decide.result).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        let facts = &found.facts;
+        let current = facts.status == Status::Result
+            && found.is_open
+            && found.files == decide.commit
+            && found.publication == decide.publication
+            && facts.publication == decide.publication;
+        let mut checks = required_checks(&mut tx, space, &facts.project, decide.commit).await?;
+        checks.sort();
+        if !current || checks != shown {
+            return Ok(Refusal::Outdated.into());
+        }
+        if decide.verdict == Verdict::SendBack && note.is_empty() {
+            return Ok(Refusal::NoteNeeded.into());
+        }
+        let accepted = decide.verdict != Verdict::SendBack;
+        let passed = checks.iter().all(|(_, state)| *state == CheckState::Pass);
+        if accepted && !passed && !despite_checks {
+            return Ok(Refusal::ChecksNotPassed.into());
+        }
+        sqlx::query(
+            "UPDATE results SET decision=?, decided_by=?, note=?, despite_checks=?,
+            decided_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE space=? AND id=?",
+        )
+        .bind(decision)
+        .bind(tap.owner)
+        .bind(note)
+        .bind(accepted && !passed)
+        .bind(space)
+        .bind(decide.result)
+        .execute(&mut *tx)
+        .await?;
+        if !accepted {
+            tell_note(&mut tx, tap, &found.phase, facts.publication, note).await?;
+        }
+        tap.record(&mut tx, &what, decide.result, Some(&facts.project))
+            .await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
+    /// The owner takes back an accepted result. The note goes to that phase. Later phases lose
+    /// their results, wait until this one is accepted again and then start from its new commit.
+    pub async fn reopen(&self, tap: Tap<'_>, result: &str, note: &str) -> Result<Tapped<()>> {
+        let space = tap.space;
+        let note = note.trim();
+        let what = json(&("reopen", result, note));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+            return Ok(earlier.into());
+        }
+        let Some(found) = Proposal::read(&mut tx, space, result).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        if !found.is_accepted {
+            return Ok(Refusal::Outdated.into());
+        }
+        if note.is_empty() {
+            return Ok(Refusal::NoteNeeded.into());
+        }
+        // Read again and in order, so each later phase is looked at in this transaction.
+        let later: Vec<(String, bool)> = sqlx::query_as(
+            "SELECT l.phase, l.active FROM phase_facts l JOIN phase_facts p
+            ON p.space=l.space AND p.task=l.task AND l.position>p.position
+            WHERE p.space=? AND p.phase=?",
+        )
+        .bind(space)
+        .bind(&found.phase)
+        .fetch_all(&mut *tx)
+        .await?;
+        if later.iter().any(|(_, active)| *active) {
+            return Ok(Refusal::LaterPhaseRunning.into());
+        }
+        let phases = later.iter().map(|(phase, _)| phase);
+        for phase in phases.clone().chain([&found.phase]) {
+            sqlx::query("UPDATE results SET superseded=1 WHERE space=? AND phase=?")
+                .bind(space)
+                .bind(phase)
+                .execute(&mut *tx)
+                .await?;
+        }
+        for phase in phases {
+            sqlx::query(
+                "UPDATE phases SET redo_after=(SELECT coalesce(max(generation),0) FROM workers
+                    WHERE space=?1 AND phase=?2) WHERE space=?1 AND id=?2",
+            )
+            .bind(space)
+            .bind(phase)
+            .execute(&mut *tx)
+            .await?;
+        }
+        let facts = &found.facts;
+        tell_note(&mut tx, tap, &found.phase, facts.publication, note).await?;
+        if found.publication < facts.publication {
+            let task = facts.task.as_deref().expect("a result belongs to a task");
+            tell_design(&mut tx, space, task, &found.phase).await?;
+        }
+        tap.record(&mut tx, &what, result, Some(&facts.project))
+            .await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
+    /// The owner tells the phase something. `publication` is the approval on screen, or 0.
+    pub async fn note(
+        &self,
+        tap: Tap<'_>,
+        phase: &str,
+        text: &str,
+        publication: i64,
+    ) -> Result<Tapped<()>> {
+        let text = text.trim();
+        let what = json(&("note", phase, text, publication));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+            return Ok(earlier.into());
+        }
+        let facts = PhaseFacts::read(&mut tx, tap.space, phase).await?;
+        let Some(facts) = facts.filter(|facts| facts.task.is_some()) else {
+            return Ok(Refusal::Missing.into());
+        };
+        if facts.publication != publication {
+            return Ok(Refusal::Outdated.into());
+        }
+        if facts.status == Status::Done {
+            return Ok(Refusal::PhaseDone.into());
+        }
+        if text.is_empty() {
+            return Ok(Refusal::NoteNeeded.into());
+        }
+        tell_note(&mut tx, tap, phase, publication, text).await?;
+        tap.record(&mut tx, &what, phase, Some(&facts.project))
+            .await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
+    /// A worker's claim about its latest save, with what it did and saw. Safe to repeat.
+    pub async fn attach(
+        &self,
+        worker: &Worker,
+        claim: &str,
+        method: &str,
+        observed: &str,
+    ) -> Result<Attached> {
+        let mut tx = self.write().await?;
+        if !is_active(&mut tx, worker).await? {
+            return Ok(Attached::Fenced);
+        }
+        let facts = PhaseFacts::read(&mut tx, &worker.space, &worker.phase).await?;
+        let Some(facts) = facts.filter(|facts| facts.task.is_some()) else {
+            return Ok(Attached::WrongRole);
+        };
+        if facts.save == 0 {
+            return Ok(Attached::NothingSaved);
+        }
+        sqlx::query(
+            "INSERT INTO evidence(space,phase,save,claim,method,observed) VALUES (?,?,?,?,?,?)
+            ON CONFLICT DO NOTHING",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(facts.save)
+        .bind(claim)
+        .bind(method)
+        .bind(observed)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Attached::Done)
+    }
+}
+
+/// A result with the phase it is for.
+struct Proposal {
+    phase: String,
+    files: String,
+    publication: i64,
+    /// Nobody decided it and nothing superseded it.
+    is_open: bool,
+    is_accepted: bool,
+    facts: PhaseFacts,
+}
+
+impl Proposal {
+    async fn read(tx: &mut SqliteConnection, space: &str, result: &str) -> Result<Option<Self>> {
+        let row = sqlx::query(
+            "SELECT phase, files, publication, superseded=0 AND decision IS NULL AS open,
+            superseded=0 AND decision IS 'accepted' AS accepted
+            FROM results WHERE space=? AND id=?",
+        )
+        .bind(space)
+        .bind(result)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(row) = row else { return Ok(None) };
+        let phase: String = row.try_get("phase")?;
+        let facts = PhaseFacts::read(tx, space, &phase).await?;
+        Ok(Some(Self {
+            phase,
+            files: row.try_get("files")?,
+            publication: row.try_get("publication")?,
+            is_open: row.try_get("open")?,
+            is_accepted: row.try_get("accepted")?,
+            facts: facts.expect("a result belongs to a phase"),
+        }))
+    }
+}
+
+async fn tell_note(
+    tx: &mut SqliteConnection,
+    tap: Tap<'_>,
+    phase: &str,
+    publication: i64,
+    text: &str,
+) -> Result<()> {
+    let note = HostEvent {
+        artifact: phase,
+        kind: NOTE,
+        revision: &publication.to_string(),
+        value: text,
+        author: tap.owner,
+        ..HostEvent::default()
+    };
+    note.send(tx, tap.space, phase).await
+}
