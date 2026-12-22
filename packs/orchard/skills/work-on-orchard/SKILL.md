@@ -46,10 +46,9 @@ Skip this part anywhere else, and follow what that repository says instead.
   node web/scripts/check.mjs
   ```
 
-  First set UV_CACHE_DIR to a folder in $TMPDIR, and run `npm ci --offline --prefix web`. The contract check still needs a download that you cannot make, so leave it to the Host. If npm says ENOTCACHED, do the same with the last one. Name both as not run. While working, one crate is enough, such as `cargo test --locked -p orchard-core`.
-- Rules without input or output belong in crates/core, which has no dependencies. SQLite belongs in crates/store. The Host joins the parts. A new dependency between crates needs a reason in docs/decisions/001-boundaries.md. A new package needs a permissive license and a reason.
-- Start from a case that fails. For each rule you add, break it once on purpose and see a test notice.
-- Comment only on a constraint the code cannot show. Use plain sentences in documentation. Unsafe code is forbidden.
+  First set UV_CACHE_DIR to a folder in $TMPDIR, and run `npm ci --offline --prefix web`. The contract check still needs a download, and so does the last one if npm says ENOTCACHED. Leave those to the Host and name them as not run. While working, one crate is enough, such as `cargo test --locked -p orchard-core`.
+- For each rule you add, break it once on purpose and see a test notice.
+- A new package needs a permissive license and a reason. Unsafe code is forbidden.
 - Keep credentials and personal data out of notes and evidence too.
 
 Report exactly what ran. Good: "The tests of crates/store pass on save 4. I did not run the contract check, because it needs a download."
