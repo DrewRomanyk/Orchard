@@ -3,7 +3,11 @@
 
 mod program;
 
-use std::{fs, thread::sleep, time::Duration};
+use std::{
+    fs,
+    thread::sleep,
+    time::{Duration, Instant},
+};
 
 use program::*;
 use serde_json::{Value, json};
@@ -268,4 +272,42 @@ fn a_tap_from_an_old_screen_changes_nothing() {
     let done = orchard.until_status(task, BUILD, "result");
     let heard = orchard.log_text(phase(&done, BUILD));
     assert!(heard.contains("Quieter, please.") && heard.contains("And softer."));
+}
+
+/// A Lead that reads its brief and never takes the question holds nothing up for ever.
+#[test]
+fn a_lead_that_never_takes_its_question_ends_and_the_owner_has_it() {
+    let place = Place::new();
+    place.script(
+        "implement",
+        r#"
+call request_help {"kind": "clarification", "goal": "Test it", "situation": "One file.", "ask": "Where do the cases go?", "blocking": true, "safeDefault": "Wait."}
+finish
+"#,
+    );
+    place.script("lead", "call get_brief {}\nhang\n");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.add_lead(&project);
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.start_phase(&task, BUILD);
+    orchard.until_status(&task, BUILD, "asks");
+    let lead = || orchard.get("/api/projects")[0]["lead"].clone();
+    let until = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        let began = Instant::now();
+        while !is(&lead()) {
+            assert!(began.elapsed().as_secs() < 20, "{what}: {:#}", lead());
+            sleep(Duration::from_millis(40));
+        }
+    };
+    until("it starts", &|lead| lead["status"] == "working");
+    let waits = lead()["waiting"].clone();
+    assert_eq!(waits[0]["kind"], "question");
+    assert_eq!(waits[0]["text"], "Where do the cases go?");
+
+    place.sql("UPDATE requests SET lead_deadline=unixepoch()-1");
+    place.sql("UPDATE run_deadlines SET at=unixepoch()-1");
+    until("it ends", &|lead| lead["run"]["endedAt"].is_string());
+    assert_eq!(lead()["status"], "stopped");
+    assert_eq!(open_question(&orchard.task(&task))["with"], "owner");
 }
