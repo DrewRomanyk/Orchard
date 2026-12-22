@@ -17,10 +17,11 @@ use orchard_core::{
     question::{Kind, Refused, State},
 };
 use orchard_store::{
-    Act, Answered, Approve, Asked, Asking, Attached, CheckOn, CheckState, Choice, Decide, Ending,
-    Finished, Handed, LeadStarted, LeadStatus, LogKind, Moved, NewPhase, NewProject, NewTask,
-    Order, PhaseView, Process, Progress, Published, Reach, Refusal, RequestView, Role, Saving,
-    SetAside, Shown, Store, Tap, Tapped, TaskView, Verdict, Wording, Worker,
+    Act, Answered, Approve, Asked, Asking, Attached, CheckOn, CheckState, CheckView, Choice,
+    Decide, Ending, Finished, Handed, LeadStarted, LeadStatus, LogKind, Moved, NewPhase,
+    NewProject, NewTask, Order, PhaseView, Process, Progress, Published, Reach, Refusal,
+    RequestView, Role, Saving, SetAside, Shown, Store, Tap, Tapped, TaskView, Verdict, Wording,
+    Worker,
 };
 use sqlx::Result;
 
@@ -242,6 +243,7 @@ impl Team {
         let aside = view.runs[0].set_aside.as_ref();
         let shown = Shown {
             generation: view.runs[0].generation,
+            base: view.base.as_deref().unwrap(),
             save: view.save.map_or(0, |save| save.number),
             set_aside: aside.map(|aside| &*aside.reference),
             reviewed: false,
@@ -294,7 +296,7 @@ impl Team {
             Some(phase) => self.phase(&phase.id).await?.checks,
             None => Vec::new(),
         };
-        let checks: Vec<_> = checks.into_iter().map(|c| (c.name, c.state)).collect();
+        let checks: Vec<_> = checks.into_iter().map(seen).collect();
         let decide = Decide {
             result,
             commit,
@@ -313,6 +315,11 @@ impl Team {
         done(self.decide(&result, files, ACCEPT, "").await?);
         Ok(result)
     }
+}
+
+/// A check as the owner sees it.
+fn seen(check: CheckView) -> (String, CheckState, i64) {
+    (check.name, check.state, check.attempt)
 }
 
 /// The answer at `option` of the newest wording, or none of these.
@@ -715,6 +722,7 @@ async fn an_approval_stops_work_and_outdates_results_and_leaves_finished_phases(
     // The owner has to have seen the new approval before anything continues.
     let shown = Shown {
         generation: 1,
+        base: "base",
         save: 0,
         set_aside: None,
         reviewed: false,
@@ -1033,8 +1041,15 @@ async fn accepting_past_a_check_that_did_not_pass_needs_the_owner_to_say_so() ->
     assert_eq!(accept().await?, refusal);
     let attempt = team.one.start_check(unit).await?.unwrap();
     // The override covers only what was on screen, and so does sending it back.
-    let shown = |unit, lint| [("unit".into(), unit), ("lint".into(), lint)];
-    let running = shown(CheckState::Running, CheckState::Pass);
+    let shown = async |unit, lint| {
+        let mut checks = team.phase(build).await?.checks.into_iter().map(seen);
+        let mut next = |state| {
+            let (name, _, attempt) = checks.next().unwrap();
+            (name, state, attempt)
+        };
+        Ok::<_, sqlx::Error>([next(unit), next(lint)])
+    };
+    let running = shown(CheckState::Running, CheckState::Pass).await?;
     let decide = async |request, checks: &[_], verdict| {
         let decide = Decide {
             result: &result,
@@ -1047,8 +1062,10 @@ async fn accepting_past_a_check_that_did_not_pass_needs_the_owner_to_say_so() ->
         team.one.decide(named(request), decide).await
     };
     let more = [&running[..], &running[..1]].concat();
-    let before = shown(CheckState::Waiting, CheckState::Pass);
-    for stale in [&before[..], &running[1..], &more, &[]] {
+    let before = shown(CheckState::Waiting, CheckState::Pass).await?;
+    let mut restarted = running.clone();
+    restarted[0].2 -= 1;
+    for stale in [&before[..], &restarted, &running[1..], &more, &[]] {
         for verdict in [ANYWAY, Verdict::SendBack] {
             let decided = decide("stale", stale, verdict).await?;
             assert_eq!(decided, refused(Refusal::Outdated), "{stale:?}");
@@ -1073,20 +1090,20 @@ async fn accepting_past_a_check_that_did_not_pass_needs_the_owner_to_say_so() ->
     done(team.one.rerun_checks(tap(), build, "c1").await?);
     let waiting = team.phase(build).await?.waiting.len();
     let attempt = team.one.start_check(unit).await?.unwrap();
-    let running = shown(CheckState::Running, CheckState::Waiting);
-    let before = shown(CheckState::Waiting, CheckState::Waiting);
+    let running = shown(CheckState::Running, CheckState::Waiting).await?;
+    let before = shown(CheckState::Waiting, CheckState::Waiting).await?;
     let late = decide("late", &before, ANYWAY).await?;
     assert_eq!(late, refused(Refusal::Outdated), "one began since");
-    let [one, other] = shown(CheckState::Running, CheckState::Waiting);
+    let [one, other] = running.clone();
     done(decide("anyway", &[other, one], ANYWAY).await?);
     let again = decide("anyway", &running, ANYWAY).await?;
     assert!(matches!(again, Tapped::Repeat(_)), "in any order");
-    let other = decide("anyway", &before, ANYWAY).await?;
-    assert_eq!(
-        other,
-        refused(Refusal::Conflict),
-        "it showed something else"
-    );
+    let mut earlier = running.clone();
+    earlier[0].2 -= 1;
+    for other in [&before, &earlier] {
+        let other = decide("anyway", other, ANYWAY).await?;
+        assert_eq!(other, refused(Refusal::Conflict), "it showed others");
+    }
     let shown = team.view().await?.summary.phases[0].result.clone().unwrap();
     assert!(shown.decision.unwrap().despite_checks);
 
@@ -1163,18 +1180,38 @@ async fn reopening_a_phase_sends_later_phases_back_to_its_new_commit() -> Result
     let built = team.complete(build, "base", "c1").await?;
     let started = team.one.start(tap(), review, "c1", on("codex", 1)).await?;
     let reviewer = done(started).worker;
-    let reopen = |note| team.one.reopen(tap(), &built, note);
-    assert_eq!(reopen("Again").await?, refused(Refusal::LaterPhaseRunning));
+    let running = team.one.reopen(tap(), &built, &[], "Again").await?;
+    assert_eq!(running, refused(Refusal::LaterPhaseRunning));
     let reviewed = team.finish(&reviewer, 0, "r1").await?;
     done(team.decide(&reviewed, "r1", ACCEPT, "").await?);
-    team.complete(polish, "r1", "p1").await?;
+    let polished = team.complete(polish, "r1", "p1").await?;
     assert_eq!(team.statuses().await?, [Status::Done; 3]);
 
+    // The owner has to have seen every accepted result this takes back, and only those.
+    let more = [reviewed.clone(), polished.clone(), "r99".into()];
+    for undoes in [&[][..], &more[..1], &more] {
+        let tapped = team.one.reopen(tap(), &built, undoes, "Ramps").await?;
+        assert_eq!(tapped, refused(Refusal::Outdated), "{undoes:?}");
+    }
+    let undoes = [polished, reviewed.clone()];
+    let reopen = |note| team.one.reopen(tap(), &built, &undoes, note);
     assert_eq!(reopen(" ").await?, refused(Refusal::NoteNeeded));
-    done(team.one.reopen(named("again"), &built, "Ramps").await?);
-    let repeated = team.two.reopen(named("again"), &built, "Ramps").await?;
+    done(
+        team.one
+            .reopen(named("again"), &built, &undoes, "Ramps")
+            .await?,
+    );
+    let repeated = team
+        .two
+        .reopen(named("again"), &built, &undoes, "Ramps")
+        .await?;
     assert_eq!(repeated, Tapped::Repeat(built.clone()));
-    assert_eq!(reopen("Ramps").await?, refused(Refusal::Outdated));
+    let other = team.two.reopen(named("again"), &built, &[], "Ramps");
+    assert_eq!(other.await?, refused(Refusal::Conflict));
+    for undoes in [&undoes[..], &[]] {
+        let twice = team.one.reopen(tap(), &built, undoes, "Ramps").await?;
+        assert_eq!(twice, refused(Refusal::Outdated), "it is not accepted");
+    }
     let waits = Status::Blocked(Blocker::PreviousPhase);
     assert_eq!(team.statuses().await?, [Status::Continue, waits, waits]);
     assert_eq!(told(&team.phase(build).await?), [("note", "Ramps")]);
@@ -1213,7 +1250,7 @@ async fn a_phase_reopened_after_a_new_approval_also_hears_of_the_design() -> Res
     let result = team.view().await?.summary.phases[0].result.clone();
     assert_eq!(team.statuses().await?[0], Status::Done);
     assert_eq!(result.unwrap().publication, 1);
-    done(team.one.reopen(tap(), &built, "Again").await?);
+    done(team.one.reopen(tap(), &built, &[], "Again").await?);
     let phase = team.phase(build).await?;
     assert_eq!(told(&phase), [("note", "Again"), ("design", "2")]);
     assert_eq!(phase.proof, "It is quiet");
@@ -1288,6 +1325,7 @@ async fn a_process_is_recorded_stopped_and_its_edits_kept_before_another_follows
     // Continue has to name exactly what the last worker left.
     let shown = Shown {
         generation: 1,
+        base: "base",
         save: 1,
         set_aside: Some(&left.reference),
         reviewed: false,
@@ -1342,6 +1380,7 @@ async fn a_worker_with_its_own_logins_needs_a_look_before_continue() -> Result<(
     assert!(team.phase(build).await?.needs_review);
     let shown = |reviewed| Shown {
         generation: 1,
+        base: "base",
         save: 1,
         set_aside: None,
         reviewed,
@@ -1603,6 +1642,7 @@ async fn a_crash_during_a_tap_leaves_the_whole_change_or_none_of_it() -> Result<
         async |team, host, phase, _, _| {
             let shown = Shown {
                 generation: 1,
+                base: "base",
                 save: 0,
                 set_aside: None,
                 reviewed: false,
@@ -1726,7 +1766,7 @@ async fn a_finished_phase_is_reopened_before_its_answer_is_replaced() -> Result<
     let other = choice(&question, Some(1), "");
     let late = team.one.answer(tap(), other).await?;
     assert_eq!(late, refused(Refusal::PhaseDone), "nobody would read it");
-    done(team.one.reopen(tap(), &result, "I disagree").await?);
+    done(team.one.reopen(tap(), &result, &[], "I disagree").await?);
     done(team.one.answer(tap(), other).await?);
     Ok(())
 }
@@ -2502,5 +2542,39 @@ async fn a_restart_finds_a_worker_whose_start_was_cut_short() -> Result<()> {
         }
     }
     assert!(committed > 0, "no start was cut short after its commit");
+    Ok(())
+}
+
+#[tokio::test]
+async fn continue_names_the_commit_it_starts_from() -> Result<()> {
+    let team = Team::open().await?;
+    let [build, review, _] = &team.phases[..] else {
+        panic!()
+    };
+    let built = team.complete(build, "base", "c1").await?;
+    let order = on("codex", 1);
+    let started = team.one.start(named("go"), review, "c1", order).await?;
+    let conflict = team.two.start(named("go"), review, "c2", order).await?;
+    assert_eq!(conflict, refused(Refusal::Conflict), "not the same tap");
+    team.stopped(&done(started).worker, Ending::Failed).await?;
+    let old = Shown {
+        generation: 1,
+        base: "c1",
+        save: 0,
+        set_aside: None,
+        reviewed: false,
+    };
+    done(team.one.reopen(tap(), &built, &[], "Ramps").await?);
+    let next = team.resume(build).await?;
+    let result = team.finish(&next.worker, 1, "c2").await?;
+    done(team.decide(&result, "c2", ACCEPT, "").await?);
+    // Nothing else on that screen changed.
+    let stale = team.one.resume(tap(), review, old, order).await?;
+    assert_eq!(stale, refused(Refusal::Outdated));
+    let new = Shown { base: "c2", ..old };
+    let next = done(team.one.resume(named("on"), review, new, order).await?);
+    assert_eq!(next.files, "c2");
+    let other = team.one.resume(named("on"), review, old, order).await?;
+    assert_eq!(other, refused(Refusal::Conflict));
     Ok(())
 }

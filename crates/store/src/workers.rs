@@ -53,6 +53,8 @@ pub struct Order<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct Shown<'a> {
     pub generation: i64,
+    /// Where the work started, or will after earlier work changed. See [`crate::PhaseView::base`].
+    pub base: &'a str,
     /// The newest save, or 0.
     pub save: i64,
     /// Where its later edits are kept, if it left any.
@@ -129,7 +131,7 @@ impl Store {
         base: &str,
         order: Order<'_>,
     ) -> Result<Tapped<Handed>> {
-        let what = json(&("start", phase, order.account, order.publication));
+        let what = json(&("start", phase, base, order.account, order.publication));
         // RETURNING answers before the commit, so commit here. Otherwise a worker whose commit
         // failed would look real.
         let mut tx = self.write().await?;
@@ -180,6 +182,7 @@ impl Store {
             ("resume", phase, order.account, order.publication),
             (
                 shown.generation,
+                shown.base,
                 shown.save,
                 shown.set_aside,
                 shown.reviewed,
@@ -207,7 +210,9 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?;
         // An older generation is no longer fenced, which `hand_over` refuses.
-        let current = facts.save == shown.save && aside.flatten().as_deref() == shown.set_aside;
+        let current = facts.save == shown.save
+            && facts.started_from.as_deref() == Some(shown.base)
+            && aside.flatten().as_deref() == shown.set_aside;
         if !current {
             return Ok(Refusal::Outdated.into());
         }

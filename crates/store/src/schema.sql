@@ -479,7 +479,8 @@ SELECT s.* FROM saves s JOIN phases p ON p.space = s.space AND p.id = s.phase
 WHERE s.generation > p.redo_after;
 
 -- What the rules need to know about each phase, from one moment. `base` is the commit the
--- previous phase was accepted at. `save` and `files` are the latest save that counts.
+-- previous phase was accepted at. `save` and `files` are the latest save that counts, and
+-- `started_from` is where the work that counts began.
 CREATE VIEW IF NOT EXISTS phase_facts AS
 SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
     (SELECT coalesce(max(b.number), 0) FROM publications b
@@ -495,6 +496,8 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
         WHERE s.space = p.space AND s.phase = p.id) AS save,
     (SELECT s.files FROM current_saves s WHERE s.space = p.space AND s.phase = p.id
         ORDER BY s.number DESC LIMIT 1) AS files,
+    (SELECT n.base FROM runs n WHERE n.space = p.space AND n.phase = p.id
+        AND n.generation > p.redo_after ORDER BY n.generation LIMIT 1) AS started_from,
     EXISTS (SELECT 1 FROM results r WHERE r.space = p.space AND r.phase = p.id
         AND r.decision = 'accepted' AND r.superseded = 0) AS accepted,
     EXISTS (SELECT 1 FROM results r WHERE r.space = p.space AND r.phase = p.id

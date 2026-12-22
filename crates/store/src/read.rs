@@ -205,6 +205,8 @@ pub struct SaveView {
 pub struct CheckView {
     pub name: String,
     pub state: CheckState,
+    /// How often it ran on this save.
+    pub attempt: i64,
     pub output: String,
 }
 
@@ -997,7 +999,8 @@ const RUNS: &str = "SELECT r.*, b.revision, w.stopped
     JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
     WHERE r.space=?1 AND p.task=?2 ORDER BY r.generation DESC";
 
-const CHECKS: &str = "SELECT f.phase, json_extract(c.value,'$[0]') AS name, k.state, k.output
+const CHECKS: &str = "SELECT f.phase, json_extract(c.value,'$[0]') AS name, k.state, k.output,
+    coalesce(k.attempt,0) AS attempt
     FROM phase_facts f JOIN projects j ON j.space=f.space AND j.id=f.project,
     json_each(j.checks) c LEFT JOIN checks k ON k.space=f.space AND k.project=f.project
         AND k.files=f.files AND k.name=json_extract(c.value,'$[0]')
@@ -1026,8 +1029,6 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
         w.state='fenced' AS fenced, w.own_logins, w.stopped, w.reviewed_by IS NOT NULL AS reviewed,
         w.automatic, r.process_group IS NOT NULL AS had_process,
         r.aside_files IS NOT NULL AS edits_kept,
-        (SELECT n.base FROM runs n WHERE n.space=f.space AND n.phase=f.phase
-            AND n.generation>f.redo_after ORDER BY n.generation LIMIT 1) AS started_from,
         EXISTS (SELECT 1 FROM actions a WHERE a.space=f.space AND a.phase=f.phase
             AND a.state='sent') AS unknown_outcome
         FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
@@ -1049,13 +1050,12 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
         };
         // A result or a question waits for the owner, not for another worker.
         let old = old.filter(|_| matches!(facts.status, Status::Stopped | Status::Continue));
-        let started_from: Option<String> = row.try_get("started_from")?;
         Ok(PhaseView {
             purpose: row.try_get("purpose")?,
             proof: row.try_get("proof")?,
             read_only: row.try_get("read_only")?,
             skills: from_json(row.try_get("skills")?)?,
-            base: started_from.or(facts.base),
+            base: facts.started_from,
             needs_review: old.is_some_and(|old| old.own_logins && !old.reviewed),
             blocked: old.and_then(|old| {
                 let reviewed = Fenced {
@@ -1103,6 +1103,7 @@ impl CheckView {
         Ok(Self {
             name: row.try_get("name")?,
             state: state.map_or(CheckState::Waiting, CheckState::named),
+            attempt: row.try_get("attempt")?,
             output: output.unwrap_or_default(),
         })
     }

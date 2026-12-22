@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use orchard_core::{delivery::NOTE, phase::Status};
 use sqlx::{Result, Row, SqliteConnection};
 
@@ -38,8 +40,8 @@ pub struct Decide<'a> {
     pub result: &'a str,
     pub commit: &'a str,
     pub publication: i64,
-    /// Every required check and its state, in any order.
-    pub checks: &'a [(String, CheckState)],
+    /// Every required check with its state and attempt, in any order.
+    pub checks: &'a [(String, CheckState, i64)],
     pub verdict: Verdict,
     pub note: &'a str,
 }
@@ -124,7 +126,10 @@ impl Store {
         };
         let mut shown = decide.checks.to_vec();
         shown.sort();
-        let named: Vec<_> = shown.iter().map(|(n, state)| (n, state.name())).collect();
+        let named: Vec<_> = shown
+            .iter()
+            .map(|(n, state, run)| (n, state.name(), run))
+            .collect();
         let what = json(&(
             ("decide", decide.result, decide.commit, decide.publication),
             (decision, despite_checks, note, named),
@@ -151,7 +156,9 @@ impl Store {
             return Ok(Refusal::NoteNeeded.into());
         }
         let accepted = decide.verdict != Verdict::SendBack;
-        let passed = checks.iter().all(|(_, state)| *state == CheckState::Pass);
+        let passed = checks
+            .iter()
+            .all(|(_, state, _)| *state == CheckState::Pass);
         if accepted && !passed && !despite_checks {
             return Ok(Refusal::ChecksNotPassed.into());
         }
@@ -177,11 +184,19 @@ impl Store {
     }
 
     /// The owner takes back an accepted result. The note goes to that phase. Later phases lose
-    /// their results, wait until this one is accepted again and then start from its new commit.
-    pub async fn reopen(&self, tap: Tap<'_>, result: &str, note: &str) -> Result<Tapped<()>> {
+    /// their results and open questions, wait until this one is accepted again and then start from
+    /// its new commit. `undoes` are the accepted results of later phases, as shown.
+    pub async fn reopen(
+        &self,
+        tap: Tap<'_>,
+        result: &str,
+        undoes: &[String],
+        note: &str,
+    ) -> Result<Tapped<()>> {
         let space = tap.space;
         let note = note.trim();
-        let what = json(&("reopen", result, note));
+        let undoes: BTreeSet<&str> = undoes.iter().map(String::as_str).collect();
+        let what = json(&("reopen", result, &undoes, note));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
             return Ok(earlier.into());
@@ -196,8 +211,10 @@ impl Store {
             return Ok(Refusal::NoteNeeded.into());
         }
         // Read again and in order, so each later phase is looked at in this transaction.
-        let later: Vec<(String, bool)> = sqlx::query_as(
-            "SELECT l.phase, l.active FROM phase_facts l JOIN phase_facts p
+        let later: Vec<(String, bool, Option<String>)> = sqlx::query_as(
+            "SELECT l.phase, l.active, (SELECT id FROM results r WHERE r.space=l.space
+                AND r.phase=l.phase AND r.decision='accepted' AND r.superseded=0)
+            FROM phase_facts l JOIN phase_facts p
             ON p.space=l.space AND p.task=l.task AND l.position>p.position
             WHERE p.space=? AND p.phase=?",
         )
@@ -205,10 +222,14 @@ impl Store {
         .bind(&found.phase)
         .fetch_all(&mut *tx)
         .await?;
-        if later.iter().any(|(_, active)| *active) {
+        if later.iter().any(|(_, active, _)| *active) {
             return Ok(Refusal::LaterPhaseRunning.into());
         }
-        let phases = later.iter().map(|(phase, _)| phase);
+        let accepted = later.iter().filter_map(|(.., result)| result.as_deref());
+        if accepted.collect::<BTreeSet<_>>() != undoes {
+            return Ok(Refusal::Outdated.into());
+        }
+        let phases = later.iter().map(|(phase, ..)| phase);
         for phase in phases.clone().chain([&found.phase]) {
             sqlx::query("UPDATE results SET superseded=1 WHERE space=? AND phase=?")
                 .bind(space)
