@@ -107,3 +107,19 @@ Fix soon: Orchard's own project cannot pass the checks we listed for it. The dem
 Astra also corrected two of our own claims. The 33 kill points did not prove that each action happened exactly once, because the test compared sets. And a Lead does not only have its notes: it can read a copy of the project, and on Antigravity it can search the web.
 
 What held up: approving and answering started nothing, a moved base was refused, the Lead could not decide, late saves were refused, and signing out cleared both tabs.
+
+### Security by Neon (gemini-4-neon, high), as an attacker
+
+Verdict: **do not use it on real or untrusted repositories yet.** Ten findings, five of them must-fix. Four of those were reproduced end to end.
+
+| Must fix | What it allowed |
+|---|---|
+| A git hook with an unusual name in the owner's repository was not switched off | Accepting a result ran a command from a hostile repository as the owner |
+| A check could leave a process behind that hides from the stop | It could change the files of the next check |
+| Build output was shared between checks and saves of a phase | An earlier save could prepare a false pass for a later, clean one |
+| A repository whose `.git` points elsewhere | Accepted branches were written into another repository |
+| A Lead misled by text it reads | Its answer was not shown in full in the Inbox, its rewording of a decision was easy to miss, and on Antigravity it could send project text into a web search that the log did not show |
+
+Fix soon: gaps in the Claude Code and Antigravity settings, limits against filling the disk or starting endless processes, two phase names that become the same branch, and one local program being able to use up the sign-in attempts.
+
+What held up: every attempt from a web page failed, including rebinding, cross-site requests, framing, script injection and mixed credentials. A worker's token reached nothing beyond its own phase and role. The transactions around a crash held.
