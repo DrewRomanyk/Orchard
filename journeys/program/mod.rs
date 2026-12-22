@@ -343,14 +343,19 @@ impl Orchard {
 
     /// The project with one check that passes without a TODO, and another.
     pub fn add_project(&self, place: &Place) -> String {
+        let checks = json!([
+            { "name": "No TODO", "command": ["sh", "todo.sh"] },
+            { "name": "Has a README", "command": ["test", "-s", "README.md"] },
+        ]);
+        self.add_project_with(place, &checks)
+    }
+
+    pub fn add_project_with(&self, place: &Place, checks: &Value) -> String {
         let project = json!({
             "name": "Bells",
             "repo": place.repo(),
             "base": "main",
-            "checks": [
-                { "name": "No TODO", "command": ["sh", "todo.sh"] },
-                { "name": "Has a README", "command": ["test", "-s", "README.md"] },
-            ],
+            "checks": checks,
         });
         let project = self.tap("/api/projects", &project);
         project["id"].as_str().unwrap().into()

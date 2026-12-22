@@ -7,6 +7,7 @@ mod program;
 use std::{
     collections::BTreeSet,
     fs,
+    process::Command,
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -124,7 +125,19 @@ impl Story {
             let copy = copies.next().unwrap().unwrap().path();
             assert_eq!(git(&copy, &["rev-parse", branch]), save);
         }
+        if implement["status"] == "done" {
+            // Nobody has to tap again for accepted work to arrive.
+            self.until_given(text(&implement["branch"]));
+        }
         self.host = Some(host);
+    }
+
+    fn until_given(&self, branch: &str) {
+        let deadline = Instant::now() + LONG;
+        while self.place.git(&["branch", "--list", branch]).is_empty() {
+            assert!(Instant::now() < deadline, "{branch} never came");
+            sleep(SOON);
+        }
     }
 
     /// Kills it now if its time is over.
@@ -296,12 +309,7 @@ impl Story {
         let commit = text(&implement["result"]["commit"]);
 
         // The owner's repository has the accepted commit, also if the Host died before giving it.
-        let deadline = Instant::now() + LONG;
-        while self.place.git(&["branch", "--list", branch]).is_empty() {
-            assert!(Instant::now() < deadline, "{branch} never came");
-            self.maybe_kill();
-            sleep(SOON);
-        }
+        self.until_given(branch);
         assert_eq!(self.place.git(&["rev-parse", branch]), commit);
 
         // No action happened twice.
@@ -493,4 +501,67 @@ fn a_question_that_waited_too_long_is_handed_up_at_the_start() {
     story.starts = 1;
     story.host = Some(host);
     story.play();
+}
+
+/// A check can take longer than its Host or its commit lives.
+#[test]
+fn a_slow_check_never_outlives_what_it_is_for() {
+    let place = Place::new();
+    let nap = format!("307.{}", std::process::id());
+    let naps = || {
+        let ps = Command::new("/bin/ps")
+            .args(["-A", "-o", "pid=,command="])
+            .output();
+        let text = String::from_utf8(ps.unwrap().stdout).unwrap();
+        // The programs around it name it as well, and all of them have to go.
+        let lines = text.lines().filter(|line| line.contains(&nap));
+        lines.map(pid).collect::<Vec<_>>()
+    };
+    let gone = |before: &[String], why: &str| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while naps().iter().any(|id| before.contains(id)) {
+            assert!(Instant::now() < deadline, "a check outlived {why}");
+            sleep(SOON);
+        }
+    };
+    let build = "call take_messages {}\nappend quiet.txt x\n\
+                 call finish_phase {\"summary\": \"Quiet\", \"gaps\": [], \"handled\": \"$ids\"}\n\
+                 finish\n";
+    place.script("implement", build);
+    let host = Orchard::start(&place);
+    let checks = json!([{ "name": "Slow", "command": ["sleep", nap] }]);
+    let project = host.add_project_with(&place, &checks);
+    let task = &host.add_task(&project, "Quiet hours");
+    host.start_phase(task, "Implement");
+    let runs = |host: &Orchard, attempt: i64| {
+        host.until(task, "Implement", |phase| {
+            let check = &phase["checks"][0];
+            check["state"] == "running" && check["attempt"] == attempt && !naps().is_empty()
+        })
+    };
+    runs(&host, 1);
+    let first = naps();
+    host.signal("-9");
+    host.died();
+    gone(&first, "its Host");
+
+    // It starts over by itself, on the same commit.
+    let host = Orchard::start(&place);
+    let before = runs(&host, 2);
+    host.until_status(task, "Implement", "result");
+    let second = naps();
+    let (path, mut back) = decide(&before, "Implement", "send_back");
+    back["note"] = "Quieter".into();
+    host.tap(&path, &back);
+    host.until_status(task, "Implement", "continue");
+    host.resume(task, "Implement");
+    gone(&second, "its commit");
+    let after = runs(&host, 1);
+    let commit = |task: &Value| phase(task, "Implement")["checks"][0]["commit"].clone();
+    assert_ne!(commit(&before), commit(&after));
+
+    let third = naps();
+    assert!(host.stop().success());
+    gone(&third, "the end of Orchard");
+    assert_eq!(place.processes(&[]), Vec::<String>::new());
 }

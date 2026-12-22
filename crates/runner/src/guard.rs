@@ -97,28 +97,41 @@ fn start(launch: &Launch) -> io::Result<Child> {
 }
 
 /// Ends every other process of the group. Not by a signal to the group, which would end the guard
-/// and lose the agent's exit code.
+/// and lose the agent's exit code. That is still better than leaving something behind, so it
+/// comes last, also if the processes cannot be listed.
 fn stop_leftovers() {
     let mut tree = Tree::new(std::process::id());
     for (signal, limit) in [(Signal::TERM, LEFTOVER_GRACE), (Signal::KILL, GRACE)] {
-        let left = others(&mut tree);
-        for process in &left {
-            if let Some(id) = Pid::from_raw(process.id.cast_signed()) {
-                let _ = kill_process(id, signal);
-            }
-        }
         let end = Instant::now() + limit;
-        while !others(&mut tree).is_empty() && Instant::now() < end {
+        let mut told = Vec::new();
+        while Instant::now() < end {
+            let Ok(left) = others(&mut tree) else {
+                thread::sleep(Duration::from_millis(50));
+                continue;
+            };
+            if left.is_empty() {
+                return;
+            }
+            for process in left {
+                // Once is enough for each, but new ones can appear meanwhile.
+                if let Some(id) = Pid::from_raw(process.id.cast_signed())
+                    && !told.contains(&process)
+                {
+                    let _ = kill_process(id, signal);
+                    told.push(process);
+                }
+            }
             thread::sleep(Duration::from_millis(50));
         }
     }
+    tree.signal(Signal::KILL);
 }
 
 /// The program that lists processes is one of ours too, but it has ended by then.
-fn others(tree: &mut Tree) -> Vec<Seen> {
-    let mut all = tree.look().unwrap_or_default();
+fn others(tree: &mut Tree) -> io::Result<Vec<Seen>> {
+    let mut all = tree.look()?;
     all.retain(|process| process.id != std::process::id() && runs(process.id));
-    all
+    Ok(all)
 }
 
 fn stop_all(ended: &AtomicBool) -> ! {
