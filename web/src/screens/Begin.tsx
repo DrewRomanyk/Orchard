@@ -34,7 +34,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   }, {
     design: designChanged,
     worker: "the last worker",
-    save: (was, now) => (was && now ? `save ${was.number} became save ${now.number}` : "what is saved"),
+    save: (was, now) => (was && now ? `the newest save, from save ${was.number} to save ${now.number}` : "what is saved"),
     aside: "the edits that were set aside",
     needsReview: "whether you have to look at its log",
     accounts: accountsChanged,

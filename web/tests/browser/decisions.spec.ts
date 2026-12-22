@@ -692,3 +692,13 @@ test("the Inbox puts questions and results first, and keeps one task together", 
   const group = needs.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Replay an approval after a restart" }) });
   await expect(group.getByRole("link")).toHaveText(["Should the journey also stop between the receipt and the message?", "r4 changes Acceptance. Work continues on r3."]);
 });
+
+test("a log from another day keeps its columns apart", async ({ page, orchard }) => {
+  for (const line of orchard.mock.world.logs.get("t-drafts-build")!) line.at = "2026-11-28T22:44:00Z";
+  await orchard.open("tasks/t-drafts?show=log");
+  const row = page.getByRole("complementary").getByRole("listitem").first();
+  await expect(row.locator("time")).toContainText("Nov");
+  const time = (await row.locator("time").boundingBox())!;
+  const kind = (await row.locator("b").boundingBox())!;
+  expect(time.x + time.width).toBeLessThan(kind.x);
+});
