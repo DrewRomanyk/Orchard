@@ -193,6 +193,13 @@ async fn a_worker_reads_saves_and_asks_and_then_its_run_is_over() {
         .await;
     assert!(saved.contains("\"commit\": \"c1\""), "{saved}");
 
+    // These two know the tools from before the end.
+    let mut seen = Bridge::greeted(&host.run_file(WORKER)).await;
+    let mut lists = Bridge::greeted(&host.run_file(WORKER)).await;
+    for bridge in [&mut seen, &mut lists] {
+        assert!(!bridge.call("get_brief", json!({})).await.1);
+    }
+
     let (asked, problem) = bridge.call("request_help", question()).await;
     assert!(!problem && asked.contains("End your turn now"), "{asked}");
     let ended = "This run has ended.";
@@ -205,19 +212,27 @@ async fn a_worker_reads_saves_and_asks_and_then_its_run_is_over() {
     }
     assert_eq!(
         host.desk.done(),
-        ["brief Worker", "save half", "ask Which one first?"]
+        [
+            "brief Worker",
+            "save half",
+            "brief Worker",
+            "brief Worker",
+            "ask Which one first?"
+        ]
     );
 
     // A bridge that did not see the end hears it from the Host.
     let mut other = Bridge::greeted(&host.run_file(WORKER)).await;
+    let (text, problem) = seen.call("save_progress", json!({"note": "more"})).await;
+    assert!(problem && text.starts_with(ended), "{text}");
     let (text, problem) = other.call("save_progress", json!({"note": "more"})).await;
     assert!(problem && text.starts_with(ended), "{text}");
     let mut fresh = Bridge::greeted(&host.run_file(WORKER)).await;
-    for bridge in [&mut bridge, &mut other, &mut fresh] {
+    for bridge in [&mut bridge, &mut other, &mut fresh, &mut seen, &mut lists] {
         let list = bridge.ask(json!(3), "tools/list", json!({})).await;
         assert_eq!(list["result"]["tools"], json!([]), "{list}");
     }
-    assert_eq!(host.desk.done().len(), 3);
+    assert_eq!(host.desk.done().len(), 5);
     assert_eq!(bridge.finish().await, (0, String::new()));
 }
 
@@ -530,13 +545,18 @@ async fn a_cancelled_call_is_not_answered_and_still_completes() {
     *host.desk.slow.lock().unwrap() = Duration::from_millis(500);
     let mut bridge = Bridge::greeted(&host.run_file(WORKER)).await;
     bridge.ask(json!(1), "tools/list", json!({})).await;
-    let call = |id: &str, note: &str| {
-        let params = json!({"name": "save_progress", "arguments": {"note": note}});
+    let call = |id: &str, tool: &str, arguments: Value| {
+        let params = json!({"name": tool, "arguments": arguments});
         json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params})
     };
+    let evidence = json!({"claim": "two", "method": "m", "observed": "o"});
     let cancel = |id: &str| json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": id}});
-    bridge.send(call("sent", "one")).await;
-    bridge.send(call("waiting", "two")).await;
+    bridge
+        .send(call("sent", "save_progress", json!({"note": "one"})))
+        .await;
+    bridge
+        .send(call("waiting", "attach_evidence", evidence))
+        .await;
     until_a_save_arrives(&host.desk).await;
     bridge.send(cancel("waiting")).await;
     bridge.send(cancel("sent")).await;

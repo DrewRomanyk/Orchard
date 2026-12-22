@@ -265,9 +265,6 @@ impl Bridge {
 
     /// Asked anew each time, because a run that ended has no tools.
     async fn list(&self) -> Result<Vec<Value>, Failure> {
-        if self.ended.load(Ordering::Relaxed) {
-            return Ok(vec![]);
-        }
         match self.link.tools().await {
             Err(Failure::Ended { .. }) => {
                 self.ended.store(true, Ordering::Relaxed);
