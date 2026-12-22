@@ -137,6 +137,11 @@ mod tests {
                 "{cursor}"
             );
         }
+        // The Host restarted and has counted as far as before.
+        let restarted = Feed::default();
+        restarted.changed(task("c"));
+        let earlier = format!("{}-0", feed.boot);
+        assert_eq!(restarted.since(Some(&earlier)).unwrap().1, everything());
         let ahead = format!("{}-9999", feed.boot);
         assert_eq!(feed.since(Some(&ahead)).unwrap().1, everything());
     }

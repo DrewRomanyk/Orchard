@@ -165,16 +165,25 @@ impl Running {
     /// In a runtime of its own, so that stopping it is as sudden as a crash.
     pub fn start_at(port: u16, limits: Limits, web: &Path, desk: Arc<Desk>) -> Self {
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let settings = Settings {
-            port,
-            owner: "Drew".into(),
-            files: Files::read(web).unwrap(),
-            limits,
-        };
+        let web = web.to_path_buf();
         let (tell, started) = mpsc::channel();
         let behind = desk.clone();
         runtime.spawn(async move {
-            let host = Host::bind(settings, behind).await.unwrap();
+            let settings = || Settings {
+                port,
+                owner: "Drew".into(),
+                files: Files::read(&web).unwrap(),
+                limits: limits.clone(),
+            };
+            // A Host that was just stopped may hold its port a moment longer.
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            let host = loop {
+                match Host::bind(settings(), behind.clone()).await {
+                    Ok(host) => break host,
+                    Err(error) => assert!(tokio::time::Instant::now() < deadline, "{error}"),
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            };
             tell.send((host.port(), host.door(), host.feed())).unwrap();
             host.run().await;
         });
