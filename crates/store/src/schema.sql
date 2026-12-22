@@ -61,7 +61,13 @@ CREATE TABLE IF NOT EXISTS workers (
     phase TEXT NOT NULL,
     generation INTEGER NOT NULL CHECK (generation > 0),
     state TEXT NOT NULL CHECK (state IN ('active', 'fenced', 'replaced')),
-    PRIMARY KEY (space, phase, generation)
+    automatic INTEGER NOT NULL CHECK (automatic IN (0, 1)),
+    own_logins INTEGER NOT NULL CHECK (own_logins IN (0, 1)),
+    stopped INTEGER NOT NULL DEFAULT 0 CHECK (stopped IN (0, 1)),
+    reviewed_by TEXT,
+    PRIMARY KEY (space, phase, generation),
+    CHECK (stopped = 0 OR state <> 'active'),
+    CHECK (reviewed_by IS NULL OR stopped = 1)
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_worker ON workers (space, phase) WHERE state <> 'replaced';

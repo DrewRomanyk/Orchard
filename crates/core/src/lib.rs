@@ -1,9 +1,27 @@
 pub mod delivery;
+pub mod handoff;
 pub mod stack;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Subscription {
+    Claude,
+    ChatGpt,
+    Google,
+}
+
+impl Subscription {
+    /// Whether a local tool may start work on this plan by itself. See decision 003 for the terms.
+    fn may_start_itself(self) -> bool {
+        match self {
+            Self::Claude => false,
+            Self::ChatGpt | Self::Google => true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExecutionRoute {
-    PersonalSubscription,
+    PersonalSubscription(Subscription),
     Managed { allow_automatic: bool },
 }
 
@@ -13,6 +31,8 @@ pub enum Trigger {
     SharedJob,
     ExternalMessage,
     FollowUp,
+    /// The Host wants to replace a worker that failed.
+    Replacement,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +50,8 @@ pub struct RoutePolicy {
     pub data_allowed: bool,
     pub grant_active: bool,
     pub budget_available: bool,
+    /// The owner's setting for this account. False means Ask me.
+    pub balanced: bool,
 }
 
 impl RoutePolicy {
@@ -43,8 +65,15 @@ impl RoutePolicy {
             return Disposition::Block;
         }
 
+        let may_start_itself = match self.route {
+            ExecutionRoute::PersonalSubscription(plan) => plan.may_start_itself(),
+            ExecutionRoute::Managed { .. } => true,
+        };
         match (self.route, trigger) {
-            (ExecutionRoute::PersonalSubscription, Trigger::SharedJob) => Disposition::Block,
+            (ExecutionRoute::PersonalSubscription(_), Trigger::SharedJob) => Disposition::Block,
+            (_, Trigger::Replacement) if self.balanced && may_start_itself => {
+                Disposition::EligibleForDispatch
+            }
             (_, Trigger::OwnerRequest)
             | (
                 ExecutionRoute::Managed {
@@ -69,27 +98,50 @@ mod tests {
             data_allowed: true,
             grant_active: true,
             budget_available: true,
+            balanced: true,
         }
+    }
+
+    const PLANS: [Subscription; 3] = [
+        Subscription::Claude,
+        Subscription::ChatGpt,
+        Subscription::Google,
+    ];
+
+    #[test]
+    fn only_a_claude_plan_can_never_replace_a_worker_by_itself() {
+        let asks = |route, balanced| {
+            let policy = RoutePolicy {
+                balanced,
+                ..allowed(route)
+            };
+            policy.evaluate(Trigger::Replacement) == Disposition::Inbox
+        };
+        for plan in PLANS {
+            let route = ExecutionRoute::PersonalSubscription(plan);
+            assert_eq!(asks(route, true), plan == Subscription::Claude, "{plan:?}");
+            assert!(asks(route, false), "{plan:?}");
+        }
+        let key = ExecutionRoute::Managed {
+            allow_automatic: false,
+        };
+        assert!(!asks(key, true));
+        assert!(asks(key, false));
     }
 
     #[test]
     fn personal_inbox_never_dispatches_incoming_or_chained_requests() {
-        let personal = allowed(ExecutionRoute::PersonalSubscription);
-        assert_eq!(
-            personal.evaluate(Trigger::ExternalMessage),
-            Disposition::Inbox
-        );
-        assert_eq!(personal.evaluate(Trigger::FollowUp), Disposition::Inbox);
-        assert_eq!(
-            personal.evaluate(Trigger::OwnerRequest),
-            Disposition::EligibleForDispatch
-        );
-    }
-
-    #[test]
-    fn shared_jobs_cannot_use_a_personal_subscription() {
-        let policy = allowed(ExecutionRoute::PersonalSubscription);
-        assert_eq!(policy.evaluate(Trigger::SharedJob), Disposition::Block);
+        for plan in PLANS {
+            let personal = allowed(ExecutionRoute::PersonalSubscription(plan));
+            for (trigger, expected) in [
+                (Trigger::ExternalMessage, Disposition::Inbox),
+                (Trigger::FollowUp, Disposition::Inbox),
+                (Trigger::OwnerRequest, Disposition::EligibleForDispatch),
+                (Trigger::SharedJob, Disposition::Block),
+            ] {
+                assert_eq!(personal.evaluate(trigger), expected, "{plan:?} {trigger:?}");
+            }
+        }
     }
 
     #[test]
@@ -112,7 +164,7 @@ mod tests {
     #[test]
     fn neither_a_click_nor_automation_can_override_a_denial() {
         for route in [
-            ExecutionRoute::PersonalSubscription,
+            ExecutionRoute::PersonalSubscription(Subscription::ChatGpt),
             ExecutionRoute::Managed {
                 allow_automatic: false,
             },
@@ -148,6 +200,7 @@ mod tests {
                     Trigger::ExternalMessage,
                     Trigger::OwnerRequest,
                     Trigger::FollowUp,
+                    Trigger::Replacement,
                 ] {
                     assert_eq!(policy.evaluate(trigger), Disposition::Block);
                 }

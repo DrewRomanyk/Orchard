@@ -4,7 +4,7 @@ mod workers;
 
 pub use actions::{Act, Outcome as ActionOutcome};
 pub use events::{Change, Head, Recorded, Saved, Snapshot, Watch};
-pub use workers::{Batch, Progress, Worker};
+pub use workers::{Batch, Progress, Reach, Replaced, Worker};
 
 use std::path::Path;
 

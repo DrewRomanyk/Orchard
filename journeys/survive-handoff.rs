@@ -1,8 +1,12 @@
 //! Work survives its worker. Cases named in the slice 1 plan, each over two real connections.
 
-use orchard_core::delivery::Interest;
+use orchard_core::{
+    ExecutionRoute, RoutePolicy, Subscription, Trigger, delivery::Interest, handoff::Blocked,
+};
 use orchard_store::{
-    Act, ActionOutcome, Change, Head, Progress, Recorded, Saved, Store, Watch, Worker,
+    Act, ActionOutcome, Change, Head, Progress,
+    Reach::{HostOnly, OwnLogins},
+    Recorded, Replaced, Saved, Store, Watch, Worker,
 };
 use sqlx::Result;
 use std::{
@@ -301,12 +305,12 @@ async fn a_connector_cannot_claim_what_only_the_host_decides() -> Result<()> {
 async fn two_schedulers_start_one_worker() -> Result<()> {
     let hosts = Hosts::open().await?;
     let (a, b) = tokio::try_join!(
-        hosts.one.start("home", "verify"),
-        hosts.two.start("home", "verify")
+        hosts.one.start("home", "verify", HostOnly),
+        hosts.two.start("home", "verify", HostOnly)
     )?;
     assert!(a.is_some() != b.is_some(), "{a:?} {b:?}");
     for (space, phase) in [("home", "merge"), ("work", "verify")] {
-        assert!(hosts.one.start(space, phase).await?.is_some());
+        assert!(hosts.one.start(space, phase, HostOnly).await?.is_some());
     }
     Ok(())
 }
@@ -316,7 +320,7 @@ async fn a_fence_stops_the_worker_at_once_and_keeps_its_messages() -> Result<()>
     let hosts = Hosts::open().await?;
     watch(&hosts.one, "verify", &["merged"], Some(0)).await?;
     hosts.one.record(change("1", "pr-b", "merged")).await?;
-    let worker = hosts.one.start("home", "verify").await?.unwrap();
+    let worker = hosts.one.start("home", "verify", HostOnly).await?.unwrap();
     let batch = hosts.one.lease(&worker).await?.unwrap();
     assert_eq!(batch.ids.len(), 1);
 
@@ -333,7 +337,7 @@ async fn a_fence_stops_the_worker_at_once_and_keeps_its_messages() -> Result<()>
     hosts.one.record(change("2", "pr-b", "merged")).await?;
     assert_eq!(hosts.one.lease(&worker).await?, None);
     assert_eq!(hosts.two.waiting("home", "verify").await?.len(), 1);
-    assert_eq!(hosts.one.start("home", "verify").await?, None);
+    assert_eq!(hosts.one.start("home", "verify", HostOnly).await?, None);
     Ok(())
 }
 
@@ -364,7 +368,7 @@ async fn a_worker_gets_one_digest_for_its_own_phase() -> Result<()> {
     };
     hosts.two.record(elsewhere).await?;
     for space in ["work", "home"] {
-        assert!(hosts.one.start(space, "verify").await?.is_some());
+        assert!(hosts.one.start(space, "verify", HostOnly).await?.is_some());
     }
     let worker = Worker {
         space: "home".into(),
@@ -404,7 +408,7 @@ async fn busy(host: &Store, phase: &str) -> Result<(Worker, Vec<i64>)> {
     host.watch("home", phase, phase, &all(&["merged"]), Some(0))
         .await?;
     host.record(change(phase, phase, "merged")).await?;
-    let worker = host.start("home", phase).await?.unwrap();
+    let worker = host.start("home", phase, HostOnly).await?.unwrap();
     let ids = host.lease(&worker).await?.unwrap().ids;
     Ok((worker, ids))
 }
@@ -428,7 +432,7 @@ async fn cut_short<T>(pauses: usize, work: impl Future<Output = T>) -> Option<T>
 async fn a_worker_cannot_handle_another_phases_message() -> Result<()> {
     let hosts = Hosts::open().await?;
     watch(&hosts.one, "a", &["merged"], Some(0)).await?;
-    let a = hosts.one.start("home", "a").await?.unwrap();
+    let a = hosts.one.start("home", "a", HostOnly).await?.unwrap();
     let (b, ids) = busy(&hosts.one, "b").await?;
     let own = hosts.one.lease(&a).await?.unwrap().ids;
     let mixed = [own.clone(), ids.clone()].concat();
@@ -500,7 +504,7 @@ async fn a_late_or_repeated_save_cannot_undo_a_newer_one() -> Result<()> {
 async fn an_action_is_sent_once_however_often_it_is_asked_for() -> Result<()> {
     let hosts = Hosts::open().await?;
     hosts.one.grant("home", "verify", "comment").await?;
-    let worker = hosts.one.start("home", "verify").await?.unwrap();
+    let worker = hosts.one.start("home", "verify", HostOnly).await?.unwrap();
     let (a, b) = tokio::try_join!(
         hosts.one.act(&worker, "comment", "LGTM"),
         hosts.two.act(&worker, "comment", "LGTM")
@@ -542,7 +546,7 @@ async fn an_action_is_sent_once_however_often_it_is_asked_for() -> Result<()> {
 async fn only_proof_that_it_never_happened_allows_sending_again() -> Result<()> {
     let hosts = Hosts::open().await?;
     hosts.one.grant("home", "verify", "comment").await?;
-    let worker = hosts.one.start("home", "verify").await?.unwrap();
+    let worker = hosts.one.start("home", "verify", HostOnly).await?.unwrap();
     let ask = |content| hosts.one.act(&worker, "comment", content);
     let Act::Send(id) = ask("a").await? else {
         panic!("not sent")
@@ -577,7 +581,7 @@ async fn marking_an_action_sent_is_the_point_of_no_return() -> Result<()> {
     let hosts = Hosts::open().await?;
     for phase in ["fenced", "revoked"] {
         hosts.one.grant("home", phase, "comment").await?;
-        let worker = hosts.one.start("home", phase).await?.unwrap();
+        let worker = hosts.one.start("home", phase, HostOnly).await?.unwrap();
         let sent = hosts.one.act(&worker, "comment", "before").await?;
         assert!(matches!(sent, Act::Send(_)));
         let refused = if phase == "fenced" {
@@ -605,7 +609,7 @@ async fn a_grant_covers_one_kind_in_one_phase_of_one_space() -> Result<()> {
     hosts.one.grant("home", "verify", "comment").await?;
     let mut sent = Vec::new();
     for (space, phase) in [("home", "verify"), ("home", "merge"), ("work", "verify")] {
-        let worker = hosts.one.start(space, phase).await?.unwrap();
+        let worker = hosts.one.start(space, phase, HostOnly).await?.unwrap();
         for kind in ["comment", "release"] {
             if let Act::Send(_) = hosts.one.act(&worker, kind, "x").await? {
                 sent.push((space, phase, kind));
@@ -640,7 +644,7 @@ async fn progress_waits_for_an_unknown_outcome() -> Result<()> {
     let blocked = hosts.two.save(&worker, 1, "after", &ids).await?;
     assert_eq!(blocked, Progress::UnknownOutcome);
     assert_eq!(save(&worker, 0, "before").await?, Progress::Saved(1));
-    let work = hosts.one.start("work", "verify").await?.unwrap();
+    let work = hosts.one.start("work", "verify", HostOnly).await?.unwrap();
     for elsewhere in [&other, &work] {
         assert_eq!(save(elsewhere, 0, "x").await?, Progress::Saved(1));
     }
@@ -650,5 +654,217 @@ async fn progress_waits_for_an_unknown_outcome() -> Result<()> {
         .await?;
     let done = hosts.two.save(&worker, 1, "after", &ids).await?;
     assert_eq!(done, Progress::Saved(2));
+    Ok(())
+}
+
+fn on(route: ExecutionRoute) -> RoutePolicy {
+    RoutePolicy {
+        route,
+        source_allowed: true,
+        provider_allowed: true,
+        data_allowed: true,
+        grant_active: true,
+        budget_available: true,
+        balanced: true,
+    }
+}
+
+const CLAUDE: ExecutionRoute = ExecutionRoute::PersonalSubscription(Subscription::Claude);
+const CHATGPT: ExecutionRoute = ExecutionRoute::PersonalSubscription(Subscription::ChatGpt);
+
+async fn replace(host: &Store, old: &Worker) -> Result<Replaced> {
+    host.replace(old, Trigger::OwnerRequest, on(CLAUDE), HostOnly)
+        .await
+}
+
+fn new_worker(replaced: Replaced) -> Worker {
+    match replaced {
+        Replaced::By(worker, _) => worker,
+        other => panic!("not replaced: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_message_that_lands_during_a_blocked_handoff_reaches_the_next_worker() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let (old, ids) = busy(&hosts.one, "verify").await?;
+    hosts.one.grant("home", "verify", "comment").await?;
+    let Act::Send(id) = hosts.one.act(&old, "comment", "x").await? else {
+        panic!("not sent")
+    };
+    assert_eq!(replace(&hosts.two, &old).await?, Replaced::NotFenced);
+    hosts.two.fence(&old).await?;
+    let blocked = Replaced::Blocked(Blocked::UnknownOutcome);
+    assert_eq!(replace(&hosts.two, &old).await?, blocked);
+    hosts.one.record(change("late", "verify", "merged")).await?;
+    assert_eq!(hosts.one.lease(&old).await?, None);
+
+    hosts
+        .two
+        .settle("home", id, ActionOutcome::Landed("c-1"))
+        .await?;
+    let new = new_worker(replace(&hosts.two, &old).await?);
+    let batch = hosts.one.lease(&new).await?.unwrap();
+    assert_eq!((batch.ids[0], batch.ids.len()), (ids[0], 2));
+    let landed = Act::Landed(id, "c-1".into());
+    assert_eq!(hosts.one.act(&new, "comment", "x").await?, landed);
+
+    assert_eq!(hosts.one.save(&old, 0, "x", &ids).await?, Progress::Fenced);
+    assert_eq!(hosts.one.act(&old, "comment", "y").await?, Act::Fenced);
+    assert!(!hosts.one.fence(&old).await?);
+    assert_eq!(hosts.one.lease(&new).await?, Some(batch));
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_schedulers_replace_a_worker_once() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let (old, _) = busy(&hosts.one, "verify").await?;
+    busy(&hosts.one, "merge").await?;
+    hosts
+        .one
+        .watch("work", "verify", "verify", &all(&["merged"]), Some(0))
+        .await?;
+    let elsewhere = Change {
+        space: "work",
+        ..change("1", "verify", "merged")
+    };
+    hosts.one.record(elsewhere).await?;
+    let work = hosts.one.start("work", "verify", HostOnly).await?.unwrap();
+    hosts.one.lease(&work).await?;
+    hosts.one.fence(&old).await?;
+    let (a, b) = tokio::try_join!(replace(&hosts.one, &old), replace(&hosts.two, &old))?;
+    assert!(
+        matches!(
+            (&a, &b),
+            (Replaced::By(..), Replaced::NotFenced) | (Replaced::NotFenced, Replaced::By(..))
+        ),
+        "{a:?} {b:?}"
+    );
+    assert_eq!(hosts.one.start("home", "verify", HostOnly).await?, None);
+    for (space, phase, moved) in [
+        ("home", "verify", 1),
+        ("home", "merge", 0),
+        ("work", "verify", 0),
+    ] {
+        let waiting = hosts.two.waiting(space, phase).await?.len();
+        assert_eq!(waiting, moved, "{space} {phase}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_next_worker_continues_from_the_last_save() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let (first, ids) = busy(&hosts.one, "verify").await?;
+    hosts.one.save(&first, 0, "one", &[]).await?;
+    hosts.one.save(&first, 1, "two", &ids).await?;
+    hosts.one.fence(&first).await?;
+    let Replaced::By(second, save) = replace(&hosts.two, &first).await? else {
+        panic!("not replaced")
+    };
+    assert_eq!(save, Some((2, "two".into())));
+    assert_eq!(hosts.two.lease(&second).await?.unwrap().ids, []);
+    // The same words from another worker are not a repeat of the first one's save.
+    let stale = hosts.two.save(&second, 0, "one", &[]).await?;
+    assert_eq!(stale, Progress::OutOfOrder);
+    let next = hosts.two.save(&second, 2, "three", &[]).await?;
+    assert_eq!(next, Progress::Saved(3));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_worker_with_its_own_logins_is_stopped_and_then_reviewed() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let old = hosts.one.start("home", "verify", OwnLogins).await?.unwrap();
+    let host = &hosts.two;
+    assert!(!host.confirm_stopped(&old).await?, "still active");
+    host.fence(&old).await?;
+    let blocked = Replaced::Blocked(Blocked::NotStopped);
+    assert_eq!(replace(host, &old).await?, blocked);
+    assert!(!host.confirm_reviewed(&old, "drew").await?, "too early");
+    assert!(host.confirm_stopped(&old).await?);
+    let blocked = Replaced::Blocked(Blocked::NotReviewed);
+    assert_eq!(replace(host, &old).await?, blocked);
+    assert!(host.confirm_reviewed(&old, "drew").await?);
+    let by_owner = Trigger::OwnerRequest;
+    let next = host.replace(&old, by_owner, on(CLAUDE), OwnLogins).await?;
+    let next = new_worker(next);
+    host.fence(&next).await?;
+    let blocked = Replaced::Blocked(Blocked::NotStopped);
+    assert_eq!(
+        replace(host, &next).await?,
+        blocked,
+        "each worker on its own"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_host_replaces_a_worker_by_itself_only_where_it_may() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let by_host = async |old: &Worker, policy| {
+        hosts.one.fence(old).await?;
+        hosts
+            .two
+            .replace(old, Trigger::Replacement, policy, HostOnly)
+            .await
+    };
+    let ask = Replaced::Blocked(Blocked::AskOwner);
+    let first = hosts.one.start("home", "verify", HostOnly).await?.unwrap();
+    assert_eq!(by_host(&first, on(CLAUDE)).await?, ask);
+    let ask_me = RoutePolicy {
+        balanced: false,
+        ..on(CHATGPT)
+    };
+    assert_eq!(by_host(&first, ask_me).await?, ask);
+
+    let second = new_worker(by_host(&first, on(CHATGPT)).await?);
+    assert_eq!(by_host(&second, on(CHATGPT)).await?, ask, "twice in a row");
+    let third = new_worker(replace(&hosts.one, &second).await?);
+    let fourth = new_worker(by_host(&third, on(CHATGPT)).await?);
+    hosts.one.save(&fourth, 0, "progress", &[]).await?;
+    let fifth = new_worker(by_host(&fourth, on(CHATGPT)).await?);
+
+    let no_budget = RoutePolicy {
+        budget_available: false,
+        ..on(CHATGPT)
+    };
+    hosts.one.fence(&fifth).await?;
+    let owner = Trigger::OwnerRequest;
+    let denied = hosts
+        .one
+        .replace(&fifth, owner, no_budget, HostOnly)
+        .await?;
+    assert_eq!(denied, Replaced::Blocked(Blocked::Denied));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_crash_during_a_handoff_leaves_one_worker_and_every_message() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let mut cuts = 0;
+    for pauses in 0..200 {
+        let phase = format!("p{pauses}");
+        let (old, ids) = busy(&hosts.one, &phase).await?;
+        hosts.one.fence(&old).await?;
+        let finished = cut_short(pauses, replace(&hosts.one, &old)).await;
+        // This either finishes the job or finds that it was already done.
+        let new = match replace(&hosts.two, &old).await? {
+            Replaced::By(new, _) => new,
+            Replaced::NotFenced => Worker {
+                generation: old.generation + 1,
+                ..old
+            },
+            Replaced::Blocked(why) => panic!("{why:?} after {pauses} pauses"),
+        };
+        let batch = hosts.two.lease(&new).await?;
+        assert_eq!(batch.unwrap().ids, ids, "cut after {pauses} pauses");
+        if finished.is_some() {
+            break;
+        }
+        cuts += 1;
+    }
+    assert!(cuts >= 5, "only {cuts} cuts");
     Ok(())
 }

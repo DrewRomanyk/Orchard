@@ -1,6 +1,10 @@
 use std::collections::BTreeSet;
 
-use orchard_core::delivery::{Line, digest};
+use orchard_core::{
+    RoutePolicy, Trigger,
+    delivery::{Line, digest},
+    handoff::{Blocked, Fenced, may_replace},
+};
 use sqlx::{Executor, Result, Sqlite, SqliteConnection};
 
 use crate::{Store, actions::has_unknown_outcome, events::deliveries};
@@ -11,6 +15,25 @@ pub struct Worker {
     pub space: String,
     pub phase: String,
     pub generation: i64,
+}
+
+/// What a worker can touch. This decides what must be checked before it is replaced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    /// Every outside action goes through [`Store::act`].
+    HostOnly,
+    /// It also has its own login somewhere, such as a GitHub token.
+    OwnLogins,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Replaced {
+    /// Start from these files and build the next save on this number. `None` means nothing was
+    /// saved. Anything the old worker left after that is unfinished, so set it aside.
+    By(Worker, Option<(i64, String)>),
+    Blocked(Blocked),
+    /// Fence it first, or someone else already replaced it.
+    NotFenced,
 }
 
 /// Everything the worker has been handed and not yet handled.
@@ -34,16 +57,20 @@ pub enum Progress {
 }
 
 impl Store {
-    /// Start the phase's worker. `None` means it already has one, even if that one is fenced.
-    pub async fn start(&self, space: &str, phase: &str) -> Result<Option<Worker>> {
+    /// Start the phase's first worker, once dispatch policy has allowed it.
+    ///
+    /// `None` means the phase already has one, even if that one is fenced. Then use
+    /// [`Store::replace`].
+    pub async fn start(&self, space: &str, phase: &str, reach: Reach) -> Result<Option<Worker>> {
         let generation: Option<i64> = sqlx::query_scalar(
-            "INSERT INTO workers(space,phase,generation,state)
-            SELECT ?1, ?2, 1 + coalesce(max(generation),0), 'active'
+            "INSERT INTO workers(space,phase,generation,state,automatic,own_logins)
+            SELECT ?1, ?2, 1 + coalesce(max(generation),0), 'active', 0, ?3
             FROM workers WHERE space=?1 AND phase=?2
             ON CONFLICT DO NOTHING RETURNING generation",
         )
         .bind(space)
         .bind(phase)
+        .bind(reach == Reach::OwnLogins)
         .fetch_optional(&self.0)
         .await?;
         Ok(generation.map(|generation| Worker {
@@ -65,6 +92,115 @@ impl Store {
         .execute(&self.0)
         .await?;
         Ok(fenced.rows_affected() == 1)
+    }
+
+    /// The runner confirmed that a fenced worker is no longer running.
+    pub async fn confirm_stopped(&self, worker: &Worker) -> Result<bool> {
+        let stopped = sqlx::query(
+            "UPDATE workers SET stopped=1
+            WHERE space=? AND phase=? AND generation=? AND state='fenced'",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .execute(&self.0)
+        .await?;
+        Ok(stopped.rows_affected() == 1)
+    }
+
+    /// A person looked at what a stopped worker did with its own logins. Not before it stopped,
+    /// because it could still do more.
+    pub async fn confirm_reviewed(&self, worker: &Worker, person: &str) -> Result<bool> {
+        let reviewed = sqlx::query(
+            "UPDATE workers SET reviewed_by=?
+            WHERE space=? AND phase=? AND generation=? AND state='fenced' AND stopped=1",
+        )
+        .bind(person)
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .execute(&self.0)
+        .await?;
+        Ok(reviewed.rows_affected() == 1)
+    }
+
+    /// Hand a fenced worker's phase to a new one. Everything it had not handled moves over.
+    ///
+    /// `trigger` is who asked, from the Host's own knowledge. `policy` belongs to the account
+    /// that will run the new worker.
+    pub async fn replace(
+        &self,
+        old: &Worker,
+        trigger: Trigger,
+        policy: RoutePolicy,
+        reach: Reach,
+    ) -> Result<Replaced> {
+        let Worker {
+            space,
+            phase,
+            generation,
+        } = old;
+        let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
+        let facts: Option<(bool, bool, bool, bool)> = sqlx::query_as(
+            "SELECT own_logins, stopped, reviewed_by IS NOT NULL, automatic AND NOT EXISTS (
+                SELECT 1 FROM saves s WHERE s.space=w.space AND s.phase=w.phase
+                AND s.generation=w.generation)
+            FROM workers w WHERE space=? AND phase=? AND generation=? AND state='fenced'",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(generation)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((own_logins, stopped, reviewed, automatic_and_fruitless)) = facts else {
+            return Ok(Replaced::NotFenced);
+        };
+        let fenced = Fenced {
+            unknown_outcome: has_unknown_outcome(&mut *tx, space, phase).await?,
+            own_logins,
+            stopped,
+            reviewed,
+            automatic_and_fruitless,
+        };
+        let by_owner = trigger == Trigger::OwnerRequest;
+        if let Err(blocked) = may_replace(fenced, policy.evaluate(trigger), by_owner) {
+            return Ok(Replaced::Blocked(blocked));
+        }
+        sqlx::query(
+            "UPDATE workers SET state='replaced' WHERE space=? AND phase=? AND generation=?",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(generation)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "UPDATE deliveries SET state='pending', generation=NULL
+            WHERE space=? AND phase=? AND state='leased'",
+        )
+        .bind(space)
+        .bind(phase)
+        .execute(&mut *tx)
+        .await?;
+        let new = Worker {
+            space: space.clone(),
+            phase: phase.clone(),
+            generation: generation + 1,
+        };
+        sqlx::query(
+            "INSERT INTO workers(space,phase,generation,state,automatic,own_logins)
+            VALUES (?,?,?,'active',?,?)",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(new.generation)
+        .bind(!by_owner)
+        .bind(reach == Reach::OwnLogins)
+        .execute(&mut *tx)
+        .await?;
+        let save = latest_save(&mut *tx, space, phase).await?;
+        tx.commit().await?;
+        Ok(Replaced::By(new, save))
     }
 
     /// Hand over everything outstanding. Safe to repeat. `None` means the worker was fenced.
