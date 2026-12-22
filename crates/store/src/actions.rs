@@ -86,9 +86,11 @@ impl Store {
         if !granted {
             return Ok(Act::NoGrant);
         }
+        // Sending again takes a new ID, so a late result of the earlier send cannot settle it.
         let id = sqlx::query_scalar(
             "INSERT INTO actions(space,phase,kind,content,state) VALUES (?,?,?,?,'sent')
-            ON CONFLICT(space,phase,kind,content) DO UPDATE SET state='sent' RETURNING id",
+            ON CONFLICT(space,phase,kind,content) DO UPDATE
+            SET state='sent', id=(SELECT 1 + max(id) FROM actions) RETURNING id",
         )
         .bind(space)
         .bind(phase)
@@ -100,7 +102,21 @@ impl Store {
         Ok(Act::Send(id))
     }
 
-    /// Record what happened to an action. False means its result was already settled.
+    /// The ID, kind and content of each action that may or may not have happened, oldest first.
+    ///
+    /// A Host that stopped after marking an action sent finds its ID here.
+    pub async fn unknown(&self, space: &str, phase: &str) -> Result<Vec<(i64, String, String)>> {
+        sqlx::query_as(
+            "SELECT id,kind,content FROM actions
+            WHERE space=? AND phase=? AND state='sent' ORDER BY id",
+        )
+        .bind(space)
+        .bind(phase)
+        .fetch_all(&self.0)
+        .await
+    }
+
+    /// Record what happened to one send. False means it was already settled or sent again since.
     ///
     /// Works after the worker is gone. A receipt can still arrive for an abandoned action.
     pub async fn settle(&self, space: &str, id: i64, outcome: Outcome<'_>) -> Result<bool> {

@@ -558,7 +558,9 @@ async fn only_proof_that_it_never_happened_allows_sending_again() -> Result<()> 
     hosts.two.revoke("home", "verify", "comment").await?;
     assert_eq!(ask("a").await?, Act::NoGrant);
     hosts.two.grant("home", "verify", "comment").await?;
-    assert_eq!(ask("a").await?, Act::Send(id));
+    let Act::Send(id) = ask("a").await? else {
+        panic!("not sent again")
+    };
 
     hosts
         .two
@@ -869,5 +871,107 @@ async fn a_crash_during_a_handoff_leaves_one_worker_and_every_message() -> Resul
         cuts += 1;
     }
     assert!(cuts >= 5, "only {cuts} cuts");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unchanged_head_also_outdates_a_slower_read() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    hosts.one.save_head("home", "pr-b", "h1", 0).await?;
+    // The slow read sees h2. A force push then restores h1, which the fast read sees.
+    let slow = hosts.one.snapshot("home", "pr-b").await?.head.version;
+    let fast = hosts.two.save_head("home", "pr-b", "h1", slow).await?;
+    assert_eq!(fast, Saved::Unchanged);
+    let late = hosts.one.save_head("home", "pr-b", "h2", slow).await?;
+    assert_eq!(late, Saved::ReadAgain);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_late_result_belongs_to_the_send_it_came_from() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let host = &hosts.one;
+    host.grant("home", "verify", "comment").await?;
+    let worker = host.start("home", "verify", HostOnly).await?.unwrap();
+    let Act::Send(first) = host.act(&worker, "comment", "x").await? else {
+        panic!("not sent")
+    };
+    let never = ActionOutcome::NeverLanded;
+    assert!(host.settle("home", first, never).await?);
+    let Act::Send(second) = host.act(&worker, "comment", "x").await? else {
+        panic!("not sent again")
+    };
+    let repeated = hosts.two.settle("home", first, never).await?;
+    assert!(!repeated, "this would allow a third send");
+    assert_eq!(
+        host.act(&worker, "comment", "x").await?,
+        Act::Unknown(second)
+    );
+    let Act::Send(other) = host.act(&worker, "comment", "y").await? else {
+        panic!("not sent")
+    };
+    assert!(
+        other > second && second > first,
+        "an ID is never used again"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_worker_exists_only_if_its_start_was_saved() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let raw = sqlx::SqlitePool::connect(&format!(
+        "sqlite://{}",
+        hosts._dir.path().join("orchard.db").display()
+    ))
+    .await?;
+    // The insert succeeds and the commit fails, as it would on a full disk.
+    sqlx::raw_sql(
+        "CREATE TABLE empty (id INTEGER PRIMARY KEY);
+        CREATE TABLE broken (id REFERENCES empty DEFERRABLE INITIALLY DEFERRED);
+        CREATE TRIGGER full AFTER INSERT ON workers BEGIN INSERT INTO broken VALUES (1); END",
+    )
+    .execute(&raw)
+    .await?;
+    let start = |host| Store::start(host, "home", "verify", HostOnly);
+    let failed = start(&hosts.one).await;
+    assert!(failed.is_err(), "{failed:?}");
+    sqlx::raw_sql("DROP TRIGGER full").execute(&raw).await?;
+    assert!(start(&hosts.two).await?.is_some());
+    Ok(())
+}
+
+/// A Host can stop after the commit and before it reads the answer.
+#[tokio::test]
+async fn a_restarted_host_finds_its_worker_and_its_unknown_actions() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let phases = [("home", "verify"), ("home", "merge"), ("work", "verify")];
+    for (space, phase) in phases {
+        assert_eq!(hosts.two.holder(space, phase).await?, None);
+        hosts.one.start(space, phase, HostOnly).await?;
+        hosts.one.grant(space, phase, "comment").await?;
+        let worker = hosts.two.holder(space, phase).await?.unwrap();
+        hosts.one.act(&worker, "comment", phase).await?;
+        hosts.one.act(&worker, "comment", "second").await?;
+    }
+    for (space, phase) in phases {
+        let worker = hosts.two.holder(space, phase).await?.unwrap();
+        hosts.two.fence(&worker).await?;
+        assert_eq!(
+            hosts.two.holder(space, phase).await?.as_ref(),
+            Some(&worker)
+        );
+        let unknown = hosts.two.unknown(space, phase).await?;
+        let contents: Vec<_> = unknown.iter().map(|(_, _, content)| &**content).collect();
+        assert_eq!(contents, [phase, "second"], "{space}");
+        for (id, kind, _) in unknown {
+            assert_eq!(kind, "comment");
+            let landed = ActionOutcome::Landed("c-1");
+            assert!(hosts.two.settle(space, id, landed).await?);
+        }
+        assert_eq!(hosts.two.unknown(space, phase).await?, []);
+        let next = new_worker(replace(&hosts.two, &worker).await?);
+        assert_eq!(hosts.one.holder(space, phase).await?, Some(next));
+    }
     Ok(())
 }

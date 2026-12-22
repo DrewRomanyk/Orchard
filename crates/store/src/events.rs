@@ -125,9 +125,6 @@ impl Store {
         if current.as_ref().map_or(0, |(_, version)| *version) != after {
             return Ok(Saved::ReadAgain);
         }
-        if current.is_some_and(|(known, _)| known == revision) {
-            return Ok(Saved::Unchanged);
-        }
         sqlx::query(
             "INSERT INTO heads(space,artifact,revision,version) VALUES (?,?,?,?)
             ON CONFLICT(space,artifact)
@@ -139,6 +136,11 @@ impl Store {
         .bind(after + 1)
         .execute(&mut *tx)
         .await?;
+        if current.is_some_and(|(known, _)| known == revision) {
+            // The new version still counts. A slower read may hold a head that is gone again.
+            tx.commit().await?;
+            return Ok(Saved::Unchanged);
+        }
         let seq = host_event(&mut tx, space, artifact, HEAD_CHANGED, revision).await?;
         route(&mut tx, space, artifact, seq, HEAD_CHANGED, true).await?;
         tx.commit().await?;

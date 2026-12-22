@@ -62,6 +62,9 @@ impl Store {
     /// `None` means the phase already has one, even if that one is fenced. Then use
     /// [`Store::replace`].
     pub async fn start(&self, space: &str, phase: &str, reach: Reach) -> Result<Option<Worker>> {
+        // RETURNING answers before the commit, so commit here. Otherwise a worker whose commit
+        // failed would look real.
+        let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
         let generation: Option<i64> = sqlx::query_scalar(
             "INSERT INTO workers(space,phase,generation,state,automatic,own_logins)
             SELECT ?1, ?2, 1 + coalesce(max(generation),0), 'active', 0, ?3
@@ -71,6 +74,23 @@ impl Store {
         .bind(space)
         .bind(phase)
         .bind(reach == Reach::OwnLogins)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(generation.map(|generation| Worker {
+            space: space.into(),
+            phase: phase.into(),
+            generation,
+        }))
+    }
+
+    /// The worker that holds the phase, active or fenced. A Host that restarted finds it here.
+    pub async fn holder(&self, space: &str, phase: &str) -> Result<Option<Worker>> {
+        let generation: Option<i64> = sqlx::query_scalar(
+            "SELECT generation FROM workers WHERE space=? AND phase=? AND state<>'replaced'",
+        )
+        .bind(space)
+        .bind(phase)
         .fetch_optional(&self.0)
         .await?;
         Ok(generation.map(|generation| Worker {

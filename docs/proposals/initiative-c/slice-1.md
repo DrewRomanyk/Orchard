@@ -57,7 +57,7 @@ Three choices to know about:
 
 ## Review and stopping
 
-Astra reviews PRs 1 to 5 together at one pinned commit, because their failures appear between them. PRs 6 and 7 get a normal review unless they change a rule.
+One independent model reviews PRs 1 to 5 together at one pinned commit, because their failures appear between them. Astra ran out of usage partway, so another reviewer has to finish. See the [review record](../../reviews/slice-1.md). PRs 6 and 7 get a normal review unless they change a rule.
 
 Stop and ask Drew if a case can only pass by changing an accepted rule, or if a new dependency is needed in `core`. After two failed attempts at the same case, stop and write down what was learned. Every PR leaves the suite passing, so work can stop after any of them.
 
