@@ -97,7 +97,8 @@ impl Store {
     }
 
     /// The owner asks the Lead about a question and starts it with the same tap. `None` means it
-    /// already runs and will get the question. `reviewed` is as in [`crate::Shown`].
+    /// already runs and will get the question. `reviewed` names the last Lead run if the owner
+    /// says they looked at what it did with its own logins.
     pub async fn ask_lead(
         &self,
         tap: Tap<'_>,
@@ -105,7 +106,7 @@ impl Store {
         version: i64,
         base: &str,
         order: Order<'_>,
-        reviewed: bool,
+        reviewed: Option<i64>,
     ) -> Result<Tapped<Option<Handed>>> {
         let what = json(&("ask-lead", request, version, order.account, reviewed));
         let mut tx = self.write().await?;
@@ -129,7 +130,11 @@ impl Store {
         }
         let mut handed = None;
         if !working {
-            if reviewed && let Some(old) = &lead.worker {
+            if let Some(generation) = reviewed {
+                let old = lead.worker.as_ref();
+                let Some(old) = old.filter(|old| old.generation == generation) else {
+                    return Ok(Refusal::Outdated.into());
+                };
                 review(&mut tx, old, tap.owner).await?;
                 lead = Lead::read(&mut tx, tap.space, &found.project)
                     .await?
@@ -388,9 +393,9 @@ impl Lead {
             lead.last = match (ending.as_deref(), limited) {
                 _ if state == "active" => LastRun::Working,
                 (Some("finished"), _) => LastRun::Finished,
-                (_, Some(true)) => LastRun::Limited,
+                (Some("failed"), Some(true)) => LastRun::Limited,
                 // The limit has reset, so the owner's setting applies as before.
-                (_, Some(false)) => LastRun::Finished,
+                (Some("failed"), Some(false)) => LastRun::Finished,
                 // What another account did does not count against this one, once it is reviewed.
                 _ if account != lead.account && reviewed => LastRun::Finished,
                 _ => LastRun::Failed { reviewed },

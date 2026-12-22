@@ -578,6 +578,9 @@ async fn asking_saves_handles_and_ends_the_run_together() -> Result<()> {
     let team = Team::open().await?;
     let build = &team.phases[0];
     let worker = team.start(build).await?;
+    let other = team.new_task(&team.project).await?;
+    let other = &team.phases_of(&other).await?[0];
+    let saver = team.start(other).await?;
     done(team.one.note(tap(), build, "Mind the ramps", 1).await?);
     let ids = team.one.lease(&worker, OPEN).await?.unwrap().ids;
     let first = Saving {
@@ -600,6 +603,26 @@ async fn asking_saves_handles_and_ends_the_run_together() -> Result<()> {
         assert_eq!(asked, Asked::NotSaved(why));
         let finished = team.one.finish(&worker, wrong, "", &[]).await?;
         assert!(matches!(finished, Finished::NotSaved(_)));
+    }
+    // Neither can repeating an old save, which would skip what a new one checks.
+    for (after, files) in [(0, "c1"), (1, "c2")] {
+        let saved = team.one.save(&saver, saving(after, files)).await?;
+        assert_eq!(saved, Progress::Saved(after + 1));
+    }
+    team.one.grant(tap(), other, "comment").await?;
+    for (after, why) in [
+        (0, Progress::OutOfOrder),
+        (1, Progress::OutOfOrder),
+        (2, Progress::UnknownOutcome),
+    ] {
+        if after == 2 {
+            team.one.act(&saver, "comment", "Hi").await?;
+        }
+        let old = saving(after, ["c1", "c2", "c3"][after as usize]);
+        let finished = team.one.finish(&saver, old, "", &[]).await?;
+        assert_eq!(finished, Finished::NotSaved(why));
+        let asked = team.one.ask(&saver, old, &asking("A?"), OPEN).await?;
+        assert!(matches!(asked, Asked::NotSaved(_)), "{asked:?}");
     }
     assert_eq!(team.view().await?.summary.requests, []);
     assert_eq!(team.two.latest_save("home", build).await?, None);
@@ -1813,7 +1836,7 @@ async fn a_lead_that_dies_leaves_its_questions_to_the_owner_and_stays_down() -> 
     // The owner's tap starts it again and gives it that question.
     let ask = |version, order| {
         team.one
-            .ask_lead(tap(), &next, version, "empty", order, false)
+            .ask_lead(tap(), &next, version, "empty", order, None)
     };
     let outdated = refused(Refusal::Outdated);
     assert_eq!(ask(2, on("codex", 0)).await?, outdated);
@@ -1833,7 +1856,7 @@ async fn a_lead_that_dies_leaves_its_questions_to_the_owner_and_stays_down() -> 
     // While it works, the owner can hand it one more without starting another.
     let more = team
         .one
-        .ask_lead(tap(), &waiting, 1, "empty", on("codex", 0), false);
+        .ask_lead(tap(), &waiting, 1, "empty", on("codex", 0), None);
     assert_eq!(done(more.await?), None);
     assert_eq!(team.with(&waiting).await?, WITH_LEAD);
 
@@ -1869,13 +1892,18 @@ async fn a_failed_lead_with_its_own_logins_starts_only_after_a_look() -> Result<
         ..on("codex", 0)
     };
     let ask = |reviewed| team.one.ask_lead(tap(), &id, 1, "empty", order, reviewed);
-    let lead = done(ask(false).await?).unwrap().worker;
+    let lead = done(ask(None).await?).unwrap().worker;
     team.one.end_run(&lead, Ending::Lost, "", None).await?;
     let not = |why| refused(Refusal::Handoff(why));
-    assert_eq!(ask(true).await?, not(Blocked::NotStopped));
+    assert_eq!(ask(Some(1)).await?, not(Blocked::NotStopped));
     team.one.confirm_stopped(&lead).await?;
-    assert_eq!(ask(false).await?, not(Blocked::NotReviewed));
-    assert_eq!(done(ask(true).await?).unwrap().worker.generation, 2);
+    assert_eq!(ask(None).await?, not(Blocked::NotReviewed));
+    assert_eq!(
+        ask(Some(2)).await?,
+        refused(Refusal::Outdated),
+        "another run"
+    );
+    assert_eq!(done(ask(Some(1)).await?).unwrap().worker.generation, 2);
     Ok(())
 }
 
@@ -1949,7 +1977,7 @@ async fn the_owner_can_take_a_question_over_and_turn_the_lead_off() -> Result<()
     assert_eq!(team.with(&second).await?, WITH_LEAD);
     assert_eq!(team.set_lead(project, None).await?, Some(lead.clone()));
     assert_eq!(team.with(&second).await?, skipped(Skip::TurnedOff));
-    let ask = |order| team.one.ask_lead(tap(), &second, 1, "empty", order, false);
+    let ask = |order| team.one.ask_lead(tap(), &second, 1, "empty", order, None);
     assert_eq!(ask(on("codex", 0)).await?, refused(Refusal::NoLead));
     let found = team.two.projects("home").await?.remove(0);
     assert_eq!(found.lead, None);
@@ -2006,7 +2034,7 @@ async fn the_feed_names_what_changed_and_nothing_from_another_space() -> Result<
     let order = on("codex", 0);
     done(
         team.one
-            .ask_lead(tap(), &id, 1, "empty", order, false)
+            .ask_lead(tap(), &id, 1, "empty", order, None)
             .await?,
     );
     let both = (false, vec![team.task.clone()], vec![team.project.clone()]);

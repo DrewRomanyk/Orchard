@@ -16,7 +16,8 @@ pub enum LastRun {
     Never,
     Working,
     Finished,
-    /// It ran into a usage limit that has not reset.
+    /// It ran into a usage limit that has not reset. That only pauses the Lead, so like a normal
+    /// end it needs no review.
     Limited,
     /// It ended in any other way. `reviewed` is true if it had no logins of its own, or if a
     /// person looked at what it did.

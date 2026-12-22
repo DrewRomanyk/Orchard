@@ -343,6 +343,9 @@ impl Store {
     /// returns its number.
     pub async fn save(&self, worker: &Worker, saving: Saving<'_>) -> Result<Progress> {
         let mut tx = self.write().await?;
+        if let Some(number) = repeated(&mut tx, worker, saving).await? {
+            return Ok(Progress::Saved(number));
+        }
         let progress = save_in(&mut tx, worker, saving).await?;
         if matches!(progress, Progress::Saved(_)) {
             tx.commit().await?;
@@ -356,7 +359,39 @@ impl Store {
     }
 }
 
-/// See [`Store::save`]. The caller commits, and only if this returns [`Progress::Saved`].
+/// The number of this exact save, if this worker made it before and is still active.
+async fn repeated(
+    tx: &mut SqliteConnection,
+    worker: &Worker,
+    saving: Saving<'_>,
+) -> Result<Option<i64>> {
+    if !is_active(tx, worker).await? {
+        return Ok(None);
+    }
+    sqlx::query_scalar(
+        "SELECT number FROM saves WHERE space=? AND phase=? AND number-1=?
+        AND generation=? AND files=? AND handled=? AND note=?",
+    )
+    .bind(&worker.space)
+    .bind(&worker.phase)
+    .bind(saving.after)
+    .bind(worker.generation)
+    .bind(saving.files)
+    .bind(list(&saving.handled.iter().copied().collect()))
+    .bind(saving.note)
+    .fetch_optional(tx)
+    .await
+}
+
+fn list(handled: &BTreeSet<i64>) -> String {
+    let ids: Vec<String> = handled.iter().map(i64::to_string).collect();
+    ids.join(",")
+}
+
+/// A new save. The caller commits, and only if this returns [`Progress::Saved`].
+///
+/// A repeat is out of order here. What ends a run builds on this, and an old save must not
+/// stand in for the newest one or skip the check for unknown results.
 pub(crate) async fn save_in(
     tx: &mut SqliteConnection,
     worker: &Worker,
@@ -369,8 +404,6 @@ pub(crate) async fn save_in(
         handled,
     } = saving;
     let handled: BTreeSet<i64> = handled.iter().copied().collect();
-    let list: Vec<String> = handled.iter().map(i64::to_string).collect();
-    let list = list.join(",");
     if !is_active(tx, worker).await? {
         return Ok(Progress::Fenced);
     }
@@ -379,30 +412,12 @@ pub(crate) async fn save_in(
         phase,
         generation,
     } = worker;
-    let Some(number) = after.checked_add(1) else {
-        return Ok(Progress::OutOfOrder);
-    };
     let latest = latest_save(&mut *tx, space, phase).await?;
-    if after != latest.map_or(0, |(number, _)| number) {
-        let repeated: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM saves WHERE space=? AND phase=? AND number=?
-            AND generation=? AND files=? AND handled=? AND note=?)",
-        )
-        .bind(space)
-        .bind(phase)
-        .bind(number)
-        .bind(generation)
-        .bind(files)
-        .bind(&list)
-        .bind(note)
-        .fetch_one(&mut *tx)
-        .await?;
-        return Ok(if repeated {
-            Progress::Saved(number)
-        } else {
-            Progress::OutOfOrder
-        });
+    let latest = latest.map_or(0, |(number, _)| number);
+    if after != latest {
+        return Ok(Progress::OutOfOrder);
     }
+    let number = latest + 1;
     if has_unknown_outcome(&mut *tx, space, phase).await? {
         return Ok(Progress::UnknownOutcome);
     }
@@ -414,7 +429,7 @@ pub(crate) async fn save_in(
     .bind(number)
     .bind(generation)
     .bind(files)
-    .bind(&list)
+    .bind(list(&handled))
     .bind(note)
     .execute(&mut *tx)
     .await?;
