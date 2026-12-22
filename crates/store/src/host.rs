@@ -544,8 +544,7 @@ impl Store {
             "SELECT EXISTS (SELECT 1 FROM phases p JOIN workers w ON w.space=p.space
                 AND w.phase=p.id AND w.state='fenced' AND w.own_logins=1 AND w.reviewed_by IS NULL
             JOIN runs r USING(space,phase,generation)
-            WHERE p.space=? AND p.project=? AND p.task IS NULL AND r.ending IS NOT 'finished'
-            AND r.limited_until IS NULL)",
+            WHERE p.space=? AND p.project=? AND p.task IS NULL AND r.ending IS NOT 'finished')",
         )
         .bind(space)
         .bind(project)
