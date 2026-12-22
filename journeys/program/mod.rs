@@ -629,6 +629,13 @@ pub fn resume(task: &Value, name: &str) -> (String, Value) {
     (format!("/api/phases/{}/continue", text(&phase["id"])), body)
 }
 
+/// The tap that adds the accepted commit as a branch: by the name in `branch`, or in `otherName`.
+pub fn retry(task: &Value, name: &str) -> (String, Value) {
+    let phase = phase(task, "Implement");
+    let body = json!({ "resultId": phase["result"]["id"], "branch": phase["delivery"][name] });
+    (format!("/api/phases/{}/branch", text(&phase["id"])), body)
+}
+
 pub fn seen_checks(phase: &Value) -> Vec<Value> {
     let checks = phase["checks"].as_array().unwrap().iter();
     let seen = |check: &Value| json!({ "name": check["name"], "state": check["state"], "attempt": check["attempt"] });

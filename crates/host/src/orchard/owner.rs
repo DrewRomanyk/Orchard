@@ -160,6 +160,12 @@ impl Orchard {
             accounts: self.account_names().await?,
             head,
             owed: self.store.owed(SPACE).await?,
+            elsewhere: self
+                .store
+                .given_elsewhere(SPACE)
+                .await?
+                .into_iter()
+                .collect(),
             kept: self.kept_folders().await?,
         })
     }
@@ -643,7 +649,7 @@ impl OwnerDesk for Orchard {
         if accepts {
             fault::point("accept recorded");
             // Before anyone hears of it, because the page then says that the branch is there.
-            self.give_accepted(&view.summary.project).await;
+            self.give_result(&decision.result_id, None).await;
         }
         self.changed();
         self.full_task(&view.summary.id).await
@@ -666,18 +672,23 @@ impl OwnerDesk for Orchard {
         self.full_task(&task).await
     }
 
-    /// A repeat does no harm: a branch that is there stays as it is.
-    async fn add_branch(&self, _: &str, phase: &str, add: AddBranch) -> Reply<Task> {
+    async fn add_branch(&self, owner: &str, phase: &str, add: AddBranch) -> Reply<Task> {
         let (view, position) = self.phase_in_task(phase).await?;
         let result = view.summary.phases[position].result.as_ref();
-        let accepted = |r: &store::ResultView| r.decision.as_ref().is_some_and(|d| d.accepted);
-        if !result.is_some_and(|r| r.id == add.result_id && accepted(r)) {
+        let own = show::branch_name(&view.summary, position);
+        let other = add.branch == show::other_name(&own, &add.result_id);
+        if !result.is_some_and(|r| r.id == add.result_id) || !(other || add.branch == own) {
             return Err(Refusal::new(
                 Problem::Outdated,
-                "This is not the accepted result any more.",
+                "This is not the accepted result any more, or its branch has another name.",
             ));
         }
-        self.give_accepted(&view.summary.project).await;
+        let tap = tap(owner, &add.request_id);
+        let retry = self.store.retry_branch(tap, &add.result_id, &add.branch);
+        if matches!(did(retry.await?)?, Did::Now(())) {
+            let name = other.then_some(&*add.branch);
+            self.give_result(&add.result_id, name).await;
+        }
         self.changed();
         self.full_task(&view.summary.id).await
     }

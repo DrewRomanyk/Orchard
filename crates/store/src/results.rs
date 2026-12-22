@@ -237,6 +237,36 @@ impl Store {
         Ok(Tapped::Done(()))
     }
 
+    /// The owner wants this accepted result added to the repository now, as `branch`. Only the
+    /// Host can add it, so a repeat of the tap adds nothing.
+    pub async fn retry_branch(
+        &self,
+        tap: Tap<'_>,
+        result: &str,
+        branch: &str,
+    ) -> Result<Tapped<()>> {
+        let what = json(&("branch", result, branch));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+            return Ok(earlier.into());
+        }
+        let project: Option<String> = sqlx::query_scalar(
+            "SELECT p.project FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
+            WHERE r.space=? AND r.id=? AND r.decision='accepted' AND r.superseded=0
+            AND p.read_only=0",
+        )
+        .bind(tap.space)
+        .bind(result)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(project) = project else {
+            return Ok(Refusal::Outdated.into());
+        };
+        tap.record(&mut tx, &what, result, Some(&project)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
     /// The owner takes back an accepted result. The note goes to that phase. Later phases lose
     /// their results and open questions, wait until this one is accepted again and then start from
     /// its new commit.

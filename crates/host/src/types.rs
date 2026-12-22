@@ -331,7 +331,7 @@ sent! {
         phase_name: String,
     }
 
-    struct Delivery { state: DeliveryState, ; why: String, }
+    struct Delivery { state: DeliveryState, branch: String, ; why: String, other_name: String, }
 
     struct LogLine { n: i64, at: String, kind: LogKind, text: String, }
 
@@ -480,7 +480,7 @@ received! {
         note: String,
     }
 
-    struct AddBranch { request_id: RequestId, result_id: Id, }
+    struct AddBranch { request_id: RequestId, result_id: Id, branch: String, }
 
     struct RunChecks { request_id: RequestId, commit: String, checks: Vec<CheckShown>, }
 

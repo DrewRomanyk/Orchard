@@ -106,6 +106,16 @@ CREATE TABLE IF NOT EXISTS given (
     FOREIGN KEY (space, result) REFERENCES results (space, id)
 ) STRICT;
 
+-- The accepted commits among them that are there under another name than their phase's branch,
+-- because the owner chose that when something was in the way.
+CREATE TABLE IF NOT EXISTS given_elsewhere (
+    space TEXT NOT NULL,
+    result TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    PRIMARY KEY (space, result),
+    FOREIGN KEY (space, result) REFERENCES given (space, result)
+) STRICT;
+
 -- Processes of a worker that could not be stopped at the first try. Some are no longer in its
 -- group, so only this finds them again after a restart.
 CREATE TABLE IF NOT EXISTS left_running (

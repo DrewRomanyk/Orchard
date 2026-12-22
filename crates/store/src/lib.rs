@@ -21,7 +21,8 @@ pub use commands::{Refusal, Tap, Tapped};
 pub use comments::Who;
 pub use events::{Change, CheckResult, Head, Recorded, Saved, Snapshot, Watch};
 pub use host::{
-    Begun, Call, FeedbackView, Handling, MOST_FEEDBACK, Made, NextCheck, Owed, Reported, Standing,
+    Begun, Call, FeedbackView, Given, Handling, MOST_FEEDBACK, Made, NextCheck, Owed, Reported,
+    Standing,
 };
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use projects::NewProject;

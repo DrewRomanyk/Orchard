@@ -32,7 +32,7 @@ A start of the Host finishes these for the last one and starts no agent. It list
 | `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text` |
 | `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` | `decision` `despiteChecks` `note` |
 | `POST /api/phases/:id/reopen` | `resultId` `publication` `undoes` `closes` `saves` | `note` |
-| `POST /api/phases/:id/branch` | `resultId` | |
+| `POST /api/phases/:id/branch` | `resultId` `branch` | |
 | `POST /api/phases/:id/checks` | `commit` `checks` | |
 | `POST /api/requests/:id/answer` | `version` `publication` `generation` `working` `outdates` | `wording` `responseId` `note` |
 | `POST /api/requests/:id/take` | `version` | |

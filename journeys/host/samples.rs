@@ -189,7 +189,9 @@ pub fn full_phase() -> Phase {
         result: Some(result(None)),
         delivery: Some(Delivery {
             state: DeliveryState::Failed,
+            branch: s("orchard/task-build"),
             why: Some(s("The folder is not there.")),
+            other_name: Some(s("orchard-task-build-r1")),
         }),
         handoff_blocked: Some(s("The last worker may still run.")),
         ..phase()
@@ -436,6 +438,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "Note",
             json!({"requestId": "1", "text": "n", "publication": 1, "generation": 1,
             "working": true, "outdates": "r"}),
+        ),
+        (
+            "AddBranch",
+            json!({"requestId": "1", "resultId": "r", "branch": "orchard/t-build"}),
         ),
         (
             "RunChecks",

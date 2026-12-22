@@ -197,16 +197,19 @@ finish
 
     // Trying again changes nothing while the cause is there.
     let path = format!("/api/phases/{}/branch", text(&implement["id"]));
-    let old = json!({ "resultId": "r999" });
+    let old = json!({ "resultId": "r999", "branch": implement["branch"] });
     assert_eq!(orchard.refused(&path, &old).0, 409);
-    let again = json!({ "resultId": implement["result"]["id"] });
+    let again = retry(&view, "branch").1;
+    let mut unseen = again.clone();
+    unseen["branch"] = "orchard/another".into();
+    assert_eq!(orchard.refused(&path, &unseen).0, 409);
     let still = orchard.tap(&path, &again);
     assert_eq!(missing(phase(&still, BUILD)), missing(implement));
     place.git(&["branch", "-D", "orchard"]);
     let given = orchard.tap(&path, &again);
     assert_eq!(
         phase(&given, BUILD)["delivery"],
-        json!({ "state": "delivered" })
+        json!({ "state": "delivered", "branch": implement["branch"] })
     );
     assert_eq!(in_inbox(), None);
     let branch = text(&implement["branch"]);
@@ -224,6 +227,186 @@ finish
     assert_eq!(feedback[1]["taskTitle"], "Quiet hours");
     assert_eq!(feedback[1]["phaseName"], BUILD);
     assert_eq!(feedback.as_array().unwrap().len(), 2);
+}
+
+/// Accepted work reaches the owner whatever is in its way, and nobody loses a commit for it.
+#[test]
+fn every_branch_in_the_way_has_a_way_out_on_the_page() {
+    let place = Place::new();
+    place.script(
+        "implement",
+        r#"
+== run 1
+write quiet.txt Hush.
+call finish_phase {"summary": "Quiet", "gaps": []}
+finish
+== run 2
+call take_messages {}
+write quiet.txt Hush, please.
+call save_progress {"note": "Said please", "handled": "$ids"}
+call finish_phase {"summary": "Quieter", "gaps": []}
+finish
+"#,
+    );
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let finished = |task: &str| orchard.until_status(task, BUILD, "result");
+    let new_task = |title: &str| {
+        let task = orchard.add_task(&project, title);
+        orchard.start_phase(&task, BUILD);
+        let view = finished(&task);
+        let branch = text(&phase(&view, BUILD)["branch"]).to_owned();
+        (task, branch)
+    };
+    let delivery = |view: &Value| phase(view, BUILD)["delivery"].clone();
+    let at = |name: &str| place.git(&["rev-parse", &format!("refs/heads/{name}")]);
+    let commit = |view: &Value| text(&phase(view, BUILD)["result"]["commit"]).to_owned();
+    let accept = |task: &str| orchard.accept(task, BUILD, false);
+    let failed = |view: &Value, why: &[&str]| {
+        let delivery = delivery(view);
+        assert_eq!(delivery["state"], "failed", "{delivery}");
+        for part in why {
+            assert!(text(&delivery["why"]).contains(part), "{part}: {delivery}");
+        }
+    };
+    // The other name is always free, and what was in the way stays as it is.
+    let beside = |view: &Value| {
+        let (path, body) = retry(view, "otherName");
+        let view = orchard.tap(&path, &body);
+        let there = json!({ "state": "delivered", "branch": body["branch"] });
+        assert_eq!(delivery(&view), there);
+        assert_eq!(at(text(&body["branch"])), commit(&view));
+    };
+    let again = |accepted: &Value| {
+        let done = phase(accepted, BUILD);
+        let reopen = json!({
+            "resultId": done["result"]["id"], "publication": 1, "undoes": [], "closes": [],
+            "saves": [], "note": "Say please.",
+        });
+        orchard.tap(
+            &format!("/api/phases/{}/reopen", text(&done["id"])),
+            &reopen,
+        );
+        orchard.until_status(text(&accepted["id"]), BUILD, "continue");
+        orchard.resume(text(&accepted["id"]), BUILD);
+        finished(text(&accepted["id"]));
+    };
+    let main = at("main");
+
+    // Somebody has a branch of that name already.
+    let (task, branch) = new_task("Taken");
+    place.git(&["branch", &branch, "main"]);
+    let view = accept(&task);
+    let why = [&main[..12], "did not put it there", "another name"];
+    failed(&view, &why);
+    let (path, body) = retry(&view, "branch");
+    failed(&orchard.tap(&path, &body), &why);
+    beside(&view);
+    assert_eq!(at(&branch), main);
+
+    // It has it, but somebody went on from there. The advice is to rename that branch.
+    let (task, branch) = new_task("Changed");
+    let first = accept(&task);
+    assert_eq!(delivery(&first)["state"], "delivered");
+    again(&first);
+    let tree = format!("{branch}^{{tree}}");
+    let theirs = place.git(&["commit-tree", "-p", &branch, "-m", "Mine", &tree]);
+    place.git(&["update-ref", &format!("refs/heads/{branch}"), &theirs]);
+    let view = accept(&task);
+    failed(
+        &view,
+        &[&theirs[..12], &commit(&first)[..12], "another name"],
+    );
+    place.git(&["branch", "-m", &branch, "mine"]);
+    let (path, body) = retry(&view, "branch");
+    let view = orchard.tap(&path, &body);
+    assert_eq!(delivery(&view)["state"], "delivered", "{view:#}");
+    assert_eq!((at(&branch), at("mine")), (commit(&view), theirs));
+
+    // A branch that the owner deleted after merging it is simply made again.
+    let (task, branch) = new_task("Gone");
+    let first = accept(&task);
+    again(&first);
+    place.git(&["branch", "-D", &branch]);
+    let view = accept(&task);
+    assert_eq!(delivery(&view)["state"], "delivered", "{view:#}");
+    assert_eq!(at(&branch), commit(&view));
+
+    // The owner works on it right now.
+    let (task, branch) = new_task("Open");
+    place.git(&["checkout", "-qb", &branch]);
+    let view = accept(&task);
+    failed(&view, &["checked out", "Switch to another branch"]);
+    beside(&view);
+    assert_eq!(at(&branch), main);
+    place.git(&["checkout", "-q", "main"]);
+
+    // Git keeps names like folders, so other names can be in the way too.
+    let (task, branch) = new_task("Below");
+    place.git(&["branch", &format!("{branch}/part"), "main"]);
+    let view = accept(&task);
+    failed(&view, &["other branches", "another name"]);
+    beside(&view);
+
+    let (task, _) = new_task("Above");
+    let ours = place.git(&[
+        "for-each-ref",
+        "--format=%(refname:short)",
+        "refs/heads/orchard/",
+    ]);
+    for name in ours.lines() {
+        place.git(&["branch", "-m", name, &name.replace('/', "-was-")]);
+    }
+    place.git(&["branch", "orchard", "main"]);
+    place.git(&["pack-refs", "--all"]);
+    let view = accept(&task);
+    failed(&view, &["has a branch named orchard"]);
+    beside(&view);
+    assert_eq!(at("orchard"), main);
+}
+
+/// "Try again" is about the one result on the screen, and a repeat of it changes nothing.
+#[test]
+fn trying_again_is_one_tap_for_one_result() {
+    let place = Place::new();
+    place.script(
+        "implement",
+        "write quiet.txt Hush.\ncall finish_phase {\"summary\": \"Quiet\", \"gaps\": []}\nfinish\n",
+    );
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let missing = |title: &str| {
+        let task = orchard.add_task(&project, title);
+        orchard.start_phase(&task, BUILD);
+        let view = orchard.until_status(&task, BUILD, "result");
+        let branch = text(&phase(&view, BUILD)["branch"]).to_owned();
+        place.git(&["branch", &branch, "main"]);
+        (orchard.accept(&task, BUILD, false), branch)
+    };
+    let (one, first) = missing("One");
+    let (two, second) = missing("Two");
+    let state = |view: &Value| phase(view, BUILD)["delivery"]["state"].clone();
+    assert_eq!(
+        (state(&one), state(&two)),
+        ("failed".into(), "failed".into())
+    );
+
+    let (path, mut body) = retry(&one, "branch");
+    body["requestId"] = new_id().into();
+    assert_eq!(state(&orchard.tap(&path, &body)), "failed");
+    place.git(&["branch", "-D", &first, &second]);
+    // The answer to that tap got lost, so the client sends it once more.
+    assert_eq!(state(&orchard.tap(&path, &body)), "failed");
+    let other = retry(&one, "otherName").1;
+    body["branch"] = other["branch"].clone();
+    assert_eq!(orchard.refused(&path, &body).0, 400, "one ID, two taps");
+    assert_eq!(place.git(&["branch", "--list", "orchard*"]), "");
+
+    let (path, body) = retry(&one, "branch");
+    assert_eq!(state(&orchard.tap(&path, &body)), "delivered");
+    assert_eq!(state(&orchard.task(text(&two["id"]))), "failed");
+    let there = place.git(&["branch", "--list", "--format=%(refname:short)", "orchard*"]);
+    assert_eq!(there, first);
 }
 
 /// Each tap was made before the page showed the newest state. It has to change nothing.
@@ -508,9 +691,8 @@ finish
     let (path, body) = decide(&task, BUILD, "accept");
     let task = taps.tap("POST /api/phases/:id/result", &path, &body);
     let implement = phase(&task, BUILD);
-    let result = json!({ "resultId": implement["result"]["id"] });
-    let path = at(implement, "branch");
-    taps.tap("POST /api/phases/:id/branch", &path, &result);
+    let (path, again) = retry(&task, "branch");
+    taps.tap("POST /api/phases/:id/branch", &path, &again);
     let reopen = json!({
         "resultId": implement["result"]["id"], "publication": 1, "undoes": [], "closes": [],
         "saves": [], "note": "Softer.",

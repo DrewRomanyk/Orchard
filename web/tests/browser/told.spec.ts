@@ -11,7 +11,9 @@ test("a branch that Git refused is never said to be there, and can be tried agai
   await orchard.open("tasks/t-late?phase=t-late-build");
   await page.getByRole("button", { name: /^Accept commit/ }).click();
   const card = page.getByRole("article", { name: "Result of Build" });
-  await expect(card).toContainText("Your repository does not have the branch");
+  // The name can exist there, so the page speaks of the commit and never of the branch.
+  await expect(card).toContainText(/The accepted commit \w{7} is not in your repository yet. Orchard still has it/);
+  await expect(card).not.toContainText("does not have the branch");
   await expect(card).toContainText(LOCKED);
   await expect(card).toContainText("the worker did nothing wrong");
   await expect(card).not.toContainText("Your repository has it");
@@ -25,15 +27,31 @@ test("a branch that Git refused is never said to be there, and can be tried agai
   orchard.mock.noBranch = undefined;
   await item.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByText("Branch missing")).toHaveCount(0);
-  const { result, delivery } = orchard.mock.phase("t-late-build")[0];
-  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/phases/t-late-build/branch", body: { resultId: result!.id } });
-  expect(delivery).toEqual({ state: "delivered" });
+  const { branch, result, delivery } = orchard.mock.phase("t-late-build")[0];
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/phases/t-late-build/branch", body: { resultId: result!.id, branch } });
+  expect(delivery).toEqual({ state: "delivered", branch });
   await page.goto(`${orchard.url}#/tasks/t-late?phase=t-late-build`);
   await expect(card).toContainText("Your repository has it as the branch");
 });
 
+test("something in the way of the branch can stay, and the commit gets another name", async ({ page, orchard }) => {
+  const why = "Your repository already has a branch orchard/refuse-late-saves-build, at commit 0123456789ab, and Orchard did not put it there.";
+  const [phase] = orchard.mock.phase("t-late-build");
+  phase.checks.forEach((c) => (c.state = "pass"));
+  orchard.mock.noBranch = why;
+  await orchard.open("tasks/t-late?phase=t-late-build");
+  await page.getByRole("button", { name: /^Accept commit/ }).click();
+  const card = page.getByRole("article", { name: "Result of Build" });
+  const { otherName } = phase.delivery!;
+  await expect(card).toContainText(why);
+  await expect(card).toContainText(otherName!);
+  await card.getByRole("button", { name: "Add it under this name" }).click();
+  await expect(card).toContainText(`Your repository has it as the branch ${otherName}`);
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ resultId: phase.result!.id, branch: otherName });
+});
+
 test("a branch on its way is not said to be there", async ({ page, orchard }) => {
-  orchard.mock.phase("t-index-build")[0].delivery = { state: "waiting" };
+  orchard.mock.phase("t-index-build")[0].delivery = { state: "waiting", branch: "orchard/t-index-build" };
   await orchard.open("tasks/t-index?phase=t-index-build");
   await expect(page.getByText("Orchard is adding the branch")).toBeVisible();
   await expect(page.getByText("Your repository has it")).toHaveCount(0);

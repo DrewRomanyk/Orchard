@@ -177,8 +177,12 @@ export interface Phase {
 /** Orchard adds the branch itself, after the owner accepted. The worker has no part in it. */
 export interface Delivery {
   state: "waiting" | "delivered" | "failed";
+  /** Its name in the owner's repository: the one of the phase, or `otherName` if the owner chose that. */
+  branch: string;
   /** Why it failed, in plain words. */
   why?: string;
+  /** Set when it failed. A name that nothing is in the way of. */
+  otherName?: string;
 }
 
 export interface Run {
@@ -438,7 +442,7 @@ export interface Refusal {
  * POST   /api/phases/:id/result  ResultDecision → Task
  * POST   /api/phases/:id/reopen  Reopen → Task
  * POST   /api/phases/:id/checks  RunChecks → Task    Runs the checks again on that commit
- * POST   /api/phases/:id/branch  {resultId} → Task   Tries again now to add the accepted branch
+ * POST   /api/phases/:id/branch  AddBranch → Task     Tries again now to add that accepted result, and no other
  * GET    /api/phases/:id/log               LogLine[]   The newest 500, oldest first. See below.
  * GET    /api/phases/:id/changes?of=x      Changes     x is one exact commit or set-aside ref. Never "the latest".
  * POST   /api/requests/:id/answer Answer → Task        Also corrects the Lead's interpretation
@@ -580,6 +584,13 @@ export interface SeenCheck {
   name: string;
   state: Check["state"];
   attempt: number;
+}
+
+/** Adds one accepted result to the owner's repository. */
+export interface AddBranch extends Command {
+  resultId: Id;
+  /** The name on the button: `branch` or `otherName` of the `Delivery` on screen. */
+  branch: string;
 }
 
 export interface RunChecks extends Command {

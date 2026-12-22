@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   Account, Answer, Approval, AskLead, Changed, Changes, Continue, HelpRequest, InboxItem, LogLine, Message, NewProject, NewRevision,
-  NewTask, Note, Phase, Project, Receiver, Refusal, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, Start, Task, TaskSummary,
+  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, Start, Task, TaskSummary,
 } from "../src/api/types.ts";
 import { NEWEST, editOf, story, type World } from "./story.ts";
 
@@ -566,8 +566,10 @@ export class Mock {
       return this.#deliver(task, phase.id, "note", b.text);
     }
     if (what === "branch") {
-      if (phase.status !== "done" || phase.result?.id !== (body as { resultId: string }).resultId) throw outdated("This is not the accepted result any more.");
-      phase.delivery = this.#delivery();
+      const b = body as AddBranch;
+      const names = [phase.branch!, otherName(phase)];
+      if (phase.status !== "done" || phase.result?.id !== b.resultId || !names.includes(b.branch)) throw outdated("This is not the accepted result any more, or its branch has another name.");
+      phase.delivery = b.branch === names[1] ? { state: "delivered", branch: b.branch } : this.#delivery(phase);
       return;
     }
     if (what === "checks") {
@@ -614,7 +616,7 @@ export class Mock {
       }
       if (!passed && !b.despiteChecks) throw new Refused("blocked", "A check failed or has no result for this commit. Confirm that you accept it anyway.");
       result.decision = { kind: "accepted", by: this.world.owner, at: iso() };
-      if (!phase.readOnly) phase.delivery = this.#delivery();
+      if (!phase.readOnly) phase.delivery = this.#delivery(phase);
       phase.status = "done";
       return this.#unblock(task);
     }
@@ -627,8 +629,9 @@ export class Mock {
     }));
   }
 
-  #delivery(): NonNullable<Phase["delivery"]> {
-    return this.noBranch ? { state: "failed", why: this.noBranch } : { state: "delivered" };
+  #delivery(phase: Phase): NonNullable<Phase["delivery"]> {
+    const branch = phase.branch!;
+    return this.noBranch ? { state: "failed", branch, why: this.noBranch, otherName: otherName(phase) } : { state: "delivered", branch };
   }
 
   #later(seconds: number, act: () => void): void {
@@ -667,6 +670,9 @@ export class Mock {
 function unseen(waiting: Message[], shown: string[]): void {
   if (waiting.some((m) => m.kind !== "check" && !shown.includes(m.id))) throw outdated("Something else waits for the next worker than the page showed.");
 }
+
+/** A name for the accepted result that nothing in the owner's repository has. */
+const otherName = (phase: Phase) => `${phase.branch!.replace("/", "-")}-${phase.result!.id}`;
 
 /** The owner's words are for whoever was on their screen. */
 function sameReceiver(phase: Phase, shown: Receiver): void {
