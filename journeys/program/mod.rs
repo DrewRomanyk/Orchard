@@ -4,7 +4,9 @@
 
 use std::{
     collections::BTreeMap,
-    env, fs,
+    env,
+    ffi::OsStr,
+    fs,
     io::{BufRead, BufReader, Read, Write},
     net::TcpStream,
     os::unix::{fs::PermissionsExt, process::ExitStatusExt},
@@ -235,13 +237,26 @@ impl Orchard {
 
     /// `point` names a place in the program where it kills itself with SIGKILL.
     pub fn start_and_die_at(place: &Place, point: Option<&str>) -> Self {
+        let (data, scripts) = (place.data(), place.scripts());
+        let own = [
+            "--data".as_ref(),
+            data.as_os_str(),
+            "--stand-in".as_ref(),
+            scripts.as_os_str(),
+        ];
+        Self::serve(&own, point)
+    }
+
+    /// A made-up project in a folder of its own, for a first look.
+    pub fn demo() -> Self {
+        Self::serve(&["--demo".as_ref()], None)
+    }
+
+    fn serve(more: &[&OsStr], point: Option<&str>) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_orchard"));
         command
             .args(["serve", "--port", "0", "--print-link", "--web", "/nowhere"])
-            .arg("--data")
-            .arg(place.data())
-            .arg("--stand-in")
-            .arg(place.scripts())
+            .args(more)
             .env_clear()
             .envs(["HOME", "TMPDIR"].map(|name| (name, env::var(name).unwrap_or_default())))
             .env("PATH", path())

@@ -3,6 +3,12 @@
 
 mod program;
 
+use std::{
+    path::PathBuf,
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
 use program::*;
 use serde_json::{Value, json};
 
@@ -307,6 +313,76 @@ fn wait_for_owner(orchard: &Orchard, task: &str) -> Value {
         if open_question(&task)["with"] == "owner" {
             return task;
         }
-        std::thread::sleep(std::time::Duration::from_millis(40));
+        sleep(Duration::from_millis(40));
     }
+}
+
+/// A visitor finds something to do at once, and nothing they can click leads nowhere.
+#[test]
+fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
+    let orchard = Orchard::demo();
+    let began = Instant::now();
+    let needs_you = || {
+        let inbox = orchard.get("/api/inbox");
+        let items = inbox["items"].as_array().unwrap().iter();
+        items.filter(|item| item["section"] == "needs_you").count()
+    };
+    while needs_you() < 4 {
+        assert!(began.elapsed().as_secs() < 30, "{}", needs_you());
+        sleep(Duration::from_millis(100));
+    }
+    let project = orchard.get("/api/projects")[0].clone();
+    let repo = PathBuf::from(text(&project["repo"]));
+    let tasks = orchard.get(&format!("/api/projects/{}/tasks", text(&project["id"])));
+    let tasks = tasks.as_array().unwrap();
+    assert!(tasks.len() >= 4);
+    for task in tasks {
+        let id = text(&task["id"]);
+        while let Some(name) = next_phase(&orchard.task(id)) {
+            assert!(began.elapsed().as_secs() < 100, "{id} {name}");
+            if !move_on(&orchard, id, &name) {
+                sleep(Duration::from_millis(100));
+            }
+        }
+    }
+    let branches = git(&repo, &["branch", "--list", "orchard/*"]);
+    assert_eq!(branches.lines().count(), tasks.len(), "{branches}");
+    assert!(orchard.stop().success());
+    assert!(!repo.exists(), "it leaves nothing behind");
+}
+
+fn next_phase(task: &Value) -> Option<String> {
+    let phases = task["phaseDetails"].as_array().unwrap();
+    let next = phases.iter().find(|phase| phase["status"] != "done")?;
+    Some(text(&next["name"]).into())
+}
+
+/// Does what the page offers for a phase. False if there is nothing to do yet.
+fn move_on(orchard: &Orchard, id: &str, name: &str) -> bool {
+    let task = orchard.task(id);
+    let phase = phase(&task, name);
+    let (path, body) = match text(&phase["status"]) {
+        "blocked" => {
+            let design = &task["design"];
+            let published = design["publication"]["number"].as_i64().unwrap_or(0);
+            let latest = &design["latest"]["number"];
+            let body = json!({ "revision": latest, "publication": published, "closes": [] });
+            (format!("/api/tasks/{id}/approve"), body)
+        }
+        _ if phase.get("handoffBlocked").is_some() => return false,
+        "ready" => start(&task, name),
+        "continue" => resume(&task, name),
+        "asks" if open_question(&task)["with"] == "owner" => answer(open_question(&task)),
+        "result" => {
+            let (path, mut body) = decide(&task, name, "accept");
+            body["despiteChecks"] = true.into();
+            (path, body)
+        }
+        "working" | "asks" => return false,
+        other => panic!("{name} of {id} is {other}: {}", orchard.log_text(phase)),
+    };
+    // A check may end between the look and the tap. Then the page asks to look again.
+    let (status, answer) = orchard.try_tap(&path, &body).expect("Orchard answers");
+    assert!([200, 409].contains(&status), "{path} {body}: {answer}");
+    status == 200
 }
