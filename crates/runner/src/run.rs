@@ -31,7 +31,7 @@ use crate::{
 const LONGEST_LINE: usize = 16 * 1024 * 1024;
 /// Later lines are read, so the ending is still found, but not kept.
 const MOST_LINES: usize = 5_000;
-const LONGEST_TEXT: usize = 4_000;
+pub(crate) const LONGEST_TEXT: usize = 4_000;
 const TICK: Timespec = Timespec {
     tv_sec: 0,
     tv_nsec: 50_000_000,
@@ -426,7 +426,13 @@ impl Log {
 
     fn read(&mut self, stream: Stream, line: &[u8]) {
         for line in self.reader.line(stream, line) {
-            self.write(line.kind, &line.text);
+            match line.always {
+                true => self.send(Event::Line(LogLine {
+                    text: plain(line.text.as_bytes(), LONGEST_TEXT),
+                    ..line
+                })),
+                false => self.write(line.kind, &line.text),
+            }
         }
     }
 
@@ -441,7 +447,7 @@ impl Log {
                 LineKind::Orchard,
                 "The log is full. Later output is not kept.",
             ),
-            false => LogLine { kind, text },
+            false => LogLine::new(kind, text),
         };
         self.send(Event::Line(line));
     }

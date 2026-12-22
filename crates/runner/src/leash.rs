@@ -54,6 +54,10 @@ pub(crate) const ALONE: &str = "alone";
 pub(crate) struct Record {
     pub leash: Recorded,
     pub seen: Vec<Seen>,
+    /// When the computer started. After a restart nothing of the check can be left.
+    pub boot: String,
+    /// The leash finished its work and knows that nothing is left.
+    pub clean: bool,
 }
 
 /// `args` come from [`crate::CheckRoom::leashed`], after the subcommand's own name.
@@ -108,14 +112,20 @@ fn inside(program: &str, args: &[String]) -> io::Result<u8> {
         }
     };
     let end = Instant::now() + SWEEP;
-    while signal_all(Some(Signal::KILL)) > 0 {
-        // An ended child still counts until its status is collected.
+    // Twice nobody, once up and once down: a process that starts another one just behind the
+    // place where we look would be missed by one pass.
+    let mut empty = 0;
+    while empty < 2 {
+        let found = signal_all(Some(Signal::KILL), empty == 1);
+        empty = if found == 0 { empty + 1 } else { 0 };
         let _ = child.try_wait();
         if Instant::now() >= end {
             eprintln!("orchard leash: the check keeps starting processes");
             return Ok(LEFT_RUNNING);
         }
-        thread::sleep(TICK);
+        if found > 0 {
+            thread::sleep(TICK);
+        }
     }
     Ok(code(status))
 }
@@ -128,29 +138,30 @@ fn confined() -> io::Result<()> {
     if !outside.is_some_and(refused) {
         return Err(io::Error::other("this is not in a sandbox of its own"));
     }
-    match signal_all(None) {
+    match signal_all(None, false) {
         0 => Ok(()),
         _ => Err(io::Error::other("something else is in this sandbox")),
     }
 }
 
-/// How many other processes this one is allowed to signal. Sends the signal to each, if any.
-fn signal_all(signal: Option<Signal>) -> usize {
+/// How many other processes this one is allowed to signal. Sends the signal to each, if any. One
+/// by one, never to "all" at once: `confined` proved for one process that the system refuses.
+fn signal_all(signal: Option<Signal>, down: bool) -> usize {
     let own = getpid();
-    let others = (2..=LAST_ID)
-        .filter_map(Pid::from_raw)
-        .filter(|pid| *pid != own);
-    others
-        .filter(|pid| {
-            let reached = match signal {
-                Some(signal) => kill_process(*pid, signal),
-                None => test_kill_process(*pid),
-            };
-            // Anyone may signal a process that has ended and was not collected yet. It is in no
-            // group any more.
-            reached.is_ok() && getpgid(Some(*pid)).is_ok()
-        })
-        .count()
+    let reach = |id: &i32| {
+        let id = if down { LAST_ID + 2 - id } else { *id };
+        let Some(pid) = Pid::from_raw(id).filter(|pid| *pid != own) else {
+            return false;
+        };
+        // Anyone may signal a process that has ended and was not collected yet. It is in no group
+        // any more. Asked first, because the signal can end it at once.
+        getpgid(Some(pid)).is_ok()
+            && match signal {
+                Some(signal) => kill_process(pid, signal).is_ok(),
+                None => test_kill_process(pid).is_ok(),
+            }
+    };
+    (2..=LAST_ID).filter(reach).count()
 }
 
 fn around(file: &Path, program: &str, args: &[String], swept: bool) -> io::Result<u8> {
@@ -167,6 +178,8 @@ fn around(file: &Path, program: &str, args: &[String], swept: bool) -> io::Resul
             started,
         },
         seen: Vec::new(),
+        boot: boot(&table),
+        clean: false,
     };
     // Before the check starts, so that a restarted Host always knows where to look.
     write(file, &record)?;
@@ -202,11 +215,15 @@ fn around(file: &Path, program: &str, args: &[String], swept: bool) -> io::Resul
         let _ = child.try_wait();
     });
     // Only the inner one can say that nothing is left, and only by ending on its own.
-    let clean = !swept || status.is_some_and(|status| status.code().is_some());
+    let own_end = |status: ExitStatus| {
+        let code = status.code();
+        code.is_some() && code != Some(i32::from(LEFT_RUNNING))
+    };
+    let clean = !swept || status.is_some_and(own_end);
     let what = match left {
         Ok(left) if left.is_empty() && clean => None,
         Ok(left) if left.is_empty() => {
-            Some("the check ended the process that cleans up after it".to_owned())
+            Some("nobody could look for what the check left running".to_owned())
         }
         Ok(left) => {
             let count = left.len();
@@ -223,8 +240,14 @@ fn around(file: &Path, program: &str, args: &[String], swept: bool) -> io::Resul
         return Ok(LEFT_RUNNING);
     }
     record.seen.clear();
+    record.clean = true;
     write(file, &record)?;
     Ok(code(status.filter(|_| ended)))
+}
+
+/// The first process starts with the computer.
+pub(crate) fn boot(table: &Table) -> String {
+    table.started(1).unwrap_or_default().to_owned()
 }
 
 /// Lets the inner one sweep, which reaches more than any look from outside.

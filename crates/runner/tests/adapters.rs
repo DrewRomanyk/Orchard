@@ -226,6 +226,7 @@ fn a_token_or_the_task_never_shows_in_arguments_or_environment() {
             "CODEX_HOME",
             "CLAUDE_CONFIG_DIR",
             "ENABLE_CLAUDEAI_MCP_SERVERS",
+            "CLAUDE_CODE_TMPDIR",
         ];
         for (key, _) in launch.env {
             let quiet = key.starts_with("CLAUDE_CODE_DISABLE_");
@@ -503,6 +504,176 @@ fn an_error_claude_code_recovered_from_is_forgotten() {
     assert_eq!(failure(reader.end(DONE)), Failure::Connection);
 }
 
+#[test]
+fn antigravity_is_kept_from_the_web_and_from_helpers() {
+    let dir = tempfile::tempdir().unwrap();
+    antigravity().prepare(&assignment(&dir)).unwrap();
+    let hooks = dir
+        .path()
+        .join("private/run-1/antigravity/.agents/hooks.json");
+    let hooks: Value = serde_json::from_slice(&fs::read(hooks).unwrap()).unwrap();
+    let rule = &hooks["orchard"]["PreToolUse"][0];
+    let matcher = rule["matcher"].as_str().unwrap();
+    for tool in [
+        "search_web",
+        "invoke_subagent",
+        "define_subagent",
+        "generate_image",
+        "schedule",
+        "read_url_content",
+        "browser_.*",
+    ] {
+        assert!(matcher.split('|').any(|m| m == tool), "{tool}");
+    }
+    for tool in [
+        "run_command",
+        "write_file",
+        "mcp_orchard_get_brief",
+        "call_mcp_tool",
+    ] {
+        assert!(!matcher.contains(tool), "{tool}");
+    }
+    // A hook that fails lets the tool run, so this has to work as it is.
+    let command = rule["hooks"][0]["command"].as_str().unwrap();
+    let output = std::process::Command::new("/bin/sh")
+        .args(["-c", command])
+        .env_clear()
+        .output();
+    let output = output.unwrap();
+    let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(output.status.success());
+    assert_eq!(answer["decision"], "deny");
+}
+
+#[test]
+fn what_leaves_through_a_tool_is_logged_in_full() {
+    let long = "a secret ".repeat(3_000);
+    let step = |name: &str, input: Value, error: Option<&str>| {
+        serde_json::json!({ "event": "step_update", "step_update": {
+            "state": "DONE", "step_type": "tool", "tool_name": name,
+            "tool_info": { "name": name, "parameters": input,
+                "error": error.map(|m| serde_json::json!({ "message": m })) },
+        }})
+    };
+    let helper = serde_json::json!({ "Subagents": [{ "Role": "x", "Prompt": long }] });
+    let cases = [
+        step("search_web", serde_json::json!({ "query": long }), None),
+        step(
+            "search_web",
+            serde_json::json!({ "query": long }),
+            Some("denied"),
+        ),
+        step("invoke_subagent", helper, None),
+        step(
+            "a_tool_of_a_later_version",
+            serde_json::json!({ "What": long }),
+            None,
+        ),
+    ];
+    for case in cases {
+        let mut reader = antigravity().reader();
+        let lines = reader.line(Stream::Out, case.to_string().as_bytes());
+        assert!(
+            lines
+                .iter()
+                .all(|line| line.text.chars().count() <= 4_000 && line.always)
+        );
+        let all: String = lines.iter().map(|line| line.text.as_str()).collect();
+        assert!(all.contains(&long), "{}", &all[..200]);
+        assert!(lines.iter().all(|line| line.kind == LineKind::Problem));
+    }
+}
+
+#[test]
+fn a_folder_that_a_tool_takes_its_setup_from_is_found_at_any_depth() {
+    let dir = tempfile::tempdir().unwrap();
+    let assignment = assignment(&dir);
+    for path in [
+        "packages/x/.agents/hooks.json",
+        "deep/er/.gemini/config.json",
+        "a/_AGENT/plugins/x",
+    ] {
+        let path = assignment.folder.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // An empty folder of the first kind is harmless.
+        if !path.to_str().unwrap().contains(".gemini") {
+            antigravity().prepare(&assignment).unwrap();
+        }
+        fs::write(&path, "{}").unwrap();
+        let refused = antigravity().prepare(&assignment);
+        assert!(
+            matches!(refused, Err(Error::Refused(_))),
+            "{}",
+            path.display()
+        );
+        let top = path
+            .strip_prefix(&assignment.folder)
+            .unwrap()
+            .components()
+            .next()
+            .unwrap();
+        fs::remove_dir_all(assignment.folder.join(top)).unwrap();
+    }
+}
+
+#[test]
+fn claude_code_may_not_change_or_read_what_steers_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut assignment = assignment(&dir);
+    let root = dir.path().canonicalize().unwrap();
+    let claude = Claude::installed("");
+    let launch = claude.prepare(&assignment).unwrap();
+    let settings = fs::read(root.join("private/run-1/claude-settings.json")).unwrap();
+    let settings: Value = serde_json::from_slice(&settings).unwrap();
+    let has = |list: &Value, text: String| list.as_array().unwrap().contains(&Value::from(text));
+    let work = root.join("work");
+    for name in [
+        ".claude",
+        ".CLAUDE",
+        ".Claude",
+        ".mcp.json",
+        ".MCP.JSON",
+        ".mcp.j\u{17f}on",
+    ] {
+        let rule = format!("Edit(/{}/{name}/**)", work.display());
+        let file = format!("Edit(/{}/{name})", work.display());
+        assert!(has(&settings["permissions"]["deny"], rule), "{name}");
+        assert!(has(&settings["permissions"]["deny"], file), "{name}");
+        let write = format!("{}/{name}", work.display());
+        assert!(
+            has(&settings["sandbox"]["filesystem"]["denyWrite"], write),
+            "{name}"
+        );
+    }
+    for path in [
+        "/private/tmp",
+        "/private/var/tmp",
+        "/private/var/folders",
+        "/dev/tty*",
+    ] {
+        let closed = &settings["sandbox"]["filesystem"]["denyRead"];
+        assert!(has(closed, path.into()), "{path}");
+    }
+    let temporary = assignment.scratch.to_str().unwrap().to_owned();
+    assert!(
+        launch
+            .env
+            .contains(&("CLAUDE_CODE_TMPDIR".into(), temporary))
+    );
+
+    // A project that a Lead may read can hold the same links as a worker's own folder.
+    let project = root.join("project");
+    fs::create_dir_all(project.join("deep")).unwrap();
+    fs::write(project.join("AGENTS.md"), "plain").unwrap();
+    assignment.readable.push(project.clone());
+    claude.prepare(&assignment).unwrap();
+    std::os::unix::fs::symlink("/etc/hosts", project.join("deep/CLAUDE.md")).unwrap();
+    assert!(matches!(
+        claude.prepare(&assignment),
+        Err(Error::Refused(_))
+    ));
+}
+
 fn read(tool: &dyn Adapter, sample: &str) -> (Vec<(LineKind, String)>, Ending) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/samples")
@@ -514,7 +685,7 @@ fn read(tool: &dyn Adapter, sample: &str) -> (Vec<(LineKind, String)>, Ending) {
     }
     let lines = lines
         .into_iter()
-        .map(|LogLine { kind, text }| (kind, text))
+        .map(|LogLine { kind, text, .. }| (kind, text))
         .collect();
     (lines, reader.end(DONE))
 }

@@ -8,8 +8,8 @@ use std::{
 use crate::{
     error::{Result, failed, refused},
     git::{remove, unique},
-    group::{Stopped, stop_recorded},
-    leash::Record,
+    group::{Stopped, Table, stop_recorded},
+    leash::{Record, boot},
 };
 
 /// The folders of one try of one check. No other try ever gets the same ones, so nothing that an
@@ -68,23 +68,38 @@ impl Attempt {
         self.folder.join("output")
     }
 
-    /// Stops what the record names, after a restart or when the leash was ended by force. Only a
-    /// confirmed stop means that nothing seen of this check is left.
+    /// Stops what the record names, after a restart or when the leash was ended by force. Confirmed
+    /// means that the leash finished its work, or that the computer started again since. Without
+    /// that, `left` can be empty and still something hidden may run. It then has no folder left
+    /// to write to once this one is removed, and no network. Only its result is worth nothing.
     pub fn stop(&self, grace: Duration) -> Result<Stopped> {
+        let gone = Stopped {
+            confirmed: true,
+            left: Vec::new(),
+            known: Vec::new(),
+        };
         let bytes = match fs::read(self.record()) {
             Ok(bytes) => bytes,
             // The leash writes it before it starts anything.
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Stopped {
-                    confirmed: true,
-                    left: Vec::new(),
-                    known: Vec::new(),
-                });
+                return Ok(gone);
             }
             Err(error) => return Err(error.into()),
         };
         match serde_json::from_slice::<Record>(&bytes) {
-            Ok(record) => Ok(stop_recorded(&record.leash, &record.seen, grace)?),
+            Ok(record) if record.boot != boot(&Table::read()?) => Ok(gone),
+            Ok(record) => {
+                let stopped = stop_recorded(&record.leash, &record.seen, grace)?;
+                // The leash may have finished while we asked it to stop.
+                let clean = fs::read(self.record())
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice::<Record>(&bytes).ok())
+                    .is_some_and(|record| record.clean);
+                Ok(Stopped {
+                    confirmed: stopped.confirmed && clean,
+                    ..stopped
+                })
+            }
             Err(_) => failed("The record of a check's processes cannot be read"),
         }
     }

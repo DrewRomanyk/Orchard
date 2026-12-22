@@ -7,8 +7,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Longer than Orchard's leash takes to end what a check left running.
-const PATIENCE: Duration = Duration::from_secs(10);
+/// Longer than Orchard's leash takes at most to end what a check left running, which is 13 seconds
+/// and the time to list processes.
+const PATIENCE: Duration = Duration::from_secs(25);
 
 pub(crate) struct Group {
     pub child: Child,

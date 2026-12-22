@@ -198,6 +198,15 @@ fn a_restarted_host_finds_and_ends_what_a_check_left() {
     let left = Attempt::left(&bench.root).unwrap();
     assert_eq!(left.len(), 1);
     for attempt in left {
+        // What was seen is ended. That nothing else is left, nobody can say.
+        let stopped = attempt.stop(SECOND).unwrap();
+        assert!(stopped.left.is_empty() && !stopped.confirmed);
+        assert!(!alive(&away));
+        // Unless the computer started again since.
+        let record = attempt.copy().with_file_name("processes");
+        let text = fs::read_to_string(&record).unwrap();
+        let (before, after) = text.split_once("\"boot\":\"").unwrap();
+        fs::write(&record, format!("{before}\"boot\":\"earlier {after}")).unwrap();
         assert!(attempt.stop(SECOND).unwrap().confirmed);
         attempt.remove().unwrap();
     }
@@ -341,7 +350,11 @@ fn a_check_that_ends_its_inner_leash_has_no_result() {
         .unwrap();
     let output = child.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(76), "{}", said(&output));
-    assert!(said(&output).contains("cleans up"), "{}", said(&output));
+    assert!(
+        said(&output).contains("nobody could look"),
+        "{}",
+        said(&output)
+    );
     // The outer half had seen this one.
     assert!(!alive(&away));
 }
@@ -368,6 +381,31 @@ fn a_process_that_hides_everything_about_itself_is_still_found() {
     );
     assert!(output.status.success(), "{}", said(&output));
     assert!(!alive(&format!("/bin/sleep {nap}")));
+}
+
+/// Each one starts the next and ends, so there is always one that nobody has seen yet.
+#[test]
+fn a_chain_of_processes_is_caught() {
+    let bench = Bench::new();
+    let attempt = Attempt::make(&bench.root).unwrap();
+    let name = format!("chain-{}", std::process::id());
+    let link = format!("exec 2>/dev/null; while :; do (sh link {name} &); exit; done");
+    fs::create_dir_all(attempt.scratch()).unwrap();
+    fs::write(attempt.scratch().join("link"), link).unwrap();
+    let script = format!("cd \"$TMPDIR\" && sh link {name} >/dev/null; sleep 1");
+    let output = bench.check(&attempt, &script).output().unwrap();
+    let running = || alive(&format!("sh link {name}"));
+    let clean = output.status.code() == Some(0);
+    assert!(
+        clean || output.status.code() == Some(76),
+        "{}",
+        said(&output)
+    );
+    // Either it was caught, or the leash says that it was not. It never claims a false end.
+    let still = (0..20).any(|_| running());
+    assert!(!(clean && still), "It said that nothing is left");
+    fs::remove_file(attempt.scratch().join("link")).unwrap();
+    wait_for("the chain breaks", || !running());
 }
 
 #[test]
