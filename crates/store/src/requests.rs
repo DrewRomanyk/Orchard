@@ -324,9 +324,11 @@ impl Said<'_> {
         if facts.is_some_and(|facts| facts.status == Status::Done) {
             return Ok(Answered::PhaseDone);
         }
+        let asked = wording(tx, space, choice.request, found.wording).await?;
         let label = match label {
             Some(label) => label,
-            None => without_an_option(tx, space, &choice).await?.into(),
+            None if asked.options.is_empty() => "In their own words".into(),
+            None => "None of these".into(),
         };
         sqlx::query(
             "INSERT INTO answers(space,request,kind,version,wording,publication,response,label,
@@ -350,7 +352,6 @@ impl Said<'_> {
             .bind(choice.request)
             .execute(&mut *tx)
             .await?;
-        let asked = wording(tx, space, choice.request, found.wording).await?;
         let mut words = label;
         if !note.is_empty() {
             words += &format!("\n\n{note}");
@@ -500,24 +501,4 @@ impl Wording {
             options,
         })
     }
-}
-
-/// A question can come without options, and then the answer rejects none.
-async fn without_an_option(
-    tx: &mut SqliteConnection,
-    space: &str,
-    choice: &Choice<'_>,
-) -> Result<&'static str> {
-    let had_options: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM responses WHERE space=? AND request=? AND version=?)",
-    )
-    .bind(space)
-    .bind(choice.request)
-    .bind(choice.version)
-    .fetch_one(tx)
-    .await?;
-    Ok(match had_options {
-        true => "None of these",
-        false => "In their own words",
-    })
 }

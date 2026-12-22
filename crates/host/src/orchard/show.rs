@@ -153,7 +153,7 @@ fn phase(view: &store::TaskView, position: usize, around: &Around) -> Phase {
                 name: check.name.clone(),
                 state: check_state(check.state),
                 commit: commit.clone(),
-                attempt: 0,
+                attempt: check.attempt,
                 output: some(&check.output),
             })
             .collect(),
@@ -363,8 +363,8 @@ pub fn words(request: &store::RequestView, worded: &store::Worded) -> HelpReques
         kind: help_kind(request.kind),
         state: HelpState::Open,
         with: With::Owner,
-        version: worded.version,
-        wordings: request.worded.version,
+        version: request.version,
+        wordings: request.worded.number,
         goal: wording.goal.clone(),
         situation: wording.situation.clone(),
         ask: wording.ask.clone(),
@@ -440,6 +440,15 @@ pub fn budget(budget: Spending) -> Budget {
         Spending::NoLimit => Budget::NoLimit,
         Spending::Left => Budget::Left,
         Spending::Spent => Budget::Spent,
+    }
+}
+
+pub fn spending(budget: Budget) -> Spending {
+    match budget {
+        Budget::NotSet => Spending::NotSet,
+        Budget::NoLimit => Spending::NoLimit,
+        Budget::Left => Spending::Left,
+        Budget::Spent => Spending::Spent,
     }
 }
 

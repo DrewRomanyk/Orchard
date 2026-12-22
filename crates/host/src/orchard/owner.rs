@@ -363,13 +363,10 @@ impl OwnerDesk for Orchard {
     async fn set_lead(&self, owner: &str, project: &str, set: SetLead) -> Reply<Project> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &set.request_id);
-        if !self.store.was_made(tap).await? {
-            set.still_holds(self.full_project(project).await?.lead.as_ref())?;
-        }
         let account = set.account_id.as_deref();
-        let done = self
-            .store
-            .set_lead(tap, project, account, set.starts_itself);
+        let was = set.was.as_ref();
+        let was = was.map(|shown| (&*shown.account_id, shown.starts_itself));
+        let done = (self.store).set_lead(tap, project, account, set.starts_itself, was);
         if let Did::Now(Some(fenced)) = did(done.await?)? {
             self.halt(&fenced, Why::LeadChanged);
         }
@@ -444,17 +441,8 @@ impl OwnerDesk for Orchard {
     async fn approve(&self, owner: &str, task: &str, approval: Approval) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &approval.request_id);
-        if !self.store.was_made(tap).await? {
-            let requests = self.task_view(task).await?.summary.requests;
-            let same = |seen: &SeenRequest| {
-                let request = requests.iter().find(|request| request.id == seen.id);
-                request.is_some_and(|request| request.worded.version == seen.version)
-            };
-            if !approval.closes.iter().all(same) {
-                return Err(outdated("A question this closes has changed."));
-            }
-        }
-        let closes: Vec<_> = approval.closes.into_iter().map(|seen| seen.id).collect();
+        let closes = approval.closes.into_iter();
+        let closes: Vec<_> = closes.map(|seen| (seen.id, seen.version)).collect();
         let shown = Approve {
             revision: approval.revision,
             publication: approval.publication,
@@ -495,16 +483,15 @@ impl OwnerDesk for Orchard {
     async fn resume(&self, owner: &str, phase: &str, resume: Continue) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &resume.request_id);
-        let (view, position) = self.phase_in_task(phase).await?;
+        let task = self.task_of(phase).await?;
         let account = if self.store.was_made(tap).await? {
             self.account(&resume.account_id).await?
         } else {
-            let account = self.usable(&resume.account_id).await?;
-            self.same_base(&view, position, &resume.base_commit).await?;
-            account
+            self.usable(&resume.account_id).await?
         };
         let shown = Shown {
             generation: resume.generation,
+            base: &resume.base_commit,
             save: resume.save,
             set_aside: resume.set_aside.as_deref(),
             reviewed: resume.reviewed,
@@ -513,7 +500,7 @@ impl OwnerDesk for Orchard {
         if let Did::Now(handed) = did(self.store.resume(tap, phase, shown, order).await?)? {
             self.launch(handed.worker, account.id);
         }
-        self.full_task(&view.summary.id).await
+        self.full_task(&task).await
     }
 
     async fn stop(&self, owner: &str, phase: &str, stop: Stop) -> Reply<Task> {
@@ -552,7 +539,13 @@ impl OwnerDesk for Orchard {
         }
         let checks = decision.checks.iter();
         let checks: Vec<_> = checks
-            .map(|check| (check.name.clone(), show::shown_check(check.state)))
+            .map(|check| {
+                (
+                    check.name.clone(),
+                    show::shown_check(check.state),
+                    check.attempt,
+                )
+            })
             .collect();
         let accepts = decision.decision == Verdict::Accept;
         let decide = Decide {
@@ -581,28 +574,12 @@ impl OwnerDesk for Orchard {
     async fn reopen(&self, owner: &str, phase: &str, reopen: Reopen) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &reopen.request_id);
-        let (view, position) = self.phase_in_task(phase).await?;
-        if !self.store.was_made(tap).await? {
-            let accepted = |phase: &store::PhaseSummary| {
-                let result = phase.result.as_ref()?;
-                let accepted = result.decision.as_ref()?.accepted;
-                accepted.then(|| result.id.clone())
-            };
-            let phases = &view.summary.phases;
-            if accepted(&phases[position]).as_ref() != Some(&reopen.result_id) {
-                return Err(outdated("This phase has another result now."));
-            }
-            let mut undone: Vec<_> = phases[position + 1..].iter().filter_map(accepted).collect();
-            let mut shown = reopen.undoes.clone();
-            undone.sort_unstable();
-            shown.sort_unstable();
-            if undone != shown {
-                return Err(outdated("The results this undoes have changed."));
-            }
-        }
-        did((self.store.reopen(tap, &reopen.result_id, &reopen.note)).await?)?;
+        let task = self.task_of(phase).await?;
+        did((self.store)
+            .reopen(tap, &reopen.result_id, &reopen.undoes, &reopen.note)
+            .await?)?;
         self.changed();
-        self.full_task(&view.summary.id).await
+        self.full_task(&task).await
     }
 
     async fn run_checks(&self, owner: &str, phase: &str, checks: RunChecks) -> Reply<Task> {
@@ -680,14 +657,12 @@ impl OwnerDesk for Orchard {
     async fn set_budget(&self, owner: &str, account: &str, set: SetBudget) -> Reply<Account> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &set.request_id);
-        if !self.store.was_made(tap).await? {
-            set.still_holds(show::budget(self.account(account).await?.budget))?;
-        }
         let budget = match set.budget {
             BudgetChoice::NotSet => Spending::NotSet,
             BudgetChoice::NoLimit => Spending::NoLimit,
         };
-        did(self.store.set_budget(tap, account, budget).await?)?;
+        let was = show::spending(set.was);
+        did(self.store.set_budget(tap, account, budget, was).await?)?;
         self.changed();
         Ok(self.tools.show(&self.account(account).await?))
     }

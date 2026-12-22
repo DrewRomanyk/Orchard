@@ -18,30 +18,6 @@ impl Refusal {
     }
 }
 
-fn unless(outdated: bool) -> Reply<()> {
-    if !outdated {
-        return Ok(());
-    }
-    let message = "This setting has changed since the page showed it. Look at it again.";
-    Err(Refusal::new(Problem::Outdated, message))
-}
-
-impl SetLead {
-    /// Compare in the transaction that makes the change. An old tab must not undo a newer choice.
-    pub fn still_holds(&self, now: Option<&Lead>) -> Reply<()> {
-        let now = now.map(|lead| (&lead.account_id, lead.starts_itself));
-        let was = self.was.as_ref();
-        unless(was.map(|shown| (&shown.account_id, shown.starts_itself)) != now)
-    }
-}
-
-impl SetBudget {
-    /// Compare in the transaction that makes the change.
-    pub fn still_holds(&self, now: Budget) -> Reply<()> {
-        unless(self.was != now)
-    }
-}
-
 /// Declares the operations.
 macro_rules! desk {
     ($(#[$note:meta])* trait $desk:ident {

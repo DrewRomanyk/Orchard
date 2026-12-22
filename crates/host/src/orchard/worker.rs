@@ -102,6 +102,11 @@ fn not_saved(progress: &Progress) -> Refusal {
             "An outside action may or may not have happened. The owner has to settle it before \
              anything can be saved.",
         ),
+        Progress::Unread => refuse(
+            Problem::Outdated,
+            "A message came for you that you have not read. Nothing was proposed, and your run \
+             goes on. Call take_messages, do what the message needs, and then finish.",
+        ),
         Progress::WrongRole => refuse(Problem::Forbidden, "This run cannot do that."),
         Progress::Saved(_) => refuse(Problem::Failed, "Orchard could not tell what it saved."),
     }
@@ -658,7 +663,8 @@ impl WorkerDesk for Orchard {
             response: answer.response_id.as_deref(),
             note: &answer.note,
         };
-        match (self.store.interpret(&worker, choice, &answer.basis)).await? {
+        let policy = self.tools.policy(&self.account_of(&worker).await?);
+        match (self.store.interpret(&worker, choice, &answer.basis, policy)).await? {
             Answered::Recorded(_) => {}
             Answered::Already(_) => {
                 return Ok(Settled {

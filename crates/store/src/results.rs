@@ -1,6 +1,9 @@
 use std::collections::BTreeSet;
 
-use orchard_core::{delivery::NOTE, phase::Status};
+use orchard_core::{
+    delivery::{DECISION, DESIGN, INTERPRETATION, NOTE},
+    phase::Status,
+};
 use sqlx::{Result, Row, SqliteConnection};
 
 use crate::{
@@ -95,6 +98,9 @@ impl Store {
         let Progress::Saved(save) = progress else {
             return Ok(Finished::NotSaved(progress));
         };
+        if has_unread(&mut tx, space, phase).await? {
+            return Ok(Finished::NotSaved(Progress::Unread));
+        }
         let id = new_id(&mut tx, "r").await?;
         sqlx::query(
             "INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps)
@@ -408,4 +414,20 @@ async fn tell_note(
         ..HostEvent::default()
     };
     note.send(tx, tap.space, phase).await
+}
+
+/// True if someone told this phase something that no worker was handed.
+async fn has_unread(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM deliveries d JOIN events e USING(space,seq)
+        WHERE d.space=? AND d.phase=? AND d.state='pending' AND e.kind IN (?,?,?,?))",
+    )
+    .bind(space)
+    .bind(phase)
+    .bind(NOTE)
+    .bind(DESIGN)
+    .bind(DECISION)
+    .bind(INTERPRETATION)
+    .fetch_one(tx)
+    .await
 }

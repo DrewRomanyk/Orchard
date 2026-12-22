@@ -122,6 +122,13 @@ const ANYWAY: Verdict = Verdict::Accept {
     despite_checks: true,
 };
 
+async fn set_budget(store: &Store, account: &str, budget: Budget) -> Result<()> {
+    let accounts = store.accounts("home").await?;
+    let was = accounts.iter().find(|a| a.id == account).unwrap().budget;
+    done(store.set_budget(tap(), account, budget, was).await?);
+    Ok(())
+}
+
 impl Team {
     async fn open() -> Result<Self> {
         Self::with_checks(&[]).await
@@ -137,7 +144,7 @@ impl Team {
             ("claude", AccountKind::Claude),
         ] {
             one.save_account("home", id, id, kind).await?;
-            done(one.set_budget(tap(), id, Budget::NoLimit).await?);
+            set_budget(&one, id, Budget::NoLimit).await?;
         }
         done(one.set_balanced(tap(), "codex", true).await?);
         let checks: Vec<_> = checks
@@ -273,6 +280,7 @@ impl Team {
     }
 
     async fn finish(&self, worker: &Worker, after: i64, files: &str) -> Result<String> {
+        self.one.lease(worker, OPEN).await?;
         match self
             .one
             .finish(worker, saving(after, files), "", &[])
@@ -951,7 +959,7 @@ async fn nothing_starts_before_an_approval_or_against_the_accounts_limits() -> R
     };
     assert_eq!(start(by_host).await?, denied);
     // The Host's policy says yes. The stored decision still holds.
-    done(team.one.set_budget(tap(), "codex", Budget::Spent).await?);
+    set_budget(&team.one, "codex", Budget::Spent).await?;
     assert_eq!(start(on("codex", 1)).await?, denied);
     assert_eq!(start(on("nobody", 1)).await?, refused(Refusal::Missing));
     let own = Tap {
@@ -1664,8 +1672,17 @@ async fn a_crash_during_a_tap_leaves_the_whole_change_or_none_of_it() -> Result<
 
 impl Team {
     async fn set_lead(&self, project: &str, account: Option<&str>) -> Result<Option<Worker>> {
-        let set = self.one.set_lead(tap(), project, account, true).await?;
-        Ok(done(set))
+        let was = self.lead_now(project).await?;
+        let was = was.as_ref().map(|(id, starts)| (&**id, *starts));
+        let set = self.one.set_lead(tap(), project, account, true, was);
+        Ok(done(set.await?))
+    }
+
+    /// The Lead's account and whether it starts by itself, as a page would show it.
+    async fn lead_now(&self, project: &str) -> Result<Option<(String, bool)>> {
+        let projects = self.two.projects("home").await?;
+        let project = projects.into_iter().find(|p| p.id == project).unwrap();
+        Ok(project.lead.map(|lead| (lead.account, lead.starts_itself)))
     }
 
     /// A task whose first worker asks this. No tap follows the question.
@@ -1988,7 +2005,7 @@ async fn a_question_skips_a_lead_that_may_not_start_and_says_why() -> Result<()>
     assert_eq!(ask().await?, (false, None), "there is no Lead");
     done(
         team.one
-            .set_lead(tap(), project, Some("codex"), false)
+            .set_lead(tap(), project, Some("codex"), false, None)
             .await?,
     );
     assert_eq!(ask().await?, skipped(Skip::NotAllowed));
@@ -2009,7 +2026,7 @@ async fn a_question_skips_a_lead_that_may_not_start_and_says_why() -> Result<()>
         (Budget::Spent, Skip::Denied),
     ] {
         // A tap on the account is not one in the project.
-        done(team.one.set_budget(tap(), "codex", budget).await?);
+        set_budget(&team.one, "codex", budget).await?;
         let task = team.new_task(project).await?;
         let phase = team.phases_of(&task).await?.remove(0);
         let started = team.one.start(tap(), &phase, "base", on("claude", 1));
@@ -2018,7 +2035,7 @@ async fn a_question_skips_a_lead_that_may_not_start_and_says_why() -> Result<()>
             .await?;
         assert_eq!(team.with(&id).await?, skipped(why), "{budget:?}");
     }
-    done(team.one.set_budget(tap(), "codex", Budget::NoLimit).await?);
+    set_budget(&team.one, "codex", Budget::NoLimit).await?;
     done(team.one.set_balanced(tap(), "codex", false).await?);
     assert_eq!(ask().await?, skipped(Skip::NotAllowed));
     done(team.one.set_balanced(tap(), "codex", true).await?);
@@ -2033,7 +2050,7 @@ async fn a_question_skips_a_lead_that_may_not_start_and_says_why() -> Result<()>
     assert_eq!(ask().await?, WITH_LEAD);
 
     // It can also change while a question waits.
-    done(team.one.set_budget(tap(), "codex", Budget::NotSet).await?);
+    set_budget(&team.one, "codex", Budget::NotSet).await?;
     let woken = team.wake(project).await?;
     assert_eq!(woken, LeadStarted::Skipped(Skip::NotAllowed));
     assert_eq!(team.wake(project).await?, LeadStarted::NothingWaits);
@@ -2301,7 +2318,7 @@ async fn a_lead_starts_by_itself_only_after_an_end_that_is_accounted_for() -> Re
     team.one
         .save_account("home", "other", "other", other)
         .await?;
-    done(team.one.set_budget(tap(), "other", Budget::Left).await?);
+    set_budget(&team.one, "other", Budget::Left).await?;
     done(team.one.set_balanced(tap(), "other", true).await?);
     team.set_lead(project, Some("other")).await?;
     let id = team_question(&team, "D?").await?;
@@ -2454,7 +2471,7 @@ async fn the_owner_can_take_a_question_over_and_turn_the_lead_off() -> Result<()
     assert_eq!(found.lead, None);
     let missing = team
         .one
-        .set_lead(tap(), project, Some("nobody"), true)
+        .set_lead(tap(), project, Some("nobody"), true, None)
         .await?;
     assert_eq!(missing, refused(Refusal::Missing));
     Ok(())
@@ -2502,7 +2519,9 @@ async fn the_feed_names_what_changed_and_nothing_from_another_space() -> Result<
         }
         assert_eq!(changed(None).await?, the_task(), "step {step}");
     }
-    let set = team.one.set_lead(tap(), &team.project, Some("codex"), true);
+    let set = team
+        .one
+        .set_lead(tap(), &team.project, Some("codex"), true, None);
     done(set.await?);
     let the_project = (false, vec![], vec![team.project.clone()]);
     assert_eq!(changed(None).await?, the_project);
@@ -2515,7 +2534,7 @@ async fn the_feed_names_what_changed_and_nothing_from_another_space() -> Result<
     );
     let both = (false, vec![team.task.clone()], vec![team.project.clone()]);
     assert_eq!(changed(None).await?, both);
-    done(team.one.set_budget(tap(), "codex", Budget::Spent).await?);
+    set_budget(&team.one, "codex", Budget::Spent).await?;
     assert!(changed(None).await?.0, "an account belongs to everything");
     team.two
         .save_account("work", "codex", "y", AccountKind::Codex)
@@ -2910,7 +2929,7 @@ async fn an_account_that_may_not_answer_any_more_is_not_asked() -> Result<()> {
                 let policy = if host { DENIED } else { OPEN };
                 if !host {
                     let spent = Budget::Spent;
-                    done(team.one.set_budget(tap(), "codex", spent).await?);
+                    set_budget(&team.one, "codex", spent).await?;
                 }
                 let question = team.question(&id).await?;
                 if at_answer {
@@ -3178,5 +3197,78 @@ async fn a_repeated_end_of_a_run_has_to_bring_the_same_save() -> Result<()> {
         let fenced = Finished::NotSaved(Progress::Fenced);
         assert_eq!(finished, fenced, "{other:?}");
     }
+    Ok(())
+}
+
+/// Two tabs show the same setting. The one that was looked at first must not undo the other.
+#[tokio::test]
+async fn an_old_page_cannot_undo_a_newer_setting() -> Result<()> {
+    let team = Team::open().await?;
+    let (one, two, project) = (&team.one, &team.two, &team.project);
+    let was = Budget::NoLimit;
+    done(one.set_budget(tap(), "codex", Budget::NotSet, was).await?);
+    let old = two.set_budget(tap(), "codex", Budget::Spent, was).await?;
+    assert_eq!(old, refused(Refusal::Outdated));
+    let accounts = two.accounts("home").await?;
+    let codex = accounts.iter().find(|a| a.id == "codex").unwrap();
+    assert_eq!(codex.budget, Budget::NotSet);
+
+    let first = tap();
+    let set = one.set_lead(first, project, Some("codex"), true, None);
+    done(set.await?);
+    let again = two.set_lead(first, project, Some("codex"), true, None);
+    assert!(matches!(again.await?, Tapped::Repeat(_)), "the same tap");
+    for old in [None, Some(("codex", false)), Some(("claude", true))] {
+        let off = two.set_lead(tap(), project, None, false, old).await?;
+        assert_eq!(off, refused(Refusal::Outdated), "{old:?}");
+    }
+    let now = Some(("codex".to_owned(), true));
+    assert_eq!(team.lead_now(project).await?, now);
+    let off = two.set_lead(tap(), project, None, false, Some(("codex", true)));
+    done(off.await?);
+    assert_eq!(team.lead_now(project).await?, None);
+    Ok(())
+}
+
+/// What someone told a worker counts before its result does, even if it arrived a moment ago.
+#[tokio::test]
+async fn a_worker_cannot_finish_past_a_message_it_never_got() -> Result<()> {
+    let team = Team::open().await?;
+    let build = &team.phases[0];
+    let worker = team.start(build).await?;
+    let unread = Finished::NotSaved(Progress::Unread);
+    let finish = async |after| team.one.finish(&worker, saving(after, "c1"), "", &[]).await;
+
+    done(team.one.note(tap(), build, "Mind the alarm", 1).await?);
+    assert_eq!(finish(0).await?, unread);
+    let found = team.phase(build).await?;
+    assert_eq!(found.save, None, "nothing was saved");
+    assert_eq!(found.runs[0].ended_at, None, "its run goes on");
+    // Saving is never refused for this, because it only protects work.
+    assert_eq!(
+        team.one.save(&worker, saving(0, "c1")).await?,
+        Progress::Saved(1)
+    );
+    team.one.lease(&worker, OPEN).await?;
+
+    assert!(matches!(finish(1).await?, Finished::Proposed(_)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_answer_to_a_question_without_options_rejects_none() -> Result<()> {
+    let team = Team::open().await?;
+    let mut open = asking("How loud?");
+    open.wording.options.clear();
+    let id = team.ask(&team.phases[0], &open).await?;
+    let choice = Choice {
+        request: &id,
+        version: 1,
+        publication: 1,
+        response: None,
+        note: "Much louder",
+    };
+    let receipt = done(team.one.answer(tap(), choice).await?);
+    assert_eq!(receipt.label, "In their own words");
     Ok(())
 }

@@ -191,7 +191,11 @@ impl OwnerDesk for Desk {
 
     async fn set_lead(&self, owner: &str, project: &str, set: SetLead) -> Reply<Project> {
         let mut lead = self.lead.lock().unwrap();
-        set.still_holds(lead.as_ref())?;
+        let now = lead
+            .as_ref()
+            .map(|lead| (&lead.account_id, lead.starts_itself));
+        let was = set.was.as_ref();
+        still_holds(was.map(|shown| (&shown.account_id, shown.starts_itself)) == now)?;
         self.note(format!(
             "{owner} set_lead {project} {}",
             set.request_id.as_str()
@@ -207,7 +211,7 @@ impl OwnerDesk for Desk {
     async fn set_budget(&self, owner: &str, account: &str, set: SetBudget) -> Reply<Account> {
         self.arrived(set.request_id.as_str()).await;
         let mut budget = self.budget.lock().unwrap();
-        set.still_holds(budget.unwrap_or(Budget::Left))?;
+        still_holds(set.was == budget.unwrap_or(Budget::Left))?;
         self.note(format!(
             "{owner} set_budget {account} {}",
             set.request_id.as_str()
@@ -587,4 +591,12 @@ pub async fn read_answer(stream: &mut TcpStream) -> Answer {
         head: head.into(),
         body: body.into(),
     }
+}
+
+/// What the store does in one transaction.
+fn still_holds(same: bool) -> Reply<()> {
+    if same {
+        return Ok(());
+    }
+    Err(Refusal::new(Problem::Outdated, "This has changed."))
 }

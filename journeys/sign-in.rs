@@ -903,6 +903,9 @@ impl Serve {
             .args(["serve", "--port", "0", "--data"])
             .arg(data)
             .args(more)
+            // The program asks every agent tool it finds whether it is signed in. A test must
+            // not find the owner's.
+            .env("PATH", "/usr/bin:/bin")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -977,10 +980,22 @@ async fn the_program_shows_links_only_where_it_may_and_keeps_no_code() {
     assert_ne!(first, second);
     assert_eq!(sign_in_at(port, &first).await, 401);
     assert_eq!(sign_in_at(port, &second).await, 200);
-    for entry in fs::read_dir(&data).unwrap() {
-        let text = fs::read_to_string(entry.unwrap().path()).unwrap();
-        assert!(!text.contains(&first) && !text.contains(&second));
+    let (mut folders, mut files) = (vec![data.clone()], 0);
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            files += 1;
+            let bytes = fs::read(&path).unwrap();
+            let text = String::from_utf8_lossy(&bytes);
+            let kept = text.contains(&first) || text.contains(&second);
+            assert!(!kept, "{} has a code", path.display());
+        }
     }
+    assert!(files > 2, "the database and the key are there");
 
     let another = Serve::start(&data, &["--print-link"]).refused().await;
     assert!(

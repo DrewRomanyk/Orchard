@@ -79,7 +79,10 @@ impl Desk {
         let raw = sqlx::SqlitePool::connect(&format!("sqlite://{}", db.display())).await?;
         one.save_account("home", "codex", "Codex", AccountKind::Codex)
             .await?;
-        done(one.set_budget(tap(), "codex", Budget::NoLimit).await?);
+        done(
+            one.set_budget(tap(), "codex", Budget::NoLimit, Budget::NotSet)
+                .await?,
+        );
         done(one.set_balanced(tap(), "codex", true).await?);
         let project = NewProject {
             name: "Radio",
@@ -142,7 +145,7 @@ impl Desk {
     }
 
     async fn accept(&self, result: &str, commit: &str) -> Result<()> {
-        let checks = [("test".to_string(), CheckState::Waiting)];
+        let checks = [("test".to_string(), CheckState::Waiting, 0)];
         let decide = Decide {
             result,
             commit,
@@ -242,7 +245,9 @@ async fn a_change_that_did_not_commit_has_no_receipt() -> Result<()> {
 #[tokio::test]
 async fn a_lead_hears_what_became_of_each_question() -> Result<()> {
     let desk = Desk::open().await?;
-    let lead = desk.one.set_lead(tap(), &desk.project, Some("codex"), true);
+    let lead = desk
+        .one
+        .set_lead(tap(), &desk.project, Some("codex"), true, None);
     done(lead.await?);
     for (tool, passes) in [("answer_question", false), ("pass_up", true)] {
         let phase = &desk.phases[0];
@@ -251,6 +256,7 @@ async fn a_lead_hears_what_became_of_each_question() -> Result<()> {
             Some(old) => {
                 let shown = Shown {
                     generation: old.generation,
+                    base: "base",
                     save: 1,
                     set_aside: None,
                     reviewed: false,
@@ -285,7 +291,7 @@ async fn a_lead_hears_what_became_of_each_question() -> Result<()> {
                 response: None,
                 note: "Yes",
             };
-            desk.one.interpret(&lead, choice, "Scope").await?;
+            desk.one.interpret(&lead, choice, "Scope", OPEN).await?;
         }
         let made = desk.made(&lead, "1").await?;
         assert_eq!((&*made.tool, made.request), (tool, Some(question)));
@@ -380,15 +386,17 @@ async fn an_accepted_commit_is_owed_until_the_owner_has_it() -> Result<()> {
     assert_eq!(desk.two.owed("home").await?, []);
 
     // Accepted again after a reopen, it follows the commit that is there.
-    done(desk.one.reopen(tap(), &result, "Louder").await?);
+    done(desk.one.reopen(tap(), &result, &[], "Louder").await?);
     let shown = Shown {
         generation: 1,
+        base: "base",
         save: 1,
         set_aside: None,
         reviewed: false,
     };
     let next = desk.one.resume(tap(), &build, shown, Desk::order(1));
     let worker = done(next.await?).worker;
+    desk.one.lease(&worker, OPEN).await?;
     let finished = desk.one.finish(&worker, saving(1, "c2"), "Louder", &[]);
     let Finished::Proposed(second) = finished.await? else {
         panic!("not proposed")

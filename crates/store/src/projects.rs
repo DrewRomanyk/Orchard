@@ -45,10 +45,34 @@ impl Store {
         tap: Tap<'_>,
         account: &str,
         budget: Budget,
+        was: Budget,
     ) -> Result<Tapped<()>> {
-        let budget = name_of(&BUDGETS, budget);
-        let sql = "UPDATE accounts SET budget=? WHERE space=? AND id=?";
-        self.change_account(tap, account, sql, budget).await
+        let (budget, was) = (name_of(&BUDGETS, budget), name_of(&BUDGETS, was));
+        let what = json(&("budget", account, budget, was));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+            return Ok(earlier.into());
+        }
+        let now: Option<String> =
+            sqlx::query_scalar("SELECT budget FROM accounts WHERE space=? AND id=?")
+                .bind(tap.space)
+                .bind(account)
+                .fetch_optional(&mut *tx)
+                .await?;
+        match now {
+            None => return Ok(Refusal::Missing.into()),
+            Some(now) if now != was => return Ok(Refusal::Outdated.into()),
+            Some(_) => {}
+        }
+        sqlx::query("UPDATE accounts SET budget=? WHERE space=? AND id=?")
+            .bind(budget)
+            .bind(tap.space)
+            .bind(account)
+            .execute(&mut *tx)
+            .await?;
+        tap.record(&mut tx, &what, account, None).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
     }
 
     /// The owner lets an account start by itself where policy allows it, or stops that.
@@ -127,22 +151,27 @@ impl Store {
         project: &str,
         account: Option<&str>,
         starts_itself: bool,
+        was: Option<(&str, bool)>,
     ) -> Result<Tapped<Option<Worker>>> {
         let space = tap.space;
-        let what = json(&("lead", project, account, starts_itself));
+        let what = json(&("lead", project, account, starts_itself, was));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
             return Ok(earlier.into());
         }
-        let before: Option<Option<String>> =
-            sqlx::query_scalar("SELECT lead_account FROM projects WHERE space=? AND id=?")
-                .bind(space)
-                .bind(project)
-                .fetch_optional(&mut *tx)
-                .await?;
-        let Some(before) = before else {
+        let before: Option<(Option<String>, bool)> = sqlx::query_as(
+            "SELECT lead_account,lead_starts_itself FROM projects WHERE space=? AND id=?",
+        )
+        .bind(space)
+        .bind(project)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((before, started_itself)) = before else {
             return Ok(Refusal::Missing.into());
         };
+        if was != before.as_deref().map(|account| (account, started_itself)) {
+            return Ok(Refusal::Outdated.into());
+        }
         let mut may_ever = false;
         if let Some(account) = account {
             let Some(policy) = stored_policy(&mut tx, space, account).await? else {
