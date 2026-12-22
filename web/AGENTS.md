@@ -14,7 +14,7 @@ Run these in `web`, each after `mise exec --`.
 |---|---|
 | `npm ci` | Installs the pinned packages |
 | `npm run dev:mock` | Opens the page on a made-up story, without a Host. The terminal shows the code. |
-| `npm run dev` | Opens the page and sends `/api` to the Host at `ORCHARD_HOST`, by default `http://127.0.0.1:4317` |
+| `npm run dev` | Opens the page and sends `/api` to the Host at `ORCHARD_HOST`, by default `http://orchard.localhost:4777` |
 | `npm run typecheck`, `npm test`, `npm run build` | The checks that `scripts/check.mjs` runs |
 | `npm run test:browser` | Builds, then runs every journey at desktop and phone size against the mock |
 
@@ -22,8 +22,11 @@ Run these in `web`, each after `mise exec --`.
 
 - [`types.ts`](src/api/types.ts) is the contract with the Host. Change it only together with the Host.
 - [`host.ts`](src/api/host.ts) is the only place that talks to the Host or holds what it said. Read with `useRead`, change with `useChange`. Never show success before the answer.
-- Draw every text Orchard did not write with `Inert`, or `Doc` for a design. Use `plain` where only a string fits. Never set HTML, and never turn such text into a link.
-- What the owner is about to approve, accept or answer must not change under their finger. Pin it and offer the newer one.
+- Every decision goes through `useShown` and `Act` ([`shown.ts`](src/ui/shown.ts), [`parts.tsx`](src/ui/parts.tsx)). Give `useShown` all facts on screen the decision rests on, and send only what `onAct` hands you. If one of them changes, the button stays off until the owner says they read the change. A confirmation uses `useConfirmed`, so it ends with the state it was given for.
+- Text the owner types goes in `useWords`, with what it is about. If that changes, their words stay as an old draft and are never sent by themselves.
+- Put a `Place` beside anything that can be refused. The refusal appears there and takes the focus.
+- Draw every text Orchard did not write with `Inert`, or `Doc` for a design. Use `plain` where only a string fits. Never set HTML, and never turn such text into a link. Frame a worker's or the Lead's words with `Said`, or `Quote` inside a sentence. They are never a card's title.
+- Ask for changes by one exact commit or set-aside ref, and check that the answer names the same one.
 - Words for states live in [`words.ts`](src/ui/words.ts). People do not know "generation" or "publication". Say worker, approval and revision.
 - The Host serves the page with a strict content policy. No inline styles or scripts, no `style` props, and nothing from another address.
 - [`mock`](mock) runs in a server, never in the page. [`fixtures`](src/api/fixtures) are sample answers that only tests and the type check read. Name each after its type, such as `task-stopped.json`.
