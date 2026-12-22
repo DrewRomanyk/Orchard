@@ -1,0 +1,683 @@
+//! Real repositories. The hostile cases plant code that would leave a file behind if it ran.
+
+mod common;
+
+use std::{fs, os::unix::fs::PermissionsExt, os::unix::fs::symlink, path::Path, process::Command};
+
+use common::{Desk, branch, fingerprint, git, phase};
+use orchard_runner::{Commit, Error, Name, Project, Reason, park};
+
+fn refused<T: std::fmt::Debug>(result: Result<T, Error>) -> String {
+    match result {
+        Err(Error::Refused(why)) => why,
+        other => panic!("Expected a refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_save_holds_new_changed_and_removed_files() {
+    let desk = Desk::with(|owner| fs::write(owner.join("old.txt"), "old").unwrap());
+    desk.write("a.txt", "one\nTWO\n");
+    desk.write("sub/new file.txt", "new\n");
+    desk.write("tool.sh", "#!/bin/sh\n");
+    desk.write("target/built", "large");
+    fs::set_permissions(
+        desk.folder.join("tool.sh"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    fs::remove_file(desk.folder.join("old.txt")).unwrap();
+
+    let written = desk
+        .project
+        .write_save(&desk.folder, &desk.base, "First\n\nMore")
+        .unwrap();
+    assert_eq!(
+        desk.files(&written.commit),
+        [
+            "100644 .gitignore",
+            "100644 a.txt",
+            "100644 sub/new file.txt",
+            "100755 tool.sh"
+        ]
+    );
+    assert_eq!(written.left_out.ignored, ["target/"]);
+    assert_eq!(written.left_out.other, []);
+
+    let dir = desk.root().join("private/project.git");
+    let shown = git(
+        &dir,
+        &[
+            "log",
+            "-1",
+            "--format=%an <%ae>%n%P%n%s",
+            written.commit.as_str(),
+        ],
+    );
+    let expected = format!("Orchard <orchard@localhost>\n{}\nFirst\n", desk.base);
+    assert_eq!(shown, expected);
+}
+
+#[test]
+fn an_unchanged_folder_gives_the_last_save_again() {
+    let desk = Desk::new();
+    assert_eq!(desk.save(), desk.base);
+}
+
+#[test]
+fn a_save_moves_no_branch_until_told_and_a_lagging_branch_is_repaired() {
+    let desk = Desk::new();
+    let project = &desk.project;
+    project.move_branch(&branch(), None, &desk.base).unwrap();
+    desk.write("b.txt", "b");
+    let saved = desk.save();
+    assert_eq!(project.branch(&branch()).unwrap(), Some(desk.base.clone()));
+
+    // The Host died after recording the save. Its next start moves the branch, once.
+    assert!(project.catch_up(&branch(), &saved).unwrap());
+    assert!(!project.catch_up(&branch(), &saved).unwrap());
+    assert_eq!(project.branch(&branch()).unwrap(), Some(saved.clone()));
+
+    // Repeating the step is fine. Moving from the wrong commit is not.
+    project
+        .move_branch(&branch(), Some(&desk.base), &saved)
+        .unwrap();
+    desk.write("c.txt", "c");
+    let other = desk.save();
+    let moved = project.move_branch(&branch(), Some(&desk.base), &other);
+    assert!(matches!(moved, Err(Error::Moved(Some(at))) if at == saved.as_str()));
+    // `other` does not build on what the branch holds, so the repair must not drop that.
+    assert!(matches!(
+        project.catch_up(&branch(), &other),
+        Err(Error::Moved(_))
+    ));
+    assert_eq!(project.branch(&branch()).unwrap(), Some(saved));
+}
+
+#[test]
+fn unfinished_edits_survive_every_crash_between_the_steps() {
+    let desk = Desk::new();
+    let project = &desk.project;
+    let keep = desk.root().join("kept/1");
+    desk.write("a.txt", "changed");
+    desk.write("untracked.txt", "new");
+
+    // Cleaning first is refused, whatever the caller believes.
+    refused(project.clean(&desk.folder, &desk.base, &phase(), 1, &keep));
+    assert!(desk.folder.join("untracked.txt").exists());
+
+    let first = project
+        .set_aside(&desk.folder, &desk.base, &phase(), 1)
+        .unwrap();
+    let kept = first.kept.clone().unwrap();
+    assert_eq!(kept.reference, "refs/orchard/aside/build/1");
+    // Died before recording it: the same answer. Then an edit appears: added on top, not lost.
+    assert_eq!(
+        project
+            .set_aside(&desk.folder, &desk.base, &phase(), 1)
+            .unwrap(),
+        first
+    );
+    desk.write("late.txt", "late");
+    refused(project.clean(&desk.folder, &desk.base, &phase(), 1, &keep));
+    let second = project
+        .set_aside(&desk.folder, &desk.base, &phase(), 1)
+        .unwrap();
+    let second = second.kept.unwrap();
+    assert_eq!(desk.text(&second.commit, "late.txt"), "late");
+    assert_eq!(desk.text(&second.commit, "untracked.txt"), "new");
+    let private = desk.root().join("private/project.git");
+    let parent = git(&private, &["rev-parse", &format!("{}^", second.commit)]);
+    assert_eq!(
+        parent.trim(),
+        kept.commit.as_str(),
+        "The first version is lost"
+    );
+
+    assert!(
+        !project
+            .clean(&desk.folder, &desk.base, &phase(), 1, &keep)
+            .unwrap()
+    );
+    assert_eq!(desk.save(), desk.base);
+    // Everything can be repeated afterwards, also when the crash removed the folder.
+    fs::remove_dir_all(&desk.folder).unwrap();
+    assert!(
+        !project
+            .clean(&desk.folder, &desk.base, &phase(), 1, &keep)
+            .unwrap()
+    );
+    let again = project
+        .set_aside(&desk.folder, &desk.base, &phase(), 1)
+        .unwrap();
+    assert_eq!(again.kept.unwrap().commit, second.commit);
+    assert_eq!(project.aside(&phase(), 1).unwrap(), Some(second.commit));
+    assert_eq!(
+        project
+            .set_aside(&desk.folder, &desk.base, &phase(), 2)
+            .unwrap()
+            .kept,
+        None
+    );
+}
+
+#[test]
+fn a_folder_is_only_discarded_when_nothing_would_be_lost() {
+    let desk = Desk::new();
+    desk.write("b.txt", "b");
+    refused(desk.project.discard(&desk.folder, &desk.base));
+    let saved = desk.save();
+    desk.write("target/built", "can be built again");
+    desk.project.discard(&desk.folder, &saved).unwrap();
+    desk.project.discard(&desk.folder, &saved).unwrap();
+    assert!(!desk.folder.exists());
+}
+
+/// Plants everything known to make git run a program, where git would find it.
+fn booby_trap(git_dir: &Path, marker: &Path) {
+    let run = format!("touch '{}'; cat", marker.display());
+    let hooks = git_dir.join("hooks");
+    fs::create_dir_all(&hooks).unwrap();
+    for hook in [
+        "pre-commit",
+        "post-commit",
+        "post-checkout",
+        "reference-transaction",
+    ] {
+        let path = hooks.join(hook);
+        fs::write(&path, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let config = git_dir.join("config");
+    for (key, value) in [
+        ("core.fsmonitor", run.as_str()),
+        ("filter.evil.clean", &run),
+        ("filter.evil.smudge", &run),
+        ("filter.evil.process", &run),
+        ("filter.evil.required", "true"),
+        ("diff.evil.textconv", &run),
+        ("diff.evil.command", &run),
+        ("diff.external", &run),
+        ("core.pager", &run),
+        ("gpg.program", &run),
+        ("commit.gpgSign", "true"),
+        ("hook.evil.command", &run),
+        ("hook.evil.event", "reference-transaction"),
+    ] {
+        let config = config.to_str().unwrap();
+        git(Path::new("/"), &["config", "--file", config, key, value]);
+    }
+}
+
+#[test]
+fn nothing_a_worker_leaves_in_its_git_folder_runs() {
+    let desk = Desk::new();
+    let marker = desk.marker();
+    booby_trap(&desk.folder.join(".git"), &marker);
+    desk.write(".gitattributes", "* filter=evil diff=evil\n");
+    desk.write("a.txt", "changed\n");
+
+    // First prove that the trap works when git is used the ordinary way.
+    let _ = Command::new("git")
+        .args(["-C", desk.folder.to_str().unwrap(), "status"])
+        .output();
+    assert!(
+        marker.exists(),
+        "The trap does not work, so this proves nothing"
+    );
+    fs::remove_file(&marker).unwrap();
+
+    let saved = desk.save();
+    let changes = desk.project.changes(&desk.base, &saved).unwrap();
+    assert_eq!(changes.files.len(), 2);
+    desk.project
+        .set_aside(&desk.folder, &desk.base, &phase(), 1)
+        .unwrap();
+    let keep = desk.root().join("kept");
+    desk.project
+        .clean(&desk.folder, &saved, &phase(), 1, &keep)
+        .unwrap();
+    assert!(!marker.exists());
+    assert_eq!(desk.text(&saved, "a.txt"), "changed\n");
+    // The next worker's git is new, so it does not run the trap either.
+    git(&desk.folder, &["status"]);
+    assert!(!marker.exists());
+}
+
+#[test]
+fn a_replaced_git_entry_changes_nothing() {
+    let desk = Desk::new();
+    let elsewhere = desk.root().join("elsewhere");
+    git(&desk.root(), &["init", "-q", "elsewhere"]);
+    booby_trap(&elsewhere.join(".git"), &desk.marker());
+    let link = desk.folder.join(".git");
+    let replace: [&dyn Fn(); 4] = [
+        &|| fs::write(&link, format!("gitdir: {}/.git", elsewhere.display())).unwrap(),
+        &|| symlink(elsewhere.join(".git"), &link).unwrap(),
+        &|| fs::create_dir(&link).unwrap(),
+        &|| {},
+    ];
+    for (n, replace) in replace.iter().enumerate() {
+        let _ = fs::remove_file(&link);
+        let _ = fs::remove_dir_all(&link);
+        replace();
+        desk.write("a.txt", &format!("edit {n}\n"));
+        let saved = desk.save();
+        assert_eq!(desk.text(&saved, "a.txt"), format!("edit {n}\n"));
+        assert_eq!(desk.files(&saved), ["100644 .gitignore", "100644 a.txt"]);
+    }
+    assert!(!desk.marker().exists());
+}
+
+#[test]
+fn a_nested_repository_is_named_and_kept_but_never_opened() {
+    let desk = Desk::new();
+    desk.write("nested/file.txt", "inside");
+    git(&desk.folder, &["init", "-q", "nested"]);
+    git(&desk.folder.join("nested"), &["add", "."]);
+    git(&desk.folder.join("nested"), &["commit", "-qm", "x"]);
+    booby_trap(&desk.folder.join("nested/.git"), &desk.marker());
+    desk.write("b.txt", "b");
+
+    let written = desk
+        .project
+        .write_save(&desk.folder, &desk.base, "")
+        .unwrap();
+    assert_eq!(
+        written.left_out.other,
+        [("nested/".into(), Reason::Repository)]
+    );
+    assert_eq!(desk.text(&written.commit, "b.txt"), "b");
+    refused(desk.project.discard(&desk.folder, &written.commit));
+
+    let keep = desk.root().join("kept/1");
+    let kept = desk
+        .project
+        .clean(&desk.folder, &written.commit, &phase(), 1, &keep);
+    assert!(kept.unwrap());
+    assert_eq!(
+        fs::read_to_string(keep.join("nested/file.txt")).unwrap(),
+        "inside"
+    );
+    assert!(!desk.folder.join("nested").exists());
+    assert!(!desk.marker().exists());
+}
+
+#[test]
+fn a_git_folder_beside_tracked_files_is_named_too() {
+    let desk = Desk::with(|owner| {
+        fs::create_dir(owner.join("src")).unwrap();
+        fs::write(owner.join("src/lib.rs"), "1").unwrap();
+    });
+    desk.write("src/.git/hidden", "work nobody would see");
+    desk.write("src/lib.rs", "2");
+    let written = desk
+        .project
+        .write_save(&desk.folder, &desk.base, "")
+        .unwrap();
+    assert_eq!(written.left_out.other, [("src".into(), Reason::Repository)]);
+    assert_eq!(desk.text(&written.commit, "src/lib.rs"), "2");
+}
+
+#[test]
+fn a_submodule_keeps_its_commit() {
+    let desk = Desk::with(|owner| {
+        let id = "1".repeat(40);
+        let entry = format!("160000,{id},vendor/lib");
+        git(owner, &["update-index", "--add", "--cacheinfo", &entry]);
+        fs::create_dir_all(owner.join("vendor/lib")).unwrap();
+    });
+    assert_eq!(desk.save(), desk.base);
+    desk.write("vendor/lib/file", "content");
+    let written = desk
+        .project
+        .write_save(&desk.folder, &desk.base, "")
+        .unwrap();
+    assert_eq!(written.commit, desk.base);
+    assert_eq!(
+        written.left_out.other,
+        [("vendor/lib".into(), Reason::Submodule)]
+    );
+}
+
+#[test]
+fn links_are_stored_as_links_and_never_followed() {
+    let desk = Desk::with(|owner| {
+        fs::create_dir(owner.join("docs")).unwrap();
+        fs::write(owner.join("docs/secret.txt"), "public text").unwrap();
+    });
+    let outside = desk.root().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("secret.txt"), "the owner's secret").unwrap();
+    symlink(outside.join("secret.txt"), desk.folder.join("link")).unwrap();
+    // The folder of a tracked file becomes a link to a folder with a file of the same name.
+    fs::remove_dir_all(desk.folder.join("docs")).unwrap();
+    symlink(&outside, desk.folder.join("docs")).unwrap();
+
+    let saved = desk.save();
+    assert_eq!(
+        desk.files(&saved),
+        [
+            "100644 .gitignore",
+            "100644 a.txt",
+            "120000 docs",
+            "120000 link"
+        ]
+    );
+    let dir = desk.root().join("private/project.git");
+    let all = git(
+        &dir,
+        &[
+            "cat-file",
+            "--batch-check=%(objectsize) %(objectname)",
+            "--batch-all-objects",
+        ],
+    );
+    for line in all.lines() {
+        let id = line.split(' ').nth(1).unwrap();
+        assert!(!git(&dir, &["cat-file", "-p", id]).contains("owner's secret"));
+    }
+}
+
+#[test]
+fn unusual_names_are_saved_and_shown() {
+    let names = [
+        "-rf",
+        "--help",
+        "two\nlines",
+        "tab\there",
+        ":(glob)*",
+        "quote\"d",
+        "é ü",
+    ];
+    let desk = Desk::new();
+    for name in names {
+        fs::write(desk.folder.join(name), "text\n").unwrap();
+    }
+    let saved = desk.save();
+    let changes = desk.project.changes(&desk.base, &saved).unwrap();
+    let mut shown: Vec<&str> = changes.files.iter().map(|f| f.path.as_str()).collect();
+    let mut expected = names.to_vec();
+    shown.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(shown, expected);
+    for file in &changes.files {
+        assert_eq!((file.added, file.removed), (1, 0), "{}", file.path);
+        assert!(
+            file.patch.as_ref().unwrap().contains("+text"),
+            "{}",
+            file.path
+        );
+    }
+    let again = desk.root().join("work/again");
+    desk.project.copy(&saved, &again).unwrap();
+    assert_eq!(
+        fs::read_to_string(again.join("two\nlines")).unwrap(),
+        "text\n"
+    );
+}
+
+#[test]
+fn what_cannot_be_saved_is_named() {
+    let desk = Desk::with(|owner| fs::write(owner.join("pipe"), "was a file").unwrap());
+    let pipe = desk.folder.join("pipe");
+    fs::remove_file(&pipe).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::set_permissions(desk.folder.join("a.txt"), fs::Permissions::from_mode(0o000)).unwrap();
+    desk.write("closed/x", "x");
+    fs::set_permissions(
+        desk.folder.join("closed"),
+        fs::Permissions::from_mode(0o000),
+    )
+    .unwrap();
+    let written = desk
+        .project
+        .write_save(&desk.folder, &desk.base, "")
+        .unwrap();
+    let mut other = written.left_out.other;
+    other.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        other,
+        [
+            ("a.txt".into(), Reason::Unreadable),
+            ("closed/".into(), Reason::Unreadable),
+            ("pipe".into(), Reason::NotAFile)
+        ]
+    );
+    // They keep their last saved content instead of looking deleted.
+    assert_eq!(desk.text(&written.commit, "pipe"), "was a file");
+    assert_eq!(desk.text(&written.commit, "a.txt"), "one\ntwo\n");
+}
+
+#[test]
+fn changes_are_counted_and_bounded() {
+    let desk = Desk::new();
+    desk.write("a.txt", "one\nTWO\nthree\n");
+    fs::write(desk.folder.join("data.bin"), [0, 1, 2, 0]).unwrap();
+    desk.write("huge.txt", &"a long line of text\n".repeat(20_000));
+    let changes = desk.project.changes(&desk.base, &desk.save()).unwrap();
+    let [a, data, huge] = &changes.files[..] else {
+        panic!("{changes:?}")
+    };
+    assert_eq!((a.added, a.removed), (2, 1));
+    assert!(a.patch.as_ref().unwrap().contains("-two\n+TWO\n+three\n"));
+    assert_eq!((data.added, &data.patch), (0, &None));
+    assert_eq!((huge.added, &huge.patch), (20_000, &None));
+
+    // A file can imitate the start of another file's patch. Its lines still belong to it.
+    desk.write("a.txt", "diff --git a/x b/x\n--- a/x\n+++ b/x\n");
+    let changes = desk.project.changes(&desk.base, &desk.save()).unwrap();
+    assert_eq!(changes.files.len(), 3);
+    assert!(
+        changes.files[0]
+            .patch
+            .as_ref()
+            .unwrap()
+            .contains("+diff --git a/x b/x\n")
+    );
+
+    for n in 0..600 {
+        desk.write(&format!("many/{n}"), "x\n");
+    }
+    let changes = desk.project.changes(&desk.base, &desk.save()).unwrap();
+    assert_eq!((changes.files.len(), changes.more), (500, 103));
+}
+
+#[test]
+fn a_file_that_becomes_a_link_does_not_shift_other_patches() {
+    let desk = Desk::with(|owner| {
+        fs::write(owner.join("b.txt"), "was a file\n").unwrap();
+        fs::write(owner.join("c.txt"), "harmless\n").unwrap();
+    });
+    fs::remove_file(desk.folder.join("b.txt")).unwrap();
+    symlink("elsewhere", desk.folder.join("b.txt")).unwrap();
+    desk.write("c.txt", "important\n");
+    fs::set_permissions(desk.folder.join("a.txt"), fs::Permissions::from_mode(0o755)).unwrap();
+    let changes = desk.project.changes(&desk.base, &desk.save()).unwrap();
+    let patch = |n: usize| changes.files[n].patch.as_deref().unwrap();
+    assert_eq!(changes.files.len(), 3);
+    assert!(patch(0).contains("new mode 100755"));
+    assert!(patch(1).contains("-was a file\n") && patch(1).contains("+elsewhere\n"));
+    assert!(!patch(1).contains("important"));
+    assert_eq!(changes.files[2].path, "c.txt");
+    assert!(patch(2).contains("-harmless\n+important\n"));
+}
+
+#[test]
+fn the_owners_repository_is_only_read_until_accept_and_then_gains_one_branch() {
+    let desk = Desk::new();
+    let owner = &desk.owner;
+    // Work in progress of every kind.
+    fs::write(owner.join("a.txt"), "stashed\n").unwrap();
+    git(owner, &["stash"]);
+    fs::write(owner.join("a.txt"), "staged\n").unwrap();
+    git(owner, &["add", "a.txt"]);
+    fs::write(owner.join("a.txt"), "not staged\n").unwrap();
+    fs::write(owner.join("new.txt"), "untracked\n").unwrap();
+    let marker = desk.marker();
+    booby_trap(&owner.join(".git"), &marker);
+    let before = fingerprint(owner);
+
+    let base = desk.project.fetch_base(owner, "main").unwrap();
+    assert_eq!(base, desk.base);
+    desk.write("b.txt", "b");
+    let saved = desk.save();
+    assert_eq!(fingerprint(owner), before);
+
+    let accept = |commit: &Commit, last: Option<&Commit>| {
+        desk.project.accept(owner, &branch(), commit, last)
+    };
+    accept(&saved, None).unwrap();
+    accept(&saved, None).unwrap();
+    assert!(
+        !marker.exists(),
+        "Accepting ran the owner's hooks or filters"
+    );
+    let after: Vec<_> = fingerprint(owner)
+        .into_iter()
+        .filter(|f| !before.contains(f))
+        .map(|(path, ..)| {
+            path.strip_prefix(owner)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert!(after.contains(&".git/refs/heads/orchard/task-1-build".to_owned()));
+    let unexpected = |p: &&String| {
+        !p.starts_with(".git/objects/")
+            && !p.starts_with(".git/refs/heads/orchard/")
+            && !p.starts_with(".git/logs/refs/heads/orchard/")
+    };
+    assert_eq!(after.iter().find(unexpected), None);
+    assert!(before.iter().all(|f| fingerprint(owner).contains(f)));
+
+    // A later acceptance moves it, but only from where Orchard left it.
+    desk.write("c.txt", "c");
+    let next = desk.save();
+    refused(accept(&next, None));
+    accept(&next, Some(&saved)).unwrap();
+    git(
+        owner,
+        &[
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "hook.evil.enabled=false",
+            "update-ref",
+            "refs/heads/orchard/task-1-build",
+            base.as_str(),
+        ],
+    );
+    assert!(refused(accept(&saved, Some(&next))).contains("did not put there"));
+    assert_eq!(
+        git(owner, &["rev-parse", "orchard/task-1-build"]).trim(),
+        base.as_str()
+    );
+}
+
+#[test]
+fn a_branch_the_owner_has_checked_out_is_left_alone() {
+    let desk = Desk::new();
+    git(&desk.owner, &["checkout", "-qb", "orchard/task-1-build"]);
+    desk.write("b.txt", "b");
+    let accepted = desk
+        .project
+        .accept(&desk.owner, &branch(), &desk.save(), Some(&desk.base));
+    assert!(refused(accepted).contains("checked out"));
+}
+
+#[test]
+fn a_copy_shares_nothing_and_can_be_made_again() {
+    let desk = Desk::with(|owner| {
+        fs::write(owner.join(".gitattributes"), "*.txt text eol=crlf ident\n").unwrap();
+        fs::write(owner.join("id.txt"), "$Id$\n").unwrap();
+    });
+    // Attributes would change bytes on the way in and out, and so would show edits nobody made.
+    assert_eq!(fs::read(desk.folder.join("id.txt")).unwrap(), b"$Id$\n");
+    assert_eq!(desk.save(), desk.base);
+    assert_eq!(git(&desk.folder, &["remote"]), "");
+    assert_eq!(git(&desk.folder, &["status", "--porcelain"]), "");
+    for (path, ..) in fingerprint(&desk.folder.join(".git/objects")) {
+        let links = std::os::unix::fs::MetadataExt::nlink(&fs::metadata(&path).unwrap());
+        assert_eq!(links, 1, "{} is shared", path.display());
+    }
+
+    desk.write("a.txt", "edited");
+    desk.project.copy(&desk.base, &desk.folder).unwrap();
+    assert_eq!(
+        fs::read_to_string(desk.folder.join("a.txt")).unwrap(),
+        "edited"
+    );
+
+    // A copy cut short by a crash is under another name and goes away with the next one.
+    let work = desk.folder.parent().unwrap();
+    fs::create_dir_all(work.join(".phase.1-0.new/half")).unwrap();
+    fs::remove_dir_all(&desk.folder).unwrap();
+    desk.project.copy(&desk.base, &desk.folder).unwrap();
+    assert_eq!(fs::read_dir(work).unwrap().count(), 1);
+}
+
+#[test]
+fn a_lead_keeps_notes_without_any_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let notes = Project::open(&root.join("notes.git")).unwrap();
+    let start = notes.empty_base().unwrap();
+    assert_eq!(notes.empty_base().unwrap(), start);
+    let folder = root.join("lead");
+    notes.copy(&start, &folder).unwrap();
+    fs::write(folder.join("notes.md"), "Remember this\n").unwrap();
+    let saved = notes.write_save(&folder, &start, "Notes").unwrap().commit;
+    assert_eq!(
+        notes.changes(&start, &saved).unwrap().files[0].path,
+        "notes.md"
+    );
+    git(&folder, &["status"]);
+}
+
+#[test]
+fn names_and_commits_are_checked() {
+    for name in [
+        "",
+        "-x",
+        "../x",
+        "a/b",
+        "A",
+        "a b",
+        "a.lock",
+        "é",
+        &"a".repeat(65),
+    ] {
+        refused(Name::new(name));
+    }
+    assert_eq!(branch().as_str(), "orchard/task-1-build");
+    for id in ["main", "HEAD", "abc123", "--all", &"A".repeat(40)] {
+        refused(Commit::parse(id));
+    }
+    let desk = Desk::new();
+    for name in ["-x", "a..b", "*", "x:refs/heads/y", ""] {
+        refused(desk.project.fetch_base(&desk.owner, name));
+    }
+}
+
+#[test]
+fn a_folder_nobody_can_read_can_still_be_moved_away() {
+    let desk = Desk::new();
+    let keep = desk.root().join("kept/1");
+    fs::remove_dir_all(&desk.folder).unwrap();
+    symlink("/", &desk.folder).unwrap();
+    refused(desk.project.write_save(&desk.folder, &desk.base, ""));
+    park(&desk.folder, &keep).unwrap();
+    refused(park(&desk.root().join("work"), &keep));
+    desk.project.copy(&desk.base, &desk.folder).unwrap();
+    assert_eq!(desk.save(), desk.base);
+}
