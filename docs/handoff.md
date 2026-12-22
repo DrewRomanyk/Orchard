@@ -31,8 +31,26 @@ Drew made the Lead (Claude Opus 5.6) project lead for the night and authorized c
 
 ## In progress
 
-- Wave 1, each in its own worktree: `mvp/store`, `mvp/runner`, `mvp/packs`, `mvp/web`.
-- Neon is challenging the [MVP plan](proposals/mvp/README.md).
+Started 2026-12-21 22:20. Each builder commits only to its own branch and reports when done. The Lead merges into `next` after checks and a review by a different model.
+
+| Piece | Branch | Builder | T3 thread ID ends in |
+|---|---|---|---|
+| Store and core | `mvp/store` | Claude Opus 5.6 | `2e60663a-c262-4cfb-946b-788f57ec04b5` |
+| Runner and agent adapters | `mvp/runner` | Claude Opus 5.6 | `9ca93e16-f834-4938-88d7-7109363e5e26` |
+| Packs, workflows, extensions | `mvp/packs` | Claude Opus 5.6 | `3b60e5f5-d3ed-4cad-ab77-c483f1a3d67c` |
+| Web client | `mvp/web` | Claude Opus 5.6 | `677edc4b-5fcd-4d97-b27e-81dd22bc9e92` |
+| Challenge of the [plan](proposals/mvp/README.md) | read only | Gemini Neon | `ac602d7b-0b91-44c1-b419-e9beeec2ae18` |
+
+The full thread ID is `thread:delegated-task:command%3Amcp%3Ac5dfad11-ba78-4643-925c-55fb93522f62%3Adelegate-task%3A` followed by the ending.
+
+## Next steps, in order
+
+1. Fold Neon's plan findings into the plan, the contract and the builders' briefs.
+2. Build the Host and the MCP bridge on `mvp/host`.
+3. Merge each piece after its checks and a review by Astra or Neon.
+4. The journey over real HTTP with a stand-in worker, killed at the worst moments.
+5. A small real run with Codex, and one with Antigravity as the Lead, on a throwaway repository.
+6. Load Orchard's own project and first tasks. Review the UI in a browser. Final council. Finish this file.
 
 ## Decisions for Drew
 
