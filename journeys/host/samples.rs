@@ -69,6 +69,7 @@ pub fn request() -> HelpRequest {
         asked_at: s(AT),
         lead_note: None,
         requested_scope: None,
+        original: None,
         recommendation: None,
         answer: None,
         corrected: None,
@@ -80,10 +81,21 @@ pub fn answered(kind: AnswerKind) -> HelpRequest {
     HelpRequest {
         lead_note: Some(s("I recommend the first.")),
         requested_scope: Some(s("Read the fixture")),
+        wordings: 2,
+        original: Some(Original {
+            goal: s("Quiet hours"),
+            situation: s("The design does not say."),
+            ask: s("Wake it?"),
+            safe_default: s("Keep it snoozed."),
+            attempts: vec![s("Read the design.")],
+            options: request().options,
+            recommendation: Some(s("Keep")),
+        }),
         recommendation: Some(s("Keep")),
         answer: Some(Answered {
             kind,
             label: s("Keep"),
+            wording: 1,
             by: s("Drew"),
             at: s(AT),
             response_id: Some(s("a")),
@@ -406,7 +418,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "Answer",
-            json!({"requestId": "1", "version": 1, "publication": 1, "responseId": "a",
+            json!({"requestId": "1", "version": 1, "publication": 1, "wording": 1, "responseId": "a",
             "note": "n", "outdates": "r"}),
         ),
         (

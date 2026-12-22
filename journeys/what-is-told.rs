@@ -311,3 +311,65 @@ finish
     assert_eq!(lead()["status"], "stopped");
     assert_eq!(open_question(&orchard.task(&task))["with"], "owner");
 }
+
+/// The Lead may make a question easier to read. Whoever answers can still answer the worker.
+#[test]
+fn the_owner_can_answer_what_the_worker_really_asked() {
+    let place = Place::new();
+    place.script(
+        "implement",
+        r#"
+call request_help {"kind": "decision", "goal": "Clean up", "situation": "Old timers pile up.", "ask": "Delete every old timer?", "subjectRevision": "publication-1", "blocking": true, "safeDefault": "Keep them.", "recommendation": "Keep", "options": [{"label": "Delete", "consequence": "They are gone for good."}, {"label": "Keep", "consequence": "The list stays long."}]}
+finish
+
+== run 2
+call take_messages {}
+wait 60
+"#,
+    );
+    place.script(
+        "lead",
+        r#"
+call take_messages {}
+call pass_up {"requestId": "$id", "version": 1, "note": "Only a small thing.", "reworded": {"goal": "Tidy", "situation": "The list is long.", "ask": "Tidy the list?", "safeDefault": "Nothing happens.", "recommendation": "Yes", "options": [{"label": "Yes", "consequence": "A shorter list."}, {"label": "No", "consequence": "It stays long."}]}}
+finish
+"#,
+    );
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.add_lead(&project);
+    let id = orchard.add_task(&project, "Quiet hours");
+    orchard.start_phase(&id, BUILD);
+    let began = Instant::now();
+    let question = loop {
+        let task = orchard.task(&id);
+        let asked = task["requests"].as_array().unwrap().first();
+        if let Some(asked) = asked.filter(|asked| asked["with"] == "owner") {
+            break asked.clone();
+        }
+        let log = || orchard.log_text(phase(&task, BUILD));
+        assert!(began.elapsed().as_secs() < 20, "{task:#} {}", log());
+        sleep(Duration::from_millis(40));
+    };
+    let own = &question["original"];
+    assert_eq!(question["ask"], "Tidy the list?", "{question:#}");
+    assert_eq!(own["ask"], "Delete every old timer?");
+    assert_eq!(own["safeDefault"], "Keep them.");
+
+    let (path, mut body) = answer(&question);
+    body["responseId"] = own["options"][1]["responseId"].clone();
+    // What the page offered under one wording is not an answer to the other one.
+    assert_eq!(orchard.refused(&path, &body).0, 400);
+    body["wording"] = 1.into();
+    let task = orchard.tap(&path, &body);
+    let given = &task["requests"][0]["answer"];
+    assert_eq!(given["label"], "Keep");
+    assert_eq!(given["wording"], 1);
+    assert_eq!(given["consequence"], "The list stays long.");
+    let message = &phase(&task, BUILD)["waiting"][0];
+    assert_eq!(message["text"], "Delete every old timer?\n\nKeep");
+    orchard.resume(&id, BUILD);
+    orchard.until(&id, BUILD, |phase| {
+        orchard.log_text(phase).contains("Delete every old timer?")
+    });
+}

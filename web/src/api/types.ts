@@ -245,10 +245,13 @@ export interface HelpRequest {
   leadNote?: string;
   /**
    * Goes up when anything about the question changes: its wording, its recommendation or who it is
-   * with. Send it back with every action on the question. Older wordings stay readable.
+   * with. Send it back with every action on the question.
    */
   version: number;
+  /** Counts from 1, which is the worker's own. */
   wordings: number;
+  /** The worker's own words, if the Lead put others in their place. */
+  original?: Pick<HelpRequest, "goal" | "situation" | "ask" | "safeDefault" | "recommendation" | "attempts" | "options">;
   /** What a permission question asks for. The Lead can never answer one that has this. */
   requestedScope?: string;
   goal: string;
@@ -267,6 +270,8 @@ export interface HelpRequest {
   /** An interpretation is the Lead's. It settles a routine question and decides nothing. */
   answer?: {
     kind: "decision" | "interpretation";
+    /** Which of the wordings it answers. */
+    wording: number;
     /** Absent if none of the options was chosen, or there were none. */
     responseId?: Id;
     /** The chosen option, or without one the words themselves. */
@@ -419,7 +424,6 @@ export interface Refusal {
  * GET    /api/phases/:id/log               LogLine[]   The newest 500, oldest first. See below.
  * GET    /api/phases/:id/changes?of=x      Changes     x is one exact commit or set-aside ref. Never "the latest".
  * POST   /api/requests/:id/answer Answer → Task        Also corrects the Lead's interpretation
- * GET    /api/requests/:id/wordings        HelpRequest[], oldest first
  * POST   /api/requests/:id/take  {version} → Task    The owner takes it over from the Lead
  * POST   /api/requests/:id/ask-lead AskLead → Task     Starts the Lead for it, on the owner's tap
  * POST   /api/projects/:id/lead  SetLead → Project
@@ -559,6 +563,8 @@ export interface ResultDecision extends Command {
 export interface Answer extends Command {
   version: number;
   publication: number;
+  /** 1 answers what the worker asked in its own words. Absent for the newest wording. */
+  wording?: number;
   /** Absent for "none of these", which needs a note. */
   responseId?: Id;
   note?: string;

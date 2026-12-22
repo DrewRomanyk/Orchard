@@ -22,6 +22,10 @@ class Refused extends Error {
 const LOG_PAGE = 500;
 
 const outdated = (message: string) => new Refused("outdated", message);
+/** A question's words, as they were before the Lead changed them. */
+const asked = ({ goal, situation, ask, safeDefault, recommendation, attempts, options }: HelpRequest): HelpRequest["original"] =>
+  structuredClone({ goal, situation, ask, safeDefault, attempts, options, ...(recommendation === undefined ? {} : { recommendation }) });
+
 const found = <T>(value: T | undefined): T => {
   if (value === undefined) throw new Refused("not_found", "This is not here any more.");
   return value;
@@ -107,7 +111,7 @@ export class Mock {
     const [r, task] = this.request(id);
     const option = found(r.options.find((o) => o.responseId === responseId));
     r.state = "answered";
-    r.answer = { kind: "interpretation", responseId, label: option.label, consequence: option.consequence, basis, by: "Lead", at: iso(), ...(note ? { note } : {}) };
+    r.answer = { kind: "interpretation", wording: r.wordings, responseId, label: option.label, consequence: option.consequence, basis, by: "Lead", at: iso(), ...(note ? { note } : {}) };
     this.#deliver(task, r.phaseId, "interpretation", `${r.ask} ${option.label}.`);
     this.#leadRests(task.projectId, "Answered a question.");
     this.changed([task.id], [task.projectId]);
@@ -115,9 +119,7 @@ export class Mock {
 
   leadPassesUp(id: string, next: Partial<HelpRequest> & { leadNote: string }): void {
     const [r, task] = this.request(id);
-    if (!this.world.wordings.has(id)) this.world.wordings.set(id, [structuredClone(r)]);
-    Object.assign(r, next, { with: "owner", version: r.version + 1, wordings: r.wordings + 1 });
-    this.world.wordings.get(id)!.push(structuredClone(r));
+    Object.assign(r, { original: r.original ?? asked(r) }, next, { with: "owner", version: r.version + 1, wordings: r.wordings + 1 });
     this.#leadRests(task.projectId, "Passed a question to you.");
     this.changed([task.id], [task.projectId]);
   }
@@ -210,6 +212,7 @@ export class Mock {
           return reply(200, { signedIn: false }, { "set-cookie": "orchard=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" });
         }
         const { code } = (await read(req)) as { code?: string };
+        if (csrf) return reply(200, { signedIn: true, owner: this.world.owner, csrf, ...(this.demo && { demo: true }) });
         if (code !== this.code) throw new Refused("forbidden", "That code does not work. It may be used up or older than 10 minutes.");
         const session = randomUUID();
         const token = randomUUID();
@@ -279,7 +282,6 @@ export class Mock {
       if (part === "log") return lines(id);
       if (part === "changes") return this.#changes(phase, query.get("of"));
     }
-    if (kind === "requests" && part === "wordings") return w.wordings.get(id) ?? [this.request(id)[0]];
     throw new Refused("not_found", "There is nothing at this address.");
   }
 
@@ -422,13 +424,11 @@ export class Mock {
   #answer(r: HelpRequest, task: Task, body: Answer): void {
     if (this.world.trap === r.id) {
       delete this.world.trap;
-      this.world.wordings.set(r.id, [structuredClone(r)]);
-      Object.assign(r, {
+      Object.assign(r, { original: asked(r) }, {
         version: 2, wordings: 2, leadNote: "I added what “breaks” means. The question is the same.",
         situation: r.situation + " “Breaks” means that something written for the old contract stops working.",
         options: r.options.map((o) => ({ ...o, responseId: o.responseId + "-v2" })),
       });
-      this.world.wordings.get(r.id)!.push(structuredClone(r));
       this.changed([task.id]);
       throw outdated("Your answer was not recorded. The question changed after this was shown. Read it again.");
     }
@@ -437,7 +437,10 @@ export class Mock {
     if (body.version !== r.version) throw outdated("Your answer was not recorded. The question changed after this was shown. Read it again.");
     if (body.publication !== task.design.publication?.number) throw outdated("Your answer was not recorded. The design changed after this was shown.");
     if (corrects) mayOutdate(found(task.phaseDetails.find((p) => p.id === r.phaseId)), body.outdates);
-    const option = body.responseId === undefined ? undefined : found(r.options.find((o) => o.responseId === body.responseId));
+    const number = body.wording ?? r.wordings;
+    if (number !== r.wordings && number !== 1) throw outdated("The question has other words now.");
+    const options = (number === r.wordings ? r : found(r.original)).options;
+    const option = body.responseId === undefined ? undefined : found(options.find((o) => o.responseId === body.responseId));
     if (!option && !body.note) throw new Refused("invalid", "Write what you want instead.");
     if (corrects) {
       const { label, note, at } = r.answer!;
@@ -446,7 +449,7 @@ export class Mock {
     r.state = "answered";
     r.with = "owner";
     r.answer = {
-      kind: "decision", label: option?.label ?? body.note!, by: this.world.owner, at: iso(),
+      kind: "decision", wording: number, label: option?.label ?? body.note!, by: this.world.owner, at: iso(),
       ...(option ? { responseId: option.responseId, consequence: option.consequence, ...(body.note ? { note: body.note } : {}) } : {}),
     };
     const phase = found(task.phaseDetails.find((p) => p.id === r.phaseId));

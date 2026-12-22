@@ -694,6 +694,7 @@ impl WorkerDesk for Orchard {
             request: id,
             version: answer.version,
             publication: request.publication,
+            wording: request.worded.number,
             response: answer.response_id.as_deref(),
             note: &answer.note,
         };

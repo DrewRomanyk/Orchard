@@ -331,8 +331,10 @@ pub fn request(request: &store::RequestView, around: &Around) -> HelpRequest {
         _ => (receipt.label.clone(), some(&receipt.note)),
     };
     let consequence = |response: &String| {
-        let position = worded.responses.iter().position(|id| id == response)?;
-        Some(worded.wording.options[position].1.clone())
+        let offered = [Some(worded), request.original.as_ref()];
+        let mut options = offered.into_iter().flatten().flat_map(options);
+        let chosen = options.find(|option| option.response_id == *response)?;
+        Some(chosen.consequence)
     };
     let answer = |receipt: &store::Receipt| Answered {
         kind: if receipt.decision {
@@ -341,6 +343,7 @@ pub fn request(request: &store::RequestView, around: &Around) -> HelpRequest {
             AnswerKind::Interpretation
         },
         label: said(receipt).0,
+        wording: receipt.wording,
         by: if receipt.decision {
             receipt.by.clone()
         } else {
@@ -388,47 +391,37 @@ pub fn request(request: &store::RequestView, around: &Around) -> HelpRequest {
         closed_because: request.closed_by.map(|_| {
             "You approved the design again. If it still matters, the next worker asks again.".into()
         }),
-        ..words(request, worded)
+        original: request.original.as_ref().map(|own| Original {
+            goal: own.wording.goal.clone(),
+            situation: own.wording.situation.clone(),
+            ask: own.wording.ask.clone(),
+            safe_default: own.wording.safe_default.clone(),
+            attempts: own.wording.attempts.clone(),
+            options: options(own),
+            recommendation: own.wording.recommendation.clone(),
+        }),
+        kind: help_kind(request.kind),
+        version: request.version,
+        wordings: worded.number,
+        goal: worded.wording.goal.clone(),
+        situation: worded.wording.situation.clone(),
+        ask: worded.wording.ask.clone(),
+        blocking: request.blocking,
+        safe_default: worded.wording.safe_default.clone(),
+        attempts: worded.wording.attempts.clone(),
+        options: options(worded),
+        recommendation: worded.wording.recommendation.clone(),
     }
 }
 
-/// A question in one of its wordings, without what happened to it since.
-pub fn words(request: &store::RequestView, worded: &store::Worded) -> HelpRequest {
-    let wording = &worded.wording;
-    let options = wording.options.iter().zip(&worded.responses);
-    HelpRequest {
-        id: request.id.clone(),
-        task_id: request.task.clone(),
-        phase_id: request.phase.clone(),
-        kind: help_kind(request.kind),
-        state: HelpState::Open,
-        with: With::Owner,
-        version: request.version,
-        wordings: request.worded.number,
-        goal: wording.goal.clone(),
-        situation: wording.situation.clone(),
-        ask: wording.ask.clone(),
-        blocking: request.blocking,
-        safe_default: wording.safe_default.clone(),
-        attempts: wording.attempts.clone(),
-        options: options
-            .map(|((label, consequence), id)| HelpOption {
-                response_id: id.clone(),
-                label: label.clone(),
-                consequence: consequence.clone(),
-            })
-            .collect(),
-        publication: request.publication,
-        revision: request.revision,
-        account: request.account.clone(),
-        asked_at: request.asked_at.clone(),
-        lead_note: None,
-        requested_scope: request.requested_scope.clone(),
-        recommendation: wording.recommendation.clone(),
-        answer: None,
-        corrected: None,
-        closed_because: None,
-    }
+fn options(worded: &store::Worded) -> Vec<HelpOption> {
+    let options = worded.wording.options.iter().zip(&worded.responses);
+    let options = options.map(|((label, consequence), id)| HelpOption {
+        response_id: id.clone(),
+        label: label.clone(),
+        consequence: consequence.clone(),
+    });
+    options.collect()
 }
 
 /// `None` if the worker's words are not in the form of the contract.

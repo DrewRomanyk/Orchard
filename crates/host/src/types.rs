@@ -226,10 +226,21 @@ sent! {
         ;
         lead_note: String,
         requested_scope: String,
+        original: Original,
         recommendation: String,
         answer: Answered,
         corrected: Corrected,
         closed_because: String,
+    }
+
+    struct Original {
+        goal: String,
+        situation: String,
+        ask: String,
+        safe_default: String,
+        attempts: Vec<String>,
+        options: Vec<HelpOption>,
+        ; recommendation: String,
     }
 
     struct HelpOption { response_id: Id, label: String, consequence: String, }
@@ -237,6 +248,7 @@ sent! {
     struct Answered {
         kind: AnswerKind,
         label: String,
+        wording: i64,
         by: String,
         at: String,
         ; response_id: Id, consequence: String, note: String, basis: String,
@@ -464,6 +476,7 @@ received! {
         request_id: RequestId,
         version: i64,
         publication: i64,
+        wording: Option<i64>,
         response_id: Option<Id>,
         note: Option<String>,
         outdates: Option<Id>,

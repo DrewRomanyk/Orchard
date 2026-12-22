@@ -1,6 +1,6 @@
 import type { Read } from "./host.ts";
 import type {
-  Account, Changes, DesignRevision, Feedback, HelpRequest, Id, Inbox, LogLine, Pack, Project, Task, TaskSummary,
+  Account, Changes, DesignRevision, Feedback, Id, Inbox, LogLine, Pack, Project, Task, TaskSummary,
 } from "./types.ts";
 
 /** One segment of an address. IDs can come from a link, so they may not climb out of theirs. */
@@ -25,7 +25,6 @@ export const read = {
   log: (id: Id) => `${phase(id)}/log` as Read<LogLine[]>,
   /** `of` is one exact commit or set-aside ref, so an answer can never belong to another one. */
   changes: (id: Id, of: string) => `${phase(id)}/changes?of=${encodeURIComponent(of)}` as Read<Changes>,
-  wordings: (id: Id) => `${request(id)}/wordings` as Read<HelpRequest[]>,
   leadLog: (id: Id) => `${project(id)}/lead/log` as Read<LogLine[]>,
   /** Newest first. */
   feedback: (id: Id) => `${project(id)}/feedback` as Read<Feedback[]>,

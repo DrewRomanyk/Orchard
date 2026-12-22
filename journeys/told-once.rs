@@ -303,6 +303,7 @@ async fn a_lead_hears_what_became_of_each_question() -> Result<()> {
                 request: &question,
                 version: 1,
                 publication: 1,
+                wording: 1,
                 response: None,
                 note: "Yes",
             };

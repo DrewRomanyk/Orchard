@@ -70,8 +70,12 @@ export function Place({ id }: { id: string }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!trouble?.focus) return;
-    box.current?.focus({ preventScroll: true });
-    box.current?.scrollIntoView({ block: "nearest" });
+    const seen = box.current;
+    seen?.focus({ preventScroll: true });
+    // What was refused is loaded again, and may be longer now. The reason stays in sight.
+    const follow = new ResizeObserver(() => { if (document.activeElement === seen) seen?.scrollIntoView({ block: "nearest" }); });
+    follow.observe(document.body);
+    return () => follow.disconnect();
   }, [trouble]);
   if (!trouble) return null;
   return (

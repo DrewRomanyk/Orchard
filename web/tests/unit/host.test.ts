@@ -386,3 +386,12 @@ test("a sent text is dropped only if nothing was written since", async () => {
   host.dropDraft("a", sent);
   assert.deepEqual(host.draft("a"), { text: "one two" });
 });
+
+test("a link opened while signed in is used up, and the session goes on", async () => {
+  const { host, wire } = await open();
+  assert.equal(wire.posts().length, 0);
+  await host.open("code");
+  await settle();
+  assert.deepEqual(wire.posts().map((c) => [c.path, c.body]), [["/api/session", { code: "code" }]]);
+  assert.equal(host.status().phase.kind, "signed_in");
+});

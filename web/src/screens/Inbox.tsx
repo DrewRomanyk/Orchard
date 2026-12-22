@@ -136,6 +136,7 @@ function LeadAnswered({ item }: { item: InboxItem }) {
   return (
     <>
       <Chosen answer={answer} />
+      {answer.note && <p>Its note: <Quote text={answer.note} /></p>}
       {answer.basis && <p className="quiet">Based on: <Quote text={answer.basis} /></p>}
       <p className="above"><a href={href(["tasks", item.taskId], { phase: item.phaseId, question: item.requestId, correct: 1 })}>
         Correct this

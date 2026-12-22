@@ -167,6 +167,7 @@ export class Host {
           const session = (await answer.json()) as Session;
           if (session.signedIn) {
             this.#enter(session);
+            if (code) void this.useUp(code);
             return { kind: "done", value: session };
           }
         } else if (answer.status !== 401) {
@@ -179,6 +180,11 @@ export class Host {
         await this.#wait(pause(tries));
       }
     }
+  }
+
+  /** Whoever is signed in already does not need the code, but nobody else should find it working. */
+  async useUp(code: string): Promise<void> {
+    await this.#ask("POST", "/api/session", { code }).catch(() => undefined);
   }
 
   async signIn(code: string): Promise<Outcome<Session>> {

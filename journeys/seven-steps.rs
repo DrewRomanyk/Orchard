@@ -169,9 +169,8 @@ fn a_task_goes_through_all_seven_steps_beside_another_one() {
     assert_eq!(question["kind"], "decision");
     assert_eq!(question["ask"], "Whose clock decides when it is night?");
     assert_eq!(question["leadNote"], "I recommend the phone's time.");
-    let wordings = orchard.get(&format!("/api/requests/{}/wordings", text(&question["id"])));
-    assert_eq!(wordings[0]["ask"], "Which time counts?");
-    assert_eq!(wordings.as_array().unwrap().len(), 2);
+    assert_eq!(question["wordings"], 2);
+    assert_eq!(question["original"]["ask"], "Which time counts?");
 
     // The owner answers. That starts nothing either.
     let (path, body) = answer(question);

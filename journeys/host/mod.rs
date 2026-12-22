@@ -173,7 +173,6 @@ impl OwnerDesk for Desk {
         read task(task: &str) -> Task = samples::full_task();
         read design_revision(task: &str, revision: i64) -> DesignRevision = samples::revision();
         read changes(phase: &str, of: &str) -> Changes = samples::changes();
-        read wordings(request: &str) -> Vec<HelpRequest> = vec![samples::request()];
         read lead_notes(project: &str) -> Changes = samples::changes();
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
 

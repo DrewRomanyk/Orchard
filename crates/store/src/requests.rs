@@ -60,6 +60,9 @@ pub struct Choice<'a> {
     /// The question's, which also changes when someone else has it.
     pub version: i64,
     pub publication: i64,
+    /// Which wording this answers. The owner may also answer the first one, which is the worker's
+    /// own. Everyone else answers the newest one.
+    pub wording: i64,
     /// `None` means none of these, which needs a note.
     pub response: Option<&'a str>,
     pub note: &'a str,
@@ -292,15 +295,24 @@ impl Said<'_> {
         let decision = self.speaker == Speaker::Owner;
         let kind = if decision { DECISION } else { INTERPRETATION };
         if let Some(first) = receipt(tx, space, choice.request, kind).await? {
-            let given = (first.version, first.publication, first.response.as_deref());
+            let given = (
+                (first.version, first.wording),
+                (first.publication, first.response.as_deref()),
+            );
             let words = (&*first.note, &*first.basis, &*first.by);
-            let same = given == (choice.version, choice.publication, choice.response)
-                && words == (note, self.basis, self.by);
+            let asked = (
+                (choice.version, choice.wording),
+                (choice.publication, choice.response),
+            );
+            let same = given == asked && words == (note, self.basis, self.by);
             return Ok(if same {
                 Answered::Already(first)
             } else {
                 Answered::Refused(Refused::Answered)
             });
+        }
+        if choice.wording != found.wording && !(decision && choice.wording == 1) {
+            return Ok(Answered::Refused(Refused::Reworded));
         }
         // A response counts only for the wording it was offered with.
         let label: Option<String> = sqlx::query_scalar(
@@ -309,7 +321,7 @@ impl Said<'_> {
         .bind(space)
         .bind(choice.response)
         .bind(choice.request)
-        .bind(found.wording)
+        .bind(choice.wording)
         .fetch_optional(&mut *tx)
         .await?;
         let answer = Answer {
@@ -331,7 +343,7 @@ impl Said<'_> {
         if facts.is_some_and(|facts| facts.status == Status::Done) {
             return Ok(Answered::PhaseDone);
         }
-        let asked = wording(tx, space, choice.request, found.wording).await?;
+        let asked = wording(tx, space, choice.request, choice.wording).await?;
         let label = match label {
             Some(label) => label,
             None if asked.options.is_empty() => "In their own words".into(),
@@ -345,7 +357,7 @@ impl Said<'_> {
         .bind(choice.request)
         .bind(kind)
         .bind(choice.version)
-        .bind(found.wording)
+        .bind(choice.wording)
         .bind(choice.publication)
         .bind(choice.response)
         .bind(&label)

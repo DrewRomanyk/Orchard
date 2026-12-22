@@ -275,6 +275,8 @@ pub struct RequestView {
     pub asked_at: String,
     /// The newest wording. Its number is also how many there are.
     pub worded: Worded,
+    /// The worker's own words, if the Lead reworded them.
+    pub original: Option<Worded>,
     /// The owner's answer. It holds whatever the Lead said.
     pub decision: Option<Receipt>,
     /// The Lead's answer, also after the owner replaced it. It decides nothing.
@@ -911,7 +913,8 @@ async fn requests(
     let requests = rows.iter().map(|row| {
         let id: String = row.try_get("id")?;
         let decision = decisions.remove(&id);
-        let newest = words.remove(&id).and_then(|mut all| all.pop());
+        let mut all = words.remove(&id).unwrap_or_default();
+        let newest = all.pop();
         Ok(RequestView {
             project: row.try_get("project")?,
             task: row.try_get("task")?,
@@ -935,6 +938,7 @@ async fn requests(
             account: row.try_get("account")?,
             asked_at: row.try_get("asked_at")?,
             worded: newest.expect("a question is saved with its wording"),
+            original: all.into_iter().next(),
             decision,
             interpretation: interpretations.remove(&id),
             closed_by: row.try_get("closed_by")?,

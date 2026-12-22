@@ -453,6 +453,7 @@ fn choice<'a>(question: &'a RequestView, option: Option<usize>, note: &'a str) -
         request: &question.id,
         version: question.version,
         publication: question.publication,
+        wording: question.worded.number,
         response: option.map(|option| &*question.worded.responses[option]),
         note,
     }
@@ -2127,6 +2128,10 @@ async fn a_reworded_question_gets_new_responses_and_keeps_the_workers_words() ->
     assert_eq!(new.lead_note.as_deref(), Some("Unclear"));
     let all = team.two.wordings("home", &id).await?;
     assert_eq!(all, [old.worded.clone(), new.worded.clone()]);
+    assert_eq!(
+        (&old.original, new.original.as_ref()),
+        (&None, Some(&all[0]))
+    );
     assert!(
         all[0]
             .responses
@@ -2141,6 +2146,7 @@ async fn a_reworded_question_gets_new_responses_and_keeps_the_workers_words() ->
     );
     let mixed = Choice {
         version: 2,
+        wording: 2,
         ..stale
     };
     assert_eq!(
@@ -2161,6 +2167,46 @@ async fn a_reworded_question_gets_new_responses_and_keeps_the_workers_words() ->
     let phase = team.phase(&team.phases[0]).await?;
     assert_eq!(phase.waiting[0].about, clear.ask);
     assert_eq!(pass("Unclear", Some(&clear)).await?, Moved::Outdated);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_owner_may_answer_what_the_worker_asked_in_its_own_words() -> Result<()> {
+    let clear = asking("Should alerts be louder at night?").wording;
+    for option in [Some(0), None] {
+        let team = Team::open().await?;
+        team.set_lead(&team.project, Some("codex")).await?;
+        let id = team.ask(&team.phases[0], &asking("Louder?")).await?;
+        let lead = team.lead().await?;
+        let old = team.question(&id).await?;
+        let passed = team.one.pass_up(&lead, &id, 1, "Unclear", Some(&clear));
+        assert_eq!(passed.await?, Moved::Done(2));
+        let own = Choice {
+            version: 2,
+            ..choice(&old, option, "As it was")
+        };
+        for wording in [0, 3, i64::MIN, i64::MAX] {
+            let unknown = team.one.answer(tap(), Choice { wording, ..own }, None);
+            assert_eq!(unknown.await?, no(Refused::Reworded));
+        }
+        if option.is_some() {
+            let mixed = Choice { wording: 2, ..own };
+            let mixed = team.one.answer(tap(), mixed, None).await?;
+            assert_eq!(mixed, no(Refused::NotOffered));
+        }
+        let receipt = done(team.one.answer(tap(), own, None).await?);
+        assert_eq!((receipt.version, receipt.wording), (2, 1));
+        let other = team.one.answer(tap(), Choice { wording: 2, ..own }, None);
+        assert_eq!(other.await?, no(Refused::Answered));
+        // The next worker reads the question that was answered.
+        let phase = team.phase(&team.phases[0]).await?;
+        let told = phase.waiting.last().unwrap();
+        assert_eq!(told.about, "Louder?");
+        assert!(told.text.ends_with("As it was"), "{}", told.text);
+        if option.is_some() {
+            assert!(told.text.starts_with(&old.worded.wording.options[0].0));
+        }
+    }
     Ok(())
 }
 
@@ -3490,6 +3536,7 @@ async fn an_answer_to_a_question_without_options_rejects_none() -> Result<()> {
         request: &id,
         version: 1,
         publication: 1,
+        wording: 1,
         response: None,
         note: "Much louder",
     };

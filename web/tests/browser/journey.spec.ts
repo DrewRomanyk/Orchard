@@ -37,14 +37,11 @@ test("answer a question in two steps, and nothing starts", async ({ page, orchar
   await expect(card).toContainText("The Lead says: “This deletes work, so it is your decision and not mine.");
   await expect(card).toContainText("The Lead suggests: “Until you accept the phase.");
   await expect(card).toContainText("If you do nothing: “Nothing is deleted");
-  for (const radio of await card.getByRole("radio").all()) await expect(radio).not.toBeChecked();
+  const answers = card.getByRole("group", { name: "Your answer" });
+  for (const radio of await answers.getByRole("radio").all()) await expect(radio).not.toBeChecked();
   const record = card.getByRole("button", { name: "Record for r2" });
   await expect(record).toHaveAttribute("aria-disabled", "true");
   await record.click({ force: true });
-
-  await card.getByText("Goal, tries and the worker’s own words").click();
-  await expect(card).toContainText("aside refs retention?");
-  await expect(card).toContainText("Move to object storage");
 
   await card.getByRole("radio", { name: /For 30 days/ }).check();
   expect(orchard.sent()).toEqual([]);
@@ -129,9 +126,39 @@ test("a question the Lead passes up shows both wordings", async ({ page, orchard
   await page.getByRole("region", { name: /^Needs you/ }).getByRole("link", { name: "Where should a long branch name be cut?" }).click();
   const card = page.getByRole("article", { name: "Where should a long branch name be cut?" });
   await expect(card).toContainText("The Lead says: “The design allows both.”");
-  await card.getByText("Goal, tries and the worker’s own words").click();
-  await expect(card).toContainText("May a long title be cut in the middle of a word?");
+  await expect(card).toContainText("The Lead reworded this question.");
+  await expect(card.getByRole("group", { name: "The worker asked it like this" })).toContainText("May a long title be cut in the middle of a word?");
   await expect(card.getByRole("button", { name: "Ask the Lead" })).toHaveCount(0);
+});
+
+test("the worker's own words stand open under a warning, and can be answered instead", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-aside");
+  const card = page.getByRole("article", { name: "How long should set-aside edits be kept?" });
+  await expect(card.locator(".note").first()).toContainText("The Lead reworded this question.");
+  const own = card.getByRole("group", { name: "The worker asked it like this" });
+  for (const words of ["aside refs retention?", "Move to object storage", "needs a service", "The worker suggests: “TTL 30d”"]) await expect(own).toContainText(words);
+  await expect(own.getByText("Move to object storage")).toBeVisible();
+  await audit(page);
+
+  // A choice made under one wording never moves to the other one.
+  await card.getByRole("radio", { name: /Until you accept/ }).check();
+  await card.getByRole("radio", { name: /What the worker asked/ }).check();
+  const answers = card.getByRole("group", { name: "Your answer" });
+  for (const radio of await answers.getByRole("radio").all()) await expect(radio).not.toBeChecked();
+  await expect(answers).not.toContainText("Until you accept");
+  await answers.getByRole("radio", { name: /Move to object storage/ }).check();
+  await card.getByRole("button", { name: "Record for r2" }).click();
+  await expect(card).toContainText("This answers what the worker asked in its own words.");
+  await expect(card).toContainText("What that means: “needs a service”");
+  expect(orchard.sent()).toHaveLength(1);
+  expect(orchard.sent()[0]!.body).toMatchObject({ version: 2, wording: 1, responseId: "keep-1c" });
+});
+
+test("the Inbox shows all of what the Lead answered", async ({ page, orchard }) => {
+  await orchard.open();
+  orchard.mock.leadAnswers("req-cut", "cut-2", "Design r1, Acceptance 2.", "Also delete the old names while you are there.");
+  const settled = page.getByRole("region", { name: /^Settled/ }).getByRole("listitem").filter({ hasText: "May a long title" });
+  await expect(settled).toContainText("Its note: “Also delete the old names while you are there.”");
 });
 
 test("take a question from the Lead, or hand one to a Lead that waits", async ({ page, orchard }) => {

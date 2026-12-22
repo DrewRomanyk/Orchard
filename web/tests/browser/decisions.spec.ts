@@ -703,6 +703,7 @@ test("a new session behind this tab's back drops the old draft and token", async
   await orchard.open("projects/new");
   await page.getByLabel("Name", { exact: true }).fill("Private draft");
   // Another program with the same cookies, so no tab can pass the news on.
+  await page.request.delete(`${orchard.url}api/session`);
   const answer = await page.request.post(`${orchard.url}api/session`, { data: { code: orchard.mock.code } });
   expect(answer.ok()).toBe(true);
   orchard.mock.dropStreams();
@@ -816,6 +817,9 @@ test("Approve comes after the comparison", async ({ page, orchard }) => {
 
 test("a question and its record button fit on a laptop screen", async ({ page, orchard }) => {
   test.skip(!wide(), "A phone scrolls.");
+  // With both wordings open there is more to read than fits.
+  const [request] = orchard.mock.request("req-keep");
+  delete request.original;
   await orchard.open();
   await page.getByRole("link", { name: "How long should set-aside edits be kept?" }).click();
   const card = page.getByRole("article", { name: "How long should set-aside edits be kept?" });

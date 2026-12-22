@@ -330,12 +330,6 @@ impl OwnerDesk for Orchard {
         .await
     }
 
-    async fn wordings(&self, request: &str) -> Reply<Vec<HelpRequest>> {
-        let view = self.request_view(request).await?;
-        let wordings = self.store.wordings(SPACE, request).await?;
-        Ok(wordings.iter().map(|w| show::words(&view, w)).collect())
-    }
-
     async fn lead_log(&self, project: &str, part: LogPart) -> Reply<Vec<LogLine>> {
         self.log_of(&self.lead_phase(project).await?, part).await
     }
@@ -668,6 +662,7 @@ impl OwnerDesk for Orchard {
             request,
             version: answer.version,
             publication: answer.publication,
+            wording: answer.wording.unwrap_or(view.worded.number),
             response: answer.response_id.as_deref(),
             note: answer.note.as_deref().unwrap_or_default(),
         };

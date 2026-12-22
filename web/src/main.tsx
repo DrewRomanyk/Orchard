@@ -10,7 +10,9 @@ const host = new Host({ tabs: new BroadcastChannel("orchard") });
 void host.open(code);
 addEventListener("hashchange", () => {
   const later = takeCode();
-  if (later && host.status().phase.kind === "signed_out") void host.signIn(later);
+  if (!later) return;
+  if (host.status().phase.kind === "signed_in") void host.useUp(later);
+  else void host.signIn(later);
 });
 addEventListener("beforeunload", (event) => {
   if (host.hasDrafts()) event.preventDefault();

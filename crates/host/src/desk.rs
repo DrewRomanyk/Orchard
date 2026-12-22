@@ -52,7 +52,6 @@ desk! {
         phase_log(phase: &str, part: LogPart) -> Vec<LogLine>;
         /// `of` is one exact commit or one ref of unfinished edits.
         changes(phase: &str, of: &str) -> Changes;
-        wordings(request: &str) -> Vec<HelpRequest>;
         lead_log(project: &str, part: LogPart) -> Vec<LogLine>;
         lead_notes(project: &str) -> Changes;
         feedback(project: &str) -> Vec<Feedback>;
