@@ -27,6 +27,7 @@ Drew made the Lead (Claude Opus 5.6) project lead for the night and authorized c
 
 ## Done
 
+- Store and core, merged 00:40 after [Astra's review](reviews/mvp.md#store-and-core-by-astra-gpt-63-astra-high-at-3fb856f). All six blockers fixed. 247 rules broken on purpose, each caught.
 - Web client, merged 00:20 after [Astra's review](reviews/mvp.md#web-client-by-astra-gpt-63-astra-high-at-7aface0). All findings fixed. Tested against a mock, apart from sign-in and the event stream.
 - Runner and agent adapters, merged 00:15 after [Neon's review](reviews/mvp.md#runner-by-neon-gemini-4-neon-high-at-16f2432). Small real runs passed with Codex and Antigravity, through Orchard's own tools. No Claude Code run.
 - Packs, workflows and extensions, merged 23:35 after [Neon's review](reviews/mvp.md#packs-and-extensions-by-neon-at-ff19bd7). The builder's fixes were not read by a second model.
@@ -38,7 +39,6 @@ Started 2026-12-21 22:20. Each builder commits only to its own branch and report
 
 | Piece | Branch | Builder | T3 thread ID ends in |
 |---|---|---|---|
-| Store and core | `mvp/store`, merged at `6194034` | Claude Opus 5.6. Astra found [six blockers](reviews/mvp.md#store-and-core-by-astra-gpt-63-astra-high-at-3fb856f). The builder is fixing them. | `2e60663a-c262-4cfb-946b-788f57ec04b5` |
 | Host | `mvp/host`, stage 1 merged | Claude Opus 5.6. Finishing Astra's stage 1 findings, then stage 2: joining everything. | `09c824fc-02ee-4e79-aeb8-dd11483703db`, under a different prefix: search T3 for "Host · HTTP" |
 
 The full thread ID is `thread:delegated-task:command%3Amcp%3Ac5dfad11-ba78-4643-925c-55fb93522f62%3Adelegate-task%3A` followed by the ending.

@@ -99,6 +99,7 @@ pub enum Refused {
     /// Only the owner decides a design or gives permission.
     OwnerDecides,
     NotWithLead,
+    /// Its wording changed, or someone else has it since.
     Reworded,
     DesignChanged,
     NotOffered,

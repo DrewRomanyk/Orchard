@@ -50,6 +50,9 @@ pub(crate) struct PhaseFacts {
     /// The latest save that counts, or 0.
     pub save: i64,
     pub files: Option<String>,
+    /// Where the work that counts started, or will if the previous phase decides that. This is
+    /// what the owner sees beside Start and Continue.
+    pub started_from: Option<String>,
     pub status: Status,
 }
 
@@ -93,6 +96,9 @@ impl PhaseFacts {
             project: row.try_get("project")?,
             task: row.try_get("task")?,
             publication,
+            started_from: row
+                .try_get::<Option<_>, _>("started_from")?
+                .or(base.clone()),
             base,
             generation,
             save: row.try_get::<Option<i64>, _>("save")?.unwrap_or(0),

@@ -15,7 +15,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped},
     comments::take_chosen,
     events::deliveries,
-    leads::withdraw_settled,
+    leads::{withdraw_refused, withdraw_settled},
     projects::dispatch,
     runs::fence,
     values::{PhaseFacts, json},
@@ -53,6 +53,8 @@ pub struct Order<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct Shown<'a> {
     pub generation: i64,
+    /// Where the work started, or will after earlier work changed. See [`crate::PhaseView::base`].
+    pub base: &'a str,
     /// The newest save, or 0.
     pub save: i64,
     /// Where its later edits are kept, if it left any.
@@ -88,7 +90,8 @@ pub enum Replaced {
 pub struct Batch {
     pub ids: Vec<i64>,
     pub digest: Vec<Line>,
-    /// Answers in it that were given for an earlier approval. They decide nothing now.
+    /// Answers in it about an earlier approval or about work that was discarded when an earlier
+    /// phase was reopened. They decide nothing now.
     pub outdated: Vec<i64>,
 }
 
@@ -129,7 +132,7 @@ impl Store {
         base: &str,
         order: Order<'_>,
     ) -> Result<Tapped<Handed>> {
-        let what = json(&("start", phase, order.account, order.publication));
+        let what = json(&("start", phase, base, order.account, order.publication));
         // RETURNING answers before the commit, so commit here. Otherwise a worker whose commit
         // failed would look real.
         let mut tx = self.write().await?;
@@ -180,6 +183,7 @@ impl Store {
             ("resume", phase, order.account, order.publication),
             (
                 shown.generation,
+                shown.base,
                 shown.save,
                 shown.set_aside,
                 shown.reviewed,
@@ -207,7 +211,9 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?;
         // An older generation is no longer fenced, which `hand_over` refuses.
-        let current = facts.save == shown.save && aside.flatten().as_deref() == shown.set_aside;
+        let current = facts.save == shown.save
+            && facts.started_from.as_deref() == Some(shown.base)
+            && aside.flatten().as_deref() == shown.set_aside;
         if !current {
             return Ok(Refusal::Outdated.into());
         }
@@ -277,7 +283,8 @@ impl Store {
 
     /// Hand a fenced worker's phase to a new one. Everything it had not handled moves over.
     ///
-    /// For the owner's own tap use [`Store::resume`], which also checks what they saw.
+    /// For the owner's own tap use [`Store::resume`], which also checks what they saw. The Host
+    /// never replaces a task's worker by itself, so it always gets a blocker here.
     pub async fn replace(&self, old: &Worker, asker: Asker, order: Order<'_>) -> Result<Replaced> {
         let mut tx = self.write().await?;
         let facts = match startable(&mut tx, &old.space, &old.phase, &order).await? {
@@ -299,7 +306,8 @@ impl Store {
     /// repeat. `None` means the worker was fenced.
     ///
     /// `policy` belongs to the account this worker runs on. Nothing sends itself before this
-    /// point, so moving a phase to another account always applies that account's setting.
+    /// point, so moving a phase to another account always applies that account's setting. A Lead
+    /// gets only questions that it may still have. The owner gets the others here.
     pub async fn lease(&self, worker: &Worker, policy: RoutePolicy) -> Result<Option<Batch>> {
         let mut tx = self.write().await?;
         if !is_active(&mut tx, worker).await? {
@@ -311,6 +319,7 @@ impl Store {
             generation,
         } = worker;
         take_chosen(&mut tx, space, phase, policy).await?;
+        withdraw_refused(&mut tx, worker, policy).await?;
         withdraw_settled(&mut tx, space, phase).await?;
         sqlx::query(
             "UPDATE deliveries SET state='leased', generation=?
@@ -322,19 +331,27 @@ impl Store {
         .execute(&mut *tx)
         .await?;
         let leased = deliveries(&mut *tx, space, phase, "leased", Some(*generation)).await?;
-        let facts = PhaseFacts::read(&mut tx, space, phase).await?;
-        let publication = facts.map_or(0, |facts| facts.publication).to_string();
+        let outdated = sqlx::query_scalar(
+            "SELECT d.id FROM deliveries d JOIN events e USING(space,seq)
+            JOIN requests r ON r.space=d.space AND r.id=e.artifact
+            JOIN phases p ON p.space=d.space AND p.id=d.phase
+            WHERE d.space=? AND d.phase=? AND d.state='leased' AND d.generation=?
+            AND e.kind IN (?,?) AND (r.generation<=p.redo_after OR r.publication<>
+                (SELECT max(b.number) FROM publications b WHERE b.space=r.space AND b.task=r.task))
+            ORDER BY d.seq",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(generation)
+        .bind(DECISION)
+        .bind(INTERPRETATION)
+        .fetch_all(&mut *tx)
+        .await?;
         tx.commit().await?;
-        let answers = leased
-            .iter()
-            .filter(|delivery| [DECISION, INTERPRETATION].contains(&&*delivery.kind));
         Ok(Some(Batch {
             ids: leased.iter().map(|delivery| delivery.id).collect(),
             digest: digest(&leased),
-            outdated: answers
-                .filter(|answer| answer.revision != publication)
-                .map(|answer| answer.id)
-                .collect(),
+            outdated,
         }))
     }
 
@@ -367,6 +384,14 @@ async fn repeated(
     if !is_active(tx, worker).await? {
         return Ok(None);
     }
+    made(tx, worker, saving).await
+}
+
+async fn made(
+    tx: &mut SqliteConnection,
+    worker: &Worker,
+    saving: Saving<'_>,
+) -> Result<Option<i64>> {
     sqlx::query_scalar(
         "SELECT number FROM saves WHERE space=? AND phase=? AND number-1=?
         AND generation=? AND files=? AND handled=? AND note=?",
@@ -380,6 +405,25 @@ async fn repeated(
     .bind(saving.note)
     .fetch_optional(tx)
     .await
+}
+
+/// True if this worker's last save is exactly this one. Asking and finishing end the run, so a
+/// repeat of either comes with the save that ended it.
+pub(crate) async fn ended_with(
+    tx: &mut SqliteConnection,
+    worker: &Worker,
+    saving: Saving<'_>,
+) -> Result<bool> {
+    let number = made(tx, worker, saving).await?;
+    let last: Option<i64> = sqlx::query_scalar(
+        "SELECT max(number) FROM saves WHERE space=? AND phase=? AND generation=?",
+    )
+    .bind(&worker.space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .fetch_one(tx)
+    .await?;
+    Ok(number.is_some() && number == last)
 }
 
 fn list(handled: &BTreeSet<i64>) -> String {
@@ -499,11 +543,15 @@ async fn hand_over(
     if let Err(blocked) = may_replace(fenced, policy, by_owner) {
         return Ok(Next::Blocked(blocked));
     }
+    // The rule in core would allow one automatic replacement. The MVP makes none.
+    if !by_owner {
+        return Ok(Next::Blocked(Blocked::AskOwner));
+    }
     // An open question or a result waits for the owner first.
     if !matches!(facts.status, Status::Stopped | Status::Continue) {
         return Ok(Next::Refused(Refusal::Outdated));
     }
-    let handed = follow(tx, old, facts, order, !by_owner).await?;
+    let handed = follow(tx, old, facts, order, false).await?;
     Ok(Next::Handed(handed))
 }
 

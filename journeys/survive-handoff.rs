@@ -908,7 +908,7 @@ async fn a_worker_with_its_own_logins_is_stopped_and_then_reviewed() -> Result<(
 }
 
 #[tokio::test]
-async fn the_host_replaces_a_worker_by_itself_only_where_it_may() -> Result<()> {
+async fn the_host_never_replaces_a_tasks_worker_by_itself() -> Result<()> {
     let hosts = Hosts::open().await?;
     let by_host = async |old: &Worker, policy| {
         hosts.one.fence(old).await?;
@@ -916,33 +916,29 @@ async fn the_host_replaces_a_worker_by_itself_only_where_it_may() -> Result<()> 
     };
     let ask = Replaced::Blocked(Blocked::AskOwner);
     let first = hosts.one.start("home", "verify", HostOnly).await?.unwrap();
-    assert_eq!(by_host(&first, on(CLAUDE)).await?, ask);
-    let ask_me = RoutePolicy {
-        balanced: false,
-        ..on(CHATGPT)
-    };
-    assert_eq!(by_host(&first, ask_me).await?, ask);
-
-    let second = new_worker(by_host(&first, on(CHATGPT)).await?);
-    assert_eq!(by_host(&second, on(CHATGPT)).await?, ask, "twice in a row");
-    let third = new_worker(replace(&hosts.one, &second).await?);
-    let fourth = new_worker(by_host(&third, on(CHATGPT)).await?);
-    hosts.one.save(&fourth, 0, "progress", &[]).await?;
-    assert_eq!(by_host(&fourth, on(CHATGPT)).await?, ask, "progress or not");
-    let fifth = new_worker(replace(&hosts.one, &fourth).await?);
+    // Not even the first time, on an account where the rule in core would allow it.
+    for policy in [on(CLAUDE), on(CHATGPT)] {
+        assert_eq!(by_host(&first, policy).await?, ask);
+    }
+    assert_eq!(
+        hosts.one.holder("home", "verify").await?,
+        Some(first.clone())
+    );
+    let second = new_worker(replace(&hosts.one, &first).await?);
+    hosts.one.save(&second, 0, "progress", &[]).await?;
+    assert_eq!(by_host(&second, on(CHATGPT)).await?, ask, "progress or not");
 
     let no_budget = RoutePolicy {
         budget: Budget::Spent,
         ..on(CHATGPT)
     };
-    hosts.one.fence(&fifth).await?;
     let owner = Asker::Owner;
     let no_data = RoutePolicy {
         data_allowed: false,
         ..on(CHATGPT)
     };
     for policy in [no_budget, no_data] {
-        let denied = hosts.one.replace(&fifth, owner, policy, HostOnly).await?;
+        let denied = hosts.one.replace(&second, owner, policy, HostOnly).await?;
         assert_eq!(denied, Replaced::Blocked(Blocked::Denied));
     }
     Ok(())

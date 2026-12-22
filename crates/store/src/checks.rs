@@ -202,15 +202,16 @@ pub(crate) async fn expect_checks(
     Ok(())
 }
 
-/// Every check the project names, with its state on this commit. A missing one still waits.
+/// Every check the project names, with its state on this commit and how often it ran there. A
+/// missing one still waits.
 pub(crate) async fn required_checks(
     tx: &mut SqliteConnection,
     space: &str,
     project: &str,
     files: &str,
-) -> Result<Vec<(String, CheckState)>> {
-    let checks: Vec<(String, Option<String>)> = sqlx::query_as(
-        "SELECT json_extract(c.value,'$[0]') AS name, k.state
+) -> Result<Vec<(String, CheckState, i64)>> {
+    let checks: Vec<(String, Option<String>, i64)> = sqlx::query_as(
+        "SELECT json_extract(c.value,'$[0]') AS name, k.state, coalesce(k.attempt,0)
         FROM projects j, json_each(j.checks) c LEFT JOIN checks k ON k.space=j.space
             AND k.project=j.id AND k.files=? AND k.name=json_extract(c.value,'$[0]')
         WHERE j.space=? AND j.id=? ORDER BY name",
@@ -222,9 +223,9 @@ pub(crate) async fn required_checks(
     .await?;
     let checks = checks.into_iter();
     Ok(checks
-        .map(|(name, state)| {
+        .map(|(name, state, attempt)| {
             let state = state.map_or(CheckState::Waiting, |state| CheckState::named(&state));
-            (name, state)
+            (name, state, attempt)
         })
         .collect())
 }
