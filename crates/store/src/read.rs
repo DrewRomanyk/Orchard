@@ -292,7 +292,7 @@ pub struct Place {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Repair {
     pub workers: Vec<Loose>,
-    /// Checks that wait or were running on the current save of an unfinished phase.
+    /// Checks that wait or were running on the current save of a phase, accepted or not.
     pub checks: Vec<LooseCheck>,
     /// The commit each phase's branch has to point at, by phase.
     pub branches: Vec<(String, String)>,
@@ -504,7 +504,8 @@ impl Store {
 
     /// Everything a restarted Host has to settle in this space. It starts no worker by itself.
     pub async fn repair(&self, space: &str) -> Result<Repair> {
-        let mut tx = self.0.begin().await?;
+        // As in `holder`, wait for a cancelled call whose commit is still running.
+        let mut tx = self.write().await?;
         let rows = sqlx::query(
             "SELECT w.*, r.process_group, r.process_started, r.ending IS NOT NULL AS ended,
             r.aside_files IS NOT NULL AS edits_kept
@@ -538,7 +539,7 @@ impl Store {
         let checks: Vec<(String, String, String)> = sqlx::query_as(
             "SELECT DISTINCT c.project, c.files, c.name FROM checks c JOIN phase_facts f
             ON f.space=c.space AND f.project=c.project AND f.files=c.files
-            WHERE c.space=? AND c.state IN ('waiting','running') AND f.accepted=0
+            WHERE c.space=? AND c.state IN ('waiting','running')
             ORDER BY c.rowid",
         )
         .bind(space)

@@ -1091,8 +1091,13 @@ async fn accepting_past_a_check_that_did_not_pass_needs_the_owner_to_say_so() ->
     assert!(shown.decision.unwrap().despite_checks);
 
     let loose = team.two.repair("home").await?.checks;
-    let loose: Vec<_> = loose.iter().map(|check| &*check.commit).collect();
-    assert_eq!(loose, ["c0", "c0", "c9", "c9"], "this one is done");
+    let mut loose: Vec<_> = loose.iter().map(|check| &*check.commit).collect();
+    loose.sort_unstable();
+    assert_eq!(
+        loose,
+        ["c0", "c0", "c1", "c1", "c9", "c9"],
+        "accepted or not"
+    );
     for check in [unit, lint] {
         let attempt = match check.name {
             "unit" => attempt,
@@ -2465,5 +2470,37 @@ async fn reads_show_one_space_and_a_restarted_host_finds_what_is_loose() -> Resu
     assert_eq!(store.revision("work", &team.task, 1).await?, None);
     assert_eq!(store.place("work", build).await?, None);
     assert_eq!(store.repair("work").await?, Default::default());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restart_finds_a_worker_whose_start_was_cut_short() -> Result<()> {
+    let team = Team::open().await?;
+    let mut committed = 0;
+    for round in 0..8 {
+        for pauses in 0..60 {
+            let task = team.new_task(&team.project).await?;
+            let phase = team.phases_of(&task).await?.remove(0);
+            let start = team.one.start(tap(), &phase, "base", on("codex", 1));
+            let finished = cut_short(pauses, start).await.is_some();
+            // The write that was cut short can still be on its way, so ask each of them first.
+            let repair = async || {
+                let loose = team.two.repair("home").await?.workers;
+                Ok::<_, sqlx::Error>(loose.iter().any(|loose| loose.worker.phase == phase))
+            };
+            let early = if round % 2 == 0 {
+                repair().await?
+            } else {
+                team.two.holder("home", &phase).await?.is_some()
+            };
+            let found = repair().await?;
+            assert_eq!(early, found, "cut after {pauses} pauses");
+            committed += u32::from(found && !finished);
+            if finished {
+                break;
+            }
+        }
+    }
+    assert!(committed > 0, "no start was cut short after its commit");
     Ok(())
 }
