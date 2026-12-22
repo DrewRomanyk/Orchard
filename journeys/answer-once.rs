@@ -1630,8 +1630,8 @@ async fn the_log_counts_up_and_keeps_only_so_much_of_a_line() -> Result<()> {
         panic!()
     };
     let worker = team.start(build).await?;
-    let long = "é".repeat(4000);
-    let lines = [(LogKind::Said, "Hello"), (LogKind::Ran, &*long)];
+    let (long, whole) = ("é".repeat(9000), "🌙".repeat(4000));
+    let lines = [(LogKind::Said, &*whole), (LogKind::Ran, &*long)];
     assert_eq!(team.one.log(&worker, &lines).await?, 2);
     team.one.fence(&worker).await?;
     let next = team.resume(build).await?.worker;
@@ -1639,8 +1639,9 @@ async fn the_log_counts_up_and_keeps_only_so_much_of_a_line() -> Result<()> {
     let log = team.two.log_after("home", build, 1, 10).await?;
     let found: Vec<_> = log.iter().map(|l| (l.n, l.generation, l.kind)).collect();
     assert_eq!(found, [(2, 1, LogKind::Ran), (3, 2, LogKind::Problem)]);
-    assert!(log[0].text.len() < 4100 && log[0].text.ends_with('…'));
-    assert_eq!(team.two.log_after("home", build, 0, 1).await?[0].n, 1);
+    assert!(log[0].text.len() < 16_100 && log[0].text.ends_with('…'));
+    let first = &team.two.log_after("home", build, 0, 1).await?[0];
+    assert!((first.n, &first.text) == (1, &whole));
     assert_eq!(team.two.log_after("home", review, 0, 9).await?, []);
     assert_eq!(team.two.log_after("work", build, 0, 9).await?, []);
     Ok(())

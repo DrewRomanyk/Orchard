@@ -103,6 +103,13 @@ impl Repository {
             "refs/heads",
             "refs/heads/orchard",
         ];
+        let ours = self.git.join("refs/heads/orchard");
+        if fs::symlink_metadata(ours).is_ok_and(|facts| facts.is_file()) {
+            return refused(
+                "The repository has a branch named orchard, so git cannot add Orchard's own \
+                 branches, which start with \"orchard/\". Rename that branch first.",
+            );
+        }
         let files = ["HEAD", "packed-refs", "shallow"];
         let above = Path::new(reference).ancestors().skip(1);
         let above = above.filter(|part| part.starts_with("refs"));

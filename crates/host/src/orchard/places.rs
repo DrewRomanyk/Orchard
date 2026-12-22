@@ -5,7 +5,6 @@
 
 use std::{
     fs, io,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 
@@ -77,9 +76,9 @@ impl Places {
         self.root.join("kept").join(run_name(worker))
     }
 
-    /// One place per phase, because build output may stay between its checks and no others.
-    pub fn check(&self, phase: &str) -> PathBuf {
-        self.root.join("checks").join(phase)
+    /// Every try of a check gets a folder of its own in here.
+    pub fn checks(&self) -> PathBuf {
+        self.root.join("checks")
     }
 
     /// Downloads the owner prepared for a project's checks, laid out like `~/.cache`.
@@ -87,15 +86,12 @@ impl Places {
         self.root.join("prepared").join(project)
     }
 
-    /// Copies for checks and trials that a dead Host left, and folders it had half made or half
-    /// removed. Build output stays.
+    /// Copies for trials that a dead Host left, and folders it had half made or half removed.
     pub fn unused(&self) -> Vec<PathBuf> {
         let inside = |folder: PathBuf| {
             let entries = fs::read_dir(folder).into_iter().flatten().flatten();
             entries.map(|entry| entry.path()).collect::<Vec<_>>()
         };
-        let checks = inside(self.root.join("checks")).into_iter();
-        let copies = checks.flat_map(|check| [check.join("copy"), check.join("scratch")]);
         let projects = inside(self.private().join("projects")).into_iter();
         let trials = projects.filter(|copy| {
             let name = copy.file_name().unwrap_or_default();
@@ -106,7 +102,7 @@ impl Places {
             let name = folder.file_name().unwrap_or_default().to_string_lossy();
             name.starts_with('.') && (name.ends_with(".new") || name.ends_with(".old"))
         });
-        copies.chain(trials).chain(halves).collect()
+        trials.chain(halves).collect()
     }
 
     /// Every run that left a folder of any kind.
@@ -133,31 +129,4 @@ impl Places {
         });
         workers.collect()
     }
-}
-
-/// Removes a folder of Orchard's own that something else may have written to. Links in it are
-/// removed and never followed.
-pub fn remove(folder: &Path) -> io::Result<()> {
-    match fs::symlink_metadata(folder) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-        Ok(_) => {}
-    }
-    if fs::remove_dir_all(folder).is_ok() {
-        return Ok(());
-    }
-    // A program can take away the right to delete.
-    unlock(folder)?;
-    fs::remove_dir_all(folder)
-}
-
-fn unlock(folder: &Path) -> io::Result<()> {
-    if !fs::symlink_metadata(folder)?.is_dir() {
-        return Ok(());
-    }
-    fs::set_permissions(folder, fs::Permissions::from_mode(0o700))?;
-    for entry in fs::read_dir(folder)? {
-        unlock(&entry?.path())?;
-    }
-    Ok(())
 }

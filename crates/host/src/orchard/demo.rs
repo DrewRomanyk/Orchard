@@ -77,7 +77,7 @@ impl Demo {
 
 impl Drop for Demo {
     fn drop(&mut self) {
-        let _ = super::places::remove(&self.0);
+        let _ = orchard_runner::remove(&self.0);
     }
 }
 

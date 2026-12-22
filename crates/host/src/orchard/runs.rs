@@ -658,7 +658,11 @@ impl Orchard {
             self.places.readable(worker),
             self.places.runs().join(places::run_name(worker)),
         ];
-        blocking(move || used.iter().try_for_each(|folder| places::remove(folder))).await??;
+        blocking(move || {
+            used.iter()
+                .try_for_each(|folder| orchard_runner::remove(folder))
+        })
+        .await??;
         Ok(())
     }
 

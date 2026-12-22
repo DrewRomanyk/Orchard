@@ -4,8 +4,7 @@
 use std::{
     collections::HashMap,
     ffi::OsString,
-    fs,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -14,14 +13,22 @@ use std::{
 };
 
 use orchard_packs::{Extension, Item, Job, Observation, Request, Why};
-use orchard_runner::{CheckRoom, Commit, Unsandboxed};
+use orchard_runner::{Attempt, CheckRoom, Commit, GuardCommand, Unsandboxed};
 use orchard_store::{CheckOn, CheckState, NextCheck, ProjectView};
 use tokio::time::sleep;
 
-use super::{Orchard, Reply, SPACE, blocking, fault, lock, places};
+use super::{Orchard, Reply, SPACE, blocking, fault, lock};
 
 /// How often to look whether a running check still matters.
 const LOOK: Duration = Duration::from_millis(500);
+
+/// How long a check that Orchard could not hold any more gets to stop.
+const GRACE: Duration = Duration::from_secs(5);
+
+/// Said in place of a result, whatever the check printed.
+const NOBODY_KNOWS: &str = "This check has no result. Something it started may still be running, \
+    and Orchard could not find out. It cannot reach your work, your files or another check: its \
+    own folders are removed and it has no network. If your computer stays busy, restart it.";
 
 /// The projects whose checks run now. True means that something was added meanwhile.
 #[derive(Default)]
@@ -125,7 +132,7 @@ impl Orchard {
         let command = command.ok_or_else(|| super::nothing_here("check"))?;
         let copy = self.copy_of(&project.id).await?;
         let commit = Commit::parse(&next.commit)?;
-        let room = self.places.check(&next.phase);
+        let checks = self.places.checks();
         let prepared = self.places.prepared(&project.id);
         let program = self.options.program.clone();
         let extension = self.options.run_checks.clone();
@@ -141,33 +148,41 @@ impl Orchard {
         let ran = blocking(move || {
             let extension = Extension::load(&extension)
                 .map_err(|why| std::io::Error::other(why.to_string()))?;
-            let folder = room.join("copy");
-            places::remove(&folder)?;
-            copy.copy(&commit, &folder)?;
-            let mut tools = orchard.programs.of(&orchard.options.path, &folder);
-            tools.readable.push(extension.folder().canonicalize()?);
-            let room = CheckRoom {
-                copy: folder,
-                scratch: room.join("scratch"),
-                output: room.join("output"),
-                private,
-                readable: tools.readable,
-                loopback: false,
-                path: tools.path,
-                env: tools.env,
+            // Never the folders of another check, also not of an earlier try of this one.
+            let attempt = Attempt::make(&checks)?;
+            let run = || {
+                copy.copy(&commit, &attempt.copy())?;
+                let mut tools = orchard.programs.of(&orchard.options.path, &attempt.copy());
+                tools.readable.push(extension.folder().canonicalize()?);
+                let room = CheckRoom {
+                    copy: attempt.copy(),
+                    scratch: attempt.scratch(),
+                    output: attempt.output(),
+                    private,
+                    readable: tools.readable,
+                    loopback: false,
+                    path: tools.path,
+                    env: tools.env,
+                };
+                if prepared.is_dir() {
+                    room.use_prepared(&prepared)?;
+                }
+                in_room(&room, &attempt, program, &extension, &request, &flag)
             };
-            places::remove(&room.scratch)?;
-            fs::create_dir_all(&room.scratch)?;
-            fs::create_dir_all(&room.output)?;
-            if prepared.is_dir() {
-                room.use_prepared(&prepared)?;
-            }
-            let ran = in_room(&room, &program, &extension, &request, &flag)?;
-            places::remove(&room.copy)?;
-            places::remove(&room.scratch)?;
-            Ok::<_, orchard_runner::Error>(ran)
+            let ran = run();
+            let gone = end(attempt)?;
+            Ok::<_, orchard_runner::Error>((ran?, gone))
         });
-        Ok(match ran.await?? {
+        let (ran, gone) = ran.await??;
+        if !gone && !self.is_closing() {
+            let log = match &ran {
+                Ok(seen) => &seen.log,
+                Err(problem) => &problem.log,
+            };
+            let said = format!("{NOBODY_KNOWS}\n{log}");
+            return Ok(Outcome::Ended(CheckState::Unknown, said));
+        }
+        Ok(match ran {
             Ok(seen) => outcome(&seen),
             Err(problem) if problem.why == Why::Stopped && self.is_closing() => Outcome::LeftOver,
             Err(problem) if problem.why == Why::Stopped => Outcome::Ended(
@@ -182,24 +197,39 @@ impl Orchard {
     }
 }
 
+/// Stops what is left of a check and removes its folders. False means that nobody can say whether
+/// something still runs. Only what the leash wrote down counts, never what the check printed.
+pub fn end(attempt: Attempt) -> orchard_runner::Result<bool> {
+    let stopped = attempt.stop(GRACE);
+    attempt.remove()?;
+    // Without a readable record nobody knows either.
+    Ok(stopped.is_ok_and(|stopped| stopped.confirmed))
+}
+
 type Ran = Result<Observation, orchard_packs::Problem>;
 
 fn in_room(
     room: &CheckRoom,
-    program: &Path,
+    attempt: &Attempt,
+    program: PathBuf,
     extension: &Extension,
     request: &Request,
     stop: &AtomicBool,
 ) -> orchard_runner::Result<Ran> {
     // `env` finds the extension's program on the room's own path.
-    let inside = room.wrap(Path::new("/usr/bin/env"), &[], Unsandboxed::Refuse)?;
-    let mut wrapper: Vec<OsString> = vec![program.into(), "leash".into(), inside.program.into()];
-    wrapper.extend(inside.args.into_iter().map(Into::into));
+    let env = Path::new("/usr/bin/env");
+    let leash = GuardCommand {
+        program,
+        args: vec!["leash".into()],
+    };
+    let held = room.leashed(attempt, &leash, env, &[], Unsandboxed::Refuse)?;
+    let mut wrapper: Vec<OsString> = vec![held.program.into()];
+    wrapper.extend(held.args.into_iter().map(Into::into));
     let job = Job {
         folder: &room.copy,
         wrapper: &wrapper,
         request,
-        env: &inside.env,
+        env: &held.env,
         stop,
     };
     Ok(extension.run(&job, &mut |_| {}))

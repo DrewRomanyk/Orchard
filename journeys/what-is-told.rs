@@ -130,12 +130,18 @@ fn a_long_log_opens_at_its_end_and_goes_back_to_its_start() {
         lines.as_array().unwrap().clone()
     };
     let n = |line: &Value| line["n"].as_i64().unwrap();
+    let says = |lines: &[Value], words: &str| lines.iter().any(|l| l["text"] == words);
+    // What the agent says and what it calls take different ways, so the result can be faster.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !says(&page(""), "The very last words.") {
+        assert!(Instant::now() < deadline, "the last words never came");
+        sleep(Duration::from_millis(40));
+    }
     let mut lines = page("");
     assert_eq!(lines.len(), 500);
     // The end of the run can still add a line.
     lines.append(&mut page(&format!("?after={}", n(lines.last().unwrap()))));
     let last = n(lines.last().unwrap());
-    let says = |lines: &[Value], words: &str| lines.iter().any(|l| l["text"] == words);
     assert!(says(&lines, "The very last words."));
     while n(&lines[0]) > 1 {
         let mut older = page(&format!("?before={}", n(&lines[0])));
@@ -163,14 +169,14 @@ call finish_phase {"summary": "Quiet", "gaps": []}
 finish
 "#,
     );
-    // Git cannot have a branch `orchard` and one below it.
-    place.git(&["branch", "orchard", "main"]);
     let orchard = Orchard::start(&place);
     let project = orchard.add_project(&place);
     let task = &orchard.add_task(&project, "Quiet hours");
     orchard.start_phase(task, BUILD);
     orchard.until_status(task, BUILD, "result");
     orchard.until_checked(task, BUILD);
+    // Git cannot have a branch `orchard` and one below it.
+    place.git(&["branch", "orchard", "main"]);
     orchard.accept(task, BUILD, false);
     let missing = |phase: &Value| phase["delivery"]["why"].as_str().map(str::to_owned);
     let failed = |phase: &Value| phase["delivery"]["state"] == "failed";
@@ -185,6 +191,8 @@ finish
     let item = in_inbox().expect("the Inbox says it too");
     assert_eq!(item["section"], "needs_you");
     assert_eq!(item["detail"], implement["delivery"]["why"]);
+    let why = text(&item["detail"]);
+    assert!(why.contains("has a branch named orchard"), "{why}");
 
     // Trying again changes nothing while the cause is there.
     let path = format!("/api/phases/{}/branch", text(&implement["id"]));

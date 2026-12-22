@@ -622,8 +622,17 @@ fn a_question_that_waited_too_long_is_handed_up_at_the_start() {
     let host = Orchard::start(&story.place);
     let task = host.task(&story.task);
     assert_eq!(open_question(&task)["with"], "owner");
-    assert_ne!(host.get("/api/projects")[0]["lead"]["status"], "working");
-    assert_eq!(story.place.processes(&[host.id()]), Vec::<String>::new());
+    let is_idle = || {
+        assert_ne!(host.get("/api/projects")[0]["lead"]["status"], "working");
+        let running = story.place.processes(&[host.id()]);
+        let agents = running.iter().filter(|line| line.contains(" stand-in"));
+        assert_eq!(agents.collect::<Vec<_>>(), Vec::<&String>::new());
+        running
+    };
+    is_idle();
+    // The new Host checks the save again. Once that has ended, nothing runs at all.
+    host.until_checked(&story.task, "Implement");
+    assert_eq!(is_idle(), Vec::<String>::new());
     story.starts = 1;
     story.host = Some(host);
     story.play();

@@ -10,7 +10,7 @@ use std::{
 use orchard_host::{
     Door, Files, Host, Limits, RunFile, Settings, bridge,
     data::DataFolder,
-    orchard::{Demo, Options, Orchard, leash},
+    orchard::{Demo, Options, Orchard},
     own_name,
     types::Refusal,
 };
@@ -57,10 +57,7 @@ fn main() -> ExitCode {
         // Orchard starts these itself.
         Some("guard") => return orchard_runner::guard::main(),
         Some("stand-in") => return orchard_runner::stand_in::main(),
-        Some("leash") => match leash::main(&args.collect::<Vec<_>>()) {
-            Ok(code) => return code,
-            Err(error) => Err(error.into()),
-        },
+        Some("leash") => return orchard_runner::leash::main(&args.collect::<Vec<_>>()),
         Some(word) if asks_for_help(word) => {
             println!("{USAGE}");
             Ok(())

@@ -10,7 +10,6 @@ mod checks;
 mod demo;
 mod fault;
 mod lead;
-pub mod leash;
 mod owner;
 mod places;
 mod programs;

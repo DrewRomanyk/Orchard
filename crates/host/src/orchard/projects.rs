@@ -91,7 +91,7 @@ impl Orchard {
         let folder = self.places.project(&trial);
         runner(move || {
             let tried = Project::open(&folder).and_then(|trial| trial.fetch_base(&repo, &base));
-            places::remove(&folder)?;
+            orchard_runner::remove(&folder)?;
             tried.map(|_| ())
         })
         .await

@@ -9,8 +9,9 @@ use crate::{
     workers::Worker,
 };
 
-/// A log line longer than this is cut.
-const LOG_BYTES: usize = 4000;
+/// A log line longer than this is cut. The runner hands over at most 4,000 characters at a time,
+/// and what a search or a helper agent was given has to arrive whole in any script.
+const LOG_BYTES: usize = 16_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ending {
