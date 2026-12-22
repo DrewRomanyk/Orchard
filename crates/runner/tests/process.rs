@@ -13,8 +13,8 @@ use std::{
 };
 
 use orchard_runner::{
-    Adapter, Assignment, Ended, Ending, Event, Failure, GuardCommand, Launch, LineKind, McpCommand,
-    Name, Recorded, Run, RunFolder, StandIn, State, Waiting, stop_recorded,
+    Adapter, Assignment, Codex, Ended, Ending, Event, Failure, GuardCommand, Launch, LineKind,
+    McpCommand, Name, Recorded, Run, RunFolder, StandIn, State, Waiting, stop_recorded,
 };
 use tempfile::TempDir;
 
@@ -315,7 +315,7 @@ fn a_command_in_a_group_of_its_own_is_found_too() {
 #[test]
 fn a_flood_and_garbage_are_bounded_and_the_ending_is_still_found() {
     let stage = Stage::new();
-    let (_run, events) = stage.start("garbage 3000000\nsay \nflood 60000\nfinish");
+    let (_run, events) = stage.start("garbage 20000000\nsay \nflood 60000\nfinish");
     let (lines, ended) = rest(&events);
     assert_eq!(ended.ending, Ending::Finished);
     assert_eq!(lines.len(), 5_001);
@@ -332,6 +332,91 @@ fn nothing_starts_without_go() {
     wait_for("the guard ends", || {
         recorded.state().unwrap() == State::Gone
     });
+}
+
+#[test]
+fn an_ended_guard_is_collected() {
+    let missing = Launch {
+        program: "/".into(),
+        args: Vec::new(),
+        env: Vec::new(),
+        folder: "/".into(),
+        stdin: None,
+    };
+    for go in [false, true] {
+        let waiting = Waiting::start(&guard()).unwrap();
+        let guard = waiting.recorded().group.to_string();
+        if go {
+            // The guard is gone before it hears anything, so saying go fails.
+            Command::new("/bin/kill")
+                .args(["-9", &guard])
+                .status()
+                .unwrap();
+            let recorded = waiting.recorded().clone();
+            wait_for("the guard ends", || {
+                recorded.state().unwrap() == State::Gone
+            });
+            let reader = Codex::installed("").reader();
+            assert!(waiting.go(&missing, reader).is_err());
+        } else {
+            drop(waiting);
+        }
+        // Also not as a zombie, which would keep its number until the Host ends.
+        let output = Command::new("/bin/ps")
+            .args(["-p", &guard, "-o", "stat="])
+            .output();
+        assert_eq!(
+            String::from_utf8_lossy(&output.unwrap().stdout),
+            "",
+            "go: {go}"
+        );
+    }
+}
+
+#[test]
+fn a_long_last_answer_is_read_to_its_end() {
+    let stage = Stage::new();
+    let (adapter, mut launch) = stage.prepare("");
+    // Leaves right after its last words, with a reader that is slower than it is.
+    launch.program = node();
+    let script = "const s = 'x'.repeat(4e6);\
+        process.stdout.write(JSON.stringify({kind:'said',text:s})+'\\n');\
+        for (let i = 0; i < 40; i++) process.stdout.write('y'.repeat(1e6)+'\\n');\
+        process.stdout.write(JSON.stringify({kind:'finished',text:''})+'\\n');";
+    launch.args = vec!["-e".into(), script.into()];
+    let waiting = Waiting::start(&guard()).unwrap();
+    let (_run, events) = waiting.go(&launch, adapter.reader()).unwrap();
+    let (lines, ended) = rest(&events);
+    assert_eq!(ended.ending, Ending::Finished);
+    assert_eq!(lines[0].0, LineKind::Said, "A long line was skipped");
+}
+
+#[test]
+fn a_number_in_another_group_is_not_ours() {
+    let mut stranger = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+    let pid = stranger.id();
+    let started = Command::new("/bin/ps")
+        .args(["-p", &pid.to_string(), "-o", "lstart="])
+        .env_clear()
+        .env("LC_ALL", "C")
+        .env("TZ", "UTC")
+        .output()
+        .unwrap();
+    let started = String::from_utf8_lossy(&started.stdout).into_owned();
+    let started: Vec<&str> = started.split_whitespace().collect();
+    // Same number, same second, but it does not lead a group of its own.
+    let recorded = Recorded {
+        group: pid,
+        started: started.join(" "),
+    };
+    assert_eq!(recorded.state().unwrap(), State::Reused);
+    stop_recorded(&recorded, SECOND).unwrap();
+    assert!(
+        stranger.try_wait().unwrap().is_none(),
+        "A stranger was stopped"
+    );
+    stranger.kill().unwrap();
+    stranger.wait().unwrap();
 }
 
 #[test]

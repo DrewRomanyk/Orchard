@@ -56,11 +56,13 @@ pub struct Stopped {
 impl Recorded {
     pub fn state(&self) -> io::Result<State> {
         let table = Table::read()?;
+        let members = table.members(self.group);
         Ok(match table.0.get(&self.group) {
-            Some(leader) if leader.started == self.started => State::Running,
-            Some(_) => State::Reused,
-            None if table.members(self.group).is_empty() => State::Gone,
-            None => State::Unsure,
+            Some(p) if p.group == self.group && p.started == self.started => State::Running,
+            // It leads a new group with this number, or none has this number any more.
+            Some(p) if p.group == self.group || members.is_empty() => State::Reused,
+            None if members.is_empty() => State::Gone,
+            _ => State::Unsure,
         })
     }
 }
