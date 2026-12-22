@@ -14,7 +14,7 @@ Drew has a decided design for how comments and checks from a GitHub pull request
 
 ## Scope
 
-A written recommendation only. No connection to GitHub, no code and no new account.
+One document with the recommendation, in docs. No connection to GitHub, no code and no new account.
 
 ## Approach
 

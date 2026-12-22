@@ -1,6 +1,6 @@
 # One request, several ways to present it
 
-Draft v0 · No live MCP endpoint or renderer. The [input schema](input.schema.json) describes agent-authored content. The [decision](decision.json) and [failed dispatch](failure.json) examples are fictional. Their IDs are placeholders within a simulated task.
+v0 · Workers call this through `orchard mcp`, one of their [tools](../worker-tools/README.md). It saves the files, asks and ends the run. This page is the whole design, and [what is built](#what-is-built) lists the difference. The [input schema](input.schema.json) describes agent-authored content. The [decision](decision.json) and [failed dispatch](failure.json) examples are fictional. Their IDs are placeholders within a simulated task.
 
 ## Agent and Host responsibilities
 
@@ -26,3 +26,10 @@ Default to plain text. An optional `textFormat` of `markdown` allows emphasis, l
 The text must suffice for a CLI or screen reader. Render proposal fields as inert content. The client may resolve a presentation reference to a versioned [A2UI surface](https://a2ui.org/concepts/catalogs/) from the same access scope. Validate that artifact separately against the negotiated renderer version. A restricted catalog alone is not enough, because A2UI lets a component name another catalog and passes unknown functions to the agent. Accept only what the [panel rules](../../docs/proposals/initiative-c/README.md#panels) allow. If unavailable, incompatible or denied, show the text. If required evidence is missing, withhold approval.
 
 Start with read-only comparison, timeline and evidence components. No remote code, external fetches, agent functions or action handlers in that surface. Keep identity, the requested scope and confirmation controls in trusted client UI. A generated label, link or [A2UI event](https://a2ui.org/concepts/actions-and-functions/) is never an approval. A future HTML exhibit belongs in an isolated viewer with no Host capabilities.
+
+## What is built
+
+- **Who gets it:** the project's Lead first, if there is one that may take it. The owner gets it otherwise, when the Lead passes it up, or after 15 minutes. There is no other backup, urgency or expiry.
+- **What it is about:** `subjectRevision` has to be the current approval, such as `publication-2`. `designRef.artifactRef` names a heading of the approved design, joined by hyphens. Its `revision` is not compared.
+- **An answer** counts only for the wording and the approval it was given for. It reaches the phase as a message and starts no worker. A permission is such a message too and opens nothing in the sandbox.
+- **Not built:** a renderer for `presentation`, Markdown for `textFormat`, checking or redacting `evidenceRefs`, and holding back a design decision without a `designRef`. The first two are ignored and the text is shown as it is. References are shown as words.

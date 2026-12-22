@@ -33,5 +33,16 @@
     { "name": "Write\u200f", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists." }
   ] } },
   { "why": "a name with a character nobody sees", "file": "workflow.json", "change": { "name": "Describe\u200b a release" } },
-  { "why": "a description with a hidden mark", "file": "pack.json", "change": { "description": "A\ufeff pack." } }
+  { "why": "a description with a hidden mark", "file": "pack.json", "change": { "description": "A\ufeff pack." } },
+  { "why": "earlier results that are null instead of absent", "file": "workflow.json", "change": { "phases": [
+    { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists.", "earlierResults": null }
+  ] } },
+  { "why": "one earlier result twice", "file": "workflow.json", "change": { "phases": [
+    { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists." },
+    { "name": "Read", "purpose": "Read it.", "readOnly": true, "skills": [], "proof": "It was read.", "earlierResults": ["Write", "Write"] }
+  ] } },
+  { "why": "an earlier result that is a number", "file": "workflow.json", "change": { "phases": [
+    { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists." },
+    { "name": "Read", "purpose": "Read it.", "readOnly": true, "skills": [], "proof": "It was read.", "earlierResults": [1] }
+  ] } }
 ]

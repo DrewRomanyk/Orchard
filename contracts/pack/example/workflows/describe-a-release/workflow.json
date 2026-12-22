@@ -9,6 +9,14 @@
       "readOnly": false,
       "skills": ["write-changelog"],
       "proof": "Every entry names the commit it describes, and every commit in the range is listed as described or as left out."
+    },
+    {
+      "name": "Read as a stranger",
+      "purpose": "Read only CHANGELOG.md, as someone who has the last release. Say what you would do before installing. Change nothing.",
+      "readOnly": true,
+      "skills": [],
+      "proof": "Each step such a reader would take, with the entry it comes from, and each question the notes leave open.",
+      "earlierResults": []
     }
   ]
 }

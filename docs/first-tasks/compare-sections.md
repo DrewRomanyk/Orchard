@@ -7,6 +7,7 @@ Orchard can tell for certain when an edit to an approved design touches only wor
 ## Acceptance
 
 - Each edit that the review on 2026-12-22 found is reported as protected: reordered sections, a heading ending in `#`, changed spaces inside code or at a line break, a changed link definition that a protected section uses, a heading inside a comment, list or quote, look-alike and styled headings, and a code block inside a list before a heading.
+- A changed Outcome is reported as protected, like the other six sections that the [pack contract](../../contracts/pack/README.md) names.
 - For ten thousand random edits to random documents, a change to any character that a reader of a protected section can see is never reported as unprotected.
 - A pure typo fix in a section named Notes is reported as unprotected.
 - Two texts of 2 MB each are compared within one second.
