@@ -649,7 +649,7 @@ fn antigravity_writes_nothing_that_it_takes_setup_from_at_any_depth() {
     }
     let at = |path: &str| write("write_file", "Path", work.join(path).to_str().unwrap());
     assert!(at("harmless/new/x") && at("file") && at("new/er/x") && at("a..b/..c"));
-    assert!(!at(&"x/".repeat(600)));
+    assert!(!at(&("x/".repeat(600) + "x")));
     for path in [
         "rules/x",
         "rules/new/x",
@@ -658,6 +658,8 @@ fn antigravity_writes_nothing_that_it_takes_setup_from_at_any_depth() {
         "hooks/",
         "hooks//",
         "hooks/.",
+        "plain//x",
+        "plain/",
         "plain/../rules/x",
         "missing/../rules/x",
         "harmless/../rules/x",
