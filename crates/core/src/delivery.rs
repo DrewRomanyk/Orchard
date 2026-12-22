@@ -1,5 +1,7 @@
 //! Which recorded changes a phase receives.
 
+use std::collections::BTreeMap;
+
 /// Recorded only when the Host reads a new head from the source.
 pub const HEAD_CHANGED: &str = "head_changed";
 /// Sent in place of missed changes when the Host cannot place a cursor.
@@ -55,6 +57,18 @@ pub struct Delivery {
     pub required: bool,
     /// The account that wrote it on that connection. Empty if there is none.
     pub author: String,
+    /// For an answer to a question.
+    pub chosen: Option<Chosen>,
+}
+
+/// Which option an answer chose. Two options can have the same label.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chosen {
+    /// Which wording of the question was answered, from 1.
+    pub wording: i64,
+    /// The option's ID and consequence, or neither for none of these.
+    pub response: Option<String>,
+    pub consequence: Option<String>,
 }
 
 /// One line of a digest. Only repeated results of the same check share a line.
@@ -74,19 +88,27 @@ pub struct Line {
     pub author: Option<String>,
     /// Oldest first, so "fail, then pass" stays visible.
     pub values: Vec<String>,
+    /// For an answer to a question.
+    pub chosen: Option<Chosen>,
 }
 
 pub fn digest(deliveries: &[Delivery]) -> Vec<Line> {
     let mut lines: Vec<(&Delivery, Vec<i64>, Vec<String>)> = Vec::new();
+    let mut checks = BTreeMap::new();
     for d in deliveries {
-        let line = lines.iter_mut().find(|(first, ..)| same_check(first, d));
-        match line {
-            Some((_, ids, values)) => {
-                ids.push(d.id);
-                values.push(d.value.clone());
-            }
-            None => lines.push((d, vec![d.id], vec![d.value.clone()])),
+        // An optional check, or one from another connection, never shares a required check's line.
+        let check = (&d.connection, &d.artifact, &d.revision, &d.key, d.required);
+        let next = lines.len();
+        let line = match d.kind == CHECK_CHANGED {
+            true => *checks.entry(check).or_insert(next),
+            false => next,
+        };
+        if line == next {
+            lines.push((d, Vec::new(), Vec::new()));
         }
+        let (_, ids, values) = &mut lines[line];
+        ids.push(d.id);
+        values.push(d.value.clone());
     }
     let lines = lines.into_iter();
     lines
@@ -100,17 +122,9 @@ pub fn digest(deliveries: &[Delivery]) -> Vec<Line> {
             required: first.required,
             author: (!FACTS.contains(&&*first.kind)).then(|| first.author.clone()),
             values,
+            chosen: first.chosen.clone(),
         })
         .collect()
-}
-
-/// An optional check, or one from another connection, never shares a required check's line.
-fn same_check(a: &Delivery, b: &Delivery) -> bool {
-    let check = |d: &Delivery| d.kind == CHECK_CHANGED;
-    check(a)
-        && check(b)
-        && (&a.connection, &a.artifact, &a.revision, &a.key, a.required)
-            == (&b.connection, &b.artifact, &b.revision, &b.key, b.required)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -237,6 +251,7 @@ mod tests {
             value: value.into(),
             required: true,
             author: String::new(),
+            chosen: None,
         }
     }
 

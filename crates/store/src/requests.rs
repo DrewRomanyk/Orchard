@@ -11,9 +11,10 @@ use crate::{
     commands::{Refusal, Tap, Tapped},
     events::HostEvent,
     leads::route_question,
+    results::outdate_proposal,
     runs::{Ending, close_run},
     values::{PhaseFacts, from_json, json, new_id},
-    workers::{Progress, Saving, Worker, save_in},
+    workers::{Progress, Saving, Worker, ended_with, save_in},
 };
 
 /// What a question says, as plain text or simple Markdown. A Lead can change all of it.
@@ -56,6 +57,7 @@ pub enum Asked {
 #[derive(Clone, Copy, Debug)]
 pub struct Choice<'a> {
     pub request: &'a str,
+    /// The question's, which also changes when someone else has it.
     pub version: i64,
     pub publication: i64,
     /// `None` means none of these, which needs a note.
@@ -67,7 +69,9 @@ pub struct Choice<'a> {
 pub struct Receipt {
     /// False for a Lead's interpretation, which decides nothing.
     pub decision: bool,
+    /// The question's version then, and which of its wordings that was.
     pub version: i64,
+    pub wording: i64,
     pub publication: i64,
     pub response: Option<String>,
     pub label: String,
@@ -120,7 +124,9 @@ impl Store {
         .bind(&content)
         .fetch_optional(&mut *tx)
         .await?;
-        if let Some(id) = before {
+        if let Some(id) = before
+            && ended_with(&mut tx, worker, saving).await?
+        {
             return Ok(Asked::Already(id));
         }
         let facts = PhaseFacts::read(&mut tx, space, phase).await?;
@@ -150,8 +156,8 @@ impl Store {
         .bind(&content)
         .execute(&mut *tx)
         .await?;
-        word(&mut tx, space, &id, 1, false, &asking.wording).await?;
-        route_question(&mut tx, space, &facts.project, &id, lead_policy).await?;
+        word(&mut tx, space, &id, (1, 1), false, &asking.wording).await?;
+        route_question(&mut tx, worker, &facts.project, &id, lead_policy).await?;
         close_run(&mut tx, worker, Ending::Asked, "", None).await?;
         tx.commit().await?;
         Ok(Asked::New(id))
@@ -197,6 +203,11 @@ pub(crate) struct Found {
     pub phase: String,
     pub project: String,
     pub question: Question,
+    /// The newest wording's number, and the question's version that it came with.
+    pub wording: i64,
+    pub worded_at: i64,
+    /// The Lead has had it for too long.
+    pub overdue: bool,
     pub lead_note: Option<String>,
 }
 
@@ -207,13 +218,14 @@ impl Found {
         request: &str,
     ) -> Result<Option<Self>> {
         let row = sqlx::query(
-            "SELECT r.*, t.project,
-            (SELECT max(version) FROM wordings w WHERE w.space=r.space AND w.request=r.id) version,
+            "SELECT r.*, t.project, w.number AS wording, w.version AS worded_at,
+            coalesce(r.lead_deadline<=unixepoch(),0) AS overdue,
             (SELECT max(number) FROM publications b WHERE b.space=r.space AND b.task=r.task) current,
             EXISTS (SELECT 1 FROM answers a WHERE a.space=r.space AND a.request=r.id
                 AND a.kind='decision') decided
             FROM requests r JOIN tasks t ON t.space=r.space AND t.id=r.task
-            WHERE r.space=? AND r.id=?",
+            JOIN wordings w ON w.space=r.space AND w.request=r.id
+            WHERE r.space=? AND r.id=? ORDER BY w.number DESC LIMIT 1",
         )
         .bind(space)
         .bind(request)
@@ -239,6 +251,9 @@ impl Found {
                 publication: row.try_get("publication")?,
                 current_publication: row.try_get("current")?,
             },
+            wording: row.try_get("wording")?,
+            worded_at: row.try_get("worded_at")?,
+            overdue: row.try_get("overdue")?,
             lead_note: row.try_get("lead_note")?,
         }))
     }
@@ -282,12 +297,12 @@ impl Said<'_> {
         }
         // A response counts only for the wording it was offered with.
         let label: Option<String> = sqlx::query_scalar(
-            "SELECT label FROM responses WHERE space=? AND id=? AND request=? AND version=?",
+            "SELECT label FROM responses WHERE space=? AND id=? AND request=? AND wording=?",
         )
         .bind(space)
         .bind(choice.response)
         .bind(choice.request)
-        .bind(choice.version)
+        .bind(found.wording)
         .fetch_optional(&mut *tx)
         .await?;
         let answer = Answer {
@@ -311,13 +326,14 @@ impl Said<'_> {
         }
         let label = label.unwrap_or_else(|| "None of these".into());
         sqlx::query(
-            "INSERT INTO answers(space,request,kind,version,publication,response,label,note,basis,by)
-            VALUES (?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO answers(space,request,kind,version,wording,publication,response,label,
+            note,basis,by) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         )
         .bind(space)
         .bind(choice.request)
         .bind(kind)
         .bind(choice.version)
+        .bind(found.wording)
         .bind(choice.publication)
         .bind(choice.response)
         .bind(&label)
@@ -331,7 +347,7 @@ impl Said<'_> {
             .bind(choice.request)
             .execute(&mut *tx)
             .await?;
-        let asked = wording(tx, space, choice.request, choice.version).await?;
+        let asked = wording(tx, space, choice.request, found.wording).await?;
         let mut words = label;
         if !note.is_empty() {
             words += &format!("\n\n{note}");
@@ -347,6 +363,9 @@ impl Said<'_> {
             value: &words,
             author: self.by,
         };
+        if decision {
+            outdate_proposal(tx, space, &found.phase).await?;
+        }
         message.send(tx, space, &found.phase).await?;
         let recorded = receipt(tx, space, choice.request, kind).await?;
         Ok(recorded.map_or(Answered::Missing, Answered::Recorded))
@@ -373,6 +392,7 @@ impl Receipt {
         Ok(Self {
             decision: row.try_get::<&str, _>("kind")? == "decision",
             version: row.try_get("version")?,
+            wording: row.try_get("wording")?,
             publication: row.try_get("publication")?,
             response: row.try_get("response")?,
             label: row.try_get("label")?,
@@ -399,16 +419,17 @@ pub(crate) async fn word(
     tx: &mut SqliteConnection,
     space: &str,
     request: &str,
-    version: i64,
+    (number, version): (i64, i64),
     by_lead: bool,
     wording: &Wording,
 ) -> Result<()> {
     sqlx::query(
-        "INSERT INTO wordings(space,request,version,by_lead,goal,situation,ask,safe_default,
-        recommendation,can_continue,attempts) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO wordings(space,request,number,version,by_lead,goal,situation,ask,safe_default,
+        recommendation,can_continue,attempts) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
     )
     .bind(space)
     .bind(request)
+    .bind(number)
     .bind(version)
     .bind(by_lead)
     .bind(&wording.goal)
@@ -423,13 +444,13 @@ pub(crate) async fn word(
     for (position, (label, consequence)) in (1..).zip(&wording.options) {
         let id = new_id(tx, "o").await?;
         sqlx::query(
-            "INSERT INTO responses(space,id,request,version,position,label,consequence)
+            "INSERT INTO responses(space,id,request,wording,position,label,consequence)
             VALUES (?,?,?,?,?,?,?)",
         )
         .bind(space)
         .bind(id)
         .bind(request)
-        .bind(version)
+        .bind(number)
         .bind(position)
         .bind(label)
         .bind(consequence)
@@ -443,21 +464,21 @@ pub(crate) async fn wording(
     tx: &mut SqliteConnection,
     space: &str,
     request: &str,
-    version: i64,
+    number: i64,
 ) -> Result<Wording> {
-    let row = sqlx::query("SELECT * FROM wordings WHERE space=? AND request=? AND version=?")
+    let row = sqlx::query("SELECT * FROM wordings WHERE space=? AND request=? AND number=?")
         .bind(space)
         .bind(request)
-        .bind(version)
+        .bind(number)
         .fetch_one(&mut *tx)
         .await?;
     let options = sqlx::query_as(
-        "SELECT label,consequence FROM responses WHERE space=? AND request=? AND version=?
+        "SELECT label,consequence FROM responses WHERE space=? AND request=? AND wording=?
         ORDER BY position",
     )
     .bind(space)
     .bind(request)
-    .bind(version)
+    .bind(number)
     .fetch_all(tx)
     .await?;
     Wording::from(&row, options)

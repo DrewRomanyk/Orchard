@@ -1,6 +1,9 @@
-//! Which sections of a design an edit touches. Protected ones always need the owner.
+//! Which sections of a design an edit touches. This informs the owner, who approves every edit.
+//!
+//! It must not authorize anything. Before a Lead may pass small edits because of what this says,
+//! it needs a review of its own.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A heading that contains one of these is protected, with everything below it.
 const PROTECTED: [&str; 6] = [
@@ -12,10 +15,13 @@ const PROTECTED: [&str; 6] = [
     "release",
 ];
 
+/// What Markdown skips around a line. Any other kind of space is text.
+const BLANK: [char; 2] = [' ', '\t'];
+
 /// Named for text that comes before every heading. Nobody said what it is, so it is protected.
 pub const BEFORE_HEADINGS: &str = "Before the first heading";
 
-/// Headings of the sections that changed, in the order of the document.
+/// Headings of the sections that changed or moved, in the order of the document.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Edit {
     pub protected: Vec<String>,
@@ -24,113 +30,94 @@ pub struct Edit {
 
 /// Compare two Markdown texts. `cited` holds the headings that recorded answers rely on.
 ///
-/// Only blank lines around a section and spaces at the end of a line are ignored. If the old
-/// text marks no protected section, nobody said which parts matter, so every change is protected.
+/// Only the kind of line end is ignored. If the old text marks no protected section, nobody said
+/// which parts matter, so every change is protected.
 ///
-/// This is not a full Markdown parser. A changed section it cannot read for certain, because of
-/// HTML or an unusual heading, is protected too.
+/// This reads plain headings, text and code blocks, and is not a Markdown parser. A section with
+/// anything else that could move a boundary is protected, and so is everything after it.
 pub fn compare(old: &str, new: &str, cited: &[String]) -> Edit {
     let (before, after) = (sections(old), sections(new));
-    let cited: Vec<String> = cited.iter().map(|heading| plain(heading)).collect();
-    let marked = before
-        .iter()
-        .any(|section| guard(&section.path, &[]).is_some());
+    let cited: BTreeSet<String> = cited.iter().map(|heading| plain(heading)).collect();
+    let none = BTreeSet::new();
+    let marked = before.iter().any(|s| guard(&s.path, &none).is_some());
     let (had, has) = (by_path(&before), by_path(&after));
+    let hidden = before.iter().chain(&after).any(|section| section.unclear);
+    let moved = moved(&before, &after, &had, &has);
+    let mut named = BTreeSet::new();
     let mut edit = Edit::default();
     for section in after.iter().chain(&before) {
-        if had.get(&section.key) == has.get(&section.key) {
+        let path = &section.path;
+        let versions = [had.get(path), has.get(path)];
+        if versions[0] == versions[1] && !moved.contains(path) {
             continue;
         }
-        let own = section.path.last().map_or(BEFORE_HEADINGS, String::as_str);
-        let (list, name) = match guard(&section.path, &cited) {
-            Some(heading) => (&mut edit.protected, heading),
-            None if !marked || unclear(&section.key, &had, &has) => (&mut edit.protected, own),
-            None => (&mut edit.other, own),
+        let own = path.last().map_or(BEFORE_HEADINGS, String::as_str);
+        // The other text can have it too, in a place where it could not be found.
+        let unclear = versions.into_iter().any(|version| match version {
+            Some(sections) => sections.iter().any(|section| section.unclear),
+            None => hidden,
+        });
+        let (protected, name) = match guard(path, &cited) {
+            Some(heading) => (true, heading),
+            None => (!marked || unclear || path.is_empty(), own),
         };
-        if !list.iter().any(|known| known == name) {
+        // Another section of the same name can belong in the other list.
+        if named.insert((protected, name)) {
+            let list = match protected {
+                true => &mut edit.protected,
+                false => &mut edit.other,
+            };
             list.push(name.into());
         }
     }
     edit
 }
 
-/// Deeper than any level Markdown has.
-const BELOW_ALL: usize = 7;
-
+#[derive(Debug)]
 struct Section {
-    /// Its heading and the ones above it, as written. Empty before the first heading.
+    /// Its heading and the ones above it. Empty before the first heading.
     path: Vec<String>,
-    /// The same without case and marks, so "**Scope**" and "Scope" are one section.
-    key: Vec<String>,
-    lines: Vec<String>,
+    body: Vec<String>,
+    /// Something in it or before it could mean that a reader sees other sections than these.
+    unclear: bool,
 }
 
-/// What a section says. Its heading is part of that, because "Limit -5" is not "Limit 5".
-#[derive(PartialEq, Eq)]
-struct Content<'a> {
-    heading: String,
-    body: &'a [String],
-}
-
-impl Section {
-    fn new(path: Vec<String>) -> Self {
-        Self {
-            key: path.iter().map(|heading| plain(heading)).collect(),
-            path,
-            lines: Vec::new(),
-        }
-    }
-
-    fn content(&self) -> Content<'_> {
-        let blank = |line: &&String| line.is_empty();
-        let start = self.lines.iter().take_while(blank).count();
-        let end = self.lines.iter().rev().take_while(blank).count();
-        let heading = self.path.last().map_or("", String::as_str);
-        Content {
-            heading: heading.replace(['*', '_', '`'], "").to_lowercase(),
-            body: self.lines.get(start..self.lines.len() - end).unwrap_or(&[]),
-        }
+/// Two sections say the same if their text is the same. Their headings are in the path.
+impl PartialEq for Section {
+    fn eq(&self, other: &Self) -> bool {
+        self.body == other.body
     }
 }
 
-type Found<'a> = BTreeMap<&'a Vec<String>, Vec<Content<'a>>>;
+type Found<'a> = BTreeMap<&'a Vec<String>, Vec<&'a Section>>;
 
 /// Sections with the same path stay apart, in order, so none can hide behind another.
 fn by_path(sections: &[Section]) -> Found<'_> {
     let mut found = Found::new();
     for section in sections {
-        let content = section.content();
-        // Text before the first heading counts only if there is any.
-        if !(section.path.is_empty() && content.body.is_empty()) {
-            found.entry(&section.key).or_default().push(content);
-        }
+        found.entry(&section.path).or_default().push(section);
     }
     found
 }
 
-/// True if a reader could see this section differently from how it was read here.
-fn unclear(key: &Vec<String>, had: &Found<'_>, has: &Found<'_>) -> bool {
-    let usual = |c: char| c.is_ascii_alphanumeric() || " .,:;'\"()/-+!?#".contains(c);
-    let mut sections = [had, has].into_iter().filter_map(|found| found.get(key));
-    key.is_empty()
-        || sections.any(|sections| {
-            sections.iter().any(|section| {
-                !section.heading.chars().all(usual)
-                    || section.body.iter().any(|line| has_html(line))
-            })
-        })
-}
-
-/// A tag or comment can hide text or start a section of its own.
-fn has_html(line: &str) -> bool {
-    let after = line.split('<').skip(1);
-    after
-        .filter_map(|rest| rest.chars().next())
-        .any(|c| c.is_ascii_alphabetic() || "/!?".contains(c))
+/// Sections that are in both texts, but not in the same order.
+fn moved<'a>(
+    before: &'a [Section],
+    after: &'a [Section],
+    had: &Found<'_>,
+    has: &Found<'_>,
+) -> BTreeSet<&'a Vec<String>> {
+    let paths = |sections: &'a [Section]| {
+        let paths = sections.iter().map(|section| &section.path);
+        paths.filter(|path| had.get(path).map(Vec::len) == has.get(path).map(Vec::len))
+    };
+    let places = paths(before).zip(paths(after));
+    let differ = places.filter(|(old, new)| old != new);
+    differ.flat_map(|(old, new)| [old, new]).collect()
 }
 
 /// The outermost heading that protects this section.
-fn guard<'a>(path: &'a [String], cited: &[String]) -> Option<&'a str> {
+fn guard<'a>(path: &'a [String], cited: &BTreeSet<String>) -> Option<&'a str> {
     let protects = |heading: &&String| {
         let words = plain(heading);
         cited.contains(&words)
@@ -152,93 +139,92 @@ fn plain(heading: &str) -> String {
 }
 
 fn sections(text: &str) -> Vec<Section> {
-    let mut found = vec![Section::new(Vec::new())];
+    let mut current = Section {
+        path: Vec::new(),
+        body: Vec::new(),
+        unclear: false,
+    };
+    let mut found = Vec::new();
     let mut above: Vec<(usize, String)> = Vec::new();
-    let mut fence: Option<(char, usize)> = None;
+    let mut fence: Option<&str> = None;
+    let mut after_text = false;
     // A carriage return alone also ends a line in Markdown.
-    for line in text.replace('\r', "\n").lines() {
-        let line = line.trim_end();
-        let current = found.last_mut().expect("starts with one");
-        if let Some((mark, length)) = fence {
-            let end = fence_of(line)
-                .is_some_and(|(m, n, rest)| m == mark && n >= length && rest.is_empty());
-            if end {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    for line in text.lines() {
+        if let Some(open) = fence {
+            let end = line.trim();
+            if end.starts_with(open) && end.chars().all(|c| open.starts_with(c)) {
                 fence = None;
+                // One that is indented or beside another kind of space may or may not close it.
+                current.unclear |= line.trim_end_matches(BLANK) != end;
             }
-            current.lines.push(line.into());
+        } else if let Some((level, heading)) = heading(line) {
+            above.retain(|(outer, _)| *outer < level);
+            above.push((level, heading.into()));
+            let next = Section {
+                path: above.iter().map(|(_, heading)| heading.clone()).collect(),
+                body: Vec::new(),
+                unclear: current.unclear || !is_usual(heading),
+            };
+            found.push(std::mem::replace(&mut current, next));
+            after_text = false;
             continue;
+        } else if let Some(open) = code(line) {
+            fence = Some(open);
+        } else {
+            current.unclear |= is_unusual(line, after_text);
         }
-        if let Some((mark, length, _)) = fence_of(line) {
-            fence = Some((mark, length));
-            current.lines.push(line.into());
-            continue;
-        }
-        let heading = match underline(line) {
-            Some(level) => take_underlined(&mut current.lines, level),
-            None => hashes(line),
-        };
-        let Some((level, heading)) = heading else {
-            current.lines.push(line.into());
-            continue;
-        };
-        above.retain(|(outer, _)| *outer < level);
-        above.push((level, heading.trim().into()));
-        let path = above.iter().map(|(_, heading)| heading.clone()).collect();
-        found.push(Section::new(path));
+        after_text = fence.is_none() && !line.trim_matches(BLANK).is_empty();
+        current.body.push(line.into());
     }
+    current.unclear |= fence.is_some();
+    found.push(current);
+    let empty = |s: &Section| {
+        s.path.is_empty()
+            && s.body
+                .iter()
+                .all(|line| line.trim_matches(BLANK).is_empty())
+    };
+    found.retain(|section| !empty(section));
     found
 }
 
-/// Up to three spaces may come before a block mark. More make it code.
-fn unindented(line: &str) -> Option<&str> {
-    let text = line.trim_start_matches(' ');
-    (line.len() - text.len() <= 3).then_some(text)
+/// The level and text of a heading in its plainest form, `## Like this`.
+fn heading(line: &str) -> Option<(usize, &str)> {
+    let rest = line.trim_start_matches('#');
+    let level = line.len() - rest.len();
+    let text = rest.strip_prefix(' ')?;
+    (1..=6).contains(&level).then_some((level, text))
 }
 
-/// The mark and length of a code fence, and what follows it.
-fn fence_of(line: &str) -> Option<(char, usize, &str)> {
-    let text = unindented(line)?;
-    let mark = text.chars().next().filter(|c| ['`', '~'].contains(c))?;
-    let rest = text.trim_start_matches(mark);
-    let length = text.len() - rest.len();
-    let opens = length >= 3 && !(mark == '`' && rest.contains('`'));
-    opens.then_some((mark, length, rest.trim()))
+/// Letters that look alike, styles, links and entities can all make a heading read as another.
+fn is_usual(heading: &str) -> bool {
+    let usual = |c: char| c.is_ascii_alphanumeric() || " .,:;'\"()/-+!?".contains(c);
+    heading.chars().all(usual)
 }
 
-fn hashes(line: &str) -> Option<(usize, String)> {
-    let text = unindented(line)?;
-    let rest = text.trim_start_matches('#');
-    let level = text.len() - rest.len();
-    let is_heading = (1..=6).contains(&level) && (rest.is_empty() || rest.starts_with([' ', '\t']));
-    is_heading.then(|| (level, rest.trim().trim_end_matches('#').trim().into()))
+/// The mark that opens a code block at the start of a line.
+fn code(line: &str) -> Option<&str> {
+    let mark = line.chars().next().filter(|c| ['`', '~'].contains(c))?;
+    let rest = line.trim_start_matches(mark);
+    let open = &line[..line.len() - rest.len()];
+    (open.len() >= 3 && !rest.contains('`')).then_some(open)
 }
 
-/// Turn the line above an underline into a heading, unless there is no text there.
-///
-/// After a list or in the middle of a paragraph, the same line can be a rule instead. Then the
-/// heading goes below the current one, so whatever protects this place still does.
-fn take_underlined(lines: &mut Vec<String>, level: usize) -> Option<(usize, String)> {
-    let text = lines.pop_if(|text| !text.is_empty())?;
-    let starts_block = lines.last().is_none_or(String::is_empty);
-    let is_plain =
-        text.starts_with(|c: char| c.is_alphabetic() || c == '*' && !text[1..].starts_with(' '));
-    let level = if starts_block && is_plain {
-        level
-    } else {
-        BELOW_ALL
-    };
-    Some((level, text))
-}
-
-/// A line of `=` or `-`, and the level it gives the line above it.
-fn underline(line: &str) -> Option<usize> {
-    let text = unindented(line)?;
-    let only = |mark: char| !text.is_empty() && text.chars().all(|c| c == mark);
-    if only('=') {
-        Some(1)
-    } else {
-        only('-').then_some(2)
-    }
+/// A line that could start, end or hide a section for a reader: HTML, a reference, an underlined
+/// heading, or a heading or code block that is indented or in a list or quote.
+fn is_unusual(line: &str, after_text: bool) -> bool {
+    let inner = line.trim_start_matches(|c: char| {
+        c.is_whitespace() || c.is_ascii_digit() || ">-*+.)".contains(c)
+    });
+    let rule = line.trim_matches(|c: char| c.is_whitespace() || c == '>');
+    let only = |mark: char| !rule.is_empty() && rule.chars().all(|c| c == mark);
+    line.contains('<')
+        || line.contains("]:")
+        || ["#", "```", "~~~"]
+            .iter()
+            .any(|mark| inner.starts_with(mark))
+        || (after_text && (only('=') || only('-')))
 }
 
 #[cfg(test)]
@@ -289,21 +275,40 @@ mod tests {
     }
 
     #[test]
-    fn only_layout_is_ignored() {
+    fn only_the_kind_of_line_end_is_ignored() {
         for same in [
-            DESIGN.replace("\n\n", "\n\n\n"),
-            DESIGN.replace("only.", "only.  "),
-            DESIGN.replace("\n", "\r\n"),
-            DESIGN.replace("## Scope", "## **SCOPE** ##"),
+            DESIGN.replace('\n', "\r\n"),
+            DESIGN.replace('\n', "\r"),
+            format!("\n{DESIGN}"),
         ] {
-            assert_eq!(edit(DESIGN, &same), (vec![], vec![]), "{same}");
+            assert_eq!(edit(DESIGN, &same), (vec![], vec![]), "{same:?}");
         }
-        let (protected, _) = change("- Snoozed stays", "    - Snoozed stays");
-        assert_eq!(
-            protected,
-            ["Acceptance"],
-            "an indent can change the meaning"
+        for (from, to) in [
+            ("only.", "only.  "),
+            ("only.", "only.\n"),
+            ("Inbox only.", "    Inbox only."),
+            ("## Scope", "## SCOPE"),
+        ] {
+            assert_eq!(change(from, to).1, names(&[]), "{to:?}");
+            assert!(!change(from, to).0.is_empty(), "{to:?}");
+        }
+    }
+
+    #[test]
+    fn a_section_that_moved_is_named() {
+        let (scope, release) = ("# Scope\nA\n", "# Release\nB\n");
+        let (one, two) = (
+            format!("{scope}{release}# Notes\nC\n"),
+            format!("{release}{scope}# Notes\nC\n"),
         );
+        assert_eq!(edit(&one, &two), (names(&["Release", "Scope"]), names(&[])));
+        let twice = format!("{scope}# One\nA\n# Two\nB\n");
+        let turned = format!("{scope}# Two\nB\n# One\nA\n");
+        assert_eq!(edit(&twice, &turned), (names(&[]), names(&["Two", "One"])));
+        let added = format!("# New\nN\n{twice}");
+        assert_eq!(edit(&twice, &added), (names(&[]), names(&["New"])));
+        let again = format!("# One\nA\n{twice}");
+        assert_eq!(edit(&twice, &again), (names(&[]), names(&["One"])));
     }
 
     #[test]
@@ -330,37 +335,84 @@ mod tests {
 
     #[test]
     fn a_second_section_of_the_same_name_cannot_hide_a_change() {
-        let twice = format!("{DESIGN}\n## Scope\n\nEverything.\n");
+        let twice = format!("{DESIGN}## Scope\n\nEverything.\n");
         assert_eq!(edit(DESIGN, &twice), (names(&["Scope"]), names(&[])));
         let changed = twice.replace("Everything.", "Everything and more.");
         assert_eq!(edit(&twice, &changed), (names(&["Scope"]), names(&[])));
     }
 
     #[test]
-    fn a_heading_in_any_form_is_a_heading_and_code_is_not() {
-        let underlined = DESIGN.replace("## Scope", "Scope\n---");
-        assert_eq!(edit(DESIGN, &underlined), (vec![], vec![]));
-        let changed = underlined.replace("Inbox only.", "All.");
-        assert_eq!(edit(&underlined, &changed), (names(&["Scope"]), names(&[])));
-
+    fn a_heading_inside_code_is_not_one() {
         for (open, close) in [("```", "```"), ("~~~~ text", "~~~~~")] {
             let code = format!("{open}\n## Approach\n~~~\n{close}\n\nInbox only.");
             let fenced = DESIGN.replace("Inbox only.", &code);
             let changed = fenced.replace("Inbox only.", "All.");
-            let (protected, other) = edit(&fenced, &changed);
-            assert_eq!(
-                (protected, other),
-                (names(&["Scope"]), names(&[])),
-                "{open}"
-            );
+            assert_eq!(edit(&fenced, &changed), (names(&["Scope"]), names(&[])));
+            let changed = fenced.replace("A timer.", "A job.");
+            assert_eq!(edit(&fenced, &changed), (names(&[]), names(&["Approach"])));
         }
-        let ruled = DESIGN.replace("Inbox only.", "\n---\nInbox only.");
-        let changed = ruled.replace("Inbox only.", "All.");
-        assert_eq!(
-            edit(&ruled, &changed).0,
-            ["Scope"],
-            "a rule is not a heading"
-        );
+        let ruled = DESIGN.replace("Inbox only.", "Inbox only.\n\n---\n\n- One\n- Two");
+        let changed = ruled.replace("A timer.", "A job.");
+        assert_eq!(edit(&ruled, &changed), (names(&[]), names(&["Approach"])));
+    }
+
+    #[test]
+    fn everything_after_what_it_cannot_read_is_protected() {
+        for strange in [
+            "Text <!-- hidden",
+            "<details>",
+            "[link]: https://example.com",
+            "- item\n  # Heading",
+            "> # Heading",
+            "1. # Heading",
+            " # Heading",
+            "    # Heading",
+            "#Heading",
+            "####### Heading",
+            "Heading\n---",
+            "Heading\n===",
+            "> Heading\n> ---",
+            "> Heading\n> ===",
+            "- > Heading\n  > ---",
+            "\u{a0}\n---",
+            "- ```\n  ```",
+            "```\n```\u{a0}\n```\n```",
+            "```\n\u{a0}```\n```\n```",
+            "```",
+            "```\n  ```",
+            "``` a ` b",
+            "``` a ` b\n```",
+            "## S\u{200b}cope",
+            "## S\u{441}ope",
+            "## Acc**ept**ance",
+            "## Scop&#101;",
+            "## Notes ##",
+            "##\tNotes",
+        ] {
+            let old = format!("# Scope\nOK\n# One\nA\n# Two\n{strange}\n# Three\nB\n");
+            let (before, after) = (old.replace("\nA", "\nC"), old.replace("\nB", "\nC"));
+            assert_eq!(edit(&old, &before), (names(&[]), names(&["One"])));
+            assert_eq!(edit(&old, &after).1, names(&[]), "{strange:?}");
+            assert_eq!(edit(&old, &after).0.len(), 1, "{strange:?}");
+            let without = old.replace(strange, "Plain");
+            for (one, other) in [(&old, &without), (&without, &old)] {
+                // Without a heading its place is known: the text goes to the readable part above it.
+                let known: &[&str] = match strange.starts_with("## ") {
+                    true => &["Two"],
+                    false => &[],
+                };
+                let (protected, others) = edit(one, other);
+                assert!(!protected.is_empty(), "{strange:?}");
+                assert_eq!(others, known, "{strange:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_readable_section_does_not_hide_an_unreadable_one_of_the_same_name() {
+        let old = "# Scope\nOK\n# One\n## Risks\nA\n# Two\n<br>\n## Risks\nB\n";
+        let new = old.replace("\nA", "\nC").replace("\nB", "\nC");
+        assert_eq!(edit(old, &new), (names(&["Risks"]), names(&["Risks"])));
     }
 
     #[test]
@@ -375,26 +427,6 @@ mod tests {
         assert_eq!(edit(unmarked, &changed), (names(&["Notes"]), names(&[])));
         assert_eq!(edit("", "x"), (names(&[BEFORE_HEADINGS]), names(&[])));
         assert_eq!(edit("", ""), (vec![], vec![]));
-    }
-
-    #[test]
-    fn a_section_that_may_look_different_to_a_reader_is_protected() {
-        // Everything between the marks would disappear, although only two sections change.
-        let hidden = DESIGN.replace("A timer.", "A timer. <!--") + "\n## After\n\n-->\n";
-        assert_eq!(edit(DESIGN, &hidden).0, ["Approach"]);
-        for heading in [
-            "Scop&#101;",
-            "S\u{200b}cope",
-            "Sсope",
-            "<b>Sco</b>pe",
-            "Sco\\pe",
-        ] {
-            let disguised = DESIGN.replace("## Approach", &format!("## {heading}"));
-            let changed = disguised.replace("A timer.", "A cron job.");
-            assert_eq!(edit(&disguised, &changed), (names(&[heading]), names(&[])));
-        }
-        let returned = DESIGN.replace("A timer.", "A timer.\r\r## Money\r\r5");
-        assert_eq!(edit(DESIGN, &returned), (names(&["Money"]), names(&[])));
     }
 
     #[test]

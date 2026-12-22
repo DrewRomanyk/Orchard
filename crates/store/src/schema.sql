@@ -162,7 +162,8 @@ CREATE TABLE IF NOT EXISTS publications (
     FOREIGN KEY (space, task, revision) REFERENCES revisions (space, task, number)
 ) STRICT;
 
--- A phase has one worker. A fenced worker keeps its place until someone replaces it.
+-- A phase has one worker. A fenced worker keeps its place until someone replaces it. `automatic`
+-- means that Orchard started it by itself, without a tap of the owner.
 CREATE TABLE IF NOT EXISTS workers (
     space TEXT NOT NULL,
     phase TEXT NOT NULL,
@@ -271,7 +272,8 @@ GROUP BY h.space, h.artifact;
 
 -- What a worker ran on and how that ended. `base` is the commit it started from. The process is
 -- recorded before it is told to go. `aside_files` is NULL until the Host has looked for edits
--- after the last save, and 0 if there were none. `publication` is 0 for a Lead.
+-- after the last save, and 0 if there were none. `publication` is 0 for a Lead. `owner_stopped` is
+-- set with the tap, so whatever is reported later cannot turn it into another ending.
 CREATE TABLE IF NOT EXISTS runs (
     space TEXT NOT NULL,
     phase TEXT NOT NULL,
@@ -287,6 +289,7 @@ CREATE TABLE IF NOT EXISTS runs (
     detail TEXT NOT NULL DEFAULT '',
     -- When a usage limit resets, in Unix seconds.
     limited_until INTEGER,
+    owner_stopped INTEGER NOT NULL DEFAULT 0 CHECK (owner_stopped IN (0, 1)),
     aside_files INTEGER CHECK (aside_files >= 0),
     aside_ref TEXT,
     PRIMARY KEY (space, phase, generation),
@@ -336,7 +339,8 @@ CREATE TABLE IF NOT EXISTS checks (
     FOREIGN KEY (space, project) REFERENCES projects (space, id)
 ) STRICT;
 
--- `superseded` means that this phase or an earlier one was reopened after it.
+-- `superseded` means that this phase or an earlier one was reopened after it, or that the owner
+-- told the phase something before deciding it. The next worker proposes again.
 CREATE TABLE IF NOT EXISTS results (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -367,8 +371,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_accepted ON results (space, phase)
 WHERE decision = 'accepted' AND superseded = 0;
 
 -- A question keeps its kind, scope and approval whatever the Lead does to its wording.
--- `content` is everything the worker wrote. `owner_because` says in plain words why the Lead is
--- not answering it. `closed_by` is the approval that closed it.
+-- `content` is everything the worker wrote. `version` goes up when its wording changes or someone
+-- else has it, so an old screen matches nothing. `lead_by_owner` means that the owner asked the
+-- Lead. `owner_because` says in plain words why the Lead is not answering it. `closed_by` is the
+-- approval that closed it. Without one, earlier work was reopened.
 CREATE TABLE IF NOT EXISTS requests (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -381,10 +387,12 @@ CREATE TABLE IF NOT EXISTS requests (
     requested_scope TEXT,
     section TEXT,
     content TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
     state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'answered', 'closed')),
     closed_by INTEGER,
     with_lead INTEGER NOT NULL CHECK (with_lead IN (0, 1)),
     lead_deadline INTEGER,
+    lead_by_owner INTEGER NOT NULL DEFAULT 0 CHECK (lead_by_owner IN (0, 1)),
     owner_because TEXT,
     lead_note TEXT,
     asked_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
@@ -393,17 +401,19 @@ CREATE TABLE IF NOT EXISTS requests (
     UNIQUE (space, phase, generation),
     FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation),
     FOREIGN KEY (space, task, publication) REFERENCES publications (space, task, number),
-    CHECK ((state = 'closed') = (closed_by IS NOT NULL)),
+    CHECK (state = 'closed' OR closed_by IS NULL),
     CHECK (with_lead = 0 OR lead_deadline IS NOT NULL)
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS requests_by_task ON requests (space, task);
 
--- Old wordings stay, because an answer or a screen may still refer to them.
+-- Old wordings stay, because an answer may still refer to them. `version` is the question's version
+-- that this wording came with.
 CREATE TABLE IF NOT EXISTS wordings (
     space TEXT NOT NULL,
     request TEXT NOT NULL,
-    version INTEGER NOT NULL CHECK (version > 0),
+    number INTEGER NOT NULL CHECK (number > 0),
+    version INTEGER NOT NULL,
     by_lead INTEGER NOT NULL CHECK (by_lead IN (0, 1)),
     goal TEXT NOT NULL,
     situation TEXT NOT NULL,
@@ -412,7 +422,7 @@ CREATE TABLE IF NOT EXISTS wordings (
     recommendation TEXT,
     can_continue TEXT,
     attempts TEXT NOT NULL CHECK (json_valid(attempts)),
-    PRIMARY KEY (space, request, version),
+    PRIMARY KEY (space, request, number),
     FOREIGN KEY (space, request) REFERENCES requests (space, id)
 ) STRICT;
 
@@ -420,13 +430,13 @@ CREATE TABLE IF NOT EXISTS responses (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
     request TEXT NOT NULL,
-    version INTEGER NOT NULL,
+    wording INTEGER NOT NULL,
     position INTEGER NOT NULL,
     label TEXT NOT NULL,
     consequence TEXT NOT NULL,
     PRIMARY KEY (space, id),
-    UNIQUE (space, request, version, position),
-    FOREIGN KEY (space, request, version) REFERENCES wordings (space, request, version)
+    UNIQUE (space, request, wording, position),
+    FOREIGN KEY (space, request, wording) REFERENCES wordings (space, request, number)
 ) STRICT;
 
 -- An interpretation is the Lead's and decides nothing. A decision is the owner's. If the owner
@@ -436,6 +446,7 @@ CREATE TABLE IF NOT EXISTS answers (
     request TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('decision', 'interpretation')),
     version INTEGER NOT NULL,
+    wording INTEGER NOT NULL,
     publication INTEGER NOT NULL,
     response TEXT,
     label TEXT NOT NULL,
@@ -444,7 +455,7 @@ CREATE TABLE IF NOT EXISTS answers (
     by TEXT NOT NULL,
     at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     PRIMARY KEY (space, request, kind),
-    FOREIGN KEY (space, request, version) REFERENCES wordings (space, request, version),
+    FOREIGN KEY (space, request, wording) REFERENCES wordings (space, request, number),
     FOREIGN KEY (space, response) REFERENCES responses (space, id),
     CHECK (response IS NOT NULL OR note <> ''),
     CHECK ((kind = 'interpretation') = (basis <> ''))
@@ -479,7 +490,8 @@ SELECT s.* FROM saves s JOIN phases p ON p.space = s.space AND p.id = s.phase
 WHERE s.generation > p.redo_after;
 
 -- What the rules need to know about each phase, from one moment. `base` is the commit the
--- previous phase was accepted at. `save` and `files` are the latest save that counts.
+-- previous phase was accepted at. `save` and `files` are the latest save that counts, and
+-- `started_from` is where the work that counts began.
 CREATE VIEW IF NOT EXISTS phase_facts AS
 SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
     (SELECT coalesce(max(b.number), 0) FROM publications b
@@ -495,6 +507,8 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
         WHERE s.space = p.space AND s.phase = p.id) AS save,
     (SELECT s.files FROM current_saves s WHERE s.space = p.space AND s.phase = p.id
         ORDER BY s.number DESC LIMIT 1) AS files,
+    (SELECT n.base FROM runs n WHERE n.space = p.space AND n.phase = p.id
+        AND n.generation > p.redo_after ORDER BY n.generation LIMIT 1) AS started_from,
     EXISTS (SELECT 1 FROM results r WHERE r.space = p.space AND r.phase = p.id
         AND r.decision = 'accepted' AND r.superseded = 0) AS accepted,
     EXISTS (SELECT 1 FROM results r WHERE r.space = p.space AND r.phase = p.id

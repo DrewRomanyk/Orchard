@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::delivery::{
-    Content, Delivery, HEAD_CHANGED, Interest, RESYNC, addressed, host_only, is_result,
+    Chosen, Content, Delivery, HEAD_CHANGED, Interest, RESYNC, addressed, host_only, is_result,
 };
 use sqlx::{Executor, Result, Row, Sqlite, SqliteConnection};
 
@@ -283,8 +283,11 @@ pub(crate) async fn deliveries(
     generation: Option<i64>,
 ) -> Result<Vec<Delivery>> {
     let rows = sqlx::query(
-        "SELECT d.id,e.connection,e.artifact,e.kind,e.revision,e.key,e.value,e.required,e.author
-        FROM deliveries d JOIN events e USING(space,seq)
+        "SELECT d.id,e.connection,e.artifact,e.kind,e.revision,e.key,e.value,e.required,e.author,
+        a.wording,a.response,o.consequence FROM deliveries d JOIN events e USING(space,seq)
+        LEFT JOIN answers a ON e.connection IS NULL AND a.space=d.space AND a.request=e.artifact
+            AND a.kind=e.kind
+        LEFT JOIN responses o ON o.space=a.space AND o.id=a.response
         WHERE d.space=? AND d.phase=? AND d.state=? AND d.generation IS ? ORDER BY d.seq",
     )
     .bind(space)
@@ -305,6 +308,14 @@ pub(crate) async fn deliveries(
                 value: row.try_get("value")?,
                 required: row.try_get("required")?,
                 author: row.try_get("author")?,
+                chosen: match row.try_get("wording")? {
+                    Some(wording) => Some(Chosen {
+                        wording,
+                        response: row.try_get("response")?,
+                        consequence: row.try_get("consequence")?,
+                    }),
+                    None => None,
+                },
             })
         })
         .collect()

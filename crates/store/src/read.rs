@@ -49,7 +49,7 @@ pub struct ProjectView {
 pub enum LeadStatus {
     Idle,
     Working,
-    /// Its last run did not end normally, or a usage limit has not reset.
+    /// Its last run did not end normally. It runs again only when the owner asks it.
     Stopped,
 }
 
@@ -84,6 +84,8 @@ pub struct RunView {
     pub set_aside: Option<SetAside>,
     /// Nothing of it is running, as the Host confirmed.
     pub stopped: bool,
+    /// Orchard started it by itself, and not the owner. So far only a Lead can start that way.
+    pub automatic: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -205,6 +207,8 @@ pub struct SaveView {
 pub struct CheckView {
     pub name: String,
     pub state: CheckState,
+    /// How often it ran on this save.
+    pub attempt: i64,
     pub output: String,
 }
 
@@ -234,7 +238,8 @@ pub struct MessageView {
 /// A question as its worker or the Lead put it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Worded {
-    pub version: i64,
+    /// Counts the wordings from 1. Not the question's version.
+    pub number: i64,
     pub by_lead: bool,
     pub wording: Wording,
     /// The response ID of each option, in the same order.
@@ -249,6 +254,9 @@ pub struct RequestView {
     pub phase: String,
     pub kind: Kind,
     pub state: State,
+    /// Goes up when the wording changes or someone else has the question. Every action on it
+    /// names this.
+    pub version: i64,
     pub with_lead: bool,
     /// The Lead's words when it passed the question up.
     pub lead_note: Option<String>,
@@ -262,13 +270,14 @@ pub struct RequestView {
     /// The worker's.
     pub account: String,
     pub asked_at: String,
-    /// The newest wording. The version is also how many there are.
+    /// The newest wording. Its number is also how many there are.
     pub worded: Worded,
     /// The owner's answer. It holds whatever the Lead said.
     pub decision: Option<Receipt>,
     /// The Lead's answer, also after the owner replaced it. It decides nothing.
     pub interpretation: Option<Receipt>,
-    /// The approval that closed it.
+    /// The approval that closed it. A closed question without one was about work that ended when
+    /// an earlier phase was reopened.
     pub closed_by: Option<i64>,
 }
 
@@ -292,7 +301,7 @@ pub struct Place {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Repair {
     pub workers: Vec<Loose>,
-    /// Checks that wait or were running on the current save of an unfinished phase.
+    /// Checks that wait or were running on the current save of a phase, accepted or not.
     pub checks: Vec<LooseCheck>,
     /// The commit each phase's branch has to point at, by phase.
     pub branches: Vec<(String, String)>,
@@ -504,7 +513,8 @@ impl Store {
 
     /// Everything a restarted Host has to settle in this space. It starts no worker by itself.
     pub async fn repair(&self, space: &str) -> Result<Repair> {
-        let mut tx = self.0.begin().await?;
+        // As in `holder`, wait for a cancelled call whose commit is still running.
+        let mut tx = self.write().await?;
         let rows = sqlx::query(
             "SELECT w.*, r.process_group, r.process_started, r.ending IS NOT NULL AS ended,
             r.aside_files IS NOT NULL AS edits_kept
@@ -538,7 +548,7 @@ impl Store {
         let checks: Vec<(String, String, String)> = sqlx::query_as(
             "SELECT DISTINCT c.project, c.files, c.name FROM checks c JOIN phase_facts f
             ON f.space=c.space AND f.project=c.project AND f.files=c.files
-            WHERE c.space=? AND c.state IN ('waiting','running') AND f.accepted=0
+            WHERE c.space=? AND c.state IN ('waiting','running')
             ORDER BY c.rowid",
         )
         .bind(space)
@@ -658,7 +668,7 @@ async fn lead(
     };
     let skip = lead.may_take(tx, open, lead.questions).await?.err();
     let run = sqlx::query(
-        "SELECT r.*, 0 AS revision, w.stopped
+        "SELECT r.*, 0 AS revision, w.stopped, w.automatic
         FROM runs r JOIN workers w USING(space,phase,generation)
         WHERE space=? AND phase=? ORDER BY generation DESC LIMIT 1",
     )
@@ -671,7 +681,7 @@ async fn lead(
         status: match lead.last {
             LastRun::Working => LeadStatus::Working,
             LastRun::Never | LastRun::Finished => LeadStatus::Idle,
-            LastRun::Limited | LastRun::Failed { .. } => LeadStatus::Stopped,
+            LastRun::Limited { .. } | LastRun::Failed { .. } => LeadStatus::Stopped,
         },
         run: run.as_ref().map(RunView::from).transpose()?,
         left: (QUESTIONS - lead.questions).max(0),
@@ -701,6 +711,7 @@ impl RunView {
                 .zip(files)
                 .map(|(reference, files)| SetAside { reference, files }),
             stopped: row.try_get("stopped")?,
+            automatic: row.try_get("automatic")?,
         })
     }
 }
@@ -789,7 +800,7 @@ async fn phase_summaries(
     task: Option<&str>,
 ) -> Result<BTreeMap<String, Vec<PhaseSummary>>> {
     let rows = sqlx::query(
-        "SELECT r.*, b.revision, w.stopped
+        "SELECT r.*, b.revision, w.stopped, w.automatic
         FROM runs r JOIN workers w USING(space,phase,generation)
         JOIN phases p ON p.space=r.space AND p.id=r.phase
         JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
@@ -896,6 +907,7 @@ async fn requests(
                 "answered" => State::Interpreted,
                 _ => State::Closed,
             },
+            version: row.try_get("version")?,
             with_lead: row.try_get("with_lead")?,
             lead_note: row.try_get("lead_note")?,
             owner_because: row.try_get("owner_because")?,
@@ -936,7 +948,7 @@ async fn worded(
     type Offered = (Vec<String>, Vec<(String, String)>);
     let mut offered: BTreeMap<(String, i64), Offered> = BTreeMap::new();
     for row in &rows {
-        let wording = (row.try_get("request")?, row.try_get("version")?);
+        let wording = (row.try_get("request")?, row.try_get("wording")?);
         let (ids, options) = offered.entry(wording).or_default();
         ids.push(row.try_get("id")?);
         options.push((row.try_get("label")?, row.try_get("consequence")?));
@@ -944,7 +956,7 @@ async fn worded(
     let rows = sqlx::query(
         "SELECT w.* FROM wordings w JOIN requests r ON r.space=w.space AND r.id=w.request
         WHERE r.space=?1 AND (?2 IS NULL OR r.task=?2) AND (?3 IS NULL OR r.id=?3)
-        ORDER BY w.version",
+        ORDER BY w.number",
     )
     .bind(space)
     .bind(task)
@@ -954,12 +966,12 @@ async fn worded(
     let mut found: BTreeMap<String, Vec<Worded>> = BTreeMap::new();
     for row in &rows {
         let request: String = row.try_get("request")?;
-        let version = row.try_get("version")?;
+        let number = row.try_get("number")?;
         let (responses, options) = offered
-            .remove(&(request.clone(), version))
+            .remove(&(request.clone(), number))
             .unwrap_or_default();
         found.entry(request).or_default().push(Worded {
-            version,
+            number,
             by_lead: row.try_get("by_lead")?,
             wording: Wording::from(row, options)?,
             responses,
@@ -990,13 +1002,14 @@ async fn by_phase<T>(
     Ok(found)
 }
 
-const RUNS: &str = "SELECT r.*, b.revision, w.stopped
+const RUNS: &str = "SELECT r.*, b.revision, w.stopped, w.automatic
     FROM runs r JOIN workers w USING(space,phase,generation)
     JOIN phases p ON p.space=r.space AND p.id=r.phase
     JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
     WHERE r.space=?1 AND p.task=?2 ORDER BY r.generation DESC";
 
-const CHECKS: &str = "SELECT f.phase, json_extract(c.value,'$[0]') AS name, k.state, k.output
+const CHECKS: &str = "SELECT f.phase, json_extract(c.value,'$[0]') AS name, k.state, k.output,
+    coalesce(k.attempt,0) AS attempt
     FROM phase_facts f JOIN projects j ON j.space=f.space AND j.id=f.project,
     json_each(j.checks) c LEFT JOIN checks k ON k.space=f.space AND k.project=f.project
         AND k.files=f.files AND k.name=json_extract(c.value,'$[0]')
@@ -1025,8 +1038,6 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
         w.state='fenced' AS fenced, w.own_logins, w.stopped, w.reviewed_by IS NOT NULL AS reviewed,
         w.automatic, r.process_group IS NOT NULL AS had_process,
         r.aside_files IS NOT NULL AS edits_kept,
-        (SELECT n.base FROM runs n WHERE n.space=f.space AND n.phase=f.phase
-            AND n.generation>f.redo_after ORDER BY n.generation LIMIT 1) AS started_from,
         EXISTS (SELECT 1 FROM actions a WHERE a.space=f.space AND a.phase=f.phase
             AND a.state='sent') AS unknown_outcome
         FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
@@ -1048,13 +1059,12 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
         };
         // A result or a question waits for the owner, not for another worker.
         let old = old.filter(|_| matches!(facts.status, Status::Stopped | Status::Continue));
-        let started_from: Option<String> = row.try_get("started_from")?;
         Ok(PhaseView {
             purpose: row.try_get("purpose")?,
             proof: row.try_get("proof")?,
             read_only: row.try_get("read_only")?,
             skills: from_json(row.try_get("skills")?)?,
-            base: started_from.or(facts.base),
+            base: facts.started_from,
             needs_review: old.is_some_and(|old| old.own_logins && !old.reviewed),
             blocked: old.and_then(|old| {
                 let reviewed = Fenced {
@@ -1102,6 +1112,7 @@ impl CheckView {
         Ok(Self {
             name: row.try_get("name")?,
             state: state.map_or(CheckState::Waiting, CheckState::named),
+            attempt: row.try_get("attempt")?,
             output: output.unwrap_or_default(),
         })
     }
