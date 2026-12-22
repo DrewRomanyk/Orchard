@@ -5,7 +5,7 @@ import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Field, Title, Unsure, Wait, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useNothingShown } from "../ui/shown.ts";
-import { useChange, useDraft, useRead, useUnsure } from "../ui/use.ts";
+import { useChange, useDemo, useDraft, useRead, useUnsure } from "../ui/use.ts";
 import { count, phaseTone, phaseWord, splitCommand } from "../ui/words.ts";
 import { FeedbackArea } from "./Feedback.tsx";
 import { LeadArea } from "./Lead.tsx";
@@ -104,6 +104,19 @@ interface ProjectDraft {
 }
 
 export function NewProjectPage() {
+  return useDemo() ? (
+    <div className="page">
+      <p className="crumb"><a href={href(["projects"])}>Projects</a></p>
+      <Title name="New project">Add a project</Title>
+      <p>
+        This is a demo, and it works only in its own project. To add a repository of yours, stop it and start Orchard
+        without <code>--demo</code>.
+      </p>
+    </div>
+  ) : <ProjectForm />;
+}
+
+function ProjectForm() {
   const [draft = { name: "", repo: "", base: "main", checks: [{ name: "", line: "" }] }, set] = useDraft<ProjectDraft>("new-project");
   const [asked, setAsked] = useState(false);
   const change = useChange(undefined, true);

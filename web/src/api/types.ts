@@ -19,6 +19,8 @@ export interface Session {
   owner?: string;
   /** Send as `X-Orchard-CSRF` with every change. */
   csrf?: string;
+  /** Only stand-ins work here, and everything is gone when Orchard stops. */
+  demo?: boolean;
 }
 
 export interface Project {

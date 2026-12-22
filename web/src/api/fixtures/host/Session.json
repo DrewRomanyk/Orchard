@@ -4,6 +4,7 @@
   },
   {
     "csrf": "c",
+    "demo": true,
     "owner": "Drew",
     "signedIn": true
   }

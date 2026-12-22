@@ -71,7 +71,7 @@ words! {
 }
 
 sent! {
-    struct Session { signed_in: bool, ; owner: String, csrf: String, }
+    struct Session { signed_in: bool, ; owner: String, csrf: String, demo: bool, }
 
     struct Project {
         id: Id,

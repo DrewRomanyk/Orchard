@@ -1,0 +1,15 @@
+say You answered in your own words. I can only follow my script, so I leave the number as it is.
+call get_brief {}
+call take_messages {}
+append README.md - `left(timer, now)` says how many seconds a timer still runs, with fractions.
+call save_progress {"note": "Named the function in the README. The number still has fractions.", "handled": "$ids"}
+call finish_phase {"summary": "left() is there, but it does not do yet what you answered.", "gaps": ["I am a stand-in and cannot follow an answer in your own words. A real agent would."]}
+finish
+
+== run 3
+say You want something else now. I can only follow my script, so I change nothing.
+call get_brief {}
+call take_messages {}
+call save_progress {"note": "Read what you wrote. Changed nothing.", "handled": "$ids"}
+call finish_phase {"summary": "The same as before.", "gaps": ["I am a stand-in and cannot do what your note asks. A real agent would."]}
+finish

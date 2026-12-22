@@ -12,7 +12,7 @@ import { Inert } from "./text/Text.tsx";
 import { Place, Title } from "./ui/parts.tsx";
 import { href, returnToSpot, useRoute, type Route } from "./ui/route.ts";
 import { FRAME, Troubles } from "./ui/trouble.ts";
-import { HostContext, VoiceContext, useHost, useRead, useStatus, type Voice } from "./ui/use.ts";
+import { HostContext, VoiceContext, useDemo, useHost, useRead, useStatus, type Voice } from "./ui/use.ts";
 import { clock } from "./ui/words.ts";
 
 export function App({ host }: { host: Host }) {
@@ -73,6 +73,7 @@ function Shell({ owner }: { owner: string }) {
         </header>
         <div className="stage">
           <Offline />
+          <Demo />
           <main id="main" tabIndex={-1}><Page route={route} /></main>
         </div>
       </div>
@@ -108,6 +109,14 @@ function Offline() {
       )}
     </div>
   );
+}
+
+function Demo() {
+  return useDemo() ? (
+    <p className="demo">
+      <b>This is a demo.</b> Stand-ins follow scripts and no model is asked. Everything here is gone when Orchard stops.
+    </p>
+  ) : null;
 }
 
 function Page({ route }: { route: Route }) {

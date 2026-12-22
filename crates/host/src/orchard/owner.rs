@@ -357,6 +357,11 @@ impl OwnerDesk for Orchard {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &new.request_id);
         let repo = check_new(&new.name, &new.repo, &new.checks)?;
+        if self.options.demo.as_ref().is_some_and(|own| *own != repo) {
+            let why = "This is a demo, and it works only in its own project. Start Orchard \
+                       without --demo to add a repository of yours.";
+            return Err(Refusal::new(Problem::Blocked, why));
+        }
         let (path, base) = (repo.to_string_lossy().into_owned(), new.base.trim());
         if !self.store.was_made(tap).await? {
             let known = self.store.projects(SPACE).await?;

@@ -134,16 +134,20 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
     ]
 }
 
-fn session(visitor: Option<&Visitor>) -> Json<Session> {
+fn session(visitor: Option<&Visitor>, demo: bool) -> Json<Session> {
     Json(Session {
         signed_in: visitor.is_some(),
         owner: visitor.map(|v| v.owner.clone()),
         csrf: visitor.map(|v| v.csrf.clone()),
+        demo: visitor.filter(|_| demo).map(|_| true),
     })
 }
 
-async fn who(visitor: Option<Extension<Visitor>>) -> Json<Session> {
-    session(visitor.as_deref())
+async fn who<D: OwnerDesk>(
+    State(app): Host<D>,
+    visitor: Option<Extension<Visitor>>,
+) -> Json<Session> {
+    session(visitor.as_deref(), app.demo)
 }
 
 async fn sign_in<D: OwnerDesk>(
@@ -152,7 +156,11 @@ async fn sign_in<D: OwnerDesk>(
 ) -> Result<Response, Refusal> {
     let (token, visitor) = app.door.sign_in(&code)?;
     let cookie = set_cookie(app.port, &token);
-    Ok(([(header::SET_COOKIE, cookie)], session(Some(&visitor))).into_response())
+    Ok((
+        [(header::SET_COOKIE, cookie)],
+        session(Some(&visitor), app.demo),
+    )
+        .into_response())
 }
 
 async fn sign_out<D: OwnerDesk>(

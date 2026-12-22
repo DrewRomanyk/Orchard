@@ -82,6 +82,7 @@ pub(crate) struct App<D> {
     pub limits: Arc<Limits>,
     pub streams: Arc<Semaphore>,
     pub key: HostKey,
+    pub demo: bool,
     pub turns: Arc<Turns>,
     /// Each change in progress holds a receiver of this.
     pub changes: watch::Sender<()>,
@@ -100,6 +101,7 @@ impl<D> Clone for App<D> {
             limits: self.limits.clone(),
             streams: self.streams.clone(),
             key: self.key.clone(),
+            demo: self.demo,
             turns: self.turns.clone(),
             changes: self.changes.clone(),
             stopping: self.stopping.clone(),
@@ -166,6 +168,8 @@ pub struct Settings {
     pub files: Files,
     pub limits: Limits,
     pub key: HostKey,
+    /// Whether the page says that this is a demo.
+    pub demo: bool,
 }
 
 pub struct Host<D> {
@@ -188,6 +192,7 @@ impl<D: OwnerDesk + WorkerDesk> Host<D> {
             streams: Arc::new(Semaphore::new(limits.event_streams)),
             limits: Arc::new(limits),
             key: settings.key,
+            demo: settings.demo,
             turns: Arc::default(),
             changes: watch::Sender::new(()),
             stopping,

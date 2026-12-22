@@ -1052,6 +1052,7 @@ fn settings(port: u16) -> Settings {
         files: Files::read(Path::new("/nowhere")).unwrap(),
         limits: Limits::default(),
         key: HostKey::new(),
+        demo: false,
     }
 }
 

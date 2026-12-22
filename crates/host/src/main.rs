@@ -185,6 +185,7 @@ async fn host(
         files: files?,
         limits: Limits::default(),
         key: key.clone(),
+        demo: demo.is_some(),
     };
     let options = Options {
         data: data.path().into(),
@@ -193,6 +194,7 @@ async fn host(
         run_checks: in_checkout("extensions/run-checks"),
         path,
         stand_in: serve.stand_in.clone(),
+        demo: demo.map(Demo::repository),
     };
     let stop = told_to_stop()?;
     let orchard = Orchard::open(options).await?;

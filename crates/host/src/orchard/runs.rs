@@ -210,8 +210,8 @@ impl Orchard {
     ) -> Reply<Option<(Ended, Recorded)>> {
         let stopped = |told: &watch::Receiver<Option<Why>>| told.borrow().is_some();
         let standing = self.standing(worker).await?;
-        let (task, phase) = self.names(&standing, worker).await?;
-        let adapter = self.tools.adapter(account, &task, &phase);
+        let (task, phase, answer) = self.names(&standing, worker).await?;
+        let adapter = (self.tools).adapter(account, &task, &phase, answer.as_deref());
         let adapter = adapter.ok_or_else(|| {
             let why = self.tools.why_not(account).unwrap_or_default();
             Refusal::new(Problem::Blocked, why)
@@ -662,17 +662,28 @@ impl Orchard {
         Ok(())
     }
 
-    /// The task's title and the phase's name, or "lead".
-    async fn names(&self, standing: &Standing, worker: &Worker) -> Reply<(String, String)> {
+    /// The task's title, the phase's name or "lead", and the option that the owner chose last in
+    /// this phase. An answer without an option is "own words".
+    async fn names(
+        &self,
+        standing: &Standing,
+        worker: &Worker,
+    ) -> Reply<(String, String, Option<String>)> {
         let Some(task) = &standing.task else {
-            return Ok((String::new(), "lead".into()));
+            return Ok((String::new(), "lead".into(), None));
         };
         let tasks = self.store.tasks(SPACE).await?;
         let task = tasks.into_iter().find(|t| t.id == *task);
         let task = task.ok_or_else(|| super::nothing_here("task"))?;
         let phase = task.phases.iter().find(|p| p.id == worker.phase);
         let phase = phase.ok_or_else(|| super::nothing_here("phase"))?;
-        Ok((task.title.clone(), phase.name.clone()))
+        let asked = task.requests.iter().filter(|r| r.phase == worker.phase);
+        let answer = asked.filter_map(|r| r.decision.as_ref()).next_back();
+        let answer = answer.map(|receipt| match receipt.response {
+            Some(_) => receipt.label.clone(),
+            None => "own words".into(),
+        });
+        Ok((task.title.clone(), phase.name.clone(), answer))
     }
 }
 

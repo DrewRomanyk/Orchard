@@ -39,6 +39,8 @@ export class Mock {
   slow = 0;
   /** Why the owner's repository takes no branch, as Git would say it. */
   noBranch: string | undefined;
+  /** Whether it says that it is a demo. */
+  demo = false;
   /** What arrived, for tests. */
   readonly posts: { path: string; body: Record<string, unknown> }[] = [];
   readonly cursors: (string | undefined)[] = [];
@@ -202,7 +204,7 @@ export class Mock {
       const cookie = /(?:^|;\s*)orchard=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
       const csrf = cookie === undefined ? undefined : this.#sessions.get(cookie);
       if (url.pathname === "/api/session") {
-        if (method === "GET") return reply(200, csrf ? { signedIn: true, owner: this.world.owner, csrf } : { signedIn: false });
+        if (method === "GET") return reply(200, csrf ? { signedIn: true, owner: this.world.owner, csrf, ...(this.demo && { demo: true }) } : { signedIn: false });
         if (method === "DELETE") {
           if (cookie) this.#sessions.delete(cookie);
           return reply(200, { signedIn: false }, { "set-cookie": "orchard=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" });
@@ -212,7 +214,7 @@ export class Mock {
         const session = randomUUID();
         const token = randomUUID();
         this.#sessions.set(session, token);
-        return reply(200, { signedIn: true, owner: this.world.owner, csrf: token }, { "set-cookie": `orchard=${session}; Path=/; HttpOnly; SameSite=Strict` });
+        return reply(200, { signedIn: true, owner: this.world.owner, csrf: token, ...(this.demo && { demo: true }) }, { "set-cookie": `orchard=${session}; Path=/; HttpOnly; SameSite=Strict` });
       }
       if (!csrf) throw new Refused("signed_out", "Your session ended. Sign in again.");
       if (url.pathname === "/api/events") return this.#open(req, res);

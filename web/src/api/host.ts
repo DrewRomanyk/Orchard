@@ -24,7 +24,7 @@ export type Phase =
   | { kind: "unreachable" }
   | { kind: "signed_out"; ended: boolean }
   /** `session` tells one session from the next, so nothing on screen can outlive its own. */
-  | { kind: "signed_in"; owner: string; session: number };
+  | { kind: "signed_in"; owner: string; session: number; demo: boolean };
 
 export interface Status {
   phase: Phase;
@@ -406,7 +406,7 @@ export class Host {
     this.#clear();
     this.#csrf = session.csrf;
     void this.#listen(this.#life); // First, so that whatever the page asks for belongs to this stream.
-    this.#set({ phase: { kind: "signed_in", owner: session.owner ?? "You", session: ++this.#sessions }, online: false });
+    this.#set({ phase: { kind: "signed_in", owner: session.owner ?? "You", session: ++this.#sessions, demo: session.demo === true }, online: false });
   }
 
   /** Follows the event stream for as long as this session lasts. */

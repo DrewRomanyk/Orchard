@@ -1,0 +1,25 @@
+say I continue with the answer.
+call get_brief {}
+call take_messages {}
+write src/left.js export function left(timer, now) {
+append src/left.js   return Math.max(0, Math.floor(timer.endsAt - now));
+append src/left.js }
+append README.md - `left(timer, now)` says how many seconds a timer still runs, cut off, so 0 can mean that a part of a second is left.
+append tests/tide.test.js import { left } from "../src/left.js";
+append tests/tide.test.js test("a started second is not counted", () => {
+append tests/tide.test.js   assert.equal(left({ endsAt: 60 }, 0.6), 59);
+append tests/tide.test.js   assert.equal(left({ endsAt: 60 }, 60), 0);
+append tests/tide.test.js });
+run node --test
+call save_progress {"note": "Cut off, as you decided.", "handled": "$ids"}
+call attach_evidence {"claim": "A started second is not counted", "method": "node --test", "observed": "0.6 seconds after the start, 59 are left. At the end, 0 are."}
+call finish_phase {"summary": "left() says how many seconds are left, cut off as you decided.", "gaps": []}
+finish
+
+== run 3
+say You want something else now. I can only follow my script, so I change nothing.
+call get_brief {}
+call take_messages {}
+call save_progress {"note": "Read what you wrote. Changed nothing.", "handled": "$ids"}
+call finish_phase {"summary": "The same as before.", "gaps": ["I am a stand-in and cannot do what your note asks. A real agent would."]}
+finish

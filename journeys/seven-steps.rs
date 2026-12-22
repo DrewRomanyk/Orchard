@@ -342,6 +342,27 @@ fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
     }
     let project = orchard.get("/api/projects")[0].clone();
     let repo = PathBuf::from(text(&project["repo"]));
+    assert_eq!(orchard.get("/api/session")["demo"], true);
+    let accounts = orchard.get("/api/accounts");
+    let names: Vec<_> = accounts
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| &a["id"])
+        .collect();
+    assert_eq!(
+        names,
+        [STAND_IN],
+        "a demo offers nothing that costs something"
+    );
+    let mine = Place::new();
+    let untouched = mine.untouched_part();
+    let mine_too = json!({
+        "name": "Mine", "repo": mine.repo(), "base": "main", "checks": [],
+    });
+    let (status, why) = orchard.refused("/api/projects", &mine_too);
+    assert_eq!(status, 422, "{why}");
+    assert!(why.contains("demo"), "{why}");
     let tasks = orchard.get(&format!("/api/projects/{}/tasks", text(&project["id"])));
     let tasks = tasks.as_array().unwrap();
     assert!(tasks.len() >= 4);
@@ -356,8 +377,89 @@ fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
     }
     let branches = git(&repo, &["branch", "--list", "orchard/*"]);
     assert_eq!(branches.lines().count(), tasks.len(), "{branches}");
+    mine.assert_untouched(&untouched);
     assert!(orchard.stop().success());
     assert!(!repo.exists(), "it leaves nothing behind");
+}
+
+/// The other option, the owner's own words, and a result that goes back twice.
+#[test]
+fn the_demo_does_what_the_owner_answered() {
+    let own = json!({ "note": "Show tenths of a second." });
+    let answers = [
+        (Some(1), "Math.floor("),
+        (Some(0), "Math.ceil("),
+        (None, "timer.endsAt - now)"),
+    ];
+    std::thread::scope(|scope| {
+        for (option, code) in answers {
+            let own = &own;
+            scope.spawn(move || demo_after(option, own, code));
+        }
+    });
+}
+
+fn demo_after(option: Option<usize>, own: &Value, code: &str) {
+    let orchard = Orchard::demo();
+    let project = || {
+        orchard.get("/api/projects")[0]["id"]
+            .as_str()
+            .map(str::to_owned)
+    };
+    let began = Instant::now();
+    let id = loop {
+        assert!(began.elapsed().as_secs() < 30, "the task never came");
+        let tasks = project().map(|id| orchard.get(&format!("/api/projects/{id}/tasks")));
+        let tasks = tasks
+            .as_ref()
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten();
+        let mut found = tasks.filter(|task| task["title"] == "Say how long is left");
+        if let Some(task) = found.next() {
+            break text(&task["id"]).to_owned();
+        }
+        sleep(Duration::from_millis(100));
+    };
+    let asks = orchard.until_status(&id, "Implement", "asks");
+    let question = open_question(&asks).clone();
+    let (path, mut body) = answer(&question);
+    match option {
+        Some(n) => body["responseId"] = question["options"][n]["responseId"].clone(),
+        None => {
+            body.as_object_mut().unwrap().remove("responseId");
+            body["note"] = own["note"].clone();
+        }
+    }
+    orchard.tap(&path, &body);
+    orchard.until_status(&id, "Implement", "continue");
+    orchard.resume(&id, "Implement");
+    for again in [false, true] {
+        let done = orchard.until_status(&id, "Implement", "result");
+        let implement = phase(&done, "Implement").clone();
+        let commit = text(&implement["result"]["commit"]);
+        let changes = format!("/api/phases/{}/changes?of={commit}", text(&implement["id"]));
+        let changes = orchard.get(&changes)["files"].to_string();
+        assert!(changes.contains(code), "{option:?}: {changes}");
+        let gaps = implement["result"]["gaps"].to_string();
+        // It says so when it cannot do what was asked.
+        assert_eq!(
+            gaps.contains("stand-in"),
+            again || option.is_none(),
+            "{gaps}"
+        );
+        let done = orchard.until_checked(&id, "Implement");
+        for check in phase(&done, "Implement")["checks"].as_array().unwrap() {
+            assert_eq!(check["state"], "pass", "{option:?}: {check:#}");
+        }
+        if !again {
+            let (path, mut back) = decide(&done, "Implement", "send_back");
+            back["note"] = "Say it in the README too.".into();
+            orchard.tap(&path, &back);
+            orchard.until_status(&id, "Implement", "continue");
+            orchard.resume(&id, "Implement");
+        }
+    }
 }
 
 fn next_phase(task: &Value) -> Option<String> {

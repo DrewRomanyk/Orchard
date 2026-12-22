@@ -65,6 +65,8 @@ pub struct Options {
     pub path: String,
     /// Offers the stand-in, which follows the scripts in this folder.
     pub stand_in: Option<PathBuf>,
+    /// The one repository of a demo. It takes no other, and has no account but the stand-in.
+    pub demo: Option<PathBuf>,
 }
 
 /// Everything behind the Host. Copies share it.
@@ -166,10 +168,11 @@ impl Orchard {
         let places = Places::open(&options.data)?;
         let store = Store::open(&places.database()).await?;
         let stand_in = options.stand_in.as_deref();
-        let tools = Tools::new(
-            &options.path,
-            stand_in.map(|scripts| (&*options.program, scripts)),
-        );
+        let stand_in = stand_in.map(|scripts| (&*options.program, scripts));
+        let tools = match stand_in.filter(|_| options.demo.is_some()) {
+            Some((program, scripts)) => Tools::of_demo(program, scripts),
+            None => Tools::new(&options.path, stand_in),
+        };
         for (id, name, plan, balanced) in tools.all() {
             store.know_account(SPACE, id, name, plan, balanced).await?;
         }

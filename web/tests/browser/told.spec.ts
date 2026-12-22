@@ -131,3 +131,19 @@ test("many reports are shown a few at a time", async ({ page, orchard }) => {
   await area.getByRole("button", { name: "Show 2 older reports" }).click();
   await expect(area.locator("li.item")).toHaveCount(7);
 });
+
+test("a demo says that it is one, and takes no repository", async ({ page, orchard }) => {
+  orchard.mock.demo = true;
+  await orchard.open("projects/new");
+  await expect(page.getByText("This is a demo.", { exact: true })).toBeVisible();
+  await expect(page.getByText("it works only in its own project")).toBeVisible();
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await orchard.open("tasks/t-drafts");
+  await expect(page.getByText("no model is asked")).toBeVisible();
+});
+
+test("real work does not look like a demo", async ({ page, orchard }) => {
+  await orchard.open("projects/new");
+  await expect(page.getByRole("textbox").first()).toBeVisible();
+  await expect(page.getByText("This is a demo")).toHaveCount(0);
+});
