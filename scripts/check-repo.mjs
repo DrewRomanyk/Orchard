@@ -110,6 +110,9 @@ function checkInside() {
   const wrong = tests.filter(name => run.has(name) === left.has(name));
   assert.deepEqual(wrong, [], page + " has to name each of these once, as run or as left out");
   assert.deepEqual([...run, ...left].sort(), tests, page + " names a test that does not exist");
+  assert(text.includes(`, ${left.size} files left out |`), `${page} leaves out ${left.size} files`);
+  assert(read("docs/handoff.md").includes(`leave out ${left.size} test files`),
+    `docs/handoff.md has to say that ${left.size} files are left out`);
 }
 
 // A worker learns the same commands from its skill as the owner does from the page.

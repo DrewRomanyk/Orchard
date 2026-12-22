@@ -19,7 +19,7 @@ Give Orchard's own project these checks.
 | Skill pack | `uv run --python 3.13.12 --no-project scripts/pack-engineering.py --check` |
 | Format | `cargo fmt --all -- --check` |
 | Lint | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -F unsafe-code` |
-| Rust tests, 13 files left out | `cargo test --locked --workspace --all-features --lib --test adapters --test git --test contract --test extensions --test packs --test recover-approval --test survive-handoff --test keep-pr-moving --test answer-once --test told-once` |
+| Rust tests, 14 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test contract --test extensions --test packs --test recover-approval --test survive-handoff --test keep-pr-moving --test answer-once --test told-once` |
 | Web, without a browser | `node web/scripts/check.mjs` |
 
 **A pass here is not the whole suite.** A check runs in a sandbox without a network. These files cannot pass there, so the command above does not start them. None of them is skipped in silence: started there, each one fails.
@@ -30,6 +30,7 @@ Give Orchard's own project these checks.
 | `programs` | The same |
 | `checks` | The same, and `ps` |
 | `process` | `ps`, which needs rights that no program in a sandbox gets |
+| `locks` | To lock files with flags and access lists. The sandbox forbids both, because a check could keep its folders from ever being removed. |
 | `sign-in` | A local port |
 | `worker-tools` | A local port |
 | `seven-steps` | A local port, and to start a sandbox for a project's checks |
