@@ -371,7 +371,8 @@ fn a_full_log_still_takes_what_must_be_seen() {
     let waiting = Waiting::start(&guard()).unwrap();
     let (_run, events) = waiting.go(&launch, Box::new(Pushy)).unwrap();
     let (lines, ended) = rest(&events);
-    assert_eq!(lines.len(), 2_000);
+    assert_eq!(lines.len(), 2_001);
+    assert!(lines[2_000].1.contains("not shown"), "{:?}", lines[2_000]);
     let detail = format!("{:?}", ended.ending);
     assert!(detail.contains("more than the log can hold"), "{detail}");
     assert!(ended.stopped.confirmed);

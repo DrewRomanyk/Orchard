@@ -442,8 +442,10 @@ impl Log {
                 self.sent_out += 1;
                 let text = plain(line.text.as_bytes(), LONGEST_TEXT);
                 self.send(Event::Line(LogLine { text, ..line }));
-            } else {
+            } else if !self.overrun {
                 self.overrun = true;
+                let last = "It sent out more than the log can hold. The rest is not shown.";
+                self.send(Event::Line(LogLine::must_see(last)));
             }
         }
     }

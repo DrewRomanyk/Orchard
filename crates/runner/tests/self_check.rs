@@ -16,7 +16,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use orchard_runner::{Attempt, CheckRoom, GuardCommand, Project, Unsandboxed, remove, toolchains};
+use orchard_runner::{
+    Attempt, CheckRoom, Chosen, GuardCommand, Project, Repository, Unsandboxed, remove, toolchains,
+};
 
 #[test]
 #[ignore = "takes minutes and needs prepared downloads"]
@@ -35,7 +37,14 @@ fn orchard_checks_itself() {
     let private = make("private");
     let project = Project::open(&private.join("project.git")).unwrap();
     let branch = env::var("ORCHARD_BRANCH").expect("Set ORCHARD_BRANCH");
-    let commit = project.fetch_base(&repository, &branch).unwrap();
+    // This may be a worktree of a repository somewhere else, which the owner would confirm.
+    let belongs = Repository::of(&repository).unwrap();
+    println!("Reading {}", belongs.git.display());
+    let chosen = Chosen {
+        folder: &repository,
+        confirmed: Some(&belongs.git),
+    };
+    let commit = project.fetch_base(chosen, &branch).unwrap();
     let extension = repository.join("extensions/run-checks");
     let mut readable = toolchains(&env::home_dir().unwrap());
     readable.push(extension.clone());
