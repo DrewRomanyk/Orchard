@@ -477,7 +477,7 @@ async fn a_cancelled_call_is_not_answered_and_still_completes() {
     let cancel = |id: &str| json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": id}});
     bridge.send(call("sent", "one")).await;
     bridge.send(call("waiting", "two")).await;
-    sleep(Duration::from_millis(200)).await;
+    until_a_save_arrives(&host.desk).await;
     bridge.send(cancel("waiting")).await;
     bridge.send(cancel("sent")).await;
     // The next answer is for the next question.
@@ -485,7 +485,11 @@ async fn a_cancelled_call_is_not_answered_and_still_completes() {
         bridge.ask(json!("after"), "ping", json!({})).await["result"],
         json!({})
     );
-    sleep(Duration::from_millis(600)).await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while host.desk.done().is_empty() && Instant::now() < deadline {
+        sleep(Duration::from_millis(10)).await;
+    }
+    sleep(Duration::from_millis(600)).await; // The other one would have been next.
     assert_eq!(host.desk.done(), ["save one"]);
     assert!(!bridge.call("get_brief", json!({})).await.1);
 }
@@ -542,15 +546,24 @@ async fn a_host_that_is_gone_did_nothing() {
     assert!(desk.done().is_empty());
 }
 
+async fn until_a_save_arrives(desk: &Desk) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while desk.calls.lock().unwrap().is_empty() {
+        assert!(Instant::now() < deadline, "no save arrived");
+        sleep(Duration::from_millis(10)).await;
+    }
+}
+
 #[tokio::test]
 async fn a_lost_reply_is_called_uncertain() {
     let host = host();
+    let desk = host.desk.clone();
     *host.desk.slow.lock().unwrap() = Duration::from_secs(60);
     let mut bridge = Bridge::greeted(&host.run_file(WORKER)).await;
     let params = json!({"name": "save_progress", "arguments": {"note": "lost"}});
     let call = json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": params});
     bridge.send(call).await;
-    sleep(Duration::from_millis(500)).await;
+    until_a_save_arrives(&desk).await;
     drop(host);
     let (text, problem) = read(&bridge.next().await["result"]);
     assert!(
@@ -570,7 +583,7 @@ async fn a_repeat_after_a_lost_reply_carries_the_same_id() {
     let params = json!({"name": "save_progress", "arguments": {"note": "again"}});
     let call = json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": params});
     bridge.send(call).await;
-    sleep(Duration::from_millis(500)).await;
+    until_a_save_arrives(&desk).await;
     drop(first);
     *desk.slow.lock().unwrap() = Duration::ZERO;
     let restart = tokio::task::spawn_blocking({

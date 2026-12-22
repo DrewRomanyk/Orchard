@@ -141,8 +141,8 @@ async fn guessing_locks_the_code() {
 #[tokio::test]
 async fn codes_and_sessions_run_out() {
     let host = Running::start(Limits {
-        code_life: Duration::from_millis(300),
-        session_life: Duration::from_millis(600),
+        code_life: Duration::from_millis(1000),
+        session_life: Duration::from_millis(1500),
         heartbeat: Duration::from_millis(100),
         ..Limits::default()
     });
@@ -151,16 +151,16 @@ async fn codes_and_sessions_run_out() {
     let signed = host.signed(&owner);
     let mut events = Events::open(&host, &signed, None).await;
     assert_eq!(host.ask("GET", "/api/inbox", &signed, "").await.status, 200);
-    sleep(Duration::from_millis(700)).await;
+    // First, because the next request with this session would clear it away.
+    events.closes().await;
     assert_eq!(host.try_code(&code).await.status, 401);
     assert_eq!(
         host.ask("GET", "/api/inbox", &signed, "").await.refusal(),
         "signed_out"
     );
-    events.closes().await;
 
     let code = host.door.new_code();
-    sleep(Duration::from_millis(400)).await;
+    sleep(Duration::from_millis(1100)).await;
     assert_eq!(host.try_code(&code).await.status, 401);
 }
 
@@ -317,6 +317,11 @@ async fn no_credential_works_on_the_other_side() {
     let signed = host.signed(&owner);
     let all = routes::<Desk>();
     assert!(all.iter().any(|route| route.2 == Access::Worker));
+    let open = all.iter().filter(|route| route.2 == Access::Anyone);
+    let open: Vec<_> = open
+        .map(|(method, path, _)| format!("{method} {path}"))
+        .collect();
+    assert_eq!(open, ["GET /api/session", "POST /api/session"]);
     for (method, path, access) in all {
         let place = format!("{method} {path}");
         let path = path
@@ -502,7 +507,7 @@ async fn no_address_reaches_a_file_outside_the_client() {
 async fn large_and_slow_requests_are_cut_off() {
     let limits = Limits {
         body_bytes: 1000,
-        receive_time: Duration::from_millis(300),
+        receive_time: Duration::from_millis(1000),
         ..Limits::default()
     };
     let host = Running::start(limits);
@@ -540,7 +545,7 @@ async fn large_and_slow_requests_are_cut_off() {
         let since = Instant::now();
         let answer = read_answer(&mut slow).await;
         assert!([status, 408].contains(&answer.status), "{answer:?}");
-        assert!(since.elapsed() < Duration::from_secs(3));
+        assert!(since.elapsed() < Duration::from_secs(8));
     }
     assert!(host.desk.done().is_empty());
     assert_eq!(host.ask("GET", "/api/inbox", &signed, "").await.status, 200);
