@@ -17,7 +17,7 @@ In a read-only phase a save never holds your edits. It stays at the files you we
 
 A summary, a note and each part of evidence hold 1,200 characters. Put the rest into more evidence or more gaps, one thing in each.
 
-`commands` in the brief names the programs that ran in a sandbox like yours before you started. Use those. If the proof needs one that did not run, say so as a gap or ask, instead of searching for another copy.
+Before you start, Orchard tries common programs in a sandbox like yours. The brief lists under commands which ones ran. Use those. If the proof needs one that did not run, say so as a gap or ask, instead of searching for another copy.
 
 The Host runs the project's checks on a clean copy of each save, without network. A test that needs the network or a file you never saved fails there even if it passes for you.
 
