@@ -53,7 +53,7 @@ Three choices to know about:
 | 2. One worker | 16, all noticed | A fenced worker keeps its place, so nobody can start a second one before the handoff checks run. A pull request can name its own optional checks. The digest leaves those names out and never merges them with a required check. |
 | 3. Saves | 12, all noticed. One was tested in PR 5. | A call cancelled at the wrong moment left the database locked, because of a bug in sqlx 0.8.6. The approval experiment had the same exposure. Such a connection is now closed instead of reused. |
 | 4. Outside actions | 19, all noticed | An unknown result needs three ways out, not one. It landed, it can never land, or a person accepts not knowing. Only the second allows sending it again. |
-| 5. Handoff | 24, all noticed | "One automatic revive, then ask" needed a definition. A worker the Host started may be replaced automatically only if it saved progress. The Claude rule lives in `core`, so no setting or caller can turn it off. |
+| 5. Handoff | 26, all noticed | "One automatic revive, then ask" needed a definition. A worker the Host started may be replaced automatically only if it saved changed files. Ask me also covers API accounts. A security check found gaps in both. The Claude rule lives in `core`, so no setting or caller can turn it off. |
 
 ## Review and stopping
 

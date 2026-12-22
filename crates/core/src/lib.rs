@@ -71,10 +71,9 @@ impl RoutePolicy {
         };
         match (self.route, trigger) {
             (ExecutionRoute::PersonalSubscription(_), Trigger::SharedJob) => Disposition::Block,
-            (_, Trigger::Replacement) if self.balanced && may_start_itself => {
-                Disposition::EligibleForDispatch
-            }
-            (_, Trigger::OwnerRequest)
+            // Ask me means ask, even where other automatic work is allowed.
+            (_, Trigger::Replacement) if !(self.balanced && may_start_itself) => Disposition::Inbox,
+            (_, Trigger::OwnerRequest | Trigger::Replacement)
             | (
                 ExecutionRoute::Managed {
                     allow_automatic: true,
@@ -122,11 +121,11 @@ mod tests {
             assert_eq!(asks(route, true), plan == Subscription::Claude, "{plan:?}");
             assert!(asks(route, false), "{plan:?}");
         }
-        let key = ExecutionRoute::Managed {
-            allow_automatic: false,
-        };
-        assert!(!asks(key, true));
-        assert!(asks(key, false));
+        for allow_automatic in [true, false] {
+            let key = ExecutionRoute::Managed { allow_automatic };
+            assert!(!asks(key, true));
+            assert!(asks(key, false), "Ask me also covers an API key");
+        }
     }
 
     #[test]

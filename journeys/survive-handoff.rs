@@ -825,6 +825,9 @@ async fn the_host_replaces_a_worker_by_itself_only_where_it_may() -> Result<()> 
     let fourth = new_worker(by_host(&third, on(CHATGPT)).await?);
     hosts.one.save(&fourth, 0, "progress", &[]).await?;
     let fifth = new_worker(by_host(&fourth, on(CHATGPT)).await?);
+    hosts.one.save(&fifth, 1, "progress", &[]).await?;
+    let unchanged = by_host(&fifth, on(CHATGPT)).await?;
+    assert_eq!(unchanged, ask, "it saved the files it was given");
 
     let no_budget = RoutePolicy {
         budget_available: false,

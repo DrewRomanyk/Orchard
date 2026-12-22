@@ -144,7 +144,9 @@ impl Store {
         let facts: Option<(bool, bool, bool, bool)> = sqlx::query_as(
             "SELECT own_logins, stopped, reviewed_by IS NOT NULL, automatic AND NOT EXISTS (
                 SELECT 1 FROM saves s WHERE s.space=w.space AND s.phase=w.phase
-                AND s.generation=w.generation)
+                AND s.generation=w.generation AND s.files IS NOT (
+                    SELECT files FROM saves p WHERE p.space=w.space AND p.phase=w.phase
+                    AND p.generation<w.generation ORDER BY number DESC LIMIT 1))
             FROM workers w WHERE space=? AND phase=? AND generation=? AND state='fenced'",
         )
         .bind(space)

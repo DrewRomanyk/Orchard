@@ -12,7 +12,7 @@ pub struct Fenced {
     pub stopped: bool,
     /// A person looked at what it did after it stopped.
     pub reviewed: bool,
-    /// The Host started it, and it saved nothing.
+    /// The Host started it, and it saved no change to the files it was given.
     pub automatic_and_fruitless: bool,
 }
 
