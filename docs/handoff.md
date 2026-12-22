@@ -27,7 +27,7 @@ Drew made the Lead (Claude Opus 5.6) project lead for the night and authorized c
 
 ## Done
 
-- **Host and the join, merged 01:08 at `0e38f04`. The full check passes with 386 Rust tests.** All seven steps work over real HTTP and in a browser with stand-in agents. The Host was killed at 33 points without losing or repeating anything. See [decision 005](decisions/005-join.md).
+- **Host and the join, merged 01:08 at `0e38f04`. The full check passes with 386 Rust tests.** All seven steps work over real HTTP and in a browser with stand-in agents. The Host was killed at 33 points. No message or edit was lost. The test does not yet prove that each action happened exactly once. See [decision 005](decisions/005-join.md).
 - Store and core, merged 00:40 after [Astra's review](reviews/mvp.md#store-and-core-by-astra-gpt-63-astra-high-at-3fb856f). All six blockers fixed. 247 rules broken on purpose, each caught.
 - Web client, merged 00:20 after [Astra's review](reviews/mvp.md#web-client-by-astra-gpt-63-astra-high-at-7aface0). All findings fixed. Tested against a mock, apart from sign-in and the event stream.
 - Runner and agent adapters, merged 00:15 after [Neon's review](reviews/mvp.md#runner-by-neon-gemini-4-neon-high-at-16f2432). Small real runs passed with Codex and Antigravity, through Orchard's own tools. No Claude Code run.
@@ -42,7 +42,7 @@ The builders are finished. All their branches are merged into `next`.
 
 1. Done: the demo works in a browser. Screenshots are in `.local/morning`.
 2. Done: the [first real run](reviews/first-real-run.md) with Codex as the worker and Antigravity as Lead and verifier. It worked, and it found a real bug.
-3. Running since 01:20: the final council on the joined program. Neon tries to break in, Astra checks correctness and experience. The Host builder fixes what the real run showed.
+3. The final council on the joined program. Astra is done and says **hold before real use**: [seven must-fix findings](reviews/mvp.md#final-council-on-the-joined-program-at-a86d3fa), being fixed. Neon is still running. Neon tries to break in, Astra checks correctness and experience. The Host builder fixes what the real run showed.
 4. Fix what they find. Finish this file.
 
 The council's T3 threads are "Final council · try to break in (Neon)" and "Final council · correctness and experience (Astra)". The fixes from the real run are on `mvp/host`, in the thread "Host · HTTP, sign-in, MCP bridge, then the join".
@@ -57,7 +57,7 @@ Astra is available again since 23:08. Its late slice 1 findings went to the stor
 
 ## Decisions for Drew
 
-1. **A question may start the Lead by itself** on Codex or Antigravity once you turn a Lead on for a project, for up to 10 questions without an action from you. Its runs are not reviewed one by one, because it has only its notes and no network. The proposal is in [decision 003](decisions/003-dispatch.md#a-question-may-start-the-project-lead). Claude never. This is a new exception to decision 003, based on your answer that questions go to the Lead first. Say so if you want a tap for that too.
+1. **A question may start the Lead by itself** on Codex or Antigravity once you turn a Lead on for a project, for up to 10 questions without an action from you. Its runs are not reviewed one by one. It writes only its notes, but it can read a copy of the project, and on Antigravity it can search the web by itself. The proposal is in [decision 003](decisions/003-dispatch.md#a-question-may-start-the-project-lead). Claude never. This is a new exception to decision 003, based on your answer that questions go to the Lead first. Say so if you want a tap for that too.
 2. **The Lead cannot pass small design edits yet.** Every change to an approved design still comes to you, until that rule has its own review.
 3. **A new approval stops running workers** and makes undecided results outdated. The accepted design did not say this.
 4. **Accepting a result adds a branch to your repository**, `orchard/<task>-<phase>`, and touches nothing else. You merge it yourself.
