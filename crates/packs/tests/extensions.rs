@@ -713,6 +713,24 @@ fn run_checks_gives_no_result_for_files_outside_the_commit() {
     no_result(&head, &pass, "untracked");
 }
 
+/// The commit names only the submodule's own commit, so edits inside it would go unseen.
+#[test]
+fn run_checks_refuses_a_submodule_with_files() {
+    let repo = Repo::new();
+    let inside = repo.folder.path().join("inside");
+    repo.git(&["init", "-q", "inside"]);
+    fs::write(inside.join("file"), "").unwrap();
+    repo.git(&["-C", "inside", "add", "."]);
+    repo.git(&["-C", "inside", "commit", "-q", "-m", "x"]);
+    let head = repo.commit("second");
+    let check = [("good", sh("true"))];
+    let problem = repo.run("run-checks", &head, &check).1.unwrap_err();
+    assert!(problem.log.contains("is a submodule"), "{}", problem.log);
+    fs::remove_dir_all(&inside).unwrap();
+    fs::create_dir(&inside).unwrap();
+    assert!(repo.run("run-checks", &head, &check).1.is_ok());
+}
+
 /// Whatever a check does to git's own files, an edit is found.
 #[test]
 fn run_checks_finds_an_edit_that_git_was_told_to_hide() {
@@ -862,6 +880,9 @@ fn run_checks_survives_a_check_that_signals_its_group_and_reports_one_that_escap
         let seen = repo.run("run-checks", &head, &[("one", sh(script))]).1;
         assert_eq!(values(&seen.unwrap()), [("one", "fail")], "{script}");
     }
+    let goes_on = sh("trap '' TERM; kill 0; sleep 0.2; true");
+    let seen = repo.run("run-checks", &head, &[("one", goes_on)]).1;
+    assert_eq!(values(&seen.unwrap()), [("one", "pass")]);
     let escapes = r#"require("child_process").spawn("sleep", ["6"],
         { detached: true, stdio: ["ignore", "inherit", "ignore"] }).unref()"#;
     let escapes = json!({"command": ["node", "-e", escapes]});

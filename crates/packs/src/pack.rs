@@ -245,15 +245,18 @@ fn check_workflow(file: &WorkflowFile, skills: &[String]) -> Checked {
 /// Later edits are compared by section, so a protected heading must be written exactly one way.
 fn check_design(text: &str) -> Checked {
     let mut seen = Vec::new();
-    let mut lines = text.lines().peekable();
-    while let Some(line) = lines.next() {
+    let mut above = "";
+    for line in text.lines() {
+        ensure(above.trim().is_empty() || !is_underline(line), || {
+            format!("{above:?} is underlined. Write a heading with #, or leave an empty line")
+        })?;
+        above = line;
         let trimmed = line.trim();
         ensure(
             !trimmed.starts_with("```") && !trimmed.starts_with("~~~"),
             || "has a code block, which could hide a heading".into(),
         )?;
-        let underlined = lines.peek().is_some_and(|next| is_underline(next));
-        if !trimmed.starts_with('#') && !underlined {
+        if !trimmed.starts_with('#') {
             continue;
         }
         let title = trimmed.trim_matches('#').trim();
@@ -275,7 +278,8 @@ fn check_design(text: &str) -> Checked {
     }
 }
 
-/// Markdown also makes a heading of a line with `---` or `===` below it.
+/// Below text, Markdown makes a heading of this. It joins all lines above it into the title, so
+/// no single line has to show a protected name.
 fn is_underline(line: &str) -> bool {
     let line = line.trim();
     let only = |c| line.chars().all(|found| found == c);

@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::{
-    Invalid,
+    Invalid, is_unsafe,
     open::{self, Handle},
 };
 
@@ -59,8 +59,11 @@ impl Folder {
         }
         let text = String::from_utf8(bytes).map_err(|_| self.invalid(inside, "is not UTF-8"))?;
         let text = text.replace("\r\n", "\n");
-        if text.contains(|c: char| c.is_control() && c != '\n' && c != '\t') {
-            return Err(self.invalid(inside, "has a control character"));
+        if text.contains(|c: char| is_unsafe(c) && c != '\n' && c != '\t') {
+            return Err(self.invalid(
+                inside,
+                "has a control character, a hidden character or a direction mark",
+            ));
         }
         Ok(text)
     }

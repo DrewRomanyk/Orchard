@@ -144,6 +144,8 @@ fn a_file_that_is_not_plain_text_of_a_sane_size_is_refused() {
         // The limit falls inside a character.
         (DESIGN, "\u{e9}".repeat(64 * 1024), "larger than"),
         (DESIGN, "## Outcome \u{1b}[2J".into(), "control character"),
+        (DESIGN, "## Mon\u{200b}ey".into(), "hidden character"),
+        (SKILL, "Read \u{202e}siht".into(), "direction mark"),
         (SKILL, "No front matter".into(), "needs a name"),
         (
             SKILL,
@@ -327,12 +329,11 @@ fn a_design_has_each_protected_section_written_one_way() {
         (format!("{GOOD}## personal data\n"), "must be written"),
         (format!("{GOOD} ## Release ##\n"), "must be written"),
         (format!("```\n{GOOD}```\n"), "code block"),
-        (format!("{GOOD}Money\n---\n"), "must be written"),
-        (
-            format!("{GOOD}\n  personal data \n ===== \n"),
-            "must be written",
-        ),
-        (GOOD.replace("## Scope", "Scope\n="), "must be written"),
+        (format!("{GOOD}Money\n---\n"), "underlined"),
+        (format!("{GOOD}\n  personal data \n ===== \n"), "underlined"),
+        // Markdown joins the lines above into one title.
+        (format!("{GOOD}\nPersonal\ndata\n---\n"), "underlined"),
+        (GOOD.replace("## Scope", "Scope\n="), "underlined"),
     ] {
         let why = refusal(expected, |pack| {
             fs::write(pack.join(DESIGN), &text).unwrap()
@@ -341,7 +342,8 @@ fn a_design_has_each_protected_section_written_one_way() {
     }
     let folder = example();
     let pack = folder.path().join("pack");
-    let fine = format!("{GOOD}Money is not involved.\n---\n\nNotes\n-----\n- Money\n");
+    let fine =
+        format!("---\n{GOOD}Money is not involved.\n\n---\n\n| a | b |\n|---|---|\n- Money\n");
     fs::write(pack.join(DESIGN), fine).unwrap();
     Pack::load(&pack).unwrap();
 }

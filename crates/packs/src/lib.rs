@@ -120,13 +120,19 @@ fn check_line(field: &str, text: &str, longest: usize) -> Checked {
         format!("{field} starts or ends with a space")
     })?;
     ensure(!text.contains(is_unsafe), || {
-        format!("{field} has a line break, a control character or a direction mark")
+        format!(
+            "{field} has a line break, a control character, a hidden character or a direction mark"
+        )
     })
 }
 
-/// Can make a line look like two, or like something it is not.
+/// Can make text look like something it is not, or steer a terminal.
 fn is_unsafe(c: char) -> bool {
     c.is_control()
+        || matches!(
+            c,
+            '\u{ad}' | '\u{180e}' | '\u{200b}' | '\u{2060}'..='\u{2064}' | '\u{feff}'
+        )
         || matches!(
             c,
             '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}'

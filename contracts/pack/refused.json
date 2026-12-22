@@ -31,5 +31,7 @@
   ] } },
   { "why": "a phase name with a direction mark", "file": "workflow.json", "change": { "phases": [
     { "name": "Write\u200f", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists." }
-  ] } }
+  ] } },
+  { "why": "a name with a character nobody sees", "file": "workflow.json", "change": { "name": "Describe\u200b a release" } },
+  { "why": "a description with a hidden mark", "file": "pack.json", "change": { "description": "A\ufeff pack." } }
 ]
