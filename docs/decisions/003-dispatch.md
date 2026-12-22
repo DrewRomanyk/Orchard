@@ -33,9 +33,19 @@ Balanced sends comments only from people the owner chose, and asks again after 1
 
 The setting belongs to the account, not the task. Moving a task to another account applies that account's setting.
 
+### A Lead may start workers
+
+**Accepted by Drew on 2026-12-22. Not built yet, see [issue 8](https://github.com/DrewRomanyk/Orchard/issues/8).**
+
+A Lead that the owner started may start any workers for its project, including Claude workers on a Claude subscription. There is no fixed number. A project or an initiative has a limit on how many tasks run at the same time, and may have one for Claude alone. Each worker still uses the owner's own sign-in in the provider's unmodified tool.
+
+**What this rests on.** Anthropic says that `claude -p` and third-party apps [draw from the limits of the plan](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan), so it knows about such use. No page we found says whether a Claude session may start others through a separate tool. Drew's message or tap starts the chain, and stopping the Lead starts no more. The remaining risk is Drew's choice. If Anthropic publishes a rule, look at this again.
+
+**What stays as it is.** A comment from somebody else and an automatic restart never start work on a Claude subscription.
+
 ### A question may start the project Lead
 
-**Proposed on 2026-12-21. Drew asked for questions to go to the Lead before a person. The limits below are the Lead's proposal and wait for Drew's confirmation.**
+**Accepted by Drew on 2026-12-21, and on 2026-12-22 without a fixed number of questions. The limit of 10 below is still in the code, see [issue 9](https://github.com/DrewRomanyk/Orchard/issues/9).**
 
 This is a third thing that may start by itself. It needs all of the following. Drew turned it on for that project. The account is not a Claude subscription, which `core` enforces. A budget or No limit is set. The question comes from a worker Drew started, never from an outside event or a shared job. Fewer than 10 questions went to the Lead since Drew last acted on the project. The Lead's last run ended normally and is confirmed stopped. After a usage limit, a failure or a stop, Drew acts first. The Lead cannot start, approve, accept or decide anything.
 

@@ -21,7 +21,7 @@ Drew made the Lead (Claude Opus 5.6) project lead for the night and authorized c
 
 | Branch | What | State |
 |---|---|---|
-| `main` | Untouched since before this work | |
+| `main` | Untouched since before this work | On GitHub |
 | `next` | Everything. Review this one. | All checks pass: 515 Rust tests, 324 browser tests, 2 of the page against the real Host |
 | `slice-1/*` | Nine stacked branches, one small PR each | Done and reviewed. All in `next`. |
 
@@ -109,11 +109,19 @@ Built so far: pnpm, and the reminder to read the brief again after a summary.
 - **Linux** is needed too.
 - **Agents on an API key count as much as those on a plan.**
 - **Accounts through a gateway** are missing: the adapters leave out the owner's tool settings and pass no such variables. It needs an account type that names the gateway and how to get its token.
-- **Three [UI mocks](proposals/ui/README.md) are ready to compare.**
-- **Open:** whether a Claude Lead that Drew started may start Claude workers. The Lead recommends yes, with limits.
+- **A [second UI mock](proposals/ui/README.md) joins what Drew liked in the first three.**
+- **A Claude Lead that Drew started may start any workers,** also Claude. A project or initiative limits how many tasks run at once.
 - **pnpm, not npm.** It was pinned at first, removed while there was no JavaScript package, and is back now.
 
-Decisions 3 to 7 were explained again and are still open.
+- **The backlog is in [GitHub issues](https://github.com/DrewRomanyk/Orchard/issues).** The repository is private and stays so until Drew says otherwise. `main` and `next` are pushed.
+- **Packages Drew allowed:** shadcn/ui, TanStack Router, `@pierre/diffs`, `ts-rs` and `dist`. Others are fine if they are well kept and save us code.
+- **Decision 3: interrupt, do not stop.** A worker should get the new design and go on. [Issue 5](https://github.com/DrewRomanyk/Orchard/issues/5).
+- **Decision 5: a question should not end a run** while other work is left. [Issue 6](https://github.com/DrewRomanyk/Orchard/issues/6).
+- **Decision 6: fine for now,** and to be figured out, with the Lead looking for the cause. [Issue 11](https://github.com/DrewRomanyk/Orchard/issues/11).
+- **Decision 7: try containers.** [Issue 24](https://github.com/DrewRomanyk/Orchard/issues/24).
+- **Omnigent** can run agents on machines that keep no data. Its threads can be read and written from a phone.
+
+**Still open:** decision 4, explained again, and [who runs agents](decisions/006-who-runs-agents.md). No more work on the built-in runner until that is settled.
 
 ## Decisions for Drew
 

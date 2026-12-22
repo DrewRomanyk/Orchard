@@ -1,31 +1,34 @@
-# Proposal · Three directions for the UI
+# Proposal · The page, second mock
 
-Mocks for Drew to compare, asked for on 2026-12-22. Nothing here is built, and nobody but the Lead has reviewed it. Open [directions.html](directions.html) in a browser. All three show the same made-up work, and what you do in one counts in the others. They share one look on purpose, so the structure is what you compare.
+For Drew to try. Nothing here is built, and nobody but the Lead has reviewed it. Open [mock.html](mock.html) in a browser. The first round compared three structures and is in the history at `4292bf8`. This one joins what Drew liked.
 
-| | Lead first | Workspace | Control room |
-|---|---|---|---|
-| You start by | Talking to the Lead | Opening a task | Seeing what needs you |
-| Like | Codex, Claude | T3 Code, Chrome | A dispatcher's board |
-| Good for | Handing over a goal and answering a few questions | Watching or steering several tasks closely | Many tasks and accounts at once |
-| Weak at | Finding one task among many | Showing what matters now. You have to look. | Reading code, and small screens |
-| Phone | Works | Works, but cramped | Only as a list |
+| Drew said on 2026-12-22 | In the mock |
+|---|---|
+| The sidebar is the way in, no tabs of tasks | Projects hold initiatives, which hold tasks. Breadcrumbs, and back and forward as in a browser. |
+| Collapse what does not need me, but let me peek | Only what needs the owner is listed. The rest is one line, such as "1 working, 2 waiting". Resting on a task shows it without leaving the page. |
+| Talking to the Lead is the project's view | A project opens on its Lead. Work is its second tab. |
+| Tasks need a page, not a panel | A page with Overview, Thread, Changes and Checks, and links to pull requests, tickets, documents and flags |
+| Progress and dependencies instead of a timeline | A map of what waits for what. The line is plum when the owner holds it up. Also as a list, with filters. |
+| A thread beside the work | The speech bubble on a task opens it at the side |
+| Questions lack context | What it is about, what came up, why the owner, and what goes on meanwhile |
+| Let me choose the model | "Continue with another model" suggests one and says why |
+| Limits differ between accounts | Each account brings its own. The owner picks which show in the sidebar. |
+| Show subphases, and color the code | Both |
 
-**Recommendation:** Lead first as the start page, with the tabs and the search of the workspace for a task you open. Keep the timeline as a page of its own, later.
+Linear showed the way for lines that say whether something is held up, and T3 Code for hiding what is fine.
 
 ## What the present contracts lack
 
-| The mocks show | Needed for | What is missing |
-|---|---|---|
-| A Lead that splits a goal and starts workers | All | The Lead can only answer questions. It needs a plan that the owner approves, and a limit on workers and accounts. |
-| A conversation with the Lead | All | Messages from the owner to the Lead, kept across its runs |
-| One line about what a worker does now | All | Only a raw log exists |
-| The model behind a worker | All | Always "Unknown" so far |
-| Outcome, Acceptance and Scope as fields | All | A design is one Markdown text. Fields also let the Lead pass small edits safely. |
-| Tasks that wait for each other | All | Only phases within a task have an order |
-| An answer that lets the work go on | All | Continuing takes a tap today |
-| When each phase started and ended, and waits | Control room | Partly stored, not offered to the page |
-| How much of a plan is used | Control room | Only a reached limit is known. Not every tool may offer more. |
+| The mock shows | Issue |
+|---|---|
+| A Lead that plans and starts workers, and a conversation with it | [8](https://github.com/DrewRomanyk/Orchard/issues/8) |
+| Initiatives, and tasks that wait for each other | [12](https://github.com/DrewRomanyk/Orchard/issues/12) |
+| Links of every kind | [13](https://github.com/DrewRomanyk/Orchard/issues/13) |
+| A design in fields, and what changed in it | [10](https://github.com/DrewRomanyk/Orchard/issues/10) |
+| A worker that goes on while its question waits, and takes a new design | [5](https://github.com/DrewRomanyk/Orchard/issues/5), [6](https://github.com/DrewRomanyk/Orchard/issues/6) |
+| Limits of any kind | [16](https://github.com/DrewRomanyk/Orchard/issues/16) |
+| The thread itself, and where it runs | [3](https://github.com/DrewRomanyk/Orchard/issues/3) |
 
 ## Limits of the mock
 
-The Lead does not answer, code changes are the same for every task, and Edit does nothing. The font comes with a Mac, so Linux would show another one.
+Nobody answers in it, and changes are the same for every task. The map has not been tried with dozens of tasks. The font comes with a Mac, so Linux would show another one.

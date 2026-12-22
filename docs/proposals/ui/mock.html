@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orchard, second mock</title>
+<style>
+/* A disposable mock. Bark, frost, paper, plum, leaf and sky are the whole palette. Plum always means: this needs you. */
+:root {
+  --bark: light-dark(#20262d, #e8ecf1); --soft: light-dark(#59636f, #a3aebb);
+  --frost: light-dark(#eef1f5, #15191f); --paper: light-dark(#ffffff, #1d232b); --lift: light-dark(#f7f9fb, #242b35);
+  --wire: light-dark(#d5dce4, #353e4a); --edge: light-dark(#8593a2, #718092);
+  --plum: light-dark(#8a2c62, #f09cc8); --plumwash: light-dark(#fbeaf3, #3b2231); --onplum: light-dark(#ffffff, #2a1020);
+  --leaf: light-dark(#26704b, #83d3a8); --leafwash: light-dark(#e3f3ea, #1c3529);
+  --sky: light-dark(#245fa3, #90bff5); --skywash: light-dark(#e3eefa, #1d3048);
+  --red: light-dark(#a4312a, #ffaca4); --redwash: light-dark(#fcebe9, #40211f);
+  --sans: "Avenir Next", Seravek, "Segoe UI", system-ui, sans-serif; --mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.45 var(--sans); color: var(--bark); font-variant-numeric: tabular-nums; }
+h1, h2, h3, p, ul, ol, pre, dl, dd, fieldset { margin: 0; padding: 0; } ul, ol { list-style: none; } fieldset { border: 0; min-width: 0; }
+h1 { font-size: 21px; line-height: 1.25; font-weight: 600; letter-spacing: -.012em; text-wrap: balance; } h2 { font-size: 15px; font-weight: 600; } h3 { font-size: 13px; font-weight: 600; }
+button, input, select { font: inherit; color: inherit; } button { cursor: pointer; background: none; border: 0; padding: 0; text-align: left; }
+:focus-visible { outline: 2px solid var(--sky); outline-offset: 1px; } .soft { color: var(--soft); } .mono { font-family: var(--mono); font-size: 12.5px; } .ok { color: var(--leaf); font-weight: 600; } .bad { color: var(--red); font-weight: 600; }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.link { color: var(--sky); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.pick { display: flex; justify-content: space-between; gap: 14px; padding: 2px 0 10px; font-size: 13px; color: var(--soft); } .full .pick { display: none; }
+
+.app { container: app / inline-size; height: 780px; background: var(--paper); border: 1px solid var(--wire); border-radius: 12px; overflow: hidden; position: relative; } .full .app { border: 0; border-radius: 0; }
+.frame { height: 100%; display: grid; grid-template-columns: 268px minmax(0, 1fr); } .col { min-width: 0; min-height: 0; display: flex; flex-direction: column; } .scroll { overflow: auto; min-height: 0; flex: 1; }
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 34px; padding: 5px 13px; border-radius: 8px; border: 1px solid var(--edge); background: var(--paper); font-weight: 600; font-size: 13.5px; } .btn:hover { background: var(--lift); } .btn.go { background: var(--plum); border-color: var(--plum); color: var(--onplum); } .btn.go:hover { filter: brightness(1.1); }
+.acts { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; } .g { width: 16px; height: 16px; flex: none; display: block; } .spin { transform-origin: 8px 8px; animation: turn 2.4s linear infinite; } @keyframes turn { to { transform: rotate(1turn); } } @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+.count { min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--plum); color: var(--onplum); font-size: 12px; font-weight: 700; text-align: center; line-height: 20px; }
+
+/* Sidebar: loud only where it needs you */
+.side { background: var(--frost); border-right: 1px solid var(--wire); } .find { margin: 10px 10px 6px; display: flex; justify-content: space-between; border: 1px solid var(--wire); background: var(--paper); border-radius: 8px; padding: 6px 10px; color: var(--soft); }
+.places { padding: 0 8px 8px; } .row { width: 100%; display: flex; gap: 9px; align-items: center; padding: 5px 8px; border-radius: 7px; min-height: 30px; } .row > span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row:hover { background: color-mix(in srgb, var(--wire) 50%, transparent); } .row[aria-current] { background: var(--paper); box-shadow: 0 0 0 1px var(--wire); }
+.proj { border-top: 1px solid var(--wire); padding: 8px; } .proj > .row:first-child { font-weight: 700; } .init { font-weight: 600; margin-top: 4px; } .init small { font-weight: 400; } .row small { font-size: 12.5px; color: var(--soft); } .task { padding-left: 20px; } .quiet { padding-left: 20px; color: var(--soft); font-size: 13px; min-height: 26px; } .quiet .g { transition: transform .15s; } .quiet[aria-expanded=true] .g { transform: rotate(90deg); }
+.low { border-top: 1px solid var(--wire); padding: 6px 8px 8px; } .low meter { width: 60px; height: 8px; }
+.peek { position: absolute; z-index: 5; width: 290px; background: var(--paper); border: 1px solid var(--edge); border-radius: 10px; padding: 12px 14px; display: grid; gap: 7px; box-shadow: 0 10px 34px rgb(10 20 40 / .2); pointer-events: none; }
+
+/* Top bar */
+.top { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 5px 14px 5px 10px; border-bottom: 1px solid var(--wire); } .ico { width: 30px; height: 30px; border-radius: 7px; display: grid; place-items: center; } .ico:hover { background: var(--frost); } .ico[disabled] { opacity: .35; cursor: default; }
+.crumbs { display: flex; min-width: 0; margin-left: 6px; } .crumbs li { display: flex; min-width: 0; } .crumbs li + li::before { content: "/"; color: var(--edge); padding: 0 8px; } .crumbs button, .crumbs span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .crumbs button { color: var(--soft); } .crumbs button:hover { color: var(--bark); text-decoration: underline; } .crumbs li:last-child { font-weight: 600; } .menu { display: none; }
+.stage { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); } .stage.with { grid-template-columns: minmax(0, 1fr) 380px; } .panel { border-left: 1px solid var(--wire); background: var(--lift); } .panel .bar { display: flex; gap: 10px; align-items: center; padding: 8px 14px; border-bottom: 1px solid var(--wire); } .panel .bar b { flex: 1; min-width: 0; }
+
+/* Pages */
+.page { padding: 20px 24px 32px; display: grid; gap: 18px; align-content: start; grid-template-columns: minmax(0, 1fr); } .head { display: grid; gap: 6px; } .says { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-weight: 600; font-size: 13.5px; } .plum { color: var(--plum); } .sky { color: var(--sky); } .leaf { color: var(--leaf); } .says .soft { font-weight: 400; }
+.tabs { display: flex; gap: 18px; border-bottom: 1px solid var(--wire); } .tabs button { padding: 5px 0 8px; color: var(--soft); font-weight: 600; } .tabs [aria-selected=true] { color: var(--bark); box-shadow: 0 2px 0 var(--bark); }
+.two { display: grid; grid-template-columns: minmax(0, 1fr) 256px; gap: 26px; align-items: start; } .main { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); max-width: 720px; } .rail { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); } .rail section { display: grid; gap: 4px; } .rail h2 { font-size: 13px; color: var(--soft); }
+.thing { display: grid; gap: 1px; padding: 6px 0; width: 100%; } .thing + .thing { border-top: 1px solid var(--wire); } .thing b { font-weight: 550; } .thing small { font-size: 13px; color: var(--soft); } .thing.flex { display: flex; gap: 8px; align-items: center; } .ramp { height: 6px; border-radius: 3px; background: var(--wire); margin-top: 4px; } .ramp i { display: block; height: 100%; border-radius: 3px; background: var(--leaf); }
+.need { border: 1px solid var(--plum); border-radius: 11px; padding: 16px 18px; display: grid; gap: 13px; } .need h2 { font-size: 17px; } .need.calm { border-color: var(--wire); } .ctx { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 8px 14px; } .ctx dt { color: var(--soft); }
+.opts { display: grid; gap: 6px; } .opt { display: grid; grid-template-columns: 18px 1fr; gap: 1px 10px; padding: 9px 12px; border: 1px solid var(--wire); border-radius: 9px; cursor: pointer; } .opt:has(:checked) { border-color: var(--plum); box-shadow: inset 0 0 0 1px var(--plum); } .opt input { margin: 3px 0 0; accent-color: var(--plum); } .opt span { grid-column: 2; color: var(--soft); font-size: 13px; } .opt em { font-style: normal; color: var(--leaf); font-weight: 600; font-size: 13px; }
+.phases { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; } .phases button { width: 100%; font-size: 13px; color: var(--soft); border-top: 4px solid var(--wire); padding: 5px 2px; } .phases .past { border-color: var(--leaf); } .phases .at { border-color: var(--sky); color: var(--bark); font-weight: 600; } .phases .at.plum { border-color: var(--plum); } .phases [aria-expanded=true] { background: var(--frost); }
+.subs { background: var(--frost); padding: 9px 12px; display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: -18px; font-size: 13px; border-radius: 0 0 8px 8px; } .subs li { display: flex; gap: 7px; align-items: center; }
+.field { display: grid; gap: 2px; } .field h3 { color: var(--soft); } .was { text-decoration: line-through; background: var(--redwash); } .new { background: var(--leafwash); }
+.facts li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--wire); } .facts li:first-child { border: 0; }
+
+.talk { max-width: 700px; width: 100%; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); } .you { justify-self: end; max-width: 84%; background: var(--frost); border-radius: 14px 14px 4px 14px; padding: 9px 14px; } .panel .you { background: var(--paper); border: 1px solid var(--wire); } .lead { display: grid; gap: 9px; } .did { color: var(--soft); font-size: 13px; border-left: 2px solid var(--wire); padding-left: 10px; } .card { border: 1px solid var(--wire); border-radius: 10px; padding: 5px; } .card.asks { border-color: var(--plum); }
+.say { display: flex; gap: 8px; align-items: center; background: var(--paper); border: 1px solid var(--edge); border-radius: 11px; padding: 5px 5px 5px 12px; max-width: 700px; } .say input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; min-height: 32px; } .say:focus-within { outline: 2px solid var(--sky); } .foot { padding: 10px 24px 14px; } .panel .foot { padding: 10px 14px; } .panel .page { padding: 14px; }
+
+/* Work: what leads to what */
+.filters { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; } .seg { display: flex; background: var(--frost); padding: 3px; border-radius: 9px; } .seg button { padding: 4px 11px; border-radius: 7px; font-weight: 600; font-size: 13px; color: var(--soft); } .seg [aria-pressed=true] { background: var(--paper); color: var(--bark); box-shadow: 0 0 0 1px var(--wire); } select { border: 1px solid var(--edge); border-radius: 8px; background: var(--paper); padding: 5px 8px; min-height: 34px; }
+.goal { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); } .goal > header { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; } .goal > header .soft { font-size: 13px; } .bars { display: flex; gap: 3px; width: 90px; align-self: center; } .bars i { flex: 1; height: 6px; border-radius: 2px; background: var(--wire); } .bars .done { background: var(--leaf); } .bars .working { background: var(--sky); } .bars .wants { background: var(--plum); }
+.map { overflow-x: auto; background: var(--frost); border-radius: 12px; } .map > div { position: relative; } .map svg.lines { position: absolute; inset: 0; } .node { position: absolute; width: 208px; height: 88px; background: var(--paper); border: 1px solid var(--wire); border-radius: 10px; } .node.wants { border: 1.5px solid var(--plum); } .node.dim { opacity: .38; } .node .to { position: absolute; inset: 0; padding: 9px 11px; display: flex; flex-direction: column; gap: 2px; border-radius: 10px; } .node b { font-weight: 600; line-height: 1.25; display: flex; gap: 7px; padding-right: 20px; } .node .g { margin-top: 1px; } .node small { font-size: 12.5px; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: 23px; margin-top: auto; } .node .chat { position: absolute; right: 4px; top: 4px; } .chat { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; color: var(--soft); flex: none; } .chat:hover { background: var(--frost); color: var(--bark); }
+.key { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; color: var(--soft); } .key span { display: flex; gap: 7px; align-items: center; } .key svg { width: 26px; height: 6px; }
+.list > li { display: flex; align-items: center; border-top: 1px solid var(--wire); } .list > li:first-child { border: 0; } .list .to { flex: 1; min-width: 0; display: grid; grid-template-columns: 16px minmax(0, 1.2fr) minmax(0, 1fr) 72px; gap: 10px; align-items: center; padding: 9px 4px; } .list .to:hover { background: var(--lift); } .list b { font-weight: 550; } .list small { font-size: 13px; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .mini { display: flex; gap: 2px; } .mini i { flex: 1; height: 5px; background: var(--wire); border-radius: 1px; } .mini .past { background: var(--leaf); } .mini .at { background: var(--sky); } .mini .at.plum { background: var(--plum); }
+
+.diff { border: 1px solid var(--wire); border-radius: 9px; overflow: hidden; } .diff h3 { padding: 8px 12px; border-bottom: 1px solid var(--wire); display: flex; justify-content: space-between; background: var(--lift); } .diff pre { font: 12.5px/1.65 var(--mono); overflow-x: auto; padding: 6px 0; } .diff pre > span { display: block; padding: 0 12px; white-space: pre; min-width: max-content; } .diff .a { background: var(--leafwash); } .diff .r { background: var(--redwash); } .k { color: var(--plum); } .t { color: var(--sky); } .f { color: light-dark(#7a4b00, #ecc27a); } .c { color: var(--soft); font-style: italic; }
+.limit { display: grid; grid-template-columns: 150px minmax(80px, 1fr) 210px auto; gap: 6px 14px; align-items: center; padding: 9px 0; border-top: 1px solid var(--wire); } .limit:first-of-type { border: 0; } .limit meter { width: 100%; height: 12px; } .limit label { display: flex; gap: 7px; align-items: center; font-size: 13px; color: var(--soft); } .source { border: 1px solid var(--wire); border-radius: 11px; padding: 12px 16px 6px; max-width: 860px; } .step { display: inline-flex; justify-self: start; align-items: center; border: 1px solid var(--edge); border-radius: 8px; } .step button { width: 32px; height: 32px; text-align: center; } .step b { min-width: 26px; text-align: center; }
+dialog { border: 1px solid var(--wire); border-radius: 13px; padding: 8px; width: min(540px, 92%); background: var(--paper); color: var(--bark); position: absolute; top: 60px; margin: 0 auto; box-shadow: 0 18px 60px rgb(10 20 40 / .28); } dialog input { width: 100%; border: 0; outline: 0; background: none; padding: 9px 10px; font-size: 16px; border-bottom: 1px solid var(--wire); margin-bottom: 6px; }
+.toast { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--bark); color: var(--paper); padding: 9px 15px; border-radius: 9px; z-index: 9; width: max-content; max-width: 90%; }
+
+@container app (max-width: 1080px) { .two { grid-template-columns: minmax(0, 1fr); } .stage.with { grid-template-columns: minmax(0, 1fr); } .stage.with > :first-child { display: none; } .panel { border: 0; } .frame { grid-template-columns: 226px minmax(0, 1fr); } .page { padding: 16px 18px 28px; } .limit { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+@container app (max-width: 620px) { .frame { grid-template-columns: minmax(0, 1fr); } .side { display: none; position: absolute; inset: 44px 0 0; z-index: 4; } .show .side { display: flex; } .menu { display: grid; } .crumbs li:not(:last-child) { display: none; } .crumbs li:last-child::before { display: none; } .ctx { grid-template-columns: minmax(0, 1fr); gap: 2px; } .ctx dd { margin-bottom: 8px; } .list .to { grid-template-columns: 16px minmax(0, 1fr) 60px; } .list small { grid-column: 2 / 4; } .list .mini { grid-row: 1; grid-column: 3; } .tabs { gap: 14px; } }
+</style>
+</head>
+<body>
+<div class="pick"><span>Made-up work. Click around, everything on it is connected.</span><button class="link" data-do="reset">Start over</button></div>
+<div class="app" id="app"></div>
+<script>
+const PHASES = ["Design", "Build", "Verify", "Review"], NEEDS = ["question", "result", "design"];
+const WORDS = { working: "Working", question: "Asks you", result: "Ready to review", design: "Design to approve", paused: "Paused", waiting: "Waiting", done: "Done" };
+const TONE = { working: "sky", question: "plum", result: "plum", design: "plum", done: "leaf" };
+const INITS = {
+  linux: { project: "Orchard", name: "Run on Linux", goal: "Orchard runs a task from design to accepted result on two Linux machines.", due: "Wanted by January 16" },
+  updates: { project: "Orchard", name: "Safe updates", goal: "Update Orchard during running work without losing anything.", due: "No date" },
+};
+const fresh = () => ({
+  hist: [["project", "Orchard", "lead"]], at: 0, open: {}, phase: null, panel: null, map: true, state: "all", init: "all", project: "all", choice: "ubuntu", model: "claude", moving: false, note: "", caps: { all: 4, claude: 2 },
+  pins: { codex5: true, claude5: true, today: true },
+  tasks: {
+    build: { project: "Orchard", init: "linux", title: "Compile on Linux", state: "done", at: 4, by: "Claude Code, Opus 5.6", now: "On main since yesterday", out: "Every part of Orchard compiles on Ubuntu.", acc: "The build passes on Ubuntu 22.04 and 24.04." },
+    checks: { project: "Orchard", init: "linux", needs: ["build"], title: "Run checks in a Linux sandbox", state: "working", at: 1, by: "Claude Code, Opus 5.6", now: "Testing that a check cannot reach the network", out: "Checks on Linux are as closed off as on a Mac.", acc: "A check cannot reach the network or write outside its folder. The same tests pass on both systems.", subs: { Design: [["Compare sandboxes", "done"]], Build: [["Files", "done"], ["Network", "working"], ["Clean up after a crash", "waiting"]] } },
+    find: { project: "Orchard", init: "linux", needs: ["build"], title: "Find programs on Linux", state: "question", at: 1, by: "Antigravity, Gemini 4 Neon", now: "Goes on with the error messages meanwhile", out: "Orchard finds Git, Node and the agent tools on a Linux machine without any setup.", acc: "Each program is found, or Orchard says which one is missing and how to install it.", subs: { Design: [["Look at how it works on a Mac", "done"]], Build: [["Usual folders", "done"], ["Programs kept elsewhere", "question"], ["Say what is missing", "working"]] } },
+    ci: { project: "Orchard", init: "linux", needs: ["checks", "find"], title: "Test every change on Linux", state: "waiting", at: 1, by: "Nobody yet", now: "Waits for two tasks", out: "No change can break Linux without anybody noticing.", acc: "Each pull request runs the full check on Ubuntu." },
+    boxes: { project: "Orchard", init: "linux", needs: ["ci"], title: "Try it on two machines", state: "waiting", at: 0, by: "Nobody yet", now: "Waits for one task", out: "A real task goes from design to accepted result.", acc: "It works on two machines that lose their disk when they stop." },
+    migrate: { project: "Orchard", init: "updates", title: "Open data from older versions", state: "result", at: 3, by: "Claude Code, Opus 5.6", now: "8 files changed, all checks passed", out: "Nobody loses work when Orchard changes how it stores data.", acc: "Data from every earlier version opens. The old file is copied first. An interrupted upgrade can be repeated.", subs: { Build: [["Copy first", "done"], ["Upgrade step by step", "done"]], Verify: [["Data from each version", "done"], ["Power cut in the middle", "done"]] } },
+    install: { project: "Orchard", init: "updates", title: "One command to install", state: "waiting", at: 1, by: "Nobody yet", now: "Waits for a free place", out: "Installing takes one command on a Mac and on Linux.", acc: "It works on a computer that has never seen Orchard." },
+    update: { project: "Orchard", init: "updates", needs: ["migrate", "install"], title: "Update now, or at a set time", state: "waiting", at: 0, by: "Nobody yet", now: "Waits for two tasks", out: "The owner updates without thinking about running work.", acc: "New events wait, workers reach a saved point, and the old version comes back if anything fails." },
+    model: { project: "Orchard", title: "Show which model did the work", state: "design", at: 1, by: "Antigravity, Gemini 4 Neon", now: "The Lead proposes a change to the design", out: "The owner sees which model worked on each part.", acc: "Every run names the model that really answered.", change: ["Every run names the model that really answered.", "Every run names the model that really answered. If it changed during the run, all are named."], subs: { Build: [["Read it from each tool", "done"], ["Show it on the page", "working"]] } },
+    visitor: { project: "Orchard", title: "Say what a new visitor should do first", state: "design", at: 0, by: "Written by the Lead", now: "Version 1 is ready to read", out: "Somebody who opens an empty Orchard knows the first step without reading anything.", acc: "An empty page names the next step. It disappears once the step is done." },
+    pnpm: { project: "Orchard", title: "Install web packages with pnpm", state: "done", at: 4, by: "Claude Code, Opus 5.6", now: "On main since 13:50", out: "Web packages install with pnpm.", acc: "The full check passes." },
+    hours: { project: "Tide", title: "Show hours in long durations", state: "paused", at: 1, by: "Codex, GPT-6.3 Astra", now: "Usage limit, goes on at 14:37", out: "Long durations are easy to read.", acc: "90 minutes shows as 1 h 30 min.", subs: { Build: [["Format", "done"], ["Use it everywhere", "paused"]] } },
+    csv: { project: "Tide", title: "Export to a table", state: "done", at: 4, by: "Codex, GPT-6.3 Astra", now: "On main since Friday", out: "Times can be opened in a spreadsheet.", acc: "Umlauts and commas survive." },
+  },
+  talk: { Orchard: [
+    { you: "Make Orchard run on Linux. Split it up. I want it on two machines by mid January." },
+    { lead: "I split it into five tasks. The sandbox and finding programs can run side by side. Testing every change needs both. You approved the plan at 9:35.", show: "plan" },
+    { lead: "The worker on “Find programs on Linux” asked three things. I answered two from the design. This one is yours, because it decides which computers Orchard promises to support.", show: "ask" },
+  ], Tide: [{ lead: "Codex reached its usage limit. The work is saved. I would wait for it, because only small things are left.", show: "tide" }] },
+  threads: {
+    find: [{ who: "Lead", text: "Find Git, Node and the agent tools on Linux. The design is approved, version 1." }, { did: "Read 6 files, changed 2, ran 41 tests" }, { who: "Worker", text: "Programs in the usual folders are found now. Where should the tests for this go?" }, { who: "Lead", text: "Next to the Mac ones, the design says so." }, { who: "Worker", text: "One question goes to the owner: which Linux versions must work? I go on with the messages for missing programs until I hear back." }],
+    checks: [{ who: "Lead", text: "Run checks in a sandbox on Linux. Version 2 of the design is approved." }, { did: "Read 11 files, changed 4, ran 63 tests" }, { who: "Worker", text: "Files are closed off. Next is the network. I test it with a program that tries five ways out." }],
+  },
+});
+const ARGS = new URLSearchParams(location.hash.slice(1));
+let S = fresh(), seen = false;
+const T = id => S.tasks[id], ids = f => Object.keys(S.tasks).filter(id => !f || f(T(id), id)), wants = id => NEEDS.includes(T(id).state), route = () => S.hist[S.at];
+const pr = id => 36 + Object.keys(S.tasks).indexOf(id);
+const busy = p => ids((t, id) => t.project === p && (["working", "question", "result"].includes(t.state) || t.change)).length, left = id => (T(id).needs || []).filter(n => T(n).state !== "done");
+const now = id => { const n = left(id).length; return T(id).state !== "waiting" ? T(id).now : n ? `Waits for ${["", "one task", "two tasks"][n]}` : "Waits for a free place"; };
+const frees = id => ids(t => (t.needs || []).includes(id)), safe = s => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const icon = d => `<svg class="g" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+const BACK = "M10 3.5 5.5 8l4.5 4.5", NEXT = "M6 3.5 10.5 8 6 12.5", CHAT = "M3 3.5h10v7H7.5L4.5 13v-2.5H3z", LIST = "M3 4.5h10M3 8h10M3 11.5h10", SHUT = "M4.5 4.5l7 7M11.5 4.5l-7 7";
+function glyph(state) {
+  const c = `var(${{ working: "--sky", question: "--plum", result: "--plum", design: "--plum", done: "--leaf" }[state] || "--edge"})`, ring = `<circle cx="8" cy="8" r="6" fill="none" stroke="${c}" stroke-width="1.6"`, full = `<circle cx="8" cy="8" r="7" fill="${c}"/>`, on = 'fill="none" stroke="var(--paper)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"';
+  return `<svg class="g" viewBox="0 0 16 16" role="img" aria-label="${WORDS[state]}">${{
+    working: `${ring} opacity=".3"/><path class="spin" d="M8 2a6 6 0 0 1 6 6" fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round"/>`,
+    question: `${full}<path d="M6 6.3a2 2 0 1 1 2.7 1.9c-.5.2-.7.5-.7 1M8 11.6v.1" ${on}/>`, result: `${full}<path d="M8 4.6v4.6M5.8 7.4 8 9.6l2.2-2.2M5.6 11.6h4.8" ${on}/>`, design: `${full}<path d="M5.5 6h5M5.5 8.2h5M5.5 10.4h3" ${on}/>`,
+    done: `${ring}/><path d="m5.4 8.2 1.8 1.8 3.5-3.8" fill="none" stroke="${c}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`, paused: `${ring}/><path d="M6.6 5.8v4.4M9.4 5.8v4.4" stroke="${c}" stroke-width="1.6" stroke-linecap="round"/>`, waiting: `${ring} stroke-dasharray="2.4 2.3"/>`,
+  }[state]}</svg>`;
+}
+const say = (where, hint) => `<form class="say" data-say="${where}"><label class="unseen" for="in-${where}">${hint}</label><input id="in-${where}" placeholder="${hint}" autocomplete="off"><button class="btn">Send</button></form>`;
+const steps = t => PHASES.map((p, i) => `<i class="${i < t.at ? "past" : i === t.at && t.state !== "waiting" ? "at " + (TONE[t.state] === "plum" ? "plum" : "") : ""}"></i>`).join("");
+const here = (...r) => route().slice(0, r.length).join() === r.join() ? 'aria-current="page"' : "";
+
+/* Limits. Any source can bring its own. */
+const LIMITS = () => [
+  { name: "Codex", kind: "Your ChatGPT plan", list: [["codex5", "Five hours", 100, "All used, back at 14:37"], ["codexw", "This week", 61, "61% used, new on Friday"]] },
+  { name: "Claude Code", kind: "Your Claude plan", list: [["claude5", "Five hours", 46, "46% used, new at 16:10"], ["claudew", "This week", 38, "38% used, new on Monday"]] },
+  { name: "Company gateway", kind: "Paid by use", list: [["today", "Today", 63, "$38 of $60"], ["month", "This month", 45, "$410 of $900"], ["top", "Most expensive models", 82, "$164 of $200 this month"]] },
+  { name: "Antigravity", kind: "Your Google plan", list: [["agy", "Now", null, "Unknown. The tool does not say."]] },
+];
+const meter = (v, name) => v === null ? "" : `<meter min="0" max="100" low="60" high="90" optimum="0" value="${v}" aria-label="${name}, ${v} percent used"></meter>`;
+
+function sidebar() {
+  const line = id => `<li><button class="row task" data-task="${id}" ${here("task", id)}>${glyph(T(id).state)}<span>${T(id).title}</span></button></li>`;
+  const group = (key, list) => {
+    const quiet = list.filter(id => !wants(id)), open = S.open[key], n = s => quiet.filter(id => s.includes(T(id).state)).length;
+    const words = [[n(["working"]), "working"], [n(["paused"]), "paused"], [n(["waiting"]), "waiting"], [n(["done"]), "done"]].filter(([k]) => k).map(([k, w]) => `${k} ${w}`).join(", ");
+    const stay = open ? [] : quiet.filter(id => here("task", id));
+    return `<ul>${list.filter(wants).concat(stay).map(line).join("")}</ul>${quiet.length ? `<button class="row quiet" data-open="${key}" aria-expanded="${!!open}">${icon(NEXT)}<span>${words}</span></button>${open ? `<ul>${quiet.map(line).join("")}</ul>` : ""}` : ""}`;
+  };
+  const n = ids((t, id) => wants(id)).length, pins = LIMITS().flatMap(s => s.list.filter(l => S.pins[l[0]]).map(l => [s.name, ...l]));
+  return `<nav class="col side" aria-label="Orchard"><button class="find" data-do="find"><span>Find or do</span><span>⌘K</span></button>
+    <div class="places"><button class="row" data-go="needs" ${here("needs")}><span>Needs you</span>${n ? `<b class="count">${n}</b>` : "<small>Nothing</small>"}</button><button class="row" data-go="work" ${here("work")}><span>All work</span></button></div>
+    <div class="scroll">${["Orchard", "Tide"].map(p => `<div class="proj"><button class="row" data-go="project,${p},lead" ${here("project", p)}><span>${p}</span></button>${group("own" + p, ids(t => t.project === p && !t.init))}
+      ${Object.entries(INITS).filter(([, i]) => i.project === p).map(([k, i]) => { const all = ids(t => t.init === k); return `<button class="row init" data-go="init,${k}" ${here("init", k)}><span>${i.name}</span><small>${all.filter(id => T(id).state === "done").length} of ${all.length}</small></button>${group(k, all)}`; }).join("")}</div>`).join("")}</div>
+    <div class="low"><button class="row" data-go="limits" ${here("limits")}><span>Limits</span></button>${pins.map(([s, , name, v, words]) => `<div class="row" title="${words}"><span class="soft">${s}, ${name.toLowerCase()}</span>${v === 100 ? '<small>14:37</small>' : ""}${meter(v, s)}</div>`).join("")}</div></nav>`;
+}
+function crumbs() {
+  const [kind, a] = route(), t = kind === "task" ? T(a) : null, at = [];
+  if (t || kind === "init") { const p = t ? t.project : INITS[a].project; at.push([p, `project,${p},lead`]); }
+  if (t?.init) at.push([INITS[t.init].name, `init,${t.init}`]);
+  at.push([{ project: a, init: INITS[a]?.name, task: t?.title, needs: "Needs you", work: "All work", limits: "Limits" }[kind]]);
+  return `<ol class="crumbs" aria-label="Where you are">${at.map(([w, go]) => `<li>${go ? `<button data-go="${go}">${w}</button>` : `<span aria-current="page">${w}</span>`}</li>`).join("")}</ol>`;
+}
+
+function question() {
+  return `<div class="need"><h2>Which Linux versions must work?</h2><dl class="ctx">
+    <dt>What it is about</dt><dd>Orchard has to find Git, Node and the agent tools on each computer before it can start a worker.</dd>
+    <dt>What came up</dt><dd>Ubuntu keeps programs in a few known folders, and that works now. Some other systems, NixOS for example, put each program into its own folder. Finding them there needs a second search, with its own tests.</dd>
+    <dt>Why you</dt><dd>The design only says “Linux”. Your answer decides what Orchard promises.</dd>
+    <dt>Meanwhile</dt><dd>The worker goes on with the messages for missing programs. Nothing stands still.</dd></dl>
+    <fieldset class="opts"><legend class="unseen">Which Linux versions must work?</legend>${[["ubuntu", "Ubuntu 22.04 and 24.04", "The Lead suggests this", "Done with what exists. Others can be added later without changing it."], ["all", "Any Linux from the last four years", "", "Covers more computers. Adds a medium task, and “Test every change on Linux” waits for it."]].map(([v, name, tip, then]) => `<label class="opt"><input type="radio" name="linux" value="${v}" ${S.choice === v ? "checked" : ""}><b>${name} ${tip ? `<em>${tip}</em>` : ""}</b><span>${then}</span></label>`).join("")}</fieldset>
+    <div class="acts"><button class="btn go" data-do="answer">Send this answer</button><button class="btn" data-panel="find">Ask the worker first</button></div></div>`;
+}
+const MODELS = { claude: ["Claude Code, Opus 5.6", "Suggested", "54% of its five hours left. Knows this project from two other tasks."], neon: ["Antigravity, Gemini 4 Neon", "", "Its limit is unknown."], gate: ["Company gateway, Sonnet 5.6", "", "Paid by use, $22 left today."] };
+function middle(id) {
+  const t = T(id), field = (n, v) => `<div class="field"><h3>${n}</h3><p>${v}</p></div>`;
+  const top = {
+    question: () => question(),
+    result: () => `<div class="need"><h2>Is this what you wanted?</h2><p>Orchard now opens data from every earlier version and copies the old file first. All 14 checks passed, and a second model reviewed it.</p><p><b>Not covered:</b> a database over 1 GB was not tried.</p><div class="acts"><button class="btn go" data-do="accept" data-id="${id}">Accept</button><button class="btn" data-do="back" data-id="${id}">Send back</button></div><p class="soft">Accept marks pull request ${pr(id)} as ready. You still merge it yourself.${frees(id).length ? ` It also frees “${T(frees(id)[0]).title}” from waiting.` : ""}</p></div>`,
+    design: () => t.change ? `<div class="need"><h2>The Lead wants to change the approved design</h2><p>Two real runs switched models halfway, and the design does not say what to show then.</p><div class="field"><h3>Acceptance</h3><p>${t.change[0]} <span class="new">${t.change[1].slice(t.change[0].length + 1)}</span></p></div><div class="acts"><button class="btn go" data-do="approve" data-id="${id}">Approve version 2</button><button class="btn" data-panel="${id}">Discuss it</button></div><p class="soft">The worker keeps going. It gets version 2 the moment you approve, without starting over.</p></div>`
+      : `<div class="need"><h2>Is this the right thing to build?</h2>${field("Outcome", t.out)}${field("Acceptance", t.acc)}${field("Scope", "Only the empty pages. No tour and no sample project.")}<div class="acts"><button class="btn go" data-do="approve" data-id="${id}">Approve version 1</button><button class="btn" data-panel="${id}">Discuss it</button></div></div>`,
+    paused: () => `<div class="need calm"><h2>Codex reached its usage limit</h2><p>The work so far is saved. The same worker goes on at 14:37 if you do nothing.</p>${S.moving ? `<fieldset class="opts"><legend class="unseen">Which model goes on?</legend>${Object.entries(MODELS).map(([k, [n, tip, why]]) => `<label class="opt"><input type="radio" name="model" value="${k}" ${S.model === k ? "checked" : ""}><b>${n} ${tip ? `<em>${tip}</em>` : ""}</b><span>${why}</span></label>`).join("")}</fieldset><div class="acts"><button class="btn go" data-do="move" data-id="${id}">Continue with this model</button><button class="btn" data-do="moving">Wait for Codex</button></div>` : `<div class="acts"><button class="btn" data-do="moving">Continue with another model</button></div>`}</div>`,
+    working: () => `<div class="need calm"><p><b>Now:</b> ${t.now}.</p>${say("w-" + id, "Tell this worker something")}</div>`,
+    waiting: () => `<div class="need calm"><p>${left(id).length ? `Starts by itself when ${left(id).map(n => `“${T(n).title}”`).join(" and ")} ${left(id).length > 1 ? "are" : "is"} done.` : `Starts when one of the ${S.caps.all} places in this project is free. A result you have not reviewed keeps its place.`}</p></div>`,
+    done: () => `<p>You accepted this. ${t.now}.</p>`,
+  }[t.state]();
+  return top + (t.state === "design" && !t.change ? "" : `<div class="field"><h2>Design</h2><p class="soft">${t.state === "design" ? "Version 1, still in force" : "Version 1, approved by you"}</p></div>${field("Outcome", t.out)}${field("Acceptance", t.acc)}`);
+}
+function rail(id) {
+  const t = T(id), begun = t.at > 0 && t.state !== "waiting", hop = x => `<button class="thing flex" data-task="${x}">${glyph(T(x).state)}<b>${T(x).title}</b></button>`;
+  const links = [begun && [`Pull request ${pr(id)}`, { result: "Draft, checks passed, 1 review", done: "Merged" }[t.state] || "Draft, checks running"], t.init === "linux" && ["ORC-118, ticket", "In progress"], t.init && ["Notes on the plan, document", "Changed yesterday"]].filter(Boolean);
+  return `<aside class="rail" aria-label="About this task">${t.needs ? `<section><h2>Waits for</h2>${t.needs.map(hop).join("")}</section>` : ""}${frees(id).length ? `<section><h2>Others wait for this</h2>${frees(id).map(hop).join("")}</section>` : ""}
+    <section><h2>Links</h2>${links.map(([a, b]) => `<button class="thing" data-note="Opens “${a}” in your browser."><b>${a}</b><small>${b}</small></button>`).join("")}${id === "migrate" ? '<button class="thing" data-note="Opens the flag in your browser."><b>open-older-data, feature flag</b><small>On for 10% of people, 50% on Monday</small><span class="ramp"><i style="width:10%"></i></span></button>' : ""}<button class="link thing" data-note="Paste any link here. Orchard shows the state of those it knows.">Add a link</button></section>
+    ${begun ? `<section><h2>Runs in</h2><button class="thing" data-note="Opens this thread in ${t.project === "Tide" ? "T3 Code" : "Omnigent"}."><b>${t.project === "Tide" ? "T3 Code on this Mac" : "Omnigent on linux-2"}</b><small>${t.by}, with your own setup</small></button></section>` : ""}</aside>`;
+}
+function thread(id) {
+  const t = T(id), list = S.threads[id] || (t.at > 0 && t.state !== "waiting" ? [{ who: "Lead", text: `${t.title}. The design is approved, version 1.` }, { did: "Read 9 files, changed 5, ran 58 tests" }, { who: "Worker", text: t.now + "." }] : []);
+  return list.length ? list.map(m => m.did ? `<p class="did">${m.did}</p>` : m.who === "You" ? `<p class="you">${safe(m.text)}</p>` : `<div class="lead"><h3 class="soft">${m.who}</h3><p>${m.text}</p></div>`).join("") : '<p class="soft">No worker has started yet. Messages reach the Lead until then.</p>';
+}
+const paint = s => safe(s).replace(/(\/\/\/?.*$)|\b(pub|async|fn|let|for|in|mut|return|await|use)\b|\b(Tx|Result|Ok|Self|u32|STEPS|SCHEMA)\b|\b([a-z_]+)(?=\()/g, (m, c, k, t, f) => `<b style="font-weight:400" class="${c ? "c" : k ? "k" : t ? "t" : "f"}">${m}</b>`);
+const diff = (file, plus, minus, lines) => `<div class="diff"><h3><span class="mono">${file}</span><span><span class="ok">+${plus}</span>${minus ? ` <span class="bad">−${minus}</span>` : ""}</span></h3><pre>${lines.map(l => `<span class="${{ "+": "a", "-": "r" }[l[0]] || ""}">${l[0]} ${paint(l.slice(2))}</span>`).join("")}</pre></div>`;
+const parts = {
+  Overview: id => `<div class="two"><div class="main">${middle(id)}</div>${rail(id)}</div>`,
+  Thread: id => `<div class="talk">${thread(id)}</div>`,
+  Changes: id => T(id).at < 1 || T(id).state === "waiting" ? '<p class="soft">Nothing has changed yet.</p>' : diff("crates/store/src/upgrade.rs", 38, 0, ["+ /// Brings older data to the present version, one step at a time.", "+ pub async fn upgrade(tx: &mut Tx, from: u32) -> Result<()> {", "+     for step in &STEPS[from as usize..] {", "+         step.run(tx).await?;", "+     }", "+     Ok(())", "+ }"]) + diff("crates/store/src/lib.rs", 2, 1, ["  let pool = options.connect_with(file).await?;", "- sqlx::raw_sql(SCHEMA).execute(&pool).await?;", "+ keep_a_copy(file).await?; // before anything changes", "+ upgrade(&mut pool.begin().await?, version).await?;", "  Ok(Self(pool))"]),
+  Checks: id => T(id).at < 1 || T(id).state === "waiting" ? '<p class="soft">Checks run after the first save.</p>' : `<ul class="facts"><li>Rust tests, 515 <span class="ok">Passed</span></li><li>The page in a browser, 324 <span class="ok">Passed</span></li><li>What this task promises ${["result", "done"].includes(T(id).state) ? '<span class="ok">Passed</span>' : '<span class="soft">Not run yet</span>'}</li></ul>`,
+};
+function taskPage(id, tab = "Overview") {
+  const t = T(id), tone = TONE[t.state] || "", show = S.phase ?? PHASES[Math.min(t.at, 3)], subs = t.subs?.[show];
+  return `<div class="scroll"><article class="page"><header class="head"><div class="says ${tone}">${glyph(t.state)}${WORDS[t.state]}<span class="soft">${t.by}</span></div><h1>${t.title}</h1></header>
+    <ol class="phases" aria-label="Phases">${PHASES.map((p, i) => `<li><button class="${i < t.at ? "past" : i === t.at && t.state !== "waiting" ? "at " + tone : ""}" data-phase="${p}" ${t.subs?.[p] ? `aria-expanded="${p === show}"` : "disabled"}>${p}</button></li>`).join("")}</ol>${subs ? `<ul class="subs" aria-label="Parts of ${show}">${subs.map(([n, s]) => `<li>${glyph(s)}${n}</li>`).join("")}</ul>` : ""}
+    <div class="tabs" role="tablist">${Object.keys(parts).map(p => `<button role="tab" aria-selected="${p === tab}" data-tab="${p}">${p}</button>`).join("")}</div>${parts[tab](id)}</article></div>${tab === "Thread" ? `<div class="foot">${say("w-" + id, "Tell this worker something")}</div>` : ""}`;
+}
+
+const chatBtn = id => `<button class="chat" data-panel="${id}" aria-label="Open the thread of ${T(id).title} beside this" title="Open the thread beside this">${icon(CHAT)}</button>`;
+const fits = id => ({ all: true, needs: wants(id), busy: ["working", "paused"].includes(T(id).state), waiting: T(id).state === "waiting", done: T(id).state === "done" })[S.state];
+function map(list) {
+  const deep = id => { const n = (T(id).needs || []).filter(x => list.includes(x)); return n.length ? 1 + Math.max(...n.map(deep)) : 0; }, cols = [];
+  list.forEach(id => (cols[deep(id)] ??= []).push(id));
+  const W = 208, H = 88, GX = 52, GY = 16, P = 16, rows = Math.max(...cols.map(c => c.length)), at = {};
+  cols.forEach((c, x) => c.forEach((id, y) => at[id] = [P + x * (W + GX), P + (y + (rows - c.length) / 2) * (H + GY)]));
+  const w = 2 * P + cols.length * (W + GX) - GX, h = 2 * P + rows * (H + GY) - GY;
+  const lines = list.flatMap(id => (T(id).needs || []).filter(n => at[n]).map(n => { const [x1, y1] = [at[n][0] + W, at[n][1] + H / 2], [x2, y2] = [at[id][0], at[id][1] + H / 2], m = (x1 + x2) / 2, k = T(n).state === "done" ? "leaf" : wants(n) ? "plum" : "edge"; return `<path d="M${x1} ${y1}C${m} ${y1} ${m} ${y2} ${x2} ${y2}" fill="none" stroke="var(--${k})" stroke-width="2" ${k === "edge" ? 'stroke-dasharray="5 4"' : ""}/>`; })).join("");
+  return `<div class="map"><div style="width:${w}px;height:${h}px"><svg class="lines" width="${w}" height="${h}" aria-hidden="true">${lines}</svg>${list.map(id => `<div class="node ${wants(id) ? "wants" : ""} ${fits(id) ? "" : "dim"}" style="left:${at[id][0]}px;top:${at[id][1]}px"><button class="to" data-task="${id}"><b>${glyph(T(id).state)}${T(id).title}</b><small class="${wants(id) ? "plum" : ""}">${wants(id) ? WORDS[T(id).state] : now(id)}</small></button>${T(id).at && T(id).state !== "waiting" ? chatBtn(id) : ""}</div>`).join("")}</div></div>`;
+}
+const list = all => `<ul class="list">${all.filter(fits).map(id => `<li><button class="to" data-task="${id}">${glyph(T(id).state)}<b>${T(id).title}</b><small class="${wants(id) ? "plum" : ""}">${wants(id) ? WORDS[T(id).state] : now(id)}</small><span class="mini" title="${PHASES[Math.min(T(id).at, 3)]}">${steps(T(id))}</span></button>${chatBtn(id)}</li>`).join("") || '<li class="soft" style="padding:8px 4px">Nothing in this state.</li>'}</ul>`;
+function goal(k, one) {
+  const i = INITS[k], all = ids(t => t.init === k), bars = all.map(id => `<i class="${T(id).state === "done" ? "done" : wants(id) ? "wants" : T(id).state === "working" ? "working" : ""}"></i>`).join("");
+  return `<section class="goal">${one ? "" : `<header><h2><button data-go="init,${k}">${i.name}</button></h2><span class="bars" aria-hidden="true">${bars}</span><span class="soft">${all.filter(id => T(id).state === "done").length} of ${all.length} done. ${i.due}.</span></header>`}${S.map ? map(all) : list(all)}</section>`;
+}
+function filters({ project, init }) {
+  const pick = (name, value, all, opts) => `<label><span class="unseen">${name}</span><select data-pick="${name}"><option value="all">${all}</option>${opts.map(([v, w]) => `<option value="${v}" ${v === value ? "selected" : ""}>${w}</option>`).join("")}</select></label>`;
+  return `<div class="filters"><div class="seg" role="group" aria-label="State">${[["all", "All"], ["needs", "Needs you"], ["busy", "Under way"], ["waiting", "Waiting"], ["done", "Done"]].map(([k, w]) => `<button aria-pressed="${S.state === k}" data-state="${k}">${w}</button>`).join("")}</div>
+    ${project ? pick("project", S.project, "Every project", [["Orchard", "Orchard"], ["Tide", "Tide"]]) : ""}${init ? pick("init", S.init, "Every initiative", [...Object.entries(INITS).map(([k, i]) => [k, i.name]), ["none", "No initiative"]]) : ""}
+    <div class="seg" role="group" aria-label="Show as"><button aria-pressed="${S.map}" data-map="1">Map</button><button aria-pressed="${!S.map}" data-map="">List</button></div></div>`;
+}
+const key = () => S.map ? `<p class="key">${[["leaf", "Done, the next can start", ""], ["plum", "Held up until you act", ""], ["edge", "Still being worked on", "5 4"]].map(([c, w, d]) => `<span><svg aria-hidden="true"><path d="M0 3h26" stroke="var(--${c})" stroke-width="2" stroke-dasharray="${d}"/></svg>${w}</span>`).join("")}</p>` : "";
+function work(ps, multi) {
+  const inits = Object.keys(INITS).filter(k => ps.includes(INITS[k].project) && ["all", k].includes(S.init)), own = ["all", "none"].includes(S.init) ? ids(t => ps.includes(t.project) && !t.init) : [];
+  return `${filters({ project: multi, init: true })}${inits.map(k => goal(k)).join("")}${own.length ? `<section class="goal"><header><h2>No initiative</h2></header>${list(own)}</section>` : ""}${inits.length ? key() : ""}`;
+}
+function leadTalk(p) {
+  const line = id => `<li><button class="row" data-task="${id}">${glyph(T(id).state)}<span>${T(id).title}</span><small>${WORDS[T(id).state]}</small></button></li>`;
+  const show = { plan: () => `<ul class="card">${ids(t => t.init === "linux").map(line).join("")}</ul><p><button class="link" data-go="init,linux">See how they depend on each other</button></p>`, tide: () => `<ul class="card">${line("hours")}</ul>`, ask: () => T("find").state === "question" ? question() : `<p>You chose <b>${S.choice === "ubuntu" ? "Ubuntu 22.04 and 24.04" : "any Linux from the last four years"}</b>.</p>` };
+  return S.talk[p].map(m => m.you ? `<p class="you">${safe(m.you)}</p>` : `<div class="lead"><p>${m.lead}</p>${m.show ? show[m.show]() : ""}</div>`).join("");
+}
+const pages = {
+  project: (p, tab) => `<div class="scroll" ${tab === "lead" ? 'id="talk"' : ""}><div class="page"><header class="head"><h1>${p}</h1><p class="soft">Led by Claude Code, Opus 5.6. ${busy(p)} of ${S.caps.all} places taken.</p></header>
+    <div class="tabs" role="tablist"><button role="tab" aria-selected="${tab === "lead"}" data-go="project,${p},lead">Lead</button><button role="tab" aria-selected="${tab === "work"}" data-go="project,${p},work">Work</button></div>${tab === "lead" ? `<div class="talk">${leadTalk(p)}</div>` : work([p])}</div></div>${tab === "lead" ? `<div class="foot">${say("lead", "Give the Lead work, or ask it something")}</div>` : ""}`,
+  init: k => { const i = INITS[k], all = ids(t => t.init === k); return `<div class="scroll"><div class="page"><header class="head"><h1>${i.name}</h1><p>Done when: ${i.goal}</p><p class="soft">${all.filter(id => T(id).state === "done").length} of ${all.length} tasks done. ${i.due}.</p></header>${filters({})}${goal(k, true)}${key()}</div></div>`; },
+  task: (id, tab) => taskPage(id, tab),
+  needs: () => { const all = ids((t, id) => wants(id)); return `<div class="scroll"><div class="page"><h1>Needs you</h1><ul class="list">${all.map(id => `<li><button class="to" data-task="${id}">${glyph(T(id).state)}<b>${{ find: "Which Linux versions must work?", model: "The Lead wants to change the approved design" }[id] || (T(id).state === "result" ? "Is this what you wanted?" : "Is this the right thing to build?")}</b><small>${T(id).title}</small><small>${T(id).project}</small></button></li>`).join("") || '<li class="soft">Nothing right now. The Lead writes here when only you can decide.</li>'}</ul></div></div>`; },
+  work: () => `<div class="scroll"><div class="page"><h1>All work</h1>${work(S.project === "all" ? ["Orchard", "Tide"] : [S.project], true)}</div></div>`,
+  limits: () => `<div class="scroll"><div class="page"><header class="head"><h1>Limits</h1><p class="soft">Each account brings its own. Pick the ones you want to see in the sidebar.</p></header>
+    ${LIMITS().map(s => `<section class="source"><h2>${s.name} <span class="soft" style="font-weight:400">${s.kind}</span></h2>${s.list.map(([k, n, v, w]) => `<div class="limit"><b style="font-weight:550">${n}</b><span>${meter(v, n)}</span><span class="soft">${w}</span><label><input type="checkbox" data-pin="${k}" ${S.pins[k] ? "checked" : ""}>In the sidebar</label></div>`).join("")}</section>`).join("")}
+    <section class="source"><h2>Tasks at the same time <span class="soft" style="font-weight:400">In the project Orchard</span></h2>${[["all", "All tasks"], ["claude", "Of these, with Claude"]].map(([k, n]) => `<div class="limit"><b style="font-weight:550">${n}</b><span class="step"><button data-cap="${k},-1" aria-label="Fewer">−</button><b>${S.caps[k]}</b><button data-cap="${k},1" aria-label="More">+</button></span></div>`).join("")}</section></div></div>`,
+};
+const app = document.getElementById("app");
+function draw(top) {
+  const [kind, ...rest] = route(), focus = document.activeElement?.id, was = [...app.querySelectorAll(".scroll")].map(e => e.scrollTop), panel = S.panel && !(kind === "task" && S.panel === rest[0] && rest[1] === "Thread") ? S.panel : null;
+  app.innerHTML = `<div class="frame">${sidebar()}<main class="col"><div class="top"><button class="ico menu" data-do="menu" aria-label="Show or hide the sidebar">${icon(LIST)}</button><button class="ico" data-do="prev" aria-label="Back" ${S.at ? "" : "disabled"}>${icon(BACK)}</button><button class="ico" data-do="next" aria-label="Forward" ${S.at < S.hist.length - 1 ? "" : "disabled"}>${icon(NEXT)}</button>${crumbs()}</div>
+    <div class="stage ${panel ? "with" : ""}"><div class="col">${pages[kind](...rest)}</div>${panel ? `<aside class="col panel" aria-label="Thread"><div class="bar"><b>${T(panel).title}</b><button class="link" data-task="${panel}" data-in="Thread">Full page</button><button class="ico" data-do="shut" aria-label="Close the thread">${icon(SHUT)}</button></div><div class="scroll"><div class="page"><div class="talk">${thread(panel)}</div></div></div><div class="foot">${say("p-" + panel, "Tell this worker something")}</div></aside>` : ""}</div></main></div>
+    <dialog id="find"><label class="unseen" for="q">Find or do</label><input id="q" placeholder="Find a task, or type what to do" autocomplete="off"><ul id="hits"></ul></dialog>${S.note ? `<div class="toast" role="status">${S.note}</div>` : ""}`;
+  app.querySelectorAll(".scroll").forEach((e, i) => { if (i === 0 || !top) e.scrollTop = was[i] || 0; });
+  if (top && kind === "project" && rest[1] === "lead" && seen) { const e = app.querySelector("#talk"); if (e) e.scrollTop = e.scrollHeight; }
+  if (focus) document.getElementById(focus)?.focus(); seen = true;
+}
+function go(r, swap) { if (r.join() === route().join()) return draw(); if (swap) S.hist[S.at] = r; else { S.hist = [...S.hist.slice(0, S.at + 1), r]; S.at++; } S.phase = null; S.moving = false; if (r[0] === "task") S.panel = null; app.classList.remove("show"); draw(true); }
+let timer; const note = w => { S.note = w; draw(); clearTimeout(timer); timer = setTimeout(() => { S.note = ""; app.querySelector(".toast")?.remove(); }, 3200); };
+const put = (id, more) => Object.assign(T(id), more);
+const acts = {
+  reset() { S = fresh(); draw(true); }, find() { const d = document.getElementById("find"); d.showModal(); hits(""); }, menu() { app.classList.toggle("show"); }, shut() { S.panel = null; draw(); },
+  prev() { if (S.at) { S.at--; S.phase = null; draw(true); } }, next() { if (S.at < S.hist.length - 1) { S.at++; S.phase = null; draw(true); } }, moving() { S.moving = !S.moving; draw(); },
+  answer() { put("find", { state: "working", now: S.choice === "ubuntu" ? "Finishing the search for Ubuntu" : "Building the second search" }); T("find").subs.Build[1][1] = "working"; S.threads.find.push({ who: "You", text: S.choice === "ubuntu" ? "Ubuntu 22.04 and 24.04." : "Any Linux from the last four years." }); note("The worker has your answer."); },
+  accept(id) { put(id, { state: "done", at: 4, now: `Pull request ${pr(id)} is ready to merge` }); put("install", { state: "working", now: "Reading the design", by: "Claude Code, Opus 5.6" }); note("Accepted. “One command to install” has started in the free place."); },
+  back(id) { put(id, { state: "working", at: 1, now: "Reads what you want changed" }); S.panel = id; note("Say in the thread what should change."); },
+  approve(id) { const t = T(id); if (t.change) { put(id, { state: "working", acc: t.change[1], change: null, now: "Read version 2 and goes on with it" }); note("Approved. The worker has version 2 and goes on."); } else { put(id, { state: "waiting", at: 1, now: "Waits for a free place", by: "Nobody yet" }); note("Approved. It starts when a place is free."); } },
+  move(id) { put(id, { state: "working", by: MODELS[S.model][0], now: "Reads what the last worker saved" }); T(id).subs.Build[1][1] = "working"; S.moving = false; note(`${MODELS[S.model][0]} goes on from the saved work.`); },
+};
+function hits(q) { document.getElementById("hits").innerHTML = ids(t => (t.title + t.project + (INITS[t.init]?.name || "")).toLowerCase().includes(q.toLowerCase())).slice(0, 7).map(id => `<li><button class="row" data-task="${id}">${glyph(T(id).state)}<span>${T(id).title}</span><small>${T(id).project}</small></button></li>`).join("") + (q ? `<li><button class="row" data-tell="${safe(q)}">${icon(CHAT)}<span>Give this to the Lead: “${safe(q)}”</span></button></li>` : ""); }
+function tell(where, text) {
+  if (!text) return;
+  if (where === "lead") { const p = route()[1]; S.talk[p].push({ you: text }, { lead: "In the real Orchard, the Lead answers here. This mock does not." }); draw(true); }
+  else { const id = where.slice(2); (S.threads[id] ??= [{ who: "Lead", text: T(id).title + "." }]).push({ who: "You", text }); where[0] === "w" && route()[2] !== "Thread" ? note("Sent. The worker reads it without stopping.") : draw(); }
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return; const d = b.dataset; hide();
+  if (d.do) acts[d.do](d.id); else if (d.panel) { S.panel = d.panel; draw(); } else if (d.task) go(["task", d.task, d.in || "Overview"]); else if (d.go) go(d.go.split(","), b.getAttribute("role") === "tab"); else if (d.tab) go(["task", route()[1], d.tab], true);
+  else if (d.open) { S.open[d.open] = !S.open[d.open]; draw(); } else if (d.phase) { S.phase = d.phase; draw(); } else if (d.state) { S.state = d.state; draw(); } else if ("map" in d) { S.map = !!d.map; draw(); } else if (d.note) note(d.note);
+  else if (d.cap) { const [k, n] = d.cap.split(","); S.caps[k] = Math.max(1, S.caps[k] + +n); S.caps.claude = Math.min(S.caps.claude, S.caps.all); draw(); } else if (d.tell) { if (route()[0] !== "project") go(["project", "Orchard", "lead"]); tell("lead", d.tell); }
+});
+document.addEventListener("change", e => { const t = e.target; if (t.name === "linux") S.choice = t.value; else if (t.name === "model") S.model = t.value; else if (t.dataset.pick) { S[t.dataset.pick] = t.value; draw(); } else if (t.dataset.pin) { S.pins[t.dataset.pin] = t.checked; draw(); } });
+document.addEventListener("submit", e => { e.preventDefault(); const f = e.target; if (f.dataset.say) tell(f.dataset.say, f.querySelector("input").value.trim()); });
+document.addEventListener("input", e => { if (e.target.id === "q") hits(e.target.value); });
+document.addEventListener("keydown", e => { if ((e.metaKey || e.ctrlKey) && ["k", "[", "]"].includes(e.key)) { e.preventDefault(); acts[{ k: "find", "[": "prev", "]": "next" }[e.key]](); } if (e.key === "Escape") hide(); });
+/* Rest on a quiet task, or reach it with the keyboard, to peek without leaving the page */
+const hide = () => app.querySelector(".peek")?.remove();
+function peek(e) { const b = e.target.closest?.(".side [data-task]"); hide(); if (!b || app.clientWidth < 620) return; const id = b.dataset.task, t = T(id), box = app.getBoundingClientRect(), r = b.getBoundingClientRect(), p = document.createElement("div"); p.className = "peek"; p.innerHTML = `<b>${t.title}</b><span class="says ${TONE[t.state] || ""}">${WORDS[t.state]}<span class="soft">${PHASES[Math.min(t.at, 3)]}</span></span><span class="mini">${steps(t)}</span><span>${now(id)}</span><small class="soft">${t.by}</small>`; app.append(p); p.style.left = r.right - box.left + 8 + "px"; p.style.top = Math.max(8, Math.min(r.top - box.top, box.height - p.offsetHeight - 8)) + "px"; }
+app.addEventListener("mouseover", peek); app.addEventListener("focusin", e => e.target.matches(":focus-visible") && peek(e));
+const size = () => { const full = window.top === window; document.body.classList.toggle("full", full); if (full) app.style.height = innerHeight + "px"; }; addEventListener("resize", size); size();
+if (ARGS.get("at")) S.hist = [ARGS.get("at").split(",")];
+draw();
+</script>
+</body>
+</html>
