@@ -578,6 +578,12 @@ fn antigravity_gets_only_the_tools_that_orchard_knows() {
         "notebook_execution",
         "a_tool_of_a_later_version",
         "mcp_other_read",
+        "mcp_orchard_",
+        "mcp_orchard_a\nb",
+        "mcp_orchard_a\n",
+        "mcp_orchard_a b",
+        "mcp_orchard_a-b",
+        "mcp_orchard_\u{e9}",
         "read_file_from_web",
         "",
     ] {
