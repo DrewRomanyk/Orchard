@@ -56,6 +56,13 @@ pub struct Phase {
     pub skills: Vec<String>,
     /// What has to be shown before the phase can end.
     pub proof: String,
+    /// The earlier phases whose results its worker gets. `None` means all of them.
+    #[serde(
+        default,
+        deserialize_with = "not_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub earlier_results: Option<Vec<String>>,
 }
 
 /// Everything a task needs from a workflow. Save it with the task and never look at the pack
@@ -226,7 +233,7 @@ fn check_workflow(file: &WorkflowFile, skills: &[String]) -> Checked {
     ensure(!file.phases.is_empty(), || "phases is empty".into())?;
     let names: Vec<_> = file.phases.iter().map(|phase| phase.name.clone()).collect();
     check_list("phases", &names, MOST_PHASES)?;
-    for phase in &file.phases {
+    for (position, phase) in file.phases.iter().enumerate() {
         check_line("phase name", &phase.name, 60)?;
         let field = |field| format!("{field} of phase {:?}", phase.name);
         check_line(&field("purpose"), &phase.purpose, 2000)?;
@@ -236,6 +243,14 @@ fn check_workflow(file: &WorkflowFile, skills: &[String]) -> Checked {
             let field = field("skills");
             return Err(format!(
                 "{field} names {missing:?}, which this pack does not list"
+            ));
+        }
+        let field = field("earlierResults");
+        let wanted = phase.earlier_results.as_deref().unwrap_or_default();
+        check_list(&field, wanted, MOST_PHASES)?;
+        if let Some(missing) = wanted.iter().find(|w| !names[..position].contains(w)) {
+            return Err(format!(
+                "{field} names {missing:?}, which is not an earlier phase"
             ));
         }
     }

@@ -317,6 +317,39 @@ fn a_workflow_names_things_once() {
 }
 
 #[test]
+fn a_phase_can_only_wait_for_results_that_come_before_it() {
+    let phases = |third: Value| {
+        let phase = |name: &str, wanted: Value| {
+            let mut phase = json!({"name": name, "purpose": "Do it.", "readOnly": true,
+                "skills": [], "proof": "It is done."});
+            if !wanted.is_null() {
+                phase["earlierResults"] = wanted;
+            }
+            phase
+        };
+        json!({"phases": [phase("A", Value::Null), phase("B", json!([])), phase("C", third),
+            phase("D", Value::Null)]})
+    };
+    for wrong in ["C", "D", "a", "Absent"] {
+        let why = refusal(wrong, |pack| {
+            change(pack, RECIPE, &phases(json!([wrong])));
+        });
+        assert!(why.contains("not an earlier phase"), "{wrong}: {why}");
+    }
+    let folder = example();
+    let pack = folder.path().join("pack");
+    change(&pack, RECIPE, &phases(json!(["B", "A"])));
+    let loaded = Pack::load(&pack).unwrap();
+    let snapshot = loaded.snapshot("example/describe-a-release").unwrap();
+    let saved = serde_json::to_value(&snapshot).unwrap();
+    let phases = saved["workflow"]["phases"].as_array().unwrap();
+    assert_eq!(phases[0].get("earlierResults"), None);
+    assert_eq!(phases[1]["earlierResults"], json!([]));
+    assert_eq!(phases[2]["earlierResults"], json!(["B", "A"]));
+    assert_eq!(serde_json::from_value::<Snapshot>(saved).unwrap(), snapshot);
+}
+
+#[test]
 fn a_design_has_each_protected_section_written_one_way() {
     const GOOD: &str = "## Outcome\n## Acceptance\n## Scope\n## Anything else\n";
     for (text, expected) in [
