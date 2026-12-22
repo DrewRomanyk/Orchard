@@ -26,6 +26,7 @@ tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "rt-m
 
 [dev-dependencies]
 tempfile = "3"
+tokio = { version = "1", features = ["process"] }
 
 [[test]]
 name = "sign-in"

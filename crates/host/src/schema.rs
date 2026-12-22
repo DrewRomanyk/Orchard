@@ -6,6 +6,9 @@ use serde_json::{Map, Value};
 
 type Checked = Result<(), String>;
 
+/// Not every contract limits its lists, and comparing the entries of a huge one takes long.
+const LONGEST_LIST: usize = 200;
+
 pub fn check(schema: &Value, value: &Value) -> Checked {
     Checker { root: schema }.check(schema, value, "")
 }
@@ -19,6 +22,12 @@ impl Checker<'_> {
         let Some(rules) = schema.as_object() else {
             return Err(format!("{}: the contract is broken", place(at)));
         };
+        if list(value).len() > LONGEST_LIST {
+            return Err(format!(
+                "{} must have at most {LONGEST_LIST} entries",
+                place(at)
+            ));
+        }
         // The type first, because the other rules read a value of a wrong type as an empty one.
         let (kind, others): (Vec<_>, Vec<_>) = rules.iter().partition(|(name, _)| *name == "type");
         kind.iter()
@@ -272,6 +281,19 @@ mod tests {
         ] {
             refusal(&feedback, &example, change);
         }
+    }
+
+    #[test]
+    fn a_huge_list_is_refused_before_it_is_compared() {
+        let help = contract("request-help/input.schema.json");
+        let failure = contract("request-help/failure.json");
+        let refs: Vec<_> = (0..200).map(|n| format!("r{n}")).collect();
+        let mut most = failure.clone();
+        most["evidenceRefs"] = json!(refs);
+        assert_eq!(check(&help, &most), Ok(()));
+        let refs: Vec<_> = (0..200_000).map(|n| format!("r{n}")).collect();
+        let why = refusal(&help, &failure, json!({"evidenceRefs": refs}));
+        assert!(why.contains("at most 200"), "{why}");
     }
 
     #[test]

@@ -36,6 +36,10 @@ macro_rules! words {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
         #[serde(rename_all = "snake_case")]
         pub enum $name { $($word,)* }
+
+        impl $name {
+            pub const ALL: &[Self] = &[$(Self::$word,)*];
+        }
     )*};
 }
 

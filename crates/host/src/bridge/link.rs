@@ -42,7 +42,7 @@ struct Listed {
 }
 
 /// How long a Host may be away, for example while it restarts.
-const PATIENCE: Duration = Duration::from_secs(10);
+const PATIENCE: Duration = Duration::from_secs(5);
 /// A save of a large folder takes a while.
 const LONGEST_ANSWER: Duration = Duration::from_secs(5 * 60);
 
