@@ -127,7 +127,7 @@ async fn chosen(
             WHERE b.space=d.space AND b.phase=d.phase AND b.artifact=e.artifact
             AND b.at >= coalesce(c.seq,0))
         FROM deliveries d JOIN events e USING(space,seq) JOIN chosen_events USING(space,seq)
-        WHERE d.space=? AND d.phase=? AND d.state='held'",
+        WHERE d.space=? AND d.phase=? AND d.state='held' ORDER BY d.seq",
     )
     .bind(space)
     .bind(phase)

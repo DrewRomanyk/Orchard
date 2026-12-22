@@ -6,7 +6,7 @@ A journey is a user goal across actions and observable outcomes. Its evidence ca
 |---|---|---|
 | Recover my approval after losing a reply | [File-backed SQLite integration tests](recover-approval.rs) with a simulated receiver, concurrent requests and an edited design | `mise exec -- cargo test --locked --test recover-approval` |
 | Keep my work going when a worker dies | [Delivery, save, action and handoff tests](survive-handoff.rs) over two connections to one SQLite file. Connectors, the source and workers are stand-ins. | `mise exec -- cargo test --locked --test survive-handoff` |
-| Keep my pull request moving through noise, a crash and a handoff | [Steps 1 to 3 of the accepted journey](keep-pr-moving.rs), with a worker process that is really killed and 60 fixed random orders. GitHub and the comment service are stand-ins. | `mise exec -- cargo test --locked --test keep-pr-moving` |
+| Keep my pull request moving through noise, a crash and a handoff | [Steps 1 to 3 of the accepted journey](keep-pr-moving.rs), with a worker process that is really killed and 40 fixed random orders. GitHub and the comment service are stand-ins. | `mise exec -- cargo test --locked --test keep-pr-moving` |
 | See which PRs are prerequisites | [Graph unit tests](../crates/core/src/stack.rs) for the branch and diamond cases | `mise exec -- cargo test --locked -p orchard-core stack::` |
 | Keep a received message from spending my personal subscription | [Routing policy tests](../crates/core/src/lib.rs) with pre-evaluated authority inputs | `mise exec -- cargo test --locked -p orchard-core tests::` |
 

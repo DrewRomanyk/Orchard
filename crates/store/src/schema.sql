@@ -42,7 +42,7 @@ CREATE INDEX IF NOT EXISTS events_by_artifact ON events (space, artifact, seq);
 CREATE TABLE IF NOT EXISTS heads (
     space TEXT NOT NULL,
     artifact TEXT NOT NULL,
-    revision TEXT NOT NULL CHECK (revision <> ''),
+    revision TEXT NOT NULL CHECK (revision <> '' AND revision NOT GLOB '*[^A-Za-z0-9._/-]*'),
     version INTEGER NOT NULL CHECK (version > 0),
     PRIMARY KEY (space, artifact)
 ) STRICT;
@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS workers (
     reviewed_by TEXT,
     PRIMARY KEY (space, phase, generation),
     CHECK (stopped = 0 OR state <> 'active'),
-    CHECK (reviewed_by IS NULL OR (stopped = 1 AND reviewed_by <> ''))
+    CHECK (reviewed_by IS NULL OR (stopped = 1 AND trim(reviewed_by, ' ' || char(9, 10, 13)) <> ''))
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_worker ON workers (space, phase) WHERE state <> 'replaced';
@@ -137,13 +137,14 @@ CREATE TABLE IF NOT EXISTS chosen_people (
     space TEXT NOT NULL,
     connection TEXT NOT NULL,
     author TEXT NOT NULL,
-    everyone INTEGER NOT NULL CHECK (everyone = (author = '')),
+    everyone INTEGER NOT NULL CHECK (everyone IN (0, 1)),
     since INTEGER NOT NULL,
-    PRIMARY KEY (space, connection, author)
+    PRIMARY KEY (space, connection, author),
+    CHECK (everyone = 1 OR trim(author, ' ' || char(9, 10, 13)) <> '')
 ) STRICT;
 
 CREATE VIEW IF NOT EXISTS chosen_events AS
-SELECT e.space, e.seq FROM events e WHERE e.author <> '' AND EXISTS (
+SELECT e.space, e.seq FROM events e WHERE trim(e.author, ' ' || char(9, 10, 13)) <> '' AND EXISTS (
     SELECT 1 FROM chosen_people p WHERE p.space = e.space AND p.connection = e.connection
     AND (p.everyone = 1 OR p.author = e.author) AND e.seq > p.since);
 

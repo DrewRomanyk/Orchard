@@ -143,11 +143,16 @@ impl Content<'_> {
         FACTS.contains(&self.kind)
             && (self.revision.is_empty() || is_identifier(self.revision))
             && if self.kind == CHECK_CHANGED {
-                RESULTS.contains(&self.value)
+                is_result(self.value)
             } else {
                 self.key.is_empty() && self.value.is_empty()
             }
     }
+}
+
+/// A check result Orchard knows. Anything else could be prose.
+pub fn is_result(value: &str) -> bool {
+    RESULTS.contains(&value)
 }
 
 fn is_identifier(text: &str) -> bool {

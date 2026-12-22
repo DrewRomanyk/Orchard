@@ -1,6 +1,8 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use orchard_core::delivery::{Content, Delivery, HEAD_CHANGED, Interest, RESYNC, host_only};
+use orchard_core::delivery::{
+    Content, Delivery, HEAD_CHANGED, Interest, RESYNC, host_only, is_result,
+};
 use sqlx::{Executor, Result, Row, Sqlite, SqliteConnection};
 
 use crate::Store;
@@ -62,7 +64,9 @@ pub struct Snapshot {
 pub struct CheckResult {
     pub connection: String,
     pub key: String,
-    pub value: String,
+    /// `None` if the latest report is not a result Orchard knows. An earlier pass no longer
+    /// counts then.
+    pub value: Option<String>,
 }
 
 impl Store {
@@ -118,28 +122,27 @@ impl Store {
         })
     }
 
-    /// The latest reported result of each required check on the current head.
+    /// The latest recorded result of each required check on the current head.
     ///
     /// Results for any other head are left out, so a new commit starts with none. These are
-    /// reports like any event. Ask the source again before relying on them.
+    /// reports in the order they arrived. Ask the source again before relying on them.
     pub async fn results(&self, space: &str, artifact: &str) -> Result<Vec<CheckResult>> {
         let rows: Vec<(String, String, String)> = sqlx::query_as(
-            "SELECT connection,key,value FROM events e WHERE space=?1 AND artifact=?2
+            "SELECT connection,key,value FROM events WHERE space=?1 AND artifact=?2
             AND revision=(SELECT revision FROM heads WHERE space=?1 AND artifact=?2)
-            AND kind='check_changed' AND required=1 AND NOT EXISTS (
-                SELECT 1 FROM events later WHERE later.space=e.space
-                AND later.artifact=e.artifact AND later.revision=e.revision
-                AND later.kind=e.kind AND later.required=1
-                AND later.connection=e.connection AND later.key=e.key AND later.seq>e.seq)
-            ORDER BY connection,key",
+            AND kind='check_changed' AND required=1 ORDER BY seq",
         )
         .bind(space)
         .bind(artifact)
         .fetch_all(&self.0)
         .await?;
-        let results = rows.into_iter();
-        Ok(results
-            .map(|(connection, key, value)| CheckResult {
+        let mut latest = BTreeMap::new();
+        for (connection, key, value) in rows {
+            latest.insert((connection, key), is_result(&value).then_some(value));
+        }
+        let latest = latest.into_iter();
+        Ok(latest
+            .map(|((connection, key), value)| CheckResult {
                 connection,
                 key,
                 value,

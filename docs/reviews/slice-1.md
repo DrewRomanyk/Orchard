@@ -39,4 +39,16 @@ Neon read the sqlx source and confirmed the cause of the lock problem and that t
 
 Finding 1 is the kind the Lead's random orders should have caught. They had one account and no comments. They now have both.
 
-Not yet reviewed by another model: the fixes above, the whole-journey tests, and choosing everyone or no budget limit.
+## Neon's recheck of `3934f32`, completed
+
+Verdict: approve with fixes. It confirmed all seven fixes and found the choices of everyone and of a budget sound. It found:
+
+| Finding | Severity | What changed |
+|---|---|---|
+| A required check could report prose as its result, and it was returned as one | Fix soon | Such a report now shows as no result. It also cancels an earlier pass. Neon suggested ignoring it, but then the old pass would still count. |
+| The journey chose Sam after Sam's comment, so it did not test the Claude rule | Fix soon | Sam is chosen first, and the case shows that a ChatGPT plan would send it |
+| The random orders learned from the store what to expect, so a store that lost messages passed | Fix soon | They now work out each handover, the batch limit and what stays held, and compare |
+| A name of only spaces counted as a name | Minor | The database refuses it |
+| Undefined order in one query, and two inaccurate sentences | Minor | Corrected |
+
+The Lead made these last fixes. No other model has read them.

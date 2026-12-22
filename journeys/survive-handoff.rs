@@ -1258,13 +1258,15 @@ async fn everyone_can_be_chosen_but_only_on_purpose() -> Result<()> {
     let hosts = Hosts::open().await?;
     let host = &hosts.one;
     watch(host, "verify", &["comment_added", "jira_comment"], Some(0)).await?;
-    let nameless = host.choose("home", "github", Who::Account("")).await;
-    assert!(nameless.is_err(), "a missing name is not everyone");
+    for name in ["", " \n"] {
+        let nameless = host.choose("home", "github", Who::Account(name)).await;
+        assert!(nameless.is_err(), "a missing name is not everyone");
+    }
 
     host.choose("home", "github", Who::Account("sam")).await?;
     host.record(comment("early", "stranger")).await?;
     host.choose("home", "github", Who::Everyone).await?;
-    for (delivery, author) in [("1", "sam"), ("2", "stranger"), ("3", "")] {
+    for (delivery, author) in [("1", "sam"), ("2", "stranger"), ("3", ""), ("3b", " ")] {
         host.record(comment(delivery, author)).await?;
     }
     for other in [
@@ -1302,10 +1304,15 @@ async fn a_handoff_review_and_a_head_need_a_name() -> Result<()> {
     let old = hosts.one.start("home", "verify", OwnLogins).await?.unwrap();
     hosts.one.fence(&old).await?;
     hosts.one.confirm_stopped(&old).await?;
-    assert!(hosts.one.confirm_reviewed(&old, "").await.is_err());
+    for name in ["", " \n"] {
+        assert!(hosts.one.confirm_reviewed(&old, name).await.is_err());
+    }
     let blocked = Replaced::Blocked(Blocked::NotReviewed);
     assert_eq!(replace(&hosts.two, &old).await?, blocked);
-    assert!(hosts.one.save_head("home", "pr-b", "", 0).await.is_err());
+    for head in ["", " ", "do this"] {
+        let saved = hosts.one.save_head("home", "pr-b", head, 0).await;
+        assert!(saved.is_err(), "{head:?}");
+    }
     Ok(())
 }
 
