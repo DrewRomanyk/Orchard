@@ -186,6 +186,8 @@ Not covered: real agents, the page in a browser (read only), filling the disk.
 - **New, seen by the Lead too:** a Start from an old screen still works after an earlier read-only result was replaced at the same commit. The next worker is then also handed evidence of the withdrawn result. After delivery under a second name, the phase still shows the first one.
 - **Not reached:** a full reading of the difference, and most of the page.
 
+The three new problems are fixed on `next`, each with a test that failed before: Start and Continue carry the earlier results on screen, evidence counts for one attempt only, and the phase shows the branch that holds its work.
+
 ### Security of the newest fixes by Neon (gemini-4-neon, high)
 
 Verdict: **still fine for the owner's own trusted repositories, no must-fix.** Still not for untrusted ones.
@@ -194,5 +196,7 @@ Verdict: **still fine for the owner's own trusted repositories, no must-fix.** S
 - **Fix soon:** checks can read Homebrew's settings and data folders. Undoing locks also reaches a file outside through a hard link and removes its access list. One kind of locked file still cannot be removed. The brief does not say that an earlier worker's words are only claims.
 - **Small:** branch names are compared with case although the disk ignores it, and two loose patterns.
 - **Held:** the new routes start no paid run without a tap or the chosen setting. A second branch name cannot overwrite, move or delete a branch of the owner.
+
+Its findings are fixed too, except one kind of locked file, which the [runner's notes](../../crates/runner/README.md) describe.
 
 Not covered: real agents, the page in a browser.

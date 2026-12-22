@@ -57,12 +57,11 @@ All fixes are merged into `next`. Checked there: 492 Rust tests, 314 browser tes
 - [The second real run](reviews/second-real-run.md): Orchard repaired a bug of its own. Codex worked, Antigravity led and verified. The repair is in `next`.
 - That run showed that Orchard's own Rust check was red inside Orchard. Fixed: all seven documented checks pass there now.
 
-**In progress:**
+- Astra's last look [ended without a verdict](reviews/mvp.md#last-look-at-4e66398), stopped by OpenAI's safety filter. The three problems it left are fixed.
 
-- Astra's last look [ended without a verdict](reviews/mvp.md#last-look-at-4e66398), stopped by OpenAI's safety filter. It left three narrow problems, being fixed on `mvp/host`, with two small ones from Neon. Its reproductions are in `.local/council/last-astra`.
-- After that: merge, all checks, and one more correctness review by another model.
+**In progress:** Astra checks the result once more, only for what an owner sees and expects ("Final check · does it do what the owner expects? (Astra)" in T3). If the filter stops it again, the Lead does not try a third time and says so here.
 
-**Fixed by the Lead since `2ad142e`, not reviewed by anyone else:** closing the terminal window now ends Orchard cleanly, and the page no longer says that a design is "not approved by" its author.
+**Fixed by the Lead since `2ad142e`, not reviewed by anyone else:** a branch named `orchard` in your repository no longer keeps the first phase from starting, closing the terminal window now ends Orchard cleanly, and the page no longer says that a design is "not approved by" its author.
 
 **Then, in order:** fix what they find, record it in [the review record](reviews/mvp.md), finish this file, and delete the trial data in `~/Library/Caches/orchard-trial`.
 
