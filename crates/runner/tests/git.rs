@@ -524,6 +524,24 @@ fn a_file_that_becomes_a_link_does_not_shift_other_patches() {
     assert!(patch(2).contains("-harmless\n+important\n"));
 }
 
+/// It leaves no room for Orchard's own branches, but every other one can still be read.
+#[test]
+fn a_branch_named_orchard_only_blocks_adding_a_branch_below_it() {
+    let desk = Desk::new();
+    let owner = &desk.owner;
+    git(owner, &["branch", "orchard", "main"]);
+    for name in ["main", "orchard"] {
+        assert_eq!(desk.project.fetch_base(owner, name).unwrap(), desk.base);
+    }
+    desk.write("b.txt", "b");
+    let why = desk
+        .project
+        .accept(owner, &branch(), &desk.save(), None)
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains("has a branch named orchard"), "{why}");
+}
+
 #[test]
 fn the_owners_repository_is_only_read_until_accept_and_then_gains_one_branch() {
     let desk = Desk::new();

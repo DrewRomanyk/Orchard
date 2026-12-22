@@ -18,8 +18,8 @@ const FETCHING: Duration = Duration::from_secs(600);
 
 /// Where Orchard's branches are. A branch of this very name leaves no room for them.
 const OURS: &str = "refs/heads/orchard";
-/// The start of the names that work even then. See [`Branch::beside`].
-const BESIDE: &str = "refs/heads/orchard-";
+/// The start of the names that then cannot exist. [`Branch::beside`] makes others.
+const BELOW: &str = "refs/heads/orchard/";
 const BLOCKED: &str = "The repository has a branch named orchard, so git cannot add Orchard's own \
                        branches, which start with \"orchard/\". Give that branch another name.";
 
@@ -124,7 +124,7 @@ impl Repository {
         ];
         let ours = fs::symlink_metadata(self.git.join(OURS));
         let blocked = ours.is_ok_and(|facts| facts.is_file());
-        if blocked && !reference.starts_with(BESIDE) {
+        if blocked && reference.starts_with(BELOW) {
             return refused(BLOCKED);
         }
         let folders = folders.iter().filter(|part| !blocked || **part != OURS);
@@ -310,7 +310,7 @@ impl Project {
             if let Some(at) = at.as_ref().filter(|at| Some(*at) != before) {
                 return in_the_way(name, at, before);
             }
-            if !reference.starts_with(BESIDE) && read_reference(git(), OURS)?.is_some() {
+            if reference.starts_with(BELOW) && read_reference(git(), OURS)?.is_some() {
                 return refused(BLOCKED);
             }
             let has = git()
