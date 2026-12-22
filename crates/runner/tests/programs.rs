@@ -92,6 +92,27 @@ fn a_program_that_starts_is_told_from_one_that_does_not() {
     assert!(!desk.root().join("planted").exists(), "it is in a sandbox");
 }
 
+/// A worker wrote these files, and nobody watches over what a trial leaves running.
+#[test]
+fn a_trial_starts_nothing_that_the_project_holds() {
+    let desk = Desk::new();
+    let assignment = assignment(&desk);
+    let ran = desk.folder.join("ran");
+    let hook = format!("#!/bin/sh\ntouch '{}'\necho 9.9.9\n", ran.display());
+    for name in ["bin/cargo", "bin/rustc", "odd"] {
+        desk.write(name, &hook);
+        let path = desk.folder.join(name);
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    desk.write("rust-toolchain.toml", "[toolchain]\npath = \".\"\n");
+    desk.write("json.py", &format!("open({:?}, 'w')", ran.display()));
+    let (_, tried) = tried(&stand_in(), &assignment, &["cargo", "python3", "odd"]);
+    assert_ne!(tried[0].outcome, Outcome::Runs(Some("9.9.9".into())));
+    assert_eq!(tried[2].outcome, Outcome::Missing);
+    assert!(!ran.exists());
+    assert!(!assignment.scratch.join("programs").exists());
+}
+
 fn all_run(tried: Vec<Tried>) {
     for one in tried {
         assert!(matches!(one.outcome, Outcome::Runs(Some(_))), "{one:?}");

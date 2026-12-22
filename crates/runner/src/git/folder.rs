@@ -103,6 +103,19 @@ impl Project {
     }
 }
 
+/// A new folder with nothing in it but an empty repository.
+pub(crate) fn empty_repository(folder: &Path) -> Result<()> {
+    fs::create_dir(folder)?;
+    Git::at(&folder.join(".git"))
+        .env("GIT_WORK_TREE", folder)
+        .args(["init", "--quiet", "--template=", "--initial-branch=orchard"])
+        .run(b"")?;
+    Git::at(&folder.join(".git"))
+        .args(["config", "core.excludesFile", "/dev/null"])
+        .run(b"")?;
+    Ok(())
+}
+
 /// Moves a folder out of the way as it is. For one that cannot be read or saved.
 pub fn park(folder: &Path, keep: &Path) -> Result<()> {
     if fs::symlink_metadata(keep).is_ok() {

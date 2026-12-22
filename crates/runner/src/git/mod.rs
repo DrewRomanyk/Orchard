@@ -12,6 +12,7 @@ use std::{
 
 pub use changes::{Changes, FileChange};
 pub use files::{LeftOut, Reason};
+pub(crate) use folder::empty_repository;
 pub use folder::park;
 
 use crate::error::{Error, Result, failed, refused};

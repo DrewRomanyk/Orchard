@@ -76,7 +76,7 @@ So the Host should keep treating all three as able to use the owner's logins. Ke
 
 The project's pins are read as text from `mise.toml`, `.mise.toml`, `.config/mise.toml` and `.tool-versions`. mise itself does not run, because its settings can hold commands. A pin counts only if it leads to a version in the owner's own folder of mise. A project can never add a folder of its own, because the agent tool looks for programs on the same path outside its sandbox.
 
-`try_programs` starts programs inside the worker's sandbox without a model. Only Codex offers a command for that. For the others it uses the sandbox for checks and says so.
+`try_programs` starts programs inside the worker's sandbox without a model. Only Codex offers a command for that. For the others it uses the sandbox for checks and says so. They start in an empty repository, so nothing that the project or a worker wrote can run there. A version that the project pins in `rust-toolchain.toml` is therefore not tried.
 
 All three refuse a private folder that overlaps with what a worker may reach. They also refuse a project whose instruction files are links to a folder or out of it.
 

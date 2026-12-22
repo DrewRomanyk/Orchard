@@ -9,6 +9,7 @@ use std::{
 use crate::{
     adapter::{Adapter, Assignment, asked},
     error::Result,
+    git::empty_repository,
     run::Launch,
     sandbox::{CheckRoom, Unsandboxed},
     text::one_line,
@@ -248,8 +249,26 @@ pub enum Where {
 }
 
 /// Starts each program inside the worker's sandbox, without a model, to see what works there.
-/// `None` if this system has no sandbox to try them in.
+/// They run in an empty repository, because files in the project can make `cargo` or `npm` start
+/// something that a worker wrote, and nobody watches over it yet. `None` if this system has no
+/// sandbox to try them in.
 pub fn try_programs(
+    adapter: &dyn Adapter,
+    assignment: &Assignment,
+    names: &[String],
+) -> Result<Option<(Where, Vec<Tried>)>> {
+    let folder = assignment.scratch.join("programs");
+    empty_repository(&folder)?;
+    let assignment = Assignment {
+        folder: folder.clone(),
+        ..assignment.clone()
+    };
+    let tried = try_in(adapter, &assignment, names);
+    fs::remove_dir_all(&folder)?;
+    tried
+}
+
+fn try_in(
     adapter: &dyn Adapter,
     assignment: &Assignment,
     names: &[String],
