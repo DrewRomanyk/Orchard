@@ -16,3 +16,11 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 No field names a sender, a recipient, a phase or a kind of authority. The Host takes those from the run's token.
 
 The listed schema is simpler than the contract, because model providers refuse references and conditions at the top level. The tool's description names those conditions, and the Host still applies all of them. It also leaves out the fields that Orchard accepts and ignores. The [checker](../../crates/host/src/schema.rs) knows only the keywords used here and refuses a schema with another one. Every limit on what a call may contain is in the schemas. Both validators check the same [limits](limits.json).
+
+## The brief again
+
+An agent tool can replace a long conversation by a summary. The design, the skills and even the prompt can be gone then, and nothing tells Orchard. So the Host ends each answer of `take_messages` and `save_progress` with this sentence:
+
+> If the exact text of your brief is gone, for example after a summary of this conversation, call get_brief again before you go on.
+
+It is no part of the stored answer. The Host adds it on the way out, also to a repeat, so a repeated call gets the same words as the first. `get_brief` can be called at any time and as often as needed. It changes nothing, and within one run it gives the same design, skills and earlier results. [Tests](../../crates/host/src/worker.rs) compare this sentence with the one the Host says, and [a journey](../../journeys/what-is-told.rs) reads a brief twice.

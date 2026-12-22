@@ -35,6 +35,8 @@ use tokio::{
 };
 
 pub use demo::Demo;
+#[cfg(test)]
+pub(crate) use runs::{LEAD, WORKER};
 
 use crate::{
     Feed, HostKey,

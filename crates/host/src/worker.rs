@@ -55,10 +55,20 @@ async fn call<D: WorkerDesk>(
     Ok(Json(said(told, tool, worker.role)))
 }
 
+/// The prompt can be lost in the same summary as the brief, so the tools that a run calls again and
+/// again say this too.
+const BRIEF_AGAIN: &str = "If the exact text of your brief is gone, for example after a summary \
+    of this conversation, call get_brief again before you go on.";
+
+/// Adds what the store never sees, so that a repeat still gets the same words.
 fn said(told: String, tool: Tool, role: Role) -> Said {
     let next = next_step(tool, role);
+    let again = match tool {
+        Tool::TakeMessages | Tool::SaveProgress => format!(" {BRIEF_AGAIN}"),
+        _ => String::new(),
+    };
     Said {
-        text: format!("{told}\n\n{next}"),
+        text: format!("{told}\n\n{next}{again}"),
         ended: tool.ends_the_run(),
     }
 }
@@ -188,6 +198,63 @@ mod tests {
         let fields = least.as_object_mut().unwrap();
         fields.retain(|name, _| required.as_array().unwrap().contains(&json!(name)));
         read::<T>(least).unwrap();
+    }
+
+    /// An agent tool can replace the conversation by a summary at any time, and nobody hears of it.
+    #[test]
+    fn a_run_is_told_to_read_its_brief_again_wherever_it_may_look() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../");
+        let file = |path: &str| std::fs::read_to_string(format!("{root}{path}")).unwrap();
+        let brief = |role| Tool::GetBrief.listed(role)["description"].to_string();
+        let places = [
+            ("the worker's prompt", crate::orchard::WORKER.into()),
+            ("the Lead's prompt", crate::orchard::LEAD.into()),
+            (
+                "the server's instructions",
+                crate::bridge::INSTRUCTIONS.into(),
+            ),
+            ("the worker's tool", brief(Role::Worker)),
+            ("the Lead's tool", brief(Role::Lead)),
+            (
+                "the worker's skill",
+                file("packs/orchard/skills/work-on-orchard/SKILL.md"),
+            ),
+            (
+                "the Lead's skill",
+                file("packs/orchard/skills/project-lead/SKILL.md"),
+            ),
+        ];
+        for (place, text) in places {
+            let text = text.replace('`', "").to_lowercase();
+            let when = text.contains("gone") && text.contains("after a summary of");
+            assert!(when && text.contains("exact text"), "{place}");
+            let again = ["call get_brief again", "call it again"];
+            assert!(again.iter().any(|call| text.contains(call)), "{place}");
+        }
+        let contract = file("contracts/worker-tools/README.md");
+        assert!(contract.contains(&format!("> {BRIEF_AGAIN}\n")));
+    }
+
+    #[test]
+    fn the_tools_called_again_and_again_name_the_brief_and_a_repeat_says_the_same() {
+        for tool in Tool::ALL {
+            for role in [Role::Worker, Role::Lead] {
+                let regular = matches!(tool, Tool::TakeMessages | Tool::SaveProgress);
+                let text = said("{}".into(), tool, role).text;
+                assert_eq!(text.contains(BRIEF_AGAIN), regular, "{text}");
+                // Whoever reads the answer finds the JSON before the last empty line.
+                assert_eq!(text.rsplit_once("\n\n").unwrap().0, "{}");
+            }
+        }
+        let answer = json!({"save": 1, "commit": "c1"});
+        let first = said(tell(Ok(&answer)).unwrap(), Tool::SaveProgress, Role::Worker);
+        let receipt = Receipt {
+            role: Role::Worker,
+            tool: "save_progress".into(),
+            answer,
+        };
+        let Json(repeat) = again("/worker/tools/save_progress", &receipt).unwrap();
+        assert_eq!(repeat.text, first.text);
     }
 
     #[test]
