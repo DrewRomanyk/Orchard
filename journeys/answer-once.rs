@@ -698,6 +698,10 @@ async fn an_approval_stops_work_and_outdates_results_and_leaves_finished_phases(
         team.statuses().await?,
         [Status::Done, Status::Continue, blocked]
     );
+    let first = team.view().await?.summary.phases.remove(0);
+    let (run, result) = (first.run.unwrap(), first.result.unwrap());
+    assert_eq!((run.publication, run.revision), (1, 1));
+    assert_eq!((result.publication, result.revision), (1, 1));
     assert_eq!(team.phase(build).await?.waiting, [], "it is finished");
     assert_eq!(told(&team.phase(review).await?), [("design", "2")]);
     assert_eq!(
@@ -965,6 +969,12 @@ async fn accepting_past_a_check_that_did_not_pass_needs_the_owner_to_say_so() ->
         name,
     };
     let (unit, lint) = (check("c1", "unit"), check("c1", "lint"));
+    // Other work in the project has checks of its own.
+    for commit in ["c0", "c9"] {
+        let task = team.new_task(&team.project).await?;
+        let other = team.start(&team.phases_of(&task).await?[0]).await?;
+        team.finish(&other, 0, commit).await?;
+    }
     let refusal = refused(Refusal::ChecksNotPassed);
     let accept = || team.decide(&result, "c1", ACCEPT, "");
     let states = async || {
@@ -1052,6 +1062,9 @@ async fn accepting_past_a_check_that_did_not_pass_needs_the_owner_to_say_so() ->
     let kinds: Vec<_> = kinds.iter().map(|m| (&*m.kind, &*m.text)).collect();
     let expected = [results[0], results[1], ("note", "Lint"), results[0]];
     assert_eq!(kinds, expected, "the one nobody knows is not a result");
+    let held = "SELECT count(*) FROM deliveries WHERE state='held'";
+    let held: i64 = sqlx::query_scalar(held).fetch_one(&team.raw).await?;
+    assert_eq!(held, 0, "and it is not kept from the worker as one");
     done(team.one.rerun_checks(tap(), build, "c1").await?);
     for check in [unit, lint] {
         let attempt = team.one.start_check(check).await?.unwrap();
@@ -1068,10 +1081,18 @@ async fn accepting_past_a_check_that_did_not_pass_needs_the_owner_to_say_so() ->
     done(decide("anyway", &[other, one], ANYWAY).await?);
     let again = decide("anyway", &running, ANYWAY).await?;
     assert!(matches!(again, Tapped::Repeat(_)), "in any order");
+    let other = decide("anyway", &before, ANYWAY).await?;
+    assert_eq!(
+        other,
+        refused(Refusal::Conflict),
+        "it showed something else"
+    );
     let shown = team.view().await?.summary.phases[0].result.clone().unwrap();
     assert!(shown.decision.unwrap().despite_checks);
 
-    assert_eq!(team.two.repair("home").await?.checks, [], "it is done");
+    let loose = team.two.repair("home").await?.checks;
+    let loose: Vec<_> = loose.iter().map(|check| &*check.commit).collect();
+    assert_eq!(loose, ["c0", "c0", "c9", "c9"], "this one is done");
     for check in [unit, lint] {
         let attempt = match check.name {
             "unit" => attempt,
@@ -1087,6 +1108,15 @@ async fn accepting_past_a_check_that_did_not_pass_needs_the_owner_to_say_so() ->
     let started = team.one.start(tap(), review, "c1", on("codex", 1)).await?;
     let result = team.finish(&done(started).worker, 0, "c2").await?;
     assert_eq!(team.decide(&result, "c2", ACCEPT, "").await?, refusal);
+    // A project can name a check that this commit never had. It reads as waiting and counts so.
+    let rows = "UPDATE checks SET files='moved' WHERE files='c2'";
+    sqlx::query(rows).execute(&team.raw).await?;
+    let checks = team.phase(review).await?.checks;
+    let checks: Vec<_> = checks.iter().map(|c| c.state).collect();
+    assert_eq!(checks, [CheckState::Waiting; 2]);
+    assert_eq!(team.decide(&result, "c2", ACCEPT, "").await?, refusal);
+    let rows = "UPDATE checks SET files='c2' WHERE files='moved'";
+    sqlx::query(rows).execute(&team.raw).await?;
     for name in ["unit", "lint"] {
         let attempt = team.one.start_check(check("c2", name)).await?.unwrap();
         assert!(end(check("c2", name), attempt, CheckState::Pass).await?);
@@ -1339,6 +1369,11 @@ async fn a_token_opens_one_active_worker_and_only_its_role() -> Result<()> {
     assert_eq!(team.two.admitted(&hash).await?, None, "not the next one's");
     assert!(!team.one.admit(&worker, &other).await?);
     assert!(team.one.admit(&next, &other).await?);
+    team.one.fence(&next).await?;
+    let last = team.resume(build).await?.worker;
+    team.one.fence(&last).await?;
+    let late = team.one.admit(&last, &"d".repeat(64)).await?;
+    assert!(!late, "it was replaced before it got one");
     Ok(())
 }
 
@@ -2250,6 +2285,21 @@ async fn an_overdue_question_moves_up_and_the_lead_that_had_it_is_stopped() -> R
 }
 
 #[tokio::test]
+async fn a_question_that_an_approval_closed_no_longer_waits_for_the_lead() -> Result<()> {
+    let team = Team::open().await?;
+    team.set_lead(&team.project, Some("codex")).await?;
+    let id = team.ask(&team.phases[0], &asking("Louder?")).await?;
+    assert_eq!(team.with(&id).await?, WITH_LEAD);
+    let ids = std::slice::from_ref(&id);
+    done(team.approve(tap(), &team.task, 1, 1, ids).await?);
+    let woken = team.wake(&team.project).await?;
+    assert_eq!(woken, LeadStarted::NothingWaits);
+    let loose = team.two.repair("home").await?;
+    assert_eq!((loose.leads, loose.overdue), (vec![], vec![]));
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_owner_can_take_a_question_over_and_turn_the_lead_off() -> Result<()> {
     let team = Team::open().await?;
     let project = &team.project;
@@ -2328,6 +2378,11 @@ async fn the_feed_names_what_changed_and_nothing_from_another_space() -> Result<
     };
     let nothing = || (false, vec![], vec![]);
     let the_task = || (false, vec![team.task.clone()], vec![]);
+    let lost = team.two.changes("nobody", Some(-1)).await?;
+    assert!(
+        lost.everything,
+        "no such place, even where nothing happened"
+    );
     assert_eq!(changed(None).await?, nothing());
     for lost in [-1, 1_000_000] {
         assert!(changed(Some(lost)).await?.0, "{lost}");

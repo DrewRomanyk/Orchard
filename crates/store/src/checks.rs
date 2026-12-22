@@ -164,7 +164,7 @@ impl Store {
         }
         expect_checks(&mut tx, tap.space, phase, commit).await?;
         sqlx::query(
-            "UPDATE checks SET state='waiting', attempt=attempt+1, output=''
+            "UPDATE checks SET state='waiting', output=''
             WHERE space=? AND project=? AND files=?",
         )
         .bind(tap.space)
