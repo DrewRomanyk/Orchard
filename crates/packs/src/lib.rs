@@ -1,0 +1,127 @@
+//! Reads packs and extensions from folders the caller names, and runs an extension.
+//!
+//! A pack only distributes text. An extension is a program with no authority: it reports, and
+//! the Host decides what a report means. The formats are in `contracts/pack` and
+//! `contracts/extension`.
+
+mod extension;
+mod files;
+mod group;
+mod pack;
+mod run;
+
+pub use extension::{Extension, Item, Request, load_extensions};
+pub use pack::{Pack, Phase, Skill, Snapshot, Workflow, load_packs};
+pub use run::{CHECK_CHANGED, Job, Observation, Problem, Report, Why};
+
+use std::{collections::BTreeSet, fmt, path::PathBuf};
+
+use serde::de::DeserializeOwned;
+
+/// Why a folder was refused, for the person who wrote it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Invalid {
+    pub path: PathBuf,
+    pub why: String,
+}
+
+impl fmt::Display for Invalid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.path.display(), self.why)
+    }
+}
+
+impl std::error::Error for Invalid {}
+
+/// One bad folder does not take the others down. It is refused as a whole.
+#[derive(Debug)]
+pub struct Loaded<T> {
+    pub ready: Vec<T>,
+    pub refused: Vec<Invalid>,
+}
+
+/// If two folders claim one name, the first keeps it. The caller's order decides.
+fn load_all<T>(
+    folders: &[PathBuf],
+    load: impl Fn(&std::path::Path) -> Result<T, Invalid>,
+    name: impl Fn(&T) -> &str,
+) -> Loaded<T> {
+    let (mut ready, mut refused) = (Vec::new(), Vec::new());
+    for folder in folders {
+        match load(folder) {
+            Err(invalid) => refused.push(invalid),
+            Ok(new) if ready.iter().any(|old| name(old) == name(&new)) => refused.push(Invalid {
+                path: folder.clone(),
+                why: format!("another folder already provides \"{}\"", name(&new)),
+            }),
+            Ok(new) => ready.push(new),
+        }
+    }
+    Loaded { ready, refused }
+}
+
+type Checked = Result<(), String>;
+
+const FORMAT: u32 = 1;
+
+fn object<T: DeserializeOwned>(text: &str) -> Result<T, String> {
+    // serde would also fill a struct from a list.
+    if !text.trim_start().starts_with('{') {
+        return Err("must be one JSON object".into());
+    }
+    serde_json::from_str(text).map_err(|error| error.to_string())
+}
+
+fn check_format(format: u32) -> Checked {
+    ensure(format == FORMAT, || {
+        format!("format {format} is not supported, use {FORMAT}")
+    })
+}
+
+/// Lowercase letters, digits and hyphens. A name is also a folder, so this keeps it from
+/// being a path.
+fn check_name(field: &str, name: &str) -> Checked {
+    let allowed = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+    let fits = name.len() <= 64 && name.starts_with(|c: char| c.is_ascii_lowercase());
+    ensure(fits && name.bytes().all(allowed), || {
+        format!("{field} {name:?} must be 1 to 64 lowercase letters, digits or hyphens")
+    })
+}
+
+fn check_version(version: &str) -> Checked {
+    let number = |part: &str| {
+        (1..=5).contains(&part.len())
+            && part.bytes().all(|b| b.is_ascii_digit())
+            && (part == "0" || !part.starts_with('0'))
+    };
+    let parts: Vec<_> = version.split('.').collect();
+    ensure(parts.len() == 3 && parts.into_iter().all(number), || {
+        format!("version {version:?} must look like 1.2.3")
+    })
+}
+
+/// One line of text for a person or a worker.
+fn check_line(field: &str, text: &str, longest: usize) -> Checked {
+    ensure(!text.trim().is_empty(), || format!("{field} is empty"))?;
+    ensure(text.chars().count() <= longest, || {
+        format!("{field} is longer than {longest} characters")
+    })?;
+    ensure(!text.chars().any(char::is_control), || {
+        format!("{field} has a line break or control character")
+    })
+}
+
+fn check_list(field: &str, list: &[String], most: usize) -> Checked {
+    ensure(list.len() <= most, || {
+        format!("{field} has more than {most} entries")
+    })?;
+    let mut seen = BTreeSet::new();
+    match list.iter().find(|entry| !seen.insert(*entry)) {
+        Some(twice) => Err(format!("{field} lists {twice:?} twice")),
+        None => Ok(()),
+    }
+}
+
+fn ensure(holds: bool, why: impl FnOnce() -> String) -> Checked {
+    if holds { Ok(()) } else { Err(why()) }
+}

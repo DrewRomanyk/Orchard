@@ -1,0 +1,337 @@
+//! Real folders, starting from the example in `contracts/pack`.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+use orchard_packs::{Pack, Snapshot, load_packs};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+const SKILL: &str = "skills/write-changelog/SKILL.md";
+const RECIPE: &str = "workflows/describe-a-release/workflow.json";
+const DESIGN: &str = "workflows/describe-a-release/design.md";
+
+fn repository() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let to = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy(&entry.path(), &to);
+        } else {
+            fs::copy(entry.path(), to).unwrap();
+        }
+    }
+}
+
+fn example() -> TempDir {
+    let folder = TempDir::new().unwrap();
+    copy(
+        &repository().join("contracts/pack/example"),
+        &folder.path().join("pack"),
+    );
+    folder
+}
+
+/// Merge a change into a JSON file of the example.
+fn change(pack: &Path, file: &str, change: &Value) {
+    let path = pack.join(file);
+    let mut value: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    for (key, new) in change.as_object().unwrap() {
+        value[key] = new.clone();
+    }
+    fs::write(path, value.to_string()).unwrap();
+}
+
+/// Why the example is refused after `break_it`.
+fn refusal(name: &str, break_it: impl FnOnce(&Path)) -> String {
+    let folder = example();
+    let pack = folder.path().join("pack");
+    Pack::load(&pack).expect("the example is valid");
+    break_it(&pack);
+    match Pack::load(&pack) {
+        Ok(_) => panic!("{name}: loaded"),
+        Err(invalid) => invalid.to_string(),
+    }
+}
+
+#[test]
+fn the_packs_in_this_repository_load() {
+    let folders = ["engineering", "orchard"].map(|name| repository().join("packs").join(name));
+    let loaded = load_packs(&folders);
+    assert_eq!(loaded.refused, []);
+    let [engineering, orchard] = &loaded.ready[..] else {
+        panic!("expected both packs");
+    };
+    let workflows: Vec<_> = engineering.workflows.iter().map(|w| &*w.id).collect();
+    assert_eq!(
+        workflows,
+        [
+            "engineering/build-a-change",
+            "engineering/fix-a-bug",
+            "engineering/decide-a-design",
+            "engineering/council-review"
+        ]
+    );
+    for name in ["engineering/decide-a-design", "engineering/council-review"] {
+        let workflow = engineering.snapshot(name).unwrap().workflow;
+        assert!(workflow.phases.iter().all(|p| p.read_only), "{name}");
+    }
+    assert_eq!(engineering.lead_skill(), None);
+    let lead = orchard.lead_skill().unwrap();
+    assert_eq!(lead.name, "project-lead");
+    for tool in ["answer_question", "pass_up"] {
+        assert!(lead.text.contains(tool), "{tool}");
+    }
+}
+
+#[test]
+fn the_loader_refuses_everything_the_contract_does() {
+    let cases = fs::read_to_string(repository().join("contracts/pack/refused.json")).unwrap();
+    let cases: Vec<Value> = serde_json::from_str(&cases).unwrap();
+    assert!(cases.len() > 10);
+    for case in cases {
+        let name = case["file"].as_str().unwrap();
+        let file = if name == "pack.json" { name } else { RECIPE };
+        let why = refusal(&case["why"].to_string(), |pack| {
+            change(pack, file, &case["change"]);
+        });
+        assert!(why.contains(name), "{}: {why}", case["why"]);
+    }
+}
+
+#[test]
+fn a_reference_must_lead_somewhere() {
+    for (file, new, expected) in [
+        ("pack.json", json!({"skills": ["absent"]}), "skills/absent"),
+        ("pack.json", json!({"leadSkill": "absent"}), "not one of"),
+        ("pack.json", json!({"skills": []}), "does not list"),
+        (
+            "pack.json",
+            json!({"workflows": ["absent"]}),
+            "workflows/absent",
+        ),
+    ] {
+        let why = refusal(expected, |pack| change(pack, file, &new));
+        assert!(why.contains(expected), "{why}");
+    }
+}
+
+#[test]
+fn a_file_that_is_not_plain_text_of_a_sane_size_is_refused() {
+    for (file, text, expected) in [
+        ("pack.json", "{".into(), "EOF"),
+        ("pack.json", "[1]".into(), "object"),
+        (
+            "pack.json",
+            r#"{"format":1,"name":"a","name":"b"}"#.into(),
+            "duplicate field",
+        ),
+        (SKILL, "x".repeat(64 * 1024 + 1), "larger than"),
+        (DESIGN, "x".repeat(50_000_000), "larger than"),
+        (DESIGN, "## Outcome \u{1b}[2J".into(), "control character"),
+        (SKILL, "No front matter".into(), "needs a name"),
+        (
+            SKILL,
+            "---\nname: write-changelog\ndescription: \"a\"\nmodel: x\n---\nDo it.".into(),
+            "needs a name",
+        ),
+        (
+            SKILL,
+            "---\nname: write-changelog\ndescription: \"a\"\n---\n \n".into(),
+            "needs a name",
+        ),
+        (
+            SKILL,
+            "---\nname: other\ndescription: \"a\"\n---\nDo it.".into(),
+            "folder named",
+        ),
+    ] {
+        let why = refusal(expected, |pack| fs::write(pack.join(file), text).unwrap());
+        assert!(why.contains(expected), "{file}: {why}");
+    }
+    let why = refusal("not UTF-8", |pack| {
+        fs::write(pack.join(SKILL), [0xff, 0xfe]).unwrap();
+    });
+    assert!(why.contains("UTF-8"), "{why}");
+}
+
+#[test]
+fn a_file_the_worker_would_not_receive_is_refused() {
+    for file in [
+        "skills/write-changelog/helper.py",
+        "workflows/describe-a-release/x.md",
+    ] {
+        let why = refusal(file, |pack| fs::write(pack.join(file), "").unwrap());
+        assert!(why.contains("may hold only"), "{why}");
+    }
+}
+
+/// Opening one would wait for a writer that never comes.
+#[cfg(unix)]
+#[test]
+fn a_named_pipe_is_not_a_file() {
+    let why = refusal("pipe", |pack| {
+        fs::remove_file(pack.join(DESIGN)).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(pack.join(DESIGN))
+            .status();
+        assert!(made.unwrap().success());
+    });
+    assert!(why.contains("not a regular file"), "{why}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_is_refused_wherever_it_points() {
+    use std::os::unix::fs::symlink;
+    for linked in [
+        "pack.json",
+        "skills",
+        "skills/write-changelog",
+        SKILL,
+        "workflows/describe-a-release",
+        DESIGN,
+    ] {
+        let why = refusal(linked, |pack| {
+            // The target is a valid copy, so only the link can be the reason.
+            let (path, away) = (pack.join(linked), pack.parent().unwrap().join("away"));
+            fs::rename(&path, &away).unwrap();
+            symlink(&away, &path).unwrap();
+        });
+        assert!(why.contains("is a link"), "{linked}: {why}");
+    }
+}
+
+#[test]
+fn a_workflow_names_things_once() {
+    let phase = |name: &str, skills: &[&str]| {
+        json!({"name": name, "purpose": "Do it.", "readOnly": false, "skills": skills,
+            "proof": "It is done."})
+    };
+    for (phases, expected) in [
+        (json!([phase("A", &[]), phase("A", &[])]), "twice"),
+        (json!([phase("A", &["absent"])]), "does not list"),
+        (json!(vec![phase("A", &[]); 13]), "more than 12"),
+    ] {
+        let why = refusal(expected, |pack| {
+            change(pack, RECIPE, &json!({"phases": phases}));
+        });
+        assert!(why.contains(expected), "{why}");
+    }
+    let why = refusal("two workflows with one name", |pack| {
+        let workflows = pack.join("workflows");
+        copy(
+            &workflows.join("describe-a-release"),
+            &workflows.join("again"),
+        );
+        change(
+            pack,
+            "pack.json",
+            &json!({"workflows": ["describe-a-release", "again"]}),
+        );
+    });
+    assert!(why.contains("already called"), "{why}");
+}
+
+#[test]
+fn a_design_has_each_protected_section_written_one_way() {
+    const GOOD: &str = "## Outcome\n## Acceptance\n## Scope\n## Anything else\n";
+    for (text, expected) in [
+        (
+            GOOD.replace("## Scope", "## Reach"),
+            "needs a section \"## Scope\"",
+        ),
+        (format!("{GOOD}## Outcome\n"), "twice"),
+        (format!("{GOOD}### Money\n"), "must be written"),
+        (format!("{GOOD}## personal data\n"), "must be written"),
+        (format!("{GOOD} ## Release ##\n"), "must be written"),
+        (format!("```\n{GOOD}```\n"), "code block"),
+    ] {
+        let why = refusal(expected, |pack| {
+            fs::write(pack.join(DESIGN), &text).unwrap()
+        });
+        assert!(why.contains(expected), "{text:?}: {why}");
+    }
+}
+
+#[test]
+fn one_bad_folder_does_not_take_the_others_down() {
+    let (first, second, bad) = (example(), example(), example());
+    let folder = |of: &TempDir| of.path().join("pack");
+    change(&folder(&second), "pack.json", &json!({"version": "2.0.0"}));
+    fs::remove_file(folder(&bad).join("pack.json")).unwrap();
+
+    let loaded = load_packs(&[
+        folder(&bad),
+        folder(&first),
+        folder(&second),
+        "/absent".into(),
+    ]);
+    assert_eq!(loaded.ready.len(), 1);
+    assert_eq!(loaded.ready[0].version, "1.0.0", "the first folder wins");
+    let refused: Vec<_> = loaded.refused.iter().map(ToString::to_string).collect();
+    assert_eq!(refused.len(), 3);
+    assert!(refused[1].contains("already provides"), "{}", refused[1]);
+}
+
+#[test]
+fn a_running_task_keeps_the_text_it_started_with() {
+    let folder = example();
+    let path = folder.path().join("pack");
+    change(
+        &path,
+        "pack.json",
+        &json!({"skills": ["write-changelog", "other"]}),
+    );
+    fs::create_dir(path.join("skills/other")).unwrap();
+    let other = "---\nname: other\ndescription: \"a\"\n---\nNot named by a phase.";
+    fs::write(path.join("skills/other/SKILL.md"), other).unwrap();
+
+    let pack = Pack::load(&path).unwrap();
+    let before = pack.snapshot("example/describe-a-release").unwrap();
+    assert_eq!(pack.snapshot("describe-a-release"), None);
+    assert_eq!(before.skills.len(), 1, "only what its phases name");
+    let saved = serde_json::to_string(&before).unwrap();
+
+    change(
+        &path,
+        RECIPE,
+        &json!({"phases": [
+            {"name": "Publish", "purpose": "Publish it.", "readOnly": false, "skills": [], "proof": "It is out."}
+        ]}),
+    );
+    fs::write(path.join(DESIGN), "## Outcome\n## Acceptance\n## Scope\n").unwrap();
+    let after = Pack::load(&path).unwrap();
+    assert_ne!(
+        after.snapshot("example/describe-a-release").unwrap(),
+        before
+    );
+    fs::remove_dir_all(&path).unwrap();
+
+    let restored: Snapshot = serde_json::from_str(&saved).unwrap();
+    assert_eq!(restored, before);
+    assert_eq!(restored.workflow.phases[0].name, "Write");
+    assert!(restored.skills[0].text.contains("Read the changes"));
+}
+
+/// The names the client reads. See `Workflow` in `web/src/api/types.ts`.
+#[test]
+fn a_workflow_is_written_the_way_the_client_reads_it() {
+    let pack = Pack::load(&repository().join("contracts/pack/example")).unwrap();
+    let workflow = serde_json::to_value(&pack.workflows[0]).unwrap();
+    assert_eq!(workflow["id"], "example/describe-a-release");
+    assert!(
+        workflow["designTemplate"]
+            .as_str()
+            .unwrap()
+            .contains("## Scope")
+    );
+    assert_eq!(workflow["phases"][0]["readOnly"], false);
+}

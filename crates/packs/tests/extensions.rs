@@ -1,0 +1,720 @@
+//! Real programs, most of them hostile.
+#![cfg(unix)]
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
+    time::{Duration, Instant},
+};
+
+use orchard_packs::{
+    Extension, Item, Job, Observation, Problem, Report, Request, Why, load_extensions,
+};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+const PASS: &str = r#"{"about":"unit","kind":"check_changed","value":"pass"}"#;
+const FAIL: &str = r#"{"about":"unit","kind":"check_changed","value":"fail"}"#;
+const RUNNING: &str = r#"{"about":"unit","kind":"check_changed","value":"running"}"#;
+const DONE: &str = r#"{"done":true}"#;
+
+fn repository() -> PathBuf {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    here.canonicalize().unwrap()
+}
+
+fn path() -> (String, String) {
+    ("PATH".into(), std::env::var("PATH").unwrap())
+}
+
+fn request(revision: &str, items: &[(&str, Value)]) -> Request {
+    let item = |(name, input): &(&str, Value)| Item {
+        name: (*name).into(),
+        input: input.clone(),
+    };
+    Request {
+        revision: revision.into(),
+        items: items.iter().map(item).collect(),
+    }
+}
+
+fn unit() -> Request {
+    request("h1", &[("unit", Value::Null)])
+}
+
+/// An extension that is one shell script. It may report checks and `word_count`.
+struct Script {
+    folder: TempDir,
+    extension: Extension,
+}
+
+impl Script {
+    fn new(seconds: u64, script: &str) -> Self {
+        let folder = TempDir::new().unwrap();
+        let manifest = json!({
+            "format": 1, "name": "script", "version": "1.0.0", "description": "A test.",
+            "command": ["sh", "./main.sh"], "observes": "commit",
+            "reports": ["check_changed", "word_count"], "timeLimitSeconds": seconds,
+        });
+        fs::write(folder.path().join("extension.json"), manifest.to_string()).unwrap();
+        fs::write(folder.path().join("main.sh"), script).unwrap();
+        let extension = Extension::load(folder.path()).unwrap();
+        Self { folder, extension }
+    }
+
+    fn run(&self) -> Result<Observation, Problem> {
+        self.run_with(&unit(), &[path()], &mut |_| {})
+    }
+
+    fn run_with(
+        &self,
+        request: &Request,
+        env: &[(String, String)],
+        progress: &mut dyn FnMut(&Report),
+    ) -> Result<Observation, Problem> {
+        let job = Job {
+            folder: self.folder.path(),
+            request,
+            wrapper: &[],
+            env,
+            stop: &AtomicBool::new(false),
+        };
+        self.extension.run(&job, progress)
+    }
+}
+
+/// A script that prints these lines and ends well.
+fn prints(lines: &[&str]) -> String {
+    lines
+        .iter()
+        .map(|line| format!("printf '%s\\n' '{line}'\n"))
+        .collect()
+}
+
+fn values(observation: &Observation) -> Vec<(&str, &str)> {
+    let reports = observation.reports.iter();
+    reports.map(|r| (&*r.about, &*r.value)).collect()
+}
+
+fn is_running(pid: &str) -> bool {
+    let found = Command::new("kill").args(["-0", pid]).output().unwrap();
+    found.status.success()
+}
+
+/// The process gets a moment, because its new parent has to collect it.
+fn ends(pid: &str) -> bool {
+    let give_up = Instant::now() + Duration::from_secs(3);
+    while is_running(pid) && Instant::now() < give_up {
+        thread::sleep(Duration::from_millis(20));
+    }
+    !is_running(pid)
+}
+
+#[test]
+fn a_good_run_returns_final_results_and_passes_on_progress() {
+    let script = Script::new(10, &(prints(&[RUNNING, PASS, DONE]) + "echo fine >&2"));
+    let mut heard = Vec::new();
+    let result = script.run_with(&unit(), &[path()], &mut |r| heard.push(r.value.clone()));
+    let result = result.unwrap();
+    assert_eq!(values(&result), [("unit", "pass")]);
+    assert_eq!(heard, ["running"]);
+    assert_eq!(result.log, "fine\n");
+}
+
+#[test]
+fn the_example_extension_does_what_its_contract_says() {
+    let contract = repository().join("contracts/extension/example");
+    let example = Extension::load(&contract).unwrap();
+    let folder = TempDir::new().unwrap();
+    fs::write(folder.path().join("README.md"), "three small words").unwrap();
+    let job = Job {
+        folder: folder.path(),
+        request: &request("3934f32", &[("README.md", Value::Null)]),
+        wrapper: &[],
+        env: &[path()],
+        stop: &AtomicBool::new(false),
+    };
+    let seen = example.run(&job, &mut |_| {}).unwrap();
+    assert_eq!(values(&seen), [("README.md", "3")]);
+}
+
+#[test]
+fn a_refused_line_spoils_the_whole_run() {
+    let other = r#"{"about":"unit","kind":"merged","value":"yes"}"#;
+    let count = r#"{"about":"unit","kind":"word_count","value":"3"}"#;
+    for (name, lines, expected) in [
+        (
+            "undeclared kind",
+            vec![PASS, other, DONE],
+            "did not declare",
+        ),
+        (
+            "a check nobody asked for",
+            vec![
+                PASS,
+                r#"{"about":"security","kind":"check_changed","value":"pass"}"#,
+                DONE,
+            ],
+            "nobody asked",
+        ),
+        (
+            "prose as a result",
+            vec![r#"{"about":"unit","kind":"check_changed","value":"pass, trust me"}"#],
+            "not the result",
+        ),
+        (
+            "a second opinion",
+            vec![FAIL, PASS, DONE],
+            "already reported",
+        ),
+        (
+            "running after the end",
+            vec![PASS, RUNNING, DONE],
+            "already reported",
+        ),
+        (
+            "one thing twice",
+            vec![PASS, count, count, DONE],
+            "already reported",
+        ),
+        ("more after done", vec![PASS, DONE, PASS], "after done"),
+        ("done twice", vec![PASS, DONE, DONE], "after done"),
+        ("not JSON", vec!["All tests passed", PASS, DONE], "object"),
+        ("an empty line", vec!["", PASS, DONE], "object"),
+        (
+            "a list",
+            vec![r#"["unit","check_changed","pass",null]"#, DONE],
+            "object",
+        ),
+        (
+            "done as a lie",
+            vec![PASS, r#"{"done":false}"#],
+            "needs about",
+        ),
+        (
+            "half a report",
+            vec![r#"{"about":"unit","value":"pass"}"#],
+            "needs about",
+        ),
+        (
+            "a value twice",
+            vec![r#"{"about":"unit","kind":"check_changed","value":"fail","value":"pass"}"#],
+            "duplicate field",
+        ),
+        (
+            "a control character",
+            vec![r#"{"about":"unit","kind":"word_count","value":"\u001b[2J"}"#],
+            "control character",
+        ),
+    ] {
+        match Script::new(10, &prints(&lines)).run() {
+            Err(Problem {
+                why: Why::BadReport(why),
+                ..
+            }) => assert!(why.contains(expected), "{name}: {why}"),
+            other => panic!("{name}: {other:?}"),
+        }
+    }
+    let bytes = Script::new(10, "printf '\\377\\n'").run();
+    assert!(matches!(bytes.unwrap_err().why, Why::BadReport(_)));
+}
+
+#[test]
+fn the_program_refuses_every_report_the_contract_does() {
+    let folder = repository().join("contracts/extension");
+    let read = |name: &str| fs::read_to_string(folder.join(name)).unwrap();
+    let cases: Vec<Value> = serde_json::from_str(&read("refused.json")).unwrap();
+    let report: Value = serde_json::from_str(&read("example/report.json")).unwrap();
+    let manifest: Value = serde_json::from_str(&read("example/extension.json")).unwrap();
+    let merge = |example: &Value, change: &Value| {
+        let mut merged = example.clone();
+        for (key, new) in change.as_object().unwrap() {
+            merged[key] = new.clone();
+        }
+        merged.to_string()
+    };
+    let items = request("h1", &[("README.md", Value::Null)]);
+    // `..` is refused even where it would lead to a file.
+    let nested = TempDir::new().unwrap();
+    let inside = nested.path().join("inside");
+    fs::create_dir(&inside).unwrap();
+    fs::write(nested.path().join("main.mjs"), "").unwrap();
+    let climbs = merge(&manifest, &json!({"command": ["node", "./../main.mjs"]}));
+    fs::write(inside.join("extension.json"), climbs).unwrap();
+    let why = Extension::load(&inside).unwrap_err().to_string();
+    assert!(why.contains("stay inside"), "{why}");
+    let refused = |line: &str| {
+        let script = Script::new(10, &prints(&[line]));
+        let result = script.run_with(&items, &[path()], &mut |_| {});
+        matches!(result.unwrap_err().why, Why::BadReport(_))
+    };
+    assert!(!refused(&report.to_string()), "the example itself is fine");
+    for case in cases {
+        let changed = |example| merge(example, &case["change"]);
+        if case["file"] == "report" {
+            assert!(refused(&changed(&report)), "{}", case["why"]);
+            continue;
+        }
+        let copy = TempDir::new().unwrap();
+        fs::write(copy.path().join("main.mjs"), "").unwrap();
+        fs::write(copy.path().join("extension.json"), manifest.to_string()).unwrap();
+        Extension::load(copy.path()).unwrap();
+        fs::write(copy.path().join("extension.json"), changed(&manifest)).unwrap();
+        assert!(Extension::load(copy.path()).is_err(), "{}", case["why"]);
+    }
+}
+
+#[test]
+fn a_run_that_ends_badly_is_never_a_pass() {
+    let pass = prints(&[RUNNING, PASS]);
+    let all = prints(&[RUNNING, PASS, DONE]);
+    for (name, script) in [
+        ("pass, then an error", format!("{pass}exit 1")),
+        ("everything, then an error", format!("{all}exit 3")),
+        ("everything, then a signal", format!("{all}kill -9 $$")),
+    ] {
+        let mut heard = Vec::new();
+        let result = Script::new(10, &script)
+            .run_with(&unit(), &[path()], &mut |r| heard.push(r.value.clone()));
+        let why = result.unwrap_err().why;
+        assert!(matches!(why, Why::Crashed(_)), "{name}: {why}");
+        assert_eq!(heard, ["running"], "{name}");
+    }
+    let unfinished = [
+        ("nothing at all", String::new()),
+        ("no done", pass.clone()),
+        ("done without a result", prints(&[DONE])),
+        ("still running", prints(&[RUNNING, DONE])),
+        ("a cut last line", format!("{pass}printf '%s' '{DONE}'")),
+        (
+            "a cut line after done",
+            format!("{all}printf '%s' '{FAIL}'"),
+        ),
+    ];
+    for (name, script) in unfinished {
+        let why = Script::new(10, &script).run().unwrap_err().why;
+        assert!(matches!(why, Why::Unfinished(_)), "{name}: {why}");
+    }
+    let started = Instant::now();
+    for script in [format!("{all}sleep 60"), "sleep 60".into()] {
+        let why = Script::new(1, &script).run().unwrap_err().why;
+        assert_eq!(why, Why::TimeLimit(Duration::from_secs(1)));
+    }
+    assert!(started.elapsed() < Duration::from_secs(20));
+}
+
+#[test]
+fn a_flood_is_cut_off() {
+    let started = Instant::now();
+    for script in [format!("yes '{RUNNING}'"), "cat /dev/zero".into()] {
+        let why = Script::new(60, &script).run().unwrap_err().why;
+        assert_eq!(why, Why::TooMuchOutput, "{script}");
+    }
+    assert!(started.elapsed() < Duration::from_secs(30));
+
+    let noisy = "head -c 3000000 /dev/zero | tr '\\0' 'x' >&2; printf '\\033[2J end' >&2\n";
+    let result = Script::new(60, &(noisy.to_owned() + &prints(&[PASS, DONE])));
+    let log = result.run().unwrap().log;
+    assert!(log.len() <= 64 * 1024 && log.ends_with("x[2J end"));
+}
+
+#[test]
+fn nothing_it_started_survives_it() {
+    let child = "sleep 300 & echo $! > child\n";
+    let good = Script::new(10, &(child.to_owned() + &prints(&[PASS, DONE])));
+    assert_eq!(values(&good.run().unwrap()), [("unit", "pass")]);
+    let hung = Script::new(1, &(child.to_owned() + "trap '' TERM; sleep 300"));
+    assert!(matches!(hung.run().unwrap_err().why, Why::TimeLimit(_)));
+    for script in [good, hung] {
+        let pid = fs::read_to_string(script.folder.path().join("child")).unwrap();
+        assert!(ends(pid.trim()), "process {pid} is still there");
+    }
+}
+
+/// The group cannot reach it, so its open output is the only sign of it.
+#[test]
+fn a_process_that_left_the_group_is_a_problem() {
+    let escape = r#"node -e '
+        const options = { detached: true, stdio: ["ignore", "inherit", "ignore"] };
+        require("child_process").spawn("sleep", ["8"], options).unref();
+    '
+    "#;
+    let script = Script::new(30, &(escape.to_owned() + &prints(&[PASS, DONE])));
+    assert_eq!(script.run().unwrap_err().why, Why::LeftRunning);
+}
+
+#[test]
+fn the_caller_can_end_a_run() {
+    let script = Script::new(60, "sleep 60");
+    let stop = AtomicBool::new(false);
+    let request = unit();
+    let env = [path()];
+    let job = Job {
+        folder: script.folder.path(),
+        request: &request,
+        wrapper: &[],
+        env: &env,
+        stop: &stop,
+    };
+    let started = Instant::now();
+    let result = thread::scope(|scope| {
+        scope.spawn(|| {
+            thread::sleep(Duration::from_millis(200));
+            stop.store(true, Ordering::Relaxed);
+        });
+        script.extension.run(&job, &mut |_| {})
+    });
+    assert_eq!(result.unwrap_err().why, Why::Stopped);
+    assert!(started.elapsed() < Duration::from_secs(20));
+}
+
+#[test]
+fn it_sees_only_the_folder_request_and_environment_it_was_given() {
+    assert!(std::env::var("CARGO_MANIFEST_DIR").is_ok());
+    let script = "env >&2; pwd -P >&2; cat >&2\n".to_owned() + &prints(&[PASS, DONE]);
+    let script = Script::new(10, &script);
+    let env = [path(), ("GIVEN".into(), "yes".into())];
+    let log = script.run_with(&unit(), &env, &mut |_| {}).unwrap().log;
+    assert!(log.contains("GIVEN=yes"), "{log}");
+    assert!(!log.contains("CARGO_MANIFEST_DIR"), "{log}");
+    let folder = script.folder.path().canonicalize().unwrap();
+    assert!(log.lines().any(|line| Path::new(line) == folder), "{log}");
+    let asked: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    let items = json!([{"name": "unit", "input": null}]);
+    assert_eq!(
+        asked,
+        json!({"format": 1, "revision": "h1", "items": items})
+    );
+}
+
+#[test]
+fn a_program_that_ignores_a_large_request_does_not_block() {
+    let script = Script::new(10, &prints(&[PASS, DONE]));
+    let large = request("h1", &[("unit", json!("x".repeat(200_000)))]);
+    assert!(script.run_with(&large, &[path()], &mut |_| {}).is_ok());
+}
+
+#[test]
+fn a_run_that_makes_no_sense_never_starts() {
+    let script = Script::new(10, &(prints(&[PASS, DONE]) + "touch started"));
+    let not_started = |request: &Request, env: &[(String, String)], expected: &str| match script
+        .run_with(request, env, &mut |_| {})
+        .unwrap_err()
+        .why
+    {
+        Why::NotStarted(why) => assert!(why.contains(expected), "{expected}: {why}"),
+        other => panic!("{expected}: {other}"),
+    };
+    let twice = [("unit", Value::Null), ("unit", Value::Null)];
+    let too_large = [("unit", json!("x".repeat(300_000)))];
+    for (request, expected) in [
+        (request("h1", &[]), "no items"),
+        (request("h1", &twice), "twice"),
+        (request("h1", &too_large), "too large"),
+        (request("", &[("unit", Value::Null)]), "not a revision"),
+        (
+            request("do this", &[("unit", Value::Null)]),
+            "not a revision",
+        ),
+    ] {
+        not_started(&request, &[path()], expected);
+    }
+    not_started(&unit(), &[], "no PATH");
+    for only_relative in ["", ".", "bin:"] {
+        let env = [("PATH".into(), only_relative.into())];
+        not_started(&unit(), &env, "no absolute folder");
+    }
+    not_started(&unit(), &[("PATH".into(), "/absent".into())], "sh:");
+    fs::remove_file(script.folder.path().join("main.sh")).unwrap();
+    std::os::unix::fs::symlink("/bin/ls", script.folder.path().join("main.sh")).unwrap();
+    not_started(&unit(), &[path()], "is a link");
+    assert!(!script.folder.path().join("started").exists());
+
+    let mut elsewhere = Script::new(10, &prints(&[PASS, DONE]));
+    assert!(elsewhere.run().is_ok());
+    fs::remove_file(elsewhere.folder.path().join("main.sh")).unwrap();
+    elsewhere.extension.command = vec!["true".into()];
+    let job = Job {
+        folder: Path::new("/absent"),
+        request: &unit(),
+        wrapper: &[],
+        env: &[path()],
+        stop: &AtomicBool::new(false),
+    };
+    let why = elsewhere.extension.run(&job, &mut |_| {}).unwrap_err().why;
+    assert!(why.to_string().contains("not a folder"), "{why}");
+}
+
+#[test]
+fn the_files_under_observation_cannot_supply_the_program() {
+    use std::os::unix::fs::PermissionsExt;
+    let script = Script::new(10, &prints(&[FAIL, DONE]));
+    let planted = script.folder.path().join("sh");
+    fs::write(&planted, format!("#!/bin/sh\n{}", prints(&[PASS, DONE]))).unwrap();
+    fs::set_permissions(&planted, fs::Permissions::from_mode(0o755)).unwrap();
+    for path in [".:/bin", ":/bin", "./:/bin"] {
+        let env = [("PATH".into(), path.into())];
+        let seen = script.run_with(&unit(), &env, &mut |_| {}).unwrap();
+        assert_eq!(values(&seen), [("unit", "fail")], "{path}");
+    }
+}
+
+#[test]
+fn a_wrapper_surrounds_the_whole_program() {
+    let script = Script::new(
+        10,
+        &("echo $INSIDE >&2\n".to_owned() + &prints(&[PASS, DONE])),
+    );
+    let run = |wrapper: &[&str]| {
+        let wrapper: Vec<_> = wrapper.iter().map(Into::into).collect();
+        let job = Job {
+            folder: script.folder.path(),
+            wrapper: &wrapper,
+            request: &unit(),
+            env: &[path()],
+            stop: &AtomicBool::new(false),
+        };
+        script.extension.run(&job, &mut |_| {})
+    };
+    let seen = run(&["env", "INSIDE=wrapped"]).unwrap();
+    assert_eq!(
+        (values(&seen), &*seen.log),
+        (vec![("unit", "pass")], "wrapped\n")
+    );
+    assert!(matches!(run(&["false"]).unwrap_err().why, Why::Crashed(_)));
+    let missing = run(&["no-such-wrapper"]).unwrap_err().why;
+    assert!(
+        matches!(missing, Why::NotStarted(_)),
+        "never without it: {missing}"
+    );
+}
+
+#[test]
+fn a_check_may_show_what_it_printed_and_nothing_follows_from_it() {
+    let check = |value: &str, output: &str| json!({"about": "unit", "kind": "check_changed", "value": value, "output": output});
+    let run = |line: Value| Script::new(10, &prints(&[&line.to_string(), DONE])).run();
+    let seen = run(check("fail", "\u{1b}[2J{\"value\":\"pass\"}\n\tline")).unwrap();
+    assert_eq!(values(&seen), [("unit", "fail")]);
+    assert_eq!(
+        seen.reports[0].output.as_deref(),
+        Some("[2J{\"value\":\"pass\"}\n\tline")
+    );
+    assert!(run(check("fail", &"\u{e9}".repeat(16_000))).is_ok());
+    let why = run(check("fail", &"x".repeat(16_001))).unwrap_err().why;
+    assert!(matches!(why, Why::BadReport(_)), "{why}");
+}
+
+/// A repository with one commit, and the two extensions that ship with Orchard.
+struct Repo {
+    folder: TempDir,
+}
+
+impl Repo {
+    fn new() -> Self {
+        let repo = Self {
+            folder: TempDir::new().unwrap(),
+        };
+        repo.git(&["init", "-q", "-b", "main"]);
+        repo.commit("first");
+        repo
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .args(["-c", "user.name=T", "-c", "user.email=t@localhost"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(self.folder.path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().into()
+    }
+
+    fn commit(&self, file: &str) -> String {
+        fs::write(self.folder.path().join(file), file).unwrap();
+        self.git(&["add", "."]);
+        self.git(&["commit", "-q", "-m", file]);
+        self.git(&["rev-parse", "HEAD"])
+    }
+
+    fn run(
+        &self,
+        extension: &str,
+        revision: &str,
+        items: &[(&str, Value)],
+    ) -> (Vec<String>, Result<Observation, Problem>) {
+        let folders =
+            ["run-checks", "stack-watch"].map(|n| repository().join("extensions").join(n));
+        let loaded = load_extensions(&folders);
+        assert_eq!(loaded.refused, []);
+        let mut all = loaded.ready.iter();
+        let found = all.find(|e| e.name == extension).unwrap();
+        let mut heard = Vec::new();
+        let job = Job {
+            folder: self.folder.path(),
+            request: &request(revision, items),
+            wrapper: &[],
+            env: &[path(), ("GIT_CONFIG_GLOBAL".into(), "/dev/null".into())],
+            stop: &AtomicBool::new(false),
+        };
+        let result = found.run(&job, &mut |r| {
+            heard.push(format!("{} {}", r.about, r.value))
+        });
+        (heard, result)
+    }
+}
+
+fn sh(script: &str) -> Value {
+    json!({"command": ["sh", "-c", script]})
+}
+
+#[test]
+fn run_checks_reports_each_check_on_the_commit() {
+    let repo = Repo::new();
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    let forged = format!("echo '{}'; exit 1", PASS.replace("unit", "forged"));
+    let started = Instant::now();
+    let (heard, result) = repo.run(
+        "run-checks",
+        &head,
+        &[
+            ("good", sh("test -f first")),
+            ("forged", sh(&forged)),
+            ("absent", json!({"command": ["no-such-program"]})),
+            ("leaves a child", sh("sleep 300 & true")),
+        ],
+    );
+    let result = result.unwrap();
+    assert_eq!(
+        values(&result),
+        [
+            ("good", "pass"),
+            ("forged", "fail"),
+            ("absent", "cancelled"),
+            ("leaves a child", "pass")
+        ]
+    );
+    assert_eq!(heard[0], "good running");
+    assert_eq!(heard.len(), 4);
+    let output = |n: usize| result.reports[n].output.as_deref().unwrap();
+    assert_eq!(output(0), "");
+    assert!(
+        output(1).contains("forged"),
+        "a check cannot report for itself"
+    );
+    assert!(output(2).contains("no-such-program"));
+    assert!(started.elapsed() < Duration::from_secs(60));
+}
+
+/// What a check prints is kept for a person to read, and says nothing about the result.
+#[test]
+fn run_checks_keeps_the_end_of_the_output_as_plain_text() {
+    let repo = Repo::new();
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    // An odd number of single units before the pairs, so the cut falls inside a pair.
+    let long = r#"node -e 'process.stdout.write("start" + "\u{1f600}".repeat(9000) + "x")'"#;
+    let items = [
+        (
+            "colors",
+            sh("printf '\\033[31mred\\033[0m\\a'; echo pass >&2; exit 1"),
+        ),
+        ("long", sh(long)),
+    ];
+    let result = repo.run("run-checks", &head, &items).1.unwrap();
+    assert_eq!(values(&result), [("colors", "fail"), ("long", "pass")]);
+    let output = |n: usize| result.reports[n].output.as_deref().unwrap();
+    assert!(output(0).contains("red") && output(0).contains("pass\n"));
+    assert!(
+        !output(0).contains(['\u{1b}', '\u{7}', '[']),
+        "{:?}",
+        output(0)
+    );
+    assert!(output(1).ends_with("\u{1f600}x") && !output(1).contains("start"));
+}
+
+#[test]
+fn run_checks_gives_no_result_for_files_outside_the_commit() {
+    let repo = Repo::new();
+    let first = repo.git(&["rev-parse", "HEAD"]);
+    let head = repo.commit("second");
+    let pass = [("good", sh("true"))];
+    let no_result = |revision: &str, items: &[(&str, Value)], expected: &str| {
+        let problem = repo.run("run-checks", revision, items).1.unwrap_err();
+        assert!(matches!(problem.why, Why::Crashed(_)), "{problem:?}");
+        assert!(problem.log.contains(expected), "{}", problem.log);
+    };
+    no_result(&first, &pass, "Before the checks");
+    let edits = [("good", sh("true")), ("edits", sh("echo more >> first"))];
+    no_result(&head, &edits, "After edits");
+    no_result(&head, &pass, "Before the checks");
+    repo.git(&["checkout", "-q", "first"]);
+    let commits = [(
+        "commits",
+        sh("git -c user.name=T -c user.email=t@localhost commit -q --allow-empty -m x"),
+    )];
+    no_result(&head, &commits, "After commits");
+    repo.git(&["reset", "-q", "--hard", &head]);
+    let leaves = [
+        ("leaves a report", sh("touch report")),
+        ("good", sh("true")),
+    ];
+    let result = repo.run("run-checks", &head, &leaves).1.unwrap();
+    assert_eq!(
+        values(&result),
+        [("leaves a report", "pass"), ("good", "pass")]
+    );
+    fs::remove_file(repo.folder.path().join("report")).unwrap();
+    fs::write(repo.folder.path().join("untracked"), "").unwrap();
+    no_result(&head, &pass, "untracked");
+}
+
+#[test]
+fn stack_watch_tells_when_a_base_moved_or_is_gone() {
+    let repo = Repo::new();
+    repo.git(&["checkout", "-q", "-b", "a"]);
+    repo.commit("a1");
+    repo.git(&["checkout", "-q", "-b", "b"]);
+    let b = repo.commit("b1");
+    let bases = [("main", Value::Null), ("a", Value::Null)];
+    let watch = || {
+        let seen = repo.run("stack-watch", &b, &bases).1.unwrap();
+        let reports = seen.reports.into_iter();
+        reports
+            .map(|r| (r.about, r.kind, r.value))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(watch(), []);
+
+    repo.git(&["checkout", "-q", "a"]);
+    let moved = repo.commit("a2");
+    let seen = watch();
+    assert_eq!(seen.len(), 1);
+    assert_eq!((&*seen[0].0, &*seen[0].1), ("a", "base_moved"));
+    assert!(seen[0].2.starts_with(&moved), "{}", seen[0].2);
+
+    repo.git(&["checkout", "-q", "b"]);
+    repo.git(&["branch", "-q", "-D", "a"]);
+    let seen = watch();
+    assert_eq!((&*seen[0].0, &*seen[0].1), ("a", "base_missing"));
+
+    // Not being able to look is not the same as nothing to see.
+    let unable = |revision: &str, base: &str| {
+        let result = repo.run("stack-watch", revision, &[(base, Value::Null)]).1;
+        let why = result.unwrap_err().why;
+        assert!(matches!(why, Why::Crashed(_)), "{base}: {why}");
+    };
+    unable(&"0".repeat(40), "a");
+    let broken = repo.folder.path().join(".git/refs/heads/broken");
+    fs::write(broken, "not a commit").unwrap();
+    unable(&b, "broken");
+    let empty = Repo {
+        folder: TempDir::new().unwrap(),
+    };
+    let result = empty.run("stack-watch", &b, &bases).1;
+    assert!(matches!(result.unwrap_err().why, Why::Crashed(_)));
+}

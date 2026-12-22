@@ -12,7 +12,7 @@ Start with a Rust modular monolith. Keep pure rules free of transport and storag
 
 Use SQLx and SQLite locally. Use PostgreSQL with scoped keys, authorization and isolation tests before hosting multiple teams. Keep large artifacts in a private object or file store. Expect separate migrations per backend. One authority writes each space. Offline multi-writer sync is deferred.
 
-One adapter may hand off to T3 Code or an approved Omnigent instance. Choose one owner for retries and waits per run. An extension implements behavior, a pack distributes reusable content and a private profile configures defaults. Extensions declare typed preferences. A stricter organization policy always wins. Negotiate versions and capabilities independently per interface. Test compatibility through recorded command and event cases before declaring a stable version.
+One adapter may hand off to T3 Code or an approved Omnigent instance. Choose one owner for retries and waits per run. An extension implements behavior, a pack distributes reusable content and a private profile configures defaults. The code that loads packs and runs extensions uses only core, which decides which reports can be facts. It never sees storage or the Host. Extensions declare typed preferences. A stricter organization policy always wins. Negotiate versions and capabilities independently per interface. Test compatibility through recorded command and event cases before declaring a stable version.
 
 ## Spaces and sharing
 

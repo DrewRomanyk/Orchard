@@ -5,12 +5,27 @@ import { basename, dirname, join, posix, resolve } from "node:path";
 
 const read = (path) => readFileSync(path, "utf8").replaceAll("\r\n", "\n");
 
+const visible = (path) => readdirSync(path, { withFileTypes: true })
+  .filter(entry => !entry.name.startsWith("."));
+
 function checkSkills() {
-  const pack = "packs/engineering";
-  const cases = JSON.parse(read(join(pack, "routing.json")));
-  const names = readdirSync(join(pack, "skills")).filter(n => !n.startsWith("."));
-  assert.deepEqual(names.sort(), Object.keys(cases).sort(), "Update the skill routing cases");
+  const packs = visible("packs").map(entry => join("packs", entry.name));
+  const known = new Set(packs.flatMap(pack => visible(join(pack, "skills")).map(s => s.name)));
   const prompts = new Set();
+  for (const pack of packs) checkPack(pack, known, prompts);
+  console.log(`${known.size} skill manifests and ${prompts.size} routing prompts checked`);
+}
+
+function checkPack(pack, known, prompts) {
+  const cases = JSON.parse(read(join(pack, "routing.json")));
+  const manifest = JSON.parse(read(join(pack, "pack.json")));
+  const names = visible(join(pack, "skills")).map(entry => entry.name).sort();
+  assert.deepEqual(Object.keys(cases).sort(), names, "Update the skill routing cases");
+  assert.deepEqual(manifest.skills.toSorted(), names, pack + "/pack.json must list every skill");
+  const recipes = existsSync(join(pack, "workflows")) ? visible(join(pack, "workflows")) : [];
+  assert.deepEqual(manifest.workflows.toSorted(),
+    recipes.filter(entry => entry.isDirectory()).map(entry => entry.name).sort(),
+    pack + "/pack.json must list every workflow folder");
   for (const name of names) {
     const path = join(pack, "skills", name, "SKILL.md");
     const match = read(path).match(/^---\nname: ([a-z0-9-]+)\ndescription: (".*")\n---\n([\s\S]+)$/);
@@ -19,6 +34,9 @@ function checkSkills() {
     const trigger = JSON.parse(match[2]);
     assert(trigger.startsWith("Use when ") && trigger.length <= 1024, path);
     assert(match[3].trim(), path);
+    for (const [, target] of match[3].matchAll(/`([a-z][a-z0-9-]*)`/g)) {
+      assert(known.has(target), `${path} hands off to an unknown skill ${target}`);
+    }
     assert.deepEqual(Object.keys(cases[name]).sort(), ["avoid", "select"], name);
     for (const prompt of Object.values(cases[name])) {
       const key = prompt.trim().toLowerCase();
@@ -26,7 +44,6 @@ function checkSkills() {
       prompts.add(key);
     }
   }
-  console.log(`${names.length} skill manifests and ${prompts.size} routing prompts checked`);
 }
 
 function checkBoundaries() {
@@ -42,7 +59,7 @@ function checkBoundaries() {
     assert.deepEqual(pkg.publish, [], pkg.name + " must explicitly disable publishing");
     for (const dep of pkg.dependencies) {
       if (!dep.path && !members.has(dep.name)) continue;
-      assert(pkg.name === "orchard-store" && dep.name === core.name &&
+      assert(["orchard-packs", "orchard-store"].includes(pkg.name) && dep.name === core.name &&
         dep.path === dirname(core.manifest_path),
         `Unreviewed workspace dependency ${pkg.name} -> ${dep.name}. See ADR 001.`);
     }
