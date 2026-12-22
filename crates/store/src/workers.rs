@@ -277,7 +277,8 @@ impl Store {
 
     /// Hand a fenced worker's phase to a new one. Everything it had not handled moves over.
     ///
-    /// For the owner's own tap use [`Store::resume`], which also checks what they saw.
+    /// For the owner's own tap use [`Store::resume`], which also checks what they saw. The Host
+    /// never replaces a task's worker by itself, so it always gets a blocker here.
     pub async fn replace(&self, old: &Worker, asker: Asker, order: Order<'_>) -> Result<Replaced> {
         let mut tx = self.write().await?;
         let facts = match startable(&mut tx, &old.space, &old.phase, &order).await? {
@@ -499,11 +500,15 @@ async fn hand_over(
     if let Err(blocked) = may_replace(fenced, policy, by_owner) {
         return Ok(Next::Blocked(blocked));
     }
+    // The rule in core would allow one automatic replacement. The MVP makes none.
+    if !by_owner {
+        return Ok(Next::Blocked(Blocked::AskOwner));
+    }
     // An open question or a result waits for the owner first.
     if !matches!(facts.status, Status::Stopped | Status::Continue) {
         return Ok(Next::Refused(Refusal::Outdated));
     }
-    let handed = follow(tx, old, facts, order, !by_owner).await?;
+    let handed = follow(tx, old, facts, order, false).await?;
     Ok(Next::Handed(handed))
 }
 
