@@ -27,7 +27,7 @@ export function Question({ request: r, phase, view, focus = false, correct = fal
   const current = view.task.design.publication?.number === r.publication;
   const byLead = r.answer?.kind === "interpretation";
   const canAnswer = current && ((r.state === "open" && r.with === "owner") || (r.state === "answered" && byLead && correcting));
-  const passedUp = r.leadNote !== undefined || r.original !== undefined;
+  const reworded = r.original !== undefined;
   const own = r.original ?? r;
 
   return (
@@ -46,13 +46,14 @@ export function Question({ request: r, phase, view, focus = false, correct = fal
           <b>The Lead reworded this question.</b> The worker’s own question and options are below. Read both{canAnswer && ", and choose which one you answer"}.
         </p>
       )}
-      <Said by={passedUp ? "The Lead asks" : "The worker asks"}>
+      <Said by={reworded ? "The Lead asks" : "The worker asks"}>
         <h4 id={`q-${r.id}`} ref={heading} tabIndex={-1}><Inert text={r.ask} /></h4>
         <p><Inert text={r.situation} /></p>
         {r.requestedScope && <p><b>Asks to be allowed:</b> <Quote text={r.requestedScope} /></p>}
-        {r.leadNote && <p><b>The Lead says:</b> <Quote text={r.leadNote} /></p>}
       </Said>
-      {!canAnswer && <Reading asked={r} passedUp={passedUp} open={r.state === "open"} />}
+      {r.leadNote && <Said by="The Lead says"><p><Quote text={r.leadNote} /></p></Said>}
+      {r.ownerBecause && r.state === "open" && <p className="quiet"><b>Why it is with you:</b> <Inert text={r.ownerBecause} /></p>}
+      {!canAnswer && <Reading asked={r} byLead={reworded} open={r.state === "open"} />}
       {r.original && <Original own={r.original} open={r.state === "open"} />}
       <More title="Goal and tries">{() => (
         <>
@@ -62,7 +63,7 @@ export function Question({ request: r, phase, view, focus = false, correct = fal
       )}</More>
 
       <Place id={`question ${r.id}`} />
-      {canAnswer && <Form request={r} phase={phase} view={view} passedUp={passedUp} replaces={byLead} cancel={() => setCorrecting(false)} />}
+      {canAnswer && <Form request={r} phase={phase} view={view} replaces={byLead} cancel={() => setCorrecting(false)} />}
 
       {r.state === "open" && !current && <p className="note">The design was approved again after this was asked, so it cannot be answered any more.</p>}
       {r.state === "open" && r.with === "lead" && <WithLead request={r} />}
@@ -83,14 +84,14 @@ function Original({ own, open }: { own: Asked; open: boolean }) {
     <Said by="The worker asked it like this">
       <p><b><Inert text={own.ask} /></b></p>
       <p><Inert text={own.situation} /></p>
-      <Reading asked={own} passedUp={false} open={open} />
+      <Reading asked={own} byLead={false} open={open} />
     </Said>
   );
 }
 
-const suggests = (passedUp: boolean) => (passedUp ? "The Lead suggests:" : "The worker suggests:");
+const suggests = (byLead: boolean) => (byLead ? "The Lead suggests:" : "The worker suggests:");
 
-function Reading({ asked, passedUp, open }: { asked: Asked; passedUp: boolean; open: boolean }) {
+function Reading({ asked, byLead, open }: { asked: Asked; byLead: boolean; open: boolean }) {
   return (
     <>
       {asked.options.length > 0 && (
@@ -98,7 +99,7 @@ function Reading({ asked, passedUp, open }: { asked: Asked; passedUp: boolean; o
           {asked.options.map((o) => <li key={o.responseId}><b><Inert text={o.label} /></b><small><Inert text={o.consequence} /></small></li>)}
         </ul>
       )}
-      {asked.recommendation && <p className="quiet"><b>{suggests(passedUp)}</b> <Quote text={asked.recommendation} /></p>}
+      {asked.recommendation && <p className="quiet"><b>{suggests(byLead)}</b> <Quote text={asked.recommendation} /></p>}
       {open && <p className="quiet"><b>If nobody answers:</b> <Quote text={asked.safeDefault} /></p>}
     </>
   );
@@ -140,7 +141,7 @@ function Answered({ request: r }: { request: HelpRequest }) {
 /** Everything of a question that an answer, or giving it to someone else, rests on. */
 export const wording = (r: HelpRequest) => ({
   version: r.version, publication: r.publication, revision: r.revision, state: r.state, with: r.with,
-  ask: r.ask, situation: r.situation, scope: r.requestedScope, note: r.leadNote, suggestion: r.recommendation, otherwise: r.safeDefault,
+  ask: r.ask, situation: r.situation, scope: r.requestedScope, note: r.leadNote, because: r.ownerBecause, suggestion: r.recommendation, otherwise: r.safeDefault,
   options: r.options, original: r.original, answer: r.answer?.at,
 });
 type Wording = ReturnType<typeof wording>;
@@ -148,7 +149,7 @@ type Wording = ReturnType<typeof wording>;
 /** The version goes up with every change, so say which one it was. */
 export function questionChanged(was: Wording, now: Wording): string {
   const same = (...keys: (keyof Wording)[]) => keys.every((key) => JSON.stringify(was[key]) === JSON.stringify(now[key]));
-  return !same("ask", "situation", "scope", "note", "otherwise", "options", "original") ? "the words of the question"
+  return !same("ask", "situation", "scope", "note", "because", "otherwise", "options", "original") ? "the words of the question"
     : !same("suggestion") ? "what is suggested"
     : !same("with", "state") ? "who the question is with"
     : "the question";
@@ -173,8 +174,8 @@ export function TakeOver({ request: r, focus, to }: { request: HelpRequest; focu
   );
 }
 
-function Form({ request: r, phase, view, passedUp, replaces, cancel }: {
-  request: HelpRequest; phase: Phase; view: TaskView; passedUp: boolean; replaces: boolean; cancel: () => void;
+function Form({ request: r, phase, view, replaces, cancel }: {
+  request: HelpRequest; phase: Phase; view: TaskView; replaces: boolean; cancel: () => void;
 }) {
   // Each wording has its own draft, so that no choice moves from one to the other.
   const ownKey = `answer ${r.id} as asked`;
@@ -189,7 +190,8 @@ function Form({ request: r, phase, view, passedUp, replaces, cancel }: {
   const free = asked.options.length === 0;
   const none = free || words.choice === NONE;
   const lead = view.project?.lead;
-  const canAskLead = r.state === "open" && lead !== undefined && !lead.startsItself && !passedUp;
+  const passedUp = r.leadNote !== undefined || r.original !== undefined;
+  const canAskLead = r.state === "open" && lead !== undefined && !passedUp;
   const off =
     !free && words.choice === undefined ? "Choose an answer first."
     : none && !words.text.trim() ? "Write your answer first."
@@ -231,7 +233,7 @@ function Form({ request: r, phase, view, passedUp, replaces, cancel }: {
           </ul>
         </fieldset>
       )}
-      {asked.recommendation && <p className="quiet"><b>{suggests(passedUp && asked === r)}</b> <Quote text={asked.recommendation} /></p>}
+      {asked.recommendation && <p className="quiet"><b>{suggests(r.original !== undefined && asked === r)}</b> <Quote text={asked.recommendation} /></p>}
       {!replaces && <p className="quiet"><b>If you do nothing:</b> <Quote text={asked.safeDefault} /></p>}
       <OldWords words={words} set={set} />
       {none ? text("Your answer in your own words", 2) : words.choice !== undefined && text("Add a note (optional)", 1)}
@@ -289,7 +291,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
   return (
     <div className="with-lead">
       <p className="quiet">
-        Or ask the project’s Lead, which waits for your tap. {lead.status === "working"
+        Or ask the project’s Lead{!lead.startsItself && ", which waits for your tap"}. {lead.status === "working"
           ? "It is at work now and gets this question too. Nothing else starts."
           : <>Asking starts it on <Inert text={account?.name ?? lead.accountId} />.</>} {account && <>Who pays: <Inert text={account.pays} /></>}
       </p>

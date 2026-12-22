@@ -125,9 +125,33 @@ test("a question the Lead passes up shows both wordings", async ({ page, orchard
   orchard.mock.leadPassesUp("req-cut", { leadNote: "The design allows both.", ask: "Where should a long branch name be cut?" });
   await page.getByRole("region", { name: /^Needs you/ }).getByRole("link", { name: "Where should a long branch name be cut?" }).click();
   const card = page.getByRole("article", { name: "Where should a long branch name be cut?" });
-  await expect(card).toContainText("The Lead says: “The design allows both.”");
+  await expect(card.getByRole("group", { name: "The Lead says" })).toContainText("“The design allows both.”");
   await expect(card).toContainText("The Lead reworded this question.");
   await expect(card.getByRole("group", { name: "The worker asked it like this" })).toContainText("May a long title be cut in the middle of a word?");
+  await expect(card.getByRole("button", { name: "Ask the Lead" })).toHaveCount(0);
+});
+
+test("only what the Lead wrote carries its name", async ({ page, orchard }) => {
+  // It never reached the Lead. Orchard says why, and the owner can ask it.
+  await orchard.open("tasks/t-council");
+  const card = page.getByRole("article", { name: /Is a change to a public contract/ });
+  await expect(card.getByRole("group", { name: "The worker asks" })).toContainText("Is a change to a public contract");
+  await expect(card).toContainText("The worker suggests: “Only when it breaks readers.”");
+  await expect(card).toContainText("Why it is with you: The Lead may not start by itself on this account.");
+  await expect(card).not.toContainText(/The Lead (asks|says|suggests)/);
+  await expect(card).toContainText("Who pays: Your Claude plan.");
+  await expect(card.getByRole("button", { name: "Ask the Lead" })).toBeVisible();
+  // Also a Lead that starts by itself can miss one, for example when its last run failed.
+  orchard.mock.project("prj-pack").lead!.startsItself = true;
+  orchard.mock.changed();
+  await expect(card).toContainText("Or ask the project’s Lead. Asking starts it on Claude Code.");
+
+  // The Lead passed it on with a note, and the words of the question stay the worker's.
+  orchard.mock.leadPassesUp("req-cost", { leadNote: "The design allows both." });
+  await expect(card.getByRole("group", { name: "The Lead says" })).toContainText("“The design allows both.”");
+  await expect(card.getByRole("group", { name: "The worker asks" })).not.toContainText("The design allows both.");
+  await expect(card).toContainText("The worker suggests: “Only when it breaks readers.”");
+  await expect(card).not.toContainText(/Why it is with you|The Lead (asks|suggests)/);
   await expect(card.getByRole("button", { name: "Ask the Lead" })).toHaveCount(0);
 });
 

@@ -256,6 +256,8 @@ export interface HelpRequest {
   with: "lead" | "owner";
   /** The Lead's words when it passed the question up. */
   leadNote?: string;
+  /** Orchard's own reason why the owner has the question and not the Lead. Nobody else said it. */
+  ownerBecause?: string;
   /**
    * Goes up when anything about the question changes: its wording, its recommendation or who it is
    * with. Send it back with every action on the question.
@@ -263,7 +265,7 @@ export interface HelpRequest {
   version: number;
   /** Counts from 1, which is the worker's own. */
   wordings: number;
-  /** The worker's own words, if the Lead put others in their place. */
+  /** The worker's own words, if the Lead put others in their place. Without it all words are the worker's. */
   original?: Pick<HelpRequest, "goal" | "situation" | "ask" | "safeDefault" | "recommendation" | "attempts" | "options">;
   /** What a permission question asks for. The Lead can never answer one that has this. */
   requestedScope?: string;

@@ -121,7 +121,10 @@ export class Mock {
 
   leadPassesUp(id: string, next: Partial<HelpRequest> & { leadNote: string }): void {
     const [r, task] = this.request(id);
-    Object.assign(r, { original: r.original ?? asked(r) }, next, { with: "owner", version: r.version + 1, wordings: r.wordings + 1 });
+    const { leadNote, ...reworded } = next;
+    if (Object.keys(reworded).length > 0) Object.assign(r, { original: r.original ?? asked(r) }, reworded, { wordings: r.wordings + 1 });
+    Object.assign(r, { leadNote, with: "owner", version: r.version + 1 });
+    delete r.ownerBecause;
     this.#leadRests(task.projectId, "Passed a question to you.");
     this.changed([task.id], [task.projectId]);
   }

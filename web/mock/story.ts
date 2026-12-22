@@ -522,6 +522,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
         { responseId: "cost-1", label: "Yes, always", consequence: "Every contract change costs two more reviews." },
         { responseId: "cost-2", label: "Only when it breaks readers", consequence: "Additions go through a normal review." },
       ],
+      ownerBecause: "The Lead may not start by itself on this account.",
       recommendation: "Only when it breaks readers.", safeDefault: "The skill keeps its unclear wording.",
     })],
     phases: [

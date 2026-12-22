@@ -320,6 +320,63 @@ finish
     assert_eq!(open_question(&orchard.task(&task))["with"], "owner");
 }
 
+/// Orchard's reason for giving a question to the owner is not something the Lead said. The owner can
+/// still ask the Lead, which costs what any other start does.
+#[test]
+fn a_question_that_no_lead_saw_is_the_workers_until_the_owner_asks_the_lead() {
+    let place = Place::new();
+    place.script(
+        "implement",
+        r#"
+call request_help {"kind": "clarification", "goal": "Test it", "situation": "One file.", "ask": "Where do the cases go?", "blocking": true, "safeDefault": "Wait.", "recommendation": "Beside the code."}
+finish
+"#,
+    );
+    place.script(
+        "lead",
+        "call take_messages {}\ncall pass_up {\"requestId\": \"$id\", \"version\": 2, \"note\": \"Both fit.\"}\nfinish\n",
+    );
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let lead = json!({ "accountId": STAND_IN, "startsItself": false });
+    orchard.tap(&format!("/api/projects/{project}/lead"), &lead);
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.start_phase(&task, BUILD);
+    let asks = orchard.until_status(&task, BUILD, "asks");
+    let question = open_question(&asks);
+    assert_eq!(question["with"], "owner");
+    assert_eq!(question["recommendation"], "Beside the code.");
+    for word in ["leadNote", "original"] {
+        assert!(question.get(word).is_none(), "{question:#}");
+    }
+    let why = "The Lead may not start by itself on this account.";
+    assert_eq!(question["ownerBecause"], why);
+    assert_eq!(orchard.get("/api/projects")[0]["lead"]["status"], "idle");
+
+    let path = format!("/api/requests/{}/ask-lead", text(&question["id"]));
+    let ask = json!({
+        "version": 1, "accountId": STAND_IN, "generation": 0, "working": false, "waiting": [],
+        "reviewed": false,
+    });
+    place.sql("UPDATE accounts SET budget='spent'");
+    assert_eq!(orchard.refused(&path, &ask).0, 422);
+    assert_eq!(open_question(&orchard.task(&task)), question);
+    place.sql("UPDATE accounts SET budget='not_set'");
+    orchard.tap(&path, &ask);
+    let began = Instant::now();
+    let passed = loop {
+        let now = orchard.task(&task);
+        if open_question(&now)["with"] == "owner" {
+            break open_question(&now).clone();
+        }
+        assert!(began.elapsed().as_secs() < 20, "{now:#}");
+        sleep(Duration::from_millis(40));
+    };
+    assert_eq!(passed["leadNote"], "Both fit.");
+    assert!(passed.get("ownerBecause").is_none(), "{passed:#}");
+    assert!(passed.get("original").is_none(), "{passed:#}");
+}
+
 /// The Lead may make a question easier to read. Whoever answers can still answer the worker.
 #[test]
 fn the_owner_can_answer_what_the_worker_really_asked() {

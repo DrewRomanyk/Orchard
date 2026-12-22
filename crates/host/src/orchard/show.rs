@@ -374,9 +374,8 @@ pub fn request(request: &store::RequestView, around: &Around) -> HelpRequest {
         } else {
             With::Owner
         },
-        lead_note: (request.lead_note.clone())
-            .filter(|note| !note.is_empty())
-            .or_else(|| request.owner_because.clone()),
+        lead_note: request.lead_note.clone().filter(|note| !note.is_empty()),
+        owner_because: request.owner_because.clone(),
         requested_scope: request.requested_scope.clone(),
         publication: request.publication,
         revision: request.revision,

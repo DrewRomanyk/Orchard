@@ -68,6 +68,7 @@ pub fn request() -> HelpRequest {
         account: s("Codex"),
         asked_at: s(AT),
         lead_note: None,
+        owner_because: Some(s("The Lead's last run did not end normally.")),
         requested_scope: None,
         original: None,
         recommendation: None,
@@ -80,6 +81,7 @@ pub fn request() -> HelpRequest {
 pub fn answered(kind: AnswerKind) -> HelpRequest {
     HelpRequest {
         lead_note: Some(s("I recommend the first.")),
+        owner_because: None,
         requested_scope: Some(s("Read the fixture")),
         wordings: 2,
         original: Some(Original {
