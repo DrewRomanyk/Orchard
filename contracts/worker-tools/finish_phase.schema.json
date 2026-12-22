@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Orchard finish_phase input",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "gaps"],
+  "properties": {
+    "summary": {
+      "$ref": "#/$defs/text",
+      "description": "What changed for the user of the product and how it was checked."
+    },
+    "gaps": {
+      "description": "Everything missing, untested or uncertain, one per entry. Empty only if there is none.",
+      "type": "array", "items": { "$ref": "#/$defs/text" }, "maxItems": 50, "uniqueItems": true
+    },
+    "handled": {
+      "description": "IDs of the messages from take_messages that this work dealt with.",
+      "type": "array", "items": { "$ref": "#/$defs/ref" }, "maxItems": 200, "uniqueItems": true
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "pattern": "\\S", "maxLength": 1200 },
+    "ref": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" }
+  }
+}

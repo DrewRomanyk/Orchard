@@ -1,0 +1,156 @@
+use std::{
+    collections::HashMap,
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
+};
+
+use tokio::sync::watch;
+
+use crate::{
+    Limits,
+    secret::{Deadline, hash, random},
+    types::{Problem, Refusal},
+};
+
+/// Lets the owner in. Everything here is only in memory, so a restart signs everyone out.
+pub struct Door {
+    owner: String,
+    code_life: Duration,
+    session_life: Duration,
+    code: Mutex<Option<Code>>,
+    /// By the hash of the session's token.
+    sessions: Mutex<HashMap<String, Session>>,
+}
+
+struct Code {
+    hash: String,
+    until: Deadline,
+    wrong: u32,
+}
+
+struct Session {
+    csrf: String,
+    since: Instant,
+    until: Deadline,
+    /// Dropped with the session, which tells the event streams.
+    alive: watch::Sender<()>,
+}
+
+/// A signed-in owner, for one request or one event stream.
+#[derive(Clone, Debug)]
+pub struct Visitor {
+    pub owner: String,
+    pub csrf: String,
+    token: String,
+    until: Deadline,
+    alive: watch::Receiver<()>,
+}
+
+impl Visitor {
+    pub fn is_over(&self) -> bool {
+        self.until.passed() || self.alive.has_changed().is_err()
+    }
+
+    /// Returns when the session was ended. It does not notice one that only ran out of time.
+    pub async fn ended(&mut self) {
+        while self.alive.changed().await.is_ok() {}
+    }
+}
+
+const WRONG_TRIES: u32 = 5;
+const MOST_SESSIONS: usize = 8;
+
+impl Door {
+    pub fn new(owner: String, limits: &Limits) -> Self {
+        Self {
+            owner,
+            code_life: limits.code_life,
+            session_life: limits.session_life,
+            code: Mutex::default(),
+            sessions: Mutex::default(),
+        }
+    }
+
+    /// A new one-time code of 128 random bits. The one before stops working.
+    pub fn new_code(&self) -> String {
+        let code = random::<16>();
+        *lock(&self.code) = Some(Code {
+            hash: hash(&code),
+            until: Deadline::after(self.code_life),
+            wrong: 0,
+        });
+        code
+    }
+
+    /// Trade the code for a session. Returns its token, which only the cookie carries. Every
+    /// refusal reads the same, so a guess learns nothing.
+    pub fn sign_in(&self, code: &str) -> Result<(String, Visitor), Refusal> {
+        if !self.use_up(code) {
+            return Err(Refusal::new(
+                Problem::SignedOut,
+                "This code does not work, or not any more. Press Enter in the terminal that runs \
+                 Orchard to get a new link.",
+            ));
+        }
+        let token = random::<32>();
+        let now = Instant::now();
+        let session = Session {
+            csrf: random::<32>(),
+            since: now,
+            until: Deadline::after(self.session_life),
+            alive: watch::Sender::new(()),
+        };
+        let mut sessions = lock(&self.sessions);
+        sessions.retain(|_, session| !session.until.passed());
+        if sessions.len() >= MOST_SESSIONS {
+            let oldest = sessions.iter().min_by_key(|(_, s)| s.since);
+            let oldest = oldest.map(|(token, _)| token.clone());
+            oldest.and_then(|token| sessions.remove(&token));
+        }
+        let token_hash = hash(&token);
+        let visitor = self.visitor(&token_hash, &session);
+        sessions.insert(token_hash, session);
+        Ok((token, visitor))
+    }
+
+    fn use_up(&self, given: &str) -> bool {
+        let mut slot = lock(&self.code);
+        let Some(code) = slot.as_mut() else {
+            return false;
+        };
+        let right = hash(given) == code.hash && !code.until.passed();
+        code.wrong += u32::from(!right);
+        if right || code.wrong >= WRONG_TRIES || code.until.passed() {
+            *slot = None;
+        }
+        right
+    }
+
+    pub fn session(&self, token: &str) -> Option<Visitor> {
+        let mut sessions = lock(&self.sessions);
+        let token = hash(token);
+        if sessions.get(&token)?.until.passed() {
+            sessions.remove(&token);
+        }
+        Some(self.visitor(&token, sessions.get(&token)?))
+    }
+
+    fn visitor(&self, token: &str, session: &Session) -> Visitor {
+        Visitor {
+            owner: self.owner.clone(),
+            csrf: session.csrf.clone(),
+            token: token.into(),
+            until: session.until,
+            alive: session.alive.subscribe(),
+        }
+    }
+
+    pub fn sign_out(&self, visitor: &Visitor) {
+        lock(&self.sessions).remove(&visitor.token);
+    }
+}
+
+/// Nothing here can panic halfway through a change, so a poisoned lock still guards good data.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}

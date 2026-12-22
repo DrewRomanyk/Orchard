@@ -1,0 +1,57 @@
+//! The Host: sign-in, HTTP, the event stream, worker sessions and the MCP bridge.
+//!
+//! The owner's side is in [`owner`] and a run's side in [`worker`]. They share no route, no
+//! credential and no code path. What they do is behind [`desk`].
+
+pub mod bridge;
+pub mod data;
+pub mod desk;
+mod door;
+mod feed;
+mod files;
+mod guard;
+mod owner;
+mod run_file;
+mod schema;
+mod secret;
+mod server;
+mod tools;
+pub mod types;
+mod worker;
+
+use std::time::Duration;
+
+pub use door::Door;
+pub use feed::Feed;
+pub use files::Files;
+pub use run_file::RunFile;
+pub use secret::hash;
+pub use server::{Access, Host, Settings, routes};
+pub use tools::Tool;
+
+/// What a client may cost and how long things last.
+#[derive(Clone, Debug)]
+pub struct Limits {
+    pub code_life: Duration,
+    pub session_life: Duration,
+    pub body_bytes: usize,
+    /// For the headers and for the body, each.
+    pub receive_time: Duration,
+    pub connections: usize,
+    pub event_streams: usize,
+    pub heartbeat: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            code_life: Duration::from_secs(10 * 60),
+            session_life: Duration::from_secs(12 * 60 * 60),
+            body_bytes: 1024 * 1024,
+            receive_time: Duration::from_secs(10),
+            connections: 128,
+            event_streams: 16,
+            heartbeat: Duration::from_secs(15),
+        }
+    }
+}
