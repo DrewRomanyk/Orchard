@@ -13,6 +13,8 @@ dontAsk
 none
 --tools
 Bash,Read,Edit,Write
+--append-system-prompt
+Before you start, read AGENTS.md or CLAUDE.md in this folder if there is one. Read the ones in deeper folders when you work there.
 --mcp-config
 /R/private/run-1/claude-mcp.json
 --settings

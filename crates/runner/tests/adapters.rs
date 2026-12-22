@@ -158,12 +158,11 @@ fn the_claude_command_line_and_settings() {
     let allowed = settings["permissions"]["allow"].to_string();
     assert!(allowed.contains(r#""mcp__orchard__get_brief","mcp__orchard__finish_phase""#));
     assert!(!allowed.contains(r#""mcp__orchard""#) && !allowed.contains("mcp__orchard__*"));
-    // The owner's own instructions stay out. The project's own stay in.
-    let skipped = settings["claudeMdExcludes"].as_array().unwrap();
-    let skips = |path: PathBuf| skipped.contains(&Value::from(path.to_str().unwrap()));
-    assert!(skips(home.join(".claude/CLAUDE.md")));
-    assert!(skips(root.join("CLAUDE.md")) && skips(PathBuf::from("/CLAUDE.md")));
-    assert!(!skips(root.join("work/CLAUDE.md")));
+    // Nothing is loaded by the tool itself, which works outside the sandbox: neither the owner's
+    // own instructions nor a link that a worker makes while it runs.
+    let launch = claude.prepare(&assignment(&dir)).unwrap();
+    let off = ("CLAUDE_CODE_DISABLE_CLAUDE_MDS".to_owned(), "1".to_owned());
+    assert!(launch.env.contains(&off));
     let rule = format!("Read(/{}/**)", private.display());
     assert_eq!(settings["permissions"]["deny"][0], rule);
 }

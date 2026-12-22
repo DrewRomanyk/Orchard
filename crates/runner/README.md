@@ -59,7 +59,7 @@ The Codex rows were tested with `codex sandbox` and the exact profile from this 
 - Anthropic says that its Bash sandbox ["isn't a security boundary"](https://code.claude.com/docs/en/sandboxing).
 - **Codex** still reads the owner's `~/.codex/AGENTS.md`. `codex debug prompt-input` shows it, and we found no switch for one run.
 - **Antigravity** still has web search, image generation and subagents, and still reads the owner's personal rules and skills. It keeps each conversation under `~/.gemini`.
-- **Claude Code** always applies settings that an organization manages. The adapter excludes the owner's own `CLAUDE.md` files and rules by path, which only a run can confirm. A project's `CLAUDE.md` can import other files with `@`. Whether that reaches outside the project in this mode is not known.
+- **Claude Code** always applies settings that an organization manages. The adapter turns off loading of all `CLAUDE.md` files, because Claude Code reads them outside its sandbox and follows links and imports there. A sentence in the system prompt asks it to read the project's instructions with its own file tool instead.
 
 So the Host should keep treating all three as able to use the owner's logins. Keep Orchard's folders out of `/tmp`, which one of these sandboxes leaves open. Every path in an `Assignment` or a `CheckRoom` must be a real one, because a sandbox does not match a link.
 
