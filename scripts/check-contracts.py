@@ -12,6 +12,17 @@ ROOT = Path(__file__).resolve().parents[1]
 CONTRACTS = ROOT / "contracts"
 
 
+# A value of each kind with the given size.
+SIZED = {
+    "text": lambda size: "\U0001f333" * size,
+    "ref": lambda size: "r" * size,
+    "texts": lambda size: [f"t {n}" for n in range(size)],
+    "refs": lambda size: [f"r{n}" for n in range(size)],
+    "options": lambda size: [{"label": f"{n}", "consequence": "c"} for n in range(size)],
+    "number": lambda size: size,
+}
+
+
 def load(contract, filename):
     return json.loads((CONTRACTS / contract / filename).read_text(encoding="utf-8"))
 
@@ -113,6 +124,25 @@ class ContractTests(unittest.TestCase):
                 Draft202012Validator.check_schema(schema)
                 self.assertFalse(schema["additionalProperties"])
                 self.assertFalse(Draft202012Validator(schema).is_valid({}))
+
+    def test_the_limits_of_worker_tools(self):
+        """The Host's own checker reads the same list."""
+        shared = load("worker-tools", "limits.json")
+        for limit in shared["limits"]:
+            schema = json.loads((CONTRACTS / limit["schema"]).read_text(encoding="utf-8"))
+            tool = Draft202012Validator(schema)
+            sizes = [(limit["most"], True), (limit["most"] + 1, False)]
+            if "least" in limit:
+                sizes += [(limit["least"], True), (limit["least"] - 1, False)]
+            for size, valid in sizes:
+                with self.subTest(**limit, size=size):
+                    call = json.loads(json.dumps(shared["examples"][limit["schema"]]))
+                    *outer, name = limit["field"].split(".")
+                    place = call
+                    for step in outer:
+                        place = place[step]
+                    place[name] = SIZED[limit["kind"]](size)
+                    self.assertEqual(tool.is_valid(call), valid)
 
     def assert_refused(self, contract, examples):
         """Every listed change to a valid example makes it invalid. The loader reads the same list."""

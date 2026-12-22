@@ -2,15 +2,20 @@
 //! can send what no browser would.
 #![allow(dead_code)] // Each journey uses its own part of this.
 
+pub mod samples;
+
 use std::{
+    collections::{BTreeSet, HashMap},
     path::Path,
     sync::{Arc, Mutex, mpsc},
     time::Duration,
 };
 
 use orchard_host::{
-    Door, Feed, Files, Host, HostKey, Limits, RunFile, Settings, desk::*, hash, own_name, types::*,
+    Door, Feed, Files, Host, HostKey, Limits, RunFile, Settings, Tool, desk::*, hash, own_name,
+    types::*,
 };
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -22,17 +27,32 @@ use tokio::{
 pub const WORKER: &str = "worker-token";
 pub const LEAD: &str = "lead-token";
 
-/// Remembers what reached it. A run ends as the real one does: with its question or its result.
+/// Remembers what reached it, and keeps what a real one keeps in its database.
 #[derive(Default)]
 pub struct Desk {
     pub done: Mutex<Vec<String>>,
     pub ended: Mutex<Vec<Role>>,
-    /// The ID of every attempt to save.
+    /// The ID of every attempt at a change.
     pub calls: Mutex<Vec<String>>,
-    /// While set, saving waits this long.
+    /// While set, a change waits this long before it happens.
     pub slow: Mutex<Duration>,
+    /// While set, a change that happened waits this long before it answers.
+    pub slow_reply: Mutex<Duration>,
+    /// Counts the edits in the worker's folder.
+    pub edits: Mutex<u32>,
+    pub kept: Mutex<Kept>,
+    pub budget: Mutex<Option<Budget>>,
+    pub lead: Mutex<Option<Lead>>,
     /// What a real Host keeps in its folder, so it survives a restart as this desk does.
     pub key: HostKey,
+}
+
+#[derive(Default)]
+pub struct Kept {
+    pub receipts: HashMap<(Role, String), Receipt>,
+    /// The files and the handled messages of each save.
+    saves: Vec<(u32, BTreeSet<String>)>,
+    evidence: Vec<(usize, AttachEvidence)>,
 }
 
 impl Desk {
@@ -44,58 +64,179 @@ impl Desk {
         self.done.lock().unwrap().clone()
     }
 
-    fn end(&self, worker: &Worker, what: String) {
-        self.note(what);
-        self.ended.lock().unwrap().push(worker.role);
+    async fn arrived(&self, call: &str) {
+        let slow = *self.slow.lock().unwrap();
+        self.calls.lock().unwrap().push(call.into());
+        tokio::time::sleep(slow).await;
+    }
+
+    /// A change of a run, its answer and the end of the run, all at once.
+    async fn change<T: Serialize + DeserializeOwned>(
+        &self,
+        worker: &Worker,
+        call: &str,
+        tool: Tool,
+        work: impl FnOnce(&mut Kept) -> Reply<T>,
+    ) -> Reply<T> {
+        self.arrived(call).await;
+        let answer = self.at_once(worker, call, tool, work)?;
+        let slow = *self.slow_reply.lock().unwrap();
+        tokio::time::sleep(slow).await;
+        Ok(answer)
+    }
+
+    fn at_once<T: Serialize + DeserializeOwned>(
+        &self,
+        worker: &Worker,
+        call: &str,
+        tool: Tool,
+        work: impl FnOnce(&mut Kept) -> Reply<T>,
+    ) -> Reply<T> {
+        let mut kept = self.kept.lock().unwrap();
+        let place = (worker.role, call.to_string());
+        if let Some(earlier) = kept.receipts.get(&place) {
+            return Ok(serde_json::from_value(earlier.answer.clone()).unwrap());
+        }
+        let mut ended = self.ended.lock().unwrap();
+        if ended.contains(&worker.role) {
+            return Err(Refusal::new(Problem::SignedOut, "This run has ended."));
+        }
+        let answer = work(&mut kept)?;
+        let receipt = Receipt {
+            role: worker.role,
+            tool: tool.name().into(),
+            answer: serde_json::to_value(&answer).unwrap(),
+        };
+        kept.receipts.insert(place, receipt);
+        if tool.ends_the_run() {
+            ended.push(worker.role);
+        }
+        Ok(answer)
+    }
+
+    fn save(&self, kept: &mut Kept, note: &str, handled: &[String]) -> Saved {
+        let save = (
+            *self.edits.lock().unwrap(),
+            handled.iter().cloned().collect(),
+        );
+        if kept.saves.last() != Some(&save) {
+            kept.saves.push(save);
+            self.note(format!("save {note}"));
+        }
+        Saved {
+            save: kept.saves.len() as i64,
+            commit: format!("c{}", kept.saves.len()),
+        }
     }
 }
 
+/// Operations that note what they were asked and answer with a sample.
+macro_rules! samples {
+    ($(show $show:ident() -> $all:ty = $everything:expr;)*
+     $(read $read:ident($($arg:ident: $type:ty),*) -> $out:ty = $sample:expr;)*
+     $(tap $tap:ident($body:ty) -> $done:ty = $after:expr;)*) => {
+        $(async fn $show(&self) -> Reply<$all> {
+            Ok($everything)
+        })*
+        $(async fn $read(&self, $($arg: $type),*) -> Reply<$out> {
+            let asked = [stringify!($read).to_string(), $($arg.to_string()),*];
+            self.note(asked.join(" "));
+            Ok($sample)
+        })*
+        $(async fn $tap(&self, owner: &str, id: &str, body: $body) -> Reply<$done> {
+            let tap = body.request_id.as_str();
+            self.note(format!("{owner} {} {id} {tap}", stringify!($tap)));
+            Ok($after)
+        })*
+    };
+}
+
 impl OwnerDesk for Desk {
-    async fn inbox(&self) -> Reply<Inbox> {
-        Ok(Inbox { items: vec![] })
+    samples! {
+        show projects() -> Vec<Project> = vec![samples::project(None)];
+        show inbox() -> Inbox = Inbox { items: vec![] };
+        show accounts() -> Vec<Account> = vec![samples::an_account()];
+        show packs() -> Vec<Pack> = vec![samples::pack()];
+
+        read project_tasks(project: &str) -> Vec<TaskSummary> = vec![samples::summary()];
+        read task(task: &str) -> Task = samples::full_task();
+        read design_revision(task: &str, revision: i64) -> DesignRevision = samples::revision();
+        read phase_log(phase: &str, after: i64) -> Vec<LogLine> = samples::log();
+        read changes(phase: &str, of: &str) -> Changes = samples::changes();
+        read wordings(request: &str) -> Vec<HelpRequest> = vec![samples::request()];
+        read lead_log(project: &str, after: i64) -> Vec<LogLine> = samples::log();
+        read lead_notes(project: &str) -> Changes = samples::changes();
+
+        tap stop_lead(Stop) -> Project = samples::project(None);
+        tap add_task(NewTask) -> Task = samples::full_task();
+        tap edit_design(NewRevision) -> Task = samples::full_task();
+        tap approve(Approval) -> Task = samples::full_task();
+        tap start(Start) -> Task = samples::full_task();
+        tap resume(Continue) -> Task = samples::full_task();
+        tap stop(Stop) -> Task = samples::full_task();
+        tap add_note(Note) -> Task = samples::full_task();
+        tap decide_result(ResultDecision) -> Task = samples::full_task();
+        tap reopen(Reopen) -> Task = samples::full_task();
+        tap run_checks(RunChecks) -> Task = samples::full_task();
+        tap answer(orchard_host::types::Answer) -> Task = samples::full_task();
+        tap take(Take) -> Task = samples::full_task();
+        tap ask_lead(AskLead) -> Task = samples::full_task();
     }
 
-    async fn phase_log(&self, phase: &str, after: i64) -> Reply<Vec<LogLine>> {
-        self.note(format!("log {phase} {after}"));
-        Ok(vec![])
+    async fn add_project(&self, owner: &str, new: NewProject) -> Reply<Project> {
+        self.note(format!("{owner} add_project {}", new.request_id.as_str()));
+        Ok(samples::project(None))
+    }
+
+    async fn set_lead(&self, owner: &str, project: &str, set: SetLead) -> Reply<Project> {
+        let mut lead = self.lead.lock().unwrap();
+        set.still_holds(lead.as_ref())?;
+        self.note(format!(
+            "{owner} set_lead {project} {}",
+            set.request_id.as_str()
+        ));
+        *lead = set.account_id.map(|account_id| Lead {
+            account_id,
+            starts_itself: set.starts_itself,
+            ..samples::lead(LeadStatus::Idle)
+        });
+        Ok(samples::project(lead.clone()))
     }
 
     async fn set_budget(&self, owner: &str, account: &str, set: SetBudget) -> Reply<Account> {
-        self.calls
-            .lock()
-            .unwrap()
-            .push(set.request_id.as_str().into());
-        let slow = *self.slow.lock().unwrap();
-        tokio::time::sleep(slow).await;
+        self.arrived(set.request_id.as_str()).await;
+        let mut budget = self.budget.lock().unwrap();
+        set.still_holds(budget.unwrap_or(Budget::Left))?;
         self.note(format!(
-            "{owner} budget {account} {}",
+            "{owner} set_budget {account} {}",
             set.request_id.as_str()
         ));
-        Err(Refusal::new(
-            Problem::Outdated,
-            "Someone else changed this.",
-        ))
-    }
-
-    async fn packs(&self) -> Reply<Vec<Pack>> {
-        Ok(vec![])
+        let now = match set.budget {
+            BudgetChoice::NotSet => Budget::NotSet,
+            BudgetChoice::NoLimit => Budget::NoLimit,
+        };
+        *budget = Some(now);
+        Ok(Account {
+            budget: now,
+            ..samples::an_account()
+        })
     }
 }
 
 impl WorkerDesk for Desk {
     async fn admitted(&self, token_hash: &str) -> Reply<Option<Worker>> {
-        let roles = [(WORKER, Role::Worker), (LEAD, Role::Lead)];
-        let found = roles
-            .into_iter()
-            .find(|(token, _)| hash(token) == token_hash);
-        Ok(found
-            .filter(|(_, role)| !self.ended.lock().unwrap().contains(role))
-            .map(|(_, role)| Worker {
-                space: "home".into(),
-                phase: "phase-1".into(),
-                generation: 1,
-                role,
-            }))
+        let role = role_of(token_hash).filter(|r| !self.ended.lock().unwrap().contains(r));
+        Ok(role.map(|role| Worker {
+            space: "home".into(),
+            phase: "phase-1".into(),
+            generation: 1,
+            role,
+        }))
+    }
+
+    async fn receipt(&self, token_hash: &str, call: &str) -> Reply<Option<Receipt>> {
+        let place = role_of(token_hash).map(|role| (role, call.to_string()));
+        Ok(place.and_then(|place| self.kept.lock().unwrap().receipts.get(&place).cloned()))
     }
 
     async fn brief(&self, worker: &Worker) -> Reply<Brief> {
@@ -113,51 +254,120 @@ impl WorkerDesk for Desk {
         })
     }
 
-    async fn save_progress(&self, _: &Worker, call: &str, save: SaveProgress) -> Reply<Saved> {
-        self.calls.lock().unwrap().push(call.into());
-        let slow = *self.slow.lock().unwrap();
-        tokio::time::sleep(slow).await;
-        self.note(format!("save {}", save.note));
-        Ok(Saved {
-            save: 1,
-            commit: "c1".into(),
+    async fn take_messages(&self, _: &Worker) -> Reply<Digest> {
+        Ok(Digest {
+            messages: samples::full_phase().waiting,
+            questions: vec![],
         })
+    }
+
+    async fn save_progress(&self, by: &Worker, call: &str, save: SaveProgress) -> Reply<Saved> {
+        self.change(by, call, Tool::SaveProgress, |kept| {
+            Ok(self.save(kept, &save.note, &save.handled))
+        })
+        .await
+    }
+
+    async fn submit_feedback(
+        &self,
+        by: &Worker,
+        call: &str,
+        feedback: SubmitFeedback,
+    ) -> Reply<FeedbackKept> {
+        self.change(by, call, Tool::SubmitFeedback, |_| {
+            self.note(format!("feedback {}", feedback.expected));
+            let feedback_id = "f-1".into();
+            Ok(FeedbackKept { feedback_id })
+        })
+        .await
     }
 
     async fn attach_evidence(
         &self,
-        _: &Worker,
-        _: &str,
+        by: &Worker,
+        call: &str,
         evidence: AttachEvidence,
     ) -> Reply<Attached> {
-        self.note(format!("evidence {}", evidence.claim));
-        Ok(Attached {
-            commit: "c1".into(),
+        self.change(by, call, Tool::AttachEvidence, |kept| {
+            let of_this_save = (kept.saves.len(), evidence);
+            if !kept.evidence.contains(&of_this_save) {
+                self.note(format!("evidence {}", of_this_save.1.claim));
+                kept.evidence.push(of_this_save);
+            }
+            Ok(Attached {
+                commit: format!("c{}", kept.saves.len()),
+            })
         })
+        .await
     }
 
-    async fn request_help(&self, worker: &Worker, _: &str, help: RequestHelp) -> Reply<Asked> {
-        self.end(worker, format!("ask {}", help.ask));
-        Ok(Asked {
-            request_id: "q-1".into(),
-            with: With::Lead,
+    async fn request_help(&self, by: &Worker, call: &str, help: RequestHelp) -> Reply<Asked> {
+        self.change(by, call, Tool::RequestHelp, |_| {
+            self.note(format!("ask {}", help.ask));
+            Ok(Asked {
+                request_id: "q-1".into(),
+                with: With::Lead,
+            })
         })
+        .await
     }
 
-    async fn finish_phase(&self, worker: &Worker, _: &str, finish: FinishPhase) -> Reply<Proposed> {
-        self.end(worker, format!("result {}", finish.summary));
-        Ok(Proposed {
-            result_id: "r-1".into(),
-            commit: "c1".into(),
+    async fn finish_phase(&self, by: &Worker, call: &str, finish: FinishPhase) -> Reply<Proposed> {
+        self.change(by, call, Tool::FinishPhase, |_| {
+            self.note(format!("result {}", finish.summary));
+            Ok(Proposed {
+                result_id: "r-1".into(),
+                commit: "c1".into(),
+            })
         })
+        .await
     }
 
-    async fn answer_question(&self, _: &Worker, _: &str, _: AnswerQuestion) -> Reply<Settled> {
-        Err(Refusal::new(
-            Problem::Forbidden,
-            "Only the owner decides this. Use pass_up.",
-        ))
+    async fn answer_question(
+        &self,
+        by: &Worker,
+        call: &str,
+        answer: AnswerQuestion,
+    ) -> Reply<Settled> {
+        self.change(by, call, Tool::AnswerQuestion, |_| {
+            if answer.request_id == "a-decision" {
+                let message = "Only the owner decides this. Use pass_up.";
+                return Err(Refusal::new(Problem::Forbidden, message));
+            }
+            self.note(format!("answer {}", answer.request_id));
+            Ok(Settled {
+                request_id: answer.request_id,
+                state: HelpState::Answered,
+                with: With::Lead,
+            })
+        })
+        .await
     }
+
+    async fn pass_up(&self, by: &Worker, call: &str, pass: PassUp) -> Reply<Settled> {
+        self.change(by, call, Tool::PassUp, |_| {
+            self.note(format!("pass up {}", pass.request_id));
+            Ok(Settled {
+                request_id: pass.request_id,
+                state: HelpState::Open,
+                with: With::Owner,
+            })
+        })
+        .await
+    }
+
+    async fn finish(&self, by: &Worker, call: &str, finish: Finish) -> Reply<Saved> {
+        self.change(by, call, Tool::Finish, |kept| {
+            Ok(self.save(kept, &finish.note, &finish.handled))
+        })
+        .await
+    }
+}
+
+fn role_of(token_hash: &str) -> Option<Role> {
+    let roles = [(WORKER, Role::Worker), (LEAD, Role::Lead)];
+    let mut roles = roles.into_iter();
+    roles.find_map(|(token, role)| (hash(token) == token_hash).then_some(role))
 }
 
 /// A running Host. It stops when this is dropped, with every connection it had.

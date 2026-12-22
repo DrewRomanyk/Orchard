@@ -212,14 +212,11 @@ async fn a_worker_reads_saves_and_asks_and_then_its_run_is_over() {
     let mut other = Bridge::greeted(&host.run_file(WORKER)).await;
     let (text, problem) = other.call("save_progress", json!({"note": "more"})).await;
     assert!(problem && text.starts_with(ended), "{text}");
-    let list = other.ask(json!(3), "tools/list", json!({})).await;
-    assert!(
-        list["error"]["message"]
-            .as_str()
-            .unwrap()
-            .starts_with(ended),
-        "{list}"
-    );
+    let mut fresh = Bridge::greeted(&host.run_file(WORKER)).await;
+    for bridge in [&mut bridge, &mut other, &mut fresh] {
+        let list = bridge.ask(json!(3), "tools/list", json!({})).await;
+        assert_eq!(list["result"]["tools"], json!([]), "{list}");
+    }
     assert_eq!(host.desk.done().len(), 3);
     assert_eq!(bridge.finish().await, (0, String::new()));
 }
@@ -241,7 +238,7 @@ async fn a_lead_has_its_own_tools_and_hears_what_it_may_not_do() {
             "finish"
         ]
     );
-    let answer = json!({"requestId": "q-1", "version": 1, "note": "The first.", "basis": "Scope"});
+    let answer = json!({"requestId": "a-decision", "version": 1, "note": "n", "basis": "Scope"});
     let (text, problem) = bridge.call("answer_question", answer).await;
     assert_eq!(
         (text.as_str(), problem),
@@ -258,8 +255,9 @@ async fn a_lead_has_its_own_tools_and_hears_what_it_may_not_do() {
             ("Host", host.address()),
             ("Authorization", format!("Bearer {token}")),
             ("Content-Type", "application/json".into()),
+            ("X-Orchard-Call", "0123456789abcdef".into()),
         ];
-        let body = r#"{"callId":"0123456789abcdef","arguments":{"summary":"s","gaps":[]}}"#;
+        let body = r#"{"summary":"s","gaps":[]}"#;
         let path = format!("/worker/tools/{tool}");
         let answer = host.ask("POST", &path, &headers, body).await;
         assert_eq!(answer.refusal(), "not_found");
@@ -325,7 +323,8 @@ async fn the_current_revision_needs_no_handshake() {
     for result in [&found["result"], &list["result"]] {
         assert_eq!(result["resultType"], "complete");
         assert_eq!(result["cacheScope"], "private");
-        assert!(result["ttlMs"].is_u64());
+        // Nobody knows when the run ends, so nothing about it may be kept.
+        assert_eq!(result["ttlMs"], 0);
         let server = &result["_meta"]["io.modelcontextprotocol/serverInfo"];
         assert_eq!(server["name"], "orchard");
     }
@@ -374,7 +373,8 @@ async fn a_client_that_probes_first_still_gets_the_tools() {
         ("server/discover", newest("2999-01-01"), -32022),
         ("server/unheard-of", json!({}), -32601),
         ("server/unheard-of", newest("2026-07-28"), -32601),
-        ("server/unheard-of", newest("2999-01-01"), -32601),
+        // A client that hears of the version can choose another one.
+        ("server/unheard-of", newest("2999-01-01"), -32022),
     ] {
         let mut bridge = Bridge::start(&host.run_file(WORKER));
         let refused = bridge.ask(json!(0), method, params.clone()).await;
@@ -424,7 +424,6 @@ async fn garbage_gets_a_clean_error_and_the_bridge_goes_on() {
         (long, -32600),
         (b"[]\n".into(), -32600),
         (b"42\n".into(), -32600),
-        (b"{\"id\":1,\"method\":\"ping\"}\n".into(), -32600),
         (
             b"{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"ping\"}\n".into(),
             -32600,
@@ -433,13 +432,28 @@ async fn garbage_gets_a_clean_error_and_the_bridge_goes_on() {
             b"{\"jsonrpc\":\"2.0\",\"id\":1.5,\"method\":\"ping\"}\n".into(),
             -32600,
         ),
-        (b"{\"jsonrpc\":\"2.0\",\"id\":7}\n".into(), -32600),
     ];
     for (line, code) in cases {
         bridge.write(&line).await;
         let answer = bridge.next().await;
         assert_eq!(answer["error"]["code"], code, "{answer}");
         assert!(answer.get("id").is_none(), "{answer}");
+    }
+    // Without the ID a client would wait for its answer forever.
+    for (id, message) in [
+        (json!(7), json!({"jsonrpc": "2.0", "id": 7})),
+        (
+            json!("a"),
+            json!({"jsonrpc": "2.0", "id": "a", "method": 5}),
+        ),
+        (json!(1), json!({"id": 1, "method": "ping"})),
+    ] {
+        bridge.send(message).await;
+        let answer = bridge.next().await;
+        assert_eq!(
+            (&answer["id"], &answer["error"]["code"]),
+            (&id, &json!(-32600))
+        );
     }
     // None of these gets an answer.
     bridge.write(b"\n\r\n").await;
@@ -558,6 +572,7 @@ async fn a_host_that_restarts_is_found_again() {
             .1
     );
     drop(first);
+    *desk.edits.lock().unwrap() += 1;
     let restart = tokio::task::spawn_blocking({
         let desk = desk.clone();
         move || {
@@ -735,7 +750,7 @@ async fn a_program_that_takes_the_port_cannot_tell_a_worker_anything() {
         let first = start_at(0, &desk);
         let port = first.port;
         let mut bridge = Bridge::greeted(&first.run_file(WORKER)).await;
-        bridge.ask(json!(1), "tools/list", json!({})).await;
+        assert!(!bridge.call("get_brief", json!({})).await.1);
         drop(first);
         let taken = impostor(port, status, body).await;
         let (text, problem) = bridge.call("save_progress", json!({"note": "x"})).await;
@@ -758,4 +773,260 @@ async fn a_program_that_takes_the_port_cannot_tell_a_worker_anything() {
     });
     let [one, two, three] = checks;
     tokio::join!(one, two, three);
+}
+
+/// Sends a call, waits until it happened, and then the Host is gone before it could reply.
+async fn cut_off_after(bridge: &mut Bridge, host: Running, tool: &str, arguments: Value) {
+    let desk = host.desk.clone();
+    *desk.slow_reply.lock().unwrap() = Duration::from_secs(60);
+    let params = json!({"name": tool, "arguments": arguments});
+    let call = json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": params});
+    bridge.send(call).await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while desk.done().is_empty() {
+        assert!(Instant::now() < deadline, "nothing happened");
+        sleep(Duration::from_millis(10)).await;
+    }
+    drop(host);
+    *desk.slow_reply.lock().unwrap() = Duration::ZERO;
+}
+
+async fn restart(port: u16, desk: &Arc<Desk>) -> Running {
+    let desk = desk.clone();
+    let start = tokio::task::spawn_blocking(move || start_at(port, &desk));
+    start.await.unwrap()
+}
+
+/// The Host did it and could not say so. The next one has to, even if the run ended with it.
+#[tokio::test]
+async fn a_change_whose_reply_got_lost_is_confirmed_later() {
+    let finish = json!({"summary": "Done", "gaps": []});
+    for (tool, arguments, done, answer) in [
+        (
+            "save_progress",
+            json!({"note": "half"}),
+            "save half",
+            "\"commit\": \"c1\"",
+        ),
+        (
+            "request_help",
+            question(),
+            "ask Which one first?",
+            "\"requestId\": \"q-1\"",
+        ),
+        (
+            "finish_phase",
+            finish,
+            "result Done",
+            "\"resultId\": \"r-1\"",
+        ),
+    ] {
+        let first = host();
+        let (port, desk) = (first.port, first.desk.clone());
+        let mut bridge = Bridge::greeted(&first.run_file(WORKER)).await;
+        cut_off_after(&mut bridge, first, tool, arguments).await;
+        let _second = restart(port, &desk).await;
+        let (text, problem) = read(&bridge.next().await["result"]);
+        assert!(!problem && text.contains(answer), "{tool}: {text}");
+        assert_eq!(text.contains("This run has ended"), tool != "save_progress");
+        assert_eq!(desk.done(), [done]);
+        let calls = desk.calls.lock().unwrap().clone();
+        assert!(calls.iter().all(|id| *id == calls[0]), "{calls:?}");
+    }
+}
+
+/// The run was over when the Host came back and nothing is known about the call.
+#[tokio::test]
+async fn an_outcome_nobody_knows_is_not_called_nothing() {
+    let first = host();
+    let (port, desk) = (first.port, first.desk.clone());
+    let mut bridge = Bridge::greeted(&first.run_file(WORKER)).await;
+    let finish = json!({"summary": "Done", "gaps": []});
+    cut_off_after(&mut bridge, first, "finish_phase", finish).await;
+    desk.kept.lock().unwrap().receipts.clear();
+    let _second = restart(port, &desk).await;
+    let (text, problem) = read(&bridge.next().await["result"]);
+    assert!(
+        problem && text.contains("may or may not have happened"),
+        "{text}"
+    );
+    assert!(
+        text.starts_with("This run has ended.") && !text.contains("othing was done"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn an_answer_belongs_to_its_call_and_its_run() {
+    let host = host();
+    let ask = async |token: &str, tool: &str, call: &str, body: &str| {
+        let headers = [
+            ("Host", host.address()),
+            ("Authorization", format!("Bearer {token}")),
+            ("Content-Type", "application/json".into()),
+            ("X-Orchard-Call", call.into()),
+        ];
+        let path = format!("/worker/tools/{tool}");
+        host.ask("POST", &path, &headers, body).await
+    };
+    let finish = r#"{"summary":"s","gaps":[]}"#;
+    let first = ask(WORKER, "finish_phase", "one", finish).await;
+    assert_eq!((first.status, &first.json()["ended"]), (200, &json!(true)));
+    let again = ask(WORKER, "finish_phase", "one", finish).await;
+    assert_eq!((again.status, &again.json()["ended"]), (200, &json!(true)));
+    assert!(again.body.contains("r-1"), "{}", again.body);
+    host.desk.ended.lock().unwrap().push(Role::Lead);
+    for (token, tool, call) in [
+        (WORKER, "finish_phase", "two"),
+        (WORKER, "save_progress", "one"),
+        (WORKER, "finish", "one"),
+        (LEAD, "finish_phase", "one"),
+        (LEAD, "finish", "one"),
+        ("someone", "finish_phase", "one"),
+    ] {
+        let refused = ask(token, tool, call, finish).await;
+        assert_eq!(refused.status, 401, "{token} {tool} {call}");
+        assert_eq!(refused.refusal(), "signed_out");
+    }
+    for call in ["", "a b", &"x".repeat(129)] {
+        let refused = ask(LEAD, "finish", call, r#"{"note":"n"}"#).await;
+        assert!([400, 401].contains(&refused.status), "{call}");
+    }
+    assert_eq!(host.desk.done(), ["result s"]);
+}
+
+#[tokio::test]
+async fn a_cancelled_call_keeps_its_place() {
+    let host = host();
+    *host.desk.slow.lock().unwrap() = Duration::from_millis(500);
+    let mut bridge = Bridge::greeted(&host.run_file(WORKER)).await;
+    let call = |id: &str, tool: &str, arguments: Value| {
+        let params = json!({"name": tool, "arguments": arguments});
+        json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params})
+    };
+    let evidence = json!({"claim": "second", "method": "m", "observed": "o"});
+    bridge
+        .send(call("a", "save_progress", json!({"note": "first"})))
+        .await;
+    until_a_save_arrives(&host.desk).await;
+    let cancel = json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": "a"}});
+    bridge.send(cancel).await;
+    *host.desk.slow.lock().unwrap() = Duration::ZERO;
+    // A client may use the ID again, and the first answer must not take its place.
+    bridge.send(call("a", "attach_evidence", evidence)).await;
+    let answer = bridge.next().await;
+    assert!(
+        read(&answer["result"])
+            .0
+            .contains("Recorded for this commit"),
+        "{answer}"
+    );
+    assert_eq!(host.desk.done(), ["save first", "evidence second"]);
+}
+
+/// The Host keeps the order itself, because a bridge can be stopped and started again.
+#[tokio::test]
+async fn the_host_does_the_calls_of_a_run_in_order() {
+    let host = host();
+    *host.desk.slow.lock().unwrap() = Duration::from_millis(500);
+    let request = |token: &str, call: &str, tool: &str, body: &str| {
+        format!(
+            "POST /worker/tools/{tool} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\
+             Authorization: Bearer {token}\r\nX-Orchard-Call: {call}\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            host.address(),
+            body.len()
+        )
+    };
+    let mut gone = host.connect().await;
+    let first = request(
+        WORKER,
+        "one",
+        "finish_phase",
+        r#"{"summary":"s","gaps":[]}"#,
+    );
+    gone.write_all(first.as_bytes()).await.unwrap();
+    until_a_save_arrives(&host.desk).await;
+    drop(gone);
+    *host.desk.slow.lock().unwrap() = Duration::ZERO;
+    let mut next = host.connect().await;
+    let late = request(WORKER, "two", "save_progress", r#"{"note":"late"}"#);
+    next.write_all(late.as_bytes()).await.unwrap();
+    // Another run does not wait for it.
+    let mut lead = host.connect().await;
+    let other = request(LEAD, "three", "save_progress", r#"{"note":"lead"}"#);
+    lead.write_all(other.as_bytes()).await.unwrap();
+    assert_eq!(host::read_answer(&mut lead).await.status, 200);
+    assert_eq!(host::read_answer(&mut next).await.status, 401);
+    assert_eq!(host.desk.done(), ["save lead", "result s"]);
+}
+
+/// A new bridge has lost the IDs of the old one, so a repeat is recognized by what it says.
+#[tokio::test]
+async fn a_repeat_through_a_new_bridge_is_recognized() {
+    let host = host();
+    let run = host.run_file(WORKER);
+    let evidence = json!({"claim": "It works", "method": "m", "observed": "o"});
+    let save = |handled: Value| json!({"note": "once", "handled": handled});
+    for _ in 0..2 {
+        let mut bridge = Bridge::greeted(&run).await;
+        for (tool, arguments) in [
+            ("save_progress", save(json!(["m-1", "m-2"]))),
+            ("save_progress", save(json!(["m-2", "m-1"]))),
+            ("attach_evidence", evidence.clone()),
+        ] {
+            let (text, problem) = bridge.call(tool, arguments).await;
+            assert!(!problem && text.contains("\"commit\": \"c1\""), "{text}");
+        }
+    }
+    assert_eq!(host.desk.done(), ["save once", "evidence It works"]);
+
+    let mut bridge = Bridge::greeted(&run).await;
+    bridge.call("save_progress", save(json!(["m-3"]))).await;
+    *host.desk.edits.lock().unwrap() += 1;
+    bridge.call("save_progress", save(json!(["m-3"]))).await;
+    bridge.call("attach_evidence", evidence).await;
+    let new = ["save once", "save once", "evidence It works"];
+    assert_eq!(host.desk.done()[2..], new);
+
+    let finish = json!({"summary": "Done", "gaps": []});
+    bridge.call("finish_phase", finish.clone()).await;
+    let mut bridge = Bridge::greeted(&run).await;
+    let (text, problem) = bridge.call("finish_phase", finish).await;
+    assert!(problem && text.starts_with("This run has ended."), "{text}");
+    // The first one counted, so the model must not believe that its work is lost.
+    assert!(text.contains("before that is kept"), "{text}");
+    assert_eq!(host.desk.done()[5..], ["result Done"]);
+}
+
+#[tokio::test]
+async fn every_tool_answers_a_call_that_fits() {
+    let host = host();
+    let evidence = json!({"claim": "c", "method": "m", "observed": "o"});
+    let feedback = json!({"expected": "e", "observed": "o", "impact": "i"});
+    let answer = json!({"requestId": "q-1", "version": 1, "note": "n", "basis": "b"});
+    let worker = [
+        ("get_brief", json!({}), "\"purpose\": \"Make it work\""),
+        ("take_messages", json!({}), "\"id\": \"m-1\""),
+        ("save_progress", json!({"note": "n"}), "\"save\": 1"),
+        ("attach_evidence", evidence, "\"commit\": \"c1\""),
+        ("submit_feedback", feedback, "\"feedbackId\": \"f-1\""),
+        ("request_help", question(), "\"requestId\": \"q-1\""),
+    ];
+    let lead = [
+        ("answer_question", answer, "\"state\": \"answered\""),
+        (
+            "pass_up",
+            json!({"requestId": "q-2", "version": 1}),
+            "\"with\": \"owner\"",
+        ),
+        ("finish", json!({"note": "n"}), "\"save\": 1"),
+    ];
+    for (token, calls) in [(WORKER, &worker[..]), (LEAD, &lead[..])] {
+        let mut bridge = Bridge::greeted(&host.run_file(token)).await;
+        for (tool, arguments, wanted) in calls {
+            let (text, problem) = bridge.call(tool, arguments.clone()).await;
+            assert!(!problem && text.contains(wanted), "{tool}: {text}");
+        }
+    }
 }

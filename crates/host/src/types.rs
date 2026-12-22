@@ -340,7 +340,14 @@ received! {
         checks: Vec<CheckCommand>,
     }
 
-    struct SetLead { request_id: RequestId, account_id: Option<Id>, starts_itself: bool, }
+    struct SetLead {
+        request_id: RequestId,
+        account_id: Option<Id>,
+        starts_itself: bool,
+        was: Option<LeadShown>,
+    }
+
+    struct LeadShown { account_id: Id, starts_itself: bool, }
 
     struct NewTask {
         request_id: RequestId,
@@ -409,5 +416,5 @@ received! {
 
     struct AskLead { request_id: RequestId, version: i64, account_id: Id, }
 
-    struct SetBudget { request_id: RequestId, budget: BudgetChoice, }
+    struct SetBudget { request_id: RequestId, budget: BudgetChoice, was: Budget, }
 }

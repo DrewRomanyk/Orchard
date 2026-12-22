@@ -15,10 +15,11 @@ use serde::de::DeserializeOwned;
 use crate::{
     desk::WorkerDesk,
     door::Visitor,
-    proof::Asked,
+    proof::{Asked, CALL},
     secret::hash,
     server::{App, own_name},
-    types::{Problem, Refusal},
+    types::{Problem, Refusal, RequestId},
+    worker,
 };
 
 const SEC_FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
@@ -75,7 +76,7 @@ fn is_under(path: &str, prefix: &str) -> bool {
 pub async fn everything<D>(State(app): State<App<D>>, request: Request, next: Next) -> Response {
     let path = request.uri().path();
     let operation = is_operation(path);
-    let asked = is_under(path, "/worker").then(|| Asked::from(request.headers(), &app.key));
+    let asked = is_under(path, "/worker").then(|| Asked::from(&request, &app.key));
     let mut response = match right_name(&request, app.port) {
         Ok(()) => next.run(request).await,
         Err(elsewhere) => elsewhere,
@@ -179,7 +180,7 @@ pub async fn anyone<D>(
     if let Some(visitor) = visitor(&app, request.headers()) {
         request.extensions_mut().insert(visitor);
     }
-    Ok(run(&app, request, next).await)
+    Ok(run(&app, request, next, ()).await)
 }
 
 pub async fn owner<D>(
@@ -199,7 +200,7 @@ pub async fn owner<D>(
         return Err(forbidden("Load Orchard again. This page is out of date."));
     }
     request.extensions_mut().insert(visitor);
-    Ok(run(&app, request, next).await)
+    Ok(run(&app, request, next, ()).await)
 }
 
 /// A run's token only. A browser cannot get here, whoever is signed in.
@@ -218,20 +219,32 @@ pub async fn worker<D: WorkerDesk>(
     if browser.iter().any(|name| headers.contains_key(name)) {
         return Err(forbidden("Only a running worker can use this."));
     }
-    let token = only(headers, &header::AUTHORIZATION).and_then(|v| v.strip_prefix("Bearer "));
-    let run_of = match token {
-        Some(token) => app.desk.admitted(&hash(token)).await?,
-        None => None,
+    let over = || {
+        let message = "This run has ended, or it never existed.";
+        Refusal::new(Problem::SignedOut, message)
     };
-    let Some(worker) = run_of else {
-        return Err(Refusal::new(
-            Problem::SignedOut,
-            "This run has ended, or it never existed.",
-        ));
+    let token = only(headers, &header::AUTHORIZATION).and_then(|v| v.strip_prefix("Bearer "));
+    let token = hash(token.ok_or_else(over)?);
+    let call = only(headers, &CALL).and_then(|call| RequestId::try_from(call.to_string()).ok());
+    // Before looking at the run, because the call before this one may end it.
+    let turn = match is_change(&request) {
+        true => Some(app.turns.take(&token).await),
+        false => None,
+    };
+    let Some(worker) = app.desk.admitted(&token).await? else {
+        // The call that ended the run may be here again, because its reply got lost.
+        let call = call.ok_or_else(over)?;
+        let receipt = app.desk.receipt(&token, call.as_str()).await?;
+        let again = receipt.and_then(|receipt| worker::again(request.uri().path(), &receipt));
+        return again.ok_or_else(over).map(IntoResponse::into_response);
     };
     is_json(&request)?;
+    if is_change(&request) {
+        let missing = || Refusal::new(Problem::Invalid, "This call has no usable ID.");
+        request.extensions_mut().insert(call.ok_or_else(missing)?);
+    }
     request.extensions_mut().insert(worker);
-    Ok(run(&app, request, next).await)
+    Ok(run(&app, request, next, turn).await)
 }
 
 fn is_change(request: &Request) -> bool {
@@ -292,7 +305,8 @@ fn visitor<D>(app: &App<D>, headers: &HeaderMap) -> Option<Visitor> {
 }
 
 /// A change runs to its end even if the client goes away, so it never stops halfway.
-async fn run<D>(app: &App<D>, request: Request, next: Next) -> Response {
+/// `turn` is given back once it is done.
+async fn run<D>(app: &App<D>, request: Request, next: Next, turn: impl Send + 'static) -> Response {
     if !is_change(&request) {
         return next.run(request).await;
     }
@@ -300,7 +314,7 @@ async fn run<D>(app: &App<D>, request: Request, next: Next) -> Response {
     let change = next.run(request);
     let change = tokio::spawn(async move {
         let response = change.await;
-        drop(in_progress);
+        drop((in_progress, turn));
         response
     });
     let change = change.await;

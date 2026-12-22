@@ -12,7 +12,7 @@ use std::{
     io,
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -21,7 +21,6 @@ use serde_json::{Map, Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Stdin, stdin, stdout},
     sync::{OnceCell, mpsc},
-    task::AbortHandle,
     time::{sleep, timeout},
 };
 
@@ -31,7 +30,7 @@ use link::{Failure, Link};
 const CURRENT: &str = "2026-07-28";
 /// Revisions with a handshake, newest first.
 const EARLIER: [&str; 2] = ["2025-11-25", "2025-06-18"];
-const LONGEST_MESSAGE: usize = 1024 * 1024;
+pub(crate) const LONGEST_MESSAGE: usize = 1024 * 1024;
 /// How long calls may still take once the client closed the input.
 const LAST_CALLS: Duration = Duration::from_secs(5);
 
@@ -77,6 +76,7 @@ pub async fn run(file: RunFile) -> io::Result<()> {
         tools: OnceCell::new(),
         turn: tokio::sync::Mutex::new(()),
         open: Mutex::default(),
+        received: AtomicU64::new(0),
     });
     let mut input = BufReader::new(stdin());
     tokio::pin!(writer);
@@ -141,12 +141,14 @@ struct Bridge {
     /// An earlier revision was agreed on with `initialize`.
     greeted: AtomicBool,
     ended: AtomicBool,
-    /// The Host never changes a run's tools.
+    /// To recognize a tool that does not exist. The Host never changes a run's tools.
     tools: OnceCell<Vec<Value>>,
     /// One call at a time, in order. A model may send "attach evidence" and "finish" together.
     turn: tokio::sync::Mutex<()>,
-    /// Requests without an answer yet. Whoever removes one may answer it.
-    open: Mutex<HashMap<String, AbortHandle>>,
+    /// Requests without an answer yet, by ID, each with its own number. Whoever removes one may
+    /// answer it. A client can use the ID of a cancelled request again while it still runs.
+    open: Mutex<HashMap<String, u64>>,
+    received: AtomicU64,
 }
 
 impl Bridge {
@@ -157,17 +159,19 @@ impl Bridge {
         let Ok(message) = serde_json::from_slice::<Value>(line) else {
             return self.fail(None, error(PARSE_ERROR, "This line is not JSON."));
         };
-        let invalid = |why| self.fail(None, error(INVALID_REQUEST, why));
+        let id = message.get("id");
+        let id = id.filter(|id| id.is_string() || id.is_i64() || id.is_u64());
+        let invalid = |why| self.fail(id.cloned(), error(INVALID_REQUEST, why));
         if message["jsonrpc"] != "2.0" {
             return invalid("Send one JSON-RPC 2.0 message on each line.");
         }
         let params = message.get("params").cloned().unwrap_or(json!({}));
         match (message.get("id"), message["method"].as_str()) {
             (None, Some(method)) => self.notice(method, &params),
-            (Some(id), Some(method)) if id.is_string() || id.is_i64() || id.is_u64() => {
-                self.request(id.clone(), method, params);
-            }
-            (Some(_), Some(_)) => invalid("An `id` is text or a whole number."),
+            (Some(_), Some(method)) => match id {
+                Some(id) => self.request(id.clone(), method, params),
+                None => invalid("An `id` is text or a whole number."),
+            },
             // This bridge asks nothing, so an answer has no meaning here.
             (_, None) if message.get("result").or(message.get("error")).is_some() => {}
             (_, None) => invalid("A message needs a `method`."),
@@ -177,10 +181,10 @@ impl Bridge {
     fn notice(&self, method: &str, params: &Value) {
         if method == "notifications/cancelled"
             && let Some(id) = params.get("requestId")
-            && let Some(task) = self.requests().remove(&id.to_string())
         {
-            // A request that already reached the Host still runs to its end there.
-            task.abort();
+            // This only drops the answer. A call that already reached the Host happens there, and
+            // the next one waits for it as before.
+            self.requests().remove(&id.to_string());
         }
     }
 
@@ -190,6 +194,9 @@ impl Bridge {
                 Some(id),
                 error(INVALID_REQUEST, "This `id` is still in use."),
             );
+        }
+        if let Err(error) = known_version(method, &params) {
+            return self.fail(Some(id), error);
         }
         // Clients try methods to find out what a server knows, so this is an ordinary answer.
         if !METHODS.contains(&method) {
@@ -204,12 +211,12 @@ impl Bridge {
             ("initialize", false) => self.reply(id, self.greet(&params)),
             ("ping", false) => self.reply(id, Ok(json!({}))),
             ("server/discover", true) => self.reply(id, Ok(cacheable(whole(discovery())))),
-            ("tools/list", _) => self.later(id, async move {
-                let list = json!({ "tools": bridge.tools().await.map_err(failed_list)? });
+            ("tools/list", _) => self.later(id, |_| async move {
+                let list = json!({ "tools": bridge.list().await.map_err(failed_list)? });
                 Ok(if modern { cacheable(whole(list)) } else { list })
             }),
-            ("tools/call", _) => self.later(id, async move {
-                let result = bridge.call(&params).await?;
+            ("tools/call", _) => self.later(id, |number| async move {
+                let result = bridge.call(number, &params).await?;
                 Ok(if modern { whole(result) } else { result })
             }),
             // It belongs to the other kind of revision.
@@ -222,17 +229,13 @@ impl Bridge {
         if method == "initialize" {
             return Ok(false);
         }
-        let meta = |name: &str| params["_meta"].get(format!("io.modelcontextprotocol/{name}"));
-        match meta("protocolVersion") {
-            Some(version) if version != CURRENT => {
-                let mut refused = error(UNSUPPORTED_VERSION, "Unsupported protocol version");
-                refused["data"] = json!({ "supported": supported(), "requested": version });
-                Err(refused)
+        match meta(params, "protocolVersion") {
+            Some(_) if !meta(params, "clientCapabilities").is_some_and(Value::is_object) => {
+                Err(error(
+                    INVALID_PARAMS,
+                    "`_meta` needs `io.modelcontextprotocol/clientCapabilities`.",
+                ))
             }
-            Some(_) if meta("clientCapabilities").is_none_or(|c| !c.is_object()) => Err(error(
-                INVALID_PARAMS,
-                "`_meta` needs `io.modelcontextprotocol/clientCapabilities`.",
-            )),
             Some(_) => Ok(true),
             None if method == "ping" => Ok(false),
             None if self.greeted.load(Ordering::Relaxed) => Ok(false),
@@ -260,12 +263,26 @@ impl Bridge {
         }))
     }
 
+    /// Asked anew each time, because a run that ended has no tools.
+    async fn list(&self) -> Result<Vec<Value>, Failure> {
+        if self.ended.load(Ordering::Relaxed) {
+            return Ok(vec![]);
+        }
+        match self.link.tools().await {
+            Err(Failure::Ended { .. }) => {
+                self.ended.store(true, Ordering::Relaxed);
+                Ok(vec![])
+            }
+            listed => listed,
+        }
+    }
+
     async fn tools(&self) -> Result<&Vec<Value>, Failure> {
         self.tools.get_or_try_init(|| self.link.tools()).await
     }
 
     /// What the model should know comes back as a result. An error is only for a broken request.
-    async fn call(&self, params: &Value) -> Answer {
+    async fn call(&self, number: u64, params: &Value) -> Answer {
         let Some(name) = params["name"].as_str() else {
             return Err(error(INVALID_PARAMS, "`tools/call` needs a `name`."));
         };
@@ -275,8 +292,15 @@ impl Bridge {
             return Err(error(INVALID_PARAMS, "`arguments` must be an object."));
         }
         let _turn = self.turn.lock().await;
+        if !self.requests().values().any(|open| *open == number) {
+            // It was cancelled while it waited, and nobody reads this.
+            return Err(error(INVALID_REQUEST, "This request was cancelled."));
+        }
+        let over = Failure::Ended {
+            perhaps_done: false,
+        };
         if self.ended.load(Ordering::Relaxed) {
-            return Ok(problem(&Failure::Ended));
+            return Ok(problem(&over));
         }
         let answer = match self.tools().await {
             Ok(tools) if !tools.iter().any(|tool| tool["name"] == name) => {
@@ -285,9 +309,10 @@ impl Bridge {
             Ok(_) => self.link.call(name, arguments).await,
             Err(failure) => Err(failure),
         };
-        let ended = answer
-            .as_ref()
-            .map_or_else(|f| *f == Failure::Ended, |said| said.ended);
+        let ended = match &answer {
+            Ok(said) => said.ended,
+            Err(failure) => matches!(failure, Failure::Ended { .. }),
+        };
         self.ended.fetch_or(ended, Ordering::Relaxed);
         Ok(match answer {
             Ok(said) => told(&said.text, false),
@@ -295,23 +320,28 @@ impl Bridge {
         })
     }
 
-    /// Answer once the work is done, unless the client cancels it before.
-    fn later(self: &Arc<Self>, id: Value, work: impl Future<Output = Answer> + Send + 'static) {
+    /// Answer once the work is done, unless the client cancels it before. The work gets the
+    /// request's number and always runs to its end.
+    fn later<W: Future<Output = Answer> + Send + 'static>(
+        self: &Arc<Self>,
+        id: Value,
+        work: impl FnOnce(u64) -> W,
+    ) {
         let (bridge, key) = (self.clone(), id.to_string());
-        let task = tokio::spawn({
-            let key = key.clone();
-            async move {
-                let answer = work.await;
-                if bridge.requests().remove(&key).is_some() {
-                    bridge.reply(id, answer);
-                }
+        let number = self.received.fetch_add(1, Ordering::Relaxed);
+        self.requests().insert(key.clone(), number);
+        let work = work(number);
+        tokio::spawn(async move {
+            let answer = work.await;
+            let mut open = bridge.requests();
+            if open.get(&key) == Some(&number) {
+                open.remove(&key);
+                bridge.reply(id, answer);
             }
         });
-        // With one thread the task has not started yet.
-        self.requests().insert(key, task.abort_handle());
     }
 
-    fn requests(&self) -> std::sync::MutexGuard<'_, HashMap<String, AbortHandle>> {
+    fn requests(&self) -> std::sync::MutexGuard<'_, HashMap<String, u64>> {
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -342,6 +372,22 @@ impl Bridge {
     }
 }
 
+fn meta<'a>(params: &'a Value, name: &str) -> Option<&'a Value> {
+    params["_meta"].get(format!("io.modelcontextprotocol/{name}"))
+}
+
+/// Before anything else about a request, because the version decides what the rest means.
+fn known_version(method: &str, params: &Value) -> Result<(), Value> {
+    match meta(params, "protocolVersion") {
+        Some(version) if version != CURRENT && method != "initialize" => {
+            let mut refused = error(UNSUPPORTED_VERSION, "Unsupported protocol version");
+            refused["data"] = json!({ "supported": supported(), "requested": version });
+            Err(refused)
+        }
+        _ => Ok(()),
+    }
+}
+
 fn server() -> Value {
     json!({ "name": "orchard", "version": env!("CARGO_PKG_VERSION") })
 }
@@ -366,10 +412,11 @@ fn whole(result: Value) -> Value {
     result
 }
 
-/// The tools belong to one run, so nobody may share the answer.
+/// The tools belong to one run, so nobody may share the answer. The run can end at any time, so
+/// nobody may keep it either.
 fn cacheable(result: Value) -> Value {
     let mut result = result;
-    result["ttlMs"] = 3_600_000.into();
+    result["ttlMs"] = 0.into();
     result["cacheScope"] = "private".into();
     result
 }
@@ -389,11 +436,14 @@ fn told(text: &str, is_error: bool) -> Value {
 
 fn words(failure: &Failure) -> String {
     match failure {
-        Failure::Ended => {
-            "This run has ended. Orchard takes nothing more from it, and nothing was \
-            done. End your turn now."
-                .into()
-        }
+        Failure::Ended {
+            perhaps_done: false,
+        } => "This run has ended. This call did nothing, and what you saved or sent before that \
+            is kept. End your turn now."
+            .into(),
+        Failure::Ended { perhaps_done: true } => "This run has ended. Orchard stopped answering \
+            before it confirmed this call, so it may or may not have happened. End your turn now."
+            .into(),
         Failure::Refused(why) => why.clone(),
         Failure::Unreachable {
             perhaps_done: false,

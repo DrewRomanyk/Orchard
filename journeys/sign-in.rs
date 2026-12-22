@@ -8,10 +8,12 @@ use std::{
     fs, os::unix::fs::PermissionsExt, path::Path, process::Stdio, sync::Arc, time::Duration,
 };
 
-use host::{Desk, LEAD, Running, WORKER, read_answer, with};
+use host::{Desk, LEAD, Running, WORKER, read_answer, samples, with};
 use orchard_host::{
-    Access, Files, Host, HostKey, Limits, Settings, own_name, routes, types::Changed,
+    Access, Files, Host, HostKey, Limits, Settings, own_name, routes,
+    types::{Changed, LeadStatus},
 };
+use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines},
     net::{TcpListener, TcpStream},
@@ -24,7 +26,7 @@ fn host() -> Running {
 }
 
 const BUDGET: &str = "/api/accounts/a/budget";
-const SET_BUDGET: &str = r#"{"requestId":"tap-1","budget":"no_limit"}"#;
+const SET_BUDGET: &str = r#"{"requestId":"tap-1","budget":"no_limit","was":"left"}"#;
 
 #[tokio::test]
 async fn the_owner_signs_in_acts_and_signs_out() {
@@ -55,10 +57,13 @@ async fn the_owner_signs_in_acts_and_signs_out() {
     assert_eq!(host.ask("GET", log, &signed, "").await.status, 200);
     let changed = host.ask("POST", BUDGET, &signed, SET_BUDGET).await;
     assert_eq!(
-        (changed.status, changed.refusal().as_str()),
-        (409, "outdated")
+        (changed.status, &changed.json()["budget"]),
+        (200, &json!("no_limit"))
     );
-    assert_eq!(host.desk.done(), ["log p 7", "Drew budget a tap-1"]);
+    assert_eq!(
+        host.desk.done(),
+        ["phase_log p 7", "Drew set_budget a tap-1"]
+    );
 
     let bye = host.ask("DELETE", "/api/session", &signed, "").await;
     assert_eq!((bye.status, bye.body.as_str()), (204, ""));
@@ -421,31 +426,172 @@ async fn no_credential_works_on_the_other_side() {
         }
     }
     assert!(host.desk.done().is_empty(), "{:?}", host.desk.done());
+}
 
-    // The same requests get through with the right credential, so the refusals meant something.
-    for (method, path, access) in routes::<Desk>() {
-        if path == "/api/session" || path == "/api/events" {
+/// What each route does behind the Host, as the stand-in notes it.
+const DOES: [(&str, &str); 28] = [
+    ("GET /api/inbox", ""),
+    ("GET /api/projects", ""),
+    ("GET /api/accounts", ""),
+    ("GET /api/packs", ""),
+    ("GET /api/projects/:id/tasks", "project_tasks x"),
+    ("GET /api/projects/:id/lead/log", "lead_log x 7"),
+    ("GET /api/projects/:id/lead/notes", "lead_notes x"),
+    ("GET /api/tasks/:id", "task x"),
+    ("GET /api/tasks/:id/design/:revision", "design_revision x 1"),
+    ("GET /api/phases/:id/log", "phase_log x 7"),
+    ("GET /api/phases/:id/changes", "changes x c1"),
+    ("GET /api/requests/:id/wordings", "wordings x"),
+    ("POST /api/projects", "Drew add_project 1"),
+    ("POST /api/projects/:id/tasks", "Drew add_task x 1"),
+    ("POST /api/projects/:id/lead", "Drew set_lead x 1"),
+    ("POST /api/projects/:id/lead/stop", "Drew stop_lead x 1"),
+    ("POST /api/tasks/:id/design", "Drew edit_design x 1"),
+    ("POST /api/tasks/:id/approve", "Drew approve x 1"),
+    ("POST /api/phases/:id/start", "Drew start x 1"),
+    ("POST /api/phases/:id/continue", "Drew resume x 1"),
+    ("POST /api/phases/:id/stop", "Drew stop x 1"),
+    ("POST /api/phases/:id/notes", "Drew add_note x 1"),
+    ("POST /api/phases/:id/result", "Drew decide_result x 1"),
+    ("POST /api/phases/:id/reopen", "Drew reopen x 1"),
+    ("POST /api/phases/:id/checks", "Drew run_checks x 1"),
+    ("POST /api/requests/:id/answer", "Drew answer x 1"),
+    ("POST /api/requests/:id/take", "Drew take x 1"),
+    ("POST /api/requests/:id/ask-lead", "Drew ask_lead x 1"),
+];
+
+/// The body that the contract names for a route, such as `Start` or `{version}`.
+fn body_of(route: &str, about: &str) -> String {
+    let named = about.split('→').next().unwrap().trim();
+    let body = if let Some(fields) = named.strip_prefix('{') {
+        let all = json!({"generation": 1, "version": 1, "publication": 1, "text": "n",
+            "commit": "c1", "accountId": "codex"});
+        let fields = fields.trim_end_matches('}').split(", ");
+        let mut body: Value = fields.map(|f| (f.to_string(), all[f].clone())).collect();
+        body["requestId"] = "1".into();
+        body
+    } else if route.starts_with("POST") {
+        samples::bodies()[named].clone()
+    } else {
+        return String::new();
+    };
+    body.to_string()
+}
+
+fn sample_of(answer: &str) -> Value {
+    let one = match answer.trim_end_matches("[]") {
+        "Inbox" => json!({"items": []}),
+        "Project" => json!(samples::project(None)),
+        "TaskSummary" => json!(samples::summary()),
+        "Task" => json!(samples::full_task()),
+        "DesignRevision" => json!(samples::revision()),
+        "LogLine" => json!(samples::log()[0]),
+        "Changes" => json!(samples::changes()),
+        "HelpRequest" => json!(samples::request()),
+        "Account" => json!(samples::an_account()),
+        "Pack" => json!(samples::pack()),
+        other => panic!("no sample of {other}"),
+    };
+    if answer.ends_with("[]") {
+        json!([one])
+    } else {
+        one
+    }
+}
+
+/// The same requests as above with the right credential and what the contract asks for. So a
+/// refusal there came from the guard and not from something broken.
+#[tokio::test]
+async fn every_route_does_its_own_work_for_the_owner() {
+    let host = host();
+    *host.desk.lead.lock().unwrap() = Some(samples::lead(LeadStatus::Idle));
+    let signed = host.signed(&host.sign_in().await);
+    let contract = include_str!("../web/src/api/types.ts");
+    let mut tried = vec![];
+    for line in contract.lines().filter_map(|line| line.strip_prefix(" * ")) {
+        let Some((method, rest)) = line.split_once(' ') else {
+            continue;
+        };
+        let Some((path, about)) = rest
+            .trim()
+            .split_once(' ')
+            .filter(|r| r.0.starts_with("/api/"))
+        else {
+            continue;
+        };
+        let route = format!("{method} {}", path.split('?').next().unwrap());
+        let about = about.trim();
+        // These have cases of their own.
+        if about.ends_with("Session") || path == "/api/events" || path.ends_with("/budget") {
             continue;
         }
-        let path = path
-            .replace("{revision}", "1")
-            .replace("{tool}", "get_brief");
-        let path = path.replace("{id}", "x") + "?of=c1";
-        let headers = match access {
-            Access::Worker => vec![
-                ("Host", host.address()),
-                ("Authorization", format!("Bearer {WORKER}")),
-                ("Content-Type", "application/json".into()),
-            ],
-            _ => signed.clone(),
-        };
-        let answer = host.ask(method.as_str(), &path, &headers, "{}").await;
-        assert!(
-            ![401, 403, 404].contains(&answer.status),
-            "{path} {}",
-            answer.body
+        let (path, about) = (
+            path.replace(":id", "x")
+                .replace(":revision", "1")
+                .replace("=n", "=7")
+                .replace("=x", "=c1"),
+            about,
         );
+        let answers = about.split('→').next_back().unwrap().split([' ', ',']);
+        let wanted = answers.into_iter().find(|word| !word.is_empty()).unwrap();
+        let before = host.desk.done().len();
+        let body = body_of(&route, about);
+        let answer = host.ask(method, &path, &signed, &body).await;
+        assert_eq!(answer.status, 200, "{route}: {}", answer.body);
+        if !route.ends_with("/lead") {
+            assert_eq!(answer.json(), sample_of(wanted), "{route}");
+        }
+        let does = DOES
+            .iter()
+            .find(|(name, _)| *name == route)
+            .expect(&route)
+            .1;
+        assert_eq!(host.desk.done()[before..].join(","), does, "{route}");
+        tried.push(route);
     }
+    assert_eq!(tried.len(), DOES.len(), "{tried:?}");
+}
+
+/// Two tabs are open. The older one must not undo what the newer one chose.
+#[tokio::test]
+async fn a_setting_from_an_old_tab_is_refused() {
+    let host = host();
+    let signed = host.signed(&host.sign_in().await);
+    let set = async |path: &str, body: Value| {
+        let answer = host.ask("POST", path, &signed, &body.to_string()).await;
+        (
+            answer.status,
+            answer.json()["error"].as_str().unwrap_or("").to_string(),
+        )
+    };
+    let done = (200, String::new());
+    let old = (409, "outdated".to_string());
+    let budget = |to: &str, was: &str| json!({"requestId": "1", "budget": to, "was": was});
+    assert_eq!(set(BUDGET, budget("no_limit", "left")).await, done);
+    assert_eq!(set(BUDGET, budget("not_set", "left")).await, old);
+    assert_eq!(set(BUDGET, budget("not_set", "no_limit")).await, done);
+
+    let lead = "/api/projects/x/lead";
+    let shown = |account: &str, itself: bool| json!({"accountId": account, "startsItself": itself});
+    let choose = |to: Option<Value>, was: Option<Value>| {
+        let mut body = to.unwrap_or(json!({"startsItself": false}));
+        body["requestId"] = "1".into();
+        if let Some(was) = was {
+            body["was"] = was;
+        }
+        body
+    };
+    let (a, b) = (shown("a", true), shown("b", true));
+    assert_eq!(
+        set(lead, choose(Some(a.clone()), Some(b.clone()))).await,
+        old
+    );
+    assert_eq!(set(lead, choose(Some(a.clone()), None)).await, done);
+    for was in [None, Some(b.clone()), Some(shown("a", false))] {
+        assert_eq!(set(lead, choose(Some(b.clone()), was)).await, old);
+    }
+    assert_eq!(set(lead, choose(None, Some(b))).await, old);
+    assert_eq!(set(lead, choose(None, Some(a))).await, done);
 }
 
 #[tokio::test]
@@ -490,10 +636,11 @@ async fn unknown_addresses_and_methods_are_refused_plainly() {
         "{",
         "[]",
         "{}",
-        r#"{"requestId":"","budget":"no_limit"}"#,
-        r#"{"requestId":"a b","budget":"no_limit"}"#,
-        r#"{"requestId":"1","budget":"left"}"#,
-        r#"{"requestId":"1","budget":"no_limit","owner":"Someone"}"#,
+        r#"{"requestId":"1","budget":"no_limit"}"#,
+        r#"{"requestId":"","budget":"no_limit","was":"left"}"#,
+        r#"{"requestId":"a b","budget":"no_limit","was":"left"}"#,
+        r#"{"requestId":"1","budget":"left","was":"left"}"#,
+        r#"{"requestId":"1","budget":"no_limit","was":"left","owner":"Someone"}"#,
     ] {
         let answer = host.ask("POST", BUDGET, &signed, body).await;
         assert_eq!(
@@ -915,12 +1062,12 @@ async fn until_a_change_arrives(desk: &Desk) {
     }
 }
 
-fn budget_request(signed: &[(&str, String)]) -> String {
+fn budget_request(signed: &[(&str, String)], body: &str) -> String {
     let mut request = format!("POST {BUDGET} HTTP/1.1\r\n");
     for (name, value) in signed {
         request += &format!("{name}: {value}\r\n");
     }
-    request += &format!("Content-Length: {}\r\n\r\n{SET_BUDGET}", SET_BUDGET.len());
+    request += &format!("Content-Length: {}\r\n\r\n{body}", body.len());
     request
 }
 
@@ -931,13 +1078,14 @@ async fn stopping_ends_streams_and_finishes_changes() {
     let signed = host.signed(&host.sign_in().await);
     let mut events = Events::open(&host, &signed, None).await;
     let mut idle = host.connect().await;
-    let request = budget_request(&signed);
+    let request = budget_request(&signed, SET_BUDGET);
     let mut change = host.connect().await;
     change.write_all(request.as_bytes()).await.unwrap();
     until_a_change_arrives(&host.desk).await;
     // The client of this one leaves, and its change still counts.
     let mut left = host.connect().await;
-    left.write_all(request.replace("tap-1", "tap-2").as_bytes())
+    let second = r#"{"requestId":"tap-2","budget":"not_set","was":"no_limit"}"#;
+    left.write_all(budget_request(&signed, second).as_bytes())
         .await
         .unwrap();
     while host.desk.calls.lock().unwrap().len() < 2 {
@@ -948,15 +1096,11 @@ async fn stopping_ends_streams_and_finishes_changes() {
     host.tell_to_stop();
     events.closes().await;
     let answer = read_answer(&mut change).await;
-    assert_eq!(
-        (answer.status, answer.refusal().as_str()),
-        (409, "outdated")
-    );
+    assert_eq!(answer.status, 200, "{}", answer.body);
     assert_eq!(read_answer(&mut idle).await.status, 0);
     assert!(host.stopped());
-    let mut done = host.desk.done();
-    done.sort_unstable();
-    assert_eq!(done, ["Drew budget a tap-1", "Drew budget a tap-2"]);
+    let done = ["Drew set_budget a tap-1", "Drew set_budget a tap-2"];
+    assert_eq!(host.desk.done(), done);
     for address in ["127.0.0.1", "::1"] {
         let late = TcpStream::connect((address, host.port)).await;
         assert!(late.is_err(), "{address} still listens");
@@ -972,7 +1116,7 @@ async fn stopping_does_not_wait_forever() {
     *host.desk.slow.lock().unwrap() = Duration::from_secs(60);
     let signed = host.signed(&host.sign_in().await);
     let mut change = host.connect().await;
-    let request = budget_request(&signed);
+    let request = budget_request(&signed, SET_BUDGET);
     change.write_all(request.as_bytes()).await.unwrap();
     until_a_change_arrives(&host.desk).await;
     let since = Instant::now();

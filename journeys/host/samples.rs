@@ -1,0 +1,429 @@
+//! One value of everything the owner's side sends and takes. The contract check and the journeys
+//! use the same ones.
+#![allow(dead_code)]
+
+use std::collections::BTreeMap;
+
+use orchard_host::types::*;
+use serde_json::{Value, json};
+
+pub fn s(text: &str) -> String {
+    text.into()
+}
+
+pub const AT: &str = "2026-12-21T22:20:00Z";
+
+pub fn run() -> Run {
+    Run {
+        generation: 2,
+        account_id: s("codex"),
+        started_at: s(AT),
+        publication: 3,
+        revision: 1,
+        ended_at: None,
+        ending: None,
+        detail: None,
+        set_aside: None,
+    }
+}
+
+pub fn ended(ending: Ending) -> Run {
+    Run {
+        ended_at: Some(s(AT)),
+        ending: Some(ending),
+        detail: Some(s("Usage limit reached until 23:08")),
+        set_aside: Some(SetAside {
+            reference: s("refs/orchard/aside/p/1"),
+            files: 2,
+        }),
+        ..run()
+    }
+}
+
+pub fn request() -> HelpRequest {
+    HelpRequest {
+        id: s("q-1"),
+        task_id: s("t-1"),
+        phase_id: s("p-1"),
+        kind: HelpKind::Decision,
+        state: HelpState::Open,
+        with: With::Lead,
+        version: 1,
+        wordings: 1,
+        goal: s("Quiet hours"),
+        situation: s("The design does not say."),
+        ask: s("Wake a snoozed task?"),
+        blocking: true,
+        safe_default: s("Keep it snoozed."),
+        attempts: vec![s("Read the design.")],
+        options: vec![HelpOption {
+            response_id: s("a"),
+            label: s("Keep"),
+            consequence: s("Fewer interruptions."),
+        }],
+        publication: 3,
+        revision: 1,
+        account: s("Codex"),
+        asked_at: s(AT),
+        lead_note: None,
+        requested_scope: None,
+        recommendation: None,
+        answer: None,
+        corrected: None,
+        closed_because: None,
+    }
+}
+
+pub fn answered(kind: AnswerKind) -> HelpRequest {
+    HelpRequest {
+        lead_note: Some(s("I recommend the first.")),
+        requested_scope: Some(s("Read the fixture")),
+        recommendation: Some(s("Keep")),
+        answer: Some(Answered {
+            kind,
+            label: s("Keep"),
+            by: s("Drew"),
+            at: s(AT),
+            response_id: Some(s("a")),
+            note: Some(s("For now.")),
+            basis: Some(s("Publication 3, Scope")),
+        }),
+        corrected: Some(Corrected {
+            label: s("Wake"),
+            at: s(AT),
+            note: Some(s("Wrong section.")),
+        }),
+        closed_because: Some(s("A newer approval.")),
+        ..request()
+    }
+}
+
+pub fn phase() -> Phase {
+    Phase {
+        id: s("p-1"),
+        task_id: s("t-1"),
+        name: s("Build"),
+        purpose: s("Make it work"),
+        proof: s("The cases"),
+        read_only: false,
+        status: PhaseStatus::Ready,
+        base_moved: false,
+        needs_review: false,
+        history: vec![],
+        checks: vec![],
+        evidence: vec![],
+        waiting: vec![],
+        blocked_by: None,
+        branch: None,
+        base_commit: None,
+        run: None,
+        save: None,
+        result: None,
+        handoff_blocked: None,
+    }
+}
+
+pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
+    PhaseResult {
+        id: s("r-1"),
+        commit: s("c1"),
+        publication: 3,
+        revision: 1,
+        summary: s("Done."),
+        gaps: vec![s("Windows")],
+        at: s(AT),
+        decision: decision.map(|kind| Decided {
+            kind,
+            by: s("Drew"),
+            at: s(AT),
+            note: Some(s("Again, please.")),
+        }),
+    }
+}
+
+pub fn full_phase() -> Phase {
+    Phase {
+        history: vec![ended(Ending::Stopped)],
+        checks: checks(),
+        evidence: vec![Evidence {
+            claim: s("It works."),
+            method: s("cargo test"),
+            observed: s("12 passed"),
+            commit: s("c1"),
+            current: true,
+        }],
+        waiting: all(MessageKind::ALL, |kind| Message {
+            id: s("m-1"),
+            kind,
+            text: s("Keep it."),
+            at: s(AT),
+        }),
+        blocked_by: Some(s("Its design is not approved.")),
+        branch: Some(s("orchard/task-build")),
+        base_commit: Some(s("c0")),
+        run: Some(run()),
+        save: Some(Save {
+            number: 1,
+            commit: s("c1"),
+            note: s("Half."),
+            at: s(AT),
+        }),
+        result: Some(result(None)),
+        handoff_blocked: Some(s("The last worker may still run.")),
+        ..phase()
+    }
+}
+
+pub fn checks() -> Vec<Check> {
+    all(CheckState::ALL, |state| Check {
+        name: s("test"),
+        state,
+        commit: s("c1"),
+        output: (state != CheckState::Waiting).then(|| s("ok")),
+    })
+}
+
+pub fn design() -> Design {
+    Design {
+        id: s("d-1"),
+        title: s("Inbox"),
+        revisions: vec![RevisionLine {
+            number: 1,
+            author: s("Drew"),
+            at: s(AT),
+        }],
+        latest: revision(),
+        publication: None,
+        edit: None,
+    }
+}
+
+pub fn revision() -> DesignRevision {
+    DesignRevision {
+        number: 1,
+        text: s("# Inbox"),
+    }
+}
+
+pub fn full_design() -> Design {
+    Design {
+        publication: Some(Publication {
+            number: 3,
+            revision: 1,
+            by: s("Drew"),
+            at: s(AT),
+        }),
+        edit: Some(DesignEdit {
+            protected_sections: vec![s("Acceptance")],
+            other_sections: vec![s("Notes")],
+            closes: vec![s("q-1")],
+        }),
+        ..design()
+    }
+}
+
+pub fn summary() -> TaskSummary {
+    TaskSummary {
+        id: s("t-1"),
+        project_id: s("pr-1"),
+        title: s("Quiet hours"),
+        workflow: s("Build a change"),
+        updated_at: s(AT),
+        phases: all(PhaseStatus::ALL, |status| PhaseLine {
+            id: s("p-1"),
+            name: s("Build"),
+            status,
+        }),
+    }
+}
+
+pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest>) -> Task {
+    Task {
+        summary: summary(),
+        outcome: s("People sleep."),
+        design,
+        phase_details,
+        requests,
+    }
+}
+
+pub fn project(lead: Option<Lead>) -> Project {
+    Project {
+        id: s("pr-1"),
+        name: s("Orchard"),
+        repo: s("/code/orchard"),
+        base: s("main"),
+        checks: vec![CheckCommand {
+            name: s("test"),
+            command: vec![s("cargo"), s("test")],
+        }],
+        open_tasks: 1,
+        lead,
+    }
+}
+
+pub fn lead(status: LeadStatus) -> Lead {
+    let working = status == LeadStatus::Working;
+    Lead {
+        account_id: s("codex"),
+        starts_itself: true,
+        status,
+        left: 9,
+        run: working.then(run),
+        detail: working.then(|| s("It is busy.")),
+    }
+}
+
+pub fn inbox_item(section: Section, kind: InboxKind, full: bool) -> InboxItem {
+    InboxItem {
+        id: s("i-1"),
+        section,
+        kind,
+        title: s("Wake a snoozed task?"),
+        detail: s("Build"),
+        task_id: s("t-1"),
+        project: s("Orchard"),
+        at: s(AT),
+        phase_id: full.then(|| s("p-1")),
+        request_id: full.then(|| s("q-1")),
+    }
+}
+
+pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: bool) -> Account {
+    Account {
+        id: s("codex"),
+        name: s("Codex"),
+        kind,
+        available,
+        reach: s("Its worktree"),
+        pays: s("Your plan"),
+        budget,
+        starts,
+        why: (!available).then(|| s("It is signed out.")),
+    }
+}
+
+pub fn pack() -> Pack {
+    Pack {
+        name: s("engineering"),
+        version: s("0.1.0"),
+        description: s("Skills"),
+        skills: vec![Skill {
+            name: s("review"),
+            description: s("Use when reviewing."),
+        }],
+        workflows: vec![Workflow {
+            id: s("engineering/build"),
+            name: s("Build a change"),
+            version: s("0.1.0"),
+            description: s("From design to review"),
+            design_template: s("# Outcome"),
+            phases: vec![WorkflowPhase {
+                name: s("Build"),
+                purpose: s("Make it work"),
+                proof: s("The cases"),
+                read_only: false,
+                skills: vec![s("review")],
+            }],
+        }],
+    }
+}
+
+pub fn all<T: Copy, U>(words: &[T], make: impl Fn(T) -> U) -> Vec<U> {
+    words.iter().map(|word| make(*word)).collect()
+}
+
+/// One example of every body, with all of its fields.
+pub fn bodies() -> BTreeMap<&'static str, Value> {
+    BTreeMap::from([
+        (
+            "SetBudget",
+            json!({"requestId": "1", "budget": "no_limit", "was": "left"}),
+        ),
+        (
+            "NewProject",
+            json!({"requestId": "1", "name": "n", "repo": "/r", "base": "main",
+            "checks": [{"name": "test", "command": ["true"]}]}),
+        ),
+        (
+            "SetLead",
+            json!({"requestId": "1", "accountId": "a", "startsItself": true,
+            "was": {"accountId": "codex", "startsItself": true}}),
+        ),
+        (
+            "NewTask",
+            json!({"requestId": "1", "title": "t", "outcome": "o", "workflow": "w",
+            "design": "# d"}),
+        ),
+        (
+            "NewRevision",
+            json!({"requestId": "1", "text": "# d", "after": 1}),
+        ),
+        (
+            "Approval",
+            json!({"requestId": "1", "revision": 1, "publication": 0, "closes": ["q"]}),
+        ),
+        (
+            "Start",
+            json!({"requestId": "1", "accountId": "a", "publication": 1, "generation": 0}),
+        ),
+        (
+            "Continue",
+            json!({"requestId": "1", "accountId": "a", "publication": 1,
+            "generation": 1, "reviewed": true, "save": 1, "setAside": "refs/x"}),
+        ),
+        (
+            "Reopen",
+            json!({"requestId": "1", "resultId": "r", "note": "n"}),
+        ),
+        (
+            "ResultDecision",
+            json!({"requestId": "1", "resultId": "r", "commit": "c",
+            "publication": 1, "checks": [{"name": "test", "state": "fail"}], "despiteChecks": true, "decision": "send_back", "note": "n"}),
+        ),
+        (
+            "Answer",
+            json!({"requestId": "1", "version": 1, "publication": 1, "responseId": "a",
+            "note": "n"}),
+        ),
+    ])
+}
+
+pub fn log_line(kind: LogKind) -> LogLine {
+    LogLine {
+        n: 1,
+        at: s(AT),
+        kind,
+        text: s("cargo test"),
+    }
+}
+
+pub fn file(patch: Option<String>) -> FileChange {
+    FileChange {
+        path: s("src/lib.rs"),
+        added: 1,
+        removed: 0,
+        patch,
+    }
+}
+
+pub fn changes() -> Changes {
+    Changes {
+        from: s("c0"),
+        to: s("c1"),
+        files: vec![file(None), file(Some(s("+x")))],
+        more: 3,
+    }
+}
+
+pub fn an_account() -> Account {
+    account(AccountKind::Codex, Budget::Left, Starts::Ask, true)
+}
+
+pub fn full_task() -> Task {
+    task(full_design(), vec![phase(), full_phase()], vec![request()])
+}
+
+pub fn log() -> Vec<LogLine> {
+    vec![log_line(LogKind::Said)]
+}

@@ -5,7 +5,7 @@ use http_body_util::{BodyExt, Full, Limited};
 use hyper::{Method, Request, StatusCode, client::conn::http1, header};
 use hyper_util::rt::TokioIo;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::{
     net::TcpStream,
     time::{Instant, sleep, timeout},
@@ -13,15 +13,18 @@ use tokio::{
 
 use crate::{
     RunFile,
-    proof::{NONCE, PROOF, holds},
+    proof::{CALL, NONCE, PROOF, Question},
     secret::random,
 };
 
 /// Why the Host did not do something, in words for the model.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Failure {
-    /// The token does not work any more, so nothing ever will again.
-    Ended,
+    /// The token does not work any more, so nothing ever will again. `perhaps_done` if the
+    /// answer to an earlier attempt got lost and the Host does not know it either.
+    Ended {
+        perhaps_done: bool,
+    },
     Refused(String),
     /// `perhaps_done` if a request was sent and its answer got lost.
     Unreachable {
@@ -65,27 +68,32 @@ impl Link {
 
     pub async fn tools(&self) -> Result<Vec<Value>, Failure> {
         let listed: Listed = self
-            .ask(Method::GET, "/worker/tools", String::new())
+            .ask(Method::GET, "/worker/tools", None, String::new())
             .await?;
         Ok(listed.tools)
     }
 
     pub async fn call(&self, tool: &str, arguments: &Value) -> Result<Said, Failure> {
         // The same ID on every attempt, so the Host can recognize a repeat.
-        let body = json!({ "callId": random::<16>(), "arguments": arguments });
+        let call = random::<16>();
         let path = format!("/worker/tools/{tool}");
-        self.ask(Method::POST, &path, body.to_string()).await
+        self.ask(Method::POST, &path, Some(&call), arguments.to_string())
+            .await
     }
 
     async fn ask<T: for<'a> Deserialize<'a>>(
         &self,
         method: Method,
         path: &str,
+        call: Option<&str>,
         body: String,
     ) -> Result<T, Failure> {
-        let (status, answer) = self.persist(method, path, body).await?;
+        let mut perhaps_done = false;
+        let (status, answer) = self
+            .persist(method, path, call, body, &mut perhaps_done)
+            .await?;
         if status == StatusCode::UNAUTHORIZED {
-            return Err(Failure::Ended);
+            return Err(Failure::Ended { perhaps_done });
         }
         if status.is_success() {
             let unclear = |_| Failure::Unreachable { perhaps_done: true };
@@ -103,21 +111,24 @@ impl Link {
         &self,
         method: Method,
         path: &str,
+        call: Option<&str>,
         body: String,
+        perhaps_done: &mut bool,
     ) -> Result<(StatusCode, Bytes), Failure> {
         let deadline = Instant::now() + PATIENCE;
-        let mut perhaps_done = false;
         loop {
             // Nothing was sent if this fails.
             if let Ok(stream) = TcpStream::connect(self.run.host).await {
-                let exchange = self.exchange(stream, method.clone(), path, body.clone());
+                let exchange = self.exchange(stream, method.clone(), path, call, body.clone());
                 match timeout(LONGEST_ANSWER, exchange).await {
                     Ok(Ok(answer)) => return Ok(answer),
-                    _ => perhaps_done = method != Method::GET,
+                    _ => *perhaps_done = method != Method::GET,
                 }
             }
             if Instant::now() >= deadline {
-                return Err(Failure::Unreachable { perhaps_done });
+                return Err(Failure::Unreachable {
+                    perhaps_done: *perhaps_done,
+                });
             }
             sleep(Duration::from_millis(250)).await;
         }
@@ -129,18 +140,23 @@ impl Link {
         stream: TcpStream,
         method: Method,
         path: &str,
+        call: Option<&str>,
         body: String,
     ) -> io::Result<(StatusCode, Bytes)> {
-        let nonce = random::<16>();
-        let request = Request::builder()
+        let mut request = Request::builder()
             .method(method)
             .uri(path)
             .header(header::HOST, self.run.host.to_string())
             .header(header::AUTHORIZATION, format!("Bearer {}", self.run.token))
-            .header(NONCE, &nonce)
+            .header(NONCE, random::<16>())
             .header(header::CONTENT_TYPE, "application/json")
             .body(Full::new(Bytes::from(body)))
             .map_err(io::Error::other)?;
+        if let Some(call) = call {
+            let call = header::HeaderValue::from_str(call).map_err(io::Error::other)?;
+            request.headers_mut().insert(CALL, call);
+        }
+        let question = Question::of(&request);
         let (mut sender, connection) = http1::handshake(TokioIo::new(stream))
             .await
             .map_err(io::Error::other)?;
@@ -155,7 +171,9 @@ impl Link {
                 .get(PROOF)
                 .and_then(|proof| proof.to_str().ok());
             let key = &self.run.proof_key;
-            let proven = proof.is_some_and(|p| holds(key, &nonce, head.status, &body, p));
+            let proven = question.zip(proof).is_some_and(|(question, proof)| {
+                question.is_answered(key, head.status, &body, proof)
+            });
             if !proven {
                 return Err(io::Error::other("this is not the Host"));
             }

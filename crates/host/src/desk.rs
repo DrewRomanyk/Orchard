@@ -18,6 +18,30 @@ impl Refusal {
     }
 }
 
+fn unless(outdated: bool) -> Reply<()> {
+    if !outdated {
+        return Ok(());
+    }
+    let message = "This setting has changed since the page showed it. Look at it again.";
+    Err(Refusal::new(Problem::Outdated, message))
+}
+
+impl SetLead {
+    /// Compare in the transaction that makes the change. An old tab must not undo a newer choice.
+    pub fn still_holds(&self, now: Option<&Lead>) -> Reply<()> {
+        let now = now.map(|lead| (&lead.account_id, lead.starts_itself));
+        let was = self.was.as_ref();
+        unless(was.map(|shown| (&shown.account_id, shown.starts_itself)) != now)
+    }
+}
+
+impl SetBudget {
+    /// Compare in the transaction that makes the change.
+    pub fn still_holds(&self, now: Budget) -> Reply<()> {
+        unless(self.was != now)
+    }
+}
+
 /// Declares the operations. Until the parts are joined, one that is not implemented refuses.
 macro_rules! desk {
     ($(#[$note:meta])* trait $desk:ident {
@@ -86,7 +110,7 @@ pub struct Worker {
     pub role: Role,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     Worker,
@@ -96,12 +120,21 @@ pub enum Role {
 desk! {
     /// Everything a run can do. A run that is not active any more is refused with `signed_out`.
     ///
-    /// A change carries `call`, made by the bridge for one tool call. The bridge sends the same
-    /// ID again when it lost the reply, so a repeat must change nothing and answer the same.
+    /// A change carries `call`, made by the bridge for one tool call, which sends the same ID
+    /// again when it lost the reply. So each change stores its answer under `call` in its own
+    /// transaction, and looks there first, before it checks whether the run is active. A repeat
+    /// changes nothing and gets the stored answer.
+    ///
+    /// A bridge that restarted has lost its IDs, so repeats are also recognized by content:
+    /// a save with the files and handled messages of the last save is that save, equal evidence
+    /// on one save is one, and a run asks or finishes once.
     trait WorkerDesk {
         /// The run behind a token, by the SHA-256 of the token in lowercase hex. `None` once it
         /// ended.
         admitted(token_hash: &str) -> Option<Worker>;
+        /// What this call of this run was answered, also after the run ended. The Host asks only
+        /// then, when no change can still be on its way.
+        receipt(token_hash: &str, call: &str) -> Option<Receipt>;
 
         brief(worker: &Worker) -> Brief;
         take_messages(worker: &Worker) -> Digest;
@@ -119,6 +152,15 @@ desk! {
         /// Saves the Lead's notes and ends the run in the same step.
         finish(worker: &Worker, call: &str, finish: Finish) -> Saved;
     }
+}
+
+/// The stored answer of a change.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Receipt {
+    pub role: Role,
+    pub tool: String,
+    /// What the operation returned, as JSON.
+    pub answer: serde_json::Value,
 }
 
 /// What a tool answers. Absent values are left out.
@@ -179,11 +221,17 @@ told! {
         design: ApprovedDesign,
     }
 
+    #[derive(Deserialize)]
     struct Saved { save: i64, commit: String, }
+    #[derive(Deserialize)]
     struct FeedbackKept { feedback_id: Id, }
+    #[derive(Deserialize)]
     struct Asked { request_id: Id, with: With, }
+    #[derive(Deserialize)]
     struct Attached { commit: String, }
+    #[derive(Deserialize)]
     struct Proposed { result_id: Id, commit: String, }
+    #[derive(Deserialize)]
     struct Settled { request_id: Id, state: HelpState, with: With, }
 }
 

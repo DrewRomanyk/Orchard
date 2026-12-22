@@ -31,6 +31,7 @@ use crate::{
     Door, Feed, Files, HostKey, Limits,
     desk::{OwnerDesk, WorkerDesk},
     guard, owner,
+    turns::Turns,
     types::{Problem, Refusal},
     worker,
 };
@@ -81,6 +82,7 @@ pub(crate) struct App<D> {
     pub limits: Arc<Limits>,
     pub streams: Arc<Semaphore>,
     pub key: HostKey,
+    pub turns: Arc<Turns>,
     /// Each change in progress holds a receiver of this.
     pub changes: watch::Sender<()>,
     /// True once the Host stops.
@@ -98,6 +100,7 @@ impl<D> Clone for App<D> {
             limits: self.limits.clone(),
             streams: self.streams.clone(),
             key: self.key.clone(),
+            turns: self.turns.clone(),
             changes: self.changes.clone(),
             stopping: self.stopping.clone(),
             port: self.port,
@@ -185,6 +188,7 @@ impl<D: OwnerDesk + WorkerDesk> Host<D> {
             streams: Arc::new(Semaphore::new(limits.event_streams)),
             limits: Arc::new(limits),
             key: settings.key,
+            turns: Arc::default(),
             changes: watch::Sender::new(()),
             stopping,
             port: doors.v4.local_addr()?.port(),
