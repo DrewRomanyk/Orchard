@@ -1,10 +1,12 @@
 use std::{
     env, fs,
     path::{Path, PathBuf},
+    process::{Command, Stdio},
 };
 
 use crate::{
-    error::{Result, refused},
+    error::{Result, failed, refused},
+    group::spawning,
     run::Launch,
 };
 
@@ -60,6 +62,34 @@ impl CheckRoom {
             folder: self.copy.clone(),
             stdin: None,
         })
+    }
+
+    /// Copies downloads the owner prepared for this project into the output folder, unless it has
+    /// some. For tools like `uv` that cannot use a cache they may not write to. Checks change
+    /// only the copy. `prepared` is laid out like `~/.cache`. Keep it small: it is copied for
+    /// every phase.
+    pub fn use_prepared(&self, prepared: &Path) -> Result<()> {
+        let cache = self.output.join("cache");
+        if fs::symlink_metadata(&cache).is_ok() {
+            return Ok(());
+        }
+        let new = self.output.join("cache.new");
+        if fs::symlink_metadata(&new).is_ok() {
+            fs::remove_dir_all(&new)?;
+        }
+        let mut command = Command::new("/bin/cp");
+        // Shares the blocks on disk where the file system can.
+        command.arg(if cfg!(target_os = "macos") {
+            "-cR"
+        } else {
+            "-R"
+        });
+        command.arg(prepared).arg(&new).env_clear();
+        let output = command.stdin(Stdio::null()).stdout(Stdio::null());
+        if !spawning(output)?.wait()?.success() {
+            return failed("The prepared downloads could not be copied");
+        }
+        Ok(fs::rename(new, cache)?)
     }
 
     fn sandboxed(&self, program: &Path, args: &[String]) -> Result<Vec<String>> {

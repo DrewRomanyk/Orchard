@@ -438,6 +438,25 @@ fn run_checks_works_in_the_room() {
     outsider.wait().unwrap();
 }
 
+#[test]
+fn prepared_downloads_are_copied_once_and_stay_as_they_are() {
+    let room = Room::new();
+    let prepared = room.desk.root().join("prepared");
+    fs::create_dir_all(prepared.join("uv")).unwrap();
+    fs::write(prepared.join("uv/wheel"), "original").unwrap();
+    // A copy cut short by a crash is made again.
+    fs::create_dir(room.room.output.join("cache.new")).unwrap();
+    room.room.use_prepared(&prepared).unwrap();
+    assert!(room.sh("cat \"$XDG_CACHE_HOME/uv/wheel\" && echo x > \"$XDG_CACHE_HOME/uv/wheel\""));
+    room.room.use_prepared(&prepared).unwrap();
+    let kept = room.room.output.join("cache/uv/wheel");
+    assert_eq!(fs::read_to_string(kept).unwrap(), "x\n");
+    assert_eq!(
+        fs::read_to_string(prepared.join("uv/wheel")).unwrap(),
+        "original"
+    );
+}
+
 /// The package comes from the downloads on this computer, which these tests needed as well.
 #[test]
 fn a_rust_project_uses_packages_downloaded_before() {
