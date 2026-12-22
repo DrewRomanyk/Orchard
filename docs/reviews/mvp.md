@@ -51,3 +51,12 @@ Verdict: hold joining until four issues are fixed. Astra checked correctness, pr
 | A restarted bridge forgets call IDs, so a repeated save counted twice | Must fix | Repeats are recognized by content: the same files are the same save, and asking or finishing happens once per run |
 | Lead and budget settings from an old tab could overwrite newer ones | Must fix | Both name the setting that was on screen |
 | Errors without the request's ID, tools still listed after the end, a limit missing from a published schema | Fix soon | Corrected |
+
+## Runner by Neon (gemini-4-neon, high), at `16f2432`
+
+Verdict: request changes. Seventeen findings, seven of them blocking, most reproduced on this Mac. All accepted.
+
+- **Check sandbox:** checked code could read what is typed in Drew's open terminals and write to them. It could also leave data in shared memory for a later check.
+- **Git:** accepting a result could run one command set in Drew's own repository configuration. Work in a replaced or unreadable submodule, or in a repository created inside a parent folder, could be deleted without being named. A rename that only changes case was lost.
+- **Tools:** Claude Code's commands could read the home folder, although our own notes said they could not. A denied action in Antigravity counted as finished if the agent had said anything before. A project could point Antigravity's rule files at private files through links.
+- **Sound:** no way was found to make the Host run code through the worker's folder. The save steps, the guard, the network block and the Codex limits held.
