@@ -27,7 +27,7 @@ Drew made the Lead (Claude Opus 5.6) project lead for the night and authorized c
 
 ## Done
 
-- **Host and the join, merged 01:20 at `0e38f04`. The full check passes with 386 Rust tests.** All seven steps work over real HTTP and in a browser with stand-in agents. The Host was killed at 33 points without losing or repeating anything. See [decision 005](decisions/005-join.md).
+- **Host and the join, merged 01:08 at `0e38f04`. The full check passes with 386 Rust tests.** All seven steps work over real HTTP and in a browser with stand-in agents. The Host was killed at 33 points without losing or repeating anything. See [decision 005](decisions/005-join.md).
 - Store and core, merged 00:40 after [Astra's review](reviews/mvp.md#store-and-core-by-astra-gpt-63-astra-high-at-3fb856f). All six blockers fixed. 247 rules broken on purpose, each caught.
 - Web client, merged 00:20 after [Astra's review](reviews/mvp.md#web-client-by-astra-gpt-63-astra-high-at-7aface0). All findings fixed. Tested against a mock, apart from sign-in and the event stream.
 - Runner and agent adapters, merged 00:15 after [Neon's review](reviews/mvp.md#runner-by-neon-gemini-4-neon-high-at-16f2432). Small real runs passed with Codex and Antigravity, through Orchard's own tools. No Claude Code run.
@@ -42,8 +42,12 @@ The builders are finished. All their branches are merged into `next`.
 
 1. Done: the demo works in a browser. Screenshots are in `.local/morning`.
 2. Done: the [first real run](reviews/first-real-run.md) with Codex as the worker and Antigravity as Lead and verifier. It worked, and it found a real bug.
-3. Running since 01:30: the final council on the joined program. Neon tries to break in, Astra checks correctness and experience. The Host builder fixes what the real run showed.
+3. Running since 01:20: the final council on the joined program. Neon tries to break in, Astra checks correctness and experience. The Host builder fixes what the real run showed.
 4. Fix what they find. Finish this file.
+
+The council's T3 threads are "Final council · try to break in (Neon)" and "Final council · correctness and experience (Astra)". The fixes from the real run are on `mvp/host`, in the thread "Host · HTTP, sign-in, MCP bridge, then the join".
+
+Housekeeping: the Lead deleted its own scratch copies and the finished builders' compiled output to free 21 GB. The review worktrees with their evidence are still there.
 
 **Interruptions:** some hours were lost. No work was.
 
