@@ -5,7 +5,9 @@ use std::{
     time::Duration,
 };
 
-use super::{Branch, Commit, FETCH, Git, Project, plain::all_plain, swap_reference};
+use super::{
+    Branch, Commit, FETCH, Git, Name, Project, plain::all_plain, read_reference, swap_reference,
+};
 use crate::{
     error::{Error, Result, refused},
     text::plain,
@@ -13,6 +15,22 @@ use crate::{
 
 /// A repository can be large, or made to never finish.
 const FETCHING: Duration = Duration::from_secs(600);
+
+/// Where Orchard's branches are. A branch of this very name leaves no room for them.
+const OURS: &str = "refs/heads/orchard";
+/// The start of the names that work even then. See [`Branch::beside`].
+const BESIDE: &str = "refs/heads/orchard-";
+const BLOCKED: &str = "The repository has a branch named orchard, so git cannot add Orchard's own \
+                       branches, which start with \"orchard/\". Give that branch another name.";
+
+impl Branch {
+    /// Another name for one accepted result, for when something is in the way of the branch
+    /// itself. Nothing else gets this name, and it needs no folder `orchard`.
+    #[must_use]
+    pub fn beside(&self, result: &Name) -> Self {
+        Self(format!("{}-{}", self.0.replace('/', "-"), result.as_str()))
+    }
+}
 
 /// The folder the owner chose. Without `confirmed` its repository must be inside it.
 #[derive(Debug, Clone, Copy)]
@@ -104,17 +122,23 @@ impl Repository {
             "refs/heads/orchard",
             "worktrees",
         ];
-        let ours = self.git.join("refs/heads/orchard");
-        if fs::symlink_metadata(ours).is_ok_and(|facts| facts.is_file()) {
-            return refused(
-                "The repository has a branch named orchard, so git cannot add Orchard's own \
-                 branches, which start with \"orchard/\". Rename that branch first.",
-            );
+        let ours = fs::symlink_metadata(self.git.join(OURS));
+        let blocked = ours.is_ok_and(|facts| facts.is_file());
+        if blocked && !reference.starts_with(BESIDE) {
+            return refused(BLOCKED);
+        }
+        let folders = folders.iter().filter(|part| !blocked || **part != OURS);
+        if fs::symlink_metadata(self.git.join(reference)).is_ok_and(|facts| facts.is_dir()) {
+            return refused(format!(
+                "Your repository has other branches whose names start with \"{}/\", and git \
+                 cannot have both. Give those another name.",
+                reference.trim_start_matches("refs/heads/")
+            ));
         }
         let files = ["HEAD", "packed-refs", "shallow"];
         let above = Path::new(reference).ancestors().skip(1);
         let above = above.filter(|part| part.starts_with("refs"));
-        let folders = folders.iter().map(Path::new).chain(above);
+        let folders = folders.map(Path::new).chain(above);
         let files = files.iter().chain([&reference]).map(Path::new);
         let parts = folders.map(|f| (f, true)).chain(files.map(|f| (f, false)));
         for (part, is_folder) in parts {
@@ -155,6 +179,29 @@ impl Repository {
         }
         Ok(false)
     }
+}
+
+/// Says what is there, so that the owner can find it. Deleting it could lose somebody's commits.
+fn in_the_way(name: &str, at: &Commit, before: Option<&Commit>) -> Result<()> {
+    let at = short(at);
+    let found = match before {
+        None => format!(
+            "Your repository already has a branch {name}, at commit {at}, and Orchard did not \
+             put it there."
+        ),
+        Some(before) => format!(
+            "Somebody changed the branch {name} in your repository: it is at commit {at} now, \
+             and Orchard left it at {}.",
+            short(before)
+        ),
+    };
+    refused(format!(
+        "{found} Orchard leaves it as it is. Give that branch another name to keep its commits."
+    ))
+}
+
+fn short(commit: &Commit) -> &str {
+    commit.as_str().get(..12).unwrap_or(commit.as_str())
 }
 
 pub(super) fn not_its_own(path: &Path, git: &Path) -> Result<()> {
@@ -230,8 +277,8 @@ impl Project {
     }
 
     /// Adds an accepted commit to the owner's repository as Orchard's branch and touches nothing
-    /// else there. `before` is the commit Orchard put there last time, if any. The branch moves
-    /// only if it still holds that commit. Safe to repeat.
+    /// else there. `before` is the commit Orchard put there last time, if any. A branch that is
+    /// there moves only from that commit. One that is gone is made again. Safe to repeat.
     pub fn accept<'a>(
         &self,
         owner: impl Into<Chosen<'a>>,
@@ -239,15 +286,27 @@ impl Project {
         commit: &Commit,
         before: Option<&Commit>,
     ) -> Result<()> {
-        let owner = Repository::chosen(owner.into(), &branch.reference())?;
+        let reference = branch.reference();
+        let owner = Repository::chosen(owner.into(), &reference)?;
         let name = branch.as_str();
-        if owner.checked_out(branch)? {
-            return refused(format!(
-                "{name} is checked out in your repository. Switch to another branch there first."
-            ));
-        }
-        let moved = self.beside(&owner, |window| {
+        let added = self.beside(&owner, |window| {
             let git = || Git::at(window);
+            let at = read_reference(git(), &reference)?;
+            if at.as_ref() == Some(commit) {
+                return Ok(());
+            }
+            if owner.checked_out(branch)? {
+                return refused(format!(
+                    "{name} is checked out in your repository, and moving it would change what \
+                     you work on. Switch to another branch there first."
+                ));
+            }
+            if let Some(at) = at.as_ref().filter(|at| Some(*at) != before) {
+                return in_the_way(name, at, before);
+            }
+            if !reference.starts_with(BESIDE) && read_reference(git(), OURS)?.is_some() {
+                return refused(BLOCKED);
+            }
             let has = git()
                 .args(["cat-file", "-e", commit.as_str()])
                 .output(b"")?;
@@ -259,15 +318,11 @@ impl Project {
                     .arg(commit.as_str());
                 given.run_within(FETCHING, b"")?;
             }
-            swap_reference(git, &branch.reference(), before, commit)
+            swap_reference(git, &reference, at.as_ref(), commit)
         });
-        match moved {
-            Err(Error::Moved(Some(_))) => refused(format!(
-                "Your repository already has a branch {name} that Orchard did not put there, \
-                 or that changed since. Rename or delete it, then accept again."
-            )),
-            Err(Error::Moved(None)) => refused(format!(
-                "The branch {name} that Orchard added earlier is gone from your repository."
+        match added {
+            Err(Error::Moved(_)) => refused(format!(
+                "Somebody changed {name} in your repository at the same moment."
             )),
             other => other,
         }

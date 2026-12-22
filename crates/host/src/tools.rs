@@ -33,6 +33,18 @@ const WORKER: &[Role] = &[Role::Worker];
 const LEAD: &[Role] = &[Role::Lead];
 const NOTHING: &str = r#"{"type":"object","additionalProperties":false}"#;
 
+/// A Lead's folder holds only its notes, and nothing checks those.
+const LEAD_SAVES: &str = "Save the notes in your folder and mark messages as handled, both or \
+    neither. Call this when you learned something that the next Lead needs, because it continues \
+    from the last save. Orchard makes the commit and does nothing else with it. Your run continues.";
+
+/// Fields that a call may have and that Orchard does nothing with, so no model is told about them.
+const IGNORED: [(&str, &str); 3] = [
+    ("/properties", "textFormat"),
+    ("/properties", "presentation"),
+    ("/properties/designRef/properties", "revision"),
+];
+
 macro_rules! contract {
     ($path:literal) => {
         include_str!(concat!("../../../contracts/", $path))
@@ -195,12 +207,20 @@ impl Tool {
     }
 
     /// As MCP describes a tool.
-    pub fn listed(self) -> Value {
+    pub fn listed(self, role: Role) -> Value {
         let about = self.about();
-        let schema = schema::for_a_model(&self.contract());
+        let description = match (self, role) {
+            (Self::SaveProgress, Role::Lead) => LEAD_SAVES,
+            _ => about.description,
+        };
+        let mut schema = schema::for_a_model(&self.contract());
+        for (place, field) in IGNORED {
+            let fields = schema.pointer_mut(place).and_then(Value::as_object_mut);
+            fields.map(|fields| fields.remove(field));
+        }
         json!({
             "name": about.name,
-            "description": format!("{}{}", about.description, limits(&schema)),
+            "description": format!("{description}{}", limits(&schema)),
             "inputSchema": schema,
         })
     }
@@ -274,7 +294,7 @@ mod tests {
     #[test]
     fn a_listed_schema_is_one_that_model_providers_accept() {
         for tool in Tool::ALL {
-            let listed = tool.listed();
+            let listed = tool.listed(Role::Worker);
             let schema = &listed["inputSchema"];
             for keyword in ["allOf", "anyOf", "oneOf", "$defs", "dependentRequired"] {
                 assert!(schema.get(keyword).is_none(), "{} {keyword}", tool.name());
@@ -290,7 +310,12 @@ mod tests {
 
     #[test]
     fn the_description_says_how_long_a_text_may_be() {
-        let said = |tool: Tool| tool.listed()["description"].as_str().unwrap().to_owned();
+        let said = |tool: Tool| {
+            tool.listed(Role::Worker)["description"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
         let finish = said(Tool::FinishPhase);
         let texts = "At most 1200 characters: each entry of `gaps`, `summary`.";
         assert!(finish.contains(texts), "{finish}");
@@ -299,6 +324,43 @@ mod tests {
             let long = tool.contract().to_string().contains("\"maxLength\":1200");
             assert_eq!(said(tool).contains("At most 1200"), long, "{}", tool.name());
         }
+    }
+
+    #[test]
+    fn a_question_has_a_line_for_every_field_and_none_for_one_that_is_ignored() {
+        let listed = Tool::RequestHelp.listed(Role::Worker);
+        let schema = &listed["inputSchema"];
+        let fields = schema["properties"].as_object().unwrap();
+        for (name, field) in fields {
+            let line = field["description"].as_str().unwrap_or_default();
+            assert!((10..=160).contains(&line.len()), "{name}: {line}");
+        }
+        for ignored in ["textFormat", "presentation"] {
+            assert!(!fields.contains_key(ignored), "{ignored}");
+        }
+        let design = &fields["designRef"];
+        assert_eq!(design["required"], json!(["artifactRef"]));
+        assert_eq!(design["properties"].as_object().unwrap().len(), 1);
+        // An agent that still sends them is heard all the same.
+        let mut asked: Value =
+            serde_json::from_str(contract!("request-help/decision.json")).unwrap();
+        assert!(asked["presentation"].is_object());
+        asked["textFormat"] = "markdown".into();
+        assert_eq!(schema::check(&Tool::RequestHelp.contract(), &asked), Ok(()));
+        asked["designRef"] = json!({ "artifactRef": "inbox-design" });
+        assert_eq!(schema::check(&Tool::RequestHelp.contract(), &asked), Ok(()));
+    }
+
+    #[test]
+    fn a_lead_is_not_told_that_its_notes_are_checked() {
+        let said = |role| Tool::SaveProgress.listed(role)["description"].to_string();
+        assert!(said(Role::Worker).contains("runs the project's checks"));
+        assert!(
+            !said(Role::Lead).contains("project's checks"),
+            "{}",
+            said(Role::Lead)
+        );
+        assert!(said(Role::Lead).contains("notes"));
     }
 
     /// The conditions left out of the listed schema have to be in the description.

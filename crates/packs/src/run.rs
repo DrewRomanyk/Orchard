@@ -44,6 +44,12 @@ pub struct Job<'a> {
     pub stop: &'a AtomicBool,
 }
 
+impl Job<'_> {
+    /// How long [`Extension::run`] waits for a program that was asked to end. A wrapper may first
+    /// have to end what the program left running. See [`Extension::run_with_patience`].
+    pub const PATIENCE: Duration = Duration::from_secs(25);
+}
+
 /// One thing the extension saw, about an item and a revision the Host asked for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
@@ -124,8 +130,19 @@ impl Extension {
         job: &Job<'_>,
         progress: &mut dyn FnMut(&Report),
     ) -> Result<Observation, Problem> {
+        self.run_with_patience(job, Job::PATIENCE, progress)
+    }
+
+    /// The same for a wrapper that needs another time to end. After `patience` the whole group is
+    /// killed, and then nobody ends what only the wrapper knew.
+    pub fn run_with_patience(
+        &self,
+        job: &Job<'_>,
+        patience: Duration,
+        progress: &mut dyn FnMut(&Report),
+    ) -> Result<Observation, Problem> {
         let mut log = Log::default();
-        let outcome = self.watch(job, progress, &mut log);
+        let outcome = self.watch(job, patience, progress, &mut log);
         let log = log.into_text();
         match outcome {
             Ok(reports) => Ok(Observation { reports, log }),
@@ -136,10 +153,11 @@ impl Extension {
     fn watch(
         &self,
         job: &Job<'_>,
+        patience: Duration,
         progress: &mut dyn FnMut(&Report),
         log: &mut Log,
     ) -> Result<Vec<Report>, Why> {
-        let (mut group, output) = self.start(job).map_err(Why::NotStarted)?;
+        let (mut group, output) = self.start(job, patience).map_err(Why::NotStarted)?;
         let mut reports = Reports::new(self, job.request, progress);
         let deadline = Instant::now() + self.time_limit;
         let mut early = None;
@@ -159,7 +177,13 @@ impl Extension {
                 }
             };
         }
-        let ending = match (early, group.end()) {
+        // Only a run that has failed is asked to end, so only its log still counts.
+        let ended = group.end(&mut || match output.recv_timeout(TICK) {
+            Ok(Chunk::Log(bytes)) => log.add(&bytes),
+            Ok(Chunk::Out(_)) | Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => thread::sleep(TICK),
+        });
+        let ending = match (early, ended) {
             (Some(why), _) => Err(why),
             (None, Ok(status)) if status.success() => Ok(()),
             (None, Ok(status)) => Err(Why::Crashed(status.to_string())),
@@ -169,7 +193,7 @@ impl Extension {
         reports.finish()
     }
 
-    fn start(&self, job: &Job<'_>) -> Result<(Group, Receiver<Chunk>), String> {
+    fn start(&self, job: &Job<'_>, patience: Duration) -> Result<(Group, Receiver<Chunk>), String> {
         ensure(cfg!(unix), || {
             "extensions run only on macOS and Linux so far".into()
         })?;
@@ -190,6 +214,7 @@ impl Extension {
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped()),
+            patience,
         )
         .map_err(|error| format!("{}: {error}", program[0].to_string_lossy()))?;
 

@@ -79,15 +79,25 @@ fn the_packs_in_this_repository_load() {
             "engineering/council-review"
         ]
     );
-    for name in ["engineering/decide-a-design", "engineering/council-review"] {
-        let workflow = engineering.snapshot(name).unwrap().workflow;
-        assert!(workflow.phases.iter().all(|p| p.read_only), "{name}");
-    }
-    // The council skill tells its reader to organize reviewers, so no reviewer gets it.
     let council = engineering.snapshot("engineering/council-review").unwrap();
     for phase in council.workflow.phases {
+        assert!(phase.read_only, "{}", phase.name);
+        // The council skill tells its reader to organize reviewers, so no reviewer gets it.
         let organizes = phase.skills.iter().any(|skill| skill == "council");
         assert_eq!(organizes, phase.name == "Resolve", "{}", phase.name);
+        // Neither reviewer may see what the other one said.
+        let evidence = Some(vec!["Check the evidence".to_owned()]);
+        let reviews = phase.name.starts_with("Challenge");
+        let expected = if reviews { evidence } else { None };
+        assert_eq!(phase.earlier_results, expected, "{}", phase.name);
+    }
+    let decide = engineering.snapshot("engineering/decide-a-design").unwrap();
+    for phase in decide.workflow.phases {
+        let last = phase.name == "Recommend";
+        assert_eq!(phase.read_only, !last, "{}", phase.name);
+        // The design skill tells its reader to recommend one option, which is for the last phase.
+        let picks = phase.skills.iter().any(|skill| skill == "design");
+        assert_eq!(picks, last, "{}", phase.name);
     }
     assert_eq!(engineering.lead_skill(), None);
     let lead = orchard.lead_skill().unwrap();
@@ -317,6 +327,39 @@ fn a_workflow_names_things_once() {
 }
 
 #[test]
+fn a_phase_can_only_wait_for_results_that_come_before_it() {
+    let phases = |third: Value| {
+        let phase = |name: &str, wanted: Value| {
+            let mut phase = json!({"name": name, "purpose": "Do it.", "readOnly": true,
+                "skills": [], "proof": "It is done."});
+            if !wanted.is_null() {
+                phase["earlierResults"] = wanted;
+            }
+            phase
+        };
+        json!({"phases": [phase("A", Value::Null), phase("B", json!([])), phase("C", third),
+            phase("D", Value::Null)]})
+    };
+    for wrong in ["C", "D", "a", "Absent"] {
+        let why = refusal(wrong, |pack| {
+            change(pack, RECIPE, &phases(json!([wrong])));
+        });
+        assert!(why.contains("not an earlier phase"), "{wrong}: {why}");
+    }
+    let folder = example();
+    let pack = folder.path().join("pack");
+    change(&pack, RECIPE, &phases(json!(["B", "A"])));
+    let loaded = Pack::load(&pack).unwrap();
+    let snapshot = loaded.snapshot("example/describe-a-release").unwrap();
+    let saved = serde_json::to_value(&snapshot).unwrap();
+    let phases = saved["workflow"]["phases"].as_array().unwrap();
+    assert_eq!(phases[0].get("earlierResults"), None);
+    assert_eq!(phases[1]["earlierResults"], json!([]));
+    assert_eq!(phases[2]["earlierResults"], json!(["B", "A"]));
+    assert_eq!(serde_json::from_value::<Snapshot>(saved).unwrap(), snapshot);
+}
+
+#[test]
 fn a_design_has_each_protected_section_written_one_way() {
     const GOOD: &str = "## Outcome\n## Acceptance\n## Scope\n## Anything else\n";
     for (text, expected) in [
@@ -334,6 +377,23 @@ fn a_design_has_each_protected_section_written_one_way() {
         // Markdown joins the lines above into one title.
         (format!("{GOOD}\nPersonal\ndata\n---\n"), "underlined"),
         (GOOD.replace("## Scope", "Scope\n="), "underlined"),
+        (format!("{GOOD}> Money\n> ---\n"), "underlined"),
+        (format!("{GOOD}- Money\n  ===\n"), "underlined"),
+        (format!("{GOOD}> ## Money\n"), "must be written"),
+        (format!("{GOOD}- ## Outcome\n"), "must be written"),
+        (format!("{GOOD}2. > * # Scope\n"), "must be written"),
+        (format!("{GOOD}## **Money**\n"), "must be written"),
+        (format!("{GOOD}## Outcome:\n"), "must be written"),
+        (format!("{GOOD}- ```\n"), "code block"),
+        (format!("{GOOD}<!--\n## Money\n-->\n"), "HTML"),
+        (GOOD.replace("## Scope", "<!--\n## Scope\n-->"), "HTML"),
+        (format!("{GOOD}<details>\n"), "HTML"),
+        (format!("{GOOD}<h2>Money</h2>\n"), "HTML"),
+        (
+            format!("---\ntitle: A plan\n---\n{GOOD}"),
+            "starts with ---",
+        ),
+        (format!("---\n{GOOD}---\n"), "starts with ---"),
     ] {
         let why = refusal(expected, |pack| {
             fs::write(pack.join(DESIGN), &text).unwrap()
@@ -342,8 +402,10 @@ fn a_design_has_each_protected_section_written_one_way() {
     }
     let folder = example();
     let pack = folder.path().join("pack");
-    let fine =
-        format!("---\n{GOOD}Money is not involved.\n\n---\n\n| a | b |\n|---|---|\n- Money\n");
+    let fine = format!(
+        "{GOOD}Money is < 5 and not involved.\n\n---\n---\n\n***\n---\n\n> ---\n> ---\n\n\
+         | a | b |\n|---|---|\n- Money\n\n## Out of scope\n"
+    );
     fs::write(pack.join(DESIGN), fine).unwrap();
     Pack::load(&pack).unwrap();
 }

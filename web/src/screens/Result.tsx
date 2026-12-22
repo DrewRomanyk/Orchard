@@ -1,6 +1,6 @@
 import { useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { Check, Phase, PhaseResult, Project, ResultDecision, Task } from "../api/types.ts";
+import type { Check, Phase, PhaseResult, Project, ResultDecision, SeenCheck, Task } from "../api/types.ts";
 import { Inert, Said } from "../text/Text.tsx";
 import { Act, Field, OldWords, Quote, When } from "../ui/parts.tsx";
 import { same, useConfirmed, useShown } from "../ui/shown.ts";
@@ -86,7 +86,7 @@ function Decided({ result, phase }: { result: PhaseResult; phase: Phase }) {
   );
 }
 
-type States = ResultDecision["checks"];
+type States = SeenCheck[];
 
 function checksChanged(was: States, now: States): string {
   const names = [...new Set([...was, ...now].map((c) => c.name))];

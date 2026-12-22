@@ -72,7 +72,13 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("PhaseResult", [vec![json(&result(None))], decided].concat());
     let deliveries = |state| {
         let why = (state == DeliveryState::Failed).then(|| "The folder is not there.".into());
-        json(&Delivery { state, why })
+        let failed = why.is_some();
+        json(&Delivery {
+            state,
+            branch: "orchard/task-build".into(),
+            why,
+            other_name: failed.then(|| "orchard-task-build-r1".into()),
+        })
     };
     add("Delivery", all(DeliveryState::ALL, deliveries));
     add("Message", full_phase().waiting.iter().map(json).collect());
@@ -222,7 +228,7 @@ fn the_host_sends_what_the_client_expects() {
         .keys()
         .filter(|n| !covered.contains(n.as_str()))
         .collect();
-    assert_eq!(missing, ["Command"], "Add samples for these");
+    assert_eq!(missing, ["Command", "Receiver"], "Add samples for these");
 }
 
 #[test]
@@ -245,6 +251,10 @@ fn the_host_reads_what_the_client_sends() {
             "Reopen" => reads::<Reopen>(name, &body, required),
             "ResultDecision" => reads::<ResultDecision>(name, &body, required),
             "Answer" => reads::<Answer>(name, &body, required),
+            "Note" => reads::<Note>(name, &body, required),
+            "AddBranch" => reads::<AddBranch>(name, &body, required),
+            "RunChecks" => reads::<RunChecks>(name, &body, required),
+            "SeenCheck" => reads::<CheckShown>(name, &body, required),
             "AskLead" => reads::<AskLead>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),
             other => panic!("{other} is not read"),

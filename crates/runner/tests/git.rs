@@ -590,7 +590,7 @@ fn the_owners_repository_is_only_read_until_accept_and_then_gains_one_branch() {
             base.as_str(),
         ],
     );
-    assert!(refused(accept(&saved, Some(&next))).contains("did not put there"));
+    assert!(refused(accept(&saved, Some(&next))).contains("Somebody changed"));
     assert_eq!(
         git(owner, &["rev-parse", "orchard/task-1-build"]).trim(),
         base.as_str()

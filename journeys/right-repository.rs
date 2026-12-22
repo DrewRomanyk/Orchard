@@ -129,11 +129,8 @@ fn a_folder_that_leads_elsewhere_now_gets_and_gives_nothing() {
             host.accept(task, BUILD, false);
         } else {
             let view = host.task(task);
-            let path = format!("/api/phases/{}/branch", text(&phase(&view, BUILD)["id"]));
-            host.tap(
-                &path,
-                &json!({ "resultId": phase(&view, BUILD)["result"]["id"] }),
-            );
+            let (path, body) = retry(&view, "branch");
+            host.tap(&path, &body);
         }
         let view = host.task(task);
         let delivery = &phase(&view, BUILD)["delivery"];
@@ -159,11 +156,8 @@ fn a_folder_that_leads_elsewhere_now_gets_and_gives_nothing() {
 
     // Put back, everything goes on. Orchard's own copy never saw the other repository.
     let view = host.task(task);
-    let path = format!("/api/phases/{}/branch", text(&phase(&view, BUILD)["id"]));
-    let given = host.tap(
-        &path,
-        &json!({ "resultId": phase(&view, BUILD)["result"]["id"] }),
-    );
+    let (path, body) = retry(&view, "branch");
+    let given = host.tap(&path, &body);
     assert_eq!(phase(&given, BUILD)["delivery"]["state"], "delivered");
     let foreign = git(&other, &["rev-parse", "main"]);
     let copies = fs::read_dir(place.data().join("private/projects")).unwrap();

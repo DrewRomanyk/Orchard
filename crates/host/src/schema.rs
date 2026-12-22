@@ -260,7 +260,7 @@ mod tests {
         assert_eq!(check(&help, &failure), Ok(()));
         let options = decision["options"].as_array().unwrap();
         for change in [
-            json!({"designRef": {"artifactRef": "design"}}),
+            json!({"designRef": {"revision": "r7"}}),
             json!({"designRef": {"artifactRef": "https://example.org", "revision": "r7"}}),
             json!({"textFormat": "html"}),
             json!({"presentation": {"format": "a2ui", "artifactRef": "a", "action": "approve"}}),

@@ -173,7 +173,7 @@ fn a_task_goes_through_all_seven_steps_beside_another_one() {
     assert_eq!(question["original"]["ask"], "Which time counts?");
 
     // The owner answers. That starts nothing either.
-    let (path, body) = answer(question);
+    let (path, body) = answer(&task, question);
     let mut outdated = body.clone();
     outdated["version"] = 1.into();
     assert_eq!(orchard.refused(&path, &outdated).0, 409);
@@ -250,10 +250,8 @@ fn a_task_goes_through_all_seven_steps_beside_another_one() {
     let task = orchard.until_status(quiet, "Review", "result");
     // A note after a result makes it outdated, because the result does not know about it.
     let review = phase(&task, "Review");
-    let path = format!("/api/phases/{}/notes", text(&review["id"]));
-    let note = json!({
-        "text": "Look at alarms.", "publication": 1, "outdates": review["result"]["id"],
-    });
+    let (path, note) = note(&task, "Review", "Look at alarms.");
+    assert_eq!(note["outdates"], review["result"]["id"]);
     let after = orchard.tap(&path, &note);
     assert_eq!(phase(&after, "Review")["status"], "continue");
     let (path, body) = decide(&task, "Review", "accept");
@@ -268,7 +266,7 @@ fn a_task_goes_through_all_seven_steps_beside_another_one() {
         json!({ "phaseId": phase["id"], "number": phase["save"]["number"] })
     });
     let mut reopen = json!({
-        "resultId": implement["result"]["id"], "undoes": [], "closes": [],
+        "resultId": implement["result"]["id"], "publication": 1, "undoes": [], "closes": [],
         "saves": saves, "note": "An alarm has to ring.",
     });
     assert_eq!(orchard.refused(&path, &reopen).0, 409);
@@ -416,14 +414,62 @@ fn the_demo_does_what_the_owner_answered() {
     });
 }
 
-fn demo_after(orchard: &Orchard, option: Option<usize>, own: &Value, code: &str) {
+/// The Lead already answered this one, so the stand-in must not go on as if that still held.
+#[test]
+fn the_demo_heeds_a_corrected_answer_of_the_lead() {
+    std::thread::scope(|scope| {
+        for after_the_work in [false, true] {
+            scope.spawn(move || correct_the_lead(after_the_work));
+        }
+    });
+}
+
+fn correct_the_lead(after_the_work: bool) {
+    let orchard = Orchard::demo();
+    let id = demo_task(&orchard, "Sort timers by their end");
+    let seen = orchard.until(&id, "Implement", |phase| phase["status"] == "continue");
+    let question = seen["requests"][0].clone();
+    assert_eq!(question["answer"]["kind"], "interpretation");
+    let correct = |words: &str| {
+        let task = orchard.task(&id);
+        let (path, mut body) = answer(&task, &task["requests"][0]);
+        body.as_object_mut().unwrap().remove("responseId");
+        body["note"] = words.into();
+        orchard.tap(&path, &body);
+        orchard.until_status(&id, "Implement", "continue");
+        orchard.resume(&id, "Implement");
+        orchard.until_status(&id, "Implement", "result")
+    };
+    if after_the_work {
+        orchard.until_status(&id, "Implement", "continue");
+        orchard.resume(&id, "Implement");
+        let done = orchard.until_status(&id, "Implement", "result");
+        assert_eq!(phase(&done, "Implement")["result"]["gaps"], json!([]));
+    }
+
+    let done = correct("In a file of its own.");
+    let implement = phase(&done, "Implement");
+    let gaps = implement["result"]["gaps"].to_string();
+    assert!(gaps.contains("stand-in"), "{gaps}");
+    let commit = text(&implement["result"]["commit"]);
+    let path = format!("/api/phases/{}/changes?of={commit}", text(&implement["id"]));
+    let changes = orchard.get(&path)["files"].to_string();
+    assert!(changes.contains("tests/sort.test.js"), "{changes}");
+    let done = orchard.until_checked(&id, "Implement");
+    for check in phase(&done, "Implement")["checks"].as_array().unwrap() {
+        assert_eq!(check["state"], "pass", "{check:#}");
+    }
+}
+
+/// The task of the demo with this title, once it is there.
+fn demo_task(orchard: &Orchard, title: &str) -> String {
     let project = || {
         orchard.get("/api/projects")[0]["id"]
             .as_str()
             .map(str::to_owned)
     };
     let began = Instant::now();
-    let id = loop {
+    loop {
         assert!(began.elapsed().as_secs() < 30, "the task never came");
         let tasks = project().map(|id| orchard.get(&format!("/api/projects/{id}/tasks")));
         let tasks = tasks
@@ -431,15 +477,19 @@ fn demo_after(orchard: &Orchard, option: Option<usize>, own: &Value, code: &str)
             .and_then(Value::as_array)
             .into_iter()
             .flatten();
-        let mut found = tasks.filter(|task| task["title"] == "Say how long is left");
+        let mut found = tasks.filter(|task| task["title"] == title);
         if let Some(task) = found.next() {
-            break text(&task["id"]).to_owned();
+            return text(&task["id"]).to_owned();
         }
         sleep(Duration::from_millis(100));
-    };
+    }
+}
+
+fn demo_after(orchard: &Orchard, option: Option<usize>, own: &Value, code: &str) {
+    let id = demo_task(orchard, "Say how long is left");
     let asks = orchard.until_status(&id, "Implement", "asks");
     let question = open_question(&asks).clone();
-    let (path, mut body) = answer(&question);
+    let (path, mut body) = answer(&asks, &question);
     match option {
         Some(n) => body["responseId"] = question["options"][n]["responseId"].clone(),
         None => {
@@ -493,7 +543,7 @@ fn move_on(orchard: &Orchard, id: &str, name: &str) -> bool {
         _ if phase.get("handoffBlocked").is_some() => return false,
         "ready" => start(&task, name),
         "continue" => resume(&task, name),
-        "asks" if open_question(&task)["with"] == "owner" => answer(open_question(&task)),
+        "asks" if open_question(&task)["with"] == "owner" => answer(&task, open_question(&task)),
         "result" => {
             let (path, mut body) = decide(&task, name, "accept");
             body["despiteChecks"] = true.into();

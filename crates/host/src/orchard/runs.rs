@@ -620,7 +620,7 @@ impl Orchard {
             lines.push((
                 LogKind::Orchard,
                 format!(
-                    "It left edits in {} after its last save. They are kept apart, and the next \
+                    "It left edits in {} that it had not saved. They are kept apart, and the next \
                      worker does not get them.",
                     files(aside.files)
                 ),
@@ -667,7 +667,7 @@ impl Orchard {
     }
 
     /// The task's title, the phase's name or "lead", and the option that the owner chose last in
-    /// this phase. An answer without an option is "own words".
+    /// this phase. An answer without an option is "own words". The Lead's do not count.
     async fn names(
         &self,
         standing: &Standing,
@@ -683,6 +683,7 @@ impl Orchard {
         let phase = phase.ok_or_else(|| super::nothing_here("phase"))?;
         let asked = task.requests.iter().filter(|r| r.phase == worker.phase);
         let answer = asked.filter_map(|r| r.decision.as_ref()).next_back();
+        let answer = answer.filter(|receipt| receipt.decision);
         let answer = answer.map(|receipt| match receipt.response {
             Some(_) => receipt.label.clone(),
             None => "own words".into(),

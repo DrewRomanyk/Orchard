@@ -40,11 +40,11 @@ class ContractTests(unittest.TestCase):
             with self.subTest(filename=filename):
                 help_input.validate(load("request-help", filename))
 
-    def test_help_content_cannot_supply_actions_or_unpinned_links(self):
+    def test_help_content_cannot_supply_actions_or_loose_links(self):
         help_input = validator("request-help")
         decision = load("request-help", "decision.json")
         for field, value in [
-            ("designRef", {"artifactRef": "design"}),
+            ("designRef", {"revision": "r7"}),
             ("designRef", {"artifactRef": "https://example.org", "revision": "r7"}),
             ("textFormat", "html"),
             ("presentation", {**decision["presentation"], "action": "approve"}),

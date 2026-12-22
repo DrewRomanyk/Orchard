@@ -11,7 +11,7 @@ The question to settle, who is affected, and what becomes possible once it is an
 
 ## Scope
 
-What the answer may change. What is already decided and stays. This task produces a recommendation and no code.
+What the answer may change. What is already decided and stays. This task produces one document with a recommendation, and no code.
 
 ## What we know
 

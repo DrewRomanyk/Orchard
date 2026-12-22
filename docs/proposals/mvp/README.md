@@ -52,15 +52,15 @@ Drew asked for this on 2026-12-21: a task's question goes to the project Lead be
 
 | Part | Owns | Depends on |
 |---|---|---|
-| `crates/core` | Phase status, answer and approval rules, section comparison, workflow checks. No dependencies. | |
-| `crates/store` | Projects, tasks, documents, publications, phases, requests, answers, results, runs, sessions | core |
-| `crates/runner` | Worktrees and saves with git. Starting, watching and stopping one agent process. Adapters for a stand-in, Codex and Claude Code. No store. | |
-| `crates/packs` | Reads and validates packs, workflows and extensions from disk. Runs an extension process and validates what it reports. The Host runs checks through the `run-checks` extension inside the check sandbox. | |
-| `crates/host` | The `orchard` program: HTTP, sign-in, event stream, worker sessions, the MCP bridge (`orchard mcp`), and the only place that joins the others | all |
-| `web` | The client. No authority. | [`types.ts`](../../../web/src/api/types.ts) |
+| `crates/core` | Phase status, the rules for answers, approvals, the Lead and handing over, section comparison. No dependencies. Its graph of stacked branches waits for a connector. | |
+| `crates/store` | Projects, tasks, documents, publications, phases, requests, answers, messages, results, checks, feedback, runs, sessions. Its rules for pull request comments wait for a connector. | core |
+| `crates/runner` | Private copies and saves with git. Starting, watching and stopping one agent process. The sandbox for checks and what ends everything a check started. Adapters for a stand-in, Codex, Antigravity and Claude Code. No store. | |
+| `crates/packs` | Reads and validates packs, workflows and extensions from disk. Runs an extension process and validates what it reports. The Host runs checks through the `run-checks` extension inside the check sandbox. No other extension runs yet. | core |
+| `crates/host` | The `orchard` program: the owner's operations over HTTP, sign-in, event stream, worker sessions, the MCP bridge (`orchard mcp`), and the only place that joins the others | all |
+| `web` | The client, built once and served by the Host. No authority. | [`types.ts`](../../../web/src/api/types.ts) |
 | `packs`, `extensions` | Examples that help build Orchard | formats from `crates/packs` |
 
-[`types.ts`](../../../web/src/api/types.ts) is the contract between the Host and the client. A Host test writes real responses to `web/src/api/fixtures`, and the client's type check reads them, so the two cannot drift apart unnoticed.
+[`types.ts`](../../../web/src/api/types.ts) is the contract between the Host and the client. A Host test compares samples of everything the Host sends with `web/src/api/fixtures/host`, and the client's type check reads them, so the two cannot drift apart unnoticed.
 
 ## Worker tools
 
@@ -68,7 +68,7 @@ Offered over MCP by `orchard mcp`, which only forwards to the Host with the run'
 
 | Tool | Does |
 |---|---|
-| `get_brief` | Task, phase, approved design with its publication, acceptance cases, last save, and which pack skills to read |
+| `get_brief` | Task, phase, approved design with its publication, acceptance cases, last save, results of earlier phases, and the pack skills to read |
 | `take_messages` | Answers, notes and check results not handled yet, as one digest with IDs |
 | `save_progress` | Saves the files and marks messages handled, together. Takes a short note. |
 | `request_help` | The [existing contract](../../../contracts/request-help/README.md). Saves first. The worker then ends its turn. |

@@ -70,6 +70,8 @@
       }
     ],
     "delivery": {
+      "branch": "orchard/task-build",
+      "otherName": "orchard-task-build-r1",
       "state": "failed",
       "why": "The folder is not there."
     },

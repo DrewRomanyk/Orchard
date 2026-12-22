@@ -11,7 +11,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped},
     events::HostEvent,
     leads::route_question,
-    results::{outdate_proposal, undecided},
+    results::{Receiver, outdate_proposal},
     runs::{Ending, close_run},
     values::{PhaseFacts, from_json, json, new_id},
     workers::{Progress, Saving, Worker, ended_with, save_in},
@@ -173,12 +173,12 @@ impl Store {
         &self,
         tap: Tap<'_>,
         choice: Choice<'_>,
-        outdates: Option<&str>,
+        receiver: Receiver<'_>,
     ) -> Result<Tapped<Receipt>> {
         let what = json(&(
             ("answer", choice.request, choice.version),
             (choice.publication, choice.response, choice.note),
-            outdates,
+            receiver,
         ));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
@@ -193,7 +193,7 @@ impl Store {
             basis: "",
             choice,
         };
-        let undecided = undecided(&mut tx, tap.space, &found.phase).await?;
+        let is_there = (receiver.is_there(&mut tx, tap.space, &found.phase)).await?;
         let receipt = match said.record(&mut tx, tap.space, &found).await? {
             Answered::Recorded(receipt) => receipt,
             Answered::Refused(why) => return Ok(Refusal::Answer(why).into()),
@@ -202,7 +202,7 @@ impl Store {
             Answered::Already(_) => return Ok(Refusal::Answer(Refused::Answered).into()),
             Answered::Missing | Answered::Fenced => return Ok(Refusal::Missing.into()),
         };
-        if undecided.as_deref() != outdates {
+        if !is_there {
             return Ok(Refusal::Outdated.into());
         }
         tap.record(&mut tx, &what, choice.request, Some(&found.project))

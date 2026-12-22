@@ -59,7 +59,10 @@ mkdir -p "$prepared"
 mise install
 mise exec -- cargo fetch --locked
 mise exec -- npm ci --prefix web --cache "$prepared/npm"
+mise exec -- npm ci --prefix web
 UV_CACHE_DIR="$prepared/uv" mise exec -- uv run --python 3.13.12 --locked scripts/check-contracts.py
 ```
 
 Orchard copies that folder for each check, so no check can change it for the next one. Cargo reads its downloads from your own `~/.cargo`, without writing there.
+
+A worker does not get that folder. It installs the web packages from npm's usual cache, which is why `npm ci` is there twice. It cannot run the contract check. The [skill](../../packs/orchard/skills/work-on-orchard/SKILL.md) for workers names the same seven commands, and the repository check compares the two lists.

@@ -38,6 +38,8 @@ pub struct NewPhase<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct Approve<'a> {
     pub revision: i64,
+    /// The newest revision, which is another one if the owner approves an older one on purpose.
+    pub newest: i64,
     /// The newest approval, or 0.
     pub publication: i64,
     /// The open questions this closes, each with its version, in any order.
@@ -168,7 +170,13 @@ impl Store {
         let stops: BTreeSet<_> = shown.stops.iter().map(|(id, g)| (&**id, *g)).collect();
         let outdates: BTreeSet<_> = shown.outdates.iter().map(String::as_str).collect();
         let what = json(&(
-            ("approve", task, shown.revision, shown.publication),
+            (
+                "approve",
+                task,
+                shown.revision,
+                shown.newest,
+                shown.publication,
+            ),
             (&closes, &stops, &outdates),
         ));
         let mut tx = self.write().await?;
@@ -178,8 +186,9 @@ impl Store {
         let Some(project) = project_of(&mut tx, space, task).await? else {
             return Ok(Refusal::Missing.into());
         };
-        let (exists, latest): (bool, i64) = sqlx::query_as(
+        let (exists, newest, latest): (bool, i64, i64) = sqlx::query_as(
             "SELECT EXISTS (SELECT 1 FROM revisions WHERE space=?1 AND task=?2 AND number=?3),
+            (SELECT max(number) FROM revisions WHERE space=?1 AND task=?2),
             (SELECT coalesce(max(number),0) FROM publications WHERE space=?1 AND task=?2)",
         )
         .bind(space)
@@ -219,7 +228,9 @@ impl Store {
         .fetch_all(&mut *tx)
         .await?;
         let undecided: BTreeSet<_> = undecided.iter().map(String::as_str).collect();
-        if latest != shown.publication || (open, working, undecided) != (closes, stops, outdates) {
+        if (newest, latest) != (shown.newest, shown.publication)
+            || (open, working, undecided) != (closes, stops, outdates)
+        {
             return Ok(Refusal::Outdated.into());
         }
         let number = latest + 1;

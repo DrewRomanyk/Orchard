@@ -111,6 +111,7 @@ impl Desk {
         let task = done(one.create_task(tap(), task).await?);
         let shown = Approve {
             revision: 1,
+            newest: 1,
             publication: 0,
             closes: &[],
             stops: &[],
@@ -401,20 +402,20 @@ async fn an_accepted_commit_is_owed_until_the_owner_has_it() -> Result<()> {
     let owed = <[Owed; 1]>::try_from(owed).unwrap();
     assert_eq!((&*owed[0].commit, &owed[0].before), ("c1", &None));
 
-    let failed = async |why| desk.one.record_given("home", &result, why).await;
-    assert!(failed(Some("It is gone.")).await?);
-    assert!(!failed(Some("It is gone.")).await?, "no news");
+    let given = async |given| desk.one.record_given("home", &result, given).await;
+    assert!(given(Given::Failed("It is gone.")).await?);
+    assert!(!given(Given::Failed("It is gone.")).await?, "no news");
     assert_eq!(desk.two.owed("home").await?[0].problem, "It is gone.");
-    assert!(failed(None).await?);
-    assert!(!failed(Some("Late.")).await?);
+    assert!(given(Given::There).await?);
+    assert!(!given(Given::Failed("Late.")).await?);
     assert_eq!(desk.two.owed("home").await?, []);
 
     // Accepted again after a reopen, it follows the commit that is there.
-    done(
-        desk.one
-            .reopen(tap(), &result, Undoes::default(), "Louder")
-            .await?,
-    );
+    let undoes = Undoes {
+        publication: 1,
+        ..Undoes::default()
+    };
+    done(desk.one.reopen(tap(), &result, undoes, "Louder").await?);
     let shown = Shown {
         generation: 1,
         base: "base",
@@ -447,7 +448,7 @@ async fn an_accepted_commit_is_owed_until_the_owner_has_it() -> Result<()> {
         panic!("not proposed")
     };
     desk.accept(&result, "c2").await?;
-    desk.one.record_given("home", &second, None).await?;
+    desk.one.record_given("home", &second, Given::There).await?;
     assert_eq!(desk.two.owed("home").await?, []);
     Ok(())
 }

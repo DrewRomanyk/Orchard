@@ -24,7 +24,12 @@
             "type": "array", "maxItems": 64, "uniqueItems": true,
             "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" }
           },
-          "proof": { "$ref": "#/$defs/text", "maxLength": 1000 }
+          "proof": { "$ref": "#/$defs/text", "maxLength": 1000 },
+          "earlierResults": {
+            "description": "Names of earlier phases of this workflow. Without it, the worker gets the results of all of them.",
+            "type": "array", "maxItems": 12, "uniqueItems": true,
+            "items": { "$ref": "#/$defs/text", "maxLength": 60 }
+          }
         }
       }
     }

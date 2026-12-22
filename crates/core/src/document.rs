@@ -5,14 +5,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-/// A heading that contains one of these is protected, with everything below it.
-const PROTECTED: [&str; 6] = [
-    "acceptance",
-    "scope",
-    "money",
-    "permissions",
-    "personal data",
-    "release",
+/// A heading that contains one of these is protected, with everything below it. Every design needs
+/// the first three.
+pub const PROTECTED: [&str; 7] = [
+    "Outcome",
+    "Acceptance",
+    "Scope",
+    "Money",
+    "Permissions",
+    "Personal data",
+    "Release",
 ];
 
 /// What Markdown skips around a line. Any other kind of space is text.
@@ -123,9 +125,16 @@ fn guard<'a>(path: &'a [String], cited: &BTreeSet<String>) -> Option<&'a str> {
         cited.contains(&words)
             || PROTECTED
                 .iter()
-                .any(|name| format!(" {words} ").contains(&format!(" {name} ")))
+                .any(|name| format!(" {words} ").contains(&format!(" {} ", plain(name))))
     };
     path.iter().find(protects).map(String::as_str)
+}
+
+/// The protected name a reader sees in this heading, if it says nothing else.
+#[must_use]
+pub fn protected_name(heading: &str) -> Option<&'static str> {
+    let words = plain(heading);
+    PROTECTED.into_iter().find(|name| plain(name) == words)
 }
 
 /// Lowercase words with single spaces, and no Markdown or punctuation.
@@ -321,6 +330,7 @@ mod tests {
             ("## Approach", "## Out of scope", "Out of scope"),
             ("## Approach", "## Release plan", "Release plan"),
             ("## Approach", "## Permissions", "Permissions"),
+            ("## Approach", "## Outcome", "Outcome"),
         ] {
             let (found, _) = change(from, to);
             assert_eq!(found, [protected], "{to}");
@@ -331,6 +341,13 @@ mod tests {
             (0, 2),
             "a word, not a part of one"
         );
+    }
+
+    #[test]
+    fn a_changed_outcome_is_protected() {
+        let design = format!("{DESIGN}## Outcome\n\nNobody is woken.\n");
+        let changed = design.replace("Nobody is", "Few are");
+        assert_eq!(edit(&design, &changed), (names(&["Outcome"]), names(&[])));
     }
 
     #[test]

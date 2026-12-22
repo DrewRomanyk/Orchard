@@ -129,4 +129,14 @@ test("from an empty Orchard to an accepted branch", async ({ page, real }) => {
   expect(git("show", `${branch}:quiet.txt`)).toBe("At night nothing rings.\nThe phone decides.");
   expect(git("status", "--porcelain")).toBe("");
   expect(readFileSync(join(real.repo, ".git/HEAD"), "utf8")).toBe("ref: refs/heads/main\n");
+
+  // What the task is for is part of what the owner agreed to.
+  const task = new URL(page.url().replace("#/", "")).pathname;
+  await page.goto(`${real.url}#${task}?show=design`);
+  const design = page.getByRole("complementary");
+  await design.getByRole("button", { name: "Edit the design" }).click();
+  const words = design.getByRole("textbox", { name: "Design" });
+  await words.fill((await words.inputValue()).replace("## Outcome\n", "## Outcome\n\nIn the morning it rings again.\n"));
+  await design.getByRole("button", { name: "Save as a new revision" }).click();
+  await expect(design).toContainText("A protected section changed: Outcome.");
 });

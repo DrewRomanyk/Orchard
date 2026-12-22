@@ -27,6 +27,7 @@
         "name": "Build and review",
         "version": "3",
         "description": "One worker builds. Another, on any account, looks for what was missed.",
+        "fingerprint": "f1",
         "designTemplate": "# Design\n\n## Outcome\n\nWhat a person can do or see when this is done.\n\n## Scope\n\n- In:\n- Out:\n\n## Acceptance\n\n1. Given … when … then …\n\n## Details\n\nHow it works, in as few words as possible.\n",
         "phases": [
           {
@@ -55,6 +56,7 @@
         "name": "Investigate",
         "version": "1",
         "description": "One worker reads and reports. Nothing changes.",
+        "fingerprint": "f2",
         "designTemplate": "# Question\n\nWhat do you want to know?\n\n## Scope\n\n- Look at:\n\n## Acceptance\n\n1. The report names its evidence.\n",
         "phases": [
           {

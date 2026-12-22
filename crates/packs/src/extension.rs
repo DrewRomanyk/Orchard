@@ -59,6 +59,7 @@ struct ExtensionFile {
     time_limit_seconds: u64,
 }
 
+/// Waits for a connector, like `stack-watch`. The Host so far loads only `run-checks`, by itself.
 pub fn load_extensions(folders: &[PathBuf]) -> Loaded<Extension> {
     load_all(folders, Extension::load, |extension| &extension.name)
 }

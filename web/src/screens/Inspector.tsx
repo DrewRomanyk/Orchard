@@ -1,9 +1,9 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import type { Phase, Task } from "../api/types.ts";
+import type { Phase, RunChecks, SeenCheck, Task } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Quote, Wait, When } from "../ui/parts.tsx";
-import { useShown } from "../ui/shown.ts";
+import { same, useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { isRunning, short } from "../ui/words.ts";
 import { DesignView } from "./DesignView.tsx";
@@ -136,7 +136,7 @@ function Checks({ phase, view }: { phase: Phase; view: TaskView }) {
             </li>
           ))}
         </ul>
-        {commit && checks && checks.length > 0 && <RunAgain phase={phase} commit={commit} names={checks.map((c) => c.name)} busy={busy} />}
+        {commit && checks && checks.length > 0 && <RunAgain phase={phase} commit={commit} checks={checks.map(({ name, state, attempt }) => ({ name, state, attempt }))} busy={busy} />}
       </section>
       <section>
         <h3>What the worker says it showed</h3>
@@ -158,12 +158,15 @@ function Checks({ phase, view }: { phase: Phase; view: TaskView }) {
   );
 }
 
-function RunAgain({ phase, commit, names, busy }: { phase: Phase; commit: string; names: string[]; busy: boolean }) {
+function RunAgain({ phase, commit, checks, busy }: { phase: Phase; commit: string; checks: SeenCheck[]; busy: boolean }) {
   const change = useChange();
-  const shown = useShown({ commit, names }, { commit: "the newest save", names: "the checks of this project" });
+  // The owner waits for these to end, and however they do, running them again is the same.
+  const names = checks.map((c) => c.name);
+  const shown = useShown({ commit, names, checks }, { commit: "the newest save", names: "the checks of this project", checks: "how the checks ended" },
+    (was, now) => same({ ...was, checks: [] }, { ...now, checks: [] }));
   return (
     <Act change={change} shown={shown} off={busy && "They are running now."} onAct={(was) =>
-      void change.send<Task, { requestId: string; commit: string }>(paths.phase(phase.id) + "/checks", { commit: was.commit }, {
+      void change.send<Task, RunChecks>(paths.phase(phase.id) + "/checks", { commit: was.commit, checks: was.checks }, {
         say: "The checks are running again", shows: paths.read.task(phase.taskId),
       })}>Run the checks again</Act>
   );

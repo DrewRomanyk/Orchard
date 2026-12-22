@@ -151,7 +151,7 @@ impl Store {
     /// the owner's consent. It is not kept for a plan that may never start by itself.
     ///
     /// `was` and `working` are what the screen showed: the setting, and the generation of the
-    /// Lead's run if one was going on. The run matters only to a change that would stop it.
+    /// Lead's run if one was going on.
     pub async fn set_lead(
         &self,
         tap: Tap<'_>,
@@ -177,7 +177,16 @@ impl Store {
         let Some((before, started_itself)) = before else {
             return Ok(Refusal::Missing.into());
         };
-        if was != before.as_deref().map(|account| (account, started_itself)) {
+        let now: Option<i64> = sqlx::query_scalar(
+            "SELECT generation FROM workers JOIN phases p USING(space)
+            WHERE space=? AND p.id=phase AND state='active' AND p.project=? AND p.task IS NULL",
+        )
+        .bind(space)
+        .bind(project)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let setting = before.as_deref().map(|account| (account, started_itself));
+        if (was, working) != (setting, now) {
             return Ok(Refusal::Outdated.into());
         }
         let mut may_ever = false;
@@ -206,9 +215,6 @@ impl Store {
             .bind(project)
             .fetch_optional(&mut *tx)
             .await?;
-            if fenced.as_ref().map(|(_, generation)| *generation) != working {
-                return Ok(Refusal::Outdated.into());
-            }
         }
         sqlx::query(
             "UPDATE projects SET lead_account=?, lead_starts_itself=? WHERE space=? AND id=?",

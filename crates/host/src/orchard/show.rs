@@ -12,6 +12,7 @@ use orchard_core::{
 use orchard_packs as packs;
 use orchard_store as store;
 
+use super::brief;
 use crate::types::*;
 
 /// What a view needs beside the store's answer.
@@ -22,6 +23,8 @@ pub struct Around {
     pub head: Option<String>,
     /// Accepted branches that did not get to their repository yet.
     pub owed: Vec<store::Owed>,
+    /// The names of accepted branches that are there under another one than their own, by result.
+    pub elsewhere: BTreeMap<String, String>,
     /// Folders that were moved aside as they were, by phase and generation.
     pub kept: BTreeMap<(String, i64), String>,
 }
@@ -177,22 +180,29 @@ fn phase(view: &store::TaskView, position: usize, around: &Around) -> Phase {
             .collect(),
         result: line.result.as_ref().map(result),
         delivery: (line.status == Status::Done && !full.read_only)
-            .then(|| delivery(&line.id, &around.owed)),
+            .then(|| delivery(branch_name(&view.summary, position), line, around)),
         waiting: full.waiting.iter().map(message).collect(),
         handoff_blocked: full.blocked.map(|why| blocked(why).into()),
     }
 }
 
-fn delivery(phase: &str, owed: &[store::Owed]) -> Delivery {
-    let owed = owed.iter().find(|owed| owed.phase == phase);
+fn delivery(own: String, phase: &store::PhaseSummary, around: &Around) -> Delivery {
+    let result = phase.result.as_ref().map(|result| &result.id);
+    let owed = around.owed.iter().find(|owed| owed.phase == phase.id);
     let why = owed.and_then(|owed| some(&owed.problem));
+    let other_name = owed
+        .filter(|_| why.is_some())
+        .map(|owed| other_name(&own, &owed.result));
+    let elsewhere = result.and_then(|id| around.elsewhere.get(id));
     Delivery {
         state: match (owed, &why) {
             (None, _) => DeliveryState::Delivered,
             (Some(_), None) => DeliveryState::Waiting,
             (Some(_), Some(_)) => DeliveryState::Failed,
         },
+        branch: elsewhere.cloned().unwrap_or(own),
         why,
+        other_name,
     }
 }
 
@@ -254,7 +264,11 @@ pub fn deliveries(shown: &[Id]) -> Option<Vec<i64>> {
 }
 
 pub fn message(message: &store::MessageView) -> Message {
-    let text = &message.text;
+    let mut text = message.text.clone();
+    // Two options may have the same label.
+    if !message.consequence.is_empty() {
+        text += &format!("\n\nWhat it means: {}", message.consequence);
+    }
     let (kind, text) = match &*message.kind {
         DECISION => (
             MessageKind::Decision,
@@ -374,9 +388,8 @@ pub fn request(request: &store::RequestView, around: &Around) -> HelpRequest {
         } else {
             With::Owner
         },
-        lead_note: (request.lead_note.clone())
-            .filter(|note| !note.is_empty())
-            .or_else(|| request.owner_because.clone()),
+        lead_note: request.lead_note.clone().filter(|note| !note.is_empty()),
+        owner_because: request.owner_because.clone(),
         requested_scope: request.requested_scope.clone(),
         publication: request.publication,
         revision: request.revision,
@@ -516,7 +529,7 @@ pub fn plan(kind: Plan) -> AccountKind {
     }
 }
 
-pub fn pack(pack: &packs::Pack) -> Pack {
+pub fn pack(pack: &packs::Pack, own: &packs::Pack) -> Pack {
     let skills = pack.skills.iter().map(|skill| Skill {
         name: skill.name.clone(),
         description: skill.description.clone(),
@@ -526,6 +539,9 @@ pub fn pack(pack: &packs::Pack) -> Pack {
         name: workflow.name.clone(),
         version: workflow.version.clone(),
         description: workflow.description.clone(),
+        fingerprint: brief::kept(pack, &workflow.id, own)
+            .expect("the pack has its own workflows")
+            .fingerprint,
         design_template: workflow.design_template.clone(),
         phases: (workflow.phases.iter())
             .map(|phase| WorkflowPhase {
@@ -606,9 +622,14 @@ fn phase_parts<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
     names
 }
 
-fn branch_name(task: &store::TaskSummary, position: usize) -> String {
+pub fn branch_name(task: &store::TaskSummary, position: usize) -> String {
     let (task, phase) = branch_parts(task, position);
     format!("orchard/{task}-{phase}")
+}
+
+/// The name that the runner's `Branch::beside` makes.
+pub fn other_name(branch: &str, result: &str) -> String {
+    format!("{}-{result}", branch.replace('/', "-"))
 }
 
 /// Everything that waits for the owner or goes on without them, newest first.

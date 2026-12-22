@@ -97,10 +97,19 @@ pub struct Owed {
     pub generation: i64,
     pub result: String,
     pub commit: String,
-    /// What Orchard put on this phase's branch there before, if anything.
+    /// What Orchard put on this phase's own branch there before, if anything.
     pub before: Option<String>,
     /// Why the last try failed. Empty if there was none.
     pub problem: String,
+}
+
+/// What came of adding an accepted commit to the owner's repository.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Given<'a> {
+    There,
+    /// There as this branch, because the owner chose it over the phase's own.
+    Elsewhere(&'a str),
+    Failed(&'a str),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -556,6 +565,8 @@ impl Store {
             "SELECT p.project, p.task, r.phase, r.generation, r.id, r.files,
             (SELECT o.files FROM results o JOIN given h ON h.space=o.space AND h.result=o.id
                 WHERE o.space=r.space AND o.phase=r.phase AND h.at IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM given_elsewhere e
+                    WHERE e.space=o.space AND e.result=o.id)
                 ORDER BY o.generation DESC LIMIT 1),
             coalesce(g.problem,'')
             FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
@@ -583,14 +594,21 @@ impl Store {
             .collect())
     }
 
-    /// The owner's repository has an accepted commit now, or `problem` says why it does not.
-    /// True if that is news.
-    pub async fn record_given(
-        &self,
-        space: &str,
-        result: &str,
-        problem: Option<&str>,
-    ) -> Result<bool> {
+    /// The names of accepted results that are not on their phase's own branch, by result.
+    pub async fn given_elsewhere(&self, space: &str) -> Result<Vec<(String, String)>> {
+        sqlx::query_as("SELECT result, branch FROM given_elsewhere WHERE space=?")
+            .bind(space)
+            .fetch_all(&self.0)
+            .await
+    }
+
+    /// Whether the owner's repository has an accepted commit now. True if that is news.
+    pub async fn record_given(&self, space: &str, result: &str, given: Given<'_>) -> Result<bool> {
+        let problem = match given {
+            Given::Failed(why) => why,
+            Given::There | Given::Elsewhere(_) => "",
+        };
+        let mut tx = self.write().await?;
         let recorded = sqlx::query(
             "INSERT INTO given(space,result,at,problem)
             VALUES (?1,?2,iif(?3='',strftime('%Y-%m-%dT%H:%M:%fZ','now'),NULL),?3)
@@ -599,10 +617,20 @@ impl Store {
         )
         .bind(space)
         .bind(result)
-        .bind(problem.unwrap_or_default())
-        .execute(&self.0)
+        .bind(problem)
+        .execute(&mut *tx)
         .await?;
-        Ok(recorded.rows_affected() == 1)
+        let news = recorded.rows_affected() == 1;
+        if let (true, Given::Elsewhere(branch)) = (news, given) {
+            sqlx::query("INSERT INTO given_elsewhere(space,result,branch) VALUES (?,?,?)")
+                .bind(space)
+                .bind(result)
+                .bind(branch)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(news)
     }
 
     /// A folder of this run was moved aside as it was. True if that is news.

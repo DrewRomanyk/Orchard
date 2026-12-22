@@ -25,7 +25,7 @@ export interface World {
 /** The newest commit of every base branch, where new work starts. */
 export const NEWEST = "a4576e12c3d4";
 
-const PROTECTED = ["Acceptance", "Scope", "Money", "Permissions", "Personal data", "Release"];
+const PROTECTED = ["Outcome", "Acceptance", "Scope", "Money", "Permissions", "Personal data", "Release"];
 
 /** Which sections differ, by heading. The real rule lives in the Host. */
 export function editOf(before: string, after: string, closes: string[]): DesignEdit {
@@ -104,6 +104,7 @@ export function story(now = Date.now()): World {
     workflows: [
       {
         id: "flow-build", name: "Build and review", version: "3", description: "One worker builds. Another, on any account, looks for what was missed.",
+        fingerprint: "flow-build-1",
         designTemplate: TEMPLATE,
         phases: [
           { name: "Build", purpose: "Make the approved design work, with proof for every acceptance case.", proof: "Every acceptance case has evidence on the exact commit, and the checks pass.", readOnly: false, skills: ["implement", "verify"] },
@@ -112,6 +113,7 @@ export function story(now = Date.now()): World {
       },
       {
         id: "flow-look", name: "Investigate", version: "1", description: "One worker reads and reports. Nothing changes.",
+        fingerprint: "flow-look-1",
         designTemplate: "# Question\n\nWhat do you want to know?\n\n## Scope\n\n- Look at:\n\n## Acceptance\n\n1. The report names its evidence.\n",
         phases: [{ name: "Investigate", purpose: "Find the answer and show the evidence.", proof: "The report answers the question and links what it rests on.", readOnly: true, skills: ["design"] }],
       },
@@ -522,6 +524,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
         { responseId: "cost-1", label: "Yes, always", consequence: "Every contract change costs two more reviews." },
         { responseId: "cost-2", label: "Only when it breaks readers", consequence: "Additions go through a normal review." },
       ],
+      ownerBecause: "The Lead may not start by itself on this account.",
       recommendation: "Only when it breaks readers.", safeDefault: "The skill keeps its unclear wording.",
     })],
     phases: [

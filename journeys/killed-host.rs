@@ -17,7 +17,7 @@ use program::*;
 use serde_json::{Value, json};
 
 const SOON: Duration = Duration::from_millis(40);
-const LONG: Duration = Duration::from_secs(25);
+const LONG: Duration = Duration::from_secs(60);
 
 /// Writes a file that only this edit makes, then notes outside that it did.
 const EDIT: &str = "set -e\necho \"$1\" >> \"$1.edit\"\necho \"$1\" >> \"$2\"\n";
@@ -69,7 +69,8 @@ impl Story {
         }
         let task = json!({
             "title": "Quiet hours", "outcome": "At night nothing rings.",
-            "workflow": "engineering/build-a-change", "design": DESIGN,
+            "workflow": BUILD_A_CHANGE, "fingerprint": host.fingerprint(BUILD_A_CHANGE),
+            "design": DESIGN,
         });
         let task = host.tap(&format!("/api/projects/{project}/tasks"), &task);
         host.stop();
@@ -282,7 +283,7 @@ impl Story {
                     // A Lead that died does not start again by itself, so the owner answers.
                     let waited = idle_lead.is_some_and(|since| since.elapsed().as_secs() >= 1);
                     if with_owner || waited {
-                        let (path, body) = answer(&question);
+                        let (path, body) = answer(&task, &question);
                         self.answer(&path, body);
                     }
                 }

@@ -112,7 +112,20 @@ function checkInside() {
   assert.deepEqual([...run, ...left].sort(), tests, page + " names a test that does not exist");
 }
 
+// A worker learns the same commands from its skill as the owner does from the page.
+function checkCommands() {
+  const [page, skill] = ["docs/first-tasks/README.md", "packs/orchard/skills/work-on-orchard/SKILL.md"];
+  const table = read(page).split(/^## Orchard's own checks/m)[1]?.split(/^\*\*/m)[0] ?? "";
+  const given = [...table.matchAll(/^\| [^|]+ \| `([^`]+)` \|$/gm)].map(m => m[1]);
+  const blocks = [...read(skill).matchAll(/^ *```sh\n([\s\S]*?)^ *```$/gm)];
+  assert.equal(blocks.length, 1, skill + " needs one block with the commands");
+  const told = blocks[0][1].trim().split(/\n\s*/);
+  assert(given.length > 0, page + " has to list the checks");
+  assert.deepEqual(told, given, skill + " and " + page + " have to name the same checks");
+}
+
 checkSkills();
+checkCommands();
 checkBoundaries();
 checkDocs();
 checkInside();

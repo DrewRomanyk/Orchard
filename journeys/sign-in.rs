@@ -3,9 +3,16 @@
 #![cfg(unix)]
 
 mod host;
+mod taps;
 
 use std::{
-    fs, os::unix::fs::PermissionsExt, path::Path, process::Stdio, sync::Arc, time::Duration,
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    process::Stdio,
+    sync::Arc,
+    time::Duration,
 };
 
 use host::{Desk, LEAD, Running, WORKER, read_answer, samples, with};
@@ -509,6 +516,20 @@ const DOES: [(&str, &str); 30] = [
     ("POST /api/requests/:id/ask-lead", "Drew ask_lead x 1"),
 ];
 
+/// Each route of the contract, its whole address and what it says about it.
+fn contract() -> Vec<(String, &'static str, &'static str)> {
+    let contract = include_str!("../web/src/api/types.ts").lines();
+    let lines = contract.filter_map(|line| line.strip_prefix(" * ")?.split_once(' '));
+    lines
+        .filter_map(|(method, rest)| {
+            let (path, about) = rest.trim().split_once(' ')?;
+            let route = format!("{method} {}", path.split('?').next()?);
+            path.starts_with("/api/")
+                .then_some((route, path, about.trim()))
+        })
+        .collect()
+}
+
 /// The body that the contract names for a route, such as `Start` or `{version}`.
 fn body_of(route: &str, about: &str) -> String {
     let named = about.split('→').next().unwrap().trim();
@@ -560,21 +581,9 @@ async fn every_route_does_its_own_work_for_the_owner() {
     let host = host();
     *host.desk.lead.lock().unwrap() = Some(samples::lead(LeadStatus::Idle));
     let signed = host.signed(&host.sign_in().await);
-    let contract = include_str!("../web/src/api/types.ts");
     let mut tried = vec![];
-    for line in contract.lines().filter_map(|line| line.strip_prefix(" * ")) {
-        let Some((method, rest)) = line.split_once(' ') else {
-            continue;
-        };
-        let Some((path, about)) = rest
-            .trim()
-            .split_once(' ')
-            .filter(|r| r.0.starts_with("/api/"))
-        else {
-            continue;
-        };
-        let route = format!("{method} {}", path.split('?').next().unwrap());
-        let about = about.trim();
+    for (route, path, about) in contract() {
+        let method = route.split(' ').next().unwrap();
         // These have cases of their own.
         if about.ends_with("Session") || path == "/api/events" || path.ends_with("/budget") {
             continue;
@@ -603,6 +612,34 @@ async fn every_route_does_its_own_work_for_the_owner() {
         tried.push(route);
     }
     assert_eq!(tried.len(), DOES.len(), "{tried:?}");
+}
+
+/// Whoever adds a tap has to say what it is compared with. Whether that is true is for the case
+/// `every_tap_is_for_the_screen_it_was_made_on` in `what-is-told.rs`.
+#[test]
+fn every_tap_says_what_it_is_compared_with() {
+    let bodies: BTreeMap<String, BTreeSet<String>> = contract()
+        .into_iter()
+        .filter(|(route, ..)| route.starts_with("POST"))
+        .map(|(route, _, about)| (route.clone(), body_of(&route, about)))
+        .map(|(route, body)| (route, serde_json::from_str::<Value>(&body).unwrap()))
+        .map(|(route, body)| (route, body.as_object().unwrap().keys().cloned().collect()))
+        .collect();
+    let real = routes::<Desk>().into_iter();
+    let real = real.filter(|(method, _, access)| *method == "POST" && *access == Access::Owner);
+    let mut real: BTreeSet<_> = real
+        .map(|(method, path, _)| format!("{method} {}", path.replace('{', ":").replace('}', "")))
+        .collect();
+    for tap in taps::table() {
+        let route = tap.route;
+        assert!(real.remove(&route), "{route} is no tap, or is there twice");
+        assert!(!tap.compared.is_empty(), "{route} is compared with nothing");
+        let named = tap.compared.iter().chain(&tap.own).cloned();
+        let named: BTreeSet<_> = named.chain(["requestId".to_owned()]).collect();
+        assert_eq!(named, bodies[&route], "{route}");
+    }
+    let table = "Add these to the table in docs/decisions/005-join.md";
+    assert!(real.is_empty(), "{table}: {real:?}");
 }
 
 /// Two tabs are open. The older one must not undo what the newer one chose.

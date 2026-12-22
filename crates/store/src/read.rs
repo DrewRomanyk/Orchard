@@ -95,6 +95,8 @@ pub struct RunView {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResultView {
     pub id: String,
+    /// The run that proposed it.
+    pub generation: i64,
     pub commit: String,
     pub publication: i64,
     pub revision: i64,
@@ -236,6 +238,8 @@ pub struct MessageView {
     /// the others.
     pub about: String,
     pub text: String,
+    /// What the chosen option means. Empty for anything but an answer with one.
+    pub consequence: String,
     pub author: String,
     pub at: String,
 }
@@ -685,7 +689,7 @@ async fn lead(
     .fetch_optional(&mut *tx)
     .await?;
     let waiting = sqlx::query(
-        "SELECT d.id, e.kind, e.artifact AS key, e.value, e.author, e.at FROM lead_queue q
+        "SELECT d.id, e.kind, e.artifact AS key, e.value, '' AS consequence, e.author, e.at FROM lead_queue q
         JOIN events e USING(space,seq) JOIN deliveries d USING(space,seq)
         WHERE q.space=? AND q.lead=? AND d.phase=q.lead ORDER BY q.seq",
     )
@@ -751,6 +755,7 @@ impl ResultView {
         };
         Ok(Self {
             id: row.try_get("id")?,
+            generation: row.try_get("generation")?,
             commit: row.try_get("files")?,
             publication: row.try_get("publication")?,
             revision: row.try_get("revision")?,
@@ -1043,8 +1048,11 @@ const EVIDENCE: &str = "SELECT e.*, s.files, f.files IS s.files AS current
     JOIN saves s ON s.space=e.space AND s.phase=e.phase AND s.number=e.save
     WHERE e.space=?1 AND f.task=?2 ORDER BY e.id";
 
-const WAITING: &str = "SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e.at
+const WAITING: &str = "SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e.at,
+    coalesce(o.consequence,'') AS consequence
     FROM deliveries d JOIN events e ON e.space=d.space AND e.seq=d.seq
+    LEFT JOIN answers a ON a.space=d.space AND a.request=e.artifact AND a.kind=e.kind
+    LEFT JOIN responses o ON o.space=a.space AND o.id=a.response
     JOIN phases p ON p.space=d.space AND p.id=d.phase
     WHERE d.space=?1 AND p.task=?2 AND d.state IN ('pending','leased')
     AND e.connection IS NULL AND e.kind IN ('decision','interpretation','note','design','check_changed')
@@ -1160,6 +1168,7 @@ impl MessageView {
             kind: row.try_get("kind")?,
             about: row.try_get("key")?,
             text: row.try_get("value")?,
+            consequence: row.try_get("consequence")?,
             author: row.try_get("author")?,
             at: row.try_get("at")?,
         })

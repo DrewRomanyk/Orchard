@@ -1,28 +1,28 @@
 {
-  "version": "0.1.0",
+  "version": "0.2.0",
   "name": "Decide a design",
-  "description": "Turn an open question into a recommendation the owner can accept or refuse. Changes no files. Building is a separate task.",
+  "description": "Turn an open question into a recommendation the owner can accept or refuse. Ends with one saved document and changes nothing else. Building is a separate task.",
   "phases": [
     {
       "name": "Explore options",
-      "purpose": "Describe the problem as the affected person meets it, with evidence from the repository or the task. Then describe at least three ways to handle it that differ in kind, including leaving things as they are. Take each through the same realistic example and through the case where it goes wrong. Keep what you observed apart from what you assume. Do not pick a winner yet and do not change files.",
+      "purpose": "Describe the problem as the affected person meets it, with evidence from the repository or the task. Then describe at least three ways to handle it that differ in kind, including leaving things as they are. Take each through the same realistic example and through the case where it goes wrong. Keep what you observed apart from what you assume. Attach each option as evidence of its own, because the next phases see only your summary, gaps and evidence. Do not pick a winner yet and do not change files.",
       "readOnly": true,
-      "skills": ["brainstorm", "design"],
-      "proof": "A comparison of at least three options, each with who gains, what gets worse, how hard it is to undo, and the same example and failure case. Every claim about the present names where it was seen."
+      "skills": ["brainstorm"],
+      "proof": "One piece of evidence for each of at least three options, with who gains, what gets worse, how hard it is to undo, and the same example and failure case. Every claim about the present names where it was seen."
     },
     {
       "name": "Challenge",
-      "purpose": "Try to break the options. For each, find the strongest realistic case in which its user loses work, is misled or has to ask for help. Look for an assumption all options share and for a simpler option nobody listed. Check claims against the code instead of repeating them. Say what would change your mind. Do not defend any option and do not change files.",
+      "purpose": "Try to break the options. For each, find the strongest realistic case in which its user loses work, is misled or has to ask for help. Look for an assumption all options share and for a simpler option nobody listed. Check claims against the code instead of repeating them. Say what would change your mind. Attach each counterexample as evidence of its own and name the option it is about. Do not defend or recommend an option and do not change files.",
       "readOnly": true,
       "skills": ["review"],
-      "proof": "For every option, one concrete counterexample with its steps or file references, or what you tried without finding one. Each says whether it rules the option out, can be repaired or is acceptable."
+      "proof": "For every option, one piece of evidence with a concrete counterexample and its steps or file references, or what you tried without finding one. Each says whether it rules the option out, can be repaired or is acceptable."
     },
     {
       "name": "Recommend",
-      "purpose": "Recommend one option that survives the challenge, for an owner who has not read the earlier phases. Answer each counterexample openly. Write the outcome, acceptance cases and scope of the design that would be built next, and the smallest first step that could still prove the choice wrong. List what only the owner can decide, each with a safe default. This is a proposal. Accepting it does not start or approve the building.",
-      "readOnly": true,
+      "purpose": "Recommend one option that survives the challenge, for an owner who has not read the earlier phases. Save it as one new document where this repository keeps its designs or decisions, or in docs if it has no such place. Change nothing else. Answer each counterexample openly. Write the outcome, acceptance cases and scope of the design that would be built next, and the smallest first step that could still prove the choice wrong. List what only the owner can decide, each with a safe default, and finish instead of asking. Mark the document as a proposal. Accepting it does not start or approve the building.",
+      "readOnly": false,
       "skills": ["design"],
-      "proof": "One recommendation that reads in two minutes, with the reason, what gets worse, the answer to every counterexample, observable acceptance cases, and the open questions for the owner."
+      "proof": "One saved document that reads in two minutes, and no other changed file. It holds the recommendation, the reason, what gets worse, the answer to every counterexample, observable acceptance cases, and the open questions for the owner."
     }
   ]
 }
