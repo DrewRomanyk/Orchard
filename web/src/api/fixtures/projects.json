@@ -32,11 +32,13 @@
       "startsItself": true,
       "status": "working",
       "left": 7,
+      "needsReview": false,
       "run": {
         "generation": 4,
         "accountId": "acc-codex",
         "startedAt": "2026-12-21T22:43:00.000Z",
-        "publication": 1
+        "publication": 1,
+        "revision": 2
       }
     }
   },
@@ -61,7 +63,8 @@
       "accountId": "acc-claude",
       "startsItself": false,
       "status": "idle",
-      "left": 10
+      "left": 10,
+      "needsReview": false
     }
   }
 ]

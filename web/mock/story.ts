@@ -13,6 +13,7 @@ export interface World {
   /** Design texts by task, then by revision. */
   texts: Map<string, Map<number, string>>;
   logs: Map<string, LogLine[]>;
+  /** By exact commit or set-aside ref, or by phase for whatever its newest save is. */
   changes: Map<string, FileChange[]>;
   wordings: Map<string, HelpRequest[]>;
   leadNotes: Map<string, FileChange[]>;
@@ -98,17 +99,17 @@ export function story(now = Date.now()): World {
     ],
     workflows: [
       {
-        id: "flow-build", name: "Build and review", description: "One worker builds. Another, on any account, looks for what was missed.",
+        id: "flow-build", name: "Build and review", version: "3", description: "One worker builds. Another, on any account, looks for what was missed.",
         designTemplate: TEMPLATE,
         phases: [
-          { name: "Build", purpose: "Make the approved design work, with proof for every acceptance case.", readOnly: false, skills: ["implement", "verify"] },
-          { name: "Review", purpose: "Look for what the build missed and report it.", readOnly: true, skills: ["review"] },
+          { name: "Build", purpose: "Make the approved design work, with proof for every acceptance case.", proof: "Every acceptance case has evidence on the exact commit, and the checks pass.", readOnly: false, skills: ["implement", "verify"] },
+          { name: "Review", purpose: "Look for what the build missed and report it.", proof: "Every finding names a file and a way to see the problem.", readOnly: true, skills: ["review"] },
         ],
       },
       {
-        id: "flow-look", name: "Investigate", description: "One worker reads and reports. Nothing changes.",
+        id: "flow-look", name: "Investigate", version: "1", description: "One worker reads and reports. Nothing changes.",
         designTemplate: "# Question\n\nWhat do you want to know?\n\n## Scope\n\n- Look at:\n\n## Acceptance\n\n1. The report names its evidence.\n",
-        phases: [{ name: "Investigate", purpose: "Find the answer and show the evidence.", readOnly: true, skills: ["design"] }],
+        phases: [{ name: "Investigate", purpose: "Find the answer and show the evidence.", proof: "The report answers the question and links what it rests on.", readOnly: true, skills: ["design"] }],
       },
     ],
   }];
@@ -121,14 +122,14 @@ export function story(now = Date.now()): World {
         { name: "Recovery journey", command: ["cargo", "test", "--locked", "--test", "recovery"] },
       ],
       lead: {
-        accountId: "acc-codex", startsItself: true, status: "working", left: 7,
-        run: { generation: 4, accountId: "acc-codex", startedAt: ago(2), publication: 1 },
+        accountId: "acc-codex", startsItself: true, status: "working", left: 7, needsReview: false,
+        run: { generation: 4, accountId: "acc-codex", startedAt: ago(2), publication: 1, revision: 2 },
       },
     },
     {
       id: "prj-pack", name: "Engineering pack", repo: "/Users/drew/programming/orchard-pack", base: "main", openTasks: 1,
       checks: [{ name: "Pack builds", command: ["uv", "run", "scripts/pack-engineering.py", "--check"] }],
-      lead: { accountId: "acc-claude", startsItself: false, status: "idle", left: 10 },
+      lead: { accountId: "acc-claude", startsItself: false, status: "idle", left: 10, needsReview: false },
     },
   ];
 
@@ -140,11 +141,12 @@ export function story(now = Date.now()): World {
   const tasks: Task[] = [];
 
   const run = (generation: number, accountId: string, from: number, more: Partial<Run> = {}): Run =>
-    ({ generation, accountId, startedAt: ago(from), publication: 1, ...more });
+    ({ generation, accountId, startedAt: ago(from), publication: 1, revision: 1, ...more });
 
   const phase = (taskId: string, name: string, status: PhaseStatus, more: Partial<Phase> = {}): Phase => ({
     id: `${taskId}-${name.toLowerCase()}`, taskId, name, status,
     purpose: packs[0]!.workflows[0]!.phases.find((p) => p.name === name)?.purpose ?? "",
+    proof: packs[0]!.workflows[0]!.phases.find((p) => p.name === name)?.proof ?? "",
     readOnly: name === "Review", baseMoved: false, needsReview: false, history: [], checks: [], evidence: [], waiting: [],
     ...(status === "blocked" ? { blockedBy: "Build has to be accepted first." } : {}),
     ...more,
@@ -182,7 +184,7 @@ export function story(now = Date.now()): World {
 
   const ask = (r: Partial<HelpRequest> & Pick<HelpRequest, "id" | "taskId" | "phaseId" | "ask" | "situation" | "goal" | "safeDefault">): HelpRequest => ({
     kind: "decision", state: "open", with: "owner", version: 1, wordings: 1, blocking: true, attempts: [], options: [],
-    publication: 1, account: "acc-codex", askedAt: ago(6), ...r,
+    publication: 1, revision: 1, account: "acc-codex", askedAt: ago(6), ...r,
   });
 
   // 1. A question the Lead reworded and passed up.
@@ -209,7 +211,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
 - Name them by phase and worker.
 `;
   const keepQuestion = ask({
-    id: "req-keep", taskId: "t-aside", phaseId: "t-aside-build", version: 2, wordings: 2,
+    id: "req-keep", taskId: "t-aside", phaseId: "t-aside-build", version: 2, wordings: 2, revision: 2,
     goal: "Finish the cleanup so set-aside edits do not pile up forever.",
     situation: "Set-aside edits now survive a crash. The approved design does not say when they may be deleted. About 40 MB has collected in two weeks.",
     ask: "How long should set-aside edits be kept?",
@@ -243,7 +245,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     phases: [
       phase("t-aside", "Build", "asks", {
         branch: "orchard/keep-unfinished-edits-build", baseCommit: "08cba06d1f4e", needsReview: true,
-        run: run(1, "acc-codex", 58, { endedAt: ago(6), ending: "asked" }),
+        run: run(1, "acc-codex", 58, { revision: 2, endedAt: ago(6), ending: "asked" }),
         save: { number: 4, commit: "5be19c07aa31", note: "Edits survive a crash at every step", at: ago(6) },
         checks: [
           { name: "Repository checks", state: "pass", commit: "5be19c07aa31", output: "all 6 steps passed" },
@@ -289,7 +291,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
           { claim: "A repeated save answers like the first.", method: "Sent save 5 twice.", observed: "Both returned the same commit.", commit: "77d0e1b4c9aa", current: false },
         ],
         result: {
-          id: "res-late", commit: "a41f09c2be70", publication: 1, at: ago(14),
+          id: "res-late", commit: "a41f09c2be70", publication: 1, revision: 1, at: ago(14),
           summary: "Late saves are refused, also after a restart. One recovery test still expects the old wording of the refusal.",
           gaps: ["The refusal says “outdated” after a restart, where the test expects “stopped”.", "Not tried with two Orchards on one computer."],
         },
@@ -372,7 +374,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
       journey.replace("then nothing happens twice.", "then nothing happens twice, and the screen says so within one second.").replace("five points", "six points"),
     ],
     requests: [ask({
-      id: "req-point", taskId: "t-replay", phaseId: "t-replay-build", kind: "clarification", askedAt: ago(35),
+      id: "req-point", taskId: "t-replay", phaseId: "t-replay-build", kind: "clarification", askedAt: ago(35), revision: 3,
       goal: "Cover every point where a restart can lose an approval.",
       situation: "The design names five points. The code has a sixth, between the receipt and the message.",
       ask: "Should the journey also stop between the receipt and the message?",
@@ -385,7 +387,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     phases: [
       phase("t-replay", "Build", "asks", {
         branch: "orchard/replay-approval-build", baseCommit: "97d003d5e6f7",
-        run: run(1, "acc-codex", 74, { endedAt: ago(35), ending: "asked" }),
+        run: run(1, "acc-codex", 74, { revision: 3, endedAt: ago(35), ending: "asked" }),
         save: { number: 2, commit: "e2b77a10cd34", note: "Five stops, each with a restart", at: ago(35) },
         checks: [{ name: "Repository checks", state: "pass", commit: "e2b77a10cd34" }, { name: "Recovery journey", state: "pass", commit: "e2b77a10cd34" }],
       }),
@@ -443,7 +445,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
         save: { number: 3, commit: "d3385f6ab901", note: "Name the plan beside every start", at: ago(210) },
         checks: [{ name: "Repository checks", state: "pass", commit: "d3385f6ab901" }, { name: "Recovery journey", state: "pass", commit: "d3385f6ab901" }],
         result: {
-          id: "res-pays", commit: "d3385f6ab901", publication: 1, at: ago(210), summary: "Start and Continue name the plan that pays.", gaps: [],
+          id: "res-pays", commit: "d3385f6ab901", publication: 1, revision: 1, at: ago(210), summary: "Start and Continue name the plan that pays.", gaps: [],
           decision: { kind: "accepted", by: "Drew", at: ago(180) },
         },
       }),
@@ -493,14 +495,14 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
         run: run(2, "acc-codex", 550, { endedAt: ago(520), ending: "finished" }), history: [run(1, "acc-codex", 600, { endedAt: ago(560), ending: "asked" })],
         save: { number: 2, commit: "b7c4410e9d2f", note: "Index with commands", at: ago(520) },
         checks: [{ name: "Repository checks", state: "pass", commit: "b7c4410e9d2f" }, { name: "Recovery journey", state: "pass", commit: "b7c4410e9d2f" }],
-        result: { id: "res-index", commit: "b7c4410e9d2f", publication: 1, at: ago(520), summary: "One page lists all four journeys with their commands.", gaps: [], decision: { kind: "accepted", by: "Drew", at: ago(500) } },
+        result: { id: "res-index", commit: "b7c4410e9d2f", publication: 1, revision: 1, at: ago(520), summary: "One page lists all four journeys with their commands.", gaps: [], decision: { kind: "accepted", by: "Drew", at: ago(500) } },
       }),
       phase("t-index", "Review", "done", {
         branch: "orchard/journey-index-review", baseCommit: "b7c4410e9d2f",
         run: run(1, "acc-claude", 490, { endedAt: ago(470), ending: "finished" }),
         save: { number: 1, commit: "b7c4410e9d2f", note: "Findings only", at: ago(470) },
         checks: [{ name: "Repository checks", state: "pass", commit: "b7c4410e9d2f" }, { name: "Recovery journey", state: "pass", commit: "b7c4410e9d2f" }],
-        result: { id: "res-index-r", commit: "b7c4410e9d2f", publication: 1, at: ago(470), summary: "No problem found. All four commands run as written.", gaps: [], decision: { kind: "accepted", by: "Drew", at: ago(450) } },
+        result: { id: "res-index-r", commit: "b7c4410e9d2f", publication: 1, revision: 1, at: ago(470), summary: "No problem found. All four commands run as written.", gaps: [], decision: { kind: "accepted", by: "Drew", at: ago(450) } },
       }),
     ],
   });

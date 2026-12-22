@@ -45,6 +45,7 @@
       "name": "Build",
       "status": "done",
       "purpose": "Make the approved design work, with proof for every acceptance case.",
+      "proof": "Every acceptance case has evidence on the exact commit, and the checks pass.",
       "readOnly": false,
       "baseMoved": false,
       "needsReview": false,
@@ -70,6 +71,7 @@
         "accountId": "acc-codex",
         "startedAt": "2026-12-21T17:45:00.000Z",
         "publication": 1,
+        "revision": 1,
         "endedAt": "2026-12-21T19:15:00.000Z",
         "ending": "finished"
       },
@@ -83,6 +85,7 @@
         "id": "res-pays",
         "commit": "d3385f6ab901",
         "publication": 1,
+        "revision": 1,
         "at": "2026-12-21T19:15:00.000Z",
         "summary": "Start and Continue name the plan that pays.",
         "gaps": [],
@@ -99,6 +102,7 @@
       "name": "Review",
       "status": "working",
       "purpose": "Look for what the build missed and report it.",
+      "proof": "Every finding names a file and a way to see the problem.",
       "readOnly": true,
       "baseMoved": false,
       "needsReview": false,
@@ -112,7 +116,8 @@
         "generation": 1,
         "accountId": "acc-claude",
         "startedAt": "2026-12-21T22:33:00.000Z",
-        "publication": 1
+        "publication": 1,
+        "revision": 1
       }
     }
   ],

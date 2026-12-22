@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
-  Account, Answer, Approval, Changed, Continue, HelpRequest, InboxItem, LogLine, Message, NewProject, NewRevision,
-  NewTask, Phase, Project, Refusal, Reopen, ResultDecision, SetLead, Start, Task, TaskSummary,
+  Account, Answer, Approval, AskLead, Changed, Changes, Continue, HelpRequest, InboxItem, LogLine, Message, NewProject, NewRevision,
+  NewTask, Phase, Project, Refusal, Reopen, ResultDecision, SetBudget, SetLead, Start, Task, TaskSummary,
 } from "../src/api/types.ts";
 import { editOf, story, type World } from "./story.ts";
 
@@ -40,7 +40,8 @@ export class Mock {
 
   readonly #live: boolean;
   #sessions = new Map<string, string>();
-  #seen = new Set<string>();
+  /** Every change made, with the ID of what it created. */
+  #seen = new Map<string, string>();
   #streams = new Set<ServerResponse>();
   #cursor = 0;
 
@@ -216,8 +217,8 @@ export class Mock {
       if (!body.requestId) throw new Refused("invalid", "The change has no ID.");
       this.posts.push({ path: url.pathname, body });
       if (this.slow) await new Promise((done) => setTimeout(done, this.slow));
-      const answer = this.#change(path, body as never, this.#seen.has(body.requestId));
-      this.#seen.add(body.requestId);
+      const answer = this.#change(path, body as never, this.#seen.get(body.requestId));
+      this.#seen.set(body.requestId, (answer as { id: string }).id);
       if (this.loseAnswers) return void req.socket.destroy();
       return reply(200, answer);
     } catch (error) {
@@ -232,7 +233,11 @@ export class Mock {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
     res.write(cursor === undefined ? `id: ${this.#cursor}\ndata: {"tasks":[],"projects":[]}\n\n` : ": hello\n\n");
     this.#streams.add(res);
-    res.on("close", () => this.#streams.delete(res));
+    const ping = setInterval(() => res.write("event: ping\ndata: {}\n\n"), 15_000).unref();
+    res.on("close", () => {
+      clearInterval(ping);
+      this.#streams.delete(res);
+    });
   }
 
   #read(path: string[], query: URLSearchParams): unknown {
@@ -247,7 +252,7 @@ export class Mock {
       this.project(id);
       if (part === "tasks") return w.tasks.filter((t) => t.projectId === id).map(summary);
       if (part === "lead" && more === "log") return lines(`lead ${id}`);
-      if (part === "lead" && more === "notes") return w.leadNotes.get(id) ?? [];
+      if (part === "lead" && more === "notes") return { from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: 0 } satisfies Changes;
     }
     if (kind === "tasks") {
       const task = this.task(id);
@@ -255,19 +260,26 @@ export class Mock {
       if (part === "design") return { number: Number(more), text: found(w.texts.get(id)?.get(Number(more))) };
     }
     if (kind === "phases") {
-      this.phase(id);
+      const [phase] = this.phase(id);
       if (part === "log") return lines(id);
-      if (part === "changes") return w.changes.get(query.get("of") ?? id) ?? [];
+      if (part === "changes") return this.#changes(phase, query.get("of"));
     }
     if (kind === "requests" && part === "wordings") return w.wordings.get(id) ?? [this.request(id)[0]];
     throw new Refused("not_found", "There is nothing at this address.");
   }
 
+  #changes(phase: Phase, of: string | null): Changes {
+    if (!of) throw new Refused("invalid", "Say which commit.");
+    const aside = [phase.run, ...phase.history].some((run) => run?.setAside?.ref === of);
+    const files = this.world.changes.get(of) ?? (of === phase.save?.commit ? (this.world.changes.get(phase.id) ?? []) : aside ? [] : undefined);
+    return { from: (aside ? phase.save?.commit : phase.baseCommit) ?? "nothing", to: of, files: found(files), more: 0 };
+  }
+
   /** Makes one change and answers with the new state. A repeat only answers. */
-  #change(path: string[], body: never, repeat: boolean): unknown {
+  #change(path: string[], body: never, repeat: string | undefined): unknown {
     const [kind, id = "", part, more] = path;
-    if (kind === "projects" && !id) return repeat ? this.world.projects.at(-1) : this.#newProject(body);
-    if (kind === "projects" && part === "tasks") return repeat ? full(this.world.tasks.at(-1)!) : this.#newTask(id, body);
+    if (kind === "projects" && !id) return repeat ? this.project(repeat) : this.#newProject(body);
+    if (kind === "projects" && part === "tasks") return repeat ? full(this.task(repeat)) : this.#newTask(id, body);
     if (kind === "projects" && part === "lead") {
       const project = this.project(id);
       if (!repeat) more === "stop" ? this.#stopLead(project, body) : this.#setLead(project, body);
@@ -275,7 +287,9 @@ export class Mock {
     }
     if (kind === "accounts" && part === "budget") {
       const account = this.#account(id);
-      if (!repeat) account.budget = (body as { budget: Account["budget"] }).budget;
+      const { budget, was } = body as SetBudget;
+      if (!repeat && was !== account.budget) throw outdated("The budget was changed after this was shown.");
+      if (!repeat) account.budget = budget;
       this.changed();
       return account;
     }
@@ -319,7 +333,7 @@ export class Mock {
       id, projectId, title: body.title, outcome: body.outcome, workflow: flow.name, updatedAt: iso(), phases: [], requests: [],
       design: { id: `${id}-design`, title: body.title, revisions: [{ number: 1, author: this.world.owner, at: iso() }], latest: { number: 1, text: body.design } },
       phaseDetails: flow.phases.map((p, i) => ({
-        id: `${id}-${i}`, taskId: id, name: p.name, purpose: p.purpose, readOnly: p.readOnly, status: "blocked", baseMoved: false, needsReview: false,
+        id: `${id}-${i}`, taskId: id, name: p.name, purpose: p.purpose, proof: p.proof, readOnly: p.readOnly, status: "blocked", baseMoved: false, needsReview: false,
         blockedBy: i === 0 ? "The design is not approved yet." : `${flow.phases[i - 1]!.name} has to be accepted first.`,
         history: [], checks: [], evidence: [], waiting: [],
       })),
@@ -415,14 +429,22 @@ export class Mock {
     if (phase.status !== "done") this.#deliver(task, r.phaseId, "decision", `${r.ask} ${option?.label ?? body.note}`);
   }
 
-  #hand(r: HelpRequest, task: Task, take: boolean, body: { version: number }): void {
+  #hand(r: HelpRequest, task: Task, take: boolean, body: Partial<AskLead>): void {
     if (r.state !== "open" || r.version !== body.version) throw outdated("The question changed after this was shown.");
-    r.with = take ? "owner" : "lead";
     const lead = this.project(task.projectId).lead;
-    if (!lead) return;
-    if (take) return this.#leadRests(task.projectId, "You took the question.");
+    if (take) {
+      r.with = "owner";
+      if (lead) lead.needsReview = true;
+      return this.#leadRests(task.projectId, "You took the question.");
+    }
+    if (lead?.accountId !== body.accountId) throw outdated("The project has another Lead now.");
+    if ((lead?.run?.generation ?? 0) !== body.generation) throw outdated("The Lead ran again after this was shown.");
+    if (!lead || lead.status === "working") throw new Refused("blocked", "The Lead is looking at another question.");
+    if (lead.needsReview && !body.reviewed) throw new Refused("blocked", "Look at what the Lead did first.");
+    r.with = "lead";
+    lead.needsReview = false;
     lead.status = "working";
-    lead.run = { generation: (lead.run?.generation ?? 0) + 1, accountId: lead.accountId, startedAt: iso(), publication: 1 };
+    lead.run = { generation: (lead.run?.generation ?? 0) + 1, accountId: lead.accountId, startedAt: iso(), publication: r.publication, revision: r.revision };
     this.#log(`lead ${task.projectId}`, "orchard", `Took the question: ${r.ask}`);
     this.#later(6, () => r.with === "lead" && this.leadPassesUp(r.id, { leadNote: "Both readings fit the design, so this one is yours." }));
   }
@@ -432,6 +454,7 @@ export class Mock {
     if (lead.run?.generation !== body.generation || lead.status !== "working") throw outdated("The Lead already finished.");
     this.#leadRests(project.id, "You stopped it.");
     lead.status = "stopped";
+    lead.needsReview = true;
     lead.run.ending = "stopped";
     for (const task of this.world.tasks.filter((t) => t.projectId === project.id)) {
       for (const r of task.requests) if (r.state === "open" && r.with === "lead") r.with = "owner";
@@ -440,11 +463,13 @@ export class Mock {
   }
 
   #setLead(project: Project, body: SetLead): void {
+    const { lead } = project;
+    if (lead?.accountId !== body.was?.accountId || lead?.startsItself !== body.was?.startsItself) throw outdated("The Lead was changed after this was shown.");
     if (!body.accountId) delete project.lead;
     else {
       const account = this.#account(body.accountId);
       if (body.startsItself && account.starts === "ask") throw new Refused("forbidden", `${account.name} never starts by itself.`);
-      const { detail: _, ...before } = project.lead ?? { status: "idle" as const, left: 10 };
+      const { detail: _, ...before } = project.lead ?? { status: "idle" as const, left: 10, needsReview: false };
       project.lead = { ...before, accountId: account.id, startsItself: body.startsItself };
     }
     this.changed([], [project.id]);
@@ -466,7 +491,7 @@ export class Mock {
       if (!account.available) throw new Refused("blocked", account.why ?? "This account is not available.");
       if (phase.run) phase.history.unshift(phase.run);
       if (phase.result?.decision?.kind !== "accepted") delete phase.result;
-      phase.run = { generation: b.generation + 1, accountId: account.id, startedAt: iso(), publication };
+      phase.run = { generation: b.generation + 1, accountId: account.id, startedAt: iso(), publication, revision: task.design.publication!.revision };
       phase.status = "working";
       phase.branch ??= `orchard/${task.id}-${phase.name.toLowerCase()}`;
       phase.baseCommit ??= "a4576e12c3d4";
@@ -509,12 +534,16 @@ export class Mock {
       const result = phase.result;
       if (!result || result.decision || result.id !== b.resultId || result.commit !== b.commit) throw outdated("This is not the newest result any more.");
       if (b.publication !== publication) throw outdated("The design was approved again after this result was made.");
+      const now = this.project(task.projectId).checks.map(({ name }) => ({
+        name, state: phase.checks.find((c) => c.name === name && c.commit === b.commit)?.state ?? "waiting",
+      }));
+      const key = (checks: ResultDecision["checks"]) => checks.map((c) => `${c.name}\n${c.state}`).sort().join("\n");
+      if (!Array.isArray(b.checks) || key(b.checks) !== key(now)) throw outdated("The checks changed after this was shown.");
+      const passed = now.every((c) => c.state === "pass");
       if (b.decision === "send_back") {
         result.decision = { kind: "sent_back", by: this.world.owner, at: iso(), note: b.note ?? "" };
         return this.#deliver(task, phase.id, "note", b.note ?? "");
       }
-      const wanted = this.project(task.projectId).checks.map((c) => c.name);
-      const passed = wanted.every((name) => phase.checks.some((c) => c.name === name && c.commit === b.commit && c.state === "pass"));
       if (!passed && !b.despiteChecks) throw new Refused("blocked", "A check failed or has no result for this commit. Confirm that you accept it anyway.");
       result.decision = { kind: "accepted", by: this.world.owner, at: iso() };
       phase.status = "done";
@@ -549,7 +578,7 @@ export class Mock {
     Object.assign(phase.run!, { endedAt: iso(), ending: "finished" });
     phase.save = { number: (phase.save?.number ?? 0) + 1, commit, note: "Finished", at: iso() };
     phase.checks = this.project(task.projectId).checks.map(({ name }) => ({ name, state: "pass", commit }));
-    phase.result = { id: randomUUID(), commit, publication: phase.run!.publication, summary: "Every acceptance case passes.", gaps: [], at: iso() };
+    phase.result = { id: randomUUID(), commit, publication: phase.run!.publication, revision: phase.run!.revision, summary: "Every acceptance case passes.", gaps: [], at: iso() };
     phase.waiting = [];
     phase.status = "result";
   }

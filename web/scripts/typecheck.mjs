@@ -11,7 +11,7 @@ const web = fileURLToPath(new URL("../", import.meta.url));
 const TYPES = {
   session: "Session", inbox: "Inbox", projects: "Project[]", project: "Project", tasks: "TaskSummary[]", task: "Task",
   revision: "DesignRevision", accounts: "Account[]", account: "Account", packs: "Pack[]", log: "LogLine[]",
-  changes: "FileChange[]", wordings: "HelpRequest[]", refusal: "Refusal", changed: "Changed",
+  changes: "Changes", wordings: "HelpRequest[]", refusal: "Refusal", changed: "Changed",
 };
 
 const lines = ['import type * as T from "../src/api/types.ts";'];

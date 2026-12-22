@@ -45,6 +45,7 @@
       "name": "Build",
       "status": "done",
       "purpose": "Make the approved design work, with proof for every acceptance case.",
+      "proof": "Every acceptance case has evidence on the exact commit, and the checks pass.",
       "readOnly": false,
       "baseMoved": false,
       "needsReview": false,
@@ -54,6 +55,7 @@
           "accountId": "acc-codex",
           "startedAt": "2026-12-21T12:45:00.000Z",
           "publication": 1,
+          "revision": 1,
           "endedAt": "2026-12-21T13:25:00.000Z",
           "ending": "asked"
         }
@@ -79,6 +81,7 @@
         "accountId": "acc-codex",
         "startedAt": "2026-12-21T13:35:00.000Z",
         "publication": 1,
+        "revision": 1,
         "endedAt": "2026-12-21T14:05:00.000Z",
         "ending": "finished"
       },
@@ -92,6 +95,7 @@
         "id": "res-index",
         "commit": "b7c4410e9d2f",
         "publication": 1,
+        "revision": 1,
         "at": "2026-12-21T14:05:00.000Z",
         "summary": "One page lists all four journeys with their commands.",
         "gaps": [],
@@ -108,6 +112,7 @@
       "name": "Review",
       "status": "done",
       "purpose": "Look for what the build missed and report it.",
+      "proof": "Every finding names a file and a way to see the problem.",
       "readOnly": true,
       "baseMoved": false,
       "needsReview": false,
@@ -133,6 +138,7 @@
         "accountId": "acc-claude",
         "startedAt": "2026-12-21T14:35:00.000Z",
         "publication": 1,
+        "revision": 1,
         "endedAt": "2026-12-21T14:55:00.000Z",
         "ending": "finished"
       },
@@ -146,6 +152,7 @@
         "id": "res-index-r",
         "commit": "b7c4410e9d2f",
         "publication": 1,
+        "revision": 1,
         "at": "2026-12-21T14:55:00.000Z",
         "summary": "No problem found. All four commands run as written.",
         "gaps": [],
@@ -179,6 +186,7 @@
         }
       ],
       "publication": 1,
+      "revision": 1,
       "account": "acc-codex",
       "askedAt": "2026-12-21T13:25:00.000Z",
       "id": "req-sort",

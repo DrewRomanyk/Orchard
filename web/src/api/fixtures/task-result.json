@@ -45,6 +45,7 @@
       "name": "Build",
       "status": "result",
       "purpose": "Make the approved design work, with proof for every acceptance case.",
+      "proof": "Every acceptance case has evidence on the exact commit, and the checks pass.",
       "readOnly": false,
       "baseMoved": true,
       "needsReview": true,
@@ -54,6 +55,7 @@
           "accountId": "acc-codex",
           "startedAt": "2026-12-21T19:45:00.000Z",
           "publication": 1,
+          "revision": 1,
           "endedAt": "2026-12-21T20:44:00.000Z",
           "ending": "lost",
           "detail": "The process ended without a word."
@@ -97,6 +99,7 @@
         "accountId": "acc-codex",
         "startedAt": "2026-12-21T21:10:00.000Z",
         "publication": 1,
+        "revision": 1,
         "endedAt": "2026-12-21T22:31:00.000Z",
         "ending": "finished"
       },
@@ -110,6 +113,7 @@
         "id": "res-late",
         "commit": "a41f09c2be70",
         "publication": 1,
+        "revision": 1,
         "at": "2026-12-21T22:31:00.000Z",
         "summary": "Late saves are refused, also after a restart. One recovery test still expects the old wording of the refusal.",
         "gaps": [
@@ -124,6 +128,7 @@
       "name": "Review",
       "status": "blocked",
       "purpose": "Look for what the build missed and report it.",
+      "proof": "Every finding names a file and a way to see the problem.",
       "readOnly": true,
       "baseMoved": false,
       "needsReview": false,

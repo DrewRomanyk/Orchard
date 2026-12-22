@@ -1,6 +1,6 @@
 import type { Read } from "./host.ts";
 import type {
-  Account, DesignRevision, FileChange, HelpRequest, Id, Inbox, LogLine, Pack, Project, Task, TaskSummary,
+  Account, Changes, DesignRevision, HelpRequest, Id, Inbox, LogLine, Pack, Project, Task, TaskSummary,
 } from "./types.ts";
 
 /** One segment of an address. IDs can come from a link, so they may not climb out of theirs. */
@@ -23,9 +23,9 @@ export const read = {
   task: (id: Id) => task(id) as Read<Task>,
   revision: (id: Id, n: number) => `${task(id)}/design/${n}` as Read<DesignRevision>,
   log: (id: Id) => `${phase(id)}/log` as Read<LogLine[]>,
-  changes: (id: Id, of?: string) =>
-    (phase(id) + "/changes" + (of ? `?of=${encodeURIComponent(of)}` : "")) as Read<FileChange[]>,
+  /** `of` is one exact commit or set-aside ref, so an answer can never belong to another one. */
+  changes: (id: Id, of: string) => `${phase(id)}/changes?of=${encodeURIComponent(of)}` as Read<Changes>,
   wordings: (id: Id) => `${request(id)}/wordings` as Read<HelpRequest[]>,
   leadLog: (id: Id) => `${project(id)}/lead/log` as Read<LogLine[]>,
-  leadNotes: (id: Id) => `${project(id)}/lead/notes` as Read<FileChange[]>,
+  leadNotes: (id: Id) => `${project(id)}/lead/notes` as Read<Changes>,
 };

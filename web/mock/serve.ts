@@ -24,7 +24,8 @@ export async function serve(mock: Mock, port = 0): Promise<{ url: string; server
     answer.catch(() => res.headersSent ? res.destroy() : res.writeHead(404).end());
   });
   await new Promise<void>((done) => server.listen(port, "127.0.0.1", done));
-  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, server };
+  // The name the Host uses too, so nothing in the page can rely on another one.
+  return { url: `http://orchard.localhost:${(server.address() as AddressInfo).port}/`, server };
 }
 
 async function file(path: string): Promise<[string, Buffer]> {
