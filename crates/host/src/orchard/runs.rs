@@ -1,0 +1,669 @@
+//! One agent process from its start to the last trace of it.
+//!
+//! Starting: the store has the worker already. Then its folder, its token, the guard, the
+//! guard's process group in the store, and only then the agent. Ending: the store says how, the
+//! process is confirmed gone, unfinished edits are kept, then recorded, then the folder goes.
+//! After a crash [`super::repair`] does what is missing of the second part.
+
+use std::{
+    collections::HashMap,
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::PathBuf,
+    sync::Mutex,
+    time::Duration,
+};
+
+use orchard_runner::{
+    Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, LeftOut, LineKind,
+    McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Waiting, park, stop_recorded,
+    toolchains,
+};
+use orchard_store::{Ending, LogKind, Process, SetAside, Standing, Worker};
+use tokio::{
+    sync::{mpsc, watch},
+    time::{Instant, sleep, sleep_until},
+};
+
+use super::{Orchard, Reply, SPACE, blocking, fault, lock, places, runner, sentence};
+use crate::{
+    RunFile, Tool,
+    desk::Role,
+    hash, secret,
+    types::{Problem, Refusal},
+};
+
+/// How long an agent may take to end after it was asked to.
+const GRACE: Duration = Duration::from_secs(5);
+/// How long an agent may go on talking after its run ended with a question or a result.
+const LAST_WORDS: Duration = Duration::from_secs(30);
+
+const WORKER: &str = "You are an Orchard worker with one phase of one task. The MCP server \
+    `orchard` offers Orchard's tools. Call get_brief first, and read all of it, because it holds \
+    your assignment, the approved design and the skills to follow. Then call take_messages. Work \
+    only in this folder. Save with save_progress. End with finish_phase when the proof is \
+    complete, or with request_help when only someone else can settle something, and then end your \
+    turn. What you did not save or send through these tools is lost.";
+const LEAD: &str = "You are the Lead of one Orchard project. The MCP server `orchard` offers \
+    Orchard's tools. Call get_brief first, and read all of it. Then call take_messages, which \
+    holds the workers' questions. Settle each one with answer_question or pass_up. This folder \
+    holds only your own notes. End with finish, and then end your turn.";
+
+/// Why a run ends before the agent ends it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// It asked or finished, so nothing it does counts any more. It may end its turn.
+    SaidAll,
+    Owner,
+    NewDesign,
+    LeadChanged,
+    TooLate,
+    Closing,
+}
+
+impl Why {
+    fn words(self) -> &'static str {
+        match self {
+            // The store has the real ending already.
+            Self::SaidAll => "",
+            Self::Owner => "You stopped it.",
+            Self::NewDesign => "Stopped because a new design was approved.",
+            Self::LeadChanged => "Stopped because you turned the Lead off or changed its account.",
+            Self::TooLate => "Stopped because a question was with it for 15 minutes.",
+            Self::Closing => "Stopped because Orchard was closed.",
+        }
+    }
+}
+
+type Key = (String, i64);
+
+/// The runs this process looks after, each with the way to end it.
+#[derive(Default)]
+pub struct Live(Mutex<HashMap<Key, watch::Sender<Option<Why>>>>);
+
+fn key(worker: &Worker) -> Key {
+    (worker.phase.clone(), worker.generation)
+}
+
+impl Live {
+    fn add(&self, worker: &Worker) -> watch::Receiver<Option<Why>> {
+        let (tell, told) = watch::channel(None);
+        lock(&self.0).insert(key(worker), tell);
+        told
+    }
+
+    /// The first real reason holds. False if this process does not look after the run.
+    fn end(&self, worker: &Worker, why: Why) -> bool {
+        let live = lock(&self.0);
+        let Some(tell) = live.get(&key(worker)) else {
+            return false;
+        };
+        tell.send_if_modified(|told| {
+            let news = matches!(told, None | Some(Why::SaidAll)) && *told != Some(why);
+            if news {
+                *told = Some(why);
+            }
+            news
+        });
+        true
+    }
+
+    pub fn has(&self, worker: &Worker) -> bool {
+        lock(&self.0).contains_key(&key(worker))
+    }
+
+    fn all(&self) -> Vec<Worker> {
+        let live = lock(&self.0);
+        let workers = live.keys().map(|(phase, generation)| Worker {
+            space: SPACE.into(),
+            phase: phase.clone(),
+            generation: *generation,
+        });
+        workers.collect()
+    }
+}
+
+/// How a run ended, for the store.
+pub struct End {
+    pub ending: Ending,
+    pub detail: String,
+    pub limited_until: Option<i64>,
+}
+
+impl End {
+    pub fn new(ending: Ending, detail: impl Into<String>) -> Self {
+        Self {
+            ending,
+            detail: detail.into(),
+            limited_until: None,
+        }
+    }
+}
+
+impl Orchard {
+    /// Runs a worker that the store has just made. Returns at once.
+    pub(super) fn launch(&self, worker: Worker, account: String) {
+        fault::point("start recorded");
+        let told = self.live.add(&worker);
+        if self.is_closing() {
+            self.live.end(&worker, Why::Closing);
+        }
+        self.changed();
+        self.spawn(|orchard| orchard.look_after_run(worker, account, told));
+    }
+
+    /// Ends a run that the store has fenced. What is left to do happens in the background.
+    pub(super) fn halt(&self, worker: &Worker, why: Why) {
+        self.changed();
+        if !self.live.end(worker, why) {
+            self.spawn(|orchard| async move { orchard.settle_loose().await });
+        }
+    }
+
+    pub(super) fn stop_all(&self) {
+        for worker in self.live.all() {
+            self.live.end(&worker, Why::Closing);
+        }
+    }
+
+    async fn look_after_run(
+        self,
+        worker: Worker,
+        account: String,
+        mut told: watch::Receiver<Option<Why>>,
+    ) {
+        let ended = self.run(&worker, &account, &mut told).await;
+        let why = *told.borrow();
+        let (end, process) = match ended {
+            Ok(None) => (End::new(Ending::Stopped, why.map_or("", Why::words)), None),
+            Ok(Some((ended, process))) => {
+                let left = (!ended.stopped.confirmed).then_some(process);
+                (self.meaning(&worker, ended.ending, why).await, left)
+            }
+            Err(refusal) => {
+                let detail = format!("It could not start. {}", refusal.message);
+                (End::new(Ending::Failed, detail), None)
+            }
+        };
+        self.settle(&worker, end, process).await;
+        lock(&self.live.0).remove(&key(&worker));
+        self.changed();
+        self.after_run(&worker).await;
+    }
+
+    /// `None` if it was stopped before the agent started.
+    async fn run(
+        &self,
+        worker: &Worker,
+        account: &str,
+        told: &mut watch::Receiver<Option<Why>>,
+    ) -> Reply<Option<(Ended, Recorded)>> {
+        let stopped = |told: &watch::Receiver<Option<Why>>| told.borrow().is_some();
+        let standing = self.standing(worker).await?;
+        let (task, phase) = self.names(&standing, worker).await?;
+        let adapter = self.tools.adapter(account, &task, &phase);
+        let adapter = adapter.ok_or_else(|| {
+            let why = self.tools.why_not(account).unwrap_or_default();
+            Refusal::new(Problem::Blocked, why)
+        })?;
+        let mut assignment = self.assignment(worker, &standing).await?;
+        fault::point("copied");
+        if stopped(told) {
+            return Ok(None);
+        }
+        let token = secret::random::<32>();
+        if !self.store.admit(worker, &hash(&token)).await? {
+            return Ok(None);
+        }
+        let outside = self.outside.get().ok_or_else(|| {
+            Refusal::new(Problem::Failed, "Orchard does not listen for workers yet.")
+        })?;
+        let file = RunFile::new(outside.port, token, &outside.key).to_json();
+        let path = assignment.run.write_token(&file)?;
+        assignment.mcp.args.push(path.to_string_lossy().into());
+
+        let guard = GuardCommand {
+            program: self.options.program.clone(),
+            args: vec!["guard".into()],
+        };
+        let reader = adapter.reader();
+        let (launch, waiting) =
+            runner(move || Ok((adapter.prepare(&assignment)?, Waiting::start(&guard)?))).await?;
+        fault::point("guard waits");
+        let recorded = waiting.recorded().clone();
+        let process = Process {
+            group: recorded.group.into(),
+            started: recorded.started.clone(),
+        };
+        // Dropping the guard ends it. It has started nothing.
+        if !self.store.record_process(worker, &process).await? || stopped(told) {
+            return Ok(None);
+        }
+        fault::point("process recorded");
+        let (run, events) = runner(move || waiting.go(&launch, reader)).await?;
+        fault::point("agent runs");
+        let ended = self.watch(worker, run, events, told).await?;
+        Ok(Some((ended, recorded)))
+    }
+
+    /// Everything a worker gets: its folder with the last save, a scratch folder, and where
+    /// Orchard's tools are.
+    async fn assignment(&self, worker: &Worker, standing: &Standing) -> Reply<Assignment> {
+        let copy = self.copy_for(standing).await?;
+        let lead = standing.task.is_none();
+        let commit = Commit::parse(&standing.files)?;
+        let project = if lead {
+            let project = self.project_view(&standing.project).await?;
+            let head = Commit::parse(&self.read_head(&project).await?)?;
+            Some((self.copy_of(&project.id).await?, head))
+        } else {
+            None
+        };
+        let (folder, scratch) = (self.places.work(worker), self.places.scratch(worker));
+        let (readable, private) = (self.places.readable(worker), self.places.private());
+        let (runs, name) = (self.places.runs(), places::name(&places::run_name(worker))?);
+        let role = if lead { Role::Lead } else { Role::Worker };
+        let tools = Tool::ALL.into_iter().filter(|tool| tool.is_for(role));
+        let mcp = McpCommand {
+            program: self.options.program.clone(),
+            args: vec!["mcp".into(), "--run".into()],
+            tools: tools.map(|tool| tool.name().to_owned()).collect(),
+        };
+        let generation = worker.generation.unsigned_abs();
+        let path = self.options.path.clone();
+        runner(move || {
+            copy.copy(&commit, &folder)?;
+            fs::create_dir_all(&scratch)?;
+            fs::set_permissions(&scratch, fs::Permissions::from_mode(0o700))?;
+            let home = std::env::home_dir().unwrap_or_default();
+            let mut read = toolchains(&home);
+            if let Some((project, head)) = project {
+                project.copy(&head, &readable)?;
+                read.push(readable);
+            }
+            Ok(Assignment {
+                folder,
+                scratch,
+                private,
+                run: RunFolder::open(&runs, &name)?,
+                generation,
+                readable: read,
+                task: if lead { LEAD } else { WORKER }.into(),
+                mcp,
+                model: None,
+                effort: None,
+                path,
+            })
+        })
+        .await
+    }
+
+    /// Writes down what the agent says until it ended, and ends it when told to.
+    async fn watch(
+        &self,
+        worker: &Worker,
+        run: Run,
+        events: std::sync::mpsc::Receiver<Event>,
+        told: &mut watch::Receiver<Option<Why>>,
+    ) -> Reply<Ended> {
+        let (send, mut lines) = mpsc::unbounded_channel();
+        // The runner's channel blocks, so a thread of its own passes the events on.
+        std::thread::spawn(move || events.into_iter().try_for_each(|event| send.send(event)));
+        let run = std::sync::Arc::new(run);
+        let mut patience: Option<Instant> = None;
+        let mut asked = false;
+        let mut batch = Vec::new();
+        loop {
+            let late = async {
+                match patience {
+                    Some(end) => sleep_until(end).await,
+                    None => std::future::pending().await,
+                }
+            };
+            let end_now = tokio::select! {
+                n = lines.recv_many(&mut batch, 200) => {
+                    if n == 0 {
+                        let why = "Orchard lost sight of the agent.";
+                        return Err(Refusal::new(Problem::Failed, why));
+                    }
+                    if let Some(ended) = self.take_down(worker, &mut batch).await {
+                        return Ok(ended);
+                    }
+                    false
+                }
+                changed = told.changed(), if !asked => {
+                    let why = *told.borrow_and_update();
+                    if changed.is_ok() && why == Some(Why::SaidAll) {
+                        patience.get_or_insert(Instant::now() + LAST_WORDS);
+                        false
+                    } else {
+                        true
+                    }
+                }
+                () = late, if !asked => true,
+            };
+            if end_now {
+                asked = true;
+                let run = run.clone();
+                // Its outcome also arrives as the last event.
+                tokio::task::spawn_blocking(move || run.stop(GRACE));
+            }
+        }
+    }
+
+    async fn take_down(&self, worker: &Worker, batch: &mut Vec<Event>) -> Option<Ended> {
+        let mut ended = None;
+        let mut lines = Vec::new();
+        for event in batch.drain(..) {
+            match event {
+                Event::Line(line) => lines.push((log_kind(line.kind), line.text)),
+                Event::Ended(end) => ended = Some(end),
+            }
+        }
+        let lines: Vec<_> = lines.iter().map(|(kind, text)| (*kind, &**text)).collect();
+        self.write_down(worker, &lines).await;
+        ended
+    }
+
+    /// Adds lines to the phase's log. Losing one must not change anything else.
+    pub(super) async fn write_down(&self, worker: &Worker, lines: &[(LogKind, &str)]) {
+        if lines.is_empty() {
+            return;
+        }
+        if let Err(error) = self.store.log(worker, lines).await {
+            eprintln!("A log line of {} was lost: {error}", worker.phase);
+        }
+        self.changed();
+    }
+
+    /// What the end of a process says about the run.
+    async fn meaning(&self, worker: &Worker, exit: Exit, why: Option<Why>) -> End {
+        if let Some(why) = why {
+            return End::new(Ending::Stopped, why.words());
+        }
+        let reached = self.store.has_reached(worker).await.unwrap_or(true);
+        match exit {
+            Exit::Stopped => End::new(Ending::Stopped, ""),
+            // Without Orchard's tools an agent can still talk and end well.
+            Exit::Finished if !reached => {
+                End::new(Ending::Failed, "The agent never reached Orchard.")
+            }
+            Exit::Finished => End::new(
+                Ending::Failed,
+                "It ended its turn without a result or a question.",
+            ),
+            Exit::Failed { failure, detail } => {
+                let (detail, limited_until) = self.failure(failure, &detail).await;
+                End {
+                    ending: Ending::Failed,
+                    detail,
+                    limited_until,
+                }
+            }
+        }
+    }
+
+    async fn failure(&self, failure: Failure, said: &str) -> (String, Option<i64>) {
+        let what = match failure {
+            Failure::UsageLimit { resets } => {
+                return match resets {
+                    Some(Reset::At(at)) => {
+                        let clock = self.store.clock(at).await.unwrap_or_default();
+                        (format!("Usage limit reached until {clock}."), Some(at))
+                    }
+                    Some(Reset::Said(when)) => {
+                        let detail = format!("Usage limit reached. The tool says it resets {when}.");
+                        (detail, None)
+                    }
+                    None => ("Usage limit reached.".into(), None),
+                };
+            }
+            Failure::SignedOut => "The tool is signed out.",
+            Failure::PermissionDenied => "The tool stopped because an action was not allowed.",
+            Failure::Refusal => "The model refused the work.",
+            Failure::Connection => "The connection to the provider failed.",
+            Failure::Unknown => return (sentence(said), None),
+        };
+        (format!("{what} {}", sentence(said)), None)
+    }
+
+    /// Everything after a run, in the order that [`super::repair`] can take up at any point.
+    /// `process` is set if something of it may still run.
+    pub(super) async fn settle(&self, worker: &Worker, end: End, process: Option<Recorded>) {
+        if let Err(refusal) = self.try_settle(worker, end, process).await {
+            // Until this works, the owner sees why no new worker can start.
+            let line = format!("Orchard could not finish this run. {}", refusal.message);
+            self.write_down(worker, &[(LogKind::Problem, &line)]).await;
+        }
+        self.changed();
+    }
+
+    async fn try_settle(
+        &self,
+        worker: &Worker,
+        end: End,
+        process: Option<Recorded>,
+    ) -> Reply<()> {
+        let End {
+            ending,
+            detail,
+            limited_until,
+        } = end;
+        // The first ending holds. This also fences, so nothing can be saved from here on.
+        let news = self.store.end_run(worker, ending, &detail, limited_until);
+        if news.await? && !detail.is_empty() {
+            let kind = match ending {
+                Ending::Failed | Ending::Lost => LogKind::Problem,
+                _ => LogKind::Orchard,
+            };
+            self.write_down(worker, &[(kind, &detail)]).await;
+        }
+        fault::point("run ended");
+        self.changed();
+        if let Some(process) = process {
+            self.make_sure(worker, process).await?;
+        }
+        self.store.confirm_stopped(worker).await?;
+        fault::point("run stopped");
+        self.keep_edits(worker).await?;
+        self.tidy(worker).await
+    }
+
+    /// Stops a process group until nothing of it is left.
+    async fn make_sure(&self, worker: &Worker, process: Recorded) -> Reply<()> {
+        let mut told = false;
+        loop {
+            let group = process.clone();
+            let stopped = runner(move || stop_recorded(&group, GRACE)).await;
+            if stopped.is_ok_and(|stopped| stopped.confirmed) {
+                return Ok(());
+            }
+            if !told {
+                told = true;
+                let line = "Something of this agent is still running. Orchard keeps trying to \
+                            stop it, and no other worker starts here meanwhile.";
+                self.write_down(worker, &[(LogKind::Problem, line)]).await;
+            }
+            if self.is_closing() {
+                return Err(Refusal::new(Problem::Failed, "It is still running."));
+            }
+            sleep(GRACE).await;
+        }
+    }
+
+    pub(super) async fn standing(&self, worker: &Worker) -> Reply<Standing> {
+        let standing = self.store.standing(worker).await?;
+        standing.ok_or_else(|| super::nothing_here("run"))
+    }
+
+    /// The repository a worker's folder comes from: the project, or a Lead's own notes.
+    pub(super) async fn copy_for(&self, standing: &Standing) -> Reply<Project> {
+        match standing.task {
+            Some(_) => self.copy_of(&standing.project).await,
+            None => self.notes_of(&standing.project).await,
+        }
+    }
+
+    /// Keeps what the worker changed after its last save, and says where.
+    async fn keep_edits(&self, worker: &Worker) -> Reply<()> {
+        let standing = self.standing(worker).await?;
+        let copy = self.copy_for(&standing).await?;
+        let last = Commit::parse(&standing.files)?;
+        let (folder, keep) = (self.places.work(worker), self.places.kept(worker));
+        let (phase, run) = (
+            places::name(&worker.phase)?,
+            worker.generation.unsigned_abs(),
+        );
+        let work = move || {
+            if fs::symlink_metadata(&folder).is_err() {
+                return Ok(Edits::default());
+            }
+            match copy.set_aside(&folder, &last, &phase, run) {
+                Ok(aside) => {
+                    let kept = aside.kept.map(|kept| {
+                        let changes = copy.changes(&last, &kept.commit)?;
+                        let files = changes.files.len() + changes.more;
+                        Ok::<_, orchard_runner::Error>(SetAside {
+                            reference: kept.reference,
+                            files: i64::try_from(files.max(1)).unwrap_or(i64::MAX),
+                        })
+                    });
+                    Ok(Edits {
+                        aside: kept.transpose()?,
+                        left_out: left_out(&aside.left_out),
+                        unreadable: None,
+                    })
+                }
+                // Nobody can read or save it, so it stays exactly as it is, somewhere else.
+                Err(error) => {
+                    park(&folder, &keep)?;
+                    Ok(Edits {
+                        unreadable: Some(format!(
+                            "Its folder could not be read: {} It is kept as it was in {}.",
+                            sentence(&error.to_string()),
+                            keep.display()
+                        )),
+                        ..Edits::default()
+                    })
+                }
+            }
+        };
+        let edits = runner(work).await?;
+        fault::point("aside kept");
+        if self.store.set_aside(worker, edits.aside.as_ref()).await? {
+            self.say_what_was_kept(worker, &edits).await;
+        }
+        fault::point("aside recorded");
+        Ok(())
+    }
+
+    async fn say_what_was_kept(&self, worker: &Worker, edits: &Edits) {
+        let mut lines = Vec::new();
+        if let Some(aside) = &edits.aside {
+            lines.push((
+                LogKind::Orchard,
+                format!(
+                    "It left edits in {} after its last save. They are kept apart, and the next \
+                     worker does not get them.",
+                    files(aside.files)
+                ),
+            ));
+        }
+        if let Some(why) = &edits.unreadable {
+            lines.push((LogKind::Problem, why.clone()));
+        }
+        for name in &edits.left_out {
+            lines.push((LogKind::Problem, format!("No save can hold {name}")));
+        }
+        let lines: Vec<_> = lines.iter().map(|(kind, text)| (*kind, &**text)).collect();
+        self.write_down(worker, &lines).await;
+    }
+
+    /// Removes what a finished run used. Its edits are recorded, so nothing here is needed.
+    pub(super) async fn tidy(&self, worker: &Worker) -> Reply<()> {
+        let folder = self.places.work(worker);
+        if folder.exists() {
+            let standing = self.standing(worker).await?;
+            let copy = self.copy_for(&standing).await?;
+            let last = Commit::parse(&standing.files)?;
+            let keep = self.places.kept(worker);
+            let shown = keep.clone();
+            let phase = places::name(&worker.phase)?;
+            let run = worker.generation.unsigned_abs();
+            let kept = runner(move || {
+                let kept = copy.clean(&folder, &last, &phase, run, &keep)?;
+                copy.discard(&folder, &last)?;
+                Ok(kept)
+            })
+            .await?;
+            if kept {
+                let line = format!(
+                    "The folder with what no save can hold is kept in {}.",
+                    shown.display()
+                );
+                self.write_down(worker, &[(LogKind::Orchard, &line)]).await;
+            }
+        }
+        let used: [PathBuf; 3] = [
+            self.places.scratch(worker),
+            self.places.readable(worker),
+            self.places.runs().join(places::run_name(worker)),
+        ];
+        blocking(move || used.iter().try_for_each(|folder| places::remove(folder))).await??;
+        Ok(())
+    }
+
+    /// The task's title and the phase's name, or "lead".
+    async fn names(&self, standing: &Standing, worker: &Worker) -> Reply<(String, String)> {
+        let Some(task) = &standing.task else {
+            return Ok((String::new(), "lead".into()));
+        };
+        let tasks = self.store.tasks(SPACE).await?;
+        let task = tasks.into_iter().find(|t| t.id == *task);
+        let task = task.ok_or_else(|| super::nothing_here("task"))?;
+        let phase = task.phases.iter().find(|p| p.id == worker.phase);
+        let phase = phase.ok_or_else(|| super::nothing_here("phase"))?;
+        Ok((task.title.clone(), phase.name.clone()))
+    }
+}
+
+#[derive(Default)]
+struct Edits {
+    aside: Option<SetAside>,
+    left_out: Vec<String>,
+    unreadable: Option<String>,
+}
+
+fn files(count: i64) -> String {
+    match count {
+        1 => "1 file".into(),
+        count => format!("{count} files"),
+    }
+}
+
+fn log_kind(kind: LineKind) -> LogKind {
+    match kind {
+        LineKind::Said => LogKind::Said,
+        LineKind::Ran => LogKind::Ran,
+        LineKind::Edited => LogKind::Edited,
+        LineKind::Orchard => LogKind::Orchard,
+        LineKind::Problem => LogKind::Problem,
+    }
+}
+
+/// What a save does not hold and someone should know, each with the reason. Files that the
+/// project itself ignores are expected.
+pub fn left_out(left: &LeftOut) -> Vec<String> {
+    let because = |reason: &Reason| match reason {
+        Reason::SameName => "this disk cannot tell its name from another one's",
+        Reason::Repository => "it is a repository of its own",
+        Reason::Submodule => "it is a submodule",
+        Reason::TooLarge => "it is larger than 50 MB",
+        Reason::Unreadable => "it could not be read",
+        Reason::NotAFile => "it is not an ordinary file",
+    };
+    let other = left.other.iter();
+    other
+        .map(|(path, reason)| format!("{path}: {}.", because(reason)))
+        .collect()
+}

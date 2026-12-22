@@ -1,0 +1,711 @@
+//! What the store knows, in the words of the contract. Nothing here decides anything.
+
+use std::collections::BTreeMap;
+
+use orchard_core::{
+    AccountKind as Plan, Budget as Spending,
+    delivery::{CHECK_CHANGED, DECISION, DESIGN, INTERPRETATION},
+    handoff::Blocked,
+    phase::{Blocker, Status},
+    question::{Kind, State},
+};
+use orchard_packs as packs;
+use orchard_store as store;
+
+use crate::types::*;
+
+/// What a view needs beside the store's answer.
+pub struct Around {
+    /// The name of each account, by ID.
+    pub accounts: BTreeMap<String, String>,
+    /// The newest commit of the project's base branch, if it could be read.
+    pub head: Option<String>,
+}
+
+impl Around {
+    fn account(&self, id: &str) -> String {
+        self.accounts.get(id).cloned().unwrap_or_else(|| id.into())
+    }
+}
+
+fn some(text: &str) -> Option<String> {
+    (!text.is_empty()).then(|| text.into())
+}
+
+pub fn status(status: Status) -> PhaseStatus {
+    match status {
+        Status::Blocked(_) => PhaseStatus::Blocked,
+        Status::Ready => PhaseStatus::Ready,
+        Status::Working => PhaseStatus::Working,
+        Status::Asks => PhaseStatus::Asks,
+        Status::Stopped => PhaseStatus::Stopped,
+        Status::Continue => PhaseStatus::Continue,
+        Status::Result => PhaseStatus::Result,
+        Status::Done => PhaseStatus::Done,
+    }
+}
+
+pub fn summary(task: &store::TaskSummary) -> TaskSummary {
+    let phases = task.phases.iter().map(|phase| PhaseLine {
+        id: phase.id.clone(),
+        name: phase.name.clone(),
+        status: status(phase.status),
+    });
+    TaskSummary {
+        id: task.id.clone(),
+        project_id: task.project.clone(),
+        title: task.title.clone(),
+        workflow: task.workflow.clone(),
+        updated_at: task.updated_at.clone(),
+        phases: phases.collect(),
+    }
+}
+
+pub fn task(view: &store::TaskView, around: &Around) -> Task {
+    let design = &view.summary;
+    let revisions = view.revisions.iter().map(|revision| RevisionLine {
+        number: revision.number,
+        author: revision.author.clone(),
+        at: revision.at.clone(),
+    });
+    Task {
+        summary: summary(design),
+        outcome: view.outcome.clone(),
+        design: Design {
+            // A task has one design, so they share an ID.
+            id: design.id.clone(),
+            title: design.title.clone(),
+            revisions: revisions.collect(),
+            latest: DesignRevision {
+                number: design.revision,
+                text: view.text.clone(),
+            },
+            publication: design.publication.as_ref().map(|publication| Publication {
+                number: publication.number,
+                revision: publication.revision,
+                by: publication.by.clone(),
+                at: publication.at.clone(),
+            }),
+            edit: view.edit.as_ref().map(|edit| DesignEdit {
+                protected_sections: edit.protected.clone(),
+                other_sections: edit.other.clone(),
+                closes: view.closes.clone(),
+            }),
+        },
+        phase_details: (0..view.phases.len())
+            .map(|position| phase(view, position, around))
+            .collect(),
+        requests: (design.requests.iter())
+            .map(|request| self::request(request, around))
+            .collect(),
+    }
+}
+
+/// Where the work on a phase started, or would start now.
+pub fn base(view: &store::TaskView, position: usize, around: &Around) -> Option<String> {
+    let known = view.phases[position].base.clone();
+    known.or_else(|| around.head.clone().filter(|_| position == 0))
+}
+
+fn phase(view: &store::TaskView, position: usize, around: &Around) -> Phase {
+    let (line, full) = (&view.summary.phases[position], &view.phases[position]);
+    let first = view.phases[0].base.as_ref();
+    let mut runs = full.runs.iter().map(run);
+    let base_commit = base(view, position, around);
+    let commit = full.save.as_ref().map(|save| &save.commit);
+    Phase {
+        id: line.id.clone(),
+        task_id: view.summary.id.clone(),
+        name: line.name.clone(),
+        purpose: full.purpose.clone(),
+        proof: full.proof.clone(),
+        read_only: full.read_only,
+        status: status(line.status),
+        blocked_by: match line.status {
+            Status::Blocked(Blocker::NotApproved) => {
+                Some("The design is not approved yet.".into())
+            }
+            Status::Blocked(Blocker::PreviousPhase) => {
+                let before = position.saturating_sub(1);
+                let name = &view.summary.phases[before].name;
+                Some(format!("{name} has to be accepted first."))
+            }
+            _ => None,
+        },
+        branch: (!full.read_only && !full.runs.is_empty())
+            .then(|| branch_name(&view.summary.id, &view.summary.title, &line.name)),
+        base_moved: first
+            .zip(around.head.as_ref())
+            .is_some_and(|(first, head)| base_commit.is_some() && first != head),
+        base_commit,
+        needs_review: full.needs_review,
+        run: runs.next(),
+        history: runs.collect(),
+        save: full.save.as_ref().map(|save| Save {
+            number: save.number,
+            commit: save.commit.clone(),
+            note: save.note.clone(),
+            at: save.at.clone(),
+        }),
+        checks: full
+            .checks
+            .iter()
+            .zip(commit.into_iter().cycle())
+            .map(|(check, commit)| Check {
+                name: check.name.clone(),
+                state: check_state(check.state),
+                commit: commit.clone(),
+                attempt: 0,
+                output: some(&check.output),
+            })
+            .collect(),
+        evidence: full
+            .evidence
+            .iter()
+            .map(|evidence| Evidence {
+                claim: evidence.claim.clone(),
+                method: evidence.method.clone(),
+                observed: evidence.observed.clone(),
+                commit: evidence.commit.clone(),
+                current: evidence.current,
+            })
+            .collect(),
+        result: line.result.as_ref().map(result),
+        waiting: full.waiting.iter().map(message).collect(),
+        handoff_blocked: full.blocked.map(|why| blocked(why).into()),
+    }
+}
+
+pub fn run(run: &store::RunView) -> Run {
+    Run {
+        generation: run.generation,
+        account_id: run.account.clone(),
+        started_at: run.started_at.clone(),
+        ended_at: run.ended_at.clone(),
+        ending: run.ending.map(|ending| match ending {
+            store::Ending::Finished => Ending::Finished,
+            store::Ending::Asked => Ending::Asked,
+            store::Ending::Stopped => Ending::Stopped,
+            store::Ending::Failed => Ending::Failed,
+            store::Ending::Lost => Ending::Lost,
+        }),
+        detail: some(&run.detail),
+        publication: run.publication,
+        revision: run.revision,
+        set_aside: run.set_aside.as_ref().map(|aside| SetAside {
+            reference: aside.reference.clone(),
+            files: aside.files,
+        }),
+    }
+}
+
+fn result(result: &store::ResultView) -> PhaseResult {
+    PhaseResult {
+        id: result.id.clone(),
+        commit: result.commit.clone(),
+        publication: result.publication,
+        revision: result.revision,
+        summary: result.summary.clone(),
+        gaps: result.gaps.clone(),
+        at: result.at.clone(),
+        decision: result.decision.as_ref().map(|decision| Decided {
+            kind: if decision.accepted {
+                ResultVerdict::Accepted
+            } else {
+                ResultVerdict::SentBack
+            },
+            by: decision.by.clone(),
+            at: decision.at.clone(),
+            note: some(&decision.note),
+        }),
+    }
+}
+
+/// The ID a worker and the owner see for a delivery.
+pub fn message_id(delivery: i64) -> String {
+    format!("m{delivery}")
+}
+
+pub fn message(message: &store::MessageView) -> Message {
+    let text = &message.text;
+    let (kind, text) = match &*message.kind {
+        DECISION => (
+            MessageKind::Decision,
+            format!("{}\n\n{text}", message.about),
+        ),
+        INTERPRETATION => (
+            MessageKind::Interpretation,
+            format!("{}\n\n{text}", message.about),
+        ),
+        CHECK_CHANGED => (MessageKind::Check, format!("{}: {text}", message.about)),
+        DESIGN => (
+            MessageKind::Design,
+            format!("The owner approved the design again. Approval {text} is the current one."),
+        ),
+        _ => (MessageKind::Note, text.clone()),
+    };
+    Message {
+        id: message_id(message.id),
+        kind,
+        text,
+        at: message.at.clone(),
+    }
+}
+
+pub fn check_state(state: store::CheckState) -> CheckState {
+    match state {
+        store::CheckState::Waiting => CheckState::Waiting,
+        store::CheckState::Running => CheckState::Running,
+        store::CheckState::Pass => CheckState::Pass,
+        store::CheckState::Fail => CheckState::Fail,
+        store::CheckState::Cancelled => CheckState::Cancelled,
+        store::CheckState::Skipped => CheckState::Skipped,
+        store::CheckState::Unknown => CheckState::Unknown,
+    }
+}
+
+pub fn shown_check(state: CheckState) -> store::CheckState {
+    match state {
+        CheckState::Waiting => store::CheckState::Waiting,
+        CheckState::Running => store::CheckState::Running,
+        CheckState::Pass => store::CheckState::Pass,
+        CheckState::Fail => store::CheckState::Fail,
+        CheckState::Cancelled => store::CheckState::Cancelled,
+        CheckState::Skipped => store::CheckState::Skipped,
+        CheckState::Unknown => store::CheckState::Unknown,
+    }
+}
+
+const KINDS: [(HelpKind, Kind); 6] = [
+    (HelpKind::Clarification, Kind::Clarification),
+    (HelpKind::Decision, Kind::Decision),
+    (HelpKind::Permission, Kind::Permission),
+    (HelpKind::Dependency, Kind::Dependency),
+    (HelpKind::Environment, Kind::Environment),
+    (HelpKind::Failure, Kind::Failure),
+];
+
+pub fn asked_kind(kind: HelpKind) -> Kind {
+    let found = KINDS.iter().find(|(asked, _)| *asked == kind);
+    found.expect("every kind is listed").1
+}
+
+fn help_kind(kind: Kind) -> HelpKind {
+    let found = KINDS.iter().find(|(_, asked)| *asked == kind);
+    found.expect("every kind is listed").0
+}
+
+pub fn request(request: &store::RequestView, around: &Around) -> HelpRequest {
+    let worded = &request.worded;
+    let answer = |receipt: &store::Receipt| Answered {
+        kind: if receipt.decision {
+            AnswerKind::Decision
+        } else {
+            AnswerKind::Interpretation
+        },
+        label: receipt.label.clone(),
+        by: if receipt.decision {
+            receipt.by.clone()
+        } else {
+            "Lead".into()
+        },
+        at: receipt.at.clone(),
+        response_id: receipt.response.clone(),
+        note: some(&receipt.note),
+        basis: some(&receipt.basis),
+    };
+    let given = request.decision.as_ref().or(request.interpretation.as_ref());
+    let corrected = (request.decision.as_ref()).and(request.interpretation.as_ref());
+    HelpRequest {
+        id: request.id.clone(),
+        task_id: request.task.clone(),
+        phase_id: request.phase.clone(),
+        state: match request.state {
+            State::Open => HelpState::Open,
+            State::Interpreted | State::Decided => HelpState::Answered,
+            State::Closed => HelpState::Closed,
+        },
+        with: if request.with_lead {
+            With::Lead
+        } else {
+            With::Owner
+        },
+        lead_note: (request.lead_note.clone())
+            .filter(|note| !note.is_empty())
+            .or_else(|| request.owner_because.clone()),
+        requested_scope: request.requested_scope.clone(),
+        publication: request.publication,
+        revision: request.revision,
+        account: around.account(&request.account),
+        asked_at: request.asked_at.clone(),
+        answer: given.map(answer),
+        corrected: corrected.map(|lead| Corrected {
+            label: lead.label.clone(),
+            at: lead.at.clone(),
+            note: some(&lead.note),
+        }),
+        closed_because: request.closed_by.map(|_| {
+            "You approved the design again. If it still matters, the next worker asks again.".into()
+        }),
+        ..words(request, worded)
+    }
+}
+
+/// A question in one of its wordings, without what happened to it since.
+pub fn words(request: &store::RequestView, worded: &store::Worded) -> HelpRequest {
+    let wording = &worded.wording;
+    let options = wording.options.iter().zip(&worded.responses);
+    HelpRequest {
+        id: request.id.clone(),
+        task_id: request.task.clone(),
+        phase_id: request.phase.clone(),
+        kind: help_kind(request.kind),
+        state: HelpState::Open,
+        with: With::Owner,
+        version: worded.version,
+        wordings: request.worded.version,
+        goal: wording.goal.clone(),
+        situation: wording.situation.clone(),
+        ask: wording.ask.clone(),
+        blocking: request.blocking,
+        safe_default: wording.safe_default.clone(),
+        attempts: wording.attempts.clone(),
+        options: options
+            .map(|((label, consequence), id)| HelpOption {
+                response_id: id.clone(),
+                label: label.clone(),
+                consequence: consequence.clone(),
+            })
+            .collect(),
+        publication: request.publication,
+        revision: request.revision,
+        account: request.account.clone(),
+        asked_at: request.asked_at.clone(),
+        lead_note: None,
+        requested_scope: request.requested_scope.clone(),
+        recommendation: wording.recommendation.clone(),
+        answer: None,
+        corrected: None,
+        closed_because: None,
+    }
+}
+
+pub fn log_line(line: store::LogLine) -> LogLine {
+    LogLine {
+        n: line.n,
+        at: line.at,
+        kind: match line.kind {
+            store::LogKind::Said => LogKind::Said,
+            store::LogKind::Ran => LogKind::Ran,
+            store::LogKind::Edited => LogKind::Edited,
+            store::LogKind::Orchard => LogKind::Orchard,
+            store::LogKind::Problem => LogKind::Problem,
+        },
+        text: line.text,
+    }
+}
+
+pub fn project(project: &store::ProjectView, needs_review: bool) -> Project {
+    let checks = project.checks.iter().map(|(name, command)| CheckCommand {
+        name: name.clone(),
+        command: command.clone(),
+    });
+    Project {
+        id: project.id.clone(),
+        name: project.name.clone(),
+        repo: project.repo.clone(),
+        base: project.base.clone(),
+        checks: checks.collect(),
+        open_tasks: project.open_tasks,
+        lead: project.lead.as_ref().map(|lead| Lead {
+            account_id: lead.account.clone(),
+            starts_itself: lead.starts_itself,
+            status: match lead.status {
+                store::LeadStatus::Idle => LeadStatus::Idle,
+                store::LeadStatus::Working => LeadStatus::Working,
+                store::LeadStatus::Stopped => LeadStatus::Stopped,
+            },
+            left: lead.left,
+            needs_review,
+            run: lead.run.as_ref().map(run),
+            detail: lead.skip.map(|skip| skip.words().into()),
+        }),
+    }
+}
+
+pub fn budget(budget: Spending) -> Budget {
+    match budget {
+        Spending::NotSet => Budget::NotSet,
+        Spending::NoLimit => Budget::NoLimit,
+        Spending::Left => Budget::Left,
+        Spending::Spent => Budget::Spent,
+    }
+}
+
+pub fn plan(kind: Plan) -> AccountKind {
+    match kind {
+        Plan::StandIn => AccountKind::StandIn,
+        Plan::Codex => AccountKind::Codex,
+        Plan::Antigravity => AccountKind::Antigravity,
+        Plan::Claude => AccountKind::Claude,
+    }
+}
+
+pub fn pack(pack: &packs::Pack) -> Pack {
+    let skills = pack.skills.iter().map(|skill| Skill {
+        name: skill.name.clone(),
+        description: skill.description.clone(),
+    });
+    let workflows = pack.workflows.iter().map(|workflow| Workflow {
+        id: workflow.id.clone(),
+        name: workflow.name.clone(),
+        version: workflow.version.clone(),
+        description: workflow.description.clone(),
+        design_template: workflow.design_template.clone(),
+        phases: (workflow.phases.iter())
+            .map(|phase| WorkflowPhase {
+                name: phase.name.clone(),
+                purpose: phase.purpose.clone(),
+                proof: phase.proof.clone(),
+                read_only: phase.read_only,
+                skills: phase.skills.clone(),
+            })
+            .collect(),
+    });
+    Pack {
+        name: pack.name.clone(),
+        version: pack.version.clone(),
+        description: pack.description.clone(),
+        skills: skills.collect(),
+        workflows: workflows.collect(),
+    }
+}
+
+pub fn blocked(why: Blocked) -> &'static str {
+    match why {
+        Blocked::Denied => "This account cannot be used now.",
+        Blocked::UnknownOutcome => "Something the last worker did may or may not have happened.",
+        Blocked::NotStopped => "Orchard has not confirmed yet that the last worker stopped.",
+        Blocked::EditsNotKept => "Orchard is still keeping the last worker's unfinished edits.",
+        Blocked::NotReviewed => {
+            "The last worker had its own logins. Look at what it did and say so first."
+        }
+        Blocked::AskOwner => "This needs your tap.",
+    }
+}
+
+/// A word for a branch or a file: lowercase letters, digits and hyphens, at most `most`.
+pub fn slug(text: &str, most: usize) -> String {
+    let mut slug = String::new();
+    for c in text.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c);
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+        if slug.len() >= most {
+            break;
+        }
+    }
+    slug.trim_end_matches('-').into()
+}
+
+/// The two parts of a phase's branch. The task's ID comes first, because titles repeat.
+pub fn branch_parts(task: &str, title: &str, phase: &str) -> (String, String) {
+    let title = slug(title, 40);
+    let task = if title.is_empty() {
+        task.into()
+    } else {
+        format!("{task}-{title}")
+    };
+    let phase = slug(phase, 40);
+    let phase = if phase.is_empty() {
+        "phase".into()
+    } else {
+        phase
+    };
+    (task, phase)
+}
+
+fn branch_name(task: &str, title: &str, phase: &str) -> String {
+    let (task, phase) = branch_parts(task, title, phase);
+    format!("orchard/{task}-{phase}")
+}
+
+/// Everything that waits for the owner or goes on without them, newest first.
+pub fn inbox(tasks: &[store::TaskSummary], around: &Around, owed: &[store::Owed]) -> Inbox {
+    let mut items: Vec<_> = tasks.iter().flat_map(|task| about(task, around)).collect();
+    for given in owed.iter().filter(|given| !given.problem.is_empty()) {
+        let Some(task) = tasks.iter().find(|task| task.id == given.task) else {
+            continue;
+        };
+        items.push(InboxItem {
+            id: format!("{}:branch", given.result),
+            section: Section::NeedsYou,
+            kind: InboxKind::Result,
+            title: format!("The branch of an accepted result is missing: {}", task.title),
+            detail: given.problem.clone(),
+            phase_id: Some(given.phase.clone()),
+            at: task.updated_at.clone(),
+            ..item(task)
+        });
+    }
+    items.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
+    Inbox { items }
+}
+
+fn item(task: &store::TaskSummary) -> InboxItem {
+    InboxItem {
+        id: task.id.clone(),
+        section: Section::Settled,
+        kind: InboxKind::Done,
+        title: task.title.clone(),
+        detail: String::new(),
+        task_id: task.id.clone(),
+        project: task.project_name.clone(),
+        at: task.updated_at.clone(),
+        phase_id: None,
+        request_id: None,
+    }
+}
+
+fn about(task: &store::TaskSummary, around: &Around) -> Vec<InboxItem> {
+    let approved = task.publication.as_ref().map(|p| p.revision);
+    let mut items = Vec::new();
+    if approved != Some(task.revision) {
+        items.push(InboxItem {
+            id: format!("{}:design", task.id),
+            section: Section::NeedsYou,
+            kind: InboxKind::ApproveDesign,
+            detail: match approved {
+                None => format!(
+                    "r{} is ready to read. No work can start before you approve it.",
+                    task.revision
+                ),
+                Some(old) => format!(
+                    "r{} is not approved. Work continues on r{old}.",
+                    task.revision
+                ),
+            },
+            ..item(task)
+        });
+    }
+    for phase in &task.phases {
+        items.extend(phase_item(task, phase, around));
+    }
+    let lead = task.requests.iter().filter(|r| r.state == State::Interpreted);
+    items.extend(lead.filter_map(|request| {
+        let answer = request.interpretation.as_ref()?;
+        Some(InboxItem {
+            id: format!("{}:answered", request.id),
+            kind: InboxKind::LeadAnswered,
+            title: request.worded.wording.ask.clone(),
+            detail: format!("{}. {}", answer.label, task.title),
+            phase_id: Some(request.phase.clone()),
+            request_id: Some(request.id.clone()),
+            at: answer.at.clone(),
+            ..item(task)
+        })
+    }));
+    if task.phases.iter().all(|p| p.status == Status::Done) {
+        items.push(InboxItem {
+            detail: "Every phase is accepted.".into(),
+            ..item(task)
+        });
+    }
+    items
+}
+
+fn phase_item(
+    task: &store::TaskSummary,
+    phase: &store::PhaseSummary,
+    around: &Around,
+) -> Option<InboxItem> {
+    let run = phase.run.as_ref();
+    let base = InboxItem {
+        id: phase.id.clone(),
+        section: Section::NeedsYou,
+        title: format!("{}: {}", phase.name, task.title),
+        phase_id: Some(phase.id.clone()),
+        ..item(task)
+    };
+    let ended = run.map(|run| run.detail.clone()).filter(|d| !d.is_empty());
+    let left = ended.unwrap_or_else(|| "It ended without a result.".into());
+    Some(match phase.status {
+        Status::Blocked(_) | Status::Done => return None,
+        Status::Asks => {
+            let mut asked = task.requests.iter();
+            let request = asked.find(|r| r.phase == phase.id && r.state == State::Open)?;
+            InboxItem {
+                kind: InboxKind::Question,
+                section: if request.with_lead {
+                    Section::Waiting
+                } else {
+                    Section::NeedsYou
+                },
+                title: request.worded.wording.ask.clone(),
+                detail: task.title.clone(),
+                request_id: Some(request.id.clone()),
+                at: request.asked_at.clone(),
+                ..base
+            }
+        }
+        Status::Result => {
+            let result = phase.result.as_ref()?;
+            InboxItem {
+                kind: InboxKind::Result,
+                detail: result.summary.clone(),
+                at: result.at.clone(),
+                ..base
+            }
+        }
+        Status::Stopped => InboxItem {
+            kind: InboxKind::Stopped,
+            detail: left,
+            at: run.and_then(|r| r.ended_at.clone()).unwrap_or(base.at),
+            ..base
+        },
+        Status::Continue => InboxItem {
+            kind: InboxKind::Continue,
+            detail: "Something waits for the next worker.".into(),
+            ..base
+        },
+        Status::Ready => InboxItem {
+            kind: InboxKind::Start,
+            detail: format!(
+                "Design r{} is approved.",
+                task.publication.as_ref()?.revision
+            ),
+            ..base
+        },
+        Status::Working => {
+            let run = run?;
+            InboxItem {
+                section: Section::Working,
+                kind: InboxKind::Working,
+                detail: format!("On {}", around.account(&run.account)),
+                at: run.started_at.clone(),
+                ..base
+            }
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_title_becomes_a_branch_that_git_and_the_disk_take() {
+        for (title, expected) in [
+            ("Quiet hours", "t4-quiet-hours"),
+            ("  Ünïcode & more!  ", "t4-n-code-more"),
+            ("日本語", "t4"),
+        ] {
+            assert_eq!(branch_parts("t4", title, "Build").0, expected);
+        }
+        let long = branch_parts("t4", &"word ".repeat(40), "???");
+        assert!(long.0.len() < 60 && !long.0.ends_with('-'), "{long:?}");
+        assert_eq!(long.1, "phase");
+    }
+}

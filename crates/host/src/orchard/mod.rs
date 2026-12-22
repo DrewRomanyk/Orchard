@@ -1,0 +1,322 @@
+//! Joins the store, git, the agents' processes, the checks and the packs. This is the only place
+//! that knows all of them, and it alone keeps them in step.
+//!
+//! The database is what is true. Work on files and processes is recorded before it starts or
+//! right after it is done, always in an order that [`repair`] can finish after a crash.
+
+mod accounts;
+mod brief;
+mod checks;
+mod demo;
+mod fault;
+mod lead;
+pub mod leash;
+mod owner;
+mod places;
+mod projects;
+mod repair;
+mod runs;
+mod show;
+mod worker;
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    io,
+    ops::Deref,
+    path::PathBuf,
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    time::Duration,
+};
+
+use orchard_store::{AccountView, ProjectView, Store};
+use tokio::sync::{Notify, watch};
+
+pub use demo::{Demo, demo};
+
+use crate::{
+    Feed, HostKey,
+    desk::Reply,
+    types::{Changed, Problem, Refusal},
+};
+use accounts::Tools;
+use places::Places;
+
+/// One Host works for one owner, who has one space.
+const SPACE: &str = "home";
+
+/// How often to look for questions a Lead had too long and branches the owner's repository does
+/// not have.
+const TICK: Duration = Duration::from_secs(5);
+
+pub struct Options {
+    /// Orchard's data folder, as a real path that this process holds alone.
+    pub data: PathBuf,
+    /// This program, which also is the guard, the bridge, the leash and the stand-in.
+    pub program: PathBuf,
+    /// Each is a pack or a folder of packs.
+    pub packs: Vec<PathBuf>,
+    /// The folder of the `run-checks` extension.
+    pub run_checks: PathBuf,
+    /// `PATH` for agents and checks.
+    pub path: String,
+    /// Offers the stand-in, which follows the scripts in this folder.
+    pub stand_in: Option<PathBuf>,
+}
+
+/// Everything behind the Host. Copies share it.
+#[derive(Clone)]
+pub struct Orchard(Arc<Parts>);
+
+pub struct Parts {
+    store: Store,
+    places: Places,
+    options: Options,
+    tools: Tools,
+    /// One change of the owner at a time, so what the Host compared still holds when the store
+    /// makes the change.
+    owner_turn: tokio::sync::Mutex<()>,
+    live: runs::Live,
+    checks: checks::Checks,
+    heads: Mutex<HashMap<String, projects::Head>>,
+    /// Set once the Host listens.
+    outside: OnceLock<Outside>,
+    news: Notify,
+    /// Each piece of work in the background holds a receiver of this.
+    work: watch::Sender<()>,
+    closing: watch::Sender<bool>,
+}
+
+struct Outside {
+    port: u16,
+    key: HostKey,
+    feed: Arc<Feed>,
+}
+
+impl Deref for Orchard {
+    type Target = Parts;
+
+    fn deref(&self) -> &Parts {
+        &self.0
+    }
+}
+
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Git, processes and files block, so they get a thread of their own.
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Reply<T> {
+    let done = tokio::task::spawn_blocking(work).await;
+    done.map_err(|_| Refusal::new(Problem::Failed, "Orchard could not finish this."))
+}
+
+/// The same for the runner's steps.
+async fn runner<T: Send + 'static>(
+    work: impl FnOnce() -> orchard_runner::Result<T> + Send + 'static,
+) -> Reply<T> {
+    Ok(blocking(work).await??)
+}
+
+impl From<sqlx_error::Error> for Refusal {
+    fn from(error: sqlx_error::Error) -> Self {
+        Self::new(
+            Problem::Failed,
+            format!("Orchard's database did not take this: {error}."),
+        )
+    }
+}
+
+impl From<orchard_runner::Error> for Refusal {
+    fn from(error: orchard_runner::Error) -> Self {
+        let problem = match error {
+            orchard_runner::Error::Refused(_) => Problem::Blocked,
+            orchard_runner::Error::Moved(_) | orchard_runner::Error::Failed(_) => Problem::Failed,
+        };
+        Self::new(problem, sentence(&error.to_string()))
+    }
+}
+
+impl From<io::Error> for Refusal {
+    fn from(error: io::Error) -> Self {
+        Self::new(Problem::Failed, sentence(&error.to_string()))
+    }
+}
+
+/// Other parts leave out the full stop.
+fn sentence(text: &str) -> String {
+    let text = text.trim_end();
+    if text.ends_with(['.', '!', '?', ':']) {
+        text.into()
+    } else {
+        format!("{text}.")
+    }
+}
+
+impl Orchard {
+    /// Opens the data and makes the tools known. Nothing runs yet.
+    pub async fn open(options: Options) -> Reply<Self> {
+        let places = Places::open(&options.data)?;
+        let store = Store::open(&places.database()).await?;
+        let stand_in = options.stand_in.as_deref();
+        let tools = Tools::new(
+            &options.path,
+            stand_in.map(|scripts| (&*options.program, scripts)),
+        );
+        for (id, name, plan, balanced) in tools.all() {
+            store.know_account(SPACE, id, name, plan, balanced).await?;
+        }
+        Ok(Self(Arc::new(Parts {
+            store,
+            places,
+            options,
+            tools,
+            owner_turn: tokio::sync::Mutex::default(),
+            live: runs::Live::default(),
+            checks: checks::Checks::default(),
+            heads: Mutex::default(),
+            outside: OnceLock::new(),
+            news: Notify::new(),
+            work: watch::Sender::new(()),
+            closing: watch::Sender::new(false),
+        })))
+    }
+
+    /// The Host listens now, so workers can reach it. Call [`Orchard::repair`] before this.
+    pub async fn begin(&self, port: u16, key: HostKey, feed: Arc<Feed>) -> Reply<()> {
+        let outside = Outside { port, key, feed };
+        if self.outside.set(outside).is_err() {
+            return Err(Refusal::new(Problem::Failed, "Orchard already runs."));
+        }
+        let cursor = self.store.changes(SPACE, None).await?.cursor;
+        self.spawn(|orchard| orchard.tell(cursor));
+        self.spawn(Self::look_after);
+        self.spawn(|orchard| async move { orchard.ask_tools().await });
+        for project in self.store.projects(SPACE).await? {
+            self.check(&project.id);
+        }
+        Ok(())
+    }
+
+    /// Stops every agent and check, keeps unfinished edits and lets go of the database. False
+    /// means that something was still running after `limit`. The next start looks after that.
+    pub async fn close(&self, limit: Duration) -> bool {
+        self.closing.send_replace(true);
+        self.news.notify_waiters();
+        self.stop_all();
+        tokio::time::timeout(limit, self.work.closed()).await.is_ok()
+    }
+
+    fn is_closing(&self) -> bool {
+        *self.closing.borrow()
+    }
+
+    /// Work that goes on after a request was answered. [`Orchard::close`] waits for it.
+    fn spawn<F>(&self, work: impl FnOnce(Self) -> F)
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let held = self.work.subscribe();
+        let work = work(self.clone());
+        tokio::spawn(async move {
+            work.await;
+            drop(held);
+        });
+    }
+
+    /// Something was stored. Open pages hear about it soon.
+    fn changed(&self) {
+        self.news.notify_one();
+    }
+
+    /// Passes on what the store says has changed. The store's cursor is the truth, so nothing is
+    /// missed if a caller forgets to say so, only later.
+    async fn tell(self, mut cursor: i64) {
+        let mut closing = self.closing.subscribe();
+        loop {
+            tokio::select! {
+                () = self.news.notified() => {}
+                () = tokio::time::sleep(Duration::from_secs(1)) => {}
+                _ = closing.wait_for(|closing| *closing) => return,
+            }
+            let Ok(changes) = self.store.changes(SPACE, Some(cursor)).await else {
+                continue;
+            };
+            if changes.cursor == cursor {
+                continue;
+            }
+            cursor = changes.cursor;
+            let nothing = changes.tasks.is_empty() && changes.projects.is_empty();
+            // Two empty lists mean everything, so an empty change must not be sent.
+            if changes.everything {
+                self.everything_changed();
+            } else if !nothing && let Some(outside) = self.outside.get() {
+                outside.feed.changed(Changed {
+                    tasks: changes.tasks,
+                    projects: changes.projects,
+                });
+            }
+            // Agents can write many lines in a moment.
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    fn everything_changed(&self) {
+        if let Some(outside) = self.outside.get() {
+            outside.feed.changed(Changed {
+                tasks: vec![],
+                projects: vec![],
+            });
+        }
+    }
+
+    /// What has to happen without anyone asking.
+    async fn look_after(self) {
+        let mut closing = self.closing.subscribe();
+        let mut round = 0_u32;
+        loop {
+            self.stop_overdue_leads().await;
+            if round.is_multiple_of(12) {
+                self.give_accepted().await;
+            }
+            round = round.wrapping_add(1);
+            tokio::select! {
+                () = tokio::time::sleep(TICK) => {}
+                _ = closing.wait_for(|closing| *closing) => return,
+            }
+        }
+    }
+
+    async fn ask_tools(&self) {
+        let orchard = self.clone();
+        // Whether an account can be used is not in the store.
+        if blocking(move || orchard.tools.ask()).await.unwrap_or(false) {
+            self.everything_changed();
+        }
+    }
+
+    async fn account(&self, id: &str) -> Reply<AccountView> {
+        let accounts = self.store.accounts(SPACE).await?;
+        let found = accounts.into_iter().find(|account| account.id == id);
+        found.ok_or_else(|| nothing_here("account"))
+    }
+
+    async fn project_view(&self, id: &str) -> Reply<ProjectView> {
+        let projects = self.store.projects(SPACE).await?;
+        let found = projects.into_iter().find(|project| project.id == id);
+        found.ok_or_else(|| nothing_here("project"))
+    }
+
+    async fn account_names(&self) -> Reply<BTreeMap<String, String>> {
+        let accounts = self.store.accounts(SPACE).await?.into_iter();
+        Ok(accounts.map(|account| (account.id, account.name)).collect())
+    }
+}
+
+fn nothing_here(what: &str) -> Refusal {
+    Refusal::new(Problem::NotFound, format!("Orchard has no such {what}."))
+}
+
+/// The store's errors, whose crate this one does not use itself.
+mod sqlx_error {
+    pub use orchard_store::Error;
+}

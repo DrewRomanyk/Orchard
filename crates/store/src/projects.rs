@@ -259,6 +259,10 @@ fn name_of<T: PartialEq + Copy>(names: &[(T, &'static str)], value: T) -> &'stat
     found.expect("every value is listed").1
 }
 
+pub(crate) fn kind_name(kind: AccountKind) -> &'static str {
+    name_of(&KINDS, kind)
+}
+
 /// The schema allows no other name. If one appears anyway, take the strictest plan.
 pub(crate) fn kind_named(name: &str) -> AccountKind {
     let found = KINDS.iter().find(|(_, known)| *known == name);

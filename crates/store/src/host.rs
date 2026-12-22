@@ -1,10 +1,13 @@
 //! What only the Host needs: receipts of tool calls, where a worker stands, which checks to run
 //! next and which accepted commits the owner's repository does not have yet.
 
+use orchard_core::AccountKind;
 use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store,
+    commands::Tap,
+    projects::kind_name,
     sessions::Role,
     values::new_id,
     workers::{Worker, is_active},
@@ -119,6 +122,54 @@ async fn made(tx: &mut SqliteConnection, worker: &Worker, call: &str) -> Result<
 }
 
 impl Store {
+    /// Make a tool known. `balanced` holds only for a new one, because later the owner decides.
+    pub async fn know_account(
+        &self,
+        space: &str,
+        id: &str,
+        name: &str,
+        kind: AccountKind,
+        balanced: bool,
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO accounts(space,id,name,kind,balanced) VALUES (?,?,?,?,?)
+            ON CONFLICT(space,id) DO UPDATE SET name=excluded.name, kind=excluded.kind
+            WHERE name<>excluded.name OR kind<>excluded.kind",
+        )
+        .bind(space)
+        .bind(id)
+        .bind(name)
+        .bind(kind_name(kind))
+        .bind(balanced)
+        .execute(&self.0)
+        .await?;
+        Ok(())
+    }
+
+    /// Whether this tap already made its change. The Host asks before it compares anything
+    /// itself, because the change makes what was on screen outdated.
+    pub async fn was_made(&self, tap: Tap<'_>) -> Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM commands WHERE space=? AND request=? AND owner=?)",
+        )
+        .bind(tap.space)
+        .bind(tap.request)
+        .bind(tap.owner)
+        .fetch_one(&self.0)
+        .await
+    }
+
+    /// A moment in Unix seconds as the owner's clock shows it, with the date if it is not today.
+    pub async fn clock(&self, at: i64) -> Result<String> {
+        sqlx::query_scalar(
+            "SELECT strftime(iif(date(?1,'unixepoch','localtime')=date('now','localtime'),
+            '%H:%M','%Y-%m-%d %H:%M'),?1,'unixepoch','localtime')",
+        )
+        .bind(at)
+        .fetch_one(&self.0)
+        .await
+    }
+
     /// Name a call before doing its work. Whatever the run then makes is written down as made by
     /// this call, in the same transaction. A call that failed can be made again.
     pub async fn begin_call(&self, worker: &Worker, call: Call<'_>, extra: &str) -> Result<Begun> {

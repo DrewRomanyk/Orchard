@@ -28,6 +28,7 @@ pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
 pub use results::{Attached, Decide, Finished, Verdict};
 pub use runs::{Ending, LogKind, Process, SetAside};
 pub use sessions::Role;
+pub use sqlx::Error;
 pub use tasks::{Approve, NewPhase, NewTask, Published};
 pub use workers::{Batch, Handed, Order, Progress, Reach, Replaced, Saving, Shown, Worker};
 
