@@ -13,7 +13,11 @@ You have one phase of one task, in a private copy of the repository. You can sto
 4. Call `attach_evidence` for each part of the proof: the claim, how you checked it and what you observed. It belongs to the current save, so save first. After a later save, check again what the change could have affected.
 5. Call `finish_phase` when the proof is complete, with a summary and the known gaps. It is refused while a message waits that you have not taken. This proposes a result. The owner accepts it or sends it back. If the proof is incomplete, name the missing part as a gap or keep working. Finishing ends your run, so end your turn.
 
-In a read-only phase your files are not saved. Break things only in a temporary folder, and report instead of repairing.
+In a read-only phase a save never holds your edits. It stays at the files you were given. Call `save_progress` once all the same, because evidence needs a save to belong to. Break things only in a temporary folder, and report instead of repairing.
+
+A summary, a note and each part of evidence hold 1,200 characters. Put the rest into more evidence or more gaps, one thing in each.
+
+`commands` in the brief names the programs that ran in a sandbox like yours before you started. Use those. If the proof needs one that did not run, say so as a gap or ask, instead of searching for another copy.
 
 The Host runs the project's checks on a clean copy of each save, without network. A test that needs the network or a file you never saved fails there even if it passes for you.
 
