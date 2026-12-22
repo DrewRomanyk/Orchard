@@ -83,6 +83,10 @@ impl Project {
         git()
             .args(["init", "--quiet", "--template=", "--initial-branch=orchard"])
             .run(b"")?;
+        // No sandbox lets git read the owner's own list, and git complains about it every time.
+        git()
+            .args(["config", "core.excludesFile", "/dev/null"])
+            .run(b"")?;
         git()
             .args(FETCH)
             .arg("--")

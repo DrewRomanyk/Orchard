@@ -63,6 +63,21 @@ The Codex rows were tested with `codex sandbox` and the exact profile from this 
 
 So the Host should keep treating all three as able to use the owner's logins. Keep Orchard's folders out of `/tmp`, which one of these sandboxes leaves open. Every path in an `Assignment` or a `CheckRoom` must be a real one, because a sandbox does not match a link.
 
+### Programs for the commands
+
+`Toolbox::new` finds what this computer has, and `Toolbox::for_project` puts the versions that the project pins for mise in front. Give its path, variables and folders to every `Assignment` and `CheckRoom`. The first real run showed why. We found each cause on 2026-12-22 with `codex sandbox --log-denials` and the profile of the adapter:
+
+| What failed | Cause | Now |
+|---|---|---|
+| Homebrew's `node`, `npm`, `uv` | `/opt/homebrew` could not be read at all | Its programs can be read. Its `etc` and `var` cannot, because they can hold settings and data of the owner's servers. |
+| Every `node`, also from mise, except `node --version` | OpenSSL ends the program if its settings exist and cannot be read. They are `/System/Library/OpenSSL/openssl.cnf` for mise's Node and `/opt/homebrew/etc/openssl@3/openssl.cnf` for Homebrew's. | `OPENSSL_CONF=/dev/null` |
+| `git`, `cc` and `python3` took seconds and printed errors | The ones in `/usr/bin` only look up the real ones, with a cache in the owner's temporary folder. `TMPDIR` does not move it. | The real ones come right before `/usr/bin` on the path. `SDKROOT` saves `cc` and Rust the same search. |
+| `git` warned about `~/.config/git/ignore` | The owner's list cannot be read | A setting in the worker's copy |
+
+The project's pins are read as text from `mise.toml`, `.mise.toml`, `.config/mise.toml` and `.tool-versions`. mise itself does not run, because its settings can hold commands. A pin counts only if it leads to a version in the owner's own folder of mise. A project can never add a folder of its own, because the agent tool looks for programs on the same path outside its sandbox.
+
+`try_programs` starts programs inside the worker's sandbox without a model. Only Codex offers a command for that. For the others it uses the sandbox for checks and says so.
+
 All three refuse a private folder that overlaps with what a worker may reach. They also refuse a project whose instruction files are links to a folder or out of it.
 
 Codex and Antigravity both first ask an MCP server for `server/discover`. Orchard's bridge must answer an unknown method with an error. When our test server ended instead, the agent carried on without Orchard's tools and still finished, so the Host cannot take a finished run as proof that the bridge worked.
@@ -122,9 +137,10 @@ UV_CACHE_DIR=<prepared>/uv uv run --python 3.13.12 --locked scripts/check-contra
 Tried on 2026-12-22 on a clean copy of this branch, through run-checks, with prepared downloads and `loopback`. The repository check, both `uv` scripts, formatting, clippy and the build work. So do the tests of every other crate and of the runner's git and adapters. These cannot pass inside the sandbox:
 
 - `tests/sandbox.rs`, because macOS does not let a sandboxed program start another sandbox.
+- `tests/programs.rs`, for the same reason.
 - `tests/process.rs`, because `ps` needs rights that a sandboxed program cannot get. Its leftovers also make run-checks give no result.
 
-So `scripts/check.mjs` as a whole cannot pass there yet. The owner has to decide where those two run.
+So `scripts/check.mjs` as a whole cannot pass there yet. The owner has to decide where those three run.
 
 ## Packages
 
@@ -139,4 +155,4 @@ They bring in `bitflags`, `errno`, `itoa`, `libc`, `memchr`, `proc-macro2`, `quo
 
 ## Tests
 
-`cargo test -p orchard-runner` needs Git and Node, and no network or agent tool. [Samples](tests/samples/README.md) of tool output say whether they were recorded or written from documentation. [`tests/real.rs`](tests/real.rs) starts a real tool and [`tests/self_check.rs`](tests/self_check.rs) runs a project's checks in the sandbox. Both only run by hand.
+`cargo test -p orchard-runner` needs Git and Node, and no network or agent tool. [Samples](tests/samples/README.md) of tool output say whether they were recorded or written from documentation. [`tests/real.rs`](tests/real.rs) starts a real tool and [`tests/self_check.rs`](tests/self_check.rs) runs a project's checks in the sandbox. Both only run by hand. So does the one test in [`tests/programs.rs`](tests/programs.rs) that needs Codex, which asks no model.

@@ -88,6 +88,7 @@ impl Stage {
             model: None,
             effort: None,
             path: "/usr/bin:/bin".into(),
+            env: Vec::new(),
         };
         let launch = adapter.prepare(&assignment).unwrap();
         (adapter, launch)
@@ -233,7 +234,15 @@ fn the_environment_is_only_what_is_listed() {
     let seen = fs::read_to_string(stage.path("work/seen")).unwrap();
     let mut names: Vec<&str> = seen.lines().filter_map(|l| l.split('=').next()).collect();
     names.retain(|n| !["PWD", "SHLVL", "_", "OLDPWD", "__CF_USER_TEXT_ENCODING"].contains(n));
-    let allowed = ["HOME", "USER", "LOGNAME", "LANG", "PATH", "TMPDIR"];
+    let allowed = [
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "LANG",
+        "PATH",
+        "TMPDIR",
+        "GIT_CONFIG_GLOBAL",
+    ];
     assert!(names.contains(&"PATH"));
     assert!(names.iter().all(|n| allowed.contains(n)), "{names:?}");
 }

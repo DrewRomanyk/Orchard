@@ -1,6 +1,7 @@
 use std::{
     env,
     io::Read,
+    os::unix::process::CommandExt,
     path::Path,
     process::{Command, Stdio},
     sync::mpsc,
@@ -8,10 +9,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+use rustix::process::{Pid, Signal, kill_process_group};
+
 use crate::group::spawning;
 
 pub struct Answer {
     pub success: bool,
+    /// `None` if a signal ended it.
+    pub code: Option<i32>,
     pub out: String,
     pub err: String,
 }
@@ -24,9 +29,7 @@ pub fn ask(program: &Path, args: &[&str], own: &[&str], limit: Duration) -> Opti
         .args(args)
         .env_clear()
         .current_dir("/")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stdin(Stdio::null());
     for key in ["HOME", "USER", "LOGNAME", "PATH", "TMPDIR"]
         .iter()
         .chain(own)
@@ -35,7 +38,13 @@ pub fn ask(program: &Path, args: &[&str], own: &[&str], limit: Duration) -> Opti
             command.env(key, value);
         }
     }
-    let mut child = spawning(&mut command).ok()?;
+    answer(command, limit)
+}
+
+/// Runs a command to its end and gives back what it said. `None` if it did not end in time.
+pub fn answer(mut command: Command, limit: Duration) -> Option<Answer> {
+    let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = spawning(command.process_group(0)).ok()?;
     let out = collect(child.stdout.take()?);
     let err = collect(child.stderr.take()?);
     let end = Instant::now() + limit;
@@ -44,6 +53,9 @@ pub fn ask(program: &Path, args: &[&str], own: &[&str], limit: Duration) -> Opti
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < end => thread::sleep(Duration::from_millis(20)),
             _ => {
+                // What it started belongs to its group.
+                let group = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
+                let _ = group.map(|group| kill_process_group(group, Signal::KILL));
                 let _ = child.kill();
                 let _ = child.wait();
                 return None;
@@ -53,6 +65,7 @@ pub fn ask(program: &Path, args: &[&str], own: &[&str], limit: Duration) -> Opti
     let rest = Duration::from_secs(1);
     Some(Answer {
         success: status.success(),
+        code: status.code(),
         out: out.recv_timeout(rest).unwrap_or_default(),
         err: err.recv_timeout(rest).unwrap_or_default(),
     })

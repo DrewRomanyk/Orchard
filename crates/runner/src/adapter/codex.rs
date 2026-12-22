@@ -8,8 +8,8 @@ use serde_json::Value;
 
 use super::{
     Adapter, Assignment, Availability, Ending, Exit, Kind, LineKind, LogLine, Reader, Stream,
-    Trouble, at, check, environment, failure, installed, instructions_stay_inside, probe, ran,
-    text,
+    Trouble, at, check, environment, failure, for_commands, installed, instructions_stay_inside,
+    probe, ran, text,
 };
 use crate::{
     error::{Result, refused},
@@ -56,8 +56,6 @@ const SETTINGS: &[&str] = &[
     "history.persistence=\"none\"",
     "skills.bundled.enabled=false",
     "skills.include_instructions=false",
-    // The owner's git settings cannot be read inside the sandbox, and git stops without this.
-    "shell_environment_policy={inherit=\"core\",set={GIT_CONFIG_GLOBAL=\"/dev/null\"}}",
     "default_permissions=\"orchard\"",
 ];
 
@@ -85,6 +83,16 @@ impl Codex {
         format!(
             "permissions.orchard={{extends=\":workspace\",filesystem={{{}}},network={{enabled=false}}}}",
             rules.join(",")
+        )
+    }
+
+    /// Commands get little of Codex's own environment, so they are told the rest here.
+    fn variables(assignment: &Assignment) -> String {
+        let set = for_commands(assignment).map(|(key, value)| format!("{key}={}", quoted(&value)));
+        let set: Vec<String> = set.collect();
+        format!(
+            "shell_environment_policy={{inherit=\"core\",set={{{}}}}}",
+            set.join(",")
         )
     }
 
@@ -163,6 +171,7 @@ impl Adapter for Codex {
             .map(|e| format!("model_reasoning_effort=\"{}\"", e.as_str()));
         let settings = SETTINGS.iter().map(|s| (*s).to_owned());
         let own = [
+            Self::variables(assignment),
             Self::permissions(assignment, &program),
             Self::mcp(assignment),
         ];
@@ -185,6 +194,35 @@ impl Adapter for Codex {
 
     fn reader(&self) -> Box<dyn Reader> {
         Box::new(CodexReader::default())
+    }
+
+    fn inside(
+        &self,
+        assignment: &Assignment,
+        program: &Path,
+        args: &[String],
+    ) -> Result<Option<Launch>> {
+        check(assignment)?;
+        let Ok(codex) = fs::canonicalize(&self.program) else {
+            return refused("Codex is not installed");
+        };
+        let mut all: Vec<String> = ["sandbox", "--permission-profile", "orchard", "--config"]
+            .map(Into::into)
+            .into();
+        all.extend([Self::permissions(assignment, &codex), "--".into()]);
+        all.push(text(program));
+        all.extend_from_slice(args);
+        let mut env = environment(assignment, &[]);
+        // This command cannot leave out the owner's settings, so it gets a home without any.
+        let home = assignment.run.folder("codex-without-settings")?;
+        env.push(("CODEX_HOME".into(), text(&home)));
+        Ok(Some(Launch {
+            program: codex,
+            args: all,
+            env,
+            folder: assignment.folder.clone(),
+            stdin: None,
+        }))
     }
 }
 

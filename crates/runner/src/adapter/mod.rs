@@ -12,6 +12,7 @@ use std::{
 pub use antigravity::Antigravity;
 pub use claude::Claude;
 pub use codex::Codex;
+pub(crate) use probe::{answer, ask as asked};
 pub use stand_in::StandIn;
 
 use crate::{
@@ -37,6 +38,11 @@ pub trait Adapter: Send + Sync {
     fn available(&self) -> Availability;
     fn prepare(&self, assignment: &Assignment) -> Result<Launch>;
     fn reader(&self) -> Box<dyn Reader>;
+    /// A command inside the sandbox that this tool puts around the worker's commands, started
+    /// without a model. `None` if the tool has no way to do that.
+    fn inside(&self, _: &Assignment, _: &Path, _: &[String]) -> Result<Option<Launch>> {
+        Ok(None)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,7 +82,7 @@ pub struct Assignment {
     pub run: RunFolder,
     /// Goes up with every worker of the phase. Only the stand-in looks at it.
     pub generation: u64,
-    /// Also readable: toolchains, or the project for a Lead.
+    /// Also readable: the folders of a [`crate::Toolbox`], or the project for a Lead.
     pub readable: Vec<PathBuf>,
     /// The whole task, never a single model prompt.
     pub task: String,
@@ -84,8 +90,10 @@ pub struct Assignment {
     /// The tool's own default when absent.
     pub model: Option<String>,
     pub effort: Option<Effort>,
-    /// `PATH` for the tool and its commands.
+    /// `PATH` for the tool and its commands, and what their programs need besides, both from a
+    /// [`crate::Toolbox`].
     pub path: String,
+    pub env: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,7 +307,15 @@ fn environment(assignment: &Assignment, own: &[&str]) -> Vec<(String, String)> {
     list.push(("LANG".into(), "en_US.UTF-8".into()));
     list.push(("PATH".into(), assignment.path.clone()));
     list.push(("TMPDIR".into(), text(&assignment.scratch)));
+    list.extend(for_commands(assignment));
     list
+}
+
+/// What the worker's commands need. The owner's git settings cannot be read in a sandbox, and git
+/// stops without this.
+fn for_commands(assignment: &Assignment) -> impl Iterator<Item = (String, String)> {
+    let git = ("GIT_CONFIG_GLOBAL".to_owned(), "/dev/null".to_owned());
+    [git].into_iter().chain(assignment.env.iter().cloned())
 }
 
 /// Paths go into settings and arguments as text, so an unusual one is refused up front.

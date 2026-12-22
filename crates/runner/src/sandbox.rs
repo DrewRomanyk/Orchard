@@ -33,14 +33,16 @@ pub struct CheckRoom {
     pub output: PathBuf,
     /// Orchard's private folder.
     pub private: PathBuf,
-    /// The only readable folders in the owner's home, such as [`toolchains`].
+    /// The only readable folders in the owner's home, such as those of a [`crate::Toolbox`].
     pub readable: Vec<PathBuf>,
     /// Lets a check talk to servers on this computer, which tests of a server need. It can then
     /// also reach other local services, so ask the owner. macOS cannot tell a server on this
     /// computer's own address from one on all addresses, so other computers in the same network
     /// can reach a check that listens on all of them while it runs.
     pub loopback: bool,
+    /// Both from a [`crate::Toolbox`].
     pub path: String,
+    pub env: Vec<(String, String)>,
 }
 
 impl CheckRoom {
@@ -181,28 +183,9 @@ impl CheckRoom {
             ("XDG_CONFIG_HOME", text(&self.output.join("config"))),
         ];
         list.extend(own.map(|(k, v)| (k.to_owned(), v)));
+        list.extend(self.env.iter().cloned());
         list
     }
-}
-
-/// Where Rust, Node and Python tools and their downloads usually are, as far as they exist here.
-/// Leaves out files beside them that hold logins, such as `~/.cargo/credentials.toml`.
-pub fn toolchains(home: &Path) -> Vec<PathBuf> {
-    [
-        ".cargo/bin",
-        ".cargo/registry",
-        ".cargo/git",
-        ".rustup",
-        ".local/share/mise",
-        ".local/share/uv",
-        ".local/share/pnpm",
-        ".npm/_cacache",
-        "Library/pnpm",
-        "Library/Caches/ms-playwright",
-    ]
-    .iter()
-    .filter_map(|name| fs::canonicalize(home.join(name)).ok())
-    .collect()
 }
 
 const PROFILE: &str = r#"(version 1)

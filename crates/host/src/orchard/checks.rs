@@ -14,7 +14,7 @@ use std::{
 };
 
 use orchard_packs::{Extension, Item, Job, Observation, Request, Why};
-use orchard_runner::{CheckRoom, Commit, Unsandboxed, toolchains};
+use orchard_runner::{CheckRoom, Commit, Unsandboxed};
 use orchard_store::{CheckOn, CheckState, NextCheck, ProjectView};
 use tokio::time::sleep;
 
@@ -129,7 +129,7 @@ impl Orchard {
         let prepared = self.places.prepared(&project.id);
         let program = self.options.program.clone();
         let extension = self.options.run_checks.clone();
-        let (private, path) = (self.places.private(), self.options.path.clone());
+        let (private, orchard) = (self.places.private(), self.clone());
         let request = Request {
             revision: next.commit.clone(),
             items: vec![Item {
@@ -141,22 +141,24 @@ impl Orchard {
         let ran = blocking(move || {
             let extension = Extension::load(&extension)
                 .map_err(|why| std::io::Error::other(why.to_string()))?;
-            let mut readable = toolchains(&std::env::home_dir().unwrap_or_default());
-            readable.push(extension.folder().canonicalize()?);
+            let folder = room.join("copy");
+            places::remove(&folder)?;
+            copy.copy(&commit, &folder)?;
+            let mut tools = orchard.programs.of(&orchard.options.path, &folder);
+            tools.readable.push(extension.folder().canonicalize()?);
             let room = CheckRoom {
-                copy: room.join("copy"),
+                copy: folder,
                 scratch: room.join("scratch"),
                 output: room.join("output"),
                 private,
-                readable,
+                readable: tools.readable,
                 loopback: false,
-                path,
+                path: tools.path,
+                env: tools.env,
             };
-            places::remove(&room.copy)?;
             places::remove(&room.scratch)?;
             fs::create_dir_all(&room.scratch)?;
             fs::create_dir_all(&room.output)?;
-            copy.copy(&commit, &room.copy)?;
             if prepared.is_dir() {
                 room.use_prepared(&prepared)?;
             }

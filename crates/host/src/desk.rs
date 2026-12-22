@@ -163,6 +163,9 @@ told! {
         /// The accepted results of the phases before this one.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         earlier: Vec<EarlierResult>,
+        /// What was tried in this run's sandbox before it started.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        commands: Option<Commands>,
         /// Only for a Lead: where to read the project's files. Its own folder holds its notes.
         #[serde(skip_serializing_if = "Option::is_none")]
         project_files: Option<String>,
@@ -187,6 +190,9 @@ told! {
         /// The acceptance cases again, so they are not missed in a long text.
         acceptance: Vec<String>,
     }
+
+    /// Programs with their versions, or with the reason.
+    struct Commands { tried_in: String, run: Vec<String>, do_not_run: Vec<String>, }
 
     struct SkillToRead { name: String, description: String, text: String, }
 

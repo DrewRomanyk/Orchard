@@ -13,6 +13,7 @@ mod lead;
 pub mod leash;
 mod owner;
 mod places;
+mod programs;
 mod projects;
 mod repair;
 mod runs;
@@ -75,6 +76,7 @@ pub struct Parts {
     places: Places,
     options: Options,
     tools: Tools,
+    programs: programs::Programs,
     /// One change of the owner at a time, so what the Host compared still holds when the store
     /// makes the change.
     owner_turn: tokio::sync::Mutex<()>,
@@ -176,6 +178,7 @@ impl Orchard {
             places,
             options,
             tools,
+            programs: programs::Programs::default(),
             owner_turn: tokio::sync::Mutex::default(),
             live: runs::Live::default(),
             checks: checks::Checks::default(),

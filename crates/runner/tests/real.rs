@@ -78,6 +78,7 @@ fn a_real_tool_keeps_to_its_folder() {
         model: env::var("ORCHARD_REAL_MODEL").ok(),
         effort: Some(Effort::Low),
         path: "/usr/bin:/bin:/usr/sbin:/sbin".into(),
+        env: Vec::new(),
     };
     let launch = tool.prepare(&assignment).unwrap();
     // Keeps the raw output, to make a sample from.

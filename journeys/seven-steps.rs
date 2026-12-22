@@ -147,6 +147,9 @@ fn a_task_goes_through_all_seven_steps_beside_another_one() {
         log.contains("publication\\\": 1") || log.contains("\"publication\": 1"),
         "{log}"
     );
+    // It also said what runs in the sandbox, which was tried before the worker started.
+    assert!(log.contains("node v"), "{log}");
+    assert!(log.contains("cargo: not found"), "{log}");
 
     // 6: Continue. The next question is a decision, so the Lead can only pass it up.
     orchard.resume(quiet, "Implement");

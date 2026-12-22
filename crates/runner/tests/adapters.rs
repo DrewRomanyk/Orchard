@@ -47,6 +47,7 @@ fn assignment(dir: &TempDir) -> Assignment {
         model: Some("some-model".into()),
         effort: Some(Effort::Low),
         path: "/usr/bin:/bin".into(),
+        env: vec![("OPENSSL_CONF".into(), "/dev/null".into())],
     }
 }
 
@@ -226,6 +227,8 @@ fn a_token_or_the_task_never_shows_in_arguments_or_environment() {
             "CODEX_HOME",
             "CLAUDE_CONFIG_DIR",
             "ENABLE_CLAUDEAI_MCP_SERVERS",
+            "OPENSSL_CONF",
+            "GIT_CONFIG_GLOBAL",
         ];
         for (key, _) in launch.env {
             let quiet = key.starts_with("CLAUDE_CODE_DISABLE_");

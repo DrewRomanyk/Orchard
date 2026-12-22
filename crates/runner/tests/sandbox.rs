@@ -15,7 +15,7 @@ use std::{
 };
 
 use common::Desk;
-use orchard_runner::{CheckRoom, Error, Unsandboxed, toolchains};
+use orchard_runner::{CheckRoom, Error, Toolbox, Unsandboxed};
 
 struct Room {
     desk: Desk,
@@ -30,14 +30,16 @@ impl Room {
             fs::create_dir_all(&path).unwrap();
             path
         };
+        let toolbox = Toolbox::new(&env::var("PATH").unwrap(), &env::home_dir().unwrap());
         let room = CheckRoom {
             copy: desk.root().join("check/copy"),
             scratch: make("check/scratch"),
             output: make("check/output"),
             private: make("private"),
-            readable: toolchains(&env::home_dir().unwrap()),
+            readable: toolbox.readable,
             loopback: false,
-            path: env::var("PATH").unwrap(),
+            path: toolbox.path,
+            env: toolbox.env,
         };
         desk.project.copy(&desk.base, &room.copy).unwrap();
         fs::write(room.private.join("orchard.db"), "private").unwrap();

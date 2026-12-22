@@ -11,6 +11,7 @@ mod run;
 mod sandbox;
 pub mod stand_in;
 mod text;
+mod toolbox;
 
 pub use adapter::{
     Adapter, Antigravity, Assignment, Availability, Claude, Codex, Effort, Ending, Exit, Failure,
@@ -23,4 +24,5 @@ pub use git::{
 pub use group::{Recorded, Seen, State, Stopped, stop_recorded};
 pub use private::RunFolder;
 pub use run::{Ended, Event, GuardCommand, Launch, Run, Waiting};
-pub use sandbox::{CheckRoom, Unsandboxed, toolchains};
+pub use sandbox::{CheckRoom, Unsandboxed};
+pub use toolbox::{Outcome, Toolbox, Tried, Where, try_programs};

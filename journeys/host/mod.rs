@@ -256,6 +256,7 @@ impl WorkerDesk for Desk {
             design: None,
             last_save: None,
             earlier: vec![],
+            commands: None,
             project_files: None,
             skills: vec![],
         })

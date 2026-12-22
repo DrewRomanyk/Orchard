@@ -1,0 +1,170 @@
+//! What the commands of workers and checks find on this computer, and what of it really runs
+//! inside a worker's sandbox.
+
+use std::{
+    collections::HashMap,
+    env,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock},
+};
+
+use orchard_runner::{Adapter, Assignment, Outcome, Toolbox, Tried, Where, try_programs};
+use orchard_store::{ProjectView, Worker};
+
+use super::{Orchard, Reply, blocking, lock, runner, runs};
+use crate::desk::Commands;
+
+/// Tried for every project, besides the programs of its own checks.
+const USUAL: [&str; 5] = ["node", "npm", "cargo", "git", "python3"];
+
+/// Everything that can change the answer.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Question {
+    project: String,
+    account: String,
+    path: String,
+    env: Vec<(String, String)>,
+    names: Vec<String>,
+    /// Pinned by the project and not installed.
+    missing: Vec<String>,
+}
+
+#[derive(Default)]
+pub struct Programs {
+    here: OnceLock<Toolbox>,
+    known: Mutex<HashMap<Question, Arc<Commands>>>,
+    /// What each running worker's brief says.
+    told: Mutex<HashMap<runs::Key, Arc<Commands>>>,
+}
+
+impl Programs {
+    /// For the commands of one project, whose files are in this folder. Blocks.
+    pub fn of(&self, path: &str, project: &Path) -> Toolbox {
+        let home = home();
+        let here = self.here.get_or_init(|| Toolbox::new(path, &home));
+        here.for_project(project, &home)
+    }
+
+    pub fn told(&self, worker: &Worker) -> Option<Commands> {
+        lock(&self.told)
+            .get(&runs::key(worker))
+            .map(|c| (**c).clone())
+    }
+
+    pub fn forget(&self, worker: &Worker) {
+        lock(&self.told).remove(&runs::key(worker));
+    }
+}
+
+fn home() -> PathBuf {
+    env::home_dir().unwrap_or_default()
+}
+
+impl Orchard {
+    /// Tries the usual programs and those of the project's checks in this worker's sandbox,
+    /// unless that was done for this project and account, and puts the answer into its brief.
+    pub(super) async fn try_programs(
+        &self,
+        worker: &Worker,
+        account: &str,
+        project: &ProjectView,
+        adapter: Arc<dyn Adapter>,
+        assignment: &Assignment,
+    ) -> Reply<()> {
+        let (orchard, folder) = (self.clone(), assignment.folder.clone());
+        let tools = blocking(move || orchard.programs.of(&orchard.options.path, &folder));
+        let question = Question {
+            project: project.id.clone(),
+            account: account.into(),
+            path: assignment.path.clone(),
+            env: assignment.env.clone(),
+            names: names(project),
+            missing: tools.await?.missing,
+        };
+        let known = lock(&self.programs.known).get(&question).cloned();
+        let commands = match known {
+            Some(commands) => commands,
+            None => {
+                let (assignment, names) = (assignment.clone(), question.names.clone());
+                let tried = runner(move || try_programs(&*adapter, &assignment, &names)).await?;
+                let Some((place, tried)) = tried else {
+                    return Ok(());
+                };
+                let commands = Arc::new(in_words(place, &tried, &question.missing));
+                // The owner may repair one that failed, so that is tried again.
+                if !tried.iter().any(|t| matches!(t.outcome, Outcome::Fails(_))) {
+                    lock(&self.programs.known).insert(question, commands.clone());
+                }
+                commands
+            }
+        };
+        lock(&self.programs.told).insert(runs::key(worker), commands);
+        Ok(())
+    }
+}
+
+/// A program inside the project is left out, because asking its version could run anything.
+fn names(project: &ProjectView) -> Vec<String> {
+    let own = project.checks.iter().filter_map(|(_, words)| words.first());
+    let own = own.filter(|name| !name.contains('/') && !name.starts_with('-'));
+    let mut names: Vec<String> = USUAL.map(Into::into).into();
+    for name in own {
+        if !names.contains(name) {
+            names.push(name.clone());
+        }
+    }
+    names
+}
+
+fn in_words(place: Where, tried: &[Tried], missing: &[String]) -> Commands {
+    let mut commands = Commands {
+        tried_in: match place {
+            Where::OwnSandbox => "The sandbox that your commands run in.",
+            Where::CheckSandbox => {
+                "The sandbox that this project's checks run in. Yours can differ a little."
+            }
+        }
+        .into(),
+        run: vec![],
+        do_not_run: missing
+            .iter()
+            .map(|pinned| format!("{pinned}: the project pins it, but it is not installed here"))
+            .collect(),
+    };
+    for Tried { name, outcome } in tried {
+        match outcome {
+            Outcome::Runs(Some(version)) => commands.run.push(format!("{name} {version}")),
+            Outcome::Runs(None) => commands.run.push(name.clone()),
+            Outcome::Missing => commands.do_not_run.push(format!("{name}: not found")),
+            Outcome::Fails(why) => commands.do_not_run.push(format!("{name}: {why}")),
+        }
+    }
+    commands
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_brief_names_what_runs_and_what_does_not() {
+        let tried = [
+            ("node", Outcome::Runs(Some("v22.1.0".into()))),
+            ("make", Outcome::Runs(None)),
+            ("cargo", Outcome::Missing),
+            ("npm", Outcome::Fails("Operation not permitted".into())),
+        ];
+        let tried = tried.map(|(name, outcome)| Tried {
+            name: name.into(),
+            outcome,
+        });
+        let commands = in_words(Where::OwnSandbox, &tried, &["uv 9".into()]);
+        assert_eq!(commands.run, ["node v22.1.0", "make"]);
+        let not = [
+            "uv 9: the project pins it, but it is not installed here",
+            "cargo: not found",
+            "npm: Operation not permitted",
+        ];
+        assert_eq!(commands.do_not_run, not);
+    }
+}

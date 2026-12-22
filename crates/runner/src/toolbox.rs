@@ -1,0 +1,438 @@
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::Stdio,
+    thread,
+    time::Duration,
+};
+
+use crate::{
+    adapter::{Adapter, Assignment, asked},
+    error::Result,
+    run::Launch,
+    sandbox::{CheckRoom, Unsandboxed},
+    text::one_line,
+};
+
+/// How long one program may take to say its version.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// The programs that the commands of workers and checks find.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Toolbox {
+    /// `PATH`, with what the project pins first.
+    pub path: String,
+    /// What the programs need to run where they cannot read the owner's settings.
+    pub env: Vec<(String, String)>,
+    /// Where they are.
+    pub readable: Vec<PathBuf>,
+    /// What the project pins and this computer does not have, such as `node 99`.
+    pub missing: Vec<String>,
+}
+
+impl Toolbox {
+    /// What this computer has on this `PATH`. Asks Apple's tools where they really are.
+    pub fn new(path: &str, home: &Path) -> Self {
+        let mut toolbox = Self {
+            path: path.into(),
+            // OpenSSL, and so Node, ends at once if its settings are there and closed to it.
+            env: vec![("OPENSSL_CONF".into(), "/dev/null".into())],
+            readable: installed(home),
+            missing: Vec::new(),
+        };
+        if let Some(apple) = Apple::find() {
+            toolbox.path = before(path, Path::new("/usr/bin"), &apple.programs);
+            toolbox.env.push(("SDKROOT".into(), apple.sdk));
+            toolbox.readable.push(apple.folder);
+        }
+        toolbox
+    }
+
+    /// The same with the versions that a project pins for mise. This only reads its files,
+    /// because mise itself can run commands that a worker wrote there.
+    #[must_use]
+    pub fn for_project(&self, project: &Path, home: &Path) -> Self {
+        let mut toolbox = self.clone();
+        let mut folders = Vec::new();
+        for (tool, version) in pins(project) {
+            match installed_version(home, &tool, &version) {
+                Some(folder) => folders.push(folder),
+                None => {
+                    toolbox.missing.push(format!("{tool} {version}"));
+                    continue;
+                }
+            }
+            if tool == "rust" {
+                toolbox.env.push(("RUSTUP_TOOLCHAIN".into(), version));
+            }
+        }
+        folders.dedup();
+        folders.extend(env::split_paths(&self.path));
+        if let Some(path) = env::join_paths(folders)
+            .ok()
+            .and_then(|p| p.into_string().ok())
+        {
+            toolbox.path = path;
+        }
+        toolbox
+    }
+}
+
+/// Where Rust, Node, Python and Homebrew's tools and their downloads usually are, as far as they
+/// exist here. Leaves out what lies beside them and can hold logins or data, such as
+/// `~/.cargo/credentials.toml`, `/opt/homebrew/etc` and `/opt/homebrew/var`.
+fn installed(home: &Path) -> Vec<PathBuf> {
+    let own = [
+        ".cargo/bin",
+        ".cargo/registry",
+        ".cargo/git",
+        ".rustup",
+        ".local/share/mise",
+        ".local/share/uv",
+        ".local/share/pnpm",
+        ".npm/_cacache",
+        "Library/pnpm",
+        "Library/Caches/ms-playwright",
+    ];
+    let brew = ["bin", "sbin", "opt", "Cellar", "lib", "libexec", "share"];
+    let brew = brew.map(|name| Path::new("/opt/homebrew").join(name));
+    let all = own.map(|name| home.join(name)).into_iter().chain(brew);
+    all.filter_map(|path| fs::canonicalize(path).ok()).collect()
+}
+
+/// Apple's `git`, `cc` and `python3` in `/usr/bin` only look up the real ones, which takes
+/// seconds and fills the output with errors where they cannot write their cache.
+struct Apple {
+    folder: PathBuf,
+    programs: Vec<PathBuf>,
+    sdk: String,
+}
+
+impl Apple {
+    fn find() -> Option<Self> {
+        let ask = |program: &str, args: &[&str]| {
+            let answer = asked(Path::new(program), args, &[], PATIENCE)?;
+            let said = answer.out.trim().to_owned();
+            (answer.success && Path::new(&said).is_dir()).then_some(said)
+        };
+        // Without developer tools `xcrun` would open a window that offers them.
+        let folder = ask("/usr/bin/xcode-select", &["-p"])?;
+        let folder = fs::canonicalize(folder).ok()?;
+        let sdk = ask("/usr/bin/xcrun", &["--sdk", "macosx", "--show-sdk-path"])?;
+        let programs = ["usr/bin", "Toolchains/XcodeDefault.xctoolchain/usr/bin"];
+        let programs = programs.map(|name| folder.join(name)).into_iter();
+        Some(Self {
+            programs: programs.filter(|p| p.is_dir()).collect(),
+            folder,
+            sdk,
+        })
+    }
+}
+
+/// `path` with more folders right before one of its own.
+fn before(path: &str, own: &Path, more: &[PathBuf]) -> String {
+    let folders = env::split_paths(path).flat_map(|folder| {
+        let first = if folder == own { more } else { &[] };
+        first.iter().cloned().chain([folder]).collect::<Vec<_>>()
+    });
+    let joined = env::join_paths(folders).ok();
+    joined
+        .and_then(|p| p.into_string().ok())
+        .unwrap_or(path.into())
+}
+
+/// Tools and versions, in the order the project names them.
+fn pins(project: &Path) -> Vec<(String, String)> {
+    let read = |name: &str| {
+        let path = project.join(name);
+        let facts = fs::symlink_metadata(&path).ok()?;
+        // A link could lead to a file of the owner.
+        (facts.is_file() && facts.len() < 64 * 1024).then(|| fs::read_to_string(path).ok())?
+    };
+    let mut pins: Vec<(String, String)> = Vec::new();
+    let files = ["mise.toml", ".mise.toml", ".config/mise.toml"];
+    let settings = files.iter().filter_map(|name| read(name));
+    let versions = read(".tool-versions");
+    let listed = settings.flat_map(|text| mise_tools(&text)).chain(
+        versions
+            .iter()
+            .flat_map(|text| text.lines())
+            .filter_map(|line| {
+                let mut words = line.split('#').next()?.split_whitespace();
+                Some((words.next()?.to_owned(), words.next()?.to_owned()))
+            }),
+    );
+    for (tool, version) in listed {
+        let tool = match &*tool {
+            "nodejs" => "node".into(),
+            "golang" => "go".into(),
+            _ => tool,
+        };
+        let new = pins.iter().all(|(known, _)| *known != tool);
+        if new && plain_name(&tool) && plain_name(&version) {
+            pins.push((tool, version));
+        }
+    }
+    pins
+}
+
+/// They become part of a path and of the environment.
+fn plain_name(text: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "._-+".contains(c);
+    text.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && text.len() < 64
+        && text.chars().all(plain)
+}
+
+/// The `[tools]` of mise's settings, in the forms `node = "22"`, `node = ["22", "20"]` and
+/// `node = { version = "22" }`, of which the first version counts. Skips every other form.
+fn mise_tools(text: &str) -> Vec<(String, String)> {
+    let mut inside = false;
+    let mut tools = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            inside = line
+                .split('#')
+                .next()
+                .is_some_and(|l| l.trim() == "[tools]");
+        } else if inside && let Some((tool, value)) = line.split_once('=') {
+            let value = match value.trim().starts_with('{') {
+                true => value.split_once("version").map_or("", |(_, rest)| rest),
+                false => value,
+            };
+            if let Some(version) = value.split(['"', '\'']).nth(1) {
+                let tool = tool.trim().trim_matches(['"', '\'']);
+                tools.push((tool.into(), version.into()));
+            }
+        }
+    }
+    tools
+}
+
+/// Only what is really in the owner's own folders of tools, whatever the project says.
+fn installed_version(home: &Path, tool: &str, version: &str) -> Option<PathBuf> {
+    let all = fs::canonicalize(home.join(".local/share/mise/installs")).ok()?;
+    let found = fs::canonicalize(all.join(tool).join(version)).ok()?;
+    // mise leaves Rust to rustup, and links to it.
+    let rustup = fs::canonicalize(home.join(".cargo/bin")).ok();
+    if Some(&found) == rustup.as_ref() {
+        return Some(found);
+    }
+    let programs = fs::canonicalize(found.join("bin")).unwrap_or(found);
+    programs.starts_with(all).then_some(programs)
+}
+
+/// One program that was started inside a worker's sandbox.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tried {
+    pub name: String,
+    pub outcome: Outcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// With its version, if it said one.
+    Runs(Option<String>),
+    Missing,
+    /// In its own words.
+    Fails(String),
+}
+
+/// How the programs were tried.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Where {
+    /// In the sandbox that the agent tool puts around the worker's commands.
+    OwnSandbox,
+    /// In Orchard's sandbox for checks, because the agent tool only offers its own to a model.
+    CheckSandbox,
+}
+
+/// Starts each program inside the worker's sandbox, without a model, to see what works there.
+/// `None` if this system has no sandbox to try them in.
+pub fn try_programs(
+    adapter: &dyn Adapter,
+    assignment: &Assignment,
+    names: &[String],
+) -> Result<Option<(Where, Vec<Tried>)>> {
+    let mut place = Where::OwnSandbox;
+    let mut launches = Vec::new();
+    for name in names {
+        let args = question(name);
+        let launch = match adapter.inside(assignment, Path::new("/bin/sh"), &args)? {
+            Some(launch) => launch,
+            None => {
+                place = Where::CheckSandbox;
+                match room(assignment).wrap(Path::new("/bin/sh"), &args, Unsandboxed::Refuse) {
+                    Ok(launch) => launch,
+                    Err(_) => return Ok(None),
+                }
+            }
+        };
+        launches.push((name, launch));
+    }
+    let tried = thread::scope(|scope| {
+        let trying: Vec<_> = launches
+            .iter()
+            .map(|(name, launch)| scope.spawn(|| (*name, try_one(name, launch))))
+            .collect();
+        let done = trying.into_iter().filter_map(|one| one.join().ok());
+        done.map(|(name, outcome)| Tried {
+            name: name.clone(),
+            outcome,
+        })
+        .collect()
+    });
+    Ok(Some((place, tried)))
+}
+
+fn room(assignment: &Assignment) -> CheckRoom {
+    CheckRoom {
+        copy: assignment.folder.clone(),
+        scratch: assignment.scratch.clone(),
+        output: assignment.scratch.clone(),
+        private: assignment.private.clone(),
+        readable: assignment.readable.clone(),
+        loopback: false,
+        path: assignment.path.clone(),
+        env: assignment.env.clone(),
+    }
+}
+
+/// Programs that have to do more than name their version, because some fail only then.
+fn known(name: &str) -> Option<&'static [&'static str]> {
+    Some(match name {
+        "node" => &["-p", "process.version"],
+        "python" | "python3" => &["-c", "import sys; print(sys.version.split()[0])"],
+        "git" => &[
+            "-c",
+            "alias.v=!git status --short >&2 && git --version",
+            "v",
+        ],
+        "npm" | "cargo" => &["--version"],
+        _ => return None,
+    })
+}
+
+/// Arguments for `/bin/sh`. Exit code 127 means that there is no such program.
+fn question(name: &str) -> Vec<String> {
+    let find = "command -v \"$1\" >/dev/null || exit 127; exec \"$@\"";
+    let args = known(name).unwrap_or(&["--version"]);
+    let all = ["-c", find, "sh", name]
+        .into_iter()
+        .chain(args.iter().copied());
+    all.map(Into::into).collect()
+}
+
+fn try_one(name: &str, launch: &Launch) -> Outcome {
+    let mut command = std::process::Command::new(&launch.program);
+    command
+        .args(&launch.args)
+        .env_clear()
+        .envs(launch.env.iter().map(|(k, v)| (k, v)))
+        .current_dir(&launch.folder)
+        .stdin(Stdio::null());
+    let Some(answer) = crate::adapter::answer(command, PATIENCE) else {
+        return Outcome::Fails("It did not answer in time".into());
+    };
+    let version = || {
+        let mut words = answer.out.split_whitespace();
+        let digit = |w: &str| w.starts_with(|c: char| c.is_ascii_digit());
+        let found = words.find(|w| digit(w.trim_start_matches('v')))?;
+        Some(one_line(found, 40))
+    };
+    match answer.code {
+        Some(127) => Outcome::Missing,
+        Some(0) => Outcome::Runs(version()),
+        // It started, and does not know the question.
+        Some(1..=125) if known(name).is_none() => Outcome::Runs(None),
+        _ => {
+            let said = one_line(&answer.err, 300);
+            let silent = || "It ended without saying why".into();
+            Outcome::Fails(Some(said).filter(|s| !s.is_empty()).unwrap_or_else(silent))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn home() -> tempfile::TempDir {
+        let home = tempfile::tempdir().unwrap();
+        let make = |name: &str| fs::create_dir_all(home.path().join(name)).unwrap();
+        make(".local/share/mise/installs/node/22.23.4/bin");
+        make(".local/share/mise/installs/lychee/1");
+        make(".local/share/mise/installs/rust");
+        make(".cargo/bin");
+        make("secret/bin");
+        let link = |to: &str, name: &str| {
+            let at = home.path().join(".local/share/mise/installs").join(name);
+            std::os::unix::fs::symlink(to, at).unwrap();
+        };
+        link("./22.23.4", "node/22");
+        link("../../../../../.cargo/bin", "rust/1.95.0");
+        link("../../../../../secret", "node/planted");
+        home
+    }
+
+    fn plain() -> Toolbox {
+        Toolbox {
+            path: "/opt/homebrew/bin:/usr/bin".into(),
+            env: vec![],
+            readable: vec![],
+            missing: vec![],
+        }
+    }
+
+    #[test]
+    fn what_a_project_pins_comes_before_everything_else() {
+        let (home, project) = (home(), tempfile::tempdir().unwrap());
+        let text = "min_version = \"2026\"\n[tools]\n# node = \"1\"\nrust = { version = \
+            \"1.95.0\", components = \"clippy\" }\nnode = \"22\" # pinned\n\"npm:x\" = \"1\"\n\
+            lychee = ['1', '0']\nuv = \"9\"\n[env]\nnode = \"3\"\n";
+        fs::write(project.path().join("mise.toml"), text).unwrap();
+        fs::write(
+            project.path().join(".tool-versions"),
+            "nodejs 20\ngo 1.2 # x\n",
+        )
+        .unwrap();
+        let toolbox = plain().for_project(project.path(), home.path());
+        let root = home.path().canonicalize().unwrap();
+        let path = toolbox.path.replace(root.to_str().unwrap(), "~");
+        assert_eq!(
+            path,
+            "~/.cargo/bin:~/.local/share/mise/installs/node/22.23.4/bin:\
+             ~/.local/share/mise/installs/lychee/1:/opt/homebrew/bin:/usr/bin"
+        );
+        assert_eq!(toolbox.env, [("RUSTUP_TOOLCHAIN".into(), "1.95.0".into())]);
+        assert_eq!(toolbox.missing, ["uv 9", "go 1.2"]);
+    }
+
+    /// The agent tool itself looks for programs on this path, outside every sandbox.
+    #[test]
+    fn a_project_cannot_add_a_folder_of_its_own() {
+        let (home, project) = (home(), tempfile::tempdir().unwrap());
+        let at = project.path();
+        for version in ["planted", "../../../../../secret", "/tmp", "..", ""] {
+            fs::write(
+                at.join("mise.toml"),
+                format!("[tools]\nnode = '{version}'\n"),
+            )
+            .unwrap();
+            let toolbox = plain().for_project(at, home.path());
+            assert_eq!(toolbox.path, plain().path, "{version}");
+        }
+        fs::remove_file(at.join("mise.toml")).unwrap();
+        fs::write(at.join("other"), "[tools]\nnode = '22'\n").unwrap();
+        std::os::unix::fs::symlink("other", at.join("mise.toml")).unwrap();
+        assert_eq!(plain().for_project(at, home.path()), plain(), "a link");
+    }
+
+    #[test]
+    fn apples_real_programs_come_right_before_its_shims() {
+        let real = [PathBuf::from("/dev/a"), PathBuf::from("/dev/b")];
+        let path = before("/mine:/usr/bin:/bin", Path::new("/usr/bin"), &real);
+        assert_eq!(path, "/mine:/dev/a:/dev/b:/usr/bin:/bin");
+        assert_eq!(before("/mine", Path::new("/usr/bin"), &real), "/mine");
+    }
+}

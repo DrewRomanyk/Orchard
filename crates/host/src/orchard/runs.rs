@@ -13,7 +13,7 @@ use std::{
 use orchard_runner::{
     Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, LeftOut, LineKind,
     McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Seen, Waiting, park,
-    stop_recorded, toolchains,
+    stop_recorded,
 };
 use orchard_store::{Ending, LogKind, Process, SetAside, Standing, Worker};
 use tokio::{
@@ -71,7 +71,7 @@ impl Why {
     }
 }
 
-type Key = (String, i64);
+pub type Key = (String, i64);
 /// A run's process group, and what was seen of it when it could not be stopped.
 pub type Remains = (Recorded, Vec<Seen>);
 
@@ -79,7 +79,7 @@ pub type Remains = (Recorded, Vec<Seen>);
 #[derive(Default)]
 pub struct Live(Mutex<HashMap<Key, watch::Sender<Option<Why>>>>);
 
-fn key(worker: &Worker) -> Key {
+pub fn key(worker: &Worker) -> Key {
     (worker.phase.clone(), worker.generation)
 }
 
@@ -192,6 +192,7 @@ impl Orchard {
             self.write_down(&worker, &line).await;
         }
         self.live.remove(&worker);
+        self.programs.forget(&worker);
         self.changed();
         self.after_run(&worker).await;
     }
@@ -213,6 +214,11 @@ impl Orchard {
         })?;
         let mut assignment = self.assignment(worker, &standing).await?;
         fault::point("copied");
+        if standing.task.is_some() {
+            let project = self.project_view(&standing.project).await?;
+            self.try_programs(worker, account, &project, adapter.clone(), &assignment)
+                .await?;
+        }
         if stopped(told) {
             return Ok(None);
         }
@@ -275,13 +281,13 @@ impl Orchard {
             tools: tools.map(|tool| tool.name().to_owned()).collect(),
         };
         let generation = worker.generation.unsigned_abs();
-        let path = self.options.path.clone();
+        let orchard = self.clone();
         runner(move || {
             copy.copy(&commit, &folder)?;
             fs::create_dir_all(&scratch)?;
             fs::set_permissions(&scratch, fs::Permissions::from_mode(0o700))?;
-            let home = std::env::home_dir().unwrap_or_default();
-            let mut read = toolchains(&home);
+            let tools = orchard.programs.of(&orchard.options.path, &folder);
+            let mut read = tools.readable;
             if let Some((project, head)) = project {
                 project.copy(&head, &readable)?;
                 read.push(readable);
@@ -297,7 +303,8 @@ impl Orchard {
                 mcp,
                 model: None,
                 effort: None,
-                path,
+                path: tools.path,
+                env: tools.env,
             })
         })
         .await

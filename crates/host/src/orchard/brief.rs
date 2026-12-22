@@ -167,6 +167,7 @@ impl Orchard {
                 design: None,
                 last_save,
                 earlier: vec![],
+                commands: None,
                 project_files: Some(files.to_string_lossy().into()),
                 skills: skill.into_iter().collect(),
             });
@@ -202,6 +203,7 @@ impl Orchard {
             design: self.design_of(&view).await?,
             last_save: last_save.filter(|_| phase.save.is_some()),
             earlier: earlier.collect(),
+            commands: self.programs.told(worker),
             project_files: None,
             skills: skills.collect(),
         })

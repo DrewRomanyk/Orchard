@@ -10,7 +10,7 @@
 
 use std::{env, fs, path::Path, process::Command};
 
-use orchard_runner::{CheckRoom, Project, Unsandboxed, toolchains};
+use orchard_runner::{CheckRoom, Project, Toolbox, Unsandboxed};
 
 #[test]
 #[ignore = "takes minutes and needs prepared downloads"]
@@ -31,7 +31,8 @@ fn orchard_checks_itself() {
     let branch = env::var("ORCHARD_BRANCH").expect("Set ORCHARD_BRANCH");
     let commit = project.fetch_base(&repository, &branch).unwrap();
     let extension = repository.join("extensions/run-checks");
-    let mut readable = toolchains(&env::home_dir().unwrap());
+    let toolbox = Toolbox::new(&env::var("PATH").unwrap(), &env::home_dir().unwrap());
+    let mut readable = toolbox.readable;
     readable.push(extension.clone());
     let room = CheckRoom {
         copy: root.join("check/copy"),
@@ -40,7 +41,8 @@ fn orchard_checks_itself() {
         private,
         readable,
         loopback: true,
-        path: env::var("PATH").unwrap(),
+        path: toolbox.path,
+        env: toolbox.env,
     };
     project.copy(&commit, &room.copy).unwrap();
     if let Some(prepared) = env::var_os("ORCHARD_PREPARED") {
