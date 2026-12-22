@@ -841,6 +841,55 @@ async fn a_result_is_accepted_for_the_commit_on_screen_or_goes_back_with_a_note(
 }
 
 #[tokio::test]
+async fn only_the_newest_of_two_results_for_one_commit_can_be_decided() -> Result<()> {
+    let team = Team::open().await?;
+    let build = &team.phases[0];
+    let accept = async |result: &str, publication| {
+        let decide = Decide {
+            result,
+            commit: "c1",
+            publication,
+            checks: &[],
+            verdict: ACCEPT,
+            note: "",
+        };
+        team.one.decide(tap(), decide).await
+    };
+    let outdated = refused(Refusal::Outdated);
+    let question = team.ask(build, &asking("Louder?")).await?;
+    let shown = team.question(&question).await?;
+    done(team.one.answer(tap(), choice(&shown, Some(0), "")).await?);
+    let next = team.resume(build).await?;
+    let sent_back = team.finish(&next.worker, next.after, "c1").await?;
+    done(
+        team.decide(&sent_back, "c1", Verdict::SendBack, "Why?")
+            .await?,
+    );
+    let next = team.resume(build).await?;
+    let replaced = team.finish(&next.worker, next.after, "c1").await?;
+    assert_eq!(accept(&sent_back, 1).await?, outdated);
+
+    done(team.approve(tap(), &team.task, 1, 1, &[]).await?);
+    let next = team.resume(build).await?;
+    let newest = team.finish(&next.worker, next.after, "c1").await?;
+    for publication in [1, 2] {
+        assert_eq!(accept(&replaced, publication).await?, outdated);
+    }
+    // No operation opens a question beside a result. If one did, its answer would come first.
+    let state = async |state| {
+        sqlx::query("UPDATE requests SET state=?")
+            .bind(state)
+            .execute(&team.raw)
+            .await
+    };
+    state("open").await?;
+    assert_eq!(accept(&newest, 2).await?, outdated);
+    state("answered").await?;
+    assert_eq!(accept(&newest, 2).await?, Tapped::Done(()));
+    Ok(())
+}
+
+#[tokio::test]
 async fn nothing_starts_before_an_approval_or_against_the_accounts_limits() -> Result<()> {
     let team = Team::open().await?;
     let new = NewTask {
