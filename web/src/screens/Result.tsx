@@ -17,8 +17,11 @@ export const NO_PROJECT = "Orchard could not load which checks this project need
  */
 export function checksFor(commit: string, phase: Phase, project: Project | undefined): Check[] | undefined {
   return project?.checks.map(({ name }) =>
-    phase.checks.find((c) => c.name === name && c.commit === commit) ?? { name, state: "waiting", commit });
+    phase.checks.find((c) => c.name === name && c.commit === commit) ?? { name, state: "waiting", commit, attempt: 0 });
 }
+
+/** How a check ended. One that ran more than once on this commit says so. */
+export const ended = ({ state, attempt }: Pick<Check, "state" | "attempt">) => checkWord[state] + (attempt > 1 ? `, run ${attempt}` : "");
 
 function doubt(checks: Check[]): string | undefined {
   const named = (states: Check["state"][]) => checks.filter((c) => states.includes(c.state)).map((c) => c.name);
@@ -35,11 +38,12 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
   const { task, project } = view;
   const checks = checksFor(result.commit, phase, project);
   const current = task.design.publication?.number === result.publication;
+  const overtaken = ["working", "stopped", "continue"].includes(phase.status);
   const claims = phase.evidence.length;
   const old = phase.evidence.filter((e) => !e.current).length;
   const open = !result.decision;
   return (
-    <article className={open && current ? "card" : "card calm"} aria-labelledby={`r-${phase.id}`}>
+    <article className={open && current && !overtaken ? "card" : "card calm"} aria-labelledby={`r-${phase.id}`}>
       <p className="src">
         <span>Commit <code>{short(result.commit)}</code></span>
         <span>For design r{result.revision}{current ? "" : ", an earlier approval"}</span>
@@ -53,7 +57,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
       <p><b>Checks Orchard ran on this commit</b></p>
       {!checks ? <p className="note">{NO_PROJECT}</p> : checks.length ? (
         <ul className="plain checks">
-          {checks.map((c) => <li key={c.name} className={c.state}><Inert text={c.name} /> <b>{checkWord[c.state]}</b></li>)}
+          {checks.map((c) => <li key={c.name} className={c.state}><Inert text={c.name} /> <b>{ended(c)}</b></li>)}
         </ul>
       ) : <p className="quiet">This project has no checks, so nothing but the worker’s word supports this result.</p>}
       <p className="links">
@@ -63,6 +67,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
         </button>
       </p>
       {result.decision ? <Decided result={result} phase={phase} />
+        : current && overtaken ? <p className="note"><b>Outdated.</b> The next worker first handles what you wrote after this was made. Then it proposes a result again.</p>
         : current ? <Decide result={result} phase={phase} task={task} checks={checks} />
         : <p className="note"><b>Outdated.</b> The design was approved again after this was made, so it cannot be accepted. Continue the work, and the next worker brings it up to date.</p>}
     </article>
@@ -86,11 +91,12 @@ type States = ResultDecision["checks"];
 
 function checksChanged(was: States, now: States): string {
   const names = [...new Set([...was, ...now].map((c) => c.name))];
-  const word = (checks: States, name: string) => {
-    const state = checks.find((c) => c.name === name)?.state;
-    return state ? checkWord[state].toLowerCase() : "not needed";
-  };
-  return list(names.filter((n) => word(was, n) !== word(now, n)).map((n) => `${n} (${word(was, n)}, now ${word(now, n)})`)) || "the order of the checks";
+  const find = (checks: States, name: string) => checks.find((c) => c.name === name);
+  const word = (check: States[number] | undefined) => (check ? checkWord[check.state].toLowerCase() : "not needed");
+  return list(names.flatMap((name) => {
+    const [a, b] = [find(was, name), find(now, name)];
+    return a?.state !== b?.state ? [`${name} (${word(a)}, now ${word(b)})`] : a?.attempt !== b?.attempt ? [`${name} (ran again, ${word(b)})`] : [];
+  })) || "the order of the checks";
 }
 
 function Decide({ result, phase, task, checks }: { result: PhaseResult; phase: Phase; task: Task; checks: Check[] | undefined }) {
@@ -101,7 +107,7 @@ function Decide({ result, phase, task, checks }: { result: PhaseResult; phase: P
   const shown = useShown(checks && {
     result: { id: result.id, commit: result.commit, publication: result.publication, summary: result.summary, gaps: result.gaps },
     design: approved(task),
-    checks: checks.map(({ name, state }) => ({ name, state })),
+    checks: checks.map(({ name, state, attempt }) => ({ name, state, attempt })),
     claims: phase.evidence.map(({ claim, observed, commit, current }) => ({ claim, observed, commit, current })),
     branch: phase.branch,
   }, {

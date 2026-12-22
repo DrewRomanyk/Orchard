@@ -165,7 +165,7 @@ test("approve exactly the revision on screen after a protected edit", async ({ p
   await page.getByText("1 earlier question").click();
   await expect(page.getByRole("article", { name: /Should the journey/ })).toContainText("Closed without an answer. You approved r4.");
   expect(orchard.sent()).toHaveLength(1);
-  expect(orchard.sent()[0]!.body).toMatchObject({ revision: 4, publication: 1, closes: ["req-point"] });
+  expect(orchard.sent()[0]!.body).toMatchObject({ revision: 4, publication: 1, closes: [{ id: "req-point", version: 1 }] });
 });
 
 test("a revision that arrives while you read never takes its place", async ({ page, orchard }) => {
@@ -290,13 +290,16 @@ test("a result for an earlier approval cannot be accepted", async ({ page, orcha
 });
 
 test("reopen a finished phase, and the later one waits", async ({ page, orchard }) => {
+  const undone = orchard.mock.phase("t-index-review")[0].result!.id;
   await orchard.open("tasks/t-index?phase=t-index-build");
   await page.getByText("Reopen this phase").click();
   await expect(page.getByText("Review will wait until you accept this phase again")).toBeVisible();
+  await expect(page.getByText(/^This undoes what you accepted: Review at [0-9a-f]{7}\./)).toBeVisible();
   await page.getByLabel("What should change?").fill("Add the new journey.");
   await page.getByRole("button", { name: "Reopen Build" }).click();
   await expect(page.getByRole("button", { name: /Build Ready to continue/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /Review Not yet/ })).toBeVisible();
+  expect(orchard.sent()[0]!.body.undoes).toEqual([undone]);
 });
 
 test("checks can run again on the same commit", async ({ page, orchard }) => {

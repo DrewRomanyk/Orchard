@@ -64,12 +64,14 @@
         {
           "name": "Repository checks",
           "state": "pass",
-          "commit": "b7c4410e9d2f"
+          "commit": "b7c4410e9d2f",
+          "attempt": 1
         },
         {
           "name": "Recovery journey",
           "state": "pass",
-          "commit": "b7c4410e9d2f"
+          "commit": "b7c4410e9d2f",
+          "attempt": 1
         }
       ],
       "evidence": [],
@@ -121,12 +123,14 @@
         {
           "name": "Repository checks",
           "state": "pass",
-          "commit": "b7c4410e9d2f"
+          "commit": "b7c4410e9d2f",
+          "attempt": 1
         },
         {
           "name": "Recovery journey",
           "state": "pass",
-          "commit": "b7c4410e9d2f"
+          "commit": "b7c4410e9d2f",
+          "attempt": 1
         }
       ],
       "evidence": [],

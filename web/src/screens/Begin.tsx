@@ -10,9 +10,10 @@ import { accountName, count, howItEnded, short } from "../ui/words.ts";
 import { accountsChanged, approved, designChanged, terms } from "./facts.ts";
 import type { TaskView } from "./Task.tsx";
 
-function what(account: Account | undefined, task: Task): [string, ReactNode][] {
+function what(account: Account | undefined, task: Task, phase?: Phase): [string, ReactNode][] {
   const { publication } = task.design;
   return [
+    ...(phase && !phase.run && phase.baseCommit ? [["Starts at", <>Commit <code>{short(phase.baseCommit)}</code></>]] as [string, ReactNode][] : []),
     ["Works from", publication ? <>Design r{publication.revision}, approved <When at={publication.at} /></> : "Nothing approved yet"],
     ...(account ? [["Who pays", <Inert text={account.pays} />], ["Can reach", <Inert text={account.reach} />]] as [string, ReactNode][] : []),
   ];
@@ -26,6 +27,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const [chosen, setChosen] = useState(last?.accountId);
   const shown = useShown(accounts && {
     design: approved(task),
+    base: phase.baseCommit,
     worker: last && { generation: last.generation, ending: last.ending, endedAt: last.endedAt, detail: last.detail },
     save: phase.save && { number: phase.save.number, commit: phase.save.commit, note: phase.save.note },
     aside: last?.setAside,
@@ -33,6 +35,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     accounts: accounts.map(terms),
   }, {
     design: designChanged,
+    base: (was, now) => (was && now ? `the commit it starts at, from ${short(was)} to ${short(now)}` : "the commit it starts at"),
     worker: "the last worker",
     save: (was, now) => (was && now ? `the newest save, from save ${was.number} to save ${now.number}` : "what is saved"),
     aside: "the edits that were set aside",
@@ -46,6 +49,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const off =
     phase.handoffBlocked ? "Not possible yet. The reason is above."
     : !task.design.publication ? "Approve the design first."
+    : !phase.baseCommit ? "Off until it is known which commit this starts at."
     : !account ? "Choose an account first."
     : !account.available ? "This account is not available."
     : account.budget === "spent" ? "This account’s budget is used up."
@@ -90,7 +94,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
         )}
         {accounts?.length === 0 && <p className="quiet">No account found. Look at <a href={href(["accounts"])}>Accounts</a>.</p>}
       </fieldset>
-      <Facts rows={what(account, task)} />
+      <Facts rows={what(account, task, phase)} />
       {last && phase.needsReview && (
         <div className="review">
           <p>The last worker may have used your own logins, and Orchard cannot see everything it did there. Read its log before you go on.</p>
@@ -103,8 +107,8 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       )}
       <Act look="go" change={change} shown={shown} off={off} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === chosen);
-        if (!was.design || !on) return;
-        const start = { accountId: on.id, publication: was.design.number, generation: was.worker?.generation ?? 0 };
+        if (!was.design || !was.base || !on) return;
+        const start = { accountId: on.id, publication: was.design.number, generation: was.worker?.generation ?? 0, baseCommit: was.base };
         const then = { say: `${phase.name} is working on ${on.name}`, shows: paths.read.task(task.id), focus: `phase-${phase.id}` };
         if (!was.worker) return void change.send<Task, Start>(paths.phase(phase.id) + "/start", start, then);
         void change.send<Task, Continue>(paths.phase(phase.id) + "/continue", {

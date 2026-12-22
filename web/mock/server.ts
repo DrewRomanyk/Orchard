@@ -4,7 +4,7 @@ import type {
   Account, Answer, Approval, AskLead, Changed, Changes, Continue, HelpRequest, InboxItem, LogLine, Message, NewProject, NewRevision,
   NewTask, Phase, Project, Refusal, Reopen, ResultDecision, SetBudget, SetLead, Start, Task, TaskSummary,
 } from "../src/api/types.ts";
-import { editOf, story, type World } from "./story.ts";
+import { NEWEST, editOf, story, type World } from "./story.ts";
 
 const STATUS: Record<Refusal["error"], number> = {
   signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, failed: 500,
@@ -369,7 +369,8 @@ export class Mock {
     if ((before?.number ?? 0) !== body.publication) throw outdated("The design was approved again after this was shown.");
     if (body.revision !== design.latest.number) throw outdated(`r${design.latest.number} is newer than what was on your screen.`);
     const open = task.requests.filter((r) => r.state === "open");
-    if (before && open.map((r) => r.id).join() !== body.closes.join()) throw outdated("The open questions changed after this was shown.");
+    const seen = (all: Approval["closes"]) => all.map((r) => `${r.id} ${r.version}`).join();
+    if (before && seen(open) !== seen(body.closes)) throw outdated("The open questions changed after this was shown.");
     design.publication = { number: body.publication + 1, revision: body.revision, by: this.world.owner, at: iso() };
     delete design.edit;
     for (const r of open) Object.assign(r, { state: "closed", closedBecause: `You approved r${body.revision}. If it still matters, the next worker asks again.` });
@@ -391,6 +392,7 @@ export class Mock {
         phase.blockedBy = `${before.name} has to be accepted first.`;
       } else if (phase.status === "blocked" && task.design.publication) {
         phase.status = phase.run ? "continue" : "ready";
+        if (!phase.run) phase.baseCommit = before?.result?.commit ?? NEWEST;
         delete phase.blockedBy;
       }
     });
@@ -434,6 +436,7 @@ export class Mock {
     const lead = this.project(task.projectId).lead;
     if (take) {
       r.with = "owner";
+      r.version++;
       if (lead) lead.needsReview = true;
       return this.#leadRests(task.projectId, "You took the question.");
     }
@@ -442,6 +445,7 @@ export class Mock {
     if (!lead || lead.status === "working") throw new Refused("blocked", "The Lead is looking at another question.");
     if (lead.needsReview && !body.reviewed) throw new Refused("blocked", "Look at what the Lead did first.");
     r.with = "lead";
+    r.version++;
     lead.needsReview = false;
     lead.status = "working";
     lead.run = { generation: (lead.run?.generation ?? 0) + 1, accountId: lead.accountId, startedAt: iso(), publication: r.publication, revision: r.revision };
@@ -482,6 +486,7 @@ export class Mock {
       if (phase.status === "blocked") throw new Refused("blocked", phase.blockedBy ?? "Something before it is not finished.");
       if (b.publication !== publication) throw outdated("The design was approved again after this was shown.");
       if (b.generation !== (phase.run?.generation ?? 0)) throw outdated("Another worker already took this over.");
+      if (b.baseCommit !== phase.baseCommit) throw outdated("It would start from another commit now.");
       if (!["ready", "stopped", "continue"].includes(phase.status)) throw outdated("This phase is already past that.");
       if ("reviewed" in b) {
         if (b.save !== (phase.save?.number ?? 0) || b.setAside !== phase.run?.setAside?.ref) throw outdated("The last worker left something newer than what was on your screen.");
@@ -494,7 +499,6 @@ export class Mock {
       phase.run = { generation: b.generation + 1, accountId: account.id, startedAt: iso(), publication, revision: task.design.publication!.revision };
       phase.status = "working";
       phase.branch ??= `orchard/${task.id}-${phase.name.toLowerCase()}`;
-      phase.baseCommit ??= "a4576e12c3d4";
       this.#log(phase.id, "orchard", `Worker ${phase.run.generation} started on ${account.name} with design r${task.design.publication!.revision}.`);
       this.#play(phase, task);
       return;
@@ -512,9 +516,9 @@ export class Mock {
       const { commit } = body as { commit: string };
       if (commit !== phase.save?.commit) throw outdated("There is a newer save than the one on your screen.");
       const before = phase.checks;
-      phase.checks = before.map(({ name }) => ({ name, state: "running", commit }));
+      phase.checks = before.map(({ name, attempt }) => ({ name, state: "running", commit, attempt: attempt + 1 }));
       this.#later(5, () => {
-        phase.checks = before;
+        phase.checks = before.map((check) => ({ ...check, attempt: check.attempt + 1 }));
         this.changed([task.id]);
       });
       return;
@@ -525,19 +529,21 @@ export class Mock {
       const later = task.phaseDetails.slice(task.phaseDetails.indexOf(phase) + 1);
       const running = later.find((p) => p.status === "working");
       if (running) throw new Refused("blocked", `Stop ${running.name} first. It works from the commit you are reopening.`);
-      phase.status = "continue";
+      const undone = later.filter((p) => p.result?.decision?.kind === "accepted");
+      if (undone.map((p) => p.result!.id).join() !== b.undoes.join()) throw outdated("The later phases changed after this was shown.");
+      for (const p of undone) delete p.result;
       this.#deliver(task, phase.id, "note", b.note);
       return this.#unblock(task);
     }
     if (what === "result") {
       const b = body as ResultDecision;
       const result = phase.result;
-      if (!result || result.decision || result.id !== b.resultId || result.commit !== b.commit) throw outdated("This is not the newest result any more.");
+      if (!result || result.decision || phase.status !== "result" || result.id !== b.resultId || result.commit !== b.commit) throw outdated("This is not the newest result any more.");
       if (b.publication !== publication) throw outdated("The design was approved again after this result was made.");
       const now = this.project(task.projectId).checks.map(({ name }) => ({
-        name, state: phase.checks.find((c) => c.name === name && c.commit === b.commit)?.state ?? "waiting",
+        name, state: "waiting" as const, attempt: 0, ...phase.checks.find((c) => c.name === name && c.commit === b.commit),
       }));
-      const key = (checks: ResultDecision["checks"]) => checks.map((c) => `${c.name}\n${c.state}`).sort().join("\n");
+      const key = (checks: ResultDecision["checks"]) => checks.map((c) => `${c.name}\n${c.state}\n${c.attempt}`).sort().join("\n");
       if (!Array.isArray(b.checks) || key(b.checks) !== key(now)) throw outdated("The checks changed after this was shown.");
       const passed = now.every((c) => c.state === "pass");
       if (b.decision === "send_back") {
@@ -577,7 +583,7 @@ export class Mock {
     const commit = randomUUID().replaceAll("-", "").slice(0, 12);
     Object.assign(phase.run!, { endedAt: iso(), ending: "finished" });
     phase.save = { number: (phase.save?.number ?? 0) + 1, commit, note: "Finished", at: iso() };
-    phase.checks = this.project(task.projectId).checks.map(({ name }) => ({ name, state: "pass", commit }));
+    phase.checks = this.project(task.projectId).checks.map(({ name }) => ({ name, state: "pass", commit, attempt: 1 }));
     phase.result = { id: randomUUID(), commit, publication: phase.run!.publication, revision: phase.run!.revision, summary: "Every acceptance case passes.", gaps: [], at: iso() };
     phase.waiting = [];
     phase.status = "result";

@@ -60,12 +60,14 @@
           "name": "Repository checks",
           "state": "pass",
           "commit": "5be19c07aa31",
+          "attempt": 1,
           "output": "all 6 steps passed"
         },
         {
           "name": "Recovery journey",
           "state": "pass",
           "commit": "5be19c07aa31",
+          "attempt": 1,
           "output": "test result: ok. 11 passed"
         }
       ],

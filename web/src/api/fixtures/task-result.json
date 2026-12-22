@@ -66,12 +66,14 @@
           "name": "Repository checks",
           "state": "pass",
           "commit": "a41f09c2be70",
+          "attempt": 1,
           "output": "all 6 steps passed"
         },
         {
           "name": "Recovery journey",
           "state": "fail",
           "commit": "a41f09c2be70",
+          "attempt": 1,
           "output": "running 11 tests\ntest late_save_after_restart ... FAILED\n\n---- late_save_after_restart ----\nassertion `left == right` failed\n  left: Refused(Outdated)\n right: Refused(Stopped)\n\ntest result: FAILED. 10 passed; 1 failed"
         }
       ],

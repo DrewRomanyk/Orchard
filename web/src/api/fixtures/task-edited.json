@@ -80,12 +80,14 @@
         {
           "name": "Repository checks",
           "state": "pass",
-          "commit": "e2b77a10cd34"
+          "commit": "e2b77a10cd34",
+          "attempt": 1
         },
         {
           "name": "Recovery journey",
           "state": "pass",
-          "commit": "e2b77a10cd34"
+          "commit": "e2b77a10cd34",
+          "attempt": 1
         }
       ],
       "evidence": [],

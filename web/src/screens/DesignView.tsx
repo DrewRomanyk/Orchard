@@ -133,11 +133,11 @@ function Approve({ task, accounts, shown: revision, off }: {
 }) {
   const change = useChange("design");
   const { publication, edit, latest } = task.design;
-  const asks = new Map(task.requests.map((r) => [r.id, r.ask]));
+  const asks = new Map(task.requests.map((r) => [r.id, r]));
   const now = {
     revision, text: latest.text, publication: approvedOf(task),
     sections: edit && [edit.protectedSections, edit.otherSections],
-    closes: (edit?.closes ?? []).map((id) => ({ id, ask: asks.get(id) })),
+    closes: (edit?.closes ?? []).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
     running: publication ? task.phaseDetails.filter(isRunning).map((p) => ({ id: p.id, name: p.name, accountId: p.run!.accountId, generation: p.run!.generation })) : [],
     results: publication ? task.phaseDetails.filter((p) => p.result && !p.result.decision).map((p) => ({ id: p.result!.id, name: p.name })) : [],
   };
@@ -163,7 +163,7 @@ function Approve({ task, accounts, shown: revision, off }: {
       {results.length > 0 && <p>The result of <Inert text={list(results.map((p) => p.name))} /> becomes outdated and can no longer be accepted.</p>}
       <Act look="go" change={change} shown={shown} off={closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : off} onAct={(was) =>
         void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
-          revision: was.revision, publication: was.publication?.number ?? 0, closes: was.closes.map((r) => r.id),
+          revision: was.revision, publication: was.publication?.number ?? 0, closes: was.closes.map(({ id, version }) => ({ id, version })),
         }, { say: `Approved r${was.revision}. Nothing has started.`, shows: paths.read.task(task.id), focus: "inspector" })}>Approve r{revision}</Act>
       <p className="quiet">Approving starts nothing.</p>
     </section>

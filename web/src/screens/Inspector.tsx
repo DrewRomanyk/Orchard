@@ -5,10 +5,10 @@ import { Inert } from "../text/Text.tsx";
 import { Act, Quote, Wait, When } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
-import { checkWord, isRunning, short } from "../ui/words.ts";
+import { isRunning, short } from "../ui/words.ts";
 import { DesignView } from "./DesignView.tsx";
 import { Files, LogLines } from "./Files.tsx";
-import { NO_PROJECT, checksFor } from "./Result.tsx";
+import { NO_PROJECT, checksFor, ended } from "./Result.tsx";
 import type { TaskView } from "./Task.tsx";
 
 export type Show = "design" | "changes" | "checks" | "log";
@@ -125,7 +125,7 @@ function Checks({ phase, view }: { phase: Phase; view: TaskView }) {
         <ul className="plain checks">
           {checks?.map((c) => (
             <li key={c.name} className={c.state}>
-              <Inert text={c.name} /> <b>{checkWord[c.state]}</b>
+              <Inert text={c.name} /> <b>{ended(c)}</b>
               {c.output && (
                 <details open={c.state === "fail"}>
                   <summary>Output</summary>

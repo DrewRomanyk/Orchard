@@ -52,7 +52,8 @@
       "history": [],
       "checks": [],
       "evidence": [],
-      "waiting": []
+      "waiting": [],
+      "baseCommit": "a4576e12c3d4"
     },
     {
       "id": "t-logs-review",

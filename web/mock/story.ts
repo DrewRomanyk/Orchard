@@ -21,6 +21,9 @@ export interface World {
   trap?: string;
 }
 
+/** The newest commit of every base branch, where new work starts. */
+export const NEWEST = "a4576e12c3d4";
+
 const PROTECTED = ["Acceptance", "Scope", "Money", "Permissions", "Personal data", "Release"];
 
 /** Which sections differ, by heading. The real rule lives in the Host. */
@@ -149,6 +152,7 @@ export function story(now = Date.now()): World {
     proof: packs[0]!.workflows[0]!.phases.find((p) => p.name === name)?.proof ?? "",
     readOnly: name === "Review", baseMoved: false, needsReview: false, history: [], checks: [], evidence: [], waiting: [],
     ...(status === "blocked" ? { blockedBy: "Build has to be accepted first." } : {}),
+    ...(status === "ready" ? { baseCommit: NEWEST } : {}),
     ...more,
   });
 
@@ -248,8 +252,8 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
         run: run(1, "acc-codex", 58, { revision: 2, endedAt: ago(6), ending: "asked" }),
         save: { number: 4, commit: "5be19c07aa31", note: "Edits survive a crash at every step", at: ago(6) },
         checks: [
-          { name: "Repository checks", state: "pass", commit: "5be19c07aa31", output: "all 6 steps passed" },
-          { name: "Recovery journey", state: "pass", commit: "5be19c07aa31", output: "test result: ok. 11 passed" },
+          { name: "Repository checks", state: "pass", commit: "5be19c07aa31", attempt: 1, output: "all 6 steps passed" },
+          { name: "Recovery journey", state: "pass", commit: "5be19c07aa31", attempt: 1, output: "test result: ok. 11 passed" },
         ],
       }),
       phase("t-aside", "Review", "blocked"),
@@ -280,9 +284,9 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
         history: [run(1, "acc-codex", 180, { endedAt: ago(121), ending: "lost", detail: "The process ended without a word." })],
         save: { number: 6, commit: "a41f09c2be70", note: "Refuse a save that names an older worker", at: ago(14) },
         checks: [
-          { name: "Repository checks", state: "pass", commit: "a41f09c2be70", output: "all 6 steps passed" },
+          { name: "Repository checks", state: "pass", commit: "a41f09c2be70", attempt: 1, output: "all 6 steps passed" },
           {
-            name: "Recovery journey", state: "fail", commit: "a41f09c2be70",
+            name: "Recovery journey", state: "fail", commit: "a41f09c2be70", attempt: 1,
             output: "running 11 tests\ntest late_save_after_restart ... FAILED\n\n---- late_save_after_restart ----\nassertion `left == right` failed\n  left: Refused(Outdated)\n right: Refused(Stopped)\n\ntest result: FAILED. 10 passed; 1 failed",
           },
         ],
@@ -334,8 +338,8 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
         }),
         save: { number: 2, commit: "c90d2247f1b8", note: "Leave drafts out and name them", at: ago(44) },
         checks: [
-          { name: "Repository checks", state: "pass", commit: "c90d2247f1b8" },
-          { name: "Recovery journey", state: "cancelled", commit: "c90d2247f1b8" },
+          { name: "Repository checks", state: "pass", commit: "c90d2247f1b8", attempt: 1 },
+          { name: "Recovery journey", state: "cancelled", commit: "c90d2247f1b8", attempt: 1 },
         ],
       }),
       phase("t-drafts", "Review", "blocked"),
@@ -389,7 +393,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
         branch: "orchard/replay-approval-build", baseCommit: "97d003d5e6f7",
         run: run(1, "acc-codex", 74, { revision: 3, endedAt: ago(35), ending: "asked" }),
         save: { number: 2, commit: "e2b77a10cd34", note: "Five stops, each with a restart", at: ago(35) },
-        checks: [{ name: "Repository checks", state: "pass", commit: "e2b77a10cd34" }, { name: "Recovery journey", state: "pass", commit: "e2b77a10cd34" }],
+        checks: [{ name: "Repository checks", state: "pass", commit: "e2b77a10cd34", attempt: 1 }, { name: "Recovery journey", state: "pass", commit: "e2b77a10cd34", attempt: 1 }],
       }),
       phase("t-replay", "Review", "blocked"),
     ],
@@ -426,7 +430,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
         branch: "orchard/name-branches-build", baseCommit: "08cba06d1f4e",
         run: run(1, "acc-codex", 21, { endedAt: ago(2), ending: "asked" }),
         save: { number: 1, commit: "1f6ac3390d52", note: "Names from task and phase", at: ago(2) },
-        checks: [{ name: "Repository checks", state: "running", commit: "1f6ac3390d52" }],
+        checks: [{ name: "Repository checks", state: "running", commit: "1f6ac3390d52", attempt: 1 }],
       }),
       phase("t-names", "Review", "blocked"),
     ],
@@ -443,7 +447,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
         branch: "orchard/show-who-pays-build", baseCommit: "99e3a26b7c10",
         run: run(1, "acc-codex", 300, { endedAt: ago(210), ending: "finished" }),
         save: { number: 3, commit: "d3385f6ab901", note: "Name the plan beside every start", at: ago(210) },
-        checks: [{ name: "Repository checks", state: "pass", commit: "d3385f6ab901" }, { name: "Recovery journey", state: "pass", commit: "d3385f6ab901" }],
+        checks: [{ name: "Repository checks", state: "pass", commit: "d3385f6ab901", attempt: 1 }, { name: "Recovery journey", state: "pass", commit: "d3385f6ab901", attempt: 1 }],
         result: {
           id: "res-pays", commit: "d3385f6ab901", publication: 1, revision: 1, at: ago(210), summary: "Start and Continue name the plan that pays.", gaps: [],
           decision: { kind: "accepted", by: "Drew", at: ago(180) },
@@ -494,14 +498,14 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
         branch: "orchard/journey-index-build", baseCommit: "66714c6e02ab",
         run: run(2, "acc-codex", 550, { endedAt: ago(520), ending: "finished" }), history: [run(1, "acc-codex", 600, { endedAt: ago(560), ending: "asked" })],
         save: { number: 2, commit: "b7c4410e9d2f", note: "Index with commands", at: ago(520) },
-        checks: [{ name: "Repository checks", state: "pass", commit: "b7c4410e9d2f" }, { name: "Recovery journey", state: "pass", commit: "b7c4410e9d2f" }],
+        checks: [{ name: "Repository checks", state: "pass", commit: "b7c4410e9d2f", attempt: 1 }, { name: "Recovery journey", state: "pass", commit: "b7c4410e9d2f", attempt: 1 }],
         result: { id: "res-index", commit: "b7c4410e9d2f", publication: 1, revision: 1, at: ago(520), summary: "One page lists all four journeys with their commands.", gaps: [], decision: { kind: "accepted", by: "Drew", at: ago(500) } },
       }),
       phase("t-index", "Review", "done", {
         branch: "orchard/journey-index-review", baseCommit: "b7c4410e9d2f",
         run: run(1, "acc-claude", 490, { endedAt: ago(470), ending: "finished" }),
         save: { number: 1, commit: "b7c4410e9d2f", note: "Findings only", at: ago(470) },
-        checks: [{ name: "Repository checks", state: "pass", commit: "b7c4410e9d2f" }, { name: "Recovery journey", state: "pass", commit: "b7c4410e9d2f" }],
+        checks: [{ name: "Repository checks", state: "pass", commit: "b7c4410e9d2f", attempt: 1 }, { name: "Recovery journey", state: "pass", commit: "b7c4410e9d2f", attempt: 1 }],
         result: { id: "res-index-r", commit: "b7c4410e9d2f", publication: 1, revision: 1, at: ago(470), summary: "No problem found. All four commands run as written.", gaps: [], decision: { kind: "accepted", by: "Drew", at: ago(450) } },
       }),
     ],
@@ -528,7 +532,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
         branch: "orchard/council-worth-build", baseCommit: "4e1f0aa6b3c2",
         run: run(1, "acc-codex", 40, { endedAt: ago(17), ending: "asked" }),
         save: { number: 1, commit: "9ab03f55e771", note: "Shorter trigger", at: ago(17) },
-        checks: [{ name: "Pack builds", state: "pass", commit: "9ab03f55e771" }],
+        checks: [{ name: "Pack builds", state: "pass", commit: "9ab03f55e771", attempt: 1 }],
       }),
       phase("t-council", "Review", "blocked"),
     ],

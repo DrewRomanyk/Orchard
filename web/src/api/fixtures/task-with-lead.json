@@ -54,7 +54,8 @@
         {
           "name": "Repository checks",
           "state": "running",
-          "commit": "1f6ac3390d52"
+          "commit": "1f6ac3390d52",
+          "attempt": 1
         }
       ],
       "evidence": [],

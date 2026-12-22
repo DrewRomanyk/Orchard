@@ -54,12 +54,14 @@
         {
           "name": "Repository checks",
           "state": "pass",
-          "commit": "c90d2247f1b8"
+          "commit": "c90d2247f1b8",
+          "attempt": 1
         },
         {
           "name": "Recovery journey",
           "state": "cancelled",
-          "commit": "c90d2247f1b8"
+          "commit": "c90d2247f1b8",
+          "attempt": 1
         }
       ],
       "evidence": [],

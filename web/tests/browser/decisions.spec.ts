@@ -75,6 +75,35 @@ const CASES: Record<string, Case> = {
     at: "tasks/t-logs", ready: pick(/Codex/), button: "Start on Codex",
     change: (o) => (o.mock.world.accounts[0]!.pays = "Your own card. Each run costs money."), says: /Codex/, sends: { accountId: "acc-codex" },
   },
+  "start, when it would start from another commit": {
+    at: "tasks/t-logs", ready: pick(/Codex/), button: "Start on Codex",
+    change: (o) => (o.mock.phase("t-logs-build")[0].baseCommit = "bbbbbbb12345"), says: /commit.*a4576e1.*bbbbbbb/, sends: { baseCommit: "bbbbbbb12345" },
+  },
+  "approve, when a question it closes changes": {
+    at: "tasks/t-replay?show=design", button: "Approve r4",
+    change: (o) => (o.mock.request("req-point")[0].version = 2), within: (page) => page.getByRole("region", { name: "Approve r4" }), says: /questions/, sends: { closes: [{ id: "req-point", version: 2 }] },
+  },
+  "accept, when a check ran again with the same result": {
+    at: "tasks/t-late", before: passing, button: /^Accept commit/,
+    change: (o) => (o.mock.phase("t-late-build")[0].checks[0]!.attempt = 2), says: /Repository checks \(ran again, passed\)/,
+    sends: { checks: [{ name: "Repository checks", state: "pass", attempt: 2 }, { name: "Recovery journey", state: "pass", attempt: 1 }] },
+  },
+  "reopen, when a later phase was accepted": {
+    at: "tasks/t-index?phase=t-index-build",
+    ready: async (page) => {
+      await page.getByText("Reopen this phase").click();
+      await page.getByLabel("What should change?").fill("Add the new journey.");
+    },
+    button: "Reopen Build", change: (o) => (o.mock.phase("t-index-review")[0].result!.id = "res-later"), says: /undoes/, sends: { undoes: ["res-later"] },
+  },
+  "leave a note, when a result arrives": {
+    at: "tasks/t-pays?phase=t-pays-review",
+    ready: async (page) => {
+      await page.getByText("Leave a note for the worker").click();
+      await page.getByLabel("Note", { exact: true }).fill("Look at Continue too.");
+    },
+    button: "Leave this note", change: (o) => o.mock.finish(...o.mock.phase("t-pays-review")), says: /result/, sends: { text: "Look at Continue too." },
+  },
   continue: {
     at: "tasks/t-drafts", ready: (page) => page.getByRole("checkbox", { name: /I looked/ }).check(), button: "Continue on Codex",
     change: (o) => {
@@ -98,7 +127,7 @@ const CASES: Record<string, Case> = {
       Object.assign(task.requests[0]!, { id: "req-other", ask: "Should we stop when the network fails?" });
       task.design.edit!.closes = ["req-other"];
     },
-    says: /questions/, sends: { revision: 4, publication: 1, closes: ["req-other"] },
+    says: /questions/, sends: { revision: 4, publication: 1, closes: [{ id: "req-other", version: 1 }] },
   },
   answer: {
     at: "tasks/t-aside", ready: pick(/For 30 days/), button: "Record for r2",
@@ -129,7 +158,7 @@ const CASES: Record<string, Case> = {
     at: "tasks/t-late", before: passing, button: /^Accept commit/,
     change: (o) => (o.mock.phase("t-late-build")[0].checks[0]!.state = "unknown"), says: /Repository checks/,
     then: { ready: (page) => page.getByRole("button", { name: /^Accept commit/ }).click(), button: /despite the checks/ },
-    sends: { despiteChecks: true, checks: [{ name: "Repository checks", state: "unknown" }, { name: "Recovery journey", state: "pass" }] },
+    sends: { despiteChecks: true, checks: [{ name: "Repository checks", state: "unknown", attempt: 1 }, { name: "Recovery journey", state: "pass", attempt: 1 }] },
   },
   "accept despite the checks": {
     at: "tasks/t-late", ready: (page) => page.getByRole("button", { name: /^Accept commit/ }).click(), button: /despite the checks/,
@@ -140,7 +169,7 @@ const CASES: Record<string, Case> = {
     },
     says: /Repository checks.*failed.*Recovery journey.*passed/i,
     then: { ready: (page) => page.getByRole("button", { name: /^Accept commit/ }).click(), button: /despite the checks/ },
-    sends: { despiteChecks: true, checks: [{ name: "Repository checks", state: "fail" }, { name: "Recovery journey", state: "pass" }] },
+    sends: { despiteChecks: true, checks: [{ name: "Repository checks", state: "fail", attempt: 1 }, { name: "Recovery journey", state: "pass", attempt: 1 }] },
   },
   "send back": {
     at: "tasks/t-late",
@@ -310,6 +339,37 @@ test("words written for one wording wait as an old draft for the next", async ({
   expect(orchard.sent()[0]!.body).toMatchObject({ version: 3, note: "Yes." });
 });
 
+test("a new suggestion keeps the owner's words but has to be read", async ({ page, orchard }) => {
+  const [request] = orchard.mock.request("req-keep");
+  await orchard.open("tasks/t-aside");
+  await page.getByRole("radio", { name: /For 30 days/ }).check();
+  await page.getByLabel("Add a note (optional)").fill("Only on this computer.");
+  Object.assign(request, { version: 3, recommendation: "For 30 days." });
+  orchard.mock.changed();
+  await expect(page.getByRole("group", { name: "What changed" })).toContainText("what is suggested");
+  await expect(page.getByLabel("Add a note (optional)")).toHaveValue("Only on this computer.");
+  await expect(page.getByRole("radio", { name: /For 30 days/ })).toBeChecked();
+});
+
+test("a note or a correction says that it makes the waiting result outdated", async ({ page, orchard }) => {
+  const [phase, task] = orchard.mock.phase("t-late-build");
+  task.requests.push({
+    ...structuredClone(orchard.mock.request("req-sort")[0]), id: "req-late", taskId: task.id, phaseId: phase.id,
+    publication: task.design.publication!.number,
+  });
+  await orchard.open("tasks/t-late?question=req-late&correct=1");
+  const card = page.getByRole("article", { name: orchard.mock.request("req-late")[0].ask });
+  await expect(card).toContainText("This makes the result that waits for you outdated.");
+  await page.getByText("Leave a note for the worker").click();
+  const result = page.getByRole("article", { name: "Result of Build" });
+  await expect(result.getByRole("button", { name: /^Accept commit/ })).toBeVisible();
+  await expect(page.getByText("This makes the result that waits for you outdated.")).toHaveCount(2);
+  await page.getByLabel("Note", { exact: true }).fill("Name the refusal in the log.");
+  await page.getByRole("button", { name: "Leave this note" }).click();
+  await expect(result).toContainText("Outdated. The next worker first handles what you wrote after this was made.");
+  await expect(result.getByRole("button", { name: /Accept/ })).toHaveCount(0);
+});
+
 test("a choice never moves to another wording, even with the same option", async ({ page, orchard }) => {
   await orchard.open("tasks/t-aside");
   await page.getByRole("radio", { name: /For 30 days/ }).check();
@@ -352,7 +412,7 @@ test("accepting with passing checks never says despite", async ({ page, orchard 
   await page.getByRole("button", { name: /^Accept commit/ }).click();
   await expect(page.getByRole("button", { name: /Build Done/ })).toBeVisible();
   expect(orchard.sent()[0]!.body).not.toHaveProperty("despiteChecks");
-  expect(orchard.sent()[0]!.body.checks).toEqual([{ name: "Repository checks", state: "pass" }, { name: "Recovery journey", state: "pass" }]);
+  expect(orchard.sent()[0]!.body.checks).toEqual([{ name: "Repository checks", state: "pass", attempt: 1 }, { name: "Recovery journey", state: "pass", attempt: 1 }]);
 });
 
 test("a check of another commit supports nothing", async ({ page, orchard }) => {

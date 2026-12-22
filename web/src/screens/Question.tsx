@@ -7,7 +7,7 @@ import { go, href, returnTo } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { useChange, useRead, useWords } from "../ui/use.ts";
 import { accountName, howItEnded, requestWord } from "../ui/words.ts";
-import { terms } from "./facts.ts";
+import { terms, undecided } from "./facts.ts";
 import { LeadLog } from "./Lead.tsx";
 import type { TaskView } from "./Task.tsx";
 
@@ -130,7 +130,16 @@ export const wording = (r: HelpRequest) => ({
   ask: r.ask, situation: r.situation, scope: r.requestedScope, note: r.leadNote, suggestion: r.recommendation, otherwise: r.safeDefault,
   options: r.options, answer: r.answer?.at,
 });
-export const questionChanged = "the words of the question";
+type Wording = ReturnType<typeof wording>;
+
+/** The version goes up with every change, so say which one it was. */
+export function questionChanged(was: Wording, now: Wording): string {
+  const same = (...keys: (keyof Wording)[]) => keys.every((key) => JSON.stringify(was[key]) === JSON.stringify(now[key]));
+  return !same("ask", "situation", "scope", "note", "otherwise", "options") ? "the words of the question"
+    : !same("suggestion") ? "what is suggested"
+    : !same("with", "state") ? "who the question is with"
+    : "the question";
+}
 
 function WithLead({ request: r }: { request: HelpRequest }) {
   return (
@@ -155,9 +164,10 @@ function Form({ request: r, phase, view, passedUp, replaces, cancel }: {
   request: HelpRequest; phase: Phase; view: TaskView; passedUp: boolean; replaces: boolean; cancel: () => void;
 }) {
   const key = `answer ${r.id}`;
-  const [words, set, drop] = useWords(key, JSON.stringify([r.version, r.ask, r.options]));
+  const [words, set, drop] = useWords(key, JSON.stringify([r.wordings, r.ask, r.situation, r.options]));
   const change = useChange(`question ${r.id}`);
-  const shown = useShown({ question: wording(r) }, { question: questionChanged });
+  const outdates = replaces ? undecided(phase) : undefined;
+  const shown = useShown({ question: wording(r), outdates }, { question: questionChanged, outdates: "the result that waits for you" });
   const free = r.options.length === 0;
   const none = free || words.choice === NONE;
   const lead = view.project?.lead;
@@ -210,10 +220,16 @@ function Form({ request: r, phase, view, passedUp, replaces, cancel }: {
           ? <button type="button" className="btn plain" onClick={() => { drop(); cancel(); }}>Keep the Lead’s answer</button>
           : <a className="btn plain" href={href([])} onClick={(e) => { e.preventDefault(); returnTo(href([])); }}>Not now</a>}
       </div>
+      {outdates && <Outdates />}
       <p className="quiet">Recording starts nothing. The next worker gets your answer.</p>
       {canAskLead && <AskLead request={r} view={view} lead={lead} />}
     </>
   );
+}
+
+/** Said before the owner writes to a worker whose result they have not decided on. */
+export function Outdates() {
+  return <p className="note">This makes the result that waits for you outdated. The next worker handles your words first, and then proposes a result again.</p>;
 }
 
 function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskView; lead: Lead }) {
