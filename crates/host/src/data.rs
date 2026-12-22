@@ -230,7 +230,10 @@ mod private {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
+    use std::{
+        os::unix::fs::PermissionsExt,
+        time::{Duration, Instant},
+    };
 
     use super::*;
 
@@ -248,7 +251,13 @@ mod tests {
         let second = DataFolder::open(&path).unwrap_err().to_string();
         assert!(second.contains("already runs"), "{second}");
         drop(held);
-        DataFolder::open(&path).unwrap();
+        // Another test may start a program just now. Until that program runs, it is a copy of this
+        // process and holds the lock too.
+        let patience = Instant::now() + Duration::from_secs(10);
+        while let Err(error) = DataFolder::open(&path) {
+            assert!(Instant::now() < patience, "{error}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]

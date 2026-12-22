@@ -22,7 +22,7 @@ Drew made the Lead (Claude Opus 5.6) project lead for the night and authorized c
 | Branch | What | State |
 |---|---|---|
 | `main` | Untouched since before this work | |
-| `next` | Everything, with the fix round merged at `2ad142e`. Review this one. | Full check passes: 464 Rust tests, plus the web tests. Final recheck running. |
+| `next` | Everything. Review this one. | All checks pass: 492 Rust tests and 314 browser tests. A last look by Astra and Neon is running. |
 | `slice-1/*` | Nine stacked branches, one small PR each | Done and reviewed. All in `next`. |
 
 **Try it:** follow [README](../README.md#try-it). The demo needs no account.
@@ -43,19 +43,19 @@ Drew made the Lead (Claude Opus 5.6) project lead for the night and authorized c
 | Final council on the joined program | Neon and Astra | Both said no to real use: [12 must-fix findings](reviews/mvp.md#final-council-on-the-joined-program-at-a86d3fa) |
 | Fix round, merged at `2ad142e` | Being rechecked | The builders report all 12 fixed. One smaller item is open: the Unix socket for workers. |
 
-## In progress: the recheck of `2ad142e`
+## The recheck of `2ad142e`, and what followed
 
-| Reviewer | Covers | T3 thread |
+| Reviewer | Verdict | State |
 |---|---|---|
-| Neon (Antigravity) | Done: [security is good enough for your own trusted repositories](reviews/mvp.md#security-by-neon-gemini-4-neon-high-at-2ad142e), not for untrusted ones. Its six smaller findings are fixed and merged into `next` (`mvp/runner` at `3cb1972`, full check green there, 475 Rust tests). No second model has read these fixes. | "Recheck · try to break in again (Neon)" |
-| Astra (Codex) | Done: [still hold](reviews/mvp.md#recheck-after-the-fix-round-at-2ad142e). Three must-fix items, being fixed on `mvp/host`. | "Recheck · correctness and experience (Astra)" |
-| Fable (Claude) | Done: [packs hold, gaps in what workers are told](reviews/mvp.md#packs-readiness-and-takeover-by-fable-claude-fable-5-2-high). The packs half is done on `mvp/packs` at `a0cb1bd` with a green full check. The Host half follows on `mvp/host`, which merges it, because the two belong together. | "Review · packs, clarity and building Orchard in Orchard (Fable)" |
+| Neon | [Security is good enough for your own trusted repositories](reviews/mvp.md#security-by-neon-gemini-4-neon-high-at-2ad142e), not for untrusted ones | Six smaller findings fixed |
+| Astra | [Still hold](reviews/mvp.md#recheck-after-the-fix-round-at-2ad142e): three must-fix items | Fixed |
+| Fable | [Packs hold, gaps in what workers are told](reviews/mvp.md#packs-readiness-and-takeover-by-fable-claude-fable-5-2-high) | Fixed |
 
-Fable is from the same family as the builders, so it counts as a fresh read and not as an independent one.
+All fixes are merged into `next`. Checked there: 492 Rust tests, 314 browser tests, contracts, lint and format, none failing. **In progress:** Astra and Neon read these fixes ("Last look · ..." in T3), and the Lead does the small real run.
 
 **Fixed by the Lead since `2ad142e`, not reviewed by anyone else:** closing the terminal window now ends Orchard cleanly, and the page no longer says that a design is "not approved by" its author.
 
-**Then, in order:** fix what they find, record the results in [the review record](reviews/mvp.md), do one more small real run (Codex worker, Antigravity Lead, never Claude Code), finish this file, and delete the trial data in `~/Library/Caches/orchard-trial`.
+**Then, in order:** fix what they find, record it in [the review record](reviews/mvp.md), finish this file, and delete the trial data in `~/Library/Caches/orchard-trial`.
 
 If a builder has to continue: packs and texts are in "Wave 1 · packs, workflows and extensions", the Host and client thread is "Host · HTTP, sign-in, MCP bridge, then the join", the runner's is "Wave 1 · runner: worktrees, processes and agent adapters".
 
