@@ -130,22 +130,60 @@ async fn a_code_works_once_and_only_the_newest_one() {
 }
 
 #[tokio::test]
-async fn guessing_locks_the_code() {
+async fn wrong_codes_never_cost_the_owner_theirs() {
     let host = host();
+    let wrong = host.door.wrong_codes();
     let code = host.door.new_code();
-    for _ in 0..4 {
+    for _ in 0..50 {
         assert_eq!(host.try_code("0").await.refusal(), "signed_out");
     }
+    assert_eq!(*wrong.borrow(), 50);
     assert_eq!(host.try_code(&code).await.status, 200);
+}
 
+#[tokio::test]
+async fn a_link_opened_while_signed_in_is_used_up_and_changes_nothing() {
+    let host = host();
+    let owner = host.sign_in().await;
+    let signed = host.signed(&owner);
     let code = host.door.new_code();
-    let wrong = host.try_code("0").await.body;
-    for _ in 0..4 {
-        host.try_code("0").await;
+    let body = json!({ "code": code }).to_string();
+    let again = host.ask("POST", "/api/session", &signed, &body).await;
+    assert_eq!((again.status, again.header("set-cookie")), (200, None));
+    assert_eq!(again.json()["csrf"], owner.csrf);
+    assert_eq!(host.try_code(&code).await.status, 401);
+    assert_eq!(host.ask("GET", "/api/inbox", &signed, "").await.status, 200);
+}
+
+#[tokio::test]
+async fn strangers_cannot_keep_the_owner_or_a_worker_out() {
+    let host = Running::start(Limits {
+        strangers: 4,
+        connections: 6,
+        ..Limits::default()
+    });
+    let signed = host.signed(&host.sign_in().await);
+    let bearer = format!("Bearer {WORKER}");
+    let worker = [("Host", host.address()), ("Authorization", bearer)];
+    let mut stream = Events::open(&host, &signed, None).await;
+    // Someone opens many connections and never says anything.
+    let mut silent = vec![];
+    for _ in 0..40 {
+        silent.push(host.connect().await);
     }
-    let locked = host.try_code(&code).await;
-    assert_eq!((locked.status, &locked.body), (401, &wrong));
-    host.sign_in().await;
+    let first = silent.remove(0);
+    let closed = timeout(Duration::from_secs(5), read_answer_of_nobody(first)).await;
+    assert_eq!(closed.expect("the oldest one stayed"), 0);
+    assert_eq!(host.ask("GET", "/api/inbox", &signed, "").await.status, 200);
+    let tools = host.ask("GET", "/worker/tools", &worker, "");
+    assert_eq!(tools.await.status, 200);
+    // The owner's open page stayed through all of it.
+    host.feed.changed(task("t1"));
+    stream.until(r#""tasks":["t1"]"#).await;
+}
+
+async fn read_answer_of_nobody(mut stream: TcpStream) -> usize {
+    stream.read(&mut [0; 16]).await.unwrap_or(0)
 }
 
 #[tokio::test]
@@ -992,7 +1030,10 @@ async fn the_program_shows_links_only_where_it_may_and_keeps_no_code() {
         .unwrap();
     let (_, second) = serve.link().await;
     assert_ne!(first, second);
-    assert_eq!(sign_in_at(port, &first).await, 401);
+    for _ in 0..5 {
+        assert_eq!(sign_in_at(port, &first).await, 401);
+    }
+    serve.line_with("5 wrong sign-in codes").await;
     assert_eq!(sign_in_at(port, &second).await, 200);
     let (mut folders, mut files) = (vec![data.clone()], 0);
     while let Some(folder) = folders.pop() {

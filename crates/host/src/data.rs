@@ -43,7 +43,8 @@ impl DataFolder {
         outside_repositories(&path)?;
         let path = path.canonicalize()?;
         let lock = private::open_lock(&path.join("host.lock"))?;
-        private::check(&path, &fs::metadata(&path)?, &lock.metadata()?)?;
+        private::check(&path, &fs::metadata(&path)?)?;
+        private::check(&path.join("host.lock"), &lock.metadata()?)?;
         lock.try_lock().map_err(|error| match error {
             fs::TryLockError::WouldBlock => refused(format!(
                 "Another Orchard already runs with {}.",
@@ -60,7 +61,7 @@ impl DataFolder {
     /// It lies where no sandbox lets a worker or a check read.
     pub fn host_key(&self) -> io::Result<HostKey> {
         let folder = self.path.join("private");
-        private::make_folder(&folder)?;
+        private_folder(&folder)?;
         let path = folder.join("host.key");
         let kept = match read_private(&path) {
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return Err(error),
@@ -95,17 +96,28 @@ fn refused(why: String) -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, why)
 }
 
+/// Makes a folder that only this person can open. One that others can open is refused and left as
+/// it is, because the owner should know.
+pub(crate) fn private_folder(path: &Path) -> io::Result<()> {
+    private::make_folder(path)?;
+    let about = fs::symlink_metadata(path)?;
+    if !about.is_dir() {
+        return Err(refused(format!("{} is not a folder.", path.display())));
+    }
+    private::check(path, &about)
+}
+
 /// Read a small file that only its owner can open, in a folder only its owner can open.
 pub(crate) fn read_private(path: &Path) -> io::Result<String> {
     let folder = path.canonicalize()?;
     let folder = folder.parent().unwrap_or(Path::new("/"));
-    let file = File::open(path)?;
+    let file = private::open_file(path)?;
     let about = file.metadata()?;
     if !about.is_file() {
         return Err(refused("it is not a file".into()));
     }
-    private::check(path, &about, &about)?;
-    private::check(folder, &fs::metadata(folder)?, &about)?;
+    private::check(path, &about)?;
+    private::check(folder, &fs::metadata(folder)?)?;
     let mut text = String::new();
     file.take(64 * 1024).read_to_string(&mut text)?;
     Ok(text)
@@ -114,11 +126,23 @@ pub(crate) fn read_private(path: &Path) -> io::Result<String> {
 #[cfg(unix)]
 mod private {
     use std::{
-        fs::{DirBuilder, File, Metadata, OpenOptions},
+        fs::{self, DirBuilder, File, Metadata, OpenOptions},
         io::{self, Write},
         os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
         path::Path,
     };
+
+    use rustix::{fs::OFlags, process::geteuid};
+
+    /// A link is not followed, and a pipe that nobody writes to does not keep anyone waiting.
+    fn plainly(options: &mut OpenOptions) -> &mut OpenOptions {
+        let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK;
+        options.custom_flags(flags.bits().cast_signed())
+    }
+
+    pub fn open_file(path: &Path) -> io::Result<File> {
+        plainly(OpenOptions::new().read(true)).open(path)
+    }
 
     pub fn make_folder(path: &Path) -> io::Result<()> {
         match DirBuilder::new().mode(0o700).create(path) {
@@ -127,21 +151,39 @@ mod private {
         }
     }
 
+    /// In one step, so a Host that dies here leaves the old file or the new one.
     pub fn replace(path: &Path, text: &str) -> io::Result<()> {
+        let new = path.with_extension("new");
+        match fs::remove_file(&new) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
         let mut options = OpenOptions::new();
-        options.write(true).create(true).truncate(true).mode(0o600);
-        options.open(path)?.write_all(text.as_bytes())
+        let mut file = options
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&new)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        fs::rename(new, path)
     }
 
     pub fn open_lock(path: &Path) -> io::Result<File> {
         let mut options = OpenOptions::new();
         options.write(true).create(true).truncate(false).mode(0o600);
-        options.open(path)
+        plainly(&mut options).open(path)
     }
 
-    /// Nobody else may open it, and it belongs to whoever owns `own`.
-    pub fn check(path: &Path, about: &Metadata, own: &Metadata) -> io::Result<()> {
-        if about.mode() & 0o077 != 0 || about.uid() != own.uid() {
+    /// Nobody else may open it, and it belongs to whoever runs this program.
+    pub fn check(path: &Path, about: &Metadata) -> io::Result<()> {
+        if about.uid() != geteuid().as_raw() {
+            return Err(super::refused(format!(
+                "{} belongs to another person on this computer.",
+                path.display()
+            )));
+        }
+        if about.mode() & 0o077 != 0 {
             return Err(super::refused(format!(
                 "Other people on this computer can open {}. Only you may. Look at who could \
                  have read it, then run: chmod {} {:?}",
@@ -177,7 +219,11 @@ mod private {
         File::create(path)
     }
 
-    pub fn check(_: &Path, _: &Metadata, _: &Metadata) -> io::Result<()> {
+    pub fn open_file(path: &Path) -> io::Result<File> {
+        File::open(path)
+    }
+
+    pub fn check(_: &Path, _: &Metadata) -> io::Result<()> {
         make_folder(Path::new(""))
     }
 }
@@ -245,6 +291,55 @@ mod tests {
             assert!(error.contains("inside the repository"), "{error}");
             assert!(!path.exists());
         }
+    }
+
+    #[test]
+    fn a_new_key_never_goes_through_a_link_and_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = DataFolder::open(&dir.path().join("orchard")).unwrap();
+        let folder = data.path().join("private");
+        private_folder(&folder).unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        fs::write(&elsewhere, "mine").unwrap();
+        for name in ["host.key", "host.new"] {
+            std::os::unix::fs::symlink(&elsewhere, folder.join(name)).unwrap();
+        }
+        let key = data.host_key().unwrap();
+        assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "mine");
+        assert_eq!(data.host_key().unwrap().as_text(), key.as_text());
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_pipe_or_a_link_in_place_of_a_private_file_is_refused_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        mode(dir.path(), 0o700);
+        let pipe = dir.path().join("pipe");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        mode(&pipe, 0o600);
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tell.send(read_private(&pipe).is_err()));
+        let refused = told.recv_timeout(std::time::Duration::from_secs(10));
+        assert_eq!(refused, Ok(true));
+
+        let (file, link) = (dir.path().join("file"), dir.path().join("link"));
+        fs::write(&file, "secret").unwrap();
+        mode(&file, 0o600);
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert!(read_private(&file).is_ok());
+        assert!(read_private(&link).is_err());
+    }
+
+    #[test]
+    fn a_folder_of_someone_else_is_not_ours() {
+        let dir = tempfile::tempdir().unwrap();
+        private_folder(&dir.path().join("mine")).unwrap();
+        // The root folder belongs to the system.
+        let why = private_folder(Path::new("/")).unwrap_err().to_string();
+        assert!(why.contains("another person"), "{why}");
+        mode(&dir.path().join("mine"), 0o755);
+        assert!(private_folder(&dir.path().join("mine")).is_err());
     }
 
     #[test]

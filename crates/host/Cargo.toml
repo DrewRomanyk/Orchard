@@ -24,6 +24,7 @@ orchard-core = { path = "../core" }
 orchard-packs = { path = "../packs" }
 orchard-runner = { path = "../runner" }
 orchard-store = { path = "../store" }
+rustix = { version = "1", features = ["fs", "process"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

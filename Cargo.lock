@@ -729,6 +729,7 @@ dependencies = [
  "orchard-packs",
  "orchard-runner",
  "orchard-store",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

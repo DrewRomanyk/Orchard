@@ -275,6 +275,20 @@ fn told_to_stop() -> io::Result<impl Future<Output = ()>> {
 /// Shows a link now and another one for each Enter. Nothing else ever contains a code.
 fn offer_links(door: Arc<Door>, port: u16) {
     show_link(&door, port);
+    let mut wrong = door.wrong_codes();
+    tokio::spawn(async move {
+        let mut tell_at = 5;
+        while wrong.changed().await.is_ok() {
+            let count = *wrong.borrow_and_update();
+            if count >= tell_at {
+                tell_at = count * 10;
+                println!(
+                    "\nOrchard got {count} wrong sign-in codes. Your link still works. If this was \
+                     not you, another program on this computer is trying."
+                );
+            }
+        }
+    });
     std::thread::spawn(move || {
         for _ in io::stdin().lock().lines().map_while(Result::ok) {
             show_link(&door, port);

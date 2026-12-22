@@ -2,6 +2,8 @@
 //!
 //! [`Access`]: crate::Access
 
+use std::sync::Arc;
+
 use axum::{
     Json,
     body::{Bytes, to_bytes},
@@ -13,6 +15,7 @@ use axum::{
 use serde::de::DeserializeOwned;
 
 use crate::{
+    crowd::Caller,
     desk::WorkerDesk,
     door::Visitor,
     proof::{Asked, CALL},
@@ -178,6 +181,7 @@ pub async fn anyone<D>(
 ) -> Result<Response, Refusal> {
     from_orchard_itself(&request, app.port)?;
     if let Some(visitor) = visitor(&app, request.headers()) {
+        known(&request);
         request.extensions_mut().insert(visitor);
     }
     Ok(run(&app, request, next, ()).await)
@@ -199,6 +203,7 @@ pub async fn owner<D>(
     {
         return Err(forbidden("Load Orchard again. This page is out of date."));
     }
+    known(&request);
     request.extensions_mut().insert(visitor);
     Ok(run(&app, request, next, ()).await)
 }
@@ -238,6 +243,7 @@ pub async fn worker<D: WorkerDesk>(
         let again = receipt.and_then(|receipt| worker::again(request.uri().path(), &receipt));
         return again.ok_or_else(over).map(IntoResponse::into_response);
     };
+    known(&request);
     is_json(&request)?;
     if is_change(&request) {
         let missing = || Refusal::new(Problem::Invalid, "This call has no usable ID.");
@@ -245,6 +251,13 @@ pub async fn worker<D: WorkerDesk>(
     }
     request.extensions_mut().insert(worker);
     Ok(run(&app, request, next, turn).await)
+}
+
+/// The connection has shown who it is, so strangers cannot push it out.
+fn known(request: &Request) {
+    if let Some(caller) = request.extensions().get::<Arc<Caller>>() {
+        caller.is_known();
+    }
 }
 
 fn is_change(request: &Request) -> bool {

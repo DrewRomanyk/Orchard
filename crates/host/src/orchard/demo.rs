@@ -36,6 +36,8 @@ impl Demo {
     pub fn new(path: &str) -> io::Result<Self> {
         let name = format!("orchard-demo-{}", &secret::random::<8>()[..8]);
         let demo = Self(std::env::temp_dir().canonicalize()?.join(name));
+        // The computer's folder for temporary files may be open to everyone.
+        crate::data::private_folder(&demo.0)?;
         write(&demo.repository(), PROJECT)?;
         write(&demo.scripts(), SCRIPTS)?;
         let git = |args: &[&str]| {

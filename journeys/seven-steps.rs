@@ -4,6 +4,7 @@
 mod program;
 
 use std::{
+    os::unix::fs::PermissionsExt,
     path::PathBuf,
     thread::sleep,
     time::{Duration, Instant},
@@ -350,6 +351,8 @@ fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
     let project = orchard.get("/api/projects")[0].clone();
     let repo = PathBuf::from(text(&project["repo"]));
     assert_eq!(orchard.get("/api/session")["demo"], true);
+    let about = std::fs::metadata(repo.parent().unwrap()).unwrap();
+    assert_eq!(about.permissions().mode() & 0o777, 0o700);
     let accounts = orchard.get("/api/accounts");
     let names: Vec<_> = accounts
         .as_array()

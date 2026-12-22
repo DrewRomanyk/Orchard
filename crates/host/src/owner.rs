@@ -152,8 +152,13 @@ async fn who<D: OwnerDesk>(
 
 async fn sign_in<D: OwnerDesk>(
     State(app): Host<D>,
+    visitor: Option<Extension<Visitor>>,
     Sent(SignIn { code }): Sent<SignIn>,
 ) -> Result<Response, Refusal> {
+    if let Some(visitor) = visitor {
+        app.door.spend(&code);
+        return Ok(session(Some(&visitor), app.demo).into_response());
+    }
     let (token, visitor) = app.door.sign_in(&code)?;
     let cookie = set_cookie(app.port, &token);
     Ok((

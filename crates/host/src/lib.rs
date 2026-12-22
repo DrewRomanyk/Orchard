@@ -4,6 +4,7 @@
 //! credential and no code path. What they do is behind [`desk`].
 
 pub mod bridge;
+mod crowd;
 pub mod data;
 pub mod desk;
 mod door;
@@ -41,7 +42,10 @@ pub struct Limits {
     pub body_bytes: usize,
     /// For the headers and for the body, each.
     pub receive_time: Duration,
+    /// For the owner and the runs together.
     pub connections: usize,
+    /// For everyone who has not shown who they are. Beyond this the oldest one is closed.
+    pub strangers: usize,
     pub event_streams: usize,
     pub heartbeat: Duration,
     /// How long changes in progress may still take when the Host stops.
@@ -55,7 +59,9 @@ impl Default for Limits {
             session_life: Duration::from_secs(12 * 60 * 60),
             body_bytes: 1024 * 1024,
             receive_time: Duration::from_secs(10),
-            connections: 128,
+            // Together well below the 256 files that macOS lets a program open.
+            connections: 96,
+            strangers: 32,
             event_streams: 16,
             heartbeat: Duration::from_secs(15),
             last_changes: Duration::from_secs(5),

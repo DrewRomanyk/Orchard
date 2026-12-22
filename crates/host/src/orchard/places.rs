@@ -30,8 +30,7 @@ impl Places {
     /// `root` has to be a real path.
     pub fn open(root: &Path) -> io::Result<Self> {
         let places = Self { root: root.into() };
-        fs::create_dir_all(places.private())?;
-        fs::set_permissions(places.private(), fs::Permissions::from_mode(0o700))?;
+        crate::data::private_folder(&places.private())?;
         Ok(places)
     }
 
