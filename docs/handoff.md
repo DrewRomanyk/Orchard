@@ -40,9 +40,9 @@ The builders are finished. All their branches are merged into `next`.
 
 ## Next steps, in order
 
-1. The Lead tries the demo by hand in a browser.
-2. A small real run with Codex, and one with Antigravity as the Lead, on a throwaway repository.
-3. Final council on the joined program: Neon as an attacker, Astra on correctness and experience.
+1. Done: the demo works in a browser. Screenshots are in `.local/morning`.
+2. Done: the [first real run](reviews/first-real-run.md) with Codex as the worker and Antigravity as Lead and verifier. It worked, and it found a real bug.
+3. Running since 01:30: the final council on the joined program. Neon tries to break in, Astra checks correctness and experience. The Host builder fixes what the real run showed.
 4. Fix what they find. Finish this file.
 
 **Interruptions:** some hours were lost. No work was.
