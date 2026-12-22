@@ -20,3 +20,43 @@ Read at `08cba06`. It found 21 problems, 17 of which had to change first. Two we
 | Repeated and stale taps looked the same | Every change carries its own ID |
 
 Not accepted: leaving extensions out of the MVP, because Drew asked for them.
+
+## Packs and extensions by Neon, at `ff19bd7`
+
+Verdict: request changes. Eleven findings, nine of them tested or reproduced. All accepted and sent back to the builder.
+
+- **Must fix:** a check could hide an edit to a committed file, or leave a process running that edited files during the next check. A swapped link could make the pack loader read outside its folder.
+- **Fix soon:** council reviewers got the organizer's instructions. The Lead's skill said that work continues while a question waits, which is false. Rust and the schemas disagreed on empty fields. A command given as text ran its first letter. Progress was still passed on after a failure.
+- **Extra rule from the Lead:** the Host runs one check at a time, each on a freshly restored copy, so one check cannot prepare the result of another.
+- **Result:** all eleven fixed at `7a191f9`, each with a failing test first. Extras found on the way: underlined headings and hidden characters are refused too, and a process that leaves its group with its output open now voids the run. Known limit: an edit that a check undoes before it ends is not noticed.
+
+## Web client by Astra (gpt-6.3-astra, high), at `7aface0`
+
+Verdict: request changes. All seven blockers were reproduced in Chrome on the production build.
+
+- **The main one:** a button acted on the newest data, not on what the owner had read. If the screen changed during a tap, Start, Continue, Approve, Answer, Ask the Lead and Accept could apply to something else. The Host could not catch it, because the client sent the new values. The fix is to freeze what was shown for each decision and ask again if anything changes.
+- **Also blocking:** old files shown under a new commit's name, a repeated form creating two projects, and design text after a code block that was not displayed.
+- **Contract changes:** changes are asked for by exact commit and say what they compare. Accepting sends the check states as shown.
+- **Tests:** three important rules could be removed without any test noticing.
+- **Sound:** agent text stayed inert, nothing external loaded, double taps were suppressed, and answering or approving started nothing.
+
+## Host access and MCP bridge by Astra (gpt-6.3-astra, high), at `21b3565`
+
+Verdict: hold joining until four issues are fixed. Astra checked correctness, protocol behavior and evidence. It said plainly that it did **not** test the security as an attacker. That is still outstanding and goes to another model on the joined program.
+
+| Finding | Severity | Change |
+|---|---|---|
+| A worker that finished could be told that nothing happened, if the Host stopped before replying | Must fix | The answer of a tool call is stored with the change and given again for the same call, also after the run ended |
+| Cancelling a save let a later call overtake it | Must fix | Calls stay in order until the earlier one has settled |
+| A restarted bridge forgets call IDs, so a repeated save counted twice | Must fix | Repeats are recognized by content: the same files are the same save, and asking or finishing happens once per run |
+| Lead and budget settings from an old tab could overwrite newer ones | Must fix | Both name the setting that was on screen |
+| Errors without the request's ID, tools still listed after the end, a limit missing from a published schema | Fix soon | Corrected |
+
+## Runner by Neon (gemini-4-neon, high), at `16f2432`
+
+Verdict: request changes. Seventeen findings, seven of them blocking, most reproduced on this Mac. All accepted.
+
+- **Check sandbox:** checked code could read what is typed in Drew's open terminals and write to them. It could also leave data in shared memory for a later check.
+- **Git:** accepting a result could run one command set in Drew's own repository configuration. Work in a replaced or unreadable submodule, or in a repository created inside a parent folder, could be deleted without being named. A rename that only changes case was lost.
+- **Tools:** Claude Code's commands could read the home folder, although our own notes said they could not. A denied action in Antigravity counted as finished if the agent had said anything before. A project could point Antigravity's rule files at private files through links.
+- **Sound:** no way was found to make the Host run code through the worker's folder. The save steps, the guard, the network block and the Codex limits held.

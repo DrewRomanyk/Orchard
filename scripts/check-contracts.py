@@ -8,15 +8,16 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator
 
-CONTRACTS = Path(__file__).resolve().parents[1] / "contracts"
+ROOT = Path(__file__).resolve().parents[1]
+CONTRACTS = ROOT / "contracts"
 
 
 def load(contract, filename):
     return json.loads((CONTRACTS / contract / filename).read_text(encoding="utf-8"))
 
 
-def validator(contract):
-    schema = load(contract, "input.schema.json")
+def validator(contract, filename="input.schema.json"):
+    schema = load(contract, filename)
     Draft202012Validator.check_schema(schema)
     return Draft202012Validator(schema)
 
@@ -102,6 +103,56 @@ class ContractTests(unittest.TestCase):
         self.assertFalse(schema.is_valid({k: v for k, v in request.items() if k != "cursor"}))
         issue = {"artifactType": "jira_issue", "events": [{"kind": "status_changed"}]}
         schema.validate({**request, **issue})
+
+    def test_worker_tools_are_valid_and_strict(self):
+        schemas = sorted((CONTRACTS / "worker-tools").glob("*.schema.json"))
+        self.assertTrue(schemas)
+        for path in schemas:
+            with self.subTest(path=path.name):
+                schema = json.loads(path.read_text(encoding="utf-8"))
+                Draft202012Validator.check_schema(schema)
+                self.assertFalse(schema["additionalProperties"])
+                self.assertFalse(Draft202012Validator(schema).is_valid({}))
+
+    def assert_refused(self, contract, examples):
+        """Every listed change to a valid example makes it invalid. The loader reads the same list."""
+        for case in load(contract, "refused.json"):
+            schema, example = examples[case["file"]]
+            with self.subTest(contract=contract, why=case["why"]):
+                self.assertFalse(schema.is_valid({**example, **case["change"]}))
+
+    def test_packs(self):
+        pack = validator("pack", "pack.schema.json")
+        workflow = validator("pack", "workflow.schema.json")
+        for path in [CONTRACTS / "pack/example/pack.json", *ROOT.glob("packs/*/pack.json")]:
+            with self.subTest(path=path):
+                pack.validate(json.loads(path.read_text(encoding="utf-8")))
+                for recipe in path.parent.glob("workflows/*/workflow.json"):
+                    workflow.validate(json.loads(recipe.read_text(encoding="utf-8")))
+        recipe = "example/workflows/describe-a-release/workflow.json"
+        self.assert_refused("pack", {
+            "pack.json": (pack, load("pack", "example/pack.json")),
+            "workflow.json": (workflow, load("pack", recipe)),
+        })
+
+    def test_extensions(self):
+        extension = validator("extension", "extension.schema.json")
+        report = validator("extension", "report.schema.json")
+        for path in [
+            CONTRACTS / "extension/example/extension.json",
+            *ROOT.glob("extensions/*/extension.json"),
+        ]:
+            with self.subTest(path=path):
+                extension.validate(json.loads(path.read_text(encoding="utf-8")))
+        validator("extension", "request.schema.json").validate(
+            load("extension", "example/request.json")
+        )
+        report.validate({"done": True})
+        report.validate(load("extension", "example/report.json"))
+        self.assert_refused("extension", {
+            "extension.json": (extension, load("extension", "example/extension.json")),
+            "report": (report, load("extension", "example/report.json")),
+        })
 
 
 if __name__ == "__main__":

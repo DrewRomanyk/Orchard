@@ -1,0 +1,150 @@
+use std::{io, time::Duration};
+
+use axum::body::Bytes;
+use http_body_util::{BodyExt, Full};
+use hyper::{Method, Request, StatusCode, client::conn::http1, header};
+use hyper_util::rt::TokioIo;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::{
+    net::TcpStream,
+    time::{Instant, sleep, timeout},
+};
+
+use crate::{RunFile, secret::random};
+
+/// Why the Host did not do something, in words for the model.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// The token does not work any more, so nothing ever will again.
+    Ended,
+    Refused(String),
+    /// `perhaps_done` if a request was sent and its answer got lost.
+    Unreachable {
+        perhaps_done: bool,
+    },
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Said {
+    pub text: String,
+    pub ended: bool,
+}
+
+#[derive(Deserialize)]
+struct Refused {
+    message: String,
+}
+
+#[derive(Deserialize)]
+struct Listed {
+    tools: Vec<Value>,
+}
+
+/// How long a Host may be away, for example while it restarts.
+const PATIENCE: Duration = Duration::from_secs(5);
+/// A save of a large folder takes a while.
+const LONGEST_ANSWER: Duration = Duration::from_secs(5 * 60);
+
+/// The bridge's only way to the Host. It has the run's token and no other authority.
+pub struct Link {
+    run: RunFile,
+}
+
+impl Link {
+    pub fn new(run: RunFile) -> Self {
+        Self { run }
+    }
+
+    pub async fn tools(&self) -> Result<Vec<Value>, Failure> {
+        let listed: Listed = self
+            .ask(Method::GET, "/worker/tools", String::new())
+            .await?;
+        Ok(listed.tools)
+    }
+
+    pub async fn call(&self, tool: &str, arguments: &Value) -> Result<Said, Failure> {
+        // The same ID on every attempt, so the Host can recognize a repeat.
+        let body = json!({ "callId": random::<16>(), "arguments": arguments });
+        let path = format!("/worker/tools/{tool}");
+        self.ask(Method::POST, &path, body.to_string()).await
+    }
+
+    async fn ask<T: for<'a> Deserialize<'a>>(
+        &self,
+        method: Method,
+        path: &str,
+        body: String,
+    ) -> Result<T, Failure> {
+        let (status, answer) = self.persist(method, path, body).await?;
+        if status == StatusCode::UNAUTHORIZED {
+            return Err(Failure::Ended);
+        }
+        if status.is_success() {
+            let unclear = |_| Failure::Unreachable { perhaps_done: true };
+            return serde_json::from_slice(&answer).map_err(unclear);
+        }
+        let refused = serde_json::from_slice::<Refused>(&answer);
+        Err(Failure::Refused(refused.map_or_else(
+            |_| format!("Orchard refused this without a reason ({status})."),
+            |refused| refused.message,
+        )))
+    }
+
+    /// Tries again while the Host is away.
+    async fn persist(
+        &self,
+        method: Method,
+        path: &str,
+        body: String,
+    ) -> Result<(StatusCode, Bytes), Failure> {
+        let deadline = Instant::now() + PATIENCE;
+        let mut perhaps_done = false;
+        loop {
+            // Nothing was sent if this fails.
+            if let Ok(stream) = TcpStream::connect(self.run.host).await {
+                let exchange = self.exchange(stream, method.clone(), path, body.clone());
+                match timeout(LONGEST_ANSWER, exchange).await {
+                    Ok(Ok(answer)) => return Ok(answer),
+                    _ => perhaps_done = method != Method::GET,
+                }
+            }
+            if Instant::now() >= deadline {
+                return Err(Failure::Unreachable { perhaps_done });
+            }
+            sleep(Duration::from_millis(250)).await;
+        }
+    }
+
+    async fn exchange(
+        &self,
+        stream: TcpStream,
+        method: Method,
+        path: &str,
+        body: String,
+    ) -> io::Result<(StatusCode, Bytes)> {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::HOST, self.run.host.to_string())
+            .header(header::AUTHORIZATION, format!("Bearer {}", self.run.token))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Full::new(Bytes::from(body)))
+            .map_err(io::Error::other)?;
+        let (mut sender, connection) = http1::handshake(TokioIo::new(stream))
+            .await
+            .map_err(io::Error::other)?;
+        let talk = async {
+            let response = sender.send_request(request).await?;
+            let status = response.status();
+            let body = response.into_body().collect().await?.to_bytes();
+            Ok::<_, hyper::Error>((status, body))
+        };
+        tokio::pin!(talk);
+        // The connection only makes progress while it is polled too.
+        tokio::select! {
+            answer = &mut talk => answer.map_err(io::Error::other),
+            _ = connection => talk.await.map_err(io::Error::other),
+        }
+    }
+}

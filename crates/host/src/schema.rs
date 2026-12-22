@@ -1,0 +1,310 @@
+//! Checks a tool call against its contract, so `contracts` stays the only description of what a
+//! worker may send. It knows the few JSON Schema keywords those contracts use and refuses a
+//! schema with any other, instead of quietly not checking it.
+
+use serde_json::{Map, Value};
+
+type Checked = Result<(), String>;
+
+/// Not every contract limits its lists, and comparing the entries of a huge one takes long.
+const LONGEST_LIST: usize = 200;
+
+pub fn check(schema: &Value, value: &Value) -> Checked {
+    Checker { root: schema }.check(schema, value, "")
+}
+
+struct Checker<'a> {
+    root: &'a Value,
+}
+
+impl Checker<'_> {
+    fn check(&self, schema: &Value, value: &Value, at: &str) -> Checked {
+        let Some(rules) = schema.as_object() else {
+            return Err(format!("{}: the contract is broken", place(at)));
+        };
+        if list(value).len() > LONGEST_LIST {
+            return Err(format!(
+                "{} must have at most {LONGEST_LIST} entries",
+                place(at)
+            ));
+        }
+        // The type first, because the other rules read a value of a wrong type as an empty one.
+        let (kind, others): (Vec<_>, Vec<_>) = rules.iter().partition(|(name, _)| *name == "type");
+        kind.iter()
+            .chain(&others)
+            .try_for_each(|(keyword, rule)| self.apply(rules, keyword, rule, value, at))
+    }
+
+    fn apply(
+        &self,
+        rules: &Map<String, Value>,
+        keyword: &str,
+        rule: &Value,
+        value: &Value,
+        at: &str,
+    ) -> Checked {
+        let fail = |why: String| Err(format!("{} {why}", place(at)));
+        let limit = || rule.as_u64().unwrap_or(0) as usize;
+        match keyword {
+            "$schema" | "$defs" | "title" | "description" | "then" => Ok(()),
+            "$ref" => self.check(self.resolve(rule), value, at),
+            "type" if is_a(rule, value) => Ok(()),
+            "type" => fail(format!("must be of type {}", rule.as_str().unwrap_or("?"))),
+            "enum" if list(rule).contains(value) => Ok(()),
+            "enum" => fail(format!("must be one of {rule}")),
+            "const" if rule == value => Ok(()),
+            "const" => fail(format!("must be {rule}")),
+            "maxLength" if text(value).chars().count() <= limit() => Ok(()),
+            "maxLength" => fail(format!("must have at most {rule} characters")),
+            "pattern" => match matches(rule.as_str().unwrap_or_default(), text(value)) {
+                Some(true) => Ok(()),
+                Some(false) if rule == "\\S" => fail("must not be empty".into()),
+                Some(false) => fail(format!("must match {rule}")),
+                None => fail(format!("has a pattern Orchard cannot check: {rule}")),
+            },
+            "minimum" if value.as_i64() >= rule.as_i64() => Ok(()),
+            "minimum" => fail(format!("must be at least {rule}")),
+            "minItems" if list(value).len() >= limit() => Ok(()),
+            "minItems" => fail(format!("needs at least {rule} entries")),
+            "maxItems" if list(value).len() <= limit() => Ok(()),
+            "maxItems" => fail(format!("must have at most {rule} entries")),
+            "uniqueItems" => {
+                let list = list(value);
+                match (1..list.len()).find(|&i| list[..i].contains(&list[i])) {
+                    Some(i) => fail(format!("has the same entry twice, at {i}")),
+                    None => Ok(()),
+                }
+            }
+            "items" => list(value)
+                .iter()
+                .enumerate()
+                .try_for_each(|(i, item)| self.check(rule, item, &format!("{at}[{i}]"))),
+            "required" => list(rule).iter().try_for_each(|name| {
+                let name = text(name);
+                match value.get(name) {
+                    Some(_) => Ok(()),
+                    None => fail(format!("needs `{name}`")),
+                }
+            }),
+            "properties" => fields(value).try_for_each(|(name, field)| match rule.get(name) {
+                Some(rule) => self.check(rule, field, &inside(at, name)),
+                None => Ok(()),
+            }),
+            "additionalProperties" => fields(value).try_for_each(|(name, _)| {
+                match rules.get("properties").and_then(|known| known.get(name)) {
+                    Some(_) => Ok(()),
+                    None => fail(format!("has no field `{name}`")),
+                }
+            }),
+            "dependentRequired" => fields(value).try_for_each(|(name, _)| match rule.get(name) {
+                Some(needed) => self.apply(rules, "required", needed, value, at),
+                None => Ok(()),
+            }),
+            "allOf" => list(rule)
+                .iter()
+                .try_for_each(|schema| self.check(schema, value, at)),
+            "if" if self.check(rule, value, at).is_err() => Ok(()),
+            "if" => match rules.get("then") {
+                Some(then) => self.check(then, value, at),
+                None => Ok(()),
+            },
+            _ => fail(format!("has a rule Orchard cannot check: {keyword}")),
+        }
+    }
+
+    fn resolve(&self, reference: &Value) -> &Value {
+        let pointer = text(reference).strip_prefix('#');
+        let found = pointer.and_then(|pointer| self.root.pointer(pointer));
+        found.unwrap_or(&Value::Null)
+    }
+}
+
+fn place(at: &str) -> String {
+    if at.is_empty() {
+        "This call".into()
+    } else {
+        format!("`{at}`")
+    }
+}
+
+fn inside(at: &str, name: &str) -> String {
+    if at.is_empty() {
+        name.into()
+    } else {
+        format!("{at}.{name}")
+    }
+}
+
+fn text(value: &Value) -> &str {
+    value.as_str().unwrap_or_default()
+}
+
+fn list(value: &Value) -> &[Value] {
+    value.as_array().map_or(&[], Vec::as_slice)
+}
+
+fn fields(value: &Value) -> impl Iterator<Item = (&String, &Value)> {
+    value.as_object().into_iter().flatten()
+}
+
+fn is_a(kind: &Value, value: &Value) -> bool {
+    match text(kind) {
+        "object" => value.is_object(),
+        "array" => value.is_array(),
+        "string" => value.is_string(),
+        "boolean" => value.is_boolean(),
+        "integer" => value.is_i64(),
+        _ => false,
+    }
+}
+
+/// The two patterns the contracts use. `None` for any other.
+fn matches(pattern: &str, text: &str) -> Option<bool> {
+    match pattern {
+        "\\S" => Some(!text.trim().is_empty()),
+        "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" => {
+            let allowed = |b: u8| b.is_ascii_alphanumeric() || b"._-".contains(&b);
+            let starts = text.starts_with(|c: char| c.is_ascii_alphanumeric());
+            Some(starts && text.len() <= 128 && text.bytes().all(allowed))
+        }
+        _ => None,
+    }
+}
+
+/// The contract as a model provider accepts it: no references, every value with a type and no
+/// conditions at the top, which the Claude API refuses for a tool. The tool's description names
+/// those conditions in words, and [`check`] still applies all of them.
+pub fn for_a_model(schema: &Value) -> Value {
+    let mut simple = without_references(schema, schema);
+    if let Some(rules) = simple.as_object_mut() {
+        for keyword in ["$schema", "$defs", "title", "allOf", "dependentRequired"] {
+            rules.remove(keyword);
+        }
+    }
+    simple
+}
+
+fn without_references(root: &Value, schema: &Value) -> Value {
+    match schema {
+        Value::Object(rules) => {
+            if let Some(reference) = rules.get("$ref") {
+                let mut found = without_references(root, Checker { root }.resolve(reference));
+                for (keyword, rule) in rules.iter().filter(|(keyword, _)| *keyword != "$ref") {
+                    found[keyword] = rule.clone();
+                }
+                return found;
+            }
+            let mut simple: Map<_, _> = rules
+                .iter()
+                .map(|(keyword, rule)| (keyword.clone(), without_references(root, rule)))
+                .collect();
+            let words = rules.get("enum").is_some_and(Value::is_array);
+            if words || rules.get("const").is_some_and(Value::is_string) {
+                simple.insert("type".into(), "string".into());
+            }
+            Value::Object(simple)
+        }
+        Value::Array(list) => list.iter().map(|v| without_references(root, v)).collect(),
+        other => other.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn contract(name: &str) -> Value {
+        let path = format!("{}/../../contracts/{name}", env!("CARGO_MANIFEST_DIR"));
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    /// Returns why the example is refused after setting or removing fields.
+    fn refusal(contract: &Value, example: &Value, change: Value) -> String {
+        let mut example = example.clone();
+        for (name, value) in change.as_object().unwrap() {
+            if value.is_null() {
+                example.as_object_mut().unwrap().remove(name);
+            } else {
+                example[name] = value.clone();
+            }
+        }
+        check(contract, &example).expect_err(&format!("{change} was let through"))
+    }
+
+    // The same cases as in `scripts/check-contracts.py`, which uses a complete validator.
+    #[test]
+    fn it_agrees_with_the_full_validator_about_requests_for_help() {
+        let help = contract("request-help/input.schema.json");
+        let decision = contract("request-help/decision.json");
+        let failure = contract("request-help/failure.json");
+        assert_eq!(check(&help, &decision), Ok(()));
+        assert_eq!(check(&help, &failure), Ok(()));
+        let options = decision["options"].as_array().unwrap();
+        for change in [
+            json!({"designRef": {"artifactRef": "design"}}),
+            json!({"designRef": {"artifactRef": "https://example.org", "revision": "r7"}}),
+            json!({"textFormat": "html"}),
+            json!({"presentation": {"format": "a2ui", "artifactRef": "a", "action": "approve"}}),
+            json!({"approved": true}),
+            json!({"recipient": "self"}),
+            json!({"subjectRevision": null}),
+            json!({"recommendation": null}),
+            json!({"safeDefault": null}),
+            json!({"options": null}),
+            json!({"options": [options[0]]}),
+            json!({"options": [options[0], options[0]]}),
+            json!({"goal": "  "}),
+            json!({"goal": "x".repeat(1201)}),
+            json!({"blocking": "yes"}),
+        ] {
+            refusal(&help, &decision, change);
+        }
+        let design = &decision["designRef"];
+        assert!(refusal(&help, &failure, json!({"designRef": design})).contains("subjectRevision"));
+        let permission = json!({"kind": "permission", "subjectRevision": "v3"});
+        assert!(refusal(&help, &failure, permission).contains("requestedScope"));
+    }
+
+    #[test]
+    fn it_agrees_with_the_full_validator_about_feedback() {
+        let feedback = contract("submit-feedback/input.schema.json");
+        let example = contract("submit-feedback/example.json");
+        assert_eq!(check(&feedback, &example), Ok(()));
+        for change in [
+            json!({"impact": " "}),
+            json!({"evidenceRefs": ["a", "a"]}),
+            json!({"actor": "owner"}),
+            json!({"priority": "urgent"}),
+            json!({"publish": true}),
+        ] {
+            refusal(&feedback, &example, change);
+        }
+    }
+
+    #[test]
+    fn a_huge_list_is_refused_before_it_is_compared() {
+        let help = contract("request-help/input.schema.json");
+        let failure = contract("request-help/failure.json");
+        let refs: Vec<_> = (0..200).map(|n| format!("r{n}")).collect();
+        let mut most = failure.clone();
+        most["evidenceRefs"] = json!(refs);
+        assert_eq!(check(&help, &most), Ok(()));
+        let refs: Vec<_> = (0..200_000).map(|n| format!("r{n}")).collect();
+        let why = refusal(&help, &failure, json!({"evidenceRefs": refs}));
+        assert!(why.contains("at most 200"), "{why}");
+    }
+
+    #[test]
+    fn a_rule_it_does_not_know_refuses_everything() {
+        for schema in [
+            json!({"anyOf": []}),
+            json!({"pattern": "^x$"}),
+            json!({"$ref": "https://example.org/schema"}),
+            json!({"type": "number"}),
+        ] {
+            assert!(check(&schema, &json!("x")).is_err(), "{schema}");
+        }
+    }
+}

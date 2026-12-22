@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Orchard save_progress input",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["note"],
+  "properties": {
+    "note": {
+      "$ref": "#/$defs/text",
+      "description": "What works, what does not and what comes next, for the next worker."
+    },
+    "handled": {
+      "description": "IDs of the messages from take_messages that this work dealt with.",
+      "type": "array", "items": { "$ref": "#/$defs/ref" }, "maxItems": 200, "uniqueItems": true
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "pattern": "\\S", "maxLength": 1200 },
+    "ref": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" }
+  }
+}

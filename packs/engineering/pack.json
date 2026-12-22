@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "name": "engineering",
+  "version": "0.1.0",
+  "description": "Methods and recipes for deciding, building, fixing and checking software.",
+  "skills": [
+    "benchmark",
+    "brainstorm",
+    "cleanup",
+    "council",
+    "design",
+    "hillclimb",
+    "implement",
+    "investigate",
+    "plan",
+    "refactor",
+    "review",
+    "rollout",
+    "triage",
+    "verify"
+  ],
+  "workflows": ["build-a-change", "fix-a-bug", "decide-a-design", "council-review"]
+}

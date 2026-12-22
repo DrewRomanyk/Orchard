@@ -1,0 +1,413 @@
+//! The contract with the client, as `web/src/api/types.ts` describes it. Explanations are there.
+
+use serde::{Deserialize, Serialize};
+
+pub type Id = String;
+
+/// What the Host sends. Absent values are left out, because the contract has no `null`.
+macro_rules! sent {
+    ($($(#[$note:meta])* struct $name:ident {
+        $($(#[$field_note:meta])* $field:ident: $type:ty,)*
+        $(; $($maybe:ident: $maybe_type:ty,)*)?
+    })*) => {$(
+        $(#[$note])*
+        #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+        #[serde(rename_all = "camelCase")]
+        pub struct $name {
+            $($(#[$field_note])* pub $field: $type,)*
+            $($(#[serde(skip_serializing_if = "Option::is_none")] pub $maybe: Option<$maybe_type>,)*)?
+        }
+    )*};
+}
+
+/// What a client sends. A field the contract does not have is refused.
+macro_rules! received {
+    ($($(#[$note:meta])* struct $name:ident { $($field:ident: $type:ty,)* })*) => {$(
+        $(#[$note])*
+        #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        pub struct $name { $(pub $field: $type,)* }
+    )*};
+}
+
+macro_rules! words {
+    ($($(#[$note:meta])* enum $name:ident { $($word:ident,)* })*) => {$(
+        $(#[$note])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum $name { $($word,)* }
+
+        impl $name {
+            pub const ALL: &[Self] = &[$(Self::$word,)*];
+        }
+    )*};
+}
+
+words! {
+    enum PhaseStatus { Blocked, Ready, Working, Asks, Stopped, Continue, Result, Done, }
+    enum LeadStatus { Idle, Working, Stopped, }
+    enum Ending { Finished, Asked, Stopped, Failed, Lost, }
+    enum CheckState { Waiting, Running, Pass, Fail, Cancelled, Skipped, Unknown, }
+    enum ResultVerdict { Accepted, SentBack, }
+    enum MessageKind { Decision, Interpretation, Note, Check, Design, }
+    enum HelpKind { Clarification, Decision, Permission, Dependency, Environment, Failure, }
+    enum HelpState { Open, Answered, Closed, }
+    enum With { Lead, Owner, }
+    enum AnswerKind { Decision, Interpretation, }
+    enum Section { NeedsYou, Working, Waiting, Settled, }
+    enum InboxKind {
+        Question, Result, Stopped, Continue, ApproveDesign, Start, Working, Waiting, LeadAnswered,
+        Done,
+    }
+    enum AccountKind { StandIn, Codex, Antigravity, Claude, }
+    enum Budget { NotSet, NoLimit, Left, Spent, }
+    /// The two amounts an owner can choose in the MVP.
+    enum BudgetChoice { NotSet, NoLimit, }
+    enum Starts { Ask, Balanced, }
+    enum LogKind { Said, Ran, Edited, Orchard, Problem, }
+    enum Problem { SignedOut, Forbidden, NotFound, Invalid, Outdated, Blocked, Failed, }
+    enum Verdict { Accept, SendBack, }
+}
+
+sent! {
+    struct Session { signed_in: bool, ; owner: String, csrf: String, }
+
+    struct Project {
+        id: Id,
+        name: String,
+        repo: String,
+        base: String,
+        checks: Vec<CheckCommand>,
+        open_tasks: i64,
+        ; lead: Lead,
+    }
+
+    struct Lead {
+        account_id: Id,
+        starts_itself: bool,
+        status: LeadStatus,
+        left: i64,
+        ; run: Run, detail: String,
+    }
+
+    struct PhaseLine { id: Id, name: String, status: PhaseStatus, }
+
+    struct TaskSummary {
+        id: Id,
+        project_id: Id,
+        title: String,
+        workflow: String,
+        updated_at: String,
+        phases: Vec<PhaseLine>,
+    }
+
+    struct Task {
+        #[serde(flatten)]
+        summary: TaskSummary,
+        outcome: String,
+        design: Design,
+        phase_details: Vec<Phase>,
+        requests: Vec<HelpRequest>,
+    }
+
+    struct Design {
+        id: Id,
+        title: String,
+        revisions: Vec<RevisionLine>,
+        latest: DesignRevision,
+        ; publication: Publication, edit: DesignEdit,
+    }
+
+    struct RevisionLine { number: i64, author: String, at: String, }
+
+    struct Publication { number: i64, revision: i64, by: String, at: String, }
+
+    struct DesignRevision { number: i64, text: String, }
+
+    struct DesignEdit {
+        protected_sections: Vec<String>,
+        other_sections: Vec<String>,
+        closes: Vec<Id>,
+    }
+
+    struct Phase {
+        id: Id,
+        task_id: Id,
+        name: String,
+        purpose: String,
+        proof: String,
+        read_only: bool,
+        status: PhaseStatus,
+        base_moved: bool,
+        needs_review: bool,
+        history: Vec<Run>,
+        checks: Vec<Check>,
+        evidence: Vec<Evidence>,
+        waiting: Vec<Message>,
+        ;
+        blocked_by: String,
+        branch: String,
+        base_commit: String,
+        run: Run,
+        save: Save,
+        result: PhaseResult,
+        handoff_blocked: String,
+    }
+
+    struct Run {
+        generation: i64,
+        account_id: Id,
+        started_at: String,
+        publication: i64,
+        revision: i64,
+        ; ended_at: String, ending: Ending, detail: String, set_aside: SetAside,
+    }
+
+    struct SetAside { #[serde(rename = "ref")] reference: String, files: i64, }
+
+    struct Save { number: i64, commit: String, note: String, at: String, }
+
+    struct Check { name: String, state: CheckState, commit: String, ; output: String, }
+
+    struct Evidence {
+        claim: String,
+        method: String,
+        observed: String,
+        commit: String,
+        current: bool,
+    }
+
+    struct PhaseResult {
+        id: Id,
+        commit: String,
+        publication: i64,
+        revision: i64,
+        summary: String,
+        gaps: Vec<String>,
+        at: String,
+        ; decision: Decided,
+    }
+
+    struct Decided { kind: ResultVerdict, by: String, at: String, ; note: String, }
+
+    struct Message { id: Id, kind: MessageKind, text: String, at: String, }
+
+    struct HelpRequest {
+        id: Id,
+        task_id: Id,
+        phase_id: Id,
+        kind: HelpKind,
+        state: HelpState,
+        with: With,
+        version: i64,
+        wordings: i64,
+        goal: String,
+        situation: String,
+        ask: String,
+        blocking: bool,
+        safe_default: String,
+        attempts: Vec<String>,
+        options: Vec<HelpOption>,
+        publication: i64,
+        revision: i64,
+        account: String,
+        asked_at: String,
+        ;
+        lead_note: String,
+        requested_scope: String,
+        recommendation: String,
+        answer: Answered,
+        corrected: Corrected,
+        closed_because: String,
+    }
+
+    struct HelpOption { response_id: Id, label: String, consequence: String, }
+
+    struct Answered {
+        kind: AnswerKind,
+        label: String,
+        by: String,
+        at: String,
+        ; response_id: Id, note: String, basis: String,
+    }
+
+    struct Corrected { label: String, at: String, ; note: String, }
+
+    struct InboxItem {
+        id: Id,
+        section: Section,
+        kind: InboxKind,
+        title: String,
+        detail: String,
+        task_id: Id,
+        project: String,
+        at: String,
+        ; phase_id: Id, request_id: Id,
+    }
+
+    struct Inbox { items: Vec<InboxItem>, }
+
+    struct Account {
+        id: Id,
+        name: String,
+        kind: AccountKind,
+        available: bool,
+        reach: String,
+        pays: String,
+        budget: Budget,
+        starts: Starts,
+        ; why: String,
+    }
+
+    struct Pack {
+        name: String,
+        version: String,
+        description: String,
+        skills: Vec<Skill>,
+        workflows: Vec<Workflow>,
+    }
+
+    struct Skill { name: String, description: String, }
+
+    struct Workflow {
+        id: Id,
+        name: String,
+        version: String,
+        description: String,
+        design_template: String,
+        phases: Vec<WorkflowPhase>,
+    }
+
+    struct WorkflowPhase {
+        name: String,
+        purpose: String,
+        proof: String,
+        read_only: bool,
+        skills: Vec<String>,
+    }
+
+    struct LogLine { n: i64, at: String, kind: LogKind, text: String, }
+
+    struct Changes { from: String, to: String, files: Vec<FileChange>, more: i64, }
+
+    struct FileChange { path: String, added: i64, removed: i64, ; patch: String, }
+
+    struct Refusal { error: Problem, message: String, }
+
+    struct Changed { tasks: Vec<Id>, projects: Vec<Id>, }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckCommand {
+    pub name: String,
+    pub command: Vec<String>,
+}
+
+/// Made by the client for one tap, or by the bridge for one tool call.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct RequestId(String);
+
+impl RequestId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for RequestId {
+    type Error = &'static str;
+
+    fn try_from(id: String) -> Result<Self, Self::Error> {
+        let allowed = |b: u8| b.is_ascii_alphanumeric() || b"._-".contains(&b);
+        if (1..=128).contains(&id.len()) && id.bytes().all(allowed) {
+            Ok(Self(id))
+        } else {
+            Err("requestId must be 1 to 128 letters, digits, dots, hyphens or underscores")
+        }
+    }
+}
+
+received! {
+    /// Not a tap, so it has no `requestId`.
+    struct SignIn { code: String, }
+
+    struct NewProject {
+        request_id: RequestId,
+        name: String,
+        repo: String,
+        base: String,
+        checks: Vec<CheckCommand>,
+    }
+
+    struct SetLead { request_id: RequestId, account_id: Option<Id>, starts_itself: bool, }
+
+    struct NewTask {
+        request_id: RequestId,
+        title: String,
+        outcome: String,
+        workflow: Id,
+        design: String,
+    }
+
+    struct NewRevision { request_id: RequestId, text: String, after: i64, }
+
+    struct Approval {
+        request_id: RequestId,
+        revision: i64,
+        publication: i64,
+        closes: Vec<Id>,
+    }
+
+    struct Start {
+        request_id: RequestId,
+        account_id: Id,
+        publication: i64,
+        generation: i64,
+    }
+
+    struct Continue {
+        request_id: RequestId,
+        account_id: Id,
+        publication: i64,
+        generation: i64,
+        reviewed: bool,
+        save: i64,
+        set_aside: Option<String>,
+    }
+
+    struct Stop { request_id: RequestId, generation: i64, }
+
+    struct Note { request_id: RequestId, text: String, publication: i64, }
+
+    struct ResultDecision {
+        request_id: RequestId,
+        result_id: Id,
+        commit: String,
+        publication: i64,
+        checks: Vec<CheckShown>,
+        despite_checks: Option<bool>,
+        decision: Verdict,
+        note: Option<String>,
+    }
+
+    struct CheckShown { name: String, state: CheckState, }
+
+    struct Reopen { request_id: RequestId, result_id: Id, note: String, }
+
+    struct RunChecks { request_id: RequestId, commit: String, }
+
+    struct Answer {
+        request_id: RequestId,
+        version: i64,
+        publication: i64,
+        response_id: Option<Id>,
+        note: Option<String>,
+    }
+
+    struct Take { request_id: RequestId, version: i64, }
+
+    struct AskLead { request_id: RequestId, version: i64, account_id: Id, }
+
+    struct SetBudget { request_id: RequestId, budget: BudgetChoice, }
+}

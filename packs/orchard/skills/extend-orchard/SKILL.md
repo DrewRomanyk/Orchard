@@ -1,0 +1,45 @@
+---
+name: extend-orchard
+description: "Use when writing or changing an Orchard pack, workflow, skill or extension. Skip changes to the Orchard code that loads or runs them."
+---
+
+Choose the smallest form that does the job.
+
+| You want | Write |
+|---|---|
+| A worker to know a method | A skill |
+| A repeatable order of phases, each with its own proof | A workflow |
+| Orchard to notice something by itself | An extension |
+| To allow, refuse or start something | None of these. That is a rule in the Host and needs a design. |
+
+The formats are contracts/pack/README.md and contracts/extension/README.md in the Orchard repository. Each has a working example to copy.
+
+## A skill
+
+Write for a capable reader who lacks one piece of knowledge. Start the description with "Use when", in the words of the person asking, and end with the nearest case it should skip. Keep the method in the one file, because a worker receives nothing beside it. Name no model, provider or harness. A skill cannot give permission, so never write "you may push".
+
+Add a prompt that should select it and a near miss that should not to routing.json, and list it in pack.json.
+
+## A workflow
+
+Add a phase only if it needs another worker, an independent look or its own proof. Assume the worker sees the brief and nothing else.
+
+- **Purpose** says what to do, where to stop and when to ask. Bad: "Test the change." Good: "Follow the original report on the accepted commit, using the reporter's steps. Do not repair anything."
+- **Proof** is something another person can check without trusting the worker. Bad: "The code is tested." Good: "The test from Reproduce passes unchanged, and undoing only the repair makes it fail again."
+- Set readOnly for a phase that judges. A reviewer who repairs has nobody to review the repair.
+- In design.md write what belongs in each section. Outcome, Acceptance and Scope are required. Money, Permissions, Personal data and Release are only for workflows that touch them.
+
+Raise the version when the text changes. Running tasks keep the text they started with.
+
+## An extension
+
+Decide first what is observed and what one report means. Report what you saw, never what someone should do. "main has 3 commits that are not in this one" is a report. "Rebase now" is not.
+
+- Read one JSON request from standard input. Write one JSON report per line, only about the items you were given. End with `{"done":true}` and exit with 0. Put everything else on standard error.
+- If you cannot look, exit with an error. Never report a pass, and never leave an item out silently.
+- Expect to be stopped at any moment and run again. Change nothing outside a temporary folder.
+- Orchard sets the folder, the environment and the time limit. Do not look for credentials.
+
+## Show that it works
+
+Load it with the tests in crates/packs. For an extension, try the real case, nothing to report, a missing program, a crash halfway and a hang. Then run the repository's full check.

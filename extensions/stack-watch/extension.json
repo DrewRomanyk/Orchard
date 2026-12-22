@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "name": "stack-watch",
+  "version": "0.1.0",
+  "description": "Tells you when a branch that a commit builds on has moved ahead of it or is gone.",
+  "command": ["node", "./main.mjs"],
+  "observes": "commit",
+  "reports": ["base_moved", "base_missing"],
+  "timeLimitSeconds": 30
+}

@@ -27,6 +27,7 @@ Drew made the Lead (Claude Opus 5.6) project lead for the night and authorized c
 
 ## Done
 
+- Packs, workflows and extensions, merged 23:35 after [Neon's review](reviews/mvp.md#packs-and-extensions-by-neon-at-ff19bd7). The builder's fixes were not read by a second model.
 - Slice 1: see [progress](proposals/initiative-c/slice-1.md) and [reviews](reviews/slice-1.md).
 
 ## In progress
@@ -36,20 +37,42 @@ Started 2026-12-21 22:20. Each builder commits only to its own branch and report
 | Piece | Branch | Builder | T3 thread ID ends in |
 |---|---|---|---|
 | Store and core | `mvp/store` | Claude Opus 5.6 | `2e60663a-c262-4cfb-946b-788f57ec04b5` |
-| Runner and agent adapters | `mvp/runner` | Claude Opus 5.6 | `9ca93e16-f834-4938-88d7-7109363e5e26` |
-| Packs, workflows, extensions | `mvp/packs` | Claude Opus 5.6 | `3b60e5f5-d3ed-4cad-ab77-c483f1a3d67c` |
-| Web client | `mvp/web` | Claude Opus 5.6 | `677edc4b-5fcd-4d97-b27e-81dd22bc9e92` |
+| Runner and agent adapters | `mvp/runner` at `16f2432` | Claude Opus 5.6. Neon asked for [changes](reviews/mvp.md#runner-by-neon-gemini-4-neon-high-at-16f2432). The builder is making them. | `9ca93e16-f834-4938-88d7-7109363e5e26` |
+| Web client | `mvp/web` at `7aface0` | Claude Opus 5.6. Built on a mock. Astra asked for [changes](reviews/mvp.md#web-client-by-astra-gpt-63-astra-high-at-7aface0). The builder is making them. | `677edc4b-5fcd-4d97-b27e-81dd22bc9e92` |
+| Host, stage 1 of 2 | `mvp/host`, merged at `c6d6e2a` | Claude Opus 5.6. Astra is reviewing it. Small follow-ups are running. Continue the same thread for stage 2. | `09c824fc-02ee-4e79-aeb8-dd11483703db`, under a different prefix: search T3 for "Host · HTTP" |
 
 The full thread ID is `thread:delegated-task:command%3Amcp%3Ac5dfad11-ba78-4643-925c-55fb93522f62%3Adelegate-task%3A` followed by the ending.
 
 ## Next steps, in order
 
 1. Done: [Neon's plan findings](reviews/mvp.md) are in the plan, the contract and the builders' briefs.
-2. Build the Host and the MCP bridge on `mvp/host`.
+2. Host stage 1 is running. Stage 2 joins the store, runner, packs and web once they are merged. Continue the same thread for it.
 3. Merge each piece after its checks and a review by Astra or Neon.
 4. The journey over real HTTP with a stand-in worker, killed at the worst moments.
 5. A small real run with Codex, and one with Antigravity as the Lead, on a throwaway repository.
 6. Load Orchard's own project and first tasks. Review the UI in a browser. Final council. Finish this file.
+
+Notes for the join (Host stage 2):
+
+- `types.ts` lacks a workflow's `version` and a phase's `proof`, which packs have.
+- The Host must put the `work-on-orchard` skill into the brief. Nothing does yet.
+- The list of protected headings may exist in both `core` and `packs`. Keep one.
+- The web development proxy defaults to port 4317 and the Host to 4777. Use 4777 in both.
+- `scripts/check.mjs` needs `mise exec -- npm ci --prefix web` once after the web merge.
+- The Host test must overwrite `web/src/api/fixtures`. They come from the mock now.
+- Look at the Inbox again with real data. Eight identical cards give no sense of what matters most.
+- `orchard mcp` must answer unknown methods such as `server/discover` with an error. A finished run does not prove the agent reached Orchard, so record whether `get_brief` was ever called.
+- `uv` cannot use its cache in the check sandbox, so Orchard's own `check.mjs` needs a prepared cache or a check list without the uv steps.
+- Keep every Orchard folder out of `/tmp`. Pass real paths, never links.
+- The web client must ignore the stream's `ping` for reloading, and open at `http://orchard.localhost:4777`. An ordinary `localhost` address would share its cookie with every other local server.
+- Stage 2 implements `OwnerDesk` and `WorkerDesk` in `crates/host/src/desk.rs`, removes their default refusals, and calls `host.feed().changed` only after a commit.
+- Test `run-checks` inside the runner's check sandbox. It must start Node again and signal its own children.
+- Run one check per `run-checks` call, each on a freshly restored copy.
+- `run-checks` needs a clean checkout with its `.git` and a full commit ID.
+
+**Interruptions:** some hours were lost. No work was.
+
+Astra is available again since 23:08. Its late slice 1 findings went to the store builder. See the [review record](reviews/slice-1.md#astras-completed-review-of-2843ea0).
 
 ## Decisions for Drew
 
@@ -61,4 +84,5 @@ The full thread ID is `thread:delegated-task:command%3Amcp%3Ac5dfad11-ba78-4643-
 
 ## Known limits
 
-None yet beyond [slice 1](proposals/initiative-c/slice-1.md).
+- Before any outside connector such as GitHub: revision and connection names must be checked more strictly, because a worker sees them.
+- See also [slice 1](proposals/initiative-c/slice-1.md) and the [MVP limits](proposals/mvp/README.md#limits).

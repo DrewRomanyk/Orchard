@@ -1,0 +1,284 @@
+//! What the Host needs from the parts behind it. HTTP, sign-in and tokens end here: whoever
+//! implements this can trust the owner's name and the worker, and nothing else.
+
+use std::future::Future;
+
+use serde::{Deserialize, Serialize};
+
+use crate::types::*;
+
+pub type Reply<T> = Result<T, Refusal>;
+
+impl Refusal {
+    pub fn new(error: Problem, message: impl Into<String>) -> Self {
+        Self {
+            error,
+            message: message.into(),
+        }
+    }
+}
+
+/// Declares the operations. Until the parts are joined, one that is not implemented refuses.
+macro_rules! desk {
+    ($(#[$note:meta])* trait $desk:ident {
+        $($(#[$doc:meta])* $name:ident($($arg:ident: $type:ty),*) -> $out:ty;)*
+    }) => {
+        $(#[$note])*
+        pub trait $desk: Send + Sync + 'static {
+            $($(#[$doc])*
+            #[allow(unused_variables)]
+            fn $name(&self $(, $arg: $type)*) -> impl Future<Output = Reply<$out>> + Send {
+                std::future::ready(Err(Refusal::new(
+                    Problem::Failed,
+                    "This part of Orchard is not connected yet.",
+                )))
+            })*
+        }
+    };
+}
+
+desk! {
+    /// Everything the signed-in owner can see and do. `owner` is their name.
+    ///
+    /// A change carries `request_id`. A repeat with the same ID must change nothing and answer
+    /// with the current state. The Host does not remember them.
+    trait OwnerDesk {
+        inbox() -> Inbox;
+        projects() -> Vec<Project>;
+        project_tasks(project: &str) -> Vec<TaskSummary>;
+        task(task: &str) -> Task;
+        design_revision(task: &str, revision: i64) -> DesignRevision;
+        phase_log(phase: &str, after: i64) -> Vec<LogLine>;
+        /// `of` is one exact commit or one ref of unfinished edits.
+        changes(phase: &str, of: &str) -> Changes;
+        wordings(request: &str) -> Vec<HelpRequest>;
+        lead_log(project: &str, after: i64) -> Vec<LogLine>;
+        lead_notes(project: &str) -> Changes;
+        accounts() -> Vec<Account>;
+        packs() -> Vec<Pack>;
+
+        add_project(owner: &str, new: NewProject) -> Project;
+        set_lead(owner: &str, project: &str, set: SetLead) -> Project;
+        stop_lead(owner: &str, project: &str, stop: Stop) -> Project;
+        add_task(owner: &str, project: &str, new: NewTask) -> Task;
+        edit_design(owner: &str, task: &str, new: NewRevision) -> Task;
+        approve(owner: &str, task: &str, approval: Approval) -> Task;
+        start(owner: &str, phase: &str, start: Start) -> Task;
+        resume(owner: &str, phase: &str, resume: Continue) -> Task;
+        stop(owner: &str, phase: &str, stop: Stop) -> Task;
+        add_note(owner: &str, phase: &str, note: Note) -> Task;
+        decide_result(owner: &str, phase: &str, decision: ResultDecision) -> Task;
+        reopen(owner: &str, phase: &str, reopen: Reopen) -> Task;
+        run_checks(owner: &str, phase: &str, checks: RunChecks) -> Task;
+        answer(owner: &str, request: &str, answer: Answer) -> Task;
+        take(owner: &str, request: &str, take: Take) -> Task;
+        ask_lead(owner: &str, request: &str, ask: AskLead) -> Task;
+        set_budget(owner: &str, account: &str, set: SetBudget) -> Account;
+    }
+}
+
+/// One run. It comes from the token alone and never from anything the worker said.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Worker {
+    pub space: String,
+    pub phase: String,
+    pub generation: i64,
+    pub role: Role,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Worker,
+    Lead,
+}
+
+desk! {
+    /// Everything a run can do. A run that is not active any more is refused with `signed_out`.
+    ///
+    /// A change carries `call`, made by the bridge for one tool call. The bridge sends the same
+    /// ID again when it lost the reply, so a repeat must change nothing and answer the same.
+    trait WorkerDesk {
+        /// The run behind a token, by the SHA-256 of the token in lowercase hex. `None` once it
+        /// ended.
+        admitted(token_hash: &str) -> Option<Worker>;
+
+        brief(worker: &Worker) -> Brief;
+        take_messages(worker: &Worker) -> Digest;
+        save_progress(worker: &Worker, call: &str, save: SaveProgress) -> Saved;
+        submit_feedback(worker: &Worker, call: &str, feedback: SubmitFeedback) -> FeedbackKept;
+
+        /// Saves and ends the run in the same step.
+        request_help(worker: &Worker, call: &str, help: RequestHelp) -> Asked;
+        attach_evidence(worker: &Worker, call: &str, evidence: AttachEvidence) -> Attached;
+        /// Saves, proposes the result and ends the run in the same step.
+        finish_phase(worker: &Worker, call: &str, finish: FinishPhase) -> Proposed;
+
+        answer_question(worker: &Worker, call: &str, answer: AnswerQuestion) -> Settled;
+        pass_up(worker: &Worker, call: &str, pass: PassUp) -> Settled;
+        /// Saves the Lead's notes and ends the run in the same step.
+        finish(worker: &Worker, call: &str, finish: Finish) -> Saved;
+    }
+}
+
+/// What a tool answers. Absent values are left out.
+macro_rules! told {
+    ($($(#[$note:meta])* struct $name:ident {
+        $($(#[$field_note:meta])* $field:ident: $type:ty,)*
+    })*) => {$(
+        $(#[$note])*
+        #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+        #[serde(rename_all = "camelCase")]
+        pub struct $name { $($(#[$field_note])* pub $field: $type,)* }
+    )*};
+}
+
+told! {
+    struct Brief {
+        project: String,
+        /// Absent for a Lead, which works for the whole project.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        task: Option<BriefTask>,
+        phase: String,
+        purpose: String,
+        /// What must be shown before the phase can finish.
+        proof: String,
+        read_only: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        design: Option<ApprovedDesign>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        last_save: Option<Save>,
+        skills: Vec<SkillToRead>,
+    }
+
+    struct BriefTask { title: String, outcome: String, }
+
+    /// The approved revision only. A newer edit that nobody approved is never shown.
+    struct ApprovedDesign {
+        title: String,
+        publication: i64,
+        revision: i64,
+        text: String,
+        /// The acceptance cases again, so they are not missed in a long text.
+        acceptance: Vec<String>,
+    }
+
+    struct SkillToRead { name: String, description: String, path: String, }
+
+    struct Digest {
+        messages: Vec<Message>,
+        /// Only for a Lead.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        questions: Vec<Question>,
+    }
+
+    struct Question {
+        #[serde(flatten)]
+        request: HelpRequest,
+        /// The approval the question is about.
+        design: ApprovedDesign,
+    }
+
+    struct Saved { save: i64, commit: String, }
+    struct FeedbackKept { feedback_id: Id, }
+    struct Asked { request_id: Id, with: With, }
+    struct Attached { commit: String, }
+    struct Proposed { result_id: Id, commit: String, }
+    struct Settled { request_id: Id, state: HelpState, with: With, }
+}
+
+/// What a tool takes. The schemas in `contracts` were checked first, so these only carry it.
+macro_rules! taken {
+    ($($(#[$note:meta])* struct $name:ident {
+        $($(#[$field_note:meta])* $field:ident: $type:ty,)*
+    })*) => {$(
+        $(#[$note])*
+        #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        pub struct $name { $($(#[$field_note])* pub $field: $type,)* }
+    )*};
+}
+
+taken! {
+    struct SaveProgress { note: String, #[serde(default)] handled: Vec<Id>, }
+
+    struct RequestHelp {
+        kind: HelpKind,
+        goal: String,
+        situation: String,
+        ask: String,
+        blocking: bool,
+        safe_default: String,
+        can_continue: Option<String>,
+        #[serde(default)]
+        attempts: Vec<String>,
+        #[serde(default)]
+        evidence_refs: Vec<String>,
+        subject_revision: Option<String>,
+        text_format: Option<TextFormat>,
+        design_ref: Option<DesignRef>,
+        recommendation: Option<String>,
+        #[serde(default)]
+        options: Vec<Choice>,
+        requested_scope: Option<String>,
+        presentation: Option<Presentation>,
+    }
+
+    struct DesignRef { artifact_ref: String, revision: String, }
+    struct Choice { label: String, consequence: String, }
+    struct Presentation { format: String, artifact_ref: String, }
+
+    struct AttachEvidence { claim: String, method: String, observed: String, }
+
+    struct SubmitFeedback {
+        expected: String,
+        observed: String,
+        impact: String,
+        reproduction: Option<String>,
+        hypothesis: Option<String>,
+        #[serde(default)]
+        evidence_refs: Vec<String>,
+    }
+
+    struct FinishPhase {
+        summary: String,
+        gaps: Vec<String>,
+        #[serde(default)]
+        handled: Vec<Id>,
+    }
+
+    struct AnswerQuestion {
+        request_id: Id,
+        version: i64,
+        response_id: Option<Id>,
+        note: String,
+        basis: String,
+    }
+
+    struct PassUp {
+        request_id: Id,
+        version: i64,
+        note: Option<String>,
+        reworded: Option<Reworded>,
+    }
+
+    /// Replaces the whole wording. The kind, the scope and the approval cannot be changed.
+    struct Reworded {
+        goal: String,
+        situation: String,
+        ask: String,
+        safe_default: String,
+        recommendation: Option<String>,
+        #[serde(default)]
+        options: Vec<Choice>,
+    }
+
+    struct Finish { note: String, #[serde(default)] handled: Vec<Id>, }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextFormat {
+    Plain,
+    Markdown,
+}

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Orchard attach_evidence input",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["claim", "method", "observed"],
+  "properties": {
+    "claim": { "$ref": "#/$defs/text", "description": "One thing that is true of the last save." },
+    "method": { "$ref": "#/$defs/text", "description": "How you checked it, such as the exact command." },
+    "observed": { "$ref": "#/$defs/text", "description": "What you saw, including anything unexpected." }
+  },
+  "$defs": {
+    "text": { "type": "string", "pattern": "\\S", "maxLength": 1200 }
+  }
+}

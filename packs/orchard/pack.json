@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "name": "orchard",
+  "version": "0.1.0",
+  "description": "How to work on Orchard, extend it and lead a project in it.",
+  "skills": ["work-on-orchard", "extend-orchard", "project-lead"],
+  "workflows": [],
+  "leadSkill": "project-lead"
+}
