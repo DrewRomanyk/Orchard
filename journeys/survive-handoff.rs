@@ -1,7 +1,9 @@
 //! Work survives its worker. Cases named in the slice 1 plan, each over two real connections.
 
 use orchard_core::delivery::Interest;
-use orchard_store::{Change, Head, Progress, Recorded, Saved, Store, Watch, Worker};
+use orchard_store::{
+    Act, ActionOutcome, Change, Head, Progress, Recorded, Saved, Store, Watch, Worker,
+};
 use sqlx::Result;
 use std::{
     collections::BTreeMap,
@@ -491,5 +493,162 @@ async fn a_late_or_repeated_save_cannot_undo_a_newer_one() -> Result<()> {
 
     hosts.two.fence(&worker).await?;
     assert_eq!(save(2, "too late", &[]).await?, Progress::Fenced);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_action_is_sent_once_however_often_it_is_asked_for() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    hosts.one.grant("home", "verify", "comment").await?;
+    let worker = hosts.one.start("home", "verify").await?.unwrap();
+    let (a, b) = tokio::try_join!(
+        hosts.one.act(&worker, "comment", "LGTM"),
+        hosts.two.act(&worker, "comment", "LGTM")
+    )?;
+    let ((Act::Send(id), Act::Unknown(same)) | (Act::Unknown(same), Act::Send(id))) = (a, b) else {
+        panic!("sent twice or not at all")
+    };
+    assert_eq!(id, same);
+
+    assert!(
+        !hosts
+            .two
+            .settle("work", id, ActionOutcome::Abandoned)
+            .await?
+    );
+    assert!(
+        hosts
+            .two
+            .settle("home", id, ActionOutcome::Landed("c-1"))
+            .await?
+    );
+    assert!(
+        !hosts
+            .two
+            .settle("home", id, ActionOutcome::NeverLanded)
+            .await?
+    );
+    let landed = Act::Landed(id, "c-1".into());
+    assert_eq!(hosts.one.act(&worker, "comment", "LGTM").await?, landed);
+    hosts.one.grant("home", "verify", "review").await?;
+    for (kind, content) in [("comment", "One more thing"), ("review", "LGTM")] {
+        let other = hosts.one.act(&worker, kind, content).await?;
+        assert!(matches!(other, Act::Send(new) if new != id), "{kind}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_proof_that_it_never_happened_allows_sending_again() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    hosts.one.grant("home", "verify", "comment").await?;
+    let worker = hosts.one.start("home", "verify").await?.unwrap();
+    let ask = |content| hosts.one.act(&worker, "comment", content);
+    let Act::Send(id) = ask("a").await? else {
+        panic!("not sent")
+    };
+    hosts
+        .two
+        .settle("home", id, ActionOutcome::NeverLanded)
+        .await?;
+    hosts.two.revoke("home", "verify", "comment").await?;
+    assert_eq!(ask("a").await?, Act::NoGrant);
+    hosts.two.grant("home", "verify", "comment").await?;
+    assert_eq!(ask("a").await?, Act::Send(id));
+
+    hosts
+        .two
+        .settle("home", id, ActionOutcome::Abandoned)
+        .await?;
+    assert_eq!(ask("a").await?, Act::Abandoned(id));
+    assert!(
+        hosts
+            .two
+            .settle("home", id, ActionOutcome::Landed("late"))
+            .await?
+    );
+    assert_eq!(ask("a").await?, Act::Landed(id, "late".into()));
+    Ok(())
+}
+
+/// A fence or a revoked grant wins only if it lands before the action is marked sent.
+#[tokio::test]
+async fn marking_an_action_sent_is_the_point_of_no_return() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    for phase in ["fenced", "revoked"] {
+        hosts.one.grant("home", phase, "comment").await?;
+        let worker = hosts.one.start("home", phase).await?.unwrap();
+        let sent = hosts.one.act(&worker, "comment", "before").await?;
+        assert!(matches!(sent, Act::Send(_)));
+        let refused = if phase == "fenced" {
+            hosts.two.fence(&worker).await?;
+            Act::Fenced
+        } else {
+            assert!(hosts.two.revoke("home", phase, "comment").await?);
+            Act::NoGrant
+        };
+        assert_eq!(hosts.one.act(&worker, "comment", "after").await?, refused);
+        let Act::Send(id) = sent else { unreachable!() };
+        assert!(
+            hosts
+                .one
+                .settle("home", id, ActionOutcome::Landed("c"))
+                .await?
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_grant_covers_one_kind_in_one_phase_of_one_space() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    hosts.one.grant("home", "verify", "comment").await?;
+    let mut sent = Vec::new();
+    for (space, phase) in [("home", "verify"), ("home", "merge"), ("work", "verify")] {
+        let worker = hosts.one.start(space, phase).await?.unwrap();
+        for kind in ["comment", "release"] {
+            if let Act::Send(_) = hosts.one.act(&worker, kind, "x").await? {
+                sent.push((space, phase, kind));
+            }
+        }
+    }
+    assert_eq!(sent, [("home", "verify", "comment")]);
+    for (space, phase) in [("home", "merge"), ("work", "verify")] {
+        hosts.one.grant(space, phase, "comment").await?;
+        let worker = Worker {
+            space: space.into(),
+            phase: phase.into(),
+            generation: 1,
+        };
+        let same_words = hosts.one.act(&worker, "comment", "x").await?;
+        assert!(matches!(same_words, Act::Send(_)), "{space} {phase}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn progress_waits_for_an_unknown_outcome() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let (worker, ids) = busy(&hosts.one, "verify").await?;
+    let (other, _) = busy(&hosts.one, "merge").await?;
+    hosts.one.grant("home", "verify", "comment").await?;
+    let save = |worker, after, files| hosts.two.save(worker, after, files, &[]);
+    assert_eq!(save(&worker, 0, "before").await?, Progress::Saved(1));
+    let Act::Send(id) = hosts.one.act(&worker, "comment", "x").await? else {
+        panic!("not sent")
+    };
+    let blocked = hosts.two.save(&worker, 1, "after", &ids).await?;
+    assert_eq!(blocked, Progress::UnknownOutcome);
+    assert_eq!(save(&worker, 0, "before").await?, Progress::Saved(1));
+    let work = hosts.one.start("work", "verify").await?.unwrap();
+    for elsewhere in [&other, &work] {
+        assert_eq!(save(elsewhere, 0, "x").await?, Progress::Saved(1));
+    }
+    hosts
+        .one
+        .settle("home", id, ActionOutcome::Landed("c-1"))
+        .await?;
+    let done = hosts.two.save(&worker, 1, "after", &ids).await?;
+    assert_eq!(done, Progress::Saved(2));
     Ok(())
 }

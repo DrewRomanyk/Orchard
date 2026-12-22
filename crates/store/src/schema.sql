@@ -91,3 +91,24 @@ CREATE TABLE IF NOT EXISTS deliveries (
     FOREIGN KEY (space, seq) REFERENCES events (space, seq),
     FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation)
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS grants (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    PRIMARY KEY (space, phase, kind)
+) STRICT;
+
+-- An action is its phase, kind and exact content, so a new worker that repeats it finds this row.
+-- `sent` means it may have happened. Only an outcome moves it on.
+CREATE TABLE IF NOT EXISTS actions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    content TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('sent', 'landed', 'never_landed', 'abandoned')),
+    receipt TEXT,
+    UNIQUE (space, phase, kind, content),
+    CHECK ((receipt IS NOT NULL) = (state = 'landed'))
+) STRICT;

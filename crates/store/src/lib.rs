@@ -1,6 +1,8 @@
+mod actions;
 mod events;
 mod workers;
 
+pub use actions::{Act, Outcome as ActionOutcome};
 pub use events::{Change, Head, Recorded, Saved, Snapshot, Watch};
 pub use workers::{Batch, Progress, Worker};
 

@@ -52,6 +52,7 @@ Three choices to know about:
 | 1. Deliveries | 22, all noticed | Reading the head from the source is not enough, because a slow reader can save an old one last. A save now names the head version it started from and is refused if another came first. Kinds the Host does not know are held like comments, so a new extension cannot skip the hold. An automated security review then showed that free text in other fields could skip it too, so the decision now uses every recorded field. The first race test was flaky under load and was rewritten. |
 | 2. One worker | 16, all noticed | A fenced worker keeps its place, so nobody can start a second one before the handoff checks run. A pull request can name its own optional checks. The digest leaves those names out and never merges them with a required check. |
 | 3. Saves | 12. 11 noticed, and one needs replacement to test, so it waits for PR 5. | A call cancelled at the wrong moment left the database locked, because of a bug in sqlx 0.8.6. The approval experiment had the same exposure. Such a connection is now closed instead of reused. |
+| 4. Outside actions | 19, all noticed | An unknown result needs three ways out, not one. It landed, it can never land, or a person accepts not knowing. Only the second allows sending it again. |
 
 ## Review and stopping
 

@@ -21,7 +21,7 @@ On any platform, including Windows, run `mise exec -- node scripts/check.mjs`. T
 
 - Rust policy examples covering personal and managed execution, plus PR ancestry and cycle detection.
 - A file-backed SQLite approval experiment with an idempotent simulated runner. No network calls or production authority.
-- Durable change delivery for a phase, the first part of [slice 1](docs/proposals/initiative-c/slice-1.md). Comments are always held for now.
+- [Slice 1](docs/proposals/initiative-c/slice-1.md) in progress: durable change delivery, one worker per phase, ordered saves and outside actions that are never sent twice. Comments are always held for now.
 - [Fourteen engineering skills](packs/engineering/skills) with [isolated Codex acceptance](packs/engineering/reviews/initiative-a/acceptance.md). Build a local ZIP with `mise exec -- uv run --no-project scripts/pack-engineering.py`. No automatic install.
 - [Contributor guide](AGENTS.md) and three design decisions covering [boundaries](docs/decisions/001-boundaries.md), [task context](docs/decisions/002-artifacts.md) and [execution](docs/decisions/003-dispatch.md).
 

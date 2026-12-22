@@ -1,0 +1,139 @@
+use sqlx::{Executor, Result, Sqlite};
+
+use crate::{
+    Store,
+    workers::{Worker, is_active},
+};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Act {
+    /// Send it now, once, and give the provider this ID. It is already marked sent, so a fence
+    /// or a revoked grant no longer stops it.
+    Send(i64),
+    /// It was marked sent and nobody knows the result. Do not send it again. Find out.
+    Unknown(i64),
+    Landed(i64, String),
+    /// A person chose to go on without knowing. It is never sent again.
+    Abandoned(i64),
+    NoGrant,
+    Fenced,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Outcome<'a> {
+    Landed(&'a str),
+    /// Proof that it did not happen and no longer can. "Not found" alone is not proof.
+    NeverLanded,
+    /// A person accepts not knowing.
+    Abandoned,
+}
+
+impl Store {
+    /// Allow a phase one kind of outside action. Repeating this changes nothing.
+    pub async fn grant(&self, space: &str, phase: &str, kind: &str) -> Result<()> {
+        sqlx::query("INSERT INTO grants(space,phase,kind) VALUES (?,?,?) ON CONFLICT DO NOTHING")
+            .bind(space)
+            .bind(phase)
+            .bind(kind)
+            .execute(&self.0)
+            .await?;
+        Ok(())
+    }
+
+    /// Stops every action of this kind that is not yet marked sent.
+    pub async fn revoke(&self, space: &str, phase: &str, kind: &str) -> Result<bool> {
+        let revoked = sqlx::query("DELETE FROM grants WHERE space=? AND phase=? AND kind=?")
+            .bind(space)
+            .bind(phase)
+            .bind(kind)
+            .execute(&self.0)
+            .await?;
+        Ok(revoked.rows_affected() == 1)
+    }
+
+    /// The only way to an outside effect. Asks for permission and marks the action sent.
+    pub async fn act(&self, worker: &Worker, kind: &str, content: &str) -> Result<Act> {
+        let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
+        if !is_active(&mut tx, worker).await? {
+            return Ok(Act::Fenced);
+        }
+        let Worker { space, phase, .. } = worker;
+        let known: Option<(i64, String, Option<String>)> = sqlx::query_as(
+            "SELECT id,state,receipt FROM actions
+            WHERE space=? AND phase=? AND kind=? AND content=? AND state<>'never_landed'",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(kind)
+        .bind(content)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some((id, state, receipt)) = known {
+            return Ok(match (state.as_str(), receipt) {
+                (_, Some(receipt)) => Act::Landed(id, receipt),
+                ("abandoned", None) => Act::Abandoned(id),
+                _ => Act::Unknown(id),
+            });
+        }
+        let granted: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM grants WHERE space=? AND phase=? AND kind=?)",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(kind)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !granted {
+            return Ok(Act::NoGrant);
+        }
+        let id = sqlx::query_scalar(
+            "INSERT INTO actions(space,phase,kind,content,state) VALUES (?,?,?,?,'sent')
+            ON CONFLICT(space,phase,kind,content) DO UPDATE SET state='sent' RETURNING id",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(kind)
+        .bind(content)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Act::Send(id))
+    }
+
+    /// Record what happened to an action. False means its result was already settled.
+    ///
+    /// Works after the worker is gone. A receipt can still arrive for an abandoned action.
+    pub async fn settle(&self, space: &str, id: i64, outcome: Outcome<'_>) -> Result<bool> {
+        let (state, receipt) = match outcome {
+            Outcome::Landed(receipt) => ("landed", Some(receipt)),
+            Outcome::NeverLanded => ("never_landed", None),
+            Outcome::Abandoned => ("abandoned", None),
+        };
+        let settled = sqlx::query(
+            "UPDATE actions SET state=?1, receipt=?2 WHERE space=?3 AND id=?4
+            AND (state='sent' OR (state='abandoned' AND ?1='landed'))",
+        )
+        .bind(state)
+        .bind(receipt)
+        .bind(space)
+        .bind(id)
+        .execute(&self.0)
+        .await?;
+        Ok(settled.rows_affected() == 1)
+    }
+}
+
+/// True while any action of the phase may or may not have happened.
+pub(crate) async fn has_unknown_outcome(
+    db: impl Executor<'_, Database = Sqlite>,
+    space: &str,
+    phase: &str,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM actions WHERE space=? AND phase=? AND state='sent')",
+    )
+    .bind(space)
+    .bind(phase)
+    .fetch_one(db)
+    .await
+}

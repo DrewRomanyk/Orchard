@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use orchard_core::delivery::{Line, digest};
 use sqlx::{Executor, Result, Sqlite, SqliteConnection};
 
-use crate::{Store, events::deliveries};
+use crate::{Store, actions::has_unknown_outcome, events::deliveries};
 
 /// One worker of one phase. Take it from the worker's session, never from its messages.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,6 +28,8 @@ pub enum Progress {
     OutOfOrder,
     /// It names a delivery this worker was not handed or already handled. Nothing changed.
     NotHanded,
+    /// An action may or may not have happened. Settle it first. Nothing changed.
+    UnknownOutcome,
     Fenced,
 }
 
@@ -135,6 +137,9 @@ impl Store {
                 Progress::OutOfOrder
             });
         }
+        if has_unknown_outcome(&mut *tx, space, phase).await? {
+            return Ok(Progress::UnknownOutcome);
+        }
         sqlx::query(
             "INSERT INTO saves(space,phase,number,generation,files,handled) VALUES (?,?,?,?,?,?)",
         )
@@ -186,7 +191,7 @@ async fn latest_save(
 }
 
 /// Check inside the transaction that acts on it, so a fence cannot land in between.
-async fn is_active(tx: &mut SqliteConnection, worker: &Worker) -> Result<bool> {
+pub(crate) async fn is_active(tx: &mut SqliteConnection, worker: &Worker) -> Result<bool> {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM workers
         WHERE space=? AND phase=? AND generation=? AND state='active')",
