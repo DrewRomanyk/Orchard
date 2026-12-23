@@ -90,6 +90,7 @@ class Fake:
     def handler(fake):  # noqa: N805
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"  # T3 Code keeps a connection, too.
+            wbufsize = -1  # In one piece, or Linux waits a moment before the second one.
 
             def handle(self):
                 with contextlib.suppress(ConnectionResetError):  # The plugin ended.
