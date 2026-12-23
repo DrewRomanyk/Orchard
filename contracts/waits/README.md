@@ -61,7 +61,7 @@ Each carries what was on screen, as in [decision 005](../../docs/decisions/005-j
 |---|---|---|
 | `POST /api/projects/:id/initiatives` | | `name` `goal` `reachedWhen` `wantedBy` |
 | `POST /api/initiatives/:id` | `version` | `name` `goal` `reachedWhen` `wantedBy` |
-| `POST /api/initiatives/:id/complete` | `version` `results` `open` `stops` `waitedForBy` | |
+| `POST /api/initiatives/:id/complete` | `version` `results` `open` `waitedForBy` | |
 | `POST /api/initiatives/:id/reopen` | `version` | |
 | `POST /api/tasks/:id/initiative` | `was` | `initiativeId` |
 | `POST /api/tasks/:id/waits` | `version` | `flag` `waits` |
@@ -71,7 +71,7 @@ Each carries what was on screen, as in [decision 005](../../docs/decisions/005-j
 | `POST /api/tasks/:id/drop` | `publication` `resultId` `stops` `waitedForBy` | `note` |
 | `POST /api/tasks/:id/take-up` | `publication` `resultId` `opens` | |
 
-`stops` are the workers that the tap stops, and `opens` is a completed initiative that it opens again. Approving a design also compares `waits`, because the owner approves both together. Start and Continue also compare it. What a step waits for is read again right before it starts.
+`open` lists each open task with everything its state consists of: approval, result, the status of each phase, the worker that runs, and what is known about its merge and flag. `stops` are the workers that the tap stops, and `opens` is a completed initiative that it opens again. Approving a design also compares `waits`, because the owner approves both together. Start and Continue also compare it. What a step waits for is read again right before it starts.
 
 ## Checks
 

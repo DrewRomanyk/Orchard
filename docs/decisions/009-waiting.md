@@ -48,7 +48,7 @@ A result of a step that went ahead can be accepted, because accepting is the own
 
 There is no way to drop a task yet, so this adds one. Only the owner drops a task or takes it up again. The tap names the workers it stops and the tasks that wait for it. This is a decision about the task itself, so it is no exception to the rule that a wait stops nobody.
 
-Completing an initiative drops its open tasks in the same way. Drew decided on 2026-12-22 that nothing in it stays open: a warning names each open task, and confirming it cancels them and stops their workers.
+**Completing an initiative drops what is open in it.** Drew decided on 2026-12-22 that it cannot be completed while something is open, and that accepted work counts as open until it is merged and on for everyone. A warning names each open task and what stays as it is. One confirmation, for exactly what was shown, cancels them and stops their workers. The initiative is complete only once every worker is confirmed stopped, and "being completed" until then, also through a restart. [The contract](../../contracts/initiative/README.md#completing-with-open-tasks) has the steps.
 
 A dropped task frees nothing. Its approved design and accepted result no longer count, because nothing will come of them. What was merged stays merged. Whoever waits for the rest is told that it will not happen, and the Lead proposes another wait or none. That is looser, so the owner decides.
 

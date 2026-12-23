@@ -5,16 +5,70 @@
     { "name": "Its last task was accepted", "tasks": [{ "accepted": 1 }, { "accepted": 2 }], "standing": "asks" },
     { "name": "Its last open task was dropped", "tasks": [{ "accepted": 1 }, { "dropped": 2 }], "standing": "asks" },
     { "name": "Everything was dropped, so there is nothing to compare", "tasks": [{ "dropped": 1 }], "standing": "empty" },
-    { "name": "Only the owner completes it", "tasks": [{ "accepted": 1 }], "completed": true, "standing": "completed" },
-    { "name": "No task opens it again by itself", "tasks": [{ "accepted": 1 }, {}], "completed": true, "standing": "completed" },
+    { "name": "Only the owner completes it", "tasks": [{ "accepted": 1 }], "confirmed": true, "standing": "completed" },
+    { "name": "A worker is not confirmed stopped yet", "tasks": [{ "accepted": 1 }, { "dropped": 2 }], "confirmed": true, "running": 1, "standing": "completing" },
+    { "name": "The last worker is confirmed stopped", "tasks": [{ "accepted": 1 }, { "dropped": 2 }], "confirmed": true, "running": 0, "standing": "completed" },
+    { "name": "Without the owner, a stopped worker completes nothing", "tasks": [{ "accepted": 1 }, {}], "running": 0, "standing": "under_way" },
+    { "name": "A running worker is no confirmation either", "tasks": [{ "accepted": 1 }, {}], "running": 1, "standing": "under_way" },
+    { "name": "No task opens it again by itself", "tasks": [{ "accepted": 1 }, {}], "confirmed": true, "standing": "completed" },
     { "name": "Opened again, it does not ask the same question again", "tasks": [{ "accepted": 1 }], "openedAgain": 2, "standing": "open_again" },
     { "name": "New work was accepted since, so it asks again", "tasks": [{ "accepted": 1 }, { "accepted": 3 }], "openedAgain": 2, "standing": "asks" }
   ],
   "completing": [
-    { "name": "Everything is accepted", "open": [], "named": [], "answer": "completes", "drops": [] },
-    { "name": "The open tasks were named, so they are dropped with it", "open": ["t1", "t2"], "named": ["t2", "t1"], "answer": "completes", "drops": ["t1", "t2"] },
-    { "name": "An open task was not named", "open": ["t1", "t2"], "named": ["t1"], "answer": "outdated" },
-    { "name": "A task was accepted since the owner looked", "open": [], "named": ["t1"], "answer": "outdated" },
-    { "name": "It is complete already", "completed": true, "open": [], "named": [], "answer": "already" }
+    { "name": "Everything is done or dropped", "open": {}, "named": {}, "answer": "confirmed", "drops": [] },
+    { "name": "The open tasks were named, so they are dropped with it", "open": { "t1": "Implement works, worker 3", "t2": "accepted, not merged" }, "named": { "t2": "accepted, not merged", "t1": "Implement works, worker 3" }, "answer": "confirmed", "drops": ["t1", "t2"] },
+    { "name": "Nobody was warned", "open": { "t1": "not started" }, "named": {}, "answer": "ask_again" },
+    { "name": "A task was added meanwhile", "open": { "t1": "not started", "t2": "not started" }, "named": { "t1": "not started" }, "answer": "ask_again" },
+    { "name": "A task was finished meanwhile", "open": {}, "named": { "t1": "accepted, not merged" }, "answer": "ask_again" },
+    { "name": "A task changed its state meanwhile", "open": { "t1": "Implement has a result" }, "named": { "t1": "Implement works, worker 3" }, "answer": "ask_again" },
+    { "name": "It was confirmed already", "confirmed": true, "open": {}, "named": {}, "answer": "already" }
+  ],
+  "stays": [
+    {
+      "name": "It was never accepted",
+      "task": { "approved": true, "result": null }, "words": [],
+      "says": "“Draw with the new engine” is cancelled. Its work so far is kept."
+    },
+    {
+      "name": "It was accepted, and nobody said whether it is merged",
+      "task": { "approved": true, "result": "r1" }, "words": [],
+      "says": "“Draw with the new engine” is accepted. Its result is kept. Orchard cannot see whether it is merged. If it is, it stays merged."
+    },
+    {
+      "name": "It was accepted and is not merged",
+      "task": { "approved": true, "result": "r1" },
+      "words": [{ "by": "owner", "point": "merged", "yes": false, "result": "r1", "at": 1 }],
+      "says": "“Draw with the new engine” is accepted and not merged. Its result is kept."
+    },
+    {
+      "name": "It is merged, and a connector knows how far its flag is",
+      "task": { "approved": true, "result": "r1", "flag": "new-charts" }, "flagIsOnFor": "10%",
+      "words": [
+        { "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 },
+        { "by": "flags", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 2 }
+      ],
+      "says": "“Draw with the new engine” is merged and stays merged. Its flag stays on for 10%."
+    },
+    {
+      "name": "It is merged, and only the owner said something about the flag",
+      "task": { "approved": true, "result": "r1", "flag": "new-charts" },
+      "words": [
+        { "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 },
+        { "by": "owner", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 2 }
+      ],
+      "says": "“Draw with the new engine” is merged and stays merged. Its flag stays on for some people."
+    },
+    {
+      "name": "It is merged, and nobody said anything about the flag",
+      "task": { "approved": true, "result": "r1", "flag": "new-charts" },
+      "words": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }],
+      "says": "“Draw with the new engine” is merged and stays merged. Its flag stays as it is."
+    },
+    {
+      "name": "Its result was taken back after it was merged",
+      "task": { "approved": true, "result": null, "flag": "new-charts" },
+      "words": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }],
+      "says": "“Draw with the new engine” is cancelled. Its work so far is kept. What an earlier result merged stays merged. Its flag stays as it is."
+    }
   ]
 }

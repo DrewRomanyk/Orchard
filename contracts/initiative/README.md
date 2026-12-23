@@ -17,13 +17,22 @@ An initiative belongs to one project. It has a name, a goal, how anybody can see
 | `under_way` | At least one task is neither accepted nor dropped |
 | `asks` | Its last task was accepted or dropped, and at least one was accepted. It is under Needs you. |
 | `open_again` | The owner opened it again and nothing was accepted or dropped since, so it does not ask twice |
-| `completed` | The owner completed it |
+| `completing` | The owner confirmed it, and at least one worker is not confirmed stopped |
+| `completed` | The owner confirmed it, and every worker is confirmed stopped |
 
 - **Only the owner completes it.** No agent has a tool for that, and no date or number of accepted tasks does it.
 - **It asks also without a comparison.** Then it says that the Lead has not compared yet. No Lead is started for it, because [decision 003](../../docs/decisions/003-dispatch.md#who-can-start-work-automatically) does not allow that.
 - **A comparison names the results it is about.** If the accepted results are not exactly those any more, it is shown as outdated.
-- **Nothing in it stays open.** The page first names every task that is neither accepted nor dropped, with the workers that run and the tasks elsewhere that wait for it. Confirming that drops these tasks and stops their workers, in the same step. If anything on the list is different by then, nothing happens.
-- **An accepted task that is still on its way is not open.** It is shown beside them, and it goes on.
+- **It cannot be completed while something is open.** A task is open until it is done or dropped. So one that is accepted but not merged, or whose flag is not on for everyone, is open too. It asks once the last task is accepted, so the question can come while some are still on their way. It names them.
 - **It stays completed until the owner opens it again.** New tasks go into an open initiative only. Taking back a result or taking up a dropped task needs it open too, so that tap says it and opens it again. What was dropped stays dropped until the owner takes it up.
+
+## Completing with open tasks
+
+1. A warning names each open task and what stays as it is, for example “Draw with the new engine” is merged and stays merged. Its flag stays on for 10%. It also names the tasks elsewhere that wait for one of them.
+2. The owner confirms that these tasks are cancelled and their workers stopped. That is one action for exactly the tasks and states that were shown. If a task was added or changed its state meanwhile, nothing happens and the page asks again.
+3. In one step the confirmation is stored, the tasks are dropped and their workers are cut off. From then on nothing in it can start.
+4. It is being completed until every worker is confirmed stopped. The confirmation is stored, so a restart changes nothing: the next Host stops what is left. If a worker cannot be confirmed stopped, the page names it. The owner can open the initiative again at any time, also then.
+
+Cancelling a task is dropping it, as in [decision 009](../../docs/decisions/009-waiting.md#a-task-that-others-wait-for-is-dropped). Its saves, unsaved edits, results and log are kept and can be read, as after a stop. Nothing that was merged is taken back, and no flag is changed.
 
 [refused.json](refused.json) lists changes that make the examples invalid. [cases.json](cases.json) lists what each rule has to answer. The Host also checks that the day exists, because the schema knows only its form.
