@@ -107,7 +107,8 @@
           "by": "Drew",
           "at": "2026-12-21T14:25:00.000Z"
         }
-      }
+      },
+      "wentAhead": false
     },
     {
       "id": "t-index-review",
@@ -169,7 +170,8 @@
           "by": "Drew",
           "at": "2026-12-21T15:15:00.000Z"
         }
-      }
+      },
+      "wentAhead": false
     }
   ],
   "requests": [
@@ -216,5 +218,14 @@
         "basis": "Design r1, Acceptance 2: “Journeys are sorted by name.”"
       }
     }
-  ]
+  ],
+  "stage": "on_its_way",
+  "waits": [],
+  "waitedForBy": [],
+  "plan": {
+    "version": 0,
+    "flagByOwner": false,
+    "waits": [],
+    "words": []
+  }
 }

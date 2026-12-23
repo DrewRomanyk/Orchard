@@ -76,13 +76,34 @@ macro_rules! words {
 words! {
     /// Shown in the Inbox and beside every phase. Worked out by the Host from facts.
     ///
-    /// - `blocked`: its design is not approved, or an earlier phase is not done. See `blockedBy`.
+    /// - `blocked`: its design is not approved, an earlier phase is not done, or it waits for
+    ///   another task. See `blockedBy`.
     /// - `ready`: can be started.
     /// - `asks`: an open question. See `Task.requests`.
     /// - `stopped`: the worker ended without a result or a question.
     /// - `continue`: an answer, a note or a new design waits for the next worker.
     /// - `result`: a result waits for the owner.
     enum PhaseStatus { Blocked, Ready, Working, Asks, Stopped, Continue, Result, Done, }
+    /// Where a whole task stands. Only `done` and `dropped` are finished.
+    ///
+    /// - `open`: not every phase is accepted.
+    /// - `on_its_way`: accepted, but nobody said that it is merged, or on for everyone if it has a
+    ///   flag.
+    enum TaskStage { Open, OnItsWay, Done, Dropped, }
+    /// What of a task waits. `merging` can wait only in words, because the owner merges.
+    enum StepKind { Designing, Phase, Merging, }
+    /// In the order in which a task reaches them.
+    enum Point { DesignApproved, Accepted, Merged, FlagSome, FlagEveryone, Done, }
+    /// - `unknown`: nobody who can be read says so. A step waits for it all the same.
+    /// - `dropped`: it will not happen, because that task was dropped.
+    /// - `no_flag`: that task has no flag, so it never has this point.
+    enum PointRead { Reached, NotYet, Unknown, Dropped, NoFlag, }
+    enum SaidBy { Repository, Connector, Owner, }
+    /// - `empty`: no task, or all of them were dropped.
+    /// - `asks`: nothing in it is open. The owner is asked whether it is complete.
+    /// - `open_again`: the owner opened it again and nothing got done since, so it does not ask.
+    /// - `completing`: confirmed, and a worker in `running` has not stopped yet.
+    enum InitiativeState { Empty, UnderWay, Asks, OpenAgain, Completing, Completed, }
     enum PartKind { Extension, Kind, Connector, Runner, }
     enum LeadStatus { Idle, Working, Stopped, }
     enum Ending { Finished, Asked, Stopped, Failed, Lost, }
@@ -173,7 +194,17 @@ sent! {
         workflow: String,
         updated_at: String,
         phases: Vec<PhaseLine>,
+        stage: TaskStage,
+        /// What still holds it back or will, one line for each point that is not reached.
+        waits: Vec<WaitLine>,
+        /// The tasks that wait for this one and are not finished.
+        waited_for_by: Vec<Id>,
+        ;
+        initiative_id: Id,
     }
+
+    /// The whole sentence is Orchard's. `on` is the other task, for a link.
+    struct WaitLine { on: Id, says: String, }
 
     struct Task {
         #[serde(flatten)]
@@ -182,6 +213,134 @@ sent! {
         design: Design,
         phase_details: Vec<Phase>,
         requests: Vec<HelpRequest>,
+        plan: TaskPlan,
+    }
+
+    /// What the plan says beside the design, and what is known about the task's own points.
+    struct TaskPlan {
+        /// Goes up with every new flag or list of waits. 0 before the first one.
+        version: i64,
+        /// The Lead cannot rename or take away a flag that is the owner's.
+        flag_by_owner: bool,
+        waits: Vec<Wait>,
+        /// Oldest first, also those about an earlier result or flag, which count for nothing.
+        words: Vec<Word>,
+        ;
+        /// The feature flag that the change ships behind.
+        flag: String,
+        /// What the step that the task is at waits for, all in one.
+        says: String,
+        /// Since when it is done.
+        done_at: String,
+        dropped: DroppedTask,
+    }
+
+    struct Wait {
+        on: Id,
+        step: StepKind,
+        until: Point,
+        reads: PointRead,
+        /// Why, in the words of whoever set it. Empty if the owner gave no reason.
+        why: String,
+        /// It counts as the owner's, so the Lead cannot loosen it. That is also true for a
+        /// stricter one that the Lead put in place of one of the owner's.
+        by_owner: bool,
+        ;
+        /// The name of the phase, if `step` is one.
+        phase: String,
+        /// Absent once the point is reached or the task is finished.
+        says: String,
+    }
+
+    /// What somebody said about a point outside Orchard.
+    struct Word {
+        /// The highest one on screen goes back with what the owner says.
+        number: i64,
+        by: SaidBy,
+        point: Point,
+        reached: bool,
+        /// The accepted result it is about.
+        result_id: Id,
+        /// When this answer was given first, and when it was last read.
+        at: String,
+        read_at: String,
+        /// Its source can still be read. A yes counts only then, and always if it is the owner's.
+        fresh: bool,
+        /// What it was read from, or the owner's note.
+        proof: String,
+        ;
+        /// The connector or the owner.
+        name: String,
+        flag: String,
+        /// How far the flag is on, in the connector's words.
+        on_for: String,
+    }
+
+    /// Nothing of it can start until the owner takes it up again. Its work is kept.
+    struct DroppedTask {
+        at: String,
+        by: String,
+        ;
+        note: String,
+    }
+
+    struct InitiativeSummary {
+        id: Id,
+        project_id: Id,
+        name: String,
+        goal: String,
+        /// How anybody can see that the goal is reached.
+        reached_when: String,
+        /// Goes up with every change of the lines above, and when it is completed or opened again.
+        version: i64,
+        state: InitiativeState,
+        /// Its tasks, oldest first.
+        tasks: Vec<Id>,
+        /// Its workers that are not confirmed stopped.
+        running: Vec<RunningWorker>,
+        ;
+        /// A day such as 2027-01-30.
+        wanted_by: String,
+        /// When the owner said that it is complete, and who that was.
+        confirmed_at: String,
+        confirmed_by: String,
+    }
+
+    struct RunningWorker { phase_id: Id, generation: i64, }
+
+    struct Initiative {
+        #[serde(flatten)]
+        summary: InitiativeSummary,
+        warning: CompletionWarning,
+    }
+
+    /// What completing it now would mean. All of it goes back with the tap.
+    struct CompletionWarning {
+        /// The accepted result of each task that has one and is not dropped.
+        results: Vec<Id>,
+        /// These would be dropped and their workers stopped.
+        open: Vec<WarnedTask>,
+        /// These are done and cannot be checked now. They would stay as they are.
+        unchecked: Vec<WarnedTask>,
+        /// The tasks elsewhere that wait for one of the open ones.
+        waited_for_by: Vec<Id>,
+    }
+
+    struct WarnedTask {
+        task_id: Id,
+        /// Stands for everything that was known about the task. Only send it back.
+        state: String,
+        /// What stays as it is, or when it was last checked.
+        says: String,
+    }
+
+    /// What became free, waits again or will never come. Told once.
+    struct NewsLine {
+        n: i64,
+        at: String,
+        text: String,
+        /// The tasks that it names.
+        tasks: Vec<Id>,
     }
 
     struct Design {
@@ -230,6 +389,9 @@ sent! {
         base_moved: bool,
         /// Continue needs the owner to say they looked at what the last worker did.
         needs_review: bool,
+        /// It began, and now it waits for something in another task. It goes on, and
+        /// `Task.plan.says` names what is missing.
+        went_ahead: bool,
         /// Earlier runs, newest first.
         history: Vec<Run>,
         /// Required checks on the current save. A check with no result yet has none.
@@ -415,7 +577,12 @@ sent! {
         ; phase_id: Id, request_id: Id,
     }
 
-    struct Inbox { items: Vec<InboxItem>, }
+    struct Inbox {
+        items: Vec<InboxItem>,
+        /// How many initiatives ask whether they are complete. They need the owner like the items
+        /// under `needs_you`, but belong to no task. `GET /api/initiatives` has them as `asks`.
+        initiatives: i64,
+    }
 
     struct Account {
         id: Id,
@@ -638,6 +805,8 @@ received! {
         newest: i64,
         /// The publication number on screen, or 0.
         publication: i64,
+        /// `Task.plan.version` on screen. The flag and the waits are approved with the design.
+        plan: i64,
         closes: Vec<SeenRequest>,
         /// The workers this stops, and the undecided results it makes outdated.
         stops: Vec<SeenWorker>,
@@ -657,6 +826,8 @@ received! {
         request_id: RequestId,
         account_id: Id,
         publication: i64,
+        /// `Task.plan.version` on screen.
+        plan: i64,
         /// The newest generation on screen, or 0.
         generation: i64,
         /// The commit it would start from, as shown.
@@ -670,6 +841,8 @@ received! {
         request_id: RequestId,
         account_id: Id,
         publication: i64,
+        /// `Task.plan.version` on screen.
+        plan: i64,
         /// The newest generation on screen, or 0.
         generation: i64,
         /// The commit it would start from, as shown.
@@ -724,7 +897,110 @@ received! {
         /// Open questions and newest saves of later phases that this discards, as shown.
         closes: Vec<SeenRequest>,
         saves: Vec<SeenSave>,
+        /// The completed initiative that this opens again. Absent if its initiative is open or it
+        /// has none.
+        opens: Option<SeenInitiative>,
         note: String,
+    }
+
+    /// An initiative exactly as it was on screen.
+    struct SeenInitiative { id: Id, version: i64, }
+
+    struct NewInitiative {
+        request_id: RequestId,
+        name: String,
+        goal: String,
+        reached_when: String,
+        /// A day such as 2027-01-30.
+        wanted_by: Option<String>,
+    }
+
+    /// All of it replaces what was there.
+    struct ChangeInitiative {
+        request_id: RequestId,
+        version: i64,
+        name: String,
+        goal: String,
+        reached_when: String,
+        wanted_by: Option<String>,
+    }
+
+    /// The owner says that it is complete. This drops the tasks in `open` and stops their workers.
+    /// Everything comes from `Initiative.warning` as it was on screen.
+    struct Complete {
+        request_id: RequestId,
+        version: i64,
+        results: Vec<Id>,
+        open: Vec<SeenTask>,
+        unchecked: Vec<SeenTask>,
+        waited_for_by: Vec<Id>,
+    }
+
+    /// `WarnedTask.taskId` and its `state`.
+    struct SeenTask { task_id: Id, state: String, }
+
+    struct OpenInitiative { request_id: RequestId, version: i64, }
+
+    /// Tasks go only into an open initiative, and only out of an open one.
+    struct MoveTask {
+        request_id: RequestId,
+        /// The initiative on screen. Absent if the task had none.
+        was: Option<Id>,
+        /// Absent for none.
+        initiative_id: Option<Id>,
+    }
+
+    /// The whole plan beside the design. It replaces what was there.
+    struct SetPlan {
+        request_id: RequestId,
+        /// `Task.plan.version` on screen.
+        version: i64,
+        /// Absent if the change ships behind no flag.
+        flag: Option<String>,
+        waits: Vec<NewWait>,
+    }
+
+    struct NewWait {
+        on: Id,
+        step: StepKind,
+        /// The name of the phase, if `step` is one.
+        phase: Option<String>,
+        until: Point,
+        why: Option<String>,
+    }
+
+    /// The owner says by hand that a point of a task is reached, or not any more.
+    struct SayPoint {
+        request_id: RequestId,
+        /// The accepted result of the task's last phase.
+        result_id: Id,
+        flag: Option<String>,
+        /// The highest `Word.number` on screen, or 0.
+        newest: i64,
+        point: Point,
+        reached: bool,
+        note: Option<String>,
+    }
+
+    /// Nothing of the task can start until it is taken up again. Its work is kept.
+    struct DropTask {
+        request_id: RequestId,
+        /// The publication number on screen, or 0.
+        publication: i64,
+        /// The accepted result of the last phase, if every phase has one.
+        result_id: Option<Id>,
+        /// The workers this stops.
+        stops: Vec<SeenWorker>,
+        waited_for_by: Vec<Id>,
+        note: Option<String>,
+    }
+
+    struct TakeUpTask {
+        request_id: RequestId,
+        publication: i64,
+        result_id: Option<Id>,
+        /// The completed initiative that this opens again, if its initiative is one.
+        opens: Option<SeenInitiative>,
     }
 
     /// Adds one accepted result to the owner's repository.

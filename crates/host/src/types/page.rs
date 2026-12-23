@@ -88,7 +88,7 @@ fn only_a_1_writes_the_types() {
 
 #[test]
 fn the_page_has_the_types_of_the_host() {
-    // All numbers here are counts and small, so none loses digits in the page.
+    // All numbers here are counts or milliseconds, so none loses digits in the page.
     let cfg = Config::new().with_large_int("number");
     let mut all = [words(&cfg), sent(&cfg), received(&cfg)].concat();
     all.push(declared::<CheckCommand>(&cfg));

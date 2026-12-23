@@ -82,5 +82,17 @@
     "reach": "Its worktree",
     "starts": "balanced",
     "why": "It is signed out."
+  },
+  {
+    "asking": true,
+    "available": false,
+    "budget": "left",
+    "id": "codex",
+    "kind": "codex",
+    "name": "Codex",
+    "pays": "Your plan",
+    "reach": "Its worktree",
+    "starts": "ask",
+    "why": "Orchard is still asking this tool whether it is ready."
   }
 ]

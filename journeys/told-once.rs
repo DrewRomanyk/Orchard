@@ -113,6 +113,7 @@ impl Desk {
             revision: 1,
             newest: 1,
             publication: 0,
+            plan: 0,
             closes: &[],
             stops: &[],
             outdates: &[],
@@ -133,6 +134,7 @@ impl Desk {
         Order {
             account: "codex",
             publication,
+            plan: 0,
             policy: OPEN,
             reach: Reach::HostOnly,
         }
