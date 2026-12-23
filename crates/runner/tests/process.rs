@@ -149,6 +149,28 @@ fn alive(command: &str) -> bool {
         .any(|(stat, running)| !stat.starts_with('Z') && running.trim() == command)
 }
 
+/// When a process started, in the words that Orchard records.
+#[cfg(target_os = "linux")]
+fn started(pid: u32) -> String {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+    let ticks = stat.split_whitespace().nth(21).unwrap();
+    format!("{ticks} {}", boot.trim())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn started(pid: u32) -> String {
+    let output = Command::new("/bin/ps")
+        .args(["-p", &pid.to_string(), "-o", "lstart="])
+        .env_clear()
+        .env("LC_ALL", "C")
+        .env("TZ", "UTC")
+        .output()
+        .unwrap();
+    let started = String::from_utf8(output.stdout).unwrap();
+    started.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 #[test]
 fn a_finished_run_reports_what_it_did() {
     let stage = Stage::new();
@@ -254,15 +276,24 @@ fn an_agent_and_everything_below_it_has_limits() {
     let stage = Stage::new();
     let (adapter, mut launch) = stage.prepare("");
     launch.program = "/bin/sh".into();
-    let script = "sh -c 'ulimit -f; ulimit -u' > seen; ulimit -f unlimited && echo x > raised";
+    // The shell of Debian and Ubuntu calls the number of processes `-p`.
+    let script = "most() { ulimit $1 -u 2>/dev/null || ulimit $1 -p; }
+        (ulimit -S -f; ulimit -H -f; most -S; most -H) > seen
+        sh -c 'ulimit -f' >> seen
+        ulimit -f unlimited && echo x > raised";
     launch.args = vec!["-c".into(), script.into()];
     let waiting = Waiting::start(&guard()).unwrap();
     let (_run, events) = waiting.go(&launch, adapter.reader()).unwrap();
     rest(&events);
     let seen = fs::read_to_string(stage.path("work/seen")).unwrap();
     let limits: Vec<u64> = seen.lines().map(|l| l.parse().unwrap()).collect();
-    assert_eq!(limits[0] * 512, 8 << 30);
-    assert!(limits[1] < 10_000);
+    let [file, file_for_good, processes, processes_for_good, below] = limits[..] else {
+        panic!("{seen}")
+    };
+    assert_eq!(file * 512, 8 << 30);
+    assert_eq!((file_for_good, below), (file, file));
+    assert!(processes < 10_000);
+    assert_eq!(processes_for_good, processes);
     assert!(!stage.path("work/raised").exists());
 }
 
@@ -460,19 +491,10 @@ fn a_long_last_answer_is_read_to_its_end() {
 fn a_number_in_another_group_is_not_ours() {
     let mut stranger = Command::new("/bin/sleep").arg("60").spawn().unwrap();
     let pid = stranger.id();
-    let started = Command::new("/bin/ps")
-        .args(["-p", &pid.to_string(), "-o", "lstart="])
-        .env_clear()
-        .env("LC_ALL", "C")
-        .env("TZ", "UTC")
-        .output()
-        .unwrap();
-    let started = String::from_utf8_lossy(&started.stdout).into_owned();
-    let started: Vec<&str> = started.split_whitespace().collect();
-    // Same number, same second, but it does not lead a group of its own.
+    // Same number, same start, but it does not lead a group of its own.
     let recorded = Recorded {
         group: pid,
-        started: started.join(" "),
+        started: started(pid),
     };
     assert_eq!(recorded.state().unwrap(), State::Reused);
     stop_recorded(&recorded, &[], SECOND).unwrap();
@@ -550,14 +572,6 @@ fn what_an_earlier_try_saw_is_stopped_although_the_group_is_gone() {
         group: 0x3fff_fff0,
         started: "long ago".into(),
     };
-    let started = Command::new("/bin/ps")
-        .args(["-o", "lstart=", "-p", &id.to_string()])
-        .env("LC_ALL", "C")
-        .env("TZ", "UTC")
-        .output()
-        .unwrap();
-    let started = String::from_utf8(started.stdout).unwrap();
-    let words: Vec<_> = started.split_whitespace().collect();
     let seen = |started: &str| Seen {
         id,
         started: started.into(),
@@ -566,7 +580,7 @@ fn what_an_earlier_try_saw_is_stopped_although_the_group_is_gone() {
     let other = stop_recorded(&gone, &[seen("long ago")], SECOND).unwrap();
     assert!(other.confirmed);
     assert!(alive(&nap(7506)));
-    let stopped = stop_recorded(&gone, &[seen(&words.join(" "))], SECOND).unwrap();
+    let stopped = stop_recorded(&gone, &[seen(&started(id))], SECOND).unwrap();
     assert!(stopped.confirmed);
     assert!(!alive(&nap(7506)));
     reaper.join().unwrap().unwrap();
