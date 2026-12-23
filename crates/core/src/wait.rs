@@ -294,6 +294,25 @@ pub fn sentence<'a, Id: PartialEq>(
     Some(text)
 }
 
+/// When a step starts by itself. `after` is the phase before it, if that is not accepted yet.
+/// Such as: Implement starts by itself with Codex once “A” is merged.
+pub fn starts<'a, Id: PartialEq>(
+    step: &str,
+    account: &str,
+    after: Option<&str>,
+    holding: &[(&Wait<Id>, Reading)],
+    title: impl Fn(&Id) -> &'a str,
+) -> String {
+    let after = after.map(|phase| format!("{phase} is accepted"));
+    let parts = after.into_iter().chain(clause(holding, &title, |_| true));
+    let parts: Vec<_> = parts.collect();
+    let once = match parts.is_empty() {
+        true => String::new(),
+        false => format!(" once {}", and(&parts)),
+    };
+    format!("{step} starts by itself with {account}{once}.")
+}
+
 /// Such as “A” and “B” are merged. Of two points of one task it names the later one.
 fn clause<'a, Id: PartialEq>(
     holding: &[(&Wait<Id>, Reading)],
@@ -786,6 +805,24 @@ mod tests {
             };
             assert_eq!(Step::of(&dropped, 0), None);
         }
+    }
+
+    #[test]
+    fn a_step_says_when_it_starts_by_itself() {
+        let (a, b) = (Wait::on("A"), Wait::on("B"));
+        let both = [(&a, Reading::NotYet), (&b, Reading::Unknown)];
+        let says = |after: Option<&str>, holding: &[_]| {
+            starts("Verify", "Codex", after, holding, |id: &&'static str| *id)
+        };
+        assert_eq!(says(None, &[]), "Verify starts by itself with Codex.");
+        assert_eq!(
+            says(None, &both),
+            "Verify starts by itself with Codex once “A” and “B” are merged."
+        );
+        assert_eq!(
+            says(Some("Implement"), &both[..1]),
+            "Verify starts by itself with Codex once Implement is accepted and “A” is merged."
+        );
     }
 
     #[test]

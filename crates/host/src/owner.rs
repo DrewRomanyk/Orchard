@@ -149,6 +149,8 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/projects/{id}/lead/stop", stop_lead),
         tap!("/api/tasks/{id}/design", edit_design),
         tap!("/api/tasks/{id}/approve", approve),
+        tap!("/api/tasks/{id}/start-by-itself", start_by_itself),
+        tap!("/api/tasks/{id}/ask-first", ask_first),
         tap!("/api/tasks/{id}/checks", renew_checks),
         tap!("/api/phases/{id}/start", start),
         tap!("/api/phases/{id}/continue", resume),

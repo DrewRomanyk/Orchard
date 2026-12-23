@@ -382,3 +382,126 @@ fn a_merge_during_a_start_makes_its_commit_an_older_one() {
         orchard.try_tap(&path, &body).unwrap().0 == 200
     });
 }
+
+/// The owner approves once, for exactly what is on screen. Everything up to their next decision
+/// goes on without another tap.
+#[test]
+fn what_the_owner_approved_starts_one_after_the_other() {
+    let place = Place::new();
+    scripts(&place);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let [alarms, bells, chimes, doors] =
+        ["Alarms", "Bells", "Chimes", "Doors"].map(|title| orchard.add_task(&project, title));
+    waits_for(&orchard, &bells, &alarms);
+    waits_for(&orchard, &chimes, &alarms);
+    let by_itself = |task: &str, names: &[&str]| {
+        let shown = orchard.task(task);
+        let phases: Vec<_> = names
+            .iter()
+            .map(|name| &phase(&shown, name)["id"])
+            .collect();
+        json!({ "accountId": STAND_IN, "phaseIds": phases })
+    };
+    let approve = |task: &str, names: &[&str]| {
+        let approval = approval(&orchard.task(task));
+        let mut body = by_itself(task, names);
+        for part in ["publication", "newest", "plan"] {
+            body[part] = approval[part].clone();
+        }
+        (format!("/api/tasks/{task}/start-by-itself"), body)
+    };
+    let says = |task: &str| text(&orchard.task(task)["startsItself"]["says"]).to_owned();
+
+    // Nothing starts by itself on an account before the owner decided what it may spend.
+    let (path, body) = approve(&alarms, &["Implement"]);
+    let (_, why) = orchard.refused(&path, &body);
+    assert!(why.starts_with("Decide first what"), "{why}");
+    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    orchard.tap("/api/accounts/stand-in/budget", &budget);
+
+    let names = orchard.task(&alarms)["phases"].clone();
+    let names = names.as_array().unwrap().iter();
+    let names: Vec<_> = names.map(|phase| text(&phase["name"])).collect();
+    for (task, names) in [
+        (&bells, &names[..1]),
+        (&chimes, &names[..1]),
+        (&alarms, &names[..]),
+    ] {
+        let (path, body) = approve(task, names);
+        orchard.tap(&path, &body);
+    }
+    let waits = "Implement starts by itself with Stand-in once “Alarms” is merged.";
+    assert_eq!(says(&bells), waits);
+    for name in &names {
+        orchard.until_status(&alarms, name, "result");
+        orchard.accept(&alarms, name, true);
+    }
+    assert_eq!(orchard.task(&alarms)["startsItself"], Value::Null);
+
+    // Another design ends it. The approval of that design can say it again, and another wait ends
+    // that too.
+    let new = json!({ "text": format!("{DESIGN}\nMore.\n"), "after": 1 });
+    let shown = orchard.tap(&format!("/api/tasks/{chimes}/design"), &new);
+    assert_eq!(shown["startsItself"]["holds"], false);
+    let ended = |why: &str| format!("It does not start by itself any more, because {why}.");
+    assert_eq!(says(&chimes), ended("its design changed"));
+    let mut again = approval(&shown);
+    again["startsItself"] = by_itself(&chimes, &names[..1]);
+    let shown = orchard.tap(&format!("/api/tasks/{chimes}/approve"), &again);
+    assert_eq!(shown["startsItself"]["says"], waits);
+    waits_for(&orchard, &chimes, &bells);
+    assert_eq!(
+        says(&chimes),
+        ended("its flag or what it waits for changed")
+    );
+
+    // The merge is seen, also by another Host, and that starts the next task.
+    let branch = branch_of(&orchard, &place, &alarms);
+    orchard.stop();
+    place.git(&["merge", "--quiet", "--no-ff", "-m", "Alarms", &branch]);
+    let merged = place.git(&["rev-parse", "main"]);
+    let orchard = Orchard::start(&place);
+    let shown = orchard.until_status(&bells, "Implement", "result");
+    let run = &phase(&shown, "Implement")["run"];
+    assert_eq!(run["generation"], 1);
+    let base = &phase(&shown, "Implement")["baseCommit"];
+    assert_eq!(base, merged.trim(), "it has the code of the first one");
+    assert_eq!(
+        phase(&orchard.task(&chimes), "Implement")["run"],
+        Value::Null
+    );
+
+    // One that should start and cannot is a matter for the owner. Orchard tries again by itself.
+    let starts = |task: &str| {
+        let inbox = orchard.get("/api/inbox");
+        let items = inbox["items"].as_array().unwrap().iter();
+        let mut items = items.filter(|item| item["taskId"] == task && item["kind"] == "start");
+        items.next().map(|item| text(&item["detail"]).to_owned())
+    };
+    assert_eq!(starts(&doors).as_deref(), Some("Design r1 is approved."));
+    let away = place.path("away");
+    std::fs::rename(place.repo(), &away).unwrap();
+    let shown = orchard.task(&doors);
+    let body = json!({
+        "accountId": STAND_IN, "phaseIds": [phase(&shown, "Implement")["id"]], "publication": 1,
+        "newest": 1, "plan": 0,
+    });
+    let shown = orchard.tap(&format!("/api/tasks/{doors}/start-by-itself"), &body);
+    let number = &shown["startsItself"]["number"];
+    until("the owner reads why", || {
+        orchard.task(&doors)["startsItself"]["stuck"].is_string()
+    });
+    let stuck = orchard.task(&doors)["startsItself"]["stuck"].clone();
+    assert_eq!(starts(&doors).as_deref(), stuck.as_str());
+    std::fs::rename(&away, place.repo()).unwrap();
+    orchard.tap(
+        &format!("/api/tasks/{doors}/ask-first"),
+        &json!({ "number": number }),
+    );
+    let says = orchard.task(&doors)["startsItself"].clone();
+    assert_eq!(says["says"], ended("you took that back"));
+    let shown = orchard.tap(&format!("/api/tasks/{doors}/start-by-itself"), &body);
+    assert_eq!(shown["startsItself"]["holds"], true);
+    orchard.until_status(&doors, "Implement", "result");
+}

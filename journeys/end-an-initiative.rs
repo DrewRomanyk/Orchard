@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use desk::*;
 use orchard_core::{
-    handoff::Asker,
+    handoff::{Asker, Blocked},
     initiative::Standing,
     phase::Status,
     point::{Point, Source, Stage},
@@ -271,6 +271,7 @@ async fn a_dropped_task_stops_keeps_its_work_and_can_be_taken_up() -> Result<()>
         closes: &[],
         stops: &[],
         outdates: &[],
+        starts: None,
     };
     let approved = desk.store.approve(tap(), &task, approve).await?;
     assert_eq!(approved, Tapped::Refused(dropped()));
@@ -1087,6 +1088,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         closes: &[],
         stops: &[],
         outdates: std::slice::from_ref(&result),
+        starts: None,
     };
     let said = store.approve(tap(), &undecided, approve).await?;
     check("approve", said == Tapped::Refused(NO)).await?;
@@ -1108,6 +1110,15 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         .start(tap(), &of_half, "base", &[], &[], order)
         .await?;
     check("start", first == Tapped::Refused(NO)).await?;
+    let said = store
+        .start_approved("home", &of_asks, "base", order)
+        .await?;
+    let no = Refusal::Handoff(Blocked::AskOwner);
+    check("start_approved", said.unwrap_err() == no).await?;
+    let said = desk.by_itself(&undecided, &[1]).await?;
+    check("start_by_itself", said == Tapped::Refused(NO)).await?;
+    let said = store.ask_first(tap(), &undecided, 1).await?;
+    check("ask_first", said == Tapped::Refused(NO)).await?;
     let shown = Shown {
         generation: 1,
         base: "base",

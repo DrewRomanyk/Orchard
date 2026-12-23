@@ -9,12 +9,12 @@ use orchard_core::{Budget as Spending, handoff::Blocked, phase::Blocker, questio
 use orchard_runner::Commit;
 use orchard_store::{
     self as store, Approve, Choice, Completing, Decide, Dropping, LeadShown, NewPhase, Order, Plan,
-    ProjectView, Receiver, Refusal as No, Says, Settings, Shown, TakingUp, Tap, Tapped, TaskView,
-    Undoes,
+    ProjectView, Receiver, Refusal as No, Says, Settings, Shown, StartsByItself, TakingUp, Tap,
+    Tapped, TaskView, Undoes,
 };
 
 use super::{
-    Orchard, Reply, SPACE, blocking, brief, bundles, fault, nothing_here, places, plans,
+    Orchard, Reply, SPACE, blocking, brief, bundles, fault, lock, nothing_here, places, plans,
     projects::{check_new, real_folder, repository_of},
     runner,
     runs::Why,
@@ -56,7 +56,7 @@ pub fn outdated(what: &str) -> Refusal {
     Refusal::new(Problem::Outdated, format!("{what} Look at it again."))
 }
 
-fn refused(why: No) -> Refusal {
+pub(super) fn refused(why: No) -> Refusal {
     let (problem, words) = match why {
         No::Conflict => (
             Problem::Invalid,
@@ -214,6 +214,7 @@ impl Orchard {
                 .into_iter()
                 .collect(),
             kept: self.kept_folders().await?,
+            stuck: lock(&self.stuck).clone(),
         })
     }
 
@@ -244,7 +245,7 @@ impl Orchard {
     }
 
     /// The same with the phase's place among the others.
-    async fn phase_in_task(&self, phase: &str) -> Reply<(TaskView, usize)> {
+    pub(super) async fn phase_in_task(&self, phase: &str) -> Reply<(TaskView, usize)> {
         let view = self.task_view(&self.task_of(phase).await?).await?;
         let position = view.phases.iter().position(|p| p.id == phase);
         let position = position.ok_or_else(|| nothing_here("phase"))?;
@@ -262,7 +263,7 @@ impl Orchard {
     }
 
     /// Why this account cannot start anything, before anything else is tried.
-    async fn usable(&self, account: &str) -> Reply<store::AccountView> {
+    pub(super) async fn usable(&self, account: &str) -> Reply<store::AccountView> {
         let view = self.account(account).await?;
         match self.tools.why_not(account) {
             Some(why) => Err(Refusal::new(Problem::Blocked, why)),
@@ -270,7 +271,12 @@ impl Orchard {
         }
     }
 
-    fn order<'a>(&self, account: &'a store::AccountView, publication: i64, plan: i64) -> Order<'a> {
+    pub(super) fn order<'a>(
+        &self,
+        account: &'a store::AccountView,
+        publication: i64,
+        plan: i64,
+    ) -> Order<'a> {
         Order {
             account: &account.id,
             publication,
@@ -700,6 +706,13 @@ impl OwnerDesk for Orchard {
         let closes = seen(approval.closes);
         let stops = approval.stops.into_iter();
         let stops: Vec<_> = stops.map(|w| (w.phase_id, w.generation)).collect();
+        let starts = match &approval.starts_itself {
+            Some(starts) => Some(
+                self.by_itself(&starts.account_id, &starts.phase_ids)
+                    .await?,
+            ),
+            None => None,
+        };
         let shown = Approve {
             revision: approval.revision,
             newest: approval.newest,
@@ -708,6 +721,7 @@ impl OwnerDesk for Orchard {
             closes: &closes,
             stops: &stops,
             outdates: &approval.outdates,
+            starts,
         };
         if let Did::Now(published) = did(self.store.approve(tap, task, shown).await?)? {
             fault::point("approve recorded");
@@ -715,6 +729,28 @@ impl OwnerDesk for Orchard {
                 self.halt(worker, Why::NewDesign);
             }
         }
+        self.changed();
+        self.full_task(task).await
+    }
+
+    async fn start_by_itself(&self, owner: &str, task: &str, new: StartByItself) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let shown = StartsByItself {
+            starts: self.by_itself(&new.account_id, &new.phase_ids).await?,
+            publication: new.publication,
+            newest: new.newest,
+            plan: new.plan,
+        };
+        let tap = tap(owner, &new.request_id);
+        did(self.store.start_by_itself(tap, task, shown).await?)?;
+        self.changed();
+        self.full_task(task).await
+    }
+
+    async fn ask_first(&self, owner: &str, task: &str, ask: AskFirst) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &ask.request_id);
+        did(self.store.ask_first(tap, task, ask.number).await?)?;
         self.changed();
         self.full_task(task).await
     }

@@ -88,6 +88,15 @@ export type Approval = {
   /** The workers this stops, and the undecided results it makes outdated. */
   stops: Array<SeenWorker>,
   outdates: Array<string>,
+  /** With the same tap: these phases start by themselves from now on. */
+  startsItself?: ByItself,
+};
+
+/** Nothing of the task starts by itself any more. */
+export type AskFirst = {
+  requestId: string,
+  /** `StartsItself.number` on screen. */
+  number: number,
 };
 
 export type AskLead = {
@@ -131,6 +140,12 @@ export type Bundles = {
   /** These come first, because something is to be done about them. */
   refused: Array<Refused>,
   attached: Array<Bundle>,
+};
+
+/** Phases without a worker so far, and the account that they start on. */
+export type ByItself = {
+  accountId: string,
+  phaseIds: Array<string>,
 };
 
 /** All of it replaces what was there. */
@@ -1022,7 +1037,39 @@ export type Start = {
   waiting: Array<string>,
 };
 
+/** The same for a design that is approved already. It takes the place of an earlier one. */
+export type StartByItself = {
+  requestId: string,
+  accountId: string,
+  phaseIds: Array<string>,
+  publication: number,
+  /** The newest revision on screen. */
+  newest: number,
+  /** `Task.plan.version` on screen. */
+  plan: number,
+};
+
 export type Starts = "ask" | "balanced";
+
+/**
+ * Phases that start without another tap, once each. It ends if the design, the flag, the
+ * waits or the account change, or if the task is dropped.
+ */
+export type StartsItself = {
+  /** Send it back with Ask me first. */
+  number: number,
+  accountId: string,
+  /** Those that had no worker yet. */
+  phaseIds: Array<string>,
+  by: string,
+  at: string,
+  /** False once it ended. `says` then has the reason. */
+  holds: boolean,
+  /** When the next of them starts, in a sentence. */
+  says: string,
+  /** It should have started and could not, in a sentence. Orchard tries again. */
+  stuck?: string,
+};
 
 /** What of a task waits. `merging` can wait only in words, because the owner merges. */
 export type StepKind = "designing" | "phase" | "merging";
@@ -1065,6 +1112,8 @@ export type Task = {
   phaseDetails: Array<Phase>,
   requests: Array<HelpRequest>,
   plan: TaskPlan,
+  /** What the owner approved to start by itself. Absent once all of it has started. */
+  startsItself?: StartsItself,
   id: string,
   projectId: string,
   title: string,

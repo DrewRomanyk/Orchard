@@ -1,3 +1,4 @@
+pub mod beforehand;
 #[cfg(test)]
 mod cases;
 pub mod delivery;
@@ -71,6 +72,8 @@ pub enum Trigger {
     ChosenComment,
     /// A worker asked its project's Lead something.
     LeadQuestion,
+    /// The owner approved this start beforehand, with the account. See [`beforehand`].
+    ApprovedStart,
 }
 
 /// From strictest to loosest, so the smaller of two answers is the one that holds.
@@ -130,9 +133,12 @@ impl RoutePolicy {
             {
                 Disposition::Inbox
             }
+            // The last one is the owner's own request too, only earlier. So Ask me does not count
+            // for it, and a Claude plan takes it as well.
             (
                 _,
                 Trigger::OwnerRequest
+                | Trigger::ApprovedStart
                 | Trigger::Replacement
                 | Trigger::ChosenComment
                 | Trigger::LeadQuestion,
@@ -195,6 +201,23 @@ mod tests {
             let key = ExecutionRoute::Managed { allow_automatic };
             assert!(!asks(key, true));
             assert!(asks(key, false), "Ask me also covers an API key");
+        }
+    }
+
+    #[test]
+    fn what_the_owner_approved_starts_on_every_plan_but_not_without_a_budget() {
+        let on = |plan, budget| {
+            let policy = RoutePolicy {
+                balanced: false,
+                budget,
+                ..allowed(ExecutionRoute::PersonalSubscription(plan))
+            };
+            policy.evaluate(Trigger::ApprovedStart)
+        };
+        for plan in PLANS {
+            assert_eq!(on(plan, Budget::Left), Disposition::EligibleForDispatch);
+            assert_eq!(on(plan, Budget::NotSet), Disposition::Inbox);
+            assert_eq!(on(plan, Budget::Spent), Disposition::Block);
         }
     }
 

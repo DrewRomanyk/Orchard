@@ -367,6 +367,7 @@ impl Team {
             closes,
             stops: &screen.stops,
             outdates: &screen.outdates,
+            starts: None,
         };
         self.one.approve(tap, task, shown).await
     }
@@ -826,6 +827,7 @@ async fn an_answer_and_an_approval_at_once_leave_one_of_them() -> Result<()> {
             closes: &closes,
             stops: &[],
             outdates: &[],
+            starts: None,
         };
         let answer = team
             .one
@@ -984,6 +986,7 @@ async fn an_approval_stops_work_and_outdates_results_and_leaves_finished_phases(
         closes: &[],
         stops: &[(review.clone(), 1)],
         outdates: &[],
+        starts: None,
     };
     let published = team.one.approve(named("p"), &team.task, shown).await?;
     assert_eq!(done(published).fenced, std::slice::from_ref(&reviewer));
@@ -1984,6 +1987,7 @@ async fn a_crash_during_a_tap_leaves_the_whole_change_or_none_of_it() -> Result<
                 closes: &[],
                 stops: &[(phase.into(), 1)],
                 outdates: &[],
+                starts: None,
             };
             let request = format!("approve {task}");
             Ok(once(host.approve(named(&request), task, shown).await?))
@@ -3800,6 +3804,7 @@ async fn an_approval_stops_and_outdates_only_what_was_on_screen() -> Result<()> 
             closes: &screen.closes,
             stops: &screen.stops,
             outdates: &screen.outdates,
+            starts: None,
         };
         team.one.approve(tap(), &team.task, shown).await
     };
@@ -3840,6 +3845,7 @@ async fn an_approval_stops_and_outdates_only_what_was_on_screen() -> Result<()> 
         closes: &[],
         stops: &[],
         outdates: &[],
+        starts: None,
     };
     done(team.one.approve(tap(), &team.task, again).await?);
     done(team.one.note_now(tap(), build, "Hm", 3, None).await?);

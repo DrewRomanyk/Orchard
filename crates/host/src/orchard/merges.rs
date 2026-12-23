@@ -12,7 +12,7 @@ use super::{Orchard, Reply, SPACE, lock, runner};
 use crate::types::{Problem, Refusal};
 
 /// How long a start waits for all the repositories that it asks.
-const PATIENCE: Duration = Duration::from_secs(10);
+pub(super) const PATIENCE: Duration = Duration::from_secs(10);
 
 /// The results that were looked for in one commit of the base branch. The answer about them cannot
 /// change until the branch does.
@@ -56,12 +56,7 @@ impl Orchard {
         for (name, look) in looks.collect::<Vec<_>>() {
             // It goes on without us, and the next try may find it done.
             if timeout_at(until, look).await.is_err() {
-                let why = format!(
-                    "The repository of {name} did not answer within {} seconds, so nobody knows \
-                     what is merged there. Nothing was started. Try again in a moment.",
-                    PATIENCE.as_secs()
-                );
-                return Err(Refusal::new(Problem::Blocked, why));
+                return Err(no_answer(&name));
             }
         }
         Ok(())
@@ -158,4 +153,13 @@ impl Orchard {
         }
         Ok(())
     }
+}
+
+pub(super) fn no_answer(project: &str) -> Refusal {
+    let why = format!(
+        "The repository of {project} did not answer within {} seconds, so nobody knows what is \
+         merged there. Nothing was started. Try again in a moment.",
+        PATIENCE.as_secs()
+    );
+    Refusal::new(Problem::Blocked, why)
 }

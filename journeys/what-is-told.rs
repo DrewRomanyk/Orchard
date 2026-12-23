@@ -1518,7 +1518,18 @@ finish
     let edit = json!({ "text": "## Scope\n\nBells.\n", "after": 1 });
     let task = taps.tap("POST /api/tasks/:id/design", &path, &edit);
     let path = format!("/api/tasks/{id}/approve");
-    taps.tap("POST /api/tasks/:id/approve", &path, &approval(&task));
+    let task = taps.tap("POST /api/tasks/:id/approve", &path, &approval(&task));
+    // A later phase, so nothing starts yet.
+    let shown = approval(&task);
+    let starts = json!({
+        "accountId": STAND_IN, "phaseIds": [task["phaseDetails"][1]["id"]],
+        "publication": shown["publication"], "newest": shown["newest"], "plan": shown["plan"],
+    });
+    let path = format!("/api/tasks/{id}/start-by-itself");
+    let task = taps.tap("POST /api/tasks/:id/start-by-itself", &path, &starts);
+    let ask = json!({ "number": task["startsItself"]["number"] });
+    let path = format!("/api/tasks/{id}/ask-first");
+    taps.tap("POST /api/tasks/:id/ask-first", &path, &ask);
     let path = format!("{project}/settings");
     taps.tap("POST /api/projects/:id/settings", &path, &settings);
     let path = format!("/api/tasks/{id}/checks");

@@ -245,6 +245,28 @@ sent! {
         phase_details: Vec<Phase>,
         requests: Vec<HelpRequest>,
         plan: TaskPlan,
+        ;
+        /// What the owner approved to start by itself. Absent once all of it has started.
+        starts_itself: StartsItself,
+    }
+
+    /// Phases that start without another tap, once each. It ends if the design, the flag, the
+    /// waits or the account change, or if the task is dropped.
+    struct StartsItself {
+        /// Send it back with Ask me first.
+        number: i64,
+        account_id: Id,
+        /// Those that had no worker yet.
+        phase_ids: Vec<Id>,
+        by: String,
+        at: String,
+        /// False once it ended. `says` then has the reason.
+        holds: bool,
+        /// When the next of them starts, in a sentence.
+        says: String,
+        ;
+        /// It should have started and could not, in a sentence. Orchard tries again.
+        stuck: String,
     }
 
     /// What the plan says beside the design, and what is known about the task's own points.
@@ -912,6 +934,30 @@ received! {
         /// The workers this stops, and the undecided results it makes outdated.
         stops: Vec<SeenWorker>,
         outdates: Vec<Id>,
+        /// With the same tap: these phases start by themselves from now on.
+        starts_itself: Option<ByItself>,
+    }
+
+    /// Phases without a worker so far, and the account that they start on.
+    struct ByItself { account_id: Id, phase_ids: Vec<Id>, }
+
+    /// The same for a design that is approved already. It takes the place of an earlier one.
+    struct StartByItself {
+        request_id: RequestId,
+        account_id: Id,
+        phase_ids: Vec<Id>,
+        publication: i64,
+        /// The newest revision on screen.
+        newest: i64,
+        /// `Task.plan.version` on screen.
+        plan: i64,
+    }
+
+    /// Nothing of the task starts by itself any more.
+    struct AskFirst {
+        request_id: RequestId,
+        /// `StartsItself.number` on screen.
+        number: i64,
     }
 
     /// A question exactly as it was on screen.

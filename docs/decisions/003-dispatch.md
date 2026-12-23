@@ -15,7 +15,7 @@ Use council only when requested for a consequential decision. Separate independe
 
 ## Who can start work automatically
 
-Accepted by Drew on 2026-12-21. This covers two things only: sending PR comments and reviews to an agent, and one automatic revive of a failed worker. Every other incoming or chained request still follows rules 3 and 4.
+Accepted by Drew on 2026-12-21. This covers two things only: sending PR comments and reviews to an agent, and one automatic revive of a failed worker. What was accepted later is below. Every other incoming or chained request still follows rules 3 and 4.
 
 | Account doing the work | Default | Can the owner change it? |
 |---|---|---|
@@ -48,6 +48,21 @@ A Lead that the owner started may start any workers for its project, including C
 **Accepted by Drew on 2026-12-23. Not built yet, see [issue 95](https://github.com/DrewRomanyk/Orchard/issues/95).**
 
 When the owner approves a task, alone or in a Lead's list, the approval says when it starts and on which account, for example "Starts by itself with Claude when 'Save the plan' is merged". That tap is the approval, also for a Claude subscription. It ends if the design, the account or the waits change, if the task is dropped, or if the owner takes it back. It does not cover a restart after a failure.
+
+### What the owner approved beforehand
+
+**Accepted by Drew on 2026-12-23, see [issue 95](https://github.com/DrewRomanyk/Orchard/issues/95).**
+
+The owner can approve that phases of a task start by themselves, with the approval of its design or later. The approval says when it starts and on which account, such as: “Implement starts by itself with Claude once “Save the plan” is merged.” Then nobody is asked again. This holds on every plan, also on a Claude subscription, because the owner asked for exactly this work beforehand.
+
+- **It holds for** the phases that it names, on the account that it names, once each. None of them had a worker before.
+- **It ends** if the design, the account or what the task waits for changes, if the task is dropped, or if the owner takes it back. A stricter wait ends it too. The page says why, and the owner is asked again. Whatever runs already goes on.
+- **It does not cover** a restart after a failure, a question that was answered, a comment from somebody else, or sorting what comes in. On a Claude subscription these still ask.
+- **Money comes first.** Without a budget or No limit, nothing starts by itself.
+- **It starts like a tap on Start.** The base branch and the merges are read again right before. If that fails, the owner reads why, and Orchard tries again every minute.
+- **Not built yet:** one tap for a whole list of tasks, and the Lead's tool that proposes such a list. When plugins run agents, a run through one that cannot prove that nothing is left needs its own tap at first.
+
+`core` has the rule in [beforehand](../../crates/core/src/beforehand.rs) and as the trigger `ApprovedStart`.
 
 ### A question may start the project Lead
 

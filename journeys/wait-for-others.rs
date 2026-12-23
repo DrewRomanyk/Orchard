@@ -8,13 +8,15 @@ use std::collections::BTreeMap;
 
 use desk::*;
 use orchard_core::{
+    AccountKind, Budget,
+    handoff::Blocked,
     phase::{Blocker, Status},
     point::{NotTheirs, Point, Reading, Source, Stage},
     wait::{Refused, Step, Wait},
 };
 use orchard_store::{
-    Ending, Impossible, LeadShown, LeadStarted, NewWait, Plan, Planned, Progress, Refusal, Report,
-    Saving, Says, Speaker, Store, Taken, Tapped, TaskSummary, WaitView, Worker,
+    Ending, Impossible, LeadShown, LeadStarted, NO_RESET, NewWait, Order, Plan, Planned, Progress,
+    Refusal, Report, Saving, Says, Speaker, Store, Taken, Tapped, TaskSummary, WaitView, Worker,
 };
 use serde_json::Value;
 use sqlx::Result;
@@ -200,6 +202,170 @@ async fn a_merge_that_only_the_owner_knows_is_marked_for_whoever_builds_on_it() 
 }
 
 /// Such as a command that only reads, or a second Host that finds the first one and ends.
+/// Two tasks from one list, and nobody taps in between except to accept.
+#[tokio::test]
+async fn what_the_owner_approved_starts_by_itself_and_only_once() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (a, b) = (desk.ready("A").await?, desk.ready("B").await?);
+    done(desk.set(&b, None, &[on(&a)]).await?.unwrap());
+    done(desk.by_itself(&a, &[0, 1, 2]).await?);
+    done(desk.by_itself(&b, &[0]).await?);
+    let says = async |task: &str| -> Result<Option<String>> {
+        Ok(desk.plan(task).await?.starts.map(|one| one.says))
+    };
+    let words = "Implement starts by itself with Codex once “A” is merged.";
+    assert_eq!(says(&b).await?.as_deref(), Some(words));
+    for name in PHASES {
+        let mut started = desk.start_approved().await?;
+        let (phase, handed) = started.pop().unwrap();
+        assert_eq!((&*phase, started.len()), (name, 0));
+        assert!(desk.start_approved().await?.is_empty(), "it runs already");
+        desk.finish(&handed).await?;
+    }
+    assert_eq!(says(&a).await?, None, "all of it has started");
+    assert!(
+        desk.start_approved().await?.is_empty(),
+        "nobody saw a merge"
+    );
+    desk.merged(&a, true).await?;
+    let (phase, handed) = desk.start_approved().await?.pop().unwrap();
+    assert_eq!(phase, "Implement");
+
+    // It ended badly. That was the one start.
+    desk.store.fence(&handed.worker).await?;
+    desk.store.confirm_stopped(&handed.worker).await?;
+    assert!(desk.start_approved().await?.is_empty());
+    assert_eq!(
+        desk.by_itself(&b, &[0]).await?,
+        Tapped::Refused(Refusal::Outdated),
+        "a phase that had a worker needs the owner"
+    );
+    Ok(())
+}
+
+/// Most tools do not say when their limit is over. It holds all the same, for an hour.
+#[tokio::test]
+async fn nothing_starts_by_itself_on_an_account_at_its_limit() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (runs, next) = (desk.ready("Runs").await?, desk.ready("Next").await?);
+    done(desk.by_itself(&next, &[0]).await?);
+    let worker = done(desk.start(&runs, 0).await?).worker;
+    desk.store.lease(&worker, order().policy).await?;
+    let before = desk.store.to_start("home").await?;
+    assert!(!before[0].limited);
+    let limit = Some(NO_RESET);
+    desk.store
+        .end_run(&worker, Ending::Failed, "Limit.", limit)
+        .await?;
+    desk.store.confirm_stopped(&worker).await?;
+    let one = desk.store.to_start("home").await?.remove(0);
+    assert_eq!((&one.task, one.limited), (&next, true));
+    // Also for a Host that asked before the limit was known.
+    let late = desk
+        .store
+        .start_approved("home", &one.phase, "base", order());
+    let no = Refusal::Handoff(Blocked::Denied);
+    assert_eq!(late.await?.unwrap_err(), no);
+    let hour = "UPDATE runs SET ended_at='2026-01-01T00:00:00Z'";
+    sqlx::query(hour).execute(&desk.raw).await?;
+    assert_eq!(desk.start_approved().await?.len(), 1);
+    Ok(())
+}
+
+/// Whatever changes, the owner is asked again and reads why.
+#[tokio::test]
+async fn a_change_ends_what_would_start_by_itself() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let claude = AccountKind::Claude;
+    store
+        .save_account("home", "other", "Claude", claude)
+        .await?;
+    let first = desk.ready("First").await?;
+    desk.accept_all(&first).await?;
+    desk.merged(&first, true).await?;
+    let mut tasks = Vec::new();
+    for title in [
+        "Taken back",
+        "Dropped",
+        "Design",
+        "Waits",
+        "Account",
+        "Stays",
+    ] {
+        let task = desk.ready(title).await?;
+        let positions: &[usize] = if title == "Account" { &[0, 1] } else { &[0] };
+        let number = done(desk.by_itself(&task, positions).await?);
+        tasks.push((task, number));
+    }
+    assert_eq!(store.to_start("home").await?.len(), 6);
+
+    let [taken_back, dropped, design, waits, account, stays] = &tasks[..] else {
+        unreachable!()
+    };
+    let old = store
+        .ask_first(tap(), &taken_back.0, taken_back.1 + 100)
+        .await?;
+    assert_eq!(old, Tapped::Refused(Refusal::Outdated));
+    done(store.ask_first(tap(), &taken_back.0, taken_back.1).await?);
+    desk.drop(&dropped.0).await?;
+    desk.take_up(&dropped.0).await?;
+    done(store.revise(tap(), &design.0, "Another", 1).await?);
+    // Also a wait that is over already.
+    done(desk.set(&waits.0, None, &[on(&first)]).await?.unwrap());
+    let phase = desk.phases(&account.0).await?.remove(0).0;
+    let elsewhere = Order {
+        account: "other",
+        ..order()
+    };
+    done(
+        store
+            .start(tap(), &phase, "base", &[], &[], elsewhere)
+            .await?,
+    );
+
+    let left = store.to_start("home").await?;
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].task, stays.0);
+    let why = [
+        (taken_back, "you took that back"),
+        (dropped, "it was dropped"),
+        (design, "its design changed"),
+        (waits, "its flag or what it waits for changed"),
+        (account, "a phase started on another account"),
+    ];
+    for ((task, _), why) in why {
+        let starts = desk.plan(task).await?.starts.unwrap();
+        let says = format!("It does not start by itself any more, because {why}.");
+        assert_eq!((starts.ended.is_some(), starts.says), (true, says));
+        // A Host that had asked a moment before gets nothing either.
+        let phase = desk.phases(task).await?.remove(0).0;
+        let plan = desk.plan(task).await?.version;
+        let order = Order { plan, ..order() };
+        let late = store.start_approved("home", &phase, "base", order).await?;
+        assert_eq!(late.unwrap_err(), Refusal::Handoff(Blocked::AskOwner));
+    }
+
+    // Nor does anything start on another account, or on one without a decision about money.
+    let phase = &left[0].phase;
+    let late = store
+        .start_approved("home", phase, "base", elsewhere)
+        .await?;
+    assert_eq!(late.unwrap_err(), Refusal::Handoff(Blocked::AskOwner));
+    let mut order = order();
+    order.policy.budget = Budget::NotSet;
+    let late = store.start_approved("home", phase, "base", order).await?;
+    assert_eq!(late.unwrap_err(), Refusal::Handoff(Blocked::Denied));
+    assert_eq!(desk.start_approved().await?.len(), 1);
+
+    // The owner says it again, and that counts.
+    let plan = desk.plan(&waits.0).await?.version;
+    assert!(plan > 0);
+    done(desk.by_itself(&waits.0, &[0]).await?);
+    assert_eq!(desk.start_approved().await?.len(), 1);
+    Ok(())
+}
+
 #[tokio::test]
 async fn another_program_that_opens_the_data_changes_nothing() -> Result<()> {
     let desk = Desk::open().await?;

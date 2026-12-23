@@ -5,6 +5,7 @@
 //! right after it is done, always in an order that [`repair`] can finish after a crash.
 
 mod accounts;
+mod beforehand;
 mod brief;
 mod bundles;
 mod checks;
@@ -101,6 +102,10 @@ pub struct Parts {
     reading_head: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// A tap and the sweep take turns, so that one result gets one branch.
     giving: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Why a phase that should start by itself does not, by phase, with its task.
+    stuck: Mutex<BTreeMap<String, (String, String)>>,
+    /// Something changed, so a phase may start by itself now.
+    maybe_free: Notify,
     /// Set once the Host listens.
     outside: OnceLock<Outside>,
     news: Notify,
@@ -208,6 +213,8 @@ impl Orchard {
             copies: tokio::sync::Mutex::default(),
             reading_head: Mutex::default(),
             giving: Mutex::default(),
+            stuck: Mutex::default(),
+            maybe_free: Notify::new(),
             outside: OnceLock::new(),
             news: Notify::new(),
             work: watch::Sender::new(()),
@@ -224,6 +231,7 @@ impl Orchard {
         let cursor = self.store.changes(SPACE, None).await?.cursor;
         self.spawn(|orchard| orchard.tell(cursor));
         self.spawn(Self::look_after);
+        self.spawn(Self::start_what_is_approved);
         self.spawn(|orchard| async move { orchard.ask_tools().await });
         for project in self.store.projects(SPACE).await? {
             self.check(&project.id);
@@ -281,6 +289,7 @@ impl Orchard {
                 continue;
             }
             cursor = changes.cursor;
+            self.maybe_free.notify_one();
             let nothing = changes.tasks.is_empty() && changes.projects.is_empty();
             // Two empty lists mean everything, so an empty change must not be sent.
             if changes.everything {

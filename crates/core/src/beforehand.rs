@@ -1,0 +1,77 @@
+//! The owner approves beforehand that phases of a task start by themselves. See decision 003.
+//!
+//! It is for what was on screen: the design, the account and what the task waits for. If one of
+//! these changes, the owner is asked again. It holds for the first worker of each phase that it
+//! names, and for nothing after that.
+
+/// What happened since the owner approved it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Since {
+    pub taken_back: bool,
+    /// Also if the task was taken up again.
+    pub dropped: bool,
+    /// Another approval, or a revision that nobody has approved yet.
+    pub design: bool,
+    /// The waits or the flag, also if they got stricter.
+    pub waits: bool,
+    /// A phase of the task got a worker on another account.
+    pub account: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    TakenBack,
+    Dropped,
+    Design,
+    Waits,
+    Account,
+}
+
+impl Ended {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::TakenBack => "you took that back",
+            Self::Dropped => "it was dropped",
+            Self::Design => "its design changed",
+            Self::Waits => "its flag or what it waits for changed",
+            Self::Account => "a phase started on another account",
+        }
+    }
+}
+
+/// Why it does not hold any more. `None` if it does.
+pub fn ended(since: Since) -> Option<Ended> {
+    let reasons = [
+        (since.taken_back, Ended::TakenBack),
+        (since.dropped, Ended::Dropped),
+        (since.design, Ended::Design),
+        (since.waits, Ended::Waits),
+        (since.account, Ended::Account),
+    ];
+    let first = reasons.into_iter().find(|(is, _)| *is);
+    first.map(|(_, why)| why)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_change_alone_ends_it() {
+        assert_eq!(ended(Since::default()), None);
+        let of = |place| Since {
+            taken_back: place == 0,
+            dropped: place == 1,
+            design: place == 2,
+            waits: place == 3,
+            account: place == 4,
+        };
+        use Ended::{Account, Design, Dropped, TakenBack, Waits};
+        for (place, why) in [TakenBack, Dropped, Design, Waits, Account]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(ended(of(place)), Some(why));
+        }
+    }
+}
