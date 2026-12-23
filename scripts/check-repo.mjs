@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { basename, dirname, join, posix, resolve } from "node:path";
+import { EVERY_SPEC, whatToCheck } from "./what-to-check.mjs";
 
 const read = (path) => readFileSync(path, "utf8").replaceAll("\r\n", "\n");
 
@@ -133,7 +134,36 @@ function checkCommands() {
   assert.deepEqual(told, given, skill + " and " + page + " have to name the same checks");
 }
 
+// `check.mjs --changed` must never leave out what a change can break.
+function checkChoice() {
+  const uses = { ...REVIEWED, "orchard-core": [], "orchard-runner": [] };
+  const all = Object.keys(uses).sort();
+  const some = (...names) => names.map(name => "orchard-" + name);
+  const browser = readdirSync("web/tests/browser").filter(name => name.endsWith(".spec.ts"));
+  assert.deepEqual([...browser.map(name => name.split(".")[0]), "host"].sort(), EVERY_SPEC.toSorted());
+  for (const [files, rust, others, specs] of [
+    [[], [], []],
+    [["README.md", "docs/handoff.md", "web/AGENTS.md"], [], []],
+    [["docs/decisions/005-join.md"], some("host"), []],
+    [["crates/store/src/host.sql"], some("host", "store"), []],
+    [["crates/core/src/cases.rs"], some("core", "host", "packs", "store"), []],
+    [["crates/runner/src/run.rs", "journeys/taps.rs"], some("host", "runner", "store"), ["killed"]],
+    [["contracts/waits/cases.json"], all, ["contracts"]],
+    [["packs/orchard/skills/project-lead/SKILL.md"], some("host", "packs"), ["contracts", "pack"]],
+    [["web/src/frame/find.ts"], [], ["web"], ["reads", "routes", "search", "sidebar", "work"]],
+    [["web/src/api/generated.ts"], some("host"), ["web"], EVERY_SPEC],
+    ...["Cargo.lock", "mise.toml", "scripts/check.mjs", "web/package.json", "new/thing.txt"]
+      .map(file => [["README.md", file], all, ["contracts", "killed", "pack", "web"], EVERY_SPEC]),
+  ]) {
+    const need = whatToCheck(files, uses);
+    assert.deepEqual(need.rust, rust, files.join());
+    assert.deepEqual(["contracts", "killed", "pack", "web"].filter(name => need[name]), others, files.join());
+    if (specs) assert.deepEqual(need.browser, specs.toSorted(), files.join());
+  }
+}
+
 checkSkills();
+checkChoice();
 checkCommands();
 checkBoundaries();
 checkDocs();

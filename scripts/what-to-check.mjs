@@ -1,0 +1,65 @@
+// Says which checks a list of changed files needs. Whatever it does not know needs all of them.
+// The rows are tried in order, and the first that fits a file counts.
+
+export const EVERY_SPEC = ["components", "decisions", "journey", "large", "reads", "routes", "search",
+  "settings", "sidebar", "told", "work", "host"];
+/**
+ * `rust` names crates. Those that depend on them are added. `browser` names files of web/tests.
+ * `killed` is for `killed-host`, which by far takes the longest. So it only
+ * runs for what it is about: the runner and the Host.
+ */
+const TABLE = [
+  // Rust tests read these pages.
+  [/^docs\/decisions\/005-join\.md$/, { rust: ["orchard-host"] }],
+  [/^contracts\//, { contracts: true, rust: ["orchard-core", "orchard-runner"] }],
+  [/^packs\//, { contracts: true, pack: true, rust: ["orchard-packs"] }],
+  [/^extensions\/.*\//, { contracts: true, killed: true, rust: ["orchard-packs", "orchard-runner"] }],
+  // `check-repo.mjs` looks at every page, and it always runs.
+  [/^docs\/|^([^/]+\/)?[^/]+\.md$|^crates\/[^/]+\/[^/]+\.md$/, {}],
+
+  [/^crates\/host\//, { killed: true, rust: ["orchard-host"], browser: ["host"] }],
+  [/^crates\/runner\//, { killed: true, rust: ["orchard-runner"] }],
+  [/^crates\/(core|packs|store)\//, ([, name]) => ({ rust: ["orchard-" + name] })],
+  // The other crates have their own journeys, and the Host has the rest.
+  [/^journeys\//, { killed: true, rust: ["orchard-store", "orchard-host"] }],
+
+  [/^scripts\/(check-contracts\.py(\.lock)?|(bundle|runner)_\w+\.py)$/, { contracts: true }],
+  [/^scripts\/pack-engineering\.py$/, { pack: true }],
+  [/^scripts\/check-repo\.mjs$/, {}],
+
+  [/^web\/tests\/browser\/([\w-]+)\.spec\.ts$/, ([, name]) => ({ web: true, browser: [name] })],
+  [/^web\/tests\/host\//, { web: true, browser: ["host"] }],
+  [/^web\/tests\/unit\//, { web: true }],
+  [/^web\/(src\/)?components\//, { web: true, browser: ["components", "search", "settings", "sidebar"] }],
+  [/^web\/src\/frame\//, { web: true, browser: ["reads", "routes", "search", "sidebar", "work"] }],
+  [/^web\/src\/screens\//, { web: true, browser: EVERY_SPEC.filter(name => !["components", "search", "sidebar"].includes(name)) }],
+  // The Host's tests compare these with its own types and answers.
+  [/^web\/src\/api\//, { web: true, rust: ["orchard-host"], browser: EVERY_SPEC }],
+  [/^web\/(src|mock|tests)\//, { web: true, browser: EVERY_SPEC }],
+];
+
+/** `uses` maps each crate to the crates of the workspace that it depends on. */
+export function whatToCheck(files, uses) {
+  const need = { unknown: [], contracts: false, pack: false, web: false, killed: false, rust: new Set(), browser: new Set() };
+  for (const file of files) {
+    const [pattern, says] = TABLE.find(([pattern]) => pattern.test(file)) ?? [];
+    if (!pattern) {
+      need.unknown.push(file);
+      continue;
+    }
+    const { rust = [], browser = [], ...others } = typeof says === "function" ? says(file.match(pattern)) : says;
+    Object.assign(need, others);
+    rust.forEach(name => need.rust.add(name));
+    browser.forEach(name => need.browser.add(name));
+  }
+  if (need.unknown.length > 0) {
+    need.contracts = need.pack = need.web = need.killed = true;
+    need.rust = new Set(Object.keys(uses));
+    need.browser = new Set(EVERY_SPEC);
+  }
+  // A set also visits what is added on the way.
+  for (const name of need.rust) {
+    for (const other in uses) if (uses[other].includes(name)) need.rust.add(other);
+  }
+  return { ...need, rust: [...need.rust].sort(), browser: [...need.browser].sort() };
+}
