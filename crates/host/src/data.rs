@@ -8,7 +8,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::HostKey;
+use crate::{
+    Door, HostKey,
+    link::{self, Links},
+};
+pub(crate) use private::{open_file, open_lock, replace};
 
 /// A program that a Host was just starting when it died is still a copy of it for a moment, and
 /// holds the lock too. That is not another Orchard.
@@ -48,8 +52,7 @@ impl DataFolder {
         outside_repositories(&path)?;
         let path = path.canonicalize()?;
         let lock = private::open_lock(&path.join("host.lock"))?;
-        private::check(&path, &fs::metadata(&path)?)?;
-        private::check(&path.join("host.lock"), &lock.metadata()?)?;
+        only_ours(&path, &lock)?;
         let patience = Instant::now() + LEFT_BEHIND;
         while let Err(error) = lock.try_lock() {
             match error {
@@ -88,9 +91,43 @@ impl DataFolder {
         Ok(key)
     }
 
+    /// Lets links in from other terminals of the same person, and says whether it does. See
+    /// [`crate::link`]. Not in a temporary folder, where the worker of another Orchard could leave
+    /// a code of its own.
+    pub fn accept_links(&self, door: &Door, port: u16) -> io::Result<bool> {
+        if temporary_around(&self.path).is_some() {
+            return Ok(false);
+        }
+        door.also_accept(Links::announce(&self.path.join("private"), port)?);
+        Ok(true)
+    }
+
+    /// Before the Host has its port and before it gives the port up. Only after
+    /// [`DataFolder::host_key`], which looks whether the private folder is one.
+    pub fn forget_links(&self) {
+        link::forget(&self.path.join("private"));
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
+}
+
+/// The temporary folder that this place is in, if any. Some tools leave those open to the commands
+/// of their workers, whichever Orchard started them.
+pub(crate) fn temporary_around(place: &Path) -> Option<PathBuf> {
+    let mut all = vec!["/tmp".into(), "/var/tmp".into(), env::temp_dir()];
+    if cfg!(target_os = "macos") {
+        // Everyone's own one is in here, also if `TMPDIR` names another.
+        all.push("/private/var/folders".into());
+    }
+    let place = place.canonicalize().unwrap_or_else(|_| place.into());
+    let around: Vec<_> = place.ancestors().flat_map(fs::metadata).collect();
+    // Not by name, because a Mac has more than one real path to the same folder.
+    let is_around = |folder: &PathBuf| {
+        fs::metadata(folder).is_ok_and(|one| around.iter().any(|a| private::is_same(a, &one)))
+    };
+    all.into_iter().find(is_around)
 }
 
 fn outside_repositories(path: &Path) -> io::Result<()> {
@@ -105,7 +142,14 @@ fn outside_repositories(path: &Path) -> io::Result<()> {
     }
 }
 
-fn refused(why: String) -> io::Error {
+/// What a Host demands of its folder and lock when it starts, and `orchard link` of both before it
+/// leaves a code there.
+pub(crate) fn only_ours(path: &Path, lock: &File) -> io::Result<()> {
+    private::check(path, &fs::metadata(path)?)?;
+    private::check(&path.join("host.lock"), &lock.metadata()?)
+}
+
+pub(crate) fn refused(why: String) -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, why)
 }
 
@@ -164,7 +208,8 @@ mod private {
         }
     }
 
-    /// In one step, so a Host that dies here leaves the old file or the new one.
+    /// In one step, so a Host that dies here leaves the old file or the new one. Only for a file
+    /// that one process writes at a time.
     pub fn replace(path: &Path, text: &str) -> io::Result<()> {
         let new = path.with_extension("new");
         match fs::remove_file(&new) {
@@ -186,6 +231,10 @@ mod private {
         let mut options = OpenOptions::new();
         options.write(true).create(true).truncate(false).mode(0o600);
         plainly(&mut options).open(path)
+    }
+
+    pub fn is_same(one: &Metadata, other: &Metadata) -> bool {
+        (one.dev(), one.ino()) == (other.dev(), other.ino())
     }
 
     /// Nobody else may open it, and it belongs to whoever runs this program.
@@ -234,6 +283,10 @@ mod private {
 
     pub fn open_file(path: &Path) -> io::Result<File> {
         File::open(path)
+    }
+
+    pub fn is_same(_: &Metadata, _: &Metadata) -> bool {
+        false
     }
 
     pub fn check(_: &Path, _: &Metadata) -> io::Result<()> {
@@ -341,6 +394,26 @@ mod tests {
         assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "mine");
         assert_eq!(data.host_key().unwrap().as_text(), key.as_text());
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_temporary_folder_is_known_by_every_name() {
+        let own = tempfile::tempdir().unwrap();
+        let shared = tempfile::tempdir_in("/tmp").unwrap();
+        assert!(temporary_around(own.path()).is_some());
+        let shared = shared.path().canonicalize().unwrap();
+        for place in [&*shared, &shared.join("not/there"), Path::new("/var/tmp")] {
+            assert!(temporary_around(place).is_some(), "{place:?}");
+        }
+        for place in ["/", "/usr/bin", "/nowhere"] {
+            assert_eq!(temporary_around(place.as_ref()), None, "{place}");
+        }
+        if cfg!(target_os = "macos") {
+            let long = Path::new("/System/Volumes/Data").join(shared.strip_prefix("/").unwrap());
+            assert_eq!(temporary_around(&long), Some("/tmp".into()));
+            let folders = Path::new("/private/var/folders");
+            assert!(temporary_around(folders).is_some());
+        }
     }
 
     #[test]

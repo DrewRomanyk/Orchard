@@ -11,6 +11,7 @@ import { useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useSeenEnd } from "../ui/use.ts";
 import { accountName, count, howItEnded, list, messageWord, short } from "../ui/words.ts";
 import { accountsChanged, approved, designChanged, instructions, notReady, terms } from "./facts.ts";
+import { Limit } from "./Limit.tsx";
 import { logOf } from "./Log.tsx";
 import type { TaskView } from "./Task.tsx";
 
@@ -161,7 +162,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           : accounts.length === 0 ? <p className="text-muted-foreground">No agent tool was found. Look at <a href={href(["accounts"])}>Accounts</a>.</p> : (
           <Choices>
             {accounts.map((a) => (
-              <Choice key={a.id} group={`account ${phase.id}`} checked={a.id === chosen} disabled={!a.available} onChoose={() => setChosen(a.id)} title={<Inert text={a.name} />}>
+              <Choice key={a.id} group={`account ${phase.id}`} checked={a.id === chosen} disabled={notReady(a) !== undefined} onChoose={() => setChosen(a.id)} title={<Inert text={a.name} />}>
                 {a.available && "Who pays: "}<Inert text={a.available ? a.pays : (a.why ?? "Not available")} />
               </Choice>
             ))}
@@ -171,7 +172,8 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       <Facts rows={what(account, task, phase)} />
       <Plan task={task} />
       {account && <p className="text-muted-foreground">{last ? "A new agent" : "An agent"} starts as soon as you tap. It works until it has a result, needs an answer or you stop it.</p>}
-      <Act look="go" change={change} shown={shown} off={off} onAct={(was) => {
+      {account && <Limit account={account} />}
+      <Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === chosen);
         if (!was.design || !was.base || !on) return;
         const start = { accountId: on.id, publication: was.design.number, plan: was.plan, generation: was.worker?.generation ?? 0, baseCommit: was.base, earlier: was.earlier.map((r) => r.id), waiting: was.waiting.map((m) => m.id) };
@@ -182,7 +184,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
         }, then);
       }}>
         {/* The way will stand behind it: "Start with Claude Code, through T3 Code". */}
-        <span>{verb}{account && <> with <Inert text={account.name} /></>}</span>
+        <span>{account?.limit ? "Try anyway" : verb}{account && <> with <Inert text={account.name} /></>}</span>
       </Act>
     </section>
   );

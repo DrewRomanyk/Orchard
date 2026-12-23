@@ -58,7 +58,7 @@ Every tool sends what it reads to its provider, and runs with your own sign-in. 
 ### Not built yet
 
 - Windows, and use from a phone. Another computer reaches Orchard only [through SSH](docs/start-on-linux.md#4-open-it-on-your-laptop).
-- An installer, updates, and moving the data of an older version. If the format changes, start with a new data folder.
+- An installer, and updates by itself. A newer Orchard brings older data up to date when it starts, but an older one refuses newer data.
 - GitHub, pull requests, comments and deploys
 - More than one person, or accounts with an API key
 - Starting a next worker by itself after a usage limit or a failure

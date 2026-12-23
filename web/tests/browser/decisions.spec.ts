@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
+import { STOPPED } from "../../mock/server.ts";
 import { audit, expect, opened, overview, readWorkerLog, sidebar, test } from "./orchard.ts";
 
 // What the owner read is what gets sent. In every case here something changes between reading a
@@ -473,6 +474,78 @@ test("while Orchard asks a tool, nothing says that its account is not available"
   await expect(page.getByText("Not available.")).toHaveCount(0);
 });
 
+const at = "2026-12-23T23:40:00Z";
+const limited = (account: object, guessed = false) =>
+  Object.assign(account, { available: false, why: "Usage limit reached.", limit: { until: at, guessed } });
+
+test("a start on an account at its usage limit is there under its own name, and is the same start", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [codex] = mock.world.accounts;
+  await orchard.open("tasks/t-logs");
+  const card = page.getByRole("region", { name: "Start Build" });
+  await card.getByRole("radio", { name: /Codex/ }).check();
+  await expect(card.getByRole("button", { name: "Start with Codex" })).toHaveAttribute("aria-disabled", "false");
+
+  // The limit comes while the owner looks, so they first read about it.
+  limited(codex!, true);
+  mock.changed();
+  const anyway = card.getByRole("button", { name: "Try anyway with Codex" });
+  await expect(anyway).toHaveAttribute("aria-disabled", "true");
+  await expect(card.getByText("Codex is at its usage limit, probably until")).toContainText("The tool named no time, so this is a guess.");
+  await expect(card.getByText("Changed while you were here:")).toBeVisible();
+  await audit(page);
+  await card.getByRole("button", { name: "I read what changed" }).click();
+  await anyway.click();
+  await expect(page.getByText("Codex is working on Build")).toBeAttached();
+  expect(orchard.sent()).toHaveLength(1);
+  expect(orchard.sent()[0]).toMatchObject({ path: "/api/phases/t-logs-build/start", body: { accountId: "acc-codex", generation: 0 } });
+});
+
+test("a limit that ends by the clock goes away by itself", async ({ page, orchard }) => {
+  const [codex] = orchard.mock.world.accounts;
+  const before = { ...codex! };
+  limited(codex!);
+  codex!.limit!.until = new Date(Date.now() + 2500).toISOString();
+  await orchard.open("accounts");
+  await expect(page.getByText("Codex is at its usage limit")).toBeVisible();
+  // As in the Host, nothing is said about it. It only answers differently from then on.
+  delete codex!.limit;
+  Object.assign(codex!, before);
+  await expect(page.getByText("Codex is at its usage limit")).toHaveCount(0);
+});
+
+test("nothing can be tried on an account that is off for another reason", async ({ page, orchard }) => {
+  const [codex] = orchard.mock.world.accounts;
+  Object.assign(codex!, { available: false, why: "Signed out." });
+  await orchard.open("tasks/t-drafts");
+  const card = page.getByRole("region", { name: "Continue Build" });
+  await expect(card.getByRole("radio", { name: /Codex/ })).toBeDisabled();
+  await expect(card.getByRole("button", { name: "Continue with Codex" })).toHaveAccessibleDescription("This account is not available.");
+  await expect(page.getByRole("button", { name: /Try anyway/ })).toHaveCount(0);
+});
+
+test("a Lead at its usage limit can be asked anyway, chosen, and is no missing tool", async ({ page, orchard }) => {
+  const [codex, claude] = orchard.mock.world.accounts;
+  limited(claude!);
+  limited(codex!);
+  await orchard.open("tasks/t-council");
+  await expect(page.getByText("Claude Code is at its usage limit, probably until")).not.toContainText("guess");
+  await page.getByRole("button", { name: "Try anyway with Claude Code" }).click();
+  await expect(page.getByText("The Lead is looking at it").first()).toBeAttached();
+  expect(orchard.sent()[0]).toMatchObject({ body: { accountId: "acc-claude" } });
+
+  await page.goto(`${orchard.url}#/projects/prj-pack`);
+  await page.getByRole("button", { name: "Change the Lead" }).click();
+  await page.getByRole("radio", { name: /Codex/ }).check();
+  await expect(page.getByText("Codex is at its usage limit, probably until")).toBeVisible();
+  await page.getByRole("button", { name: "Save this Lead" }).click();
+  await expect.poll(() => orchard.sent().length).toBe(2);
+  expect(orchard.sent()[1]).toMatchObject({ path: "/api/projects/prj-pack/lead", body: { accountId: "acc-codex" } });
+  await page.goto(`${orchard.url}#/accounts`);
+  await expect(page.getByText("Claude Code is at its usage limit, probably until")).toBeVisible();
+  await audit(page);
+});
+
 test("words written for one wording wait as an old draft for the next", async ({ page, orchard }) => {
   const [request] = orchard.mock.request("req-keep");
   request.options = [];
@@ -638,16 +711,81 @@ test("a check of another commit supports nothing", async ({ page, orchard }) => 
   expect(orchard.sent()).toEqual([]);
 });
 
-test("without the project nobody can tell which checks are missing, so nothing is accepted", async ({ page, orchard }) => {
-  orchard.mock.phase("t-late-build")[0].checks = [];
-  await page.route("**/api/projects", (route) => route.fulfill({ status: 403, json: { error: "forbidden", message: "Unavailable" } }));
+test("a task names its own checks, also if the project has others by now or cannot be read", async ({ page, orchard }) => {
+  const [phase] = orchard.mock.phase("t-late-build");
+  phase.checks = [];
+  const project = orchard.mock.project("prj-orchard");
+  project.olderChecks = [{ taskId: "t-late", title: "Refuse late saves", checks: project.checks }];
+  project.checks = [{ ...project.checks[0]!, name: "A newer check" }];
   await orchard.open("tasks/t-late");
-  await expect(page.getByText("Orchard could not load which checks this project needs")).toBeVisible();
-  await expect(page.getByText(/project has no checks/)).toHaveCount(0);
-  const accept = page.getByRole("button", { name: /^Accept commit/ });
-  await expect(accept).toHaveAttribute("aria-disabled", "true");
-  await accept.click({ force: true });
+  const card = page.getByRole("article", { name: /Build/ });
+  await expect(card).toContainText("Recovery journey Not run yet");
+  await expect(card).not.toContainText("A newer check");
+
+  await page.route("**/api/projects", (route) => route.fulfill({ status: 403, json: { error: "forbidden", message: "Unavailable" } }));
+  await page.reload();
+  await expect(card).toContainText("Recovery journey Not run yet");
+  await expect(page.getByText(/has no checks/)).toHaveCount(0);
+  await page.getByRole("button", { name: /^Accept commit/ }).click();
+  await expect(page.getByText(/without a result/)).toBeVisible();
   expect(orchard.sent()).toEqual([]);
+});
+
+test("one check that hangs can be stopped, and the others go on", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase] = mock.phase("t-late-build");
+  const [first, second] = phase.checks;
+  Object.assign(first!, { state: "running", attempt: 2, startedAt: "2026-12-22T09:00:00Z", output: undefined });
+  Object.assign(second!, { state: "waiting", attempt: 2, output: undefined });
+  await orchard.open("tasks/t-late?show=checks");
+  const list = page.getByRole("tabpanel");
+  await expect(list).toContainText("Repository checks started at");
+  await expect(list.getByRole("button", { name: /^Stop/ })).toHaveCount(1);
+  await audit(page);
+  // The Host answers while the check is still ending.
+  await list.getByRole("button", { name: "Stop Repository checks" }).click();
+  await expect(list.getByRole("button", { name: "Stop Repository checks" })).toHaveAccessibleDescription("Stopping…");
+  await expect(page.getByRole("heading", { name: /^Checks/ })).toBeFocused();
+  expect(orchard.sent()).toHaveLength(1);
+  expect(orchard.sent()[0]).toMatchObject({ path: "/api/phases/t-late-build/checks/stop", body: { name: "Repository checks", commit: "a41f09c2be70", attempt: 2 } });
+  mock.endCheck(phase, first!, { state: "cancelled", output: STOPPED });
+  await expect(list).toContainText("Repository checks Cancelled, run 2");
+  await expect(list.getByText("You stopped it.")).toBeVisible();
+
+  // The next one runs in the same place, so a late tap may not stop it.
+  const next = list.getByRole("button", { name: "Stop Recovery journey" });
+  await expect(next).toHaveAttribute("aria-disabled", "true");
+  await expect(list.getByText("Repository checks is not running any more, and Recovery journey is")).toBeVisible();
+  await next.click({ force: true });
+  expect(orchard.sent()).toHaveLength(1);
+  await list.getByRole("button", { name: "I read what changed" }).click();
+
+  // It ends just before the tap arrives. Nobody stopped it then.
+  await page.route("**/checks/stop", async (route) => {
+    mock.endCheck(phase, second!, { state: "pass", output: "" });
+    await route.continue();
+  });
+  await next.click();
+  await expect(page.getByText("Recovery journey had already ended")).toBeAttached();
+  await expect(list.getByRole("button", { name: /^Stop/ })).toHaveCount(0);
+});
+
+test("checks that never ran can run, and the owner's own tap is no change to read about", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase] = mock.phase("t-late-build");
+  phase.checks = [];
+  await orchard.open("tasks/t-late?show=checks");
+  const list = page.getByRole("tabpanel");
+  await expect(list).toContainText("Repository checks Not run yet");
+  for (const attempt of [1, 2]) {
+    await list.getByRole("button", { name: "Run the checks again" }).click();
+    await expect(list).toContainText("Repository checks started at");
+    await expect(list.getByText("Changed while you were here:")).toHaveCount(0);
+    // They had shown nothing before, so the result behind this tab has no news either.
+    if (attempt === 1) await expect(page.getByText("Changed while you were here:")).toHaveCount(0);
+    for (const check of phase.checks) mock.endCheck(phase, check, { state: "pass", output: "" });
+    await expect(list).toContainText(attempt === 1 ? "Recovery journey Passed" : "Recovery journey Passed, run 2");
+  }
 });
 
 test("files are never shown under another commit", async ({ page, orchard }) => {
