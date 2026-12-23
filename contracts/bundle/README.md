@@ -72,7 +72,9 @@ A bundle fits as a whole or not at all, and Orchard says why in one sentence. Th
 
 > bundle.json has format 2, and this Orchard reads format 1. Update Orchard, or go back to an older version of the bundle.
 
-[refused.json](refused.json) lists what must be refused. `rule` marks what no schema can see. A refusal never repeats what stands in `token`, because somebody may have pasted one there. Orchard starts all the same, without that bundle. Names of files in the bundle are never links. The bundle's own folder may be reached through one, and Orchard shows the real path.
+[refused.json](refused.json) lists what must be refused. `rule` marks what no schema can see. A refusal never repeats what stands in `token`, because somebody may have pasted one there. Of everything else it repeats a name only if it is one plain word, so a bundle cannot speak as Orchard. Orchard starts all the same, without that bundle. Names of files in the bundle are never links. The bundle's own folder may be reached through one, and Orchard shows the real path.
+
+**To see what is attached,** open Settings, then "Packs and bundles". A folder that was refused comes first, also one given with `--packs`. Below stand the parts that come later and the text of every skill, word for word.
 
 **To check a bundle of your own,** in its own tests or before an update, run this from any folder. It is the only check that counts, because it uses the [rules of the start](../../crates/packs/src/bundle.rs). It changes nothing and starts no program. It exits with 0 if the bundle fits.
 

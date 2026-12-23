@@ -28,7 +28,7 @@ const PLACES: [name: string, page: string, words: string][] = [
   ["Time in 12 or 24 hours", "settings", "settings clock"],
   ["Sign out", "settings", "settings log out leave"],
   ["Accounts", "accounts", "settings budget limit agent"],
-  ["Packs", "packs", "settings skills workflows"],
+  ["Packs and bundles", "packs", "settings skills workflows"],
   ["All projects", "projects", "settings list repositories"],
 ];
 

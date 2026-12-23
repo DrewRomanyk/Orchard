@@ -107,6 +107,22 @@ impl Place {
         fs::write(self.scripts().join(format!("{name}.txt")), steps).unwrap();
     }
 
+    /// Orchard's git runs this part of a shell script first. `$git` is the real one.
+    pub fn before_git(&self, script: &str) {
+        let path = path();
+        let mut real = env::split_paths(&path).map(|folder| folder.join("git"));
+        let real = real.find(|git| git.is_file()).unwrap();
+        fs::create_dir_all(self.path("tools")).unwrap();
+        let new = self.path("tools/new");
+        let all = format!(
+            "#!/bin/sh\ngit={}\n{script}\nexec $git \"$@\"\n",
+            real.display()
+        );
+        fs::write(&new, all).unwrap();
+        fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::rename(new, self.path("tools/git")).unwrap();
+    }
+
     /// Git in the owner's repository, as the owner would use it.
     pub fn git(&self, args: &[&str]) -> String {
         git(&self.repo(), args)
@@ -278,15 +294,18 @@ impl Orchard {
         for bundle in &bundles {
             own.extend(["--bundle".as_ref(), bundle.as_os_str()]);
         }
-        Self::serve(&own, point)
+        // Programs that take the place of real ones.
+        let tools = place.path("tools");
+        let path = format!("{}:{}", tools.display(), path());
+        Self::serve(&own, point, &path)
     }
 
     /// A made-up project in a folder of its own, for a first look.
     pub fn demo() -> Self {
-        Self::serve(&["--demo".as_ref()], None)
+        Self::serve(&["--demo".as_ref()], None, &path())
     }
 
-    fn serve(more: &[&OsStr], point: Option<&str>) -> Self {
+    fn serve(more: &[&OsStr], point: Option<&str>, path: &str) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_orchard"));
         command
             .args(["serve", "--port", "0", "--print-link", "--web", "/nowhere"])
@@ -298,7 +317,7 @@ impl Orchard {
                     .iter()
                     .filter_map(|name| Some((name, env::var_os(name)?))),
             )
-            .env("PATH", path())
+            .env("PATH", path)
             .env("USER", "Drew")
             .stdin(Stdio::null())
             .stdout(Stdio::piped());

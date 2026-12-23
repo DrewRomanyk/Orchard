@@ -392,5 +392,6 @@ pub fn repository<'a>(task: &'a str, result: &'a str, reached: bool) -> Report<'
         },
         on_for: None,
         proof: "main at c2 has c1",
+        first: false,
     }
 }

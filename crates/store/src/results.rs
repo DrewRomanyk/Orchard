@@ -208,7 +208,7 @@ impl Store {
             && found.files == decide.commit
             && found.publication == decide.publication
             && facts.publication == decide.publication;
-        let mut checks = required_checks(&mut tx, space, &facts.project, decide.commit).await?;
+        let mut checks = required_checks(&mut tx, space, &found.phase, decide.commit).await?;
         checks.sort();
         if !current || checks != shown {
             return Ok(Refusal::Outdated.into());

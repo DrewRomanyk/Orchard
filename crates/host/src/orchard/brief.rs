@@ -260,33 +260,11 @@ fn own_pack(folder: &Path) -> Reply<Pack> {
 
 impl Orchard {
     /// Read again every time, so an edited pack counts for the next task. One that is broken is
-    /// left out, and the terminal says why.
+    /// left out, and Settings says why.
     fn packs(&self) -> Vec<Pack> {
-        let mut packs = self.packs_alone();
-        let bundles = self.bundles(&packs).ready;
-        packs.extend(bundles.into_iter().flat_map(|bundle| bundle.packs));
-        packs
-    }
-
-    /// Those that no bundle brings.
-    pub(super) fn packs_alone(&self) -> Vec<Pack> {
-        let folders = self.options.packs.iter().flat_map(|place| {
-            if place.join("pack.json").is_file() {
-                return vec![place.clone()];
-            }
-            let inside = std::fs::read_dir(place).into_iter().flatten().flatten();
-            let mut inside: Vec<_> = inside
-                .map(|entry| entry.path())
-                .filter(|folder| folder.join("pack.json").is_file())
-                .collect();
-            inside.sort();
-            inside
-        });
-        let loaded = load_packs(&folders.collect::<Vec<_>>());
-        for refused in loaded.refused {
-            eprintln!("A pack was left out. {refused}");
-        }
-        loaded.ready
+        let (alone, bundles) = self.attached();
+        let bundled = bundles.ready.into_iter().flat_map(|bundle| bundle.packs);
+        alone.ready.into_iter().chain(bundled).collect()
     }
 
     pub(super) async fn own_pack(&self) -> Reply<Pack> {
