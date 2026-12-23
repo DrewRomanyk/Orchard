@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Host } from "./api/host.ts";
+import { Search, useSearchKey } from "./frame/Search.tsx";
 import { newTaskIn, Sidebar, useFolds, useWork, type Here } from "./frame/Sidebar.tsx";
 import { TopBar } from "./frame/TopBar.tsx";
 import { SignIn } from "./screens/SignIn.tsx";
@@ -43,7 +44,11 @@ export function Shell({ children }: { children: ReactNode }) {
   const wide = useWide("(min-width: 40rem)");
   const target = newTaskIn(work, here);
   useEffect(() => () => voice.troubles.set(undefined), [place, voice]);
+  const [searching, setSearching] = useState(false);
+  const search = useCallback(() => setSearching((was) => !was), []);
+  useSearchKey(search);
   useNewTaskKey(target);
+  const sidebar = <Sidebar here={here} folds={folds} onSearch={search} />;
 
   return (
     <VoiceContext value={voice}>
@@ -53,14 +58,15 @@ export function Shell({ children }: { children: ReactNode }) {
       }}>Skip to the page</a>
       <div className="grid min-h-dvh grid-cols-[var(--side)_minmax(0,1fr)] content-start sm:content-stretch">
         {wide
-          ? <div data-frame="" className="sticky top-0 h-dvh border-r border-border"><Sidebar here={here} folds={folds} /></div>
-          : <TopBar place={place} needs={work.needs} target={target}><Sidebar here={here} folds={folds} /></TopBar>}
+          ? <div data-frame="" className="sticky top-0 h-dvh border-r border-border">{sidebar}</div>
+          : <TopBar place={place} searching={searching} needs={work.needs} target={target}>{sidebar}</TopBar>}
         <div className="stage col-start-2">
           <Offline />
           <Demo />
           <main id="main" tabIndex={-1}>{children}</main>
         </div>
       </div>
+      <Search open={searching} setOpen={setSearching} work={work} target={target} />
       <div className="warning"><Place id={FRAME} /></div>
       <Needs count={work.needs} say={voice.say} />
       <p className="unseen" role="status" key={said.n % 2}>{said.text}</p>
