@@ -77,11 +77,11 @@ export function ProjectPage({ id }: { id: string }) {
             <section aria-labelledby="own">
               <h2 id="own">Your own tools</h2>
               <p>Agents get Orchard’s tools and skills, not the skills and MCP servers you use in the terminal. What each still takes from you:</p>
-              <ul>
-                <li>Claude Code: only settings that an organization manages. It does not load your own CLAUDE.md.</li>
-                <li>Codex: your own AGENTS.md.</li>
-                <li>Antigravity: your own rules and skills. It cannot leave out MCP servers, plugins, hooks or settings that allow actions, so Orchard does not start it while you have any there.</li>
-              </ul>
+              <Facts rows={[
+                ["Claude Code", "Only settings that an organization manages. It does not load your own CLAUDE.md."],
+                ["Codex", "Your own AGENTS.md."],
+                ["Antigravity", "Your own rules and skills. It cannot leave out MCP servers, plugins, hooks or settings that allow actions, so Orchard does not start it while you have any there."],
+              ]} />
             </section>
             <FeedbackArea project={id} />
           </div>
