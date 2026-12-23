@@ -3,7 +3,10 @@ pub mod document;
 pub mod handoff;
 pub mod lead;
 pub mod phase;
+pub mod point;
 pub mod question;
+#[cfg(test)]
+mod random;
 pub mod stack;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
