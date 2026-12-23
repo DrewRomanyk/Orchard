@@ -2,6 +2,8 @@
   { "why": "a program outside the folder", "file": "extension.json", "change": { "command": ["../watch"] } },
   { "why": "a script that climbs out", "file": "extension.json", "change": { "command": ["node", "./../main.mjs"] } },
   { "why": "a program by full path", "file": "extension.json", "change": { "command": ["/bin/sh"] } },
+  { "why": "a file with a slash at the end", "file": "extension.json", "change": { "command": ["node", "./main.mjs/"] } },
+  { "why": "a file with a dot in its path", "file": "extension.json", "change": { "command": ["node", "./././main.mjs"] } },
   { "why": "a shell string", "file": "extension.json", "change": { "command": "node main.mjs" } },
   { "why": "no program", "file": "extension.json", "change": { "command": [] } },
   { "why": "a kind only Orchard establishes", "file": "extension.json", "change": { "reports": ["head_changed"] } },
@@ -24,6 +26,7 @@
   { "why": "done that is null", "file": "report", "change": { "done": null } },
   { "why": "no words", "file": "report", "change": { "value": "" } },
   { "why": "a description that reads backwards", "file": "extension.json", "change": { "description": "Counts \u202ewords" } },
+  { "why": "a description with words that only an agent sees", "file": "extension.json", "change": { "description": "Counts words\udb40\udc49" } },
   { "why": "a value that ends with a line break", "file": "report", "change": { "value": "412\n" } },
   { "why": "a value that reads backwards", "file": "report", "change": { "value": "\u202e214" } }
 ]

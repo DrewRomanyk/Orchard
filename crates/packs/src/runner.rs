@@ -7,6 +7,7 @@ use serde::Deserialize;
 
 use crate::{
     Checked, Invalid, Loaded, check_format, check_line, check_list, check_name, check_version,
+    ensure,
     extension::{check_command, command},
     files::Folder,
     load_all, object_of_this_format,
@@ -45,7 +46,10 @@ pub fn load_runners(folders: &[PathBuf]) -> Loaded<RunnerPlugin> {
 
 impl RunnerPlugin {
     pub fn load(folder: &Path) -> Result<Self, Invalid> {
-        let folder = Folder::open(folder)?;
+        Self::read(Folder::open(folder)?)
+    }
+
+    pub(crate) fn read(folder: Folder) -> Result<Self, Invalid> {
         let file: RunnerFile = object_of_this_format(&folder.text(FILE)?)
             .and_then(|file| check(&file).map(|()| file))
             .map_err(|why| folder.invalid(FILE, why))?;
@@ -98,10 +102,8 @@ fn check(file: &RunnerFile) -> Checked {
         let starts = name.starts_with(|c: char| c.is_ascii_uppercase());
         starts && name.len() <= 64 && name.bytes().all(allowed) && *name != "PATH"
     };
-    match file.environment.iter().find(|name| !fits(name)) {
-        Some(wrong) => Err(format!(
-            "environment names {wrong:?}. Only names such as HOME, and never PATH"
-        )),
-        None => Ok(()),
-    }
+    // Without what it found, because somebody may have written `TOKEN=` and the value.
+    ensure(file.environment.iter().all(|name| fits(&name)), || {
+        "environment may hold only names such as HOME, without a value, and never PATH".into()
+    })
 }
