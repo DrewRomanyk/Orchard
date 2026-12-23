@@ -6,17 +6,20 @@
 
 mod accounts;
 mod brief;
+mod bundles;
 mod checks;
 mod demo;
 mod fault;
 mod lead;
 mod owner;
 mod places;
+mod plans;
 mod programs;
 mod projects;
 mod repair;
 mod runs;
 mod show;
+mod trials;
 mod worker;
 
 use std::{
@@ -60,6 +63,8 @@ pub struct Options {
     pub program: PathBuf,
     /// Each is a pack or a folder of packs.
     pub packs: Vec<PathBuf>,
+    /// Private folders that the owner attached. A pack in one is text, and nothing else counts yet.
+    pub bundles: Vec<PathBuf>,
     /// The pack that comes with Orchard. How to work in a run is only ever read from here.
     pub own_pack: PathBuf,
     /// The folder of the `run-checks` extension.
@@ -87,6 +92,7 @@ pub struct Parts {
     owner_turn: tokio::sync::Mutex<()>,
     live: runs::Live,
     checks: checks::Checks,
+    trials: trials::Trials,
     heads: Mutex<HashMap<String, projects::Head>>,
     /// Git locks a file while it makes a copy or reads a branch, and refuses a second one.
     copies: tokio::sync::Mutex<HashMap<PathBuf, orchard_runner::Project>>,
@@ -194,6 +200,7 @@ impl Orchard {
             owner_turn: tokio::sync::Mutex::default(),
             live: runs::Live::default(),
             checks: checks::Checks::default(),
+            trials: trials::Trials::default(),
             heads: Mutex::default(),
             copies: tokio::sync::Mutex::default(),
             reading_head: Mutex::default(),

@@ -20,7 +20,7 @@ pub enum Tapped<T> {
     Refused(Refusal),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
     /// This request ID already made a different change.
     Conflict,
@@ -41,7 +41,8 @@ pub enum Refusal {
     /// The owner dropped the task. It has to be taken up again first.
     Dropped,
     /// The initiative is complete or being completed. It has to be opened again first.
-    InitiativeComplete,
+    /// This is its name.
+    InitiativeComplete(String),
 }
 
 impl<T> From<Refusal> for Tapped<T> {
@@ -87,10 +88,10 @@ impl Touches<'_> {
                 id,
             ),
         };
-        let (dropped, complete): (bool, bool) = sqlx::query_as(&format!(
+        let (dropped, complete): (bool, Option<String>) = sqlx::query_as(&format!(
             "SELECT EXISTS (SELECT 1 FROM drops WHERE space=?1 AND task={task}
                 AND taken_up IS NULL),
-            EXISTS (SELECT 1 FROM members m JOIN initiatives i
+            (SELECT i.name FROM members m JOIN initiatives i
                 ON i.space=m.space AND i.id=m.initiative
                 WHERE m.space=?1 AND m.task={task} AND i.confirmed IS NOT NULL)"
         ))
@@ -101,7 +102,7 @@ impl Touches<'_> {
         Ok(match self {
             _ if dropped => Some(Refusal::Dropped),
             Self::Accepted(_) => None,
-            _ => complete.then_some(Refusal::InitiativeComplete),
+            _ => complete.map(Refusal::InitiativeComplete),
         })
     }
 }

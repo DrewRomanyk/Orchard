@@ -6,6 +6,7 @@ import { statesOf } from "../../src/frame/state.ts";
 const task = (...statuses: PhaseStatus[]): TaskSummary => ({
   id: "t", projectId: "p", title: "T", workflow: "w", updatedAt: "2026-12-22T10:00:00Z",
   phases: statuses.map((status, i) => ({ id: `t-${i}`, name: `Phase ${i}`, status })),
+  stage: "open", waits: [], waitedForBy: [],
 });
 const item = (kind: InboxItem["kind"], section: InboxItem["section"] = "needs_you"): InboxItem => ({
   id: kind, section, kind, title: "", detail: "", taskId: "t", project: "P", at: "2026-12-22T10:00:00Z",

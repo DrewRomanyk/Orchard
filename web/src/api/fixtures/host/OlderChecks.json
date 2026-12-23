@@ -1,0 +1,16 @@
+[
+  {
+    "checks": [
+      {
+        "command": [
+          "npm",
+          "test"
+        ],
+        "loopback": true,
+        "name": "test"
+      }
+    ],
+    "taskId": "t-1",
+    "title": "Quiet hours"
+  }
+]

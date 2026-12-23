@@ -85,10 +85,20 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/projects/{id}/tasks", project_tasks, id),
         show!("/api/projects/{id}/lead/notes", lead_notes, id),
         show!("/api/projects/{id}/feedback", feedback, id),
+        show!("/api/projects/{id}/trials", trials, id),
         show!("/api/tasks", tasks),
         show!("/api/tasks/{id}", task, id),
+        show!("/api/initiatives", initiatives),
+        show!("/api/initiatives/{id}", initiative, id),
+        read(
+            "/api/news",
+            async |State(app): Host<D>, Query(part): Query<LogPart>| {
+                app.desk.news(part).await.map(Json)
+            },
+        ),
         show!("/api/accounts", accounts),
         show!("/api/packs", packs),
+        show!("/api/bundles", bundles),
         read(
             "/api/repository",
             async |State(app): Host<D>, Query(Folder { folder }): Query<Folder>| {
@@ -125,11 +135,15 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
                 app.desk.add_project(&by.owner, new).await.map(Json)
             },
         ),
+        tap!("/api/projects/{id}/settings", change_project),
+        tap!("/api/projects/{id}/trials", try_check),
+        tap!("/api/projects/{id}/trials/stop", stop_trial),
         tap!("/api/projects/{id}/tasks", add_task),
         tap!("/api/projects/{id}/lead", set_lead),
         tap!("/api/projects/{id}/lead/stop", stop_lead),
         tap!("/api/tasks/{id}/design", edit_design),
         tap!("/api/tasks/{id}/approve", approve),
+        tap!("/api/tasks/{id}/checks", renew_checks),
         tap!("/api/phases/{id}/start", start),
         tap!("/api/phases/{id}/continue", resume),
         tap!("/api/phases/{id}/stop", stop),
@@ -138,10 +152,20 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/phases/{id}/reopen", reopen),
         tap!("/api/phases/{id}/branch", add_branch),
         tap!("/api/phases/{id}/checks", run_checks),
+        tap!("/api/phases/{id}/checks/stop", stop_check),
         tap!("/api/requests/{id}/answer", answer),
         tap!("/api/requests/{id}/take", take),
         tap!("/api/requests/{id}/ask-lead", ask_lead),
         tap!("/api/accounts/{id}/budget", set_budget),
+        tap!("/api/projects/{id}/initiatives", add_initiative),
+        tap!("/api/initiatives/{id}", change_initiative),
+        tap!("/api/initiatives/{id}/complete", complete),
+        tap!("/api/initiatives/{id}/reopen", open_initiative),
+        tap!("/api/tasks/{id}/initiative", move_task),
+        tap!("/api/tasks/{id}/waits", set_plan),
+        tap!("/api/tasks/{id}/points", say_point),
+        tap!("/api/tasks/{id}/drop", drop_task),
+        tap!("/api/tasks/{id}/take-up", take_up),
     ]
 }
 

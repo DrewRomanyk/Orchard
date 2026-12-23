@@ -85,6 +85,15 @@ pub struct News {
     pub reads: Reading,
 }
 
+impl News {
+    /// What there is to say of a task that is dropped now, if somebody waits for what it will not
+    /// bring any more, see [`crate::wait::in_vain`], and [`Task::news`] has nothing.
+    pub const DROPPED: Self = Self {
+        point: Point::DesignApproved,
+        reads: Reading::Dropped,
+    };
+}
+
 /// The number that `word` gets. A source that gives the same answer again keeps the one it has,
 /// also if it could not be read in between, or it would undo what the owner said since. The
 /// owner speaks about what is on screen now, so their word is always a new one.

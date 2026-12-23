@@ -135,6 +135,7 @@ impl Visitor {
         let check = |name: &str, command: &[&str]| CheckCommand {
             name: name.into(),
             command: command.iter().map(|word| (*word).into()).collect(),
+            loopback: None,
         };
         let budget = SetBudget {
             request_id: Self::tap(),
@@ -244,6 +245,7 @@ impl Visitor {
             revision: 1,
             newest: 1,
             publication: 0,
+            plan: 0,
             closes: vec![],
             stops: vec![],
             outdates: vec![],
@@ -255,6 +257,7 @@ impl Visitor {
             request_id: Self::tap(),
             account_id: STAND_IN.into(),
             publication: 1,
+            plan: 0,
             generation: 0,
             base_commit: phase.base_commit.clone().unwrap_or_default(),
             earlier: vec![],

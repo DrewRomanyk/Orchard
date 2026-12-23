@@ -18,7 +18,7 @@ impl Refusal {
     }
 }
 
-/// Which lines of a log are wanted. The newest ones if nothing is said.
+/// Which lines of a log or of the news are wanted. The newest ones if nothing is said.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct LogPart {
     pub after: Option<i64>,
@@ -52,6 +52,9 @@ desk! {
         /// Those of every project.
         tasks() -> Vec<TaskSummary>;
         task(task: &str) -> Task;
+        initiatives() -> Vec<InitiativeSummary>;
+        initiative(initiative: &str) -> Initiative;
+        news(part: LogPart) -> Vec<NewsLine>;
         design_revision(task: &str, revision: i64) -> DesignRevision;
         phase_log(phase: &str, part: LogPart) -> Vec<LogLine>;
         /// `of` is one exact commit or one ref of unfinished edits.
@@ -61,8 +64,17 @@ desk! {
         feedback(project: &str) -> Vec<Feedback>;
         accounts() -> Vec<Account>;
         packs() -> Vec<Pack>;
+        bundles() -> Vec<Bundle>;
+        /// Commands the owner tried since Orchard started, newest first.
+        trials(project: &str) -> Vec<Trial>;
 
         add_project(owner: &str, new: NewProject) -> Project;
+        change_project(owner: &str, project: &str, change: ChangeProject) -> Project;
+        /// The project's present checks count for this task from now on.
+        renew_checks(owner: &str, task: &str, renew: RenewChecks) -> Task;
+        /// Runs a command as a check would, and answers before it ends.
+        try_check(owner: &str, project: &str, body: TryCheck) -> Vec<Trial>;
+        stop_trial(owner: &str, project: &str, stop: StopTrial) -> Vec<Trial>;
         set_lead(owner: &str, project: &str, set: SetLead) -> Project;
         stop_lead(owner: &str, project: &str, stop: Stop) -> Project;
         add_task(owner: &str, project: &str, new: NewTask) -> Task;
@@ -76,10 +88,22 @@ desk! {
         reopen(owner: &str, phase: &str, reopen: Reopen) -> Task;
         add_branch(owner: &str, phase: &str, add: AddBranch) -> Task;
         run_checks(owner: &str, phase: &str, checks: RunChecks) -> Task;
+        stop_check(owner: &str, phase: &str, stop: StopCheck) -> Task;
         answer(owner: &str, request: &str, answer: Answer) -> Task;
         take(owner: &str, request: &str, take: Take) -> Task;
         ask_lead(owner: &str, request: &str, ask: AskLead) -> Task;
         set_budget(owner: &str, account: &str, set: SetBudget) -> Account;
+
+        add_initiative(owner: &str, project: &str, new: NewInitiative) -> Initiative;
+        change_initiative(owner: &str, initiative: &str, change: ChangeInitiative) -> Initiative;
+        /// Drops the tasks that are open and stops their workers.
+        complete(owner: &str, initiative: &str, complete: Complete) -> Initiative;
+        open_initiative(owner: &str, initiative: &str, open: OpenInitiative) -> Initiative;
+        move_task(owner: &str, task: &str, to: MoveTask) -> Task;
+        set_plan(owner: &str, task: &str, plan: SetPlan) -> Task;
+        say_point(owner: &str, task: &str, say: SayPoint) -> Task;
+        drop_task(owner: &str, task: &str, drop: DropTask) -> Task;
+        take_up(owner: &str, task: &str, up: TakeUpTask) -> Task;
     }
 }
 
@@ -230,7 +254,13 @@ told! {
     /// Programs with their versions, or with the reason.
     struct Commands { tried_in: String, run: Vec<String>, do_not_run: Vec<String>, }
 
-    struct SkillToRead { name: String, description: String, text: String, }
+    struct SkillToRead {
+        /// `orchard` for Orchard's own words. Any other pack speaks for whoever wrote it.
+        pack: String,
+        name: String,
+        description: String,
+        text: String,
+    }
 
     struct Digest {
         messages: Vec<Handed>,

@@ -1,5 +1,6 @@
 """The bench of the fake runner. It asks the product, which knows what really happened."""
 import sys
+import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -19,6 +20,8 @@ class Bench(Base):
     def __init__(self, folder):
         super().__init__(folder)
         self.product = Product(folder)
+        self.data.mkdir(mode=0o700)
+        (self.data / "sign-in").write_text(uuid.uuid4().hex)
 
     def command(self):
         name, *more = self.program
@@ -62,6 +65,12 @@ class Bench(Base):
     def another_session_has_tools(self):
         session = self.product.open()
         return bool(self.product.get(session)["tools"] or self.product.read()["shared"])
+
+    def secret(self):
+        return (self.data / "sign-in").read_text()
+
+    def sign_out(self):
+        (self.data / "sign-in").unlink()
 
     def change(self, what):
         self.set(**{what: "api_key" if what == "pays" else "other"})

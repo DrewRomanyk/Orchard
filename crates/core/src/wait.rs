@@ -250,6 +250,18 @@ pub fn turned<'a, Id: 'a>(
     holding.iter().any(undone).then_some(false)
 }
 
+/// The step of a task `at` some step that waits for something which `on` will not bring any more,
+/// now that it was dropped. The task is at that step or comes to it.
+pub fn in_vain<Id: PartialEq>(
+    waits: &[Wait<Id>],
+    at: Option<Step>,
+    (on, task): (&Id, &point::Task<'_>),
+) -> Option<Step> {
+    let never = |wait: &&Wait<Id>| wait.on == *on && task.reads(wait.until) == Reading::Dropped;
+    let steps = waits.iter().filter(never).map(|wait| wait.step);
+    Some(steps.min()?.max(at?))
+}
+
 /// What a waiting step says. `step` is its name and `title` gives the title of a task. `None` if
 /// nothing holds it.
 pub fn sentence<'a, Id: PartialEq>(
@@ -344,7 +356,10 @@ pub struct Affected<'a> {
 
 /// What is said with [`point::Task::news`] about the task `title`, and with the steps that turned.
 /// Steps can also turn without such news, when a source can be read again or a flag is new.
-pub fn news(about: Option<(&str, News)>, steps: &[Affected<'_>]) -> String {
+///
+/// `never` is only for the change that drops the task `title`: each step that [`in_vain`] names, by
+/// its name and the title of its task. That is news also if nothing else is.
+pub fn news(about: Option<(&str, News)>, steps: &[Affected<'_>], never: &[(&str, &str)]) -> String {
     let named = |which: fn(&Affected<'_>) -> bool| {
         let which = steps.iter().filter(|step| which(step));
         let names: Vec<_> = which
@@ -377,6 +392,14 @@ pub fn news(about: Option<(&str, News)>, steps: &[Affected<'_>]) -> String {
         (_, 0) => {}
         (ahead, 1) => parts.push(format!("{ahead} has begun and goes on.")),
         (ahead, _) => parts.push(format!("{ahead} have begun and go on.")),
+    }
+    if !never.is_empty() {
+        let names = never
+            .iter()
+            .map(|(step, title)| format!("{step} of “{title}”"));
+        let names: Vec<_> = names.collect();
+        let (names, wait) = (and(&names), if never.len() > 1 { "wait" } else { "waits" });
+        parts.push(format!("Choose what {names} {wait} for instead."));
     }
     parts.join(" ")
 }
@@ -477,6 +500,42 @@ mod tests {
 
     /// Lists change one after the other, as in real use. A change is refused exactly if somebody
     /// could then never finish.
+    #[test]
+    fn a_step_waits_in_vain_only_for_what_a_dropped_task_will_not_bring() {
+        let merged = |fresh| point::Word {
+            source: point::Source::Repository,
+            point: Point::Merged,
+            reached: true,
+            result: "r1",
+            flag: None,
+            at: 1,
+            fresh,
+            old: false,
+        };
+        let vain = |waits: &[Wait<&str>], at, words: &[point::Word]| {
+            let task = point::Task {
+                approved: true,
+                result: Some("r1"),
+                dropped: true,
+                words,
+                ..point::Task::default()
+            };
+            in_vain(waits, at, (&"a", &task))
+        };
+        let (on_it, elsewhere) = ([Wait::on("a")], [Wait::on("b")]);
+        assert_eq!(vain(&on_it, Some(FIRST), &[]), Some(FIRST));
+        assert_eq!(vain(&elsewhere, Some(FIRST), &[]), None);
+        assert_eq!(vain(&on_it, None, &[]), None, "it is finished");
+        for fresh in [true, false] {
+            let unread = "what was merged stays, also if nobody can see it now";
+            assert_eq!(
+                vain(&on_it, Some(FIRST), &[merged(fresh)]),
+                None,
+                "{unread}"
+            );
+        }
+    }
+
     #[test]
     fn a_list_is_refused_as_a_circle_exactly_if_somebody_would_wait_for_ever() {
         const TASKS: usize = 5;
@@ -748,7 +807,7 @@ mod tests {
             reads: Reading::NotYet,
         };
         assert_eq!(
-            news(Some(("X", undone)), &all),
+            news(Some(("X", undone)), &all, &[]),
             "The design of “X” is not approved any more. Verify of “A” and Verify of “C” wait again. \
             Verify of “B” and Verify of “D” have begun and go on."
         );
@@ -758,7 +817,7 @@ mod tests {
             reads: Reading::Reached,
         };
         assert_eq!(
-            news(Some(("the end", accepted)), &[]),
+            news(Some(("the end", accepted)), &[], &[]),
             "“the end” is accepted."
         );
         // Each step says itself what happened to it, whatever is said about the other task.
@@ -770,11 +829,11 @@ mod tests {
             },
         ];
         assert_eq!(
-            news(Some(("X", accepted)), &mixed),
+            news(Some(("X", accepted)), &mixed, &[]),
             "“X” is accepted. That frees Verify of “B”. Verify of “A” waits again."
         );
         assert_eq!(
-            news(Some(("X", undone)), &mixed),
+            news(Some(("X", undone)), &mixed, &[]),
             "The design of “X” is not approved any more. Nothing holds Verify of “B” back any more. \
             Verify of “A” waits again."
         );

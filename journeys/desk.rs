@@ -51,6 +51,7 @@ pub fn order() -> Order<'static> {
     Order {
         account: "codex",
         publication: 1,
+        plan: 0,
         policy: RoutePolicy {
             route: AccountKind::Codex.route(),
             source_allowed: true,
@@ -160,6 +161,7 @@ impl Desk {
             revision: 1,
             newest: 1,
             publication: 0,
+            plan: self.plan(task).await?.version,
             closes: &[],
             stops: &[],
             outdates: &[],
@@ -188,9 +190,13 @@ impl Desk {
 
     pub async fn start(&self, task: &str, position: usize) -> Result<Tapped<Handed>> {
         let phases = self.phases(task).await?;
+        let order = Order {
+            plan: self.plan(task).await?.version,
+            ..order()
+        };
         let (phase, _, ran, _) = &phases[position];
         if *ran == 0 {
-            let start = self.store.start(tap(), phase, "base", &[], &[], order());
+            let start = self.store.start(tap(), phase, "base", &[], &[], order);
             return start.await;
         }
         let view = self.store.task("home", task).await?.unwrap();
@@ -205,7 +211,7 @@ impl Desk {
             earlier: &[],
             waiting: &waiting,
         };
-        self.store.resume(tap(), phase, shown, order()).await
+        self.store.resume(tap(), phase, shown, order).await
     }
 
     /// Run the phase and accept what it leaves. Gives the result.
@@ -355,7 +361,7 @@ impl Desk {
 
     /// What was said since the last time that this was asked.
     pub async fn news(&self, after: &mut i64) -> Result<Vec<String>> {
-        let news = self.store.news("home", *after).await?;
+        let news = self.store.news_after("home", *after, 1000).await?;
         *after = news.last().map_or(*after, |last| last.seq);
         Ok(news.into_iter().map(|news| news.says).collect())
     }

@@ -1,0 +1,22 @@
+[
+  {
+    "description": "Reads incidents from the incident desk.",
+    "name": "incident-desk",
+    "part": "extension"
+  },
+  {
+    "description": "Reads incidents from the incident desk.",
+    "name": "incident-desk",
+    "part": "kind"
+  },
+  {
+    "description": "Reads incidents from the incident desk.",
+    "name": "incident-desk",
+    "part": "connector"
+  },
+  {
+    "description": "Reads incidents from the incident desk.",
+    "name": "incident-desk",
+    "part": "runner"
+  }
+]

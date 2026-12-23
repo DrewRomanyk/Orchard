@@ -40,6 +40,7 @@ struct Screen {
 
 impl Screen {
     fn of(view: &InitiativeView) -> Self {
+        let warning = warning(view);
         let states = |told: &BTreeMap<String, Told>| {
             let told = told.iter();
             told.map(|(task, told)| (task.clone(), told.state.clone()))
@@ -47,10 +48,10 @@ impl Screen {
         };
         Self {
             version: view.version,
-            results: view.warning.results.clone(),
-            open: states(&view.warning.open),
-            unchecked: states(&view.warning.unchecked),
-            waited_for_by: view.warning.waited_for_by.clone(),
+            results: warning.results.clone(),
+            open: states(&warning.open),
+            unchecked: states(&warning.unchecked),
+            waited_for_by: warning.waited_for_by.clone(),
         }
     }
 
@@ -63,6 +64,10 @@ impl Screen {
             waited_for_by: &self.waited_for_by,
         }
     }
+}
+
+fn warning(view: &InitiativeView) -> &WarningView {
+    view.warning.as_ref().unwrap()
 }
 
 impl Desk {
@@ -78,8 +83,23 @@ impl Desk {
     }
 
     async fn shows(&self, initiative: &str) -> Result<InitiativeView> {
+        let one = self.store.initiative("home", initiative).await?.unwrap();
+        // The list says the same, without the warning.
         let all = self.store.initiatives("home").await?;
-        Ok(all.into_iter().find(|one| one.id == initiative).unwrap())
+        // The inbox counts those that ask, from the tasks it has read anyway.
+        let asks = all.iter().filter(|one| one.standing == Standing::Asks);
+        let inbox = self.store.inbox("home").await?;
+        assert_eq!(usize::try_from(inbox.1), Ok(asks.count()));
+        let listed = all.into_iter().find(|listed| listed.id == initiative);
+        let warning = one.warning.clone();
+        assert_eq!(
+            InitiativeView {
+                warning,
+                ..listed.unwrap()
+            },
+            one
+        );
+        Ok(one)
     }
 
     async fn complete(&self, initiative: &str) -> Result<Tapped<Vec<Worker>>> {
@@ -211,7 +231,10 @@ async fn a_dropped_task_stops_keeps_its_work_and_can_be_taken_up() -> Result<()>
         )
         .await?;
     assert_eq!(twice, Tapped::Refused(Refusal::Dropped));
-    assert_eq!(desk.news(&mut seen).await?, ["“A” was dropped."]);
+    assert_eq!(
+        desk.news(&mut seen).await?,
+        ["“A” was dropped. Choose what Implement of “B” waits for instead."]
+    );
     let says = desk.plan(&waiter).await?.says.unwrap();
     assert!(
         says.contains("was dropped, so that will not happen"),
@@ -245,6 +268,7 @@ async fn a_dropped_task_stops_keeps_its_work_and_can_be_taken_up() -> Result<()>
         revision: 1,
         newest: 1,
         publication: 1,
+        plan: 0,
         closes: &[],
         stops: &[],
         outdates: &[],
@@ -317,7 +341,7 @@ async fn it_asks_once_nothing_is_open_and_not_twice() -> Result<()> {
     assert_eq!(stands().await?, Standing::Asks);
 
     let view = desk.shows(&it).await?;
-    let says = &view.warning.unchecked[&task].says;
+    let says = &warning(&view).unchecked[&task].says;
     assert!(
         says.starts_with("“A” was done when Orchard last looked, on 20"),
         "{says}"
@@ -415,7 +439,7 @@ async fn completing_drops_what_was_shown_and_ends_when_all_has_stopped() -> Resu
     let view = all.desk.shows(&all.it).await?;
     assert_eq!(view.standing, Standing::UnderWay);
     assert_eq!(view.running, [all.worker.clone()]);
-    let warning = &view.warning;
+    let warning = warning(&view);
     let open = [&all.rolling, &all.runs].map(|task| &*warning.open[task].says);
     let expected = [
         "“Rolling” is merged and stays merged. Its flag stays on for 10%.",
@@ -439,7 +463,7 @@ async fn completing_drops_what_was_shown_and_ends_when_all_has_stopped() -> Resu
     all.desk.accept_all(&gone).await?;
     all.desk.drop(&gone).await?;
     let now = all.desk.shows(&all.it).await?;
-    assert_eq!((&now.warning, now.tasks.len()), (warning, 4));
+    assert_eq!((self::warning(&now), now.tasks.len()), (warning, 4));
 
     // With another flag nobody knows how far that is on.
     let desk = &all.desk;
@@ -448,7 +472,8 @@ async fn completing_drops_what_was_shown_and_ends_when_all_has_stopped() -> Resu
             .await?
             .unwrap(),
     );
-    let says = &desk.shows(&all.it).await?.warning.open[&all.rolling].says;
+    let now = desk.shows(&all.it).await?;
+    let says = &self::warning(&now).open[&all.rolling].says;
     let unknown = "“Rolling” is merged and stays merged. Its flag stays as it is.";
     assert_eq!(says, unknown);
     done(
@@ -530,10 +555,18 @@ async fn completing_drops_what_was_shown_and_ends_when_all_has_stopped() -> Resu
     for (task, stage) in stages {
         assert_eq!(desk.plan(task).await?.stage, stage);
     }
-    // No news that one inside waits again, and none about what is merged, because it stays merged.
-    let news: Vec<NewsView> = desk.store.news("home", seen).await?;
+    // No news that one inside waits again. What is merged is news only because one elsewhere waits
+    // for more than that.
+    let news: Vec<NewsView> = desk.store.news_after("home", seen, 1000).await?;
     let says: Vec<_> = news.iter().map(|news| &*news.says).collect();
-    assert_eq!(says, ["“Runs” was dropped.", "“New” was dropped."]);
+    assert_eq!(
+        says,
+        [
+            "“Rolling” was dropped. Choose what Implement of “Elsewhere” waits for instead.",
+            "“Runs” was dropped.",
+            "“New” was dropped."
+        ]
+    );
     Ok(())
 }
 
@@ -571,14 +604,14 @@ async fn a_complete_initiative_stays_so_until_the_owner_opens_it() -> Result<()>
     done(desk.complete(&it).await?);
 
     let store = &desk.store;
-    let closed = Refusal::InitiativeComplete;
+    let closed = Refusal::InitiativeComplete(AIM.name.into());
     let other = desk.ready("C").await?;
     let moved = store.move_task(tap(), &other, None, Some(&it)).await?;
-    assert_eq!(moved, Tapped::Refused(closed));
+    assert_eq!(moved, Tapped::Refused(closed.clone()));
     let moved = store.move_task(tap(), &task, Some(&it), None).await?;
-    assert_eq!(moved, Tapped::Refused(closed));
+    assert_eq!(moved, Tapped::Refused(closed.clone()));
     let changed = store.change_initiative(tap(), &it, 2, AIM).await?;
-    assert_eq!(changed, Tapped::Refused(closed));
+    assert_eq!(changed, Tapped::Refused(closed.clone()));
     assert_eq!(
         desk.complete(&it).await?,
         Tapped::Refused(Refusal::Outdated)
@@ -643,7 +676,7 @@ async fn a_done_task_that_nobody_can_check_says_when_it_was_last_read() -> Resul
     };
     desk.store.report(on).await?;
     let last = async || -> Result<Option<i64>> {
-        let warning = desk.shows(&it).await?.warning;
+        let warning = desk.shows(&it).await?.warning.unwrap();
         let told = warning.unchecked.get(&task);
         Ok(told.map(|told| told.state.parse().unwrap()))
     };
@@ -705,7 +738,7 @@ async fn a_task_that_comes_in_while_it_is_completed_is_never_left_open() -> Resu
         };
         let view = desk.shows(&it).await?;
         match (completed?, came?) {
-            (Tapped::Done(_), Tapped::Refused(Refusal::InitiativeComplete)) => {
+            (Tapped::Done(_), Tapped::Refused(Refusal::InitiativeComplete(_))) => {
                 assert_eq!((view.standing, view.tasks.len()), (Standing::Completed, 1));
                 both[0] += 1;
             }
@@ -742,8 +775,8 @@ async fn a_crash_while_completing_leaves_all_or_nothing() -> Result<()> {
         let finished = first.await.transpose()?;
         // The write that was cut short can still be on its way, and this waits for it.
         other.holder("home", &worker.phase).await?;
-        let view = other.initiatives("home").await?.remove(0);
-        let dropped = view.warning.open.is_empty();
+        let view = other.initiative("home", &it).await?.unwrap();
+        let dropped = warning(&view).open.is_empty();
         let news = desk.news(&mut seen).await?.len();
         let expected = match view.standing {
             Standing::UnderWay => (false, 0, 1),
@@ -784,7 +817,7 @@ async fn the_warning_says_how_far_a_flag_is_on_now() -> Result<()> {
         Ok(())
     };
     let ends = async |how: &str| -> Result<()> {
-        let says = desk.shows(&it).await?.warning.open[&task].says.clone();
+        let says = warning(&desk.shows(&it).await?).open[&task].says.clone();
         assert!(
             says.ends_with(&format!(" Its flag stays {how}.")),
             "{says}, not {how}"
@@ -852,7 +885,7 @@ async fn clients_hear_when_work_ends() -> Result<()> {
     assert_eq!(view.standing, Standing::Completed);
     assert_eq!(
         view.warning,
-        WarningView::default(),
+        Some(WarningView::default()),
         "nobody can complete it now"
     );
     Ok(())
@@ -926,7 +959,7 @@ impl Desk {
 }
 
 /// What can still happen while a task is dropped, and why.
-const STILL: [(&str, &str); 49] = [
+const STILL: [(&str, &str); 50] = [
     ("was_made", "only reads"),
     ("take_up", "ends it"),
     ("say", "a word about what is outside"),
@@ -939,6 +972,7 @@ const STILL: [(&str, &str); 49] = [
     ("open_initiative", "about an initiative"),
     ("create_task", "about a project"),
     ("create_project", "about a project"),
+    ("change_project", "about a project"),
     ("set_lead", "about a project"),
     ("set_budget", "about an account"),
     ("set_balanced", "about an account"),
@@ -1075,6 +1109,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         revision: 1,
         newest: 1,
         publication: 1,
+        plan: 0,
         closes: &[],
         stops: &[],
         outdates: std::slice::from_ref(&result),
@@ -1093,6 +1128,8 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         .rerun_checks(tap(), &of_undecided, "base", &[])
         .await?;
     check("rerun_checks", said == Tapped::Refused(NO)).await?;
+    let said = store.renew_checks(tap(), &undecided, &[], &[]).await?;
+    check("renew_checks", said == Tapped::Refused(NO)).await?;
     let first = store
         .start(tap(), &of_half, "base", &[], &[], order)
         .await?;
@@ -1249,13 +1286,13 @@ async fn nobody_changes_a_finished_task_of_a_complete_initiative() -> Result<()>
         flag: Some("surprise"),
         waits: &[],
     };
-    let closed = Refusal::InitiativeComplete;
+    let closed = Refusal::InitiativeComplete(AIM.name.into());
     let planned = store.plan(&lead.worker, &task, flag).await?;
-    assert_eq!(planned, Planned::Refused(closed));
+    assert_eq!(planned, Planned::Refused(closed.clone()));
     let planned = store.set_plan(tap(), &task, flag).await?;
-    assert_eq!(planned, Ok(Tapped::Refused(closed)));
+    assert_eq!(planned, Ok(Tapped::Refused(closed.clone())));
     let revised = store.revise(tap(), &task, "Another", 1).await?;
-    assert_eq!(revised, Tapped::Refused(closed));
+    assert_eq!(revised, Tapped::Refused(closed.clone()));
     assert_eq!(desk.plan(&task).await?.stage, Stage::Done);
     desk.open_again(&it).await?;
     assert_eq!(

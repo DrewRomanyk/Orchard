@@ -21,18 +21,18 @@
       }
     },
     "environment": {
-      "description": "The variables of the owner's own environment that it gets, by name. The owner sees them before it runs for the first time. It gets PATH in any case, and nothing else.",
+      "description": "The variables of the owner's own environment that it gets, by name. The owner sees them before it runs for the first time. It gets PATH and ORCHARD_PLUGIN_DATA in any case, and nothing else.",
       "type": "array",
       "maxItems": 16,
       "uniqueItems": true,
-      "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}(?![\\s\\S])", "not": { "const": "PATH" } }
+      "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}(?![\\s\\S])", "not": { "pattern": "^(PATH(?![\\s\\S])|ORCHARD_)" } }
     }
   },
   "$defs": {
     "text": {
       "description": "One line, without spaces around it, control or hidden characters, or direction marks.",
       "type": "string",
-      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b\\u200e\\u200f\\u2028-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]+$"
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u034f\\u061c\\u115f\\u1160\\u17b4\\u17b5\\u180e\\u200b\\u200e\\u200f\\u2028-\\u202e\\u2060-\\u206f\\u3164\\ufeff\\uffa0\\ufff9-\\ufffb\udb40\udc00-\udb43\udfff]+$"
     }
   }
 }

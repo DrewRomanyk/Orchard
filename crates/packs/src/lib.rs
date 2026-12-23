@@ -2,8 +2,10 @@
 //!
 //! A pack only distributes text. An extension is a program with no authority: it reports, and
 //! the Host decides what a report means. A runner's folder only says how to start its program.
-//! The formats are in `contracts/pack`, `contracts/extension` and `contracts/runner`.
+//! The formats are in `contracts/pack`, `contracts/extension` and `contracts/runner`. A bundle, in
+//! `contracts/bundle`, brings such parts from a private folder. Only its packs are used so far.
 
+mod bundle;
 mod extension;
 mod files;
 mod group;
@@ -12,12 +14,17 @@ mod pack;
 mod run;
 mod runner;
 
+pub use bundle::{Bundle, Later, Part, load_bundle, load_bundles};
 pub use extension::{Extension, Item, Request, load_extensions};
 pub use pack::{Pack, Phase, Skill, Snapshot, Workflow, load_packs};
 pub use run::{CHECK_CHANGED, Job, Observation, Problem, Report, Why};
 pub use runner::{RunnerPlugin, load_runners};
 
-use std::{collections::BTreeSet, fmt, path::PathBuf};
+use std::{
+    collections::BTreeSet,
+    fmt,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 
@@ -28,9 +35,30 @@ pub struct Invalid {
     pub why: String,
 }
 
+impl Invalid {
+    /// The reason can repeat words of the file, which JSON lets hide a control character. It is
+    /// shown in a terminal and on the page, so such characters become visible here.
+    fn new(path: &Path, why: &str) -> Self {
+        Self {
+            path: path.into(),
+            why: visible(why),
+        }
+    }
+}
+
+/// Text for a terminal, with every character spelled out that could steer it or stay unseen.
+pub fn visible(text: &str) -> String {
+    let shown = |c: char| match is_unsafe(c) {
+        true => c.escape_unicode().to_string(),
+        false => c.into(),
+    };
+    text.chars().map(shown).collect()
+}
+
 impl fmt::Display for Invalid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.path.display(), self.why)
+        let path = visible(&self.path.to_string_lossy());
+        write!(f, "{path}: {}", self.why)
     }
 }
 
@@ -140,18 +168,25 @@ fn check_line(field: &str, text: &str, longest: usize) -> Checked {
     })
 }
 
-/// Can make text look like something it is not, or steer a terminal.
+/// Can make text look like something it is not, steer a terminal or tell an agent what its owner
+/// cannot see. The list is the one of `web/src/text/inert.ts`, and of every pattern for text in
+/// `contracts`. A test compares them. Joiners are missing, because emoji and some scripts need them.
 fn is_unsafe(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
-            '\u{ad}' | '\u{180e}' | '\u{200b}' | '\u{2060}'..='\u{2064}' | '\u{feff}'
+            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}'
         )
         || matches!(
             c,
-            '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}'
+            '\u{17b4}' | '\u{17b5}' | '\u{180e}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}'
         )
-        || matches!(c, '\u{2066}'..='\u{2069}')
+        || matches!(
+            c,
+            '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}'
+        )
+        || matches!(c, '\u{2060}'..='\u{206f}' | '\u{fff9}'..='\u{fffb}')
+        || matches!(c, '\u{e0000}'..='\u{e0fff}')
 }
 
 /// Nobody should have to tell two names apart by their capitals.
@@ -172,4 +207,90 @@ fn check_list(field: &str, list: &[String], most: usize) -> Checked {
 
 fn ensure(holds: bool, why: impl FnOnce() -> String) -> Checked {
     if holds { Ok(()) } else { Err(why()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{collections::BTreeSet, fs, path::Path};
+
+    use serde_json::Value;
+
+    use super::is_unsafe;
+
+    /// The characters between the brackets of a pattern: single ones, and ranges with a hyphen.
+    fn class(pattern: &str) -> Vec<(u32, u32)> {
+        let mut rest = pattern;
+        let mut next = || {
+            let code = if let Some(braced) = rest.strip_prefix("\\u{") {
+                let (code, after) = braced.split_once('}').unwrap();
+                rest = after;
+                u32::from_str_radix(code, 16).unwrap()
+            } else if let Some(plain) = rest.strip_prefix("\\u") {
+                rest = &plain[4..];
+                u32::from_str_radix(&plain[..4], 16).unwrap()
+            } else {
+                let one = rest.chars().next()?;
+                rest = &rest[one.len_utf8()..];
+                one as u32
+            };
+            let hyphen = rest.starts_with('-');
+            rest = rest.strip_prefix('-').unwrap_or(rest);
+            Some((code, hyphen))
+        };
+        let mut found = Vec::new();
+        while let Some((from, hyphen)) = next() {
+            let to = if hyphen { next().unwrap().0 } else { from };
+            found.push((from, to));
+        }
+        found
+    }
+
+    fn same(what: &str, class: &[(u32, u32)], also: &[char]) {
+        for c in '\0'..=char::MAX {
+            let listed = class
+                .iter()
+                .any(|(from, to)| (*from..=*to).contains(&(c as u32)));
+            assert_eq!(listed || also.contains(&c), is_unsafe(c), "{what}: {c:?}");
+        }
+    }
+
+    /// Whatever the page marks for the owner may not reach an agent unseen.
+    #[test]
+    fn the_page_and_the_schemas_list_the_same_hidden_characters() {
+        let page = include_str!("../../../web/src/text/inert.ts");
+        let (_, list) = page.split_once("const HIDDEN = new RegExp(").unwrap();
+        let (list, _) = list.split_once("\"gu\"").unwrap();
+        let list: String = list.split('"').skip(1).step_by(2).collect();
+        let list = list.replace("\\\\", "\\");
+        let list = list.strip_prefix('[').unwrap().strip_suffix(']').unwrap();
+        // The page turns these into line breaks or shows them as what they are.
+        same(
+            "inert.ts",
+            &class(list),
+            &['\t', '\n', '\u{2028}', '\u{2029}'],
+        );
+
+        let (mut looked_at, mut lists) = (0, BTreeSet::new());
+        let contracts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts");
+        for folder in fs::read_dir(contracts).unwrap() {
+            let files = fs::read_dir(folder.unwrap().path()).into_iter().flatten();
+            for file in files.map(|file| file.unwrap().path()) {
+                if !file.to_string_lossy().ends_with(".schema.json") {
+                    continue;
+                }
+                let schema = fs::read_to_string(&file).unwrap();
+                let schema: Value = serde_json::from_str(&schema).unwrap();
+                let text = schema["$defs"]["text"]["pattern"].as_str();
+                if let Some((_, list)) = text.and_then(|text| text.split_once("[^\\u0000-")) {
+                    lists.insert(format!("\\u0000-{}", list.strip_suffix("]+$").unwrap()));
+                    looked_at += 1;
+                }
+            }
+        }
+        assert!(looked_at >= 10, "{looked_at}");
+        let [list] = &Vec::from_iter(lists)[..] else {
+            panic!("the schemas do not agree with each other");
+        };
+        same("the schemas", &class(list), &[]);
+    }
 }

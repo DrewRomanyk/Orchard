@@ -1,6 +1,6 @@
 # Bundle, format 1
 
-A bundle is a folder that adds things to Orchard from outside its repository. It holds what a private setup needs and cannot publish. Proposed. **Orchard does not load one yet.** [Decision 010](../../docs/decisions/010-private-extensions.md) has the reasons, and [Check your own needs](needs.md) is a table to fill in. The [example](example/bundle.json) is fictional.
+A bundle is a folder that adds things to Orchard from outside its repository. It holds what a private setup needs and cannot publish. `orchard serve --bundle <folder>` attaches one, and several if repeated. **So far only its packs count. Orchard checks the other parts, says that they come later and starts none of the programs.** The formats stay a proposal until a private setup has compared them with its needs. [Decision 010](../../docs/decisions/010-private-extensions.md) has the reasons, and [What would you need](needs.md) is a page to fill in, complete in itself. The [example](example/bundle.json) is fictional.
 
 ```text
 example/
@@ -9,7 +9,7 @@ example/
   extensions/runbook-check/                   an extension: a program that reports
   kinds/incident.json                         a kind of artifact, as a description
   connectors/incident-desk/                   a connector: a program that reads links
-  runners/                                    later, when the Host can start one
+  runners/                                    a runner, such as the fake of its contract. Not in the example.
 ```
 
 **[bundle.json](bundle.schema.json)** has `format` (1), `name`, `version`, `description`, and up to five lists: `packs`, `extensions`, `kinds`, `connectors`, `runners`. A list that is left out is empty. Only what is listed is loaded, so the folder can also hold a README, tests or anything else.
@@ -20,9 +20,9 @@ example/
 | Extension | [Extension](../extension/README.md), unchanged | Yes |
 | Kind | [Below](#a-kind) | No |
 | Connector | [Below](#a-connector) | Yes |
-| Runner | [Runner](../runner/README.md). Its manifest is `runner.json`. The Host cannot start one yet, so a bundle that lists one is refused. | Yes |
+| Runner | [Runner](../runner/README.md). Its manifest is `runner.json`. The Host cannot start one yet. | Yes |
 
-**Names.** The bundle's name has at least two words, such as `example-tools`. Orchard's own packs have one word. So a newer Orchard can never take a name that a bundle uses. A pack in the bundle is named like the bundle or starts with its name and a hyphen. A kind is written with its bundle, `example-tools/incident`.
+**Names.** The bundle's name has at least two words, such as `example-tools`. Orchard's own packs have one word. So a newer Orchard can never take a name that a bundle uses. A pack in the bundle is named like the bundle or starts with its name and a hyphen. A kind is written with its bundle, `example-tools/incident`. A skill cannot be called like one of Orchard's own, such as `work-on-orchard`. Names on the disk count with their capitals, also on a Mac, because the same bundle has to fit on Linux.
 
 ## A kind
 
@@ -46,13 +46,13 @@ example/
 
 | Field | Meaning |
 |---|---|
-| `reads` | Pairs of a `kind` and the `links` it knows, as the start of an address. Orchard has kinds of its own: `pull_request`, `feature_flag` and `metric`. Their fields are not written yet. |
+| `reads` | Pairs of a `kind` and the `links` it knows, as the start of an address. Two starts in one bundle never overlap, so one link has one answer. Orchard has kinds of its own: `pull_request`, `feature_flag` and `metric`. Their fields are not written yet. |
 | `acts` | What it can change outside. Empty means nothing. The only action is `set_exposure`, for a flag. |
-| `token` | Optional. `read` and `act` each hold a command that prints a fresh token. |
+| `token` | Optional. `read` and `act` each hold a command that prints a fresh token. It starts with an installed program, never with one of the bundle. |
 
-**One reading.** Orchard starts the program as it starts an extension: a folder and an environment of Orchard's choice, and nothing inherited.
+**One reading.** This is how it is planned, and [some of it needs a trial first](../../docs/decisions/010-private-extensions.md#before-the-first-connector-runs). Orchard starts the program as it starts an extension: a folder and an environment of Orchard's choice, and nothing inherited. It should reach only the hosts in `reads`.
 
-1. If there is a `token.read`, Orchard runs it as the owner and takes what it prints. The token is in memory for this one call. It is never stored, logged or shown.
+1. If there is a `token.read`, Orchard runs it with the rights of the owner, but without access to its own folder, and takes what it prints. The token is in memory for this one call. It is never stored, logged or shown.
 2. Orchard writes one [request](read.schema.json) to standard input, with the token and the links to read.
 3. The program writes [one line](seen.schema.json) for each link, then `{"done":true}`, and exits with 0.
 
@@ -72,10 +72,14 @@ A bundle fits as a whole or not at all, and Orchard says why in one sentence. Th
 
 > bundle.json has format 2, and this Orchard reads format 1. Update Orchard, or go back to an older version of the bundle.
 
-[refused.json](refused.json) lists what must be refused, by a schema or by a [rule](../../scripts/bundle_rules.py) about how the files fit each other. To check a bundle of your own, today and later in its own tests, run this in Orchard's folder:
+[refused.json](refused.json) lists what must be refused. `rule` marks what no schema can see. A refusal never repeats what stands in `token`, because somebody may have pasted one there. Orchard starts all the same, without that bundle. Names of files in the bundle are never links. The bundle's own folder may be reached through one, and Orchard shows the real path.
+
+**To check a bundle of your own,** in its own tests or before an update, run this from any folder. It is the only check that counts, because it uses the [rules of the start](../../crates/packs/src/bundle.rs). It changes nothing and starts no program. It exits with 0 if the bundle fits.
 
 ```sh
-mise exec -- uv run --python 3.13.12 scripts/bundle_rules.py path/to/your/bundle
+path/to/orchard/target/release/orchard check-bundle path/to/your/bundle
 ```
 
-It does not look at the text of skills and designs, or at links on the disk. The [loader for packs](../../crates/packs/src/pack.rs) does that. It runs no program.
+## Begin your own
+
+Copy the [example](example/bundle.json) into a new repository, outside of Orchard's. Take away `extensions`, `kinds` and `connectors` with their folders until you need them. Give the bundle your own name in `bundle.json`, and rename the pack, its folder and its entry to match. Then check it.

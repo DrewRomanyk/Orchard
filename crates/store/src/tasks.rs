@@ -43,6 +43,9 @@ pub struct Approve<'a> {
     pub newest: i64,
     /// The newest approval, or 0.
     pub publication: i64,
+    /// The version of the flag and the waits, which the owner approves with the design. See
+    /// [`crate::PlanView::version`].
+    pub plan: i64,
     /// The open questions this closes, each with its version, in any order.
     pub closes: &'a [(String, i64)],
     /// The workers this stops, each phase with its generation, in any order.
@@ -182,6 +185,7 @@ impl Store {
                 shown.revision,
                 shown.newest,
                 shown.publication,
+                shown.plan,
             ),
             (&closes, &stops, &outdates),
         ));
@@ -192,10 +196,11 @@ impl Store {
         let Some(project) = project_of(&mut tx, space, task).await? else {
             return Ok(Refusal::Missing.into());
         };
-        let (exists, newest, latest): (bool, i64, i64) = sqlx::query_as(
+        let (exists, newest, latest, plan): (bool, i64, i64, i64) = sqlx::query_as(
             "SELECT EXISTS (SELECT 1 FROM revisions WHERE space=?1 AND task=?2 AND number=?3),
             (SELECT max(number) FROM revisions WHERE space=?1 AND task=?2),
-            (SELECT coalesce(max(number),0) FROM publications WHERE space=?1 AND task=?2)",
+            (SELECT coalesce(max(number),0) FROM publications WHERE space=?1 AND task=?2),
+            (SELECT version FROM plans WHERE space=?1 AND task=?2)",
         )
         .bind(space)
         .bind(task)
@@ -234,7 +239,7 @@ impl Store {
         .fetch_all(&mut *tx)
         .await?;
         let undecided: BTreeSet<_> = undecided.iter().map(String::as_str).collect();
-        if (newest, latest) != (shown.newest, shown.publication)
+        if (newest, latest, plan) != (shown.newest, shown.publication, shown.plan)
             || (open, working, undecided) != (closes, stops, outdates)
         {
             return Ok(Refusal::Outdated.into());

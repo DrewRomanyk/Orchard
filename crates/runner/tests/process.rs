@@ -9,7 +9,7 @@ use std::{
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::mpsc::Receiver,
+    sync::{Mutex, mpsc::Receiver},
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -18,9 +18,13 @@ use common::few_processes;
 use orchard_runner::{
     Adapter, Assignment, Codex, Ended, Ending, Event, Exit, Failure, GuardCommand, Launch,
     LineKind, LogLine, McpCommand, Name, Recorded, Run, RunFolder, Seen, StandIn, State, Stream,
-    Waiting, stop_recorded,
+    Waiting, stop_guarded, stop_recorded,
 };
 use tempfile::TempDir;
+
+#[cfg(target_os = "linux")]
+#[path = "process/below.rs"]
+mod below;
 
 const SECOND: Duration = Duration::from_secs(1);
 
@@ -100,7 +104,7 @@ impl Stage {
 
     fn start(&self, script: &str) -> (Run, Receiver<Event>) {
         let (adapter, launch) = self.prepare(script);
-        let waiting = Waiting::start(&guard()).unwrap();
+        let waiting = Waiting::start(&guard(), &self.path("guard")).unwrap();
         waiting.go(&launch, adapter.reader()).unwrap()
     }
 }
@@ -201,7 +205,7 @@ fn a_finished_run_reports_what_it_did() {
 fn play(stage: &Stage, script: &str, generation: u64) -> (Vec<(LineKind, String)>, Ended, String) {
     let _ = fs::remove_file(stage.path("asked"));
     let (adapter, launch) = stage.prepare_run(script, generation);
-    let waiting = Waiting::start(&guard()).unwrap();
+    let waiting = Waiting::start(&guard(), &stage.path("guard")).unwrap();
     let (_run, events) = waiting.go(&launch, adapter.reader()).unwrap();
     let (lines, ended) = rest(&events);
     (
@@ -256,7 +260,7 @@ fn the_environment_is_only_what_is_listed() {
     let (adapter, mut launch) = stage.prepare("");
     launch.program = "/bin/sh".into();
     launch.args = vec!["-c".into(), "env > seen".into()];
-    let waiting = Waiting::start(&guard()).unwrap();
+    let waiting = Waiting::start(&guard(), &stage.path("guard")).unwrap();
     let (_run, events) = waiting.go(&launch, adapter.reader()).unwrap();
     rest(&events);
     let seen = fs::read_to_string(stage.path("work/seen")).unwrap();
@@ -288,7 +292,7 @@ fn an_agent_and_everything_below_it_has_limits() {
         sh -c \"ulimit -f; ulimit $most\" >> seen
         ulimit -f unlimited && echo x > raised";
     launch.args = vec!["-c".into(), script.into()];
-    let waiting = Waiting::start(&guard()).unwrap();
+    let waiting = Waiting::start(&guard(), &stage.path("guard")).unwrap();
     let (_run, events) = waiting.go(&launch, adapter.reader()).unwrap();
     rest(&events);
     let seen = fs::read_to_string(stage.path("work/seen")).unwrap();
@@ -307,23 +311,30 @@ fn an_agent_and_everything_below_it_has_limits() {
     assert!(!stage.path("work/raised").exists());
 }
 
-/// Starts a guard that already has the owner's own limits, and returns what its agent says about
-/// the largest file, or how the run ended.
+/// For tests that count or fill the processes of this account.
+static COUNTED: Mutex<()> = Mutex::new(());
+
+/// A guard that already has the owner's own limits.
+fn limited_guard(limits: &str) -> GuardCommand {
+    GuardCommand {
+        program: "/bin/sh".into(),
+        args: vec![
+            "-c".into(),
+            format!("{limits} && exec \"$0\" \"$1\""),
+            guard().program.to_str().unwrap().into(),
+        ],
+    }
+}
+
+/// Returns what an agent with the owner's own limits says about the largest file, or how the run
+/// ended.
 fn with_own_limits(stage: &Stage, limits: &str) -> (String, Ended) {
     let (adapter, mut launch) = stage.prepare("");
     launch.program = "/bin/sh".into();
     let done = r#"echo '{"kind":"finished","text":""}'"#;
     let script = format!("(ulimit -S -f; ulimit -H -f) > seen; {done}");
     launch.args = vec!["-c".into(), script];
-    let start = GuardCommand {
-        program: "/bin/sh".into(),
-        args: vec![
-            "-c".into(),
-            format!("{limits} && exec \"$0\""),
-            guard().program.to_str().unwrap().into(),
-        ],
-    };
-    let waiting = Waiting::start(&start).unwrap();
+    let waiting = Waiting::start(&limited_guard(limits), &stage.path("guard")).unwrap();
     let (_run, events) = waiting.go(&launch, adapter.reader()).unwrap();
     let (_, ended) = rest(&events);
     let seen = fs::read_to_string(stage.path("work/seen")).unwrap_or_default();
@@ -342,6 +353,7 @@ fn an_own_limit_is_never_loosened() {
 
 #[test]
 fn too_few_processes_for_an_agent_are_told_plainly() {
+    let _alone = COUNTED.lock();
     let (_, ended) = with_own_limits(&Stage::new(), &few_processes());
     let ending = format!("{:?}", ended.ending);
     assert!(ending.contains("too few processes are left"), "{ending}");
@@ -365,7 +377,7 @@ fn a_program_that_does_not_exist_is_a_failure() {
     let stage = Stage::new();
     let (adapter, mut launch) = stage.prepare("");
     launch.program = "/does/not/exist".into();
-    let waiting = Waiting::start(&guard()).unwrap();
+    let waiting = Waiting::start(&guard(), &stage.path("guard")).unwrap();
     let (_run, events) = waiting.go(&launch, adapter.reader()).unwrap();
     let (_, ended) = rest(&events);
     assert!(format!("{:?}", ended.ending).contains("cannot start /does/not/exist"));
@@ -413,7 +425,7 @@ fn a_command_in_a_group_of_its_own_is_found_too() {
     let started = r#"echo '{"kind":"said","text":"started"}'"#;
     let script = format!("set -m; {} & {started}; wait", nap(7303));
     launch.args = vec!["-c".into(), script];
-    let waiting = Waiting::start(&guard()).unwrap();
+    let waiting = Waiting::start(&guard(), &stage.path("guard")).unwrap();
     let (run, events) = waiting.go(&launch, adapter.reader()).unwrap();
     until(&events, "started");
     assert!(alive(&nap(7303)));
@@ -450,7 +462,7 @@ fn a_full_log_still_takes_what_must_be_seen() {
     }
     let stage = Stage::new();
     let (_, launch) = stage.prepare("flood 6000\nsay secret\nfinish");
-    let waiting = Waiting::start(&guard()).unwrap();
+    let waiting = Waiting::start(&guard(), &stage.path("guard")).unwrap();
     let (_run, events) = waiting.go(&launch, Box::new(Pushy)).unwrap();
     let (lines, _) = rest(&events);
     assert_eq!(lines.len(), 5_002);
@@ -459,7 +471,7 @@ fn a_full_log_still_takes_what_must_be_seen() {
     // That has an end too, and so has the run then, because nobody would see the rest.
     let script = "say secret\n".repeat(2_100) + "hang";
     let (_, launch) = stage.prepare(&script);
-    let waiting = Waiting::start(&guard()).unwrap();
+    let waiting = Waiting::start(&guard(), &stage.path("guard")).unwrap();
     let (_run, events) = waiting.go(&launch, Box::new(Pushy)).unwrap();
     let (lines, ended) = rest(&events);
     assert_eq!(lines.len(), 2_001);
@@ -471,7 +483,8 @@ fn a_full_log_still_takes_what_must_be_seen() {
 
 #[test]
 fn nothing_starts_without_go() {
-    let waiting = Waiting::start(&guard()).unwrap();
+    let stage = Stage::new();
+    let waiting = Waiting::start(&guard(), &stage.path("guard")).unwrap();
     let recorded = waiting.recorded().clone();
     assert_eq!(recorded.state().unwrap(), State::Running);
     drop(waiting);
@@ -482,6 +495,7 @@ fn nothing_starts_without_go() {
 
 #[test]
 fn an_ended_guard_is_collected() {
+    let stage = Stage::new();
     let missing = Launch {
         program: "/".into(),
         args: Vec::new(),
@@ -490,7 +504,7 @@ fn an_ended_guard_is_collected() {
         stdin: None,
     };
     for go in [false, true] {
-        let waiting = Waiting::start(&guard()).unwrap();
+        let waiting = Waiting::start(&guard(), &stage.path("guard")).unwrap();
         let guard = waiting.recorded().group.to_string();
         if go {
             // The guard is gone before it hears anything, so saying go fails.
@@ -530,7 +544,7 @@ fn a_long_last_answer_is_read_to_its_end() {
         for (let i = 0; i < 40; i++) process.stdout.write('y'.repeat(1e6)+'\\n');\
         process.stdout.write(JSON.stringify({kind:'finished',text:''})+'\\n');";
     launch.args = vec!["-e".into(), script.into()];
-    let waiting = Waiting::start(&guard()).unwrap();
+    let waiting = Waiting::start(&guard(), &stage.path("guard")).unwrap();
     let (_run, events) = waiting.go(&launch, adapter.reader()).unwrap();
     let (lines, ended) = rest(&events);
     assert_eq!(ended.ending, Ending::Finished);
@@ -649,6 +663,7 @@ fn the_guard_outlives_what_an_agent_left_running() {
     let script = format!("leave {nap}\nleave {stubborn}\nwait 0.3\nfinish\n");
     let (_, launch) = stage.prepare(&script);
     let mut guard = Command::new(guard().program)
+        .arg(stage.path("guard"))
         .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -674,7 +689,7 @@ fn host_role() {
     };
     let launch: Launch = serde_json::from_str(&env::var("HOST_LAUNCH").unwrap()).unwrap();
     let record = PathBuf::from(env::var("HOST_RECORD").unwrap());
-    let waiting = Waiting::start(&guard()).unwrap();
+    let waiting = Waiting::start(&guard(), &record.with_extension("guard")).unwrap();
     let recorded = serde_json::to_string(waiting.recorded()).unwrap();
     fs::write(record.with_extension("new"), recorded).unwrap();
     fs::rename(record.with_extension("new"), &record).unwrap();
@@ -738,6 +753,7 @@ fn a_host_that_dies_while_saying_go_starts_nothing() {
     // The whole message without its end, and half of it.
     for sent in [&line[..], &line[..line.len() / 2]] {
         let mut child = Command::new(guard().program)
+            .arg(stage.path("guard"))
             .stdin(Stdio::piped())
             .spawn()
             .unwrap();
@@ -774,8 +790,8 @@ fn a_host_killed_with_a_stubborn_agent_still_ends_it() {
         stage.path("work/started.txt").exists()
     });
     host.kill();
-    // The next Host does not wait for the guard. It stops the recorded group itself.
-    let stopped = stop_recorded(&host.recorded, &[], SECOND).unwrap();
+    let record = stage.path("record.guard");
+    let stopped = stop_guarded(&host.recorded, &record, &[], SECOND).unwrap();
     assert!(stopped.confirmed, "{stopped:?}");
     assert_eq!(host.recorded.state().unwrap(), State::Gone);
 }

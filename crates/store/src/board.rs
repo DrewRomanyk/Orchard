@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use orchard_core::{
-    point::{self, Point, Reading, Source, Stage, Word},
-    wait::{self, Affected, Flag, Listed, Step, Wait, holding, sentence, turned},
+    point::{self, News, Point, Reading, Source, Stage, Word},
+    wait::{self, Affected, Flag, Listed, Step, Wait, holding, in_vain, sentence, turned},
 };
 use sqlx::{Error, Result, Row, SqliteConnection};
 
@@ -29,10 +29,19 @@ pub struct PlanView {
     pub stage: Stage,
     /// Since when it is done, in Unix milliseconds.
     pub done: Option<i64>,
-    /// Since when it is dropped.
-    pub dropped: Option<i64>,
+    pub dropped: Option<Dropped>,
     /// The tasks that wait for it and are not finished.
     pub waited_for_by: Vec<String>,
+}
+
+/// The owner dropped the task and did not take it up again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dropped {
+    /// In Unix milliseconds.
+    pub at: i64,
+    pub by: String,
+    /// Empty if completing an initiative dropped it.
+    pub note: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,7 +49,11 @@ pub struct WaitView {
     pub wait: Wait<String>,
     pub reads: Reading,
     pub why: String,
+    /// The owner set it, or the Lead put this stricter one in place of one that they set.
     pub by_owner: bool,
+    /// The first step that this still holds back or will, in a sentence. `None` once the point is
+    /// reached or the task is finished.
+    pub says: Option<String>,
 }
 
 /// What somebody said about a point outside Orchard. Times are in Unix milliseconds.
@@ -86,21 +99,22 @@ impl Store {
         let board = Board::read(&mut *self.0.begin().await?, space).await?;
         let words = board.words();
         let look = board.look(&words);
-        let plans = board
-            .tasks
-            .iter()
-            .map(|known| (known.id.clone(), look.view(known)));
-        Ok(plans.collect())
+        let plans = board.tasks.iter();
+        Ok(plans
+            .map(|known| (known.id.clone(), look.view(known)))
+            .collect())
     }
 
-    /// What was said after `after`, oldest first. Start with 0.
-    pub async fn news(&self, space: &str, after: i64) -> Result<Vec<NewsView>> {
+    /// The news after number `after`, oldest first and at most `limit`.
+    pub async fn news_after(&self, space: &str, after: i64, limit: i64) -> Result<Vec<NewsView>> {
         let rows: Vec<(i64, String, i64, String)> = sqlx::query_as(
-            "SELECT n.seq, n.says, n.at, t.task FROM news n JOIN news_tasks t USING(seq)
-            WHERE n.space=? AND n.seq>? ORDER BY n.seq, t.rowid",
+            "SELECT n.seq, n.says, n.at, t.task FROM (SELECT * FROM news
+                WHERE space=? AND seq>? ORDER BY seq LIMIT ?) n JOIN news_tasks t USING(seq)
+            ORDER BY n.seq, t.rowid",
         )
         .bind(space)
         .bind(after)
+        .bind(limit.max(0))
         .fetch_all(&self.0)
         .await?;
         let mut news: Vec<NewsView> = Vec::new();
@@ -115,6 +129,28 @@ impl Store {
                 }),
             }
         }
+        Ok(news)
+    }
+
+    /// The last `limit` news before one of them, or of all, oldest first.
+    pub async fn news_before(
+        &self,
+        space: &str,
+        before: Option<i64>,
+        limit: i64,
+    ) -> Result<Vec<NewsView>> {
+        let before = before.unwrap_or(i64::MAX);
+        let last: i64 = sqlx::query_scalar(
+            "SELECT coalesce(max(seq),0) FROM (SELECT seq FROM news
+            WHERE space=? AND seq<? ORDER BY seq DESC LIMIT -1 OFFSET ?)",
+        )
+        .bind(space)
+        .bind(before)
+        .bind(limit.max(0))
+        .fetch_one(&self.0)
+        .await?;
+        let mut news = self.news_after(space, last, limit).await?;
+        news.retain(|one| one.seq < before);
         Ok(news)
     }
 }
@@ -166,7 +202,7 @@ pub(crate) struct Known {
     pub title: String,
     /// The newest approval, or 0.
     pub publication: i64,
-    pub dropped: Option<i64>,
+    pub dropped: Option<Dropped>,
     pub phases: Vec<Phase>,
     pub version: i64,
     pub flag: Option<String>,
@@ -234,6 +270,9 @@ impl Known {
     }
 }
 
+/// The task, the name, the accepted result and whether a worker was there.
+pub(crate) type PhaseRow = (String, String, Option<String>, bool);
+
 /// Every task of a space from one moment, oldest first.
 pub(crate) struct Board {
     pub tasks: Vec<Known>,
@@ -245,9 +284,29 @@ pub(crate) struct Board {
 
 impl Board {
     pub async fn read(tx: &mut SqliteConnection, space: &str) -> Result<Self> {
+        let phases: Vec<PhaseRow> = sqlx::query_as(
+            "SELECT p.task, p.name, r.id, EXISTS (SELECT 1 FROM workers w
+                WHERE w.space=p.space AND w.phase=p.id)
+            FROM phases p LEFT JOIN results r ON r.space=p.space AND r.phase=p.id
+                AND r.decision='accepted' AND r.superseded=0
+            WHERE p.space=? AND p.task IS NOT NULL ORDER BY p.position",
+        )
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?;
+        Self::with(tx, space, phases).await
+    }
+
+    /// The same, if somebody has read the phases of every task already, in order.
+    pub async fn with(
+        tx: &mut SqliteConnection,
+        space: &str,
+        phases: Vec<PhaseRow>,
+    ) -> Result<Self> {
         let rows = sqlx::query(
             "SELECT t.title, p.*, (SELECT coalesce(max(b.number),0) FROM publications b
-                WHERE b.space=t.space AND b.task=t.id) AS publication, d.at AS dropped
+                WHERE b.space=t.space AND b.task=t.id) AS publication, d.at AS dropped, d.by,
+            d.note
             FROM tasks t JOIN plans p ON p.space=t.space AND p.task=t.id
             LEFT JOIN drops d ON d.space=t.space AND d.task=t.id AND d.taken_up IS NULL
             WHERE t.space=? ORDER BY t.rowid",
@@ -262,7 +321,14 @@ impl Board {
                 id: row.try_get("task")?,
                 title: row.try_get("title")?,
                 publication: row.try_get("publication")?,
-                dropped: row.try_get("dropped")?,
+                dropped: match row.try_get("dropped")? {
+                    Some(at) => Some(Dropped {
+                        at,
+                        by: row.try_get("by")?,
+                        note: row.try_get("note")?,
+                    }),
+                    None => None,
+                },
                 phases: Vec::new(),
                 version: row.try_get("version")?,
                 flag: row.try_get("flag")?,
@@ -284,16 +350,6 @@ impl Board {
         let place = |id: &str| places.get(id).copied().ok_or(Error::RowNotFound);
         let mut tasks = tasks;
 
-        let phases: Vec<(String, String, Option<String>, bool)> = sqlx::query_as(
-            "SELECT p.task, p.name, r.id, EXISTS (SELECT 1 FROM workers w
-                WHERE w.space=p.space AND w.phase=p.id)
-            FROM phases p LEFT JOIN results r ON r.space=p.space AND r.phase=p.id
-                AND r.decision='accepted' AND r.superseded=0
-            WHERE p.space=? AND p.task IS NOT NULL ORDER BY p.position",
-        )
-        .bind(space)
-        .fetch_all(&mut *tx)
-        .await?;
         for (task, name, accepted, begun) in phases {
             tasks[place(&task)?].phases.push(Phase {
                 name,
@@ -460,18 +516,59 @@ impl<'a> Look<'a> {
         task.stage(known.said.done.is_some())
     }
 
-    fn view(&self, known: &Known) -> PlanView {
-        let list = known.list();
-        let title = |id: &String| self.board.find(id).map_or("", |other| &*other.title);
-        let says = self.step(known).and_then(|step| {
-            let holding = holding(&list, step, |on, point| self.reads(on, point));
-            sentence(known.name_of(step), &holding, title)
+    fn title(&self, id: &str) -> &'a str {
+        self.board.find(id).map_or("", |other| &other.title)
+    }
+
+    /// What one wait still holds back of a task that is `at` this step.
+    fn says_of(
+        &self,
+        known: &Known,
+        at: Step,
+        wait: &Wait<String>,
+        reads: Reading,
+    ) -> Option<String> {
+        let missing = [(wait, reads)];
+        let missing = if reads == Reading::Reached {
+            &[][..]
+        } else {
+            &missing
+        };
+        sentence(known.name_of(at.max(wait.step)), missing, |id| {
+            self.title(id)
+        })
+    }
+
+    /// The other task and the sentence of each wait whose point is not reached.
+    pub fn missing(&self, known: &Known) -> Vec<(String, String)> {
+        let Some(at) = self.step(known).filter(|_| !known.waits.is_empty()) else {
+            return Vec::new();
+        };
+        let waits = known.waits.iter().map(|(listed, _)| &listed.wait);
+        let says = waits.filter_map(|wait| {
+            let says = self.says_of(known, at, wait, self.reads(&wait.on, wait.until))?;
+            Some((wait.on.clone(), says))
         });
-        let waits = known.waits.iter().map(|(listed, why)| WaitView {
-            wait: listed.wait.clone(),
-            reads: self.reads(&listed.wait.on, listed.wait.until),
-            why: why.clone(),
-            by_owner: listed.by_owner,
+        says.collect()
+    }
+
+    pub fn view(&self, known: &Known) -> PlanView {
+        let list = known.list();
+        let at = self.step(known);
+        let says = at.and_then(|step| {
+            let holding = holding(&list, step, |on, point| self.reads(on, point));
+            sentence(known.name_of(step), &holding, |id| self.title(id))
+        });
+        let waits = known.waits.iter().map(|(listed, why)| {
+            let wait = &listed.wait;
+            let reads = self.reads(&wait.on, wait.until);
+            WaitView {
+                wait: wait.clone(),
+                reads,
+                why: why.clone(),
+                by_owner: listed.by_owner,
+                says: at.and_then(|at| self.says_of(known, at, wait, reads)),
+            }
         });
         PlanView {
             version: known.version,
@@ -482,7 +579,7 @@ impl<'a> Look<'a> {
             words: known.heard.iter().map(|heard| heard.view.clone()).collect(),
             stage: self.stage(known),
             done: known.said.done,
-            dropped: known.dropped,
+            dropped: known.dropped.clone(),
             waited_for_by: self
                 .waiters(&known.id)
                 .map(|other| other.id.clone())
@@ -496,7 +593,7 @@ impl<'a> Look<'a> {
     fn settle(
         &self,
         known: &Known,
-        new_waits: bool,
+        new: New,
         now: i64,
         all: &mut BTreeMap<String, Said>,
     ) -> Option<(String, Vec<String>)> {
@@ -513,7 +610,7 @@ impl<'a> Look<'a> {
             let list = waiter.list();
             let at = self.step(waiter);
             let said = all.entry(waiter.id.clone()).or_insert(waiter.said);
-            if at != said.step || (own && new_waits) {
+            if at != said.step || (own && new.waits) {
                 let reads = |on: &String, point| self.reads(on, point);
                 said.free = at.is_some_and(|step| holding(&list, step, reads).is_empty());
                 said.step = at;
@@ -522,6 +619,13 @@ impl<'a> Look<'a> {
                 steps.push((waiter, at.expect("only a step turns"), free));
             }
         }
+        let waiting = self.board.waiting_for(&known.id).filter(|_| new.dropped);
+        let never = waiting.filter_map(|waiter| {
+            let step = in_vain(&waiter.list(), self.step(waiter), (&known.id, &task))?;
+            Some((waiter, step))
+        });
+        let never: Vec<_> = never.collect();
+        let news = news.or((!never.is_empty()).then_some(News::DROPPED));
         if news.is_none() && steps.is_empty() {
             return None;
         }
@@ -535,9 +639,18 @@ impl<'a> Look<'a> {
             },
         });
         let affected: Vec<_> = affected.collect();
-        let says = wait::news(news.map(|news| (&*known.title, news)), &affected);
+        let vain = never
+            .iter()
+            .map(|(waiter, step)| (waiter.name_of(*step), &*waiter.title));
+        let vain: Vec<_> = vain.collect();
+        let says = wait::news(news.map(|news| (&*known.title, news)), &affected, &vain);
         let about = news.map(|_| known.id.clone());
-        let waiters = steps.iter().map(|(waiter, ..)| waiter.id.clone());
+        let mut waiters: Vec<_> = steps.iter().map(|(waiter, ..)| waiter.id.clone()).collect();
+        for (waiter, _) in never {
+            if !waiters.contains(&waiter.id) {
+                waiters.push(waiter.id.clone());
+            }
+        }
         Some((says, about.into_iter().chain(waiters).collect()))
     }
 }
@@ -548,6 +661,16 @@ pub(crate) struct New {
     /// The flag was added, renamed or removed.
     pub flag: bool,
     pub waits: bool,
+    /// The task was dropped.
+    pub dropped: bool,
+}
+
+impl New {
+    pub const DROPPED: Self = Self {
+        flag: false,
+        waits: false,
+        dropped: true,
+    };
 }
 
 /// Work out what the change of `task` means, and save it with the news. Every change of an
@@ -571,7 +694,7 @@ pub(crate) async fn settle(
             ..board.look(&words)
         };
         let known = board.find(task).ok_or(Error::RowNotFound)?;
-        let Some((says, about)) = look.settle(known, new.waits, now, &mut all) else {
+        let Some((says, about)) = look.settle(known, new, now, &mut all) else {
             continue;
         };
         let seq: i64 =

@@ -41,6 +41,7 @@ fn order(policy: RoutePolicy, reach: Reach) -> Order<'static> {
     Order {
         account: "any",
         publication: 1,
+        plan: 0,
         policy,
         reach,
     }
@@ -103,6 +104,7 @@ impl Host {
             revision: 1,
             newest: 1,
             publication: 0,
+            plan: 0,
             closes: &[],
             stops: &[],
             outdates: &[],
