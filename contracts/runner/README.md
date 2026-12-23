@@ -1,6 +1,6 @@
 # Runner, format 1
 
-A runner starts agents for Orchard and says what it sees of them. Omnigent, T3 Code and Orchard's own built-in runner each get a plugin that speaks this contract. Proposed. The Host does not use it yet. [Decision 008](../../docs/decisions/008-runner-contract.md) has the reasons and the steps to get there.
+A runner starts agents for Orchard and says what it sees of them. Omnigent, T3 Code and Orchard's own built-in runner each get a plugin that speaks this contract. Proposed. The Host does not use it yet, but Orchard can already [talk to such a program](#a-runner-as-a-program). [Decision 008](../../docs/decisions/008-runner-contract.md) has the reasons and the steps to get there.
 
 **The idea.** What a runner says is a report. Only a call to [Orchard's own tools](../worker-tools/README.md), with the token of that run, changes a task. So a runner may lose lines, be away or be wrong about the end, and no work is lost or accepted by mistake. Two things must never go wrong: a run starts at most one agent, and nobody takes its place while something of it may still run.
 
@@ -55,6 +55,16 @@ State and facts are whole in each `seen`. Only lines can go missing, and then `m
 A line about something that left this computer is marked `sent`. The runner keeps it until it is confirmed. If it cannot, it ends the agent, and `missing` says `sent` for the rest of the run. A runner that cannot see such actions says so in `seesSent`.
 
 All text is untrusted, also a reason or a model's name.
+
+## A runner as a program
+
+A folder with a [runner.json](plugin.schema.json) names the program. [The fake's](fake/runner.json) is an example, and [refused-plugins.json](refused-plugins.json) lists what is refused. It says how the program is started and nothing about accounts or permissions. Those come from `describe` and from the owner. A [bundle](../bundle/README.md) can point to such a folder.
+
+- **One process for each call.** It gets one request on standard input, writes one line on standard output and ends. So a `stop` never waits behind a `look`, and what has to last goes into `files`.
+- **It ends with exit code 0.** Any other end is no answer, also after a line that reads well, because nobody knows what it still wanted to do. So is a second line, or one without its end.
+- **Its process group ends with the call.** Orchard kills what is left when the answer is there or the time is up. A plugin that starts something that has to go on, asks its product to do it.
+- **Nothing is inherited.** It gets `PATH` and the variables that `environment` names. The owner sees these names before it runs for the first time. It works in its own folder, not in the project's.
+- **Standard error is for people.** Orchard shows the end of it when a call fails. Write no secrets there.
 
 ## Examples and cases
 

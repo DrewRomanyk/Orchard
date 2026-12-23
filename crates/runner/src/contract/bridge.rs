@@ -27,7 +27,7 @@ const TICK: Duration = Duration::from_millis(20);
 const LOG: usize = 2000;
 
 /// A runner that is a program of its own. It is started anew for each call, so calls never wait
-/// behind each other, and when one is over nothing of it can still act.
+/// behind each other, and when one is over nothing in its process group can still act.
 #[derive(Debug, Clone)]
 pub struct Bridge {
     /// The program with its arguments, never a shell string.

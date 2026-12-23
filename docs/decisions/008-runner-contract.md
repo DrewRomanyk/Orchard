@@ -96,12 +96,13 @@ Nowhere does this undo what a tool started on another computer.
 **One Rust trait in the Host, and behind it a bridge to separate programs.** The types of the trait are the JSON of the contract.
 
 - **The built-in runner implements the trait directly.** Its guard has to be the Host's own child, because it takes the end of the Host as its sign to stop everything.
-- **Omnigent and T3 Code are separate programs,** attached the way [extensions](../../contracts/extension/README.md) are: a manifest that names a command, JSON lines, and no inherited environment. A new release of the product then needs a new plugin and no new Orchard, and a crash hits one run. They start agents and need the owner's sign-ins, so they get a kind of manifest and a consent of their own.
+- **Omnigent and T3 Code are separate programs,** attached the way [extensions](../../contracts/extension/README.md) are: a [manifest](../../contracts/runner/README.md#a-runner-as-a-program) that names a command, JSON lines, and no inherited environment. A new release of the product then needs a new plugin and no new Orchard, and a crash hits one run. They start agents and need the owner's sign-ins, so they get a kind of manifest and a consent of their own.
 
 **Limits and stopping.** The trait blocks and knows no async runtime. Every call gets a `Limit`: a deadline, and a way for another thread to give the call up. The Host calls from a thread of its own.
 
-- When the limit is over, the bridge ends the process of that call. The built-in runner ends its own work or lets it keep the lock.
-- A `look` holds nothing while it waits. So the bridge needs a second process for a `stop` beside a waiting `look`, and never puts the `stop` in a line behind it.
+- **The bridge starts one process for each call.** One that lives on would answer faster. But then a `stop` could wait behind a `look`, a crash would hit all runs, and a plugin could get used to a memory that is gone after a restart.
+- When a call is over, for whatever reason, the bridge ends its process group. The built-in runner ends its own work or lets it keep the lock. Only the Host's own death leaves a call running. It then still owns the run's notes, so the next Host hears `unknown` and asks again.
+- An answer counts only if the program then ends well. A crash after its line is no answer.
 - A call can end with `NoAnswer`: time up, died, unreadable or a contradiction. That is a fault to show, and never an honest `unknown`. In the table of the contract both lead to the same careful step.
 
 **Answers that overlap.** Because a `stop` gets past other calls, an answer can be older than what Orchard knows by then. The rules compare it with what was known when its request was sent. A `started` that arrives after `nothing` is fine if its `go` was sent before the `stop` was answered. After that it is a contradiction.
@@ -150,7 +151,34 @@ Each step is one small change, and Orchard can stay at any of them. Two things k
 | 7. Accounts come from `describe` | A new ID has no confirmation, and its budget goes on. The Host checks by itself who may start what, and trusts no answer for it. `unknown` never starts by itself, and a tap lifts no other limit. | The tests in [`accounts.rs`](../../crates/host/src/orchard/accounts.rs), [`contract`](../../crates/host/tests/contract.rs), and routing in `orchard-core` |
 | 8. The old types and columns go | No row and no code needs them. The tests of behavior stay. | The full suite |
 
-Step 6 comes after 4 and 5 on purpose: what can start a run the new way must already be able to follow and stop it. After step 8 comes the bridge, with the fake as its first plugin. Then a trial of Omnigent.
+Step 6 comes after 4 and 5 on purpose: what can start a run the new way must already be able to follow and stop it. Then follows a trial of Omnigent.
+
+### A plugin comes first
+
+The owner wants T3 Code to run the agents soon. So the Lead moved a run through a plugin before steps 2 to 8. The built-in runner stays on its old way for now, and moves after the first real run through T3 Code.
+
+| | One change | Waits for |
+|---|---|---|
+| a | The bridge, the manifest and its loader, with the fake as the first plugin. **Done.** | |
+| b | The store has a table for runs of a plugin: identity, plugin, "`go` was recorded" and the last confirmed line. A run without a row is one of the built-in runner, so no old row changes. | |
+| c | The Host ends, stops and repairs such a run through the contract | b |
+| d | The Host loads plugins and offers their accounts, which the owner confirms. It still starts none. | a |
+| e | The Host starts such a run and follows it. First whole run, with the fake. | c, d |
+| f | The owner can accept a risk with a tap | c |
+| g | The plugin for T3 Code | a |
+
+For a while there are two ways to follow a run. But each question has one place that answers it for both:
+
+| Question | One answer |
+|---|---|
+| Was it let go? | A view in the store: its process is known, or its `go` was recorded. Everything that asks "had it a process" reads this. |
+| Is it over? | Its first recorded ending |
+| May another worker start? | The column `stopped`, as today. Only `nothing` or the owner's tap sets it. The tap leaves a row of its own, so the record never says `nothing`, and no Lead starts by itself after it. |
+| How is it repaired? | The store says what it ran on, a process or a plugin. The Host has one fork for that. |
+
+An account of a plugin never starts by itself at first, and counts as one with the owner's own logins, so each run is reviewed. Who pays decides which plan's rules hold. API keys and unknown payers are refused for now.
+
+This costs something. The contract is first proven by a fake and by T3 Code, and not by Orchard's own processes. A plugin's permissions and questions are at first only shown, with a note to answer them in the product.
 
 ## Room for later
 

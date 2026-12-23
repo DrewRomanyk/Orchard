@@ -47,13 +47,15 @@ The `orchard` program needs four subcommands: `limited` calls `orchard_runner::l
 
 ## The runner contract
 
-`contract` holds the types and the trait of the [runner contract](../../contracts/runner/README.md). Nothing uses them yet. [Decision 008](../../docs/decisions/008-runner-contract.md#5-moving-the-built-in-runner) has the steps.
+`contract` holds the types and the trait of the [runner contract](../../contracts/runner/README.md). The Host does not use them yet. [Decision 008](../../docs/decisions/008-runner-contract.md#5-moving-the-built-in-runner) has the steps.
 
 - `Request::read` and `Answer::read` are the only way in for a line. They look at the `format` first, and then compare what they read with what came. So a missing `null`, an unknown key or a key that is there twice is refused at every depth.
 - A text, a number or a list of the wrong size, or a `Set` with something twice, cannot be made at all.
 - Each call of the trait gets a `Limit` and can end with `NoAnswer`, which is a fault and never an honest `unknown`. Nothing here needs an async runtime.
 - `Talk` holds the rules between lines. One that does not fit is refused and changes nothing. Call `sends` before you send a request, because answers can overlap. Call `forget` when a run is settled. An answer that comes after that is passed over. The Host still has to check by itself who may start, answer or decide something.
 - The tests read the same [examples and refusals](../../contracts/runner) as `scripts/check-contracts.py`. Change a rule there first. Both sides then show what is missing.
+- `Bridge` speaks with a runner that is a separate program, one process for each call. It wants the whole command, folder and environment. `orchard-packs` reads them from the plugin's `runner.json`, and only the Host joins the two.
+- `Ask` is for a runner that takes a request as it is, such as `Bridge`. It is then a `Runner` by itself. `Strict` puts `Talk` around any runner, so an answer that contradicts an earlier one never gets through.
 - `FullPath` compares names only. Whoever opens a folder looks for links on the disk.
 
 ## What each tool's sandbox stops
