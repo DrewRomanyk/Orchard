@@ -43,6 +43,16 @@ Each word about a point outside Orchard is kept with its source, its time, the a
 
 A connector adds a source and changes no rule. It reports what it saw and never that a step may start.
 
+## What it says
+
+A step that waits says in one sentence what for, and only then what the owner can do about it. When a point is reached, the news says what that frees. When one is undone, it says what waits again and what goes on, because it has begun.
+
+> Implement waits until “One command to install” is accepted and “Open older data” is merged.
+
+> “Open older data” is merged. That frees Implement of “Update now”.
+
+A source that merely cannot be read makes no such news. The step waits and says that Orchard cannot see it.
+
 ## The taps that a page needs
 
 Each carries what was on screen, as in [decision 005](../../docs/decisions/005-join.md). If any of it differs, nothing happens.
@@ -51,17 +61,18 @@ Each carries what was on screen, as in [decision 005](../../docs/decisions/005-j
 |---|---|---|
 | `POST /api/projects/:id/initiatives` | | `name` `goal` `reachedWhen` `wantedBy` |
 | `POST /api/initiatives/:id` | `version` | `name` `goal` `reachedWhen` `wantedBy` |
-| `POST /api/initiatives/:id/complete` | `version` `open` `results` | |
+| `POST /api/initiatives/:id/complete` | `version` `results` `open` `stops` `waitedForBy` | |
 | `POST /api/initiatives/:id/reopen` | `version` | |
 | `POST /api/tasks/:id/initiative` | `was` | `initiativeId` |
 | `POST /api/tasks/:id/waits` | `version` | `flag` `waits` |
 | `POST /api/tasks/:id/waits/looser` | `version` `proposal` | `decision` |
 | `POST /api/tasks/:id/points` | `resultId` `flag` `words` | `point` `reached` `note` |
 | `POST /api/tasks/:id/read-again` | `revision` `designs` | `note` |
-| `POST /api/tasks/:id/drop` and `/take-up` | `publication` `resultId` `waitedForBy` | `note` |
+| `POST /api/tasks/:id/drop` | `publication` `resultId` `stops` `waitedForBy` | `note` |
+| `POST /api/tasks/:id/take-up` | `publication` `resultId` `opens` | |
 
-Approving a design also compares `waits`, because the owner approves both together. Start and Continue also compare it. What a step waits for is read again right before it starts.
+`stops` are the workers that the tap stops, and `opens` is a completed initiative that it opens again. Approving a design also compares `waits`, because the owner approves both together. Start and Continue also compare it. What a step waits for is read again right before it starts.
 
 ## Checks
 
-[refused.json](refused.json) lists changes that make the example invalid. [cases.json](cases.json) lists who said what, which steps wait and in which words, which changes the Lead may make, which lists are a circle and what happens to a step that already runs. The rules in Rust have to give the same answers.
+[refused.json](refused.json) lists changes that make the example invalid. [cases.json](cases.json) lists who said what, which steps wait and in which words, what the news says, which changes the Lead may make, which lists are a circle and what happens to a step that already runs. The rules in Rust have to give the same answers.

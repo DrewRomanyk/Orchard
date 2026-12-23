@@ -209,6 +209,39 @@
       "says": "Verify waits until “Open older data” is merged."
     }
   ],
+  "news": [
+    {
+      "name": "A merge frees one task, and not the one that waits for more",
+      "waits": { "update": [{ "on": "migrate" }], "old": [{ "on": "migrate" }, { "on": "install" }] },
+      "task": "migrate", "point": "merged", "reached": true,
+      "says": "“Open older data” is merged. That frees Implement of “Update now”."
+    },
+    {
+      "name": "It frees two tasks at different steps",
+      "waits": { "update": [{ "on": "engine", "until": "flag_everyone" }], "old": [{ "on": "engine", "step": "merging", "until": "flag_everyone" }] },
+      "task": "engine", "point": "flag_everyone", "reached": true,
+      "says": "The flag of “Draw with the new engine” is on for everyone. That frees Merging of “Remove the old charts” and Implement of “Update now”."
+    },
+    {
+      "name": "It frees nothing",
+      "waits": {},
+      "task": "install", "point": "accepted", "reached": true,
+      "says": "“One command to install” is accepted."
+    },
+    {
+      "name": "A merge was taken back before the other task began",
+      "waits": { "update": [{ "on": "migrate" }] },
+      "task": "migrate", "point": "merged", "reached": false,
+      "says": "“Open older data” is not merged any more. Implement of “Update now” waits again."
+    },
+    {
+      "name": "A merge was taken back while one task runs and another has not begun",
+      "waits": { "update": [{ "on": "migrate" }], "old": [{ "on": "migrate" }] },
+      "begun": ["update"],
+      "task": "migrate", "point": "merged", "reached": false,
+      "says": "“Open older data” is not merged any more. Implement of “Remove the old charts” waits again. Implement of “Update now” has begun and goes on."
+    }
+  ],
   "changes": [
     {
       "name": "Another wait is stricter",

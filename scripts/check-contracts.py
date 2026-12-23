@@ -183,7 +183,7 @@ class ContractTests(unittest.TestCase):
         cases = load("waits", "cases.json")
         lists = [case["waits"] for case in cases["waiting"]]
         lists += [case[when] for case in cases["changes"] for when in ("now", "next")]
-        lists += [waits for case in cases["circles"] for waits in case["waits"].values()]
+        lists += [waits for about in ("circles", "news") for case in cases[about] for waits in case["waits"].values()]
         for waits in lists:
             waits = [{"why": "A case", **{k: v for k, v in wait.items() if k != "byOwner"}} for wait in waits]
             with self.subTest(waits=waits):

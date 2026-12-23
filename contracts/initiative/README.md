@@ -22,7 +22,8 @@ An initiative belongs to one project. It has a name, a goal, how anybody can see
 - **Only the owner completes it.** No agent has a tool for that, and no date or number of accepted tasks does it.
 - **It asks also without a comparison.** Then it says that the Lead has not compared yet. No Lead is started for it, because [decision 003](../../docs/decisions/003-dispatch.md#who-can-start-work-automatically) does not allow that.
 - **A comparison names the results it is about.** If the accepted results are not exactly those any more, it is shown as outdated.
-- **It can be completed with open tasks.** The tap names every task that is neither accepted nor dropped. If the list is different by then, nothing happens. These tasks go on in the project, and nothing is stopped.
-- **It stays completed until the owner opens it again,** even if a result is taken back. The page then says so. New tasks go into an open initiative only.
+- **Nothing in it stays open.** The page first names every task that is neither accepted nor dropped, with the workers that run and the tasks elsewhere that wait for it. Confirming that drops these tasks and stops their workers, in the same step. If anything on the list is different by then, nothing happens.
+- **An accepted task that is still on its way is not open.** It is shown beside them, and it goes on.
+- **It stays completed until the owner opens it again.** New tasks go into an open initiative only. Taking back a result or taking up a dropped task needs it open too, so that tap says it and opens it again. What was dropped stays dropped until the owner takes it up.
 
 [refused.json](refused.json) lists changes that make the examples invalid. [cases.json](cases.json) lists what each rule has to answer. The Host also checks that the day exists, because the schema knows only its form.

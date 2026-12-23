@@ -4,7 +4,7 @@ The points under Agreed were accepted by Drew on 2026-12-22 in [issue 12](https:
 
 ## Agreed
 
-One step of a task waits for one point of another task. Without anything said, building waits until the other task is merged and designing waits for nothing. The Lead sets this with a reason and may make it stricter. Making it looser needs the owner. Circles are refused, and a circle is about steps and points. Only the owner completes an initiative.
+One step of a task waits for one point of another task. Without anything said, building waits until the other task is merged and designing waits for nothing. The Lead sets this with a reason and may make it stricter. Making it looser needs the owner. Circles are refused, and a circle is about steps and points. Only the owner completes an initiative, and that cancels what is still open in it.
 
 ## What Orchard can know
 
@@ -46,7 +46,9 @@ A result of a step that went ahead can be accepted, because accepting is the own
 
 ## A task that others wait for is dropped
 
-There is no way to drop a task yet, so this adds one. Only the owner drops a task or takes it up again, and a running worker has to be stopped first. The tap names who waits for it.
+There is no way to drop a task yet, so this adds one. Only the owner drops a task or takes it up again. The tap names the workers it stops and the tasks that wait for it. This is a decision about the task itself, so it is no exception to the rule that a wait stops nobody.
+
+Completing an initiative drops its open tasks in the same way. Drew decided on 2026-12-22 that nothing in it stays open: a warning names each open task, and confirming it cancels them and stops their workers.
 
 A dropped task frees nothing. Its approved design and accepted result no longer count, because nothing will come of them. What was merged stays merged. Whoever waits for the rest is told that it will not happen, and the Lead proposes another wait or none. That is looser, so the owner decides.
 
