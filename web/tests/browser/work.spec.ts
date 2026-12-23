@@ -1,5 +1,13 @@
 import { many } from "../../mock/many.ts";
+import type { Locator, Page } from "@playwright/test";
 import { audit, expect, sidebar, test } from "./orchard.ts";
+
+/** Chooses one row of a list that narrows another one. */
+async function narrow(page: Page, list: "Project" | "Kind", to: string): Promise<void> {
+  await page.getByRole("button", { name: `${list}: ` }).click();
+  await page.getByRole("menu", { name: `${list}: ` }).getByRole("menuitemradio", { name: to, exact: true }).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+}
 
 const phone = () => test.info().project.name === "phone";
 
@@ -37,10 +45,10 @@ test("what one chose to see stands in the address and is there again after Back"
   await page.getByRole("radio", { name: "Needs you" }).check();
   await expect(rows).toHaveCount(7);
   await expect(page.getByRole("main").getByRole("status")).toHaveText("7 tasks");
-  await page.getByRole("combobox", { name: "Project" }).focus();
-  await page.getByRole("combobox", { name: "Project" }).selectOption("Engineering pack");
+  await page.getByRole("button", { name: "Project: " }).focus();
+  await narrow(page, "Project", "Engineering pack");
   await expect(rows).toHaveCount(1);
-  await expect(page.getByRole("combobox", { name: "Project" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Project: " })).toBeFocused();
   expect(page.url()).toMatch(/#\/work\?state=needs&project=/);
   await rows.getByRole("link").click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Say when a council is worth it");
@@ -94,18 +102,18 @@ test("what needs you can be narrowed to a project and a kind, and Back finds it 
   await orchard.open("needs-you");
   const table = page.getByRole("table", { name: "Needs you" });
   const rows = table.getByRole("rowheader");
-  const kind = page.getByRole("combobox", { name: "Kind" });
+  const kind = page.getByRole("button", { name: "Kind: " });
   const said = page.getByRole("main").getByRole("status");
   await expect(rows).toHaveCount(8);
   await expect(said).toHaveText("8 in all");
   for (const [name, n] of [["Questions", 3], ["Results", 1], ["Designs", 2], ["Work to start", 2]] as const) {
-    await kind.selectOption(`${name} (${n})`);
+    await narrow(page, "Kind", `${name} (${n})`);
     await expect(rows).toHaveCount(n);
     await expect(said).toHaveText(`${n} of 8`);
     await expect(page.getByRole("region", { name: "What the Lead takes care of" })).toHaveCount(name === "Questions" ? 1 : 0);
   }
-  await kind.selectOption("Questions (3)");
-  await page.getByRole("combobox", { name: "Project" }).selectOption("Engineering pack");
+  await narrow(page, "Kind", "Questions (3)");
+  await narrow(page, "Project", "Engineering pack");
   await expect(rows).toHaveText(["Say when a council is worth it"]);
   await expect(page.getByRole("region", { name: "What the Lead takes care of" })).toHaveCount(0);
   expect(page.url()).toMatch(/#\/needs-you\?kind=question&project=/);
@@ -115,14 +123,40 @@ test("what needs you can be narrowed to a project and a kind, and Back finds it 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Say when a council is worth it");
   await page.goBack();
   await expect(rows).toHaveCount(1);
-  await expect(kind).toHaveValue("question");
-  await kind.selectOption("Results (1)");
+  await expect(kind).toHaveText("Questions (3)");
+  await narrow(page, "Kind", "Results (1)");
   await expect(table).toHaveCount(0);
   await page.getByRole("link", { name: "Show everything that needs you" }).click();
   await expect(rows).toHaveCount(8);
   await page.goto(`${orchard.url}#/needs-you?kind=constructor&project=gone`);
   await expect(rows).toHaveCount(8);
 });
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`each kind has the sign its rows have, also when it is chosen, ${colorScheme}`, async ({ page, orchard }) => {
+    await page.emulateMedia({ colorScheme });
+    await orchard.open("needs-you");
+    const sign = (of: Locator) => of.locator("svg:has(circle) path").getAttribute("d");
+    const row = (what: string) => page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: what });
+    const kind = page.getByRole("button", { name: "Kind: " });
+    const signs = { "Questions (3)": "How long should", "Results (1)": "Review the result", "Designs (2)": "r1 is ready to read", "Work to start (2)": "Start Build" };
+    const expected = await Promise.all(Object.values(signs).map((what) => sign(row(what))));
+    expect(new Set(expected).size).toBe(4);
+    await kind.focus();
+    await page.keyboard.press("Enter");
+    const options = page.getByRole("menu", { name: "Kind: " }).getByRole("menuitemradio");
+    await expect(options).toHaveText(["Every kind", ...Object.keys(signs)]);
+    await audit(page);
+    expect(await Promise.all(Object.keys(signs).map((name) => sign(options.filter({ hasText: name }))))).toEqual(expected);
+    // By keyboard alone.
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(kind).toHaveText("Results (1)");
+    await expect(kind).toBeFocused();
+    expect(await sign(kind)).toBe(expected[1]);
+  });
+}
 
 test("a task moves when its state changes, and nothing says that the owner has to act", async ({ page, orchard }) => {
   await orchard.open("work?state=working");
@@ -152,6 +186,12 @@ test("1200 tasks can be read and used", async ({ page, orchard }) => {
   await page.goto(`${orchard.url}#/needs-you`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("60 things need you");
   await audit(page);
+  // A long name is cut with its dots, inside the list.
+  await page.getByRole("button", { name: "Project: " }).click();
+  const long = page.getByRole("menuitemradio", { name: /^A project with a name/ });
+  await expect(long).toBeVisible();
+  const cut = await long.locator(".truncate").evaluate((el) => [el.scrollWidth > el.clientWidth, el.getBoundingClientRect().right < el.closest("[role=menu]")!.getBoundingClientRect().right]);
+  expect(cut).toEqual([true, true]);
 });
 
 test("answers of the Lead come a few at a time", async ({ page, orchard }) => {

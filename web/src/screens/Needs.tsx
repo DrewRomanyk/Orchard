@@ -10,7 +10,7 @@ import { Place, Quote, Title, Wait, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { count, list, stateWord } from "../ui/words.ts";
-import { Choice, known } from "./Choices.tsx";
+import { Choice, known, type Option } from "./Choices.tsx";
 import { NotDelivered } from "./Delivery.tsx";
 import { whyFinal } from "./facts.ts";
 import { Chosen, TakeOver } from "./Question.tsx";
@@ -35,6 +35,8 @@ function byTask(items: InboxItem[]): InboxItem[] {
 }
 
 const KINDS = { question: "Questions", result: "Results", design: "Designs", start: "Work to start" };
+/** The sign its rows have. */
+const SIGNS: Record<Kind, State> = { question: "question", result: "result", design: "approve_design", start: "start" };
 type Kind = keyof typeof KINDS;
 
 /** Under which of the kinds something is found. */
@@ -57,7 +59,7 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
   const fits = (item: InboxItem) => (kind === undefined || kindOf[item.kind] === kind) && (only === undefined || tasks.get(item.taskId)?.projectId === only);
   const shown = needs?.filter(fits);
   const kinds = (Object.keys(KINDS) as Kind[]).map((one) => [one, needs?.filter((item) => kindOf[item.kind] === one).length ?? 0] as const)
-    .filter(([one, many]) => many > 0 || one === kind).map(([one, many]): [Kind, string] => [one, `${KINDS[one]} (${many})`]);
+    .filter(([one, many]) => many > 0 || one === kind).map(([one, many]): Option<Kind> => ({ value: one, name: `${KINDS[one]} (${many})`, icon: <Glyph state={SIGNS[one]} /> }));
   const of = (kind: InboxItem["kind"]) => needs?.filter((item) => item.kind === kind).length ?? 0;
   const first = [of("question") && count(of("question"), "question"), of("result") && count(of("result"), "result")].filter((x) => x !== 0);
   return (
@@ -69,14 +71,14 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
         {n ? (
           <p className="text-muted-foreground" data-slot="summary">
             {of("branch") > 0 && `${of("branch") === 1 ? "An accepted commit is" : `${of("branch")} accepted commits are`} not in your repository yet. `}
-            {first.length ? `${list(first)} ${of("question") + of("result") === 1 ? "holds" : "hold"} up work. The rest can wait for a good moment.`
+            {first.length ? `${list(first)} ${of("question") + of("result") === 1 ? "holds up work, so it comes" : "hold up work, so they come"} first. The rest can wait for a good moment.`
               : !of("branch") ? "Nothing is held up. These can wait for a good moment." : n > of("branch") && "The rest can wait for a good moment."}
           </p>
         ) : null}
       </div>
       {inbox.value && inbox.value.items.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
-          {projects.length > 1 && <Choice label="Project" all="Every project" options={projects.map(({ id, name }) => [id, plain(name)])} value={only} onChange={(project) => choose({ project })} />}
+          {projects.length > 1 && <Choice label="Project" all="Every project" options={projects.map(({ id, name }) => ({ value: id, name: plain(name) }))} value={only} onChange={(project) => choose({ project })} />}
           <Choice label="Kind" all="Every kind" options={kinds} value={kind} onChange={(next) => choose({ kind: next })} />
           <p role="status" className="text-sm text-muted-foreground">{shown!.length === n ? `${n} in all` : `${shown!.length} of ${n}`}</p>
         </div>

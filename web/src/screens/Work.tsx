@@ -56,7 +56,7 @@ export function WorkPage({ params }: { params: URLSearchParams }) {
       <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
         <Segmented aria-label="Groups" options={GROUPS} value={group} onValueChange={(next) => choose({ group: next })} />
         <Segmented aria-label="What it is at" options={STATES} value={which} onValueChange={(next) => choose({ which: next })} />
-        {projects && projects.length > 1 && <Choice label="Project" all="Every project" options={projects.map(({ id, name }) => [id, plain(name)])} value={only} onChange={(next) => choose({ only: next })} />}
+        {projects && projects.length > 1 && <Choice label="Project" all="Every project" options={projects.map(({ id, name }) => ({ value: id, name: plain(name) }))} value={only} onChange={(next) => choose({ only: next })} />}
         <p role="status" className="text-sm text-muted-foreground">{n !== undefined && count(n, "task")}</p>
       </div>
       <Wait of={useRead(read.allTasks)} what="all work">
