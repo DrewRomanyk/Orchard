@@ -8,7 +8,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::HostKey;
+use crate::{
+    Door, HostKey,
+    link::{self, Links},
+};
+pub(crate) use private::{open_file, open_lock, replace};
 
 /// A program that a Host was just starting when it died is still a copy of it for a moment, and
 /// holds the lock too. That is not another Orchard.
@@ -48,8 +52,7 @@ impl DataFolder {
         outside_repositories(&path)?;
         let path = path.canonicalize()?;
         let lock = private::open_lock(&path.join("host.lock"))?;
-        private::check(&path, &fs::metadata(&path)?)?;
-        private::check(&path.join("host.lock"), &lock.metadata()?)?;
+        only_ours(&path, &lock)?;
         let patience = Instant::now() + LEFT_BEHIND;
         while let Err(error) = lock.try_lock() {
             match error {
@@ -88,6 +91,23 @@ impl DataFolder {
         Ok(key)
     }
 
+    /// Lets links in from other terminals of the same person, and says whether it does. See
+    /// [`crate::link`]. Not in a temporary folder, where the worker of another Orchard could leave
+    /// a code of its own.
+    pub fn accept_links(&self, door: &Door, port: u16) -> io::Result<bool> {
+        if temporary_around(&self.path).is_some() {
+            return Ok(false);
+        }
+        door.also_accept(Links::announce(&self.path.join("private"), port)?);
+        Ok(true)
+    }
+
+    /// Before the Host has its port and before it gives the port up. Only after
+    /// [`DataFolder::host_key`], which looks whether the private folder is one.
+    pub fn forget_links(&self) {
+        link::forget(&self.path.join("private"));
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -122,7 +142,14 @@ fn outside_repositories(path: &Path) -> io::Result<()> {
     }
 }
 
-fn refused(why: String) -> io::Error {
+/// What a Host demands of its folder and lock when it starts, and `orchard link` of both before it
+/// leaves a code there.
+pub(crate) fn only_ours(path: &Path, lock: &File) -> io::Result<()> {
+    private::check(path, &fs::metadata(path)?)?;
+    private::check(&path.join("host.lock"), &lock.metadata()?)
+}
+
+pub(crate) fn refused(why: String) -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, why)
 }
 
@@ -181,7 +208,8 @@ mod private {
         }
     }
 
-    /// In one step, so a Host that dies here leaves the old file or the new one.
+    /// In one step, so a Host that dies here leaves the old file or the new one. Only for a file
+    /// that one process writes at a time.
     pub fn replace(path: &Path, text: &str) -> io::Result<()> {
         let new = path.with_extension("new");
         match fs::remove_file(&new) {
