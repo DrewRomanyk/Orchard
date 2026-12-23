@@ -984,15 +984,16 @@ test("signing out reaches every tab, and the next session starts empty", async (
   await other.close();
 });
 
-test("a new session behind this tab's back drops the old draft and token", async ({ page, orchard }) => {
+test("a new session behind this tab's back drops the old token, keeps the same owner's words and says that the page is old", async ({ page, orchard }) => {
   await orchard.open("projects/new");
-  await page.getByLabel("Name", { exact: true }).fill("Private draft");
+  await page.getByLabel("Name", { exact: true }).fill("Half a name");
   // Another program with the same cookies, so no tab can pass the news on.
   await page.request.delete(`${orchard.url}api/session`);
   const answer = await page.request.post(`${orchard.url}api/session`, { data: { code: orchard.mock.code } });
   expect(answer.ok()).toBe(true);
   orchard.mock.dropStreams();
-  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
+  await expect(page.getByText("this page is from before")).toBeVisible();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Half a name");
   await page.getByLabel("Name", { exact: true }).fill("Next");
   await page.getByLabel("Repository folder").fill("/a");
   await expect(page.getByRole("button", { name: "Add project" })).toHaveAttribute("aria-disabled", "false");
