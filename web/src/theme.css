@@ -102,30 +102,30 @@
     --ring: var(--primary);
   }
   [data-theme="lake"] {
-    --background: light-dark(#f5fbfe, #0f2026);
-    --foreground: light-dark(#0e2730, #ebf5f9);
-    --muted: light-dark(#dbf1fa, #06171d);
-    --muted-foreground: light-dark(#46606a, #a4bcc7);
-    --popover: light-dark(#ffffff, #132831);
-    --hover: light-dark(#eaf5fa, #132831);
-    --border: light-dark(#c3dce6, #25404b);
-    --input: light-dark(#678592, #6c8b98);
+    --background: light-dark(#fbfdff, #121c2a);
+    --foreground: light-dark(#14233a, #eaf1f9);
+    --muted: light-dark(#e6eff9, #0b131e);
+    --muted-foreground: light-dark(#4e6179, #a7b8cb);
+    --popover: light-dark(#ffffff, #192637);
+    --hover: light-dark(#f1f6fc, #192637);
+    --border: light-dark(#c8d7e8, #2c3c50);
+    --input: light-dark(#70849b, #72889f);
     --primary: light-dark(#005f6a, #89dfec);
     --primary-foreground: light-dark(#ffffff, #05232d);
-    --accent: light-dark(#d4f4fa, #1b494f);
+    --accent: light-dark(#d8eff5, #1b4350);
   }
   [data-theme="stone"] {
-    --background: light-dark(#fcf9f7, #1f1d1b);
-    --foreground: light-dark(#27231f, #f6f2ef);
-    --muted: light-dark(#f2ece5, #151412);
-    --muted-foreground: light-dark(#625b54, #beb8b1);
-    --popover: light-dark(#ffffff, #282523);
-    --hover: light-dark(#f7f3ee, #282523);
-    --border: light-dark(#ded6ce, #3f3b37);
-    --input: light-dark(#878077, #8b867f);
-    --primary: light-dark(#423b33, #e8e1d9);
-    --primary-foreground: light-dark(#ffffff, #221f1c);
-    --accent: light-dark(#f3efea, #46433f);
+    --background: light-dark(#fdfcfa, #1c1b18);
+    --foreground: light-dark(#26241f, #f3f1ec);
+    --muted: light-dark(#eeece5, #131210);
+    --muted-foreground: light-dark(#605c53, #b8b3a8);
+    --popover: light-dark(#ffffff, #282620);
+    --hover: light-dark(#f7f5f0, #282620);
+    --border: light-dark(#d8d4c9, #3c3932);
+    --input: light-dark(#837e73, #8b867b);
+    --primary: light-dark(#3a372f, #e6e1d5);
+    --primary-foreground: light-dark(#ffffff, #1c1b18);
+    --accent: light-dark(#e9e6dc, #423f36);
   }
 
   body { background: var(--background); color: var(--foreground); font-size: var(--text-base); line-height: var(--text-base--line-height); font-variant-numeric: tabular-nums; }
