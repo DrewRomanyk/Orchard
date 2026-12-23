@@ -7,7 +7,7 @@ export function Limit({ account }: { account: Account }) {
   return account.limit && (
     <p className="note">
       <b><Inert text={account.name} /> is at its usage limit,</b> probably until <When at={account.limit.until} />.
-      {account.limit.guessed && " It named no time, so this is a guess."}
+      {account.limit.guessed && " The tool named no time, so this is a guess."}
     </p>
   );
 }

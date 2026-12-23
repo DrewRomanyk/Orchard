@@ -490,7 +490,7 @@ test("a start on an account at its usage limit is there under its own name, and 
   mock.changed();
   const anyway = card.getByRole("button", { name: "Try anyway with Codex" });
   await expect(anyway).toHaveAttribute("aria-disabled", "true");
-  await expect(card.getByText("Codex is at its usage limit, probably until")).toContainText("It named no time, so this is a guess.");
+  await expect(card.getByText("Codex is at its usage limit, probably until")).toContainText("The tool named no time, so this is a guess.");
   await expect(card.getByText("Changed while you were here:")).toBeVisible();
   await audit(page);
   await card.getByRole("button", { name: "I read what changed" }).click();

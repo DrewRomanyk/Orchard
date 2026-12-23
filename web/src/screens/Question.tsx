@@ -319,7 +319,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
           working: was.working, waiting: was.waiting.map((m) => m.id), reviewed,
         }, {
           say: "The Lead is looking at it", shows: paths.read.task(view.task.id), focus: `phase-${r.phaseId}`,
-        })}>{starts && account?.limit ? "Try anyway" : "Ask the Lead"}</Act>
+        })}>{starts && account?.limit ? <>Try anyway with <Inert text={account.name} /></> : "Ask the Lead"}</Act>
     </div>
   );
 }
