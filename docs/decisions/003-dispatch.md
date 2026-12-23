@@ -43,6 +43,12 @@ A Lead that the owner started may start any workers for its project, including C
 
 **What stays as it is.** A comment from somebody else and an automatic restart never start work on a Claude subscription.
 
+### Approving a task may start it later
+
+**Accepted by Drew on 2026-12-23. Not built yet, see [issue 95](https://github.com/DrewRomanyk/Orchard/issues/95).**
+
+When the owner approves a task, alone or in a Lead's list, the approval says when it starts and on which account, for example "Starts by itself with Claude when 'Save the plan' is merged". That tap is the approval, also for a Claude subscription. It ends if the design, the account or the waits change, if the task is dropped, or if the owner takes it back. It does not cover a restart after a failure.
+
 ### A question may start the project Lead
 
 **Accepted by Drew on 2026-12-21, and on 2026-12-22 without a fixed number of questions. The limit of 10 below is still in the code, see [issue 9](https://github.com/DrewRomanyk/Orchard/issues/9).**
