@@ -537,6 +537,28 @@ async fn completing_drops_what_was_shown_and_ends_when_all_has_stopped() -> Resu
     Ok(())
 }
 
+/// Two that it waits for are dropped with one tap.
+#[tokio::test]
+async fn whoever_waits_for_two_dropped_tasks_hears_once_that_it_waits_again() -> Result<()> {
+    let desk = Desk::open().await?;
+    let it = desk.initiative().await?;
+    let one = desk.with(&it, desk.ready("A").await?).await?;
+    let two = desk.with(&it, desk.ready("B").await?).await?;
+    let waiter = desk.ready("C").await?;
+    let accepted = [until(&one, Point::Accepted), until(&two, Point::Accepted)];
+    done(desk.set(&waiter, None, &accepted).await?.unwrap());
+    desk.accept_all(&one).await?;
+    desk.accept_all(&two).await?;
+    let mut seen = 0;
+    desk.news(&mut seen).await?;
+    done(desk.complete(&it).await?);
+    let news = desk.news(&mut seen).await?;
+    assert_eq!(news.len(), 2, "{news:?}");
+    let again = news.iter().filter(|says| says.contains("waits again"));
+    assert_eq!(again.count(), 1, "{news:?}");
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_complete_initiative_stays_so_until_the_owner_opens_it() -> Result<()> {
     let desk = Desk::open().await?;
@@ -1012,6 +1034,15 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let (of_undecided, of_asks) = (phase(&undecided, 0).await?, phase(&asks, 0).await?);
     let of_half = phase(&half, 1).await?;
+    // Somebody commented, and nobody sent it on yet.
+    let comment = "INSERT INTO events(space,artifact,kind,revision,key,value,required,author)
+        VALUES ('home','pr','comment','c1','k','Softer',0,'ana')";
+    let comment = sqlx::query(comment).execute(&desk.raw).await?;
+    let held = "INSERT INTO deliveries(space,phase,seq,state) VALUES ('home',?,?,'held')";
+    let held = sqlx::query(held)
+        .bind(&of_half)
+        .bind(comment.last_insert_rowid());
+    let held = held.execute(&desk.raw).await?.last_insert_rowid();
     let before = desk.work().await?;
     for task in [&undecided, &asks, &half] {
         desk.drop(task).await?;
@@ -1101,7 +1132,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     let said = store.plan(&lead, &half, plan).await?;
     check("plan", said == Planned::Refused(NO)).await?;
     let sent = store
-        .send_shown("home", &of_half, &[1], order.policy)
+        .send_shown("home", &of_half, &[held], order.policy)
         .await?;
     check("send_shown", sent == 0).await?;
 
