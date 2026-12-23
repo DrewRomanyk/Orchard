@@ -1,19 +1,17 @@
 # 009 · What a step waits for
 
-The points under Agreed were accepted by Drew on 2026-12-22 in [issue 12](https://github.com/DrewRomanyk/Orchard/issues/12). The rest is a proposal. The formats are in [waits](../../contracts/waits/README.md) and [initiative](../../contracts/initiative/README.md).
+Drew accepted the points under Agreed on 2026-12-22, the first ones in [issue 12](https://github.com/DrewRomanyk/Orchard/issues/12). The rest is a proposal. The formats are in [waits](../../contracts/waits/README.md) and [initiative](../../contracts/initiative/README.md).
 
 ## Agreed
 
 One step of a task waits for one point of another task. Without anything said, building waits until the other task is merged and designing waits for nothing. The Lead sets this with a reason and may make it stricter. Making it looser needs the owner. Circles are refused, and a circle is about steps and points. Only the owner completes an initiative, and that cancels what is still open in it.
 
-## Not confirmed yet
-
-Drew was asked about these five. Until there is an answer, the contracts and the rules follow the recommendation.
+Drew confirmed five more on the same day:
 
 1. An initiative asks whether it is complete only once nothing in it is open.
 2. A design that has to be read again holds back the next start of its task.
 3. A wait also holds back the steps after its own, and Continue.
-4. Only the owner drops a task or takes it up again.
+4. Only the owner drops a task. For many at once, see [the plan change](#next-a-plan-change).
 5. An initiative belongs to one project.
 
 ## What Orchard can know
@@ -77,5 +75,14 @@ Each revision of a design remembers, for every task it waits for, which revision
 - The rules in core write these sentences themselves, because the contract tests their exact words. Moving them to the Host would need a type for each part and a second set of tests.
 - If the plan names no flag, Orchard takes it that there is none, and done means merged.
 - A circle is refused even if one of its waits is already reached, because a reached point can be undone.
+
+## Next: a plan change
+
+Not designed yet, and the next contract to write. Drew wants to let the Lead clean up many tasks at once, for example when a plan is refactored. This is how it could work, as a proposal:
+
+- **The Lead proposes one plan change.** It lists the tasks to add, change, split, move or drop, and the waits that change.
+- **One tap accepts exactly that list at that version.** The owner sees all of it first, with the workers that would stop. Then the Lead carries it out.
+- **There is no standing permission.** Without such a tap the Lead drops nothing.
+- **A new task goes the same way.** The owner writes what they want. The Lead asks what it must and proposes where the task goes and which waits change. The task exists once the owner accepts.
 
 Look at this again when the first connector reports merges or flags, and when Orchard itself merges.
