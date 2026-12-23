@@ -88,6 +88,13 @@ pub fn check_new(name: &str, checks: &[CheckCommand]) -> Reply<()> {
 
 /// The owner's repository, unless the folder leads to another one than they connected.
 fn connected<'a>(repo: &'a Path, git: &'a Path) -> orchard_runner::Result<Chosen<'a>> {
+    if !repo.exists() {
+        return Err(Error::Refused(format!(
+            "The folder of this project is not there: {}. Put it back, or add the project again \
+             from where it is now",
+            repo.display()
+        )));
+    }
     let now = Repository::of(repo)?.git;
     if now != git {
         return Err(Error::Refused(format!(

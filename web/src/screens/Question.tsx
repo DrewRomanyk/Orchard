@@ -12,6 +12,7 @@ import { useConfirmed, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useSeenEnd, useWords } from "../ui/use.ts";
 import { accountName, askedWord, count, howItEnded, requestWord } from "../ui/words.ts";
 import { accountsChanged, instructions, notReady, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
+import { askingFirst, Kept } from "./AskAgain.tsx";
 import { Limit } from "./Limit.tsx";
 import { Log, logOf } from "./Log.tsx";
 import type { TaskView } from "./Task.tsx";
@@ -313,7 +314,8 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
         </>
       )}
       {starts && account && <Limit account={account} />}
-      <Act change={change} shown={shown} off={off} onAct={(was) =>
+      {starts && account && <Kept account={account} />}
+      <Act change={change} shown={shown} off={off} {...(starts && askingFirst(account))} onAct={(was) =>
         void change.send<Task, Ask>(paths.request(r.id) + "/ask-lead", {
           version: was.question.version, accountId: was.lead.id, generation: was.run?.generation ?? 0,
           working: was.working, waiting: was.waiting.map((m) => m.id), reviewed,

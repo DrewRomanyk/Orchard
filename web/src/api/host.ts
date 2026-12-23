@@ -148,6 +148,14 @@ export class Host {
     this.#tell();
   }
 
+  /** Puts an answer where a read holds it among others. The next load of that read replaces it. */
+  renew<T>(path: Read<T>, next: (was: T) => T): void {
+    const entry = this.#entries.get(path);
+    if (entry?.loaded.value === undefined) return;
+    entry.loaded = { ...entry.loaded, value: next(entry.loaded.value as T) };
+    this.#tell();
+  }
+
   /** Drops a text that was sent, unless the owner has written more since. */
   dropDraft(key: string, sent: unknown): void {
     if (this.#drafts.get(key) === sent) this.setDraft(key, undefined);

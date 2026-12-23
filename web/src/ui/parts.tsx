@@ -1,5 +1,6 @@
 import { useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Loaded } from "../api/host.ts";
+import type { Check } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { ChevronRight } from "../components/icons.tsx";
 import { Inert } from "../text/Text.tsx";
@@ -17,15 +18,18 @@ const LOOKS = { go: "default", plain: "outline", stop: "destructive" } as const;
  * A button that asks the Host for something, with everything that belongs to it: what changed since
  * the owner read it, why it cannot be used, and what the Host said. It hands over the facts the
  * owner read, and nothing newer. It stays focusable while it cannot be used, so the reason can be
- * read. `off` is that reason.
+ * read. `off` is that reason. `sending` is what it says meanwhile, and `late` what it says instead after a
+ * few seconds, for something that can take long.
  */
-export function Act<T extends object>({ children, shown, onAct, change, off, look = "plain" }: {
+export function Act<T extends object>({ children, shown, onAct, change, off, look = "plain", sending = "Sending…", late }: {
   children: ReactNode;
   shown: Shown<T>;
   onAct: (was: T) => void;
   change: Change;
   off?: string | false | undefined;
   look?: "go" | "plain" | "stop";
+  sending?: string | undefined;
+  late?: string | undefined;
 }) {
   const { online } = useStatus();
   const id = useId();
@@ -50,9 +54,18 @@ export function Act<T extends object>({ children, shown, onAct, change, off, loo
         {children}
       </button>
       {reason && <span className="hint" id={id}>{reason}</span>}
-      {change.busy && <span className="hint" role="status">Sending…</span>}
+      {change.busy && <Sending text={sending} late={late} />}
     </div>
   );
+}
+
+function Sending({ text, late }: { text: string; late: string | undefined }) {
+  const [long, setLong] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setLong(true), 3000);
+    return () => clearTimeout(timer);
+  }, []);
+  return <span className="hint" role="status">{long && late ? late : text}</span>;
 }
 
 function Changed({ shown }: { shown: Shown<object> }) {
@@ -204,6 +217,23 @@ export function Facts({ rows }: { rows: [string, ReactNode][] }) {
         </div>
       ))}
     </dl>
+  );
+}
+
+/**
+ * What a check printed. The Host keeps the last 8,000 characters, so a long one opens at its end,
+ * where a failure stands. Without a result it begins with why, so then it opens at its start.
+ */
+export function Output({ text, state }: { text: string; state: Check["state"] }) {
+  const box = useRef<HTMLPreElement>(null);
+  const ended = state === "pass" || state === "fail";
+  const toEnd = () => { if (ended && box.current) box.current.scrollTop = box.current.scrollHeight; };
+  useEffect(toEnd, [text, ended]);
+  return (
+    <details className="w-full" open={["fail", "cancelled", "unknown"].includes(state)} onToggle={toEnd}>
+      <Summary>{ended && text.length > 7000 ? "The end of its output" : "Output"}</Summary>
+      <pre ref={box}><Inert text={text} /></pre>
+    </details>
   );
 }
 

@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
-  Account, Answer, Approval, AskLead, ChangeProject, Changed, Changes, Check, Continue, HelpRequest, InboxItem, LogLine, Message, NewProject, NewRevision,
-  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, RenewChecks, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StopCheck, StopTrial, Task, TaskSummary, Trial, TryCheck,
+  Account, Answer, Approval, AskLead, ChangeProject, Changed, Changes, Check, CheckCommand, Continue, HelpRequest, InboxItem, LogLine, Message, NewProject, NewRevision,
+  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, RenewChecks, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StopCheck, StopTrial, Task, TaskSummary, ToolAnswer, Trial, TryCheck,
 } from "../src/api/types.ts";
 import { NEWEST, alone, editOf, story, type World } from "./story.ts";
 
@@ -37,6 +37,10 @@ export class Mock {
   code = "orchard-demo";
   /** False makes every connection drop, as if the Host had stopped. */
   up = true;
+  /** What a tool says when the owner asks it again. Without it, nothing is new. */
+  toolSays: Partial<Account> = {};
+  /** The tools do not answer in time, so nothing starts on one with an older answer. */
+  toolsHang = false;
   /** Drops every connection after its change was made, so the answer never arrives. */
   loseAnswers = false;
   /** Folders that belong to a repository somewhere else. */
@@ -325,6 +329,11 @@ export class Mock {
       if (!repeat) more === "stop" ? this.#stopLead(project, body) : this.#setLead(project, body);
       return project;
     }
+    if (kind === "accounts" && part === "ask") {
+      const account = Object.assign(this.#account(id), this.toolsHang ? {} : this.toolSays);
+      this.changed();
+      return { account, at: iso(), answered: !this.toolsHang } satisfies ToolAnswer;
+    }
     if (kind === "accounts" && part === "budget") {
       const account = this.#account(id);
       const { budget, was } = body as SetBudget;
@@ -531,9 +540,22 @@ export class Mock {
     this.changed([], [project.id]);
   }
 
+  /** Refuses what the Host refuses. */
+  #checkNew(name: string, checks: CheckCommand[]): void {
+    const plain = (text: string) => text.trim() !== "" && !/\p{Cc}/u.test(text);
+    if (!name.trim() || [...name].length > 100) throw new Refused("invalid", "Give the project a name of at most 100 characters.");
+    if (checks.length > 32) throw new Refused("invalid", "A project has at most 32 checks.");
+    checks.forEach((check, n) => {
+      if (!plain(check.name) || [...check.name].length > 100) throw new Refused("invalid", "Each check needs a name of at most 100 characters.");
+      if (checks.slice(0, n).some((other) => other.name === check.name)) throw new Refused("invalid", `Two checks are called ${check.name}.`);
+      if (!check.command.length || !check.command.every(plain)) throw new Refused("invalid", `The check ${check.name} needs a program and its arguments.`);
+    });
+  }
+
   #changeProject(project: Project, { name, base, checks, was }: ChangeProject): void {
     const { name: hadName, base: hadBase, checks: had } = project;
     if (JSON.stringify({ name: hadName, base: hadBase, checks: had }) !== JSON.stringify(was)) throw outdated("The settings were changed after this was shown.");
+    this.#checkNew(name, checks);
     if (base === "nowhere") throw new Refused("invalid", `There is no branch ${base}.`);
     if (JSON.stringify(checks) !== JSON.stringify(had)) {
       const keeps = (task: Task) => task.projectId === project.id && task.design.publication && task.phaseDetails.some((p) => p.status !== "done");
@@ -566,22 +588,27 @@ export class Mock {
   #tryCheck(id: string, { requestId, check, base, newest }: TryCheck): void {
     const all = this.trials(id);
     if (all.some((t) => t.id === requestId)) return;
+    this.#checkNew("Trial", [check]);
     if (all[0]?.id !== newest) throw outdated("Another command was tried since.");
     if (all.some((t) => t.state === "running")) throw new Refused("blocked", "Another command is being tried in this project. Wait for it or stop it.");
     const trial: Trial = { id: requestId, check, base, state: "running", ...(base !== "nowhere" && { commit: NEWEST }) };
     all.unshift(trial);
     this.changed([], [id]);
-    this.#later(4, () => this.endTrial(id, base === "nowhere" ? { state: "unknown", output: `There is no branch ${base}.` } : { state: "pass", output: "ok" }));
+    const [program] = check.command;
+    this.#later(4, () => this.endTrial(id,
+      base === "nowhere" ? { state: "unknown", output: `There is no branch ${base}.` }
+      : PROGRAMS.has(program!) ? { state: "pass", output: "ok" }
+      : { state: "fail", output: noProgram(program!) }, requestId));
   }
 
   #stopTrial(id: string, { trialId }: StopTrial): void {
     found(this.trials(id).find((t) => t.id === trialId));
-    this.#later(2, () => this.endTrial(id, { state: "cancelled", output: STOPPED }));
+    this.#later(2, () => this.endTrial(id, { state: "cancelled", output: STOPPED }, trialId));
   }
 
-  /** Ends what is being tried, if anything is. */
-  endTrial(id: string, how: Pick<Trial, "state" | "output">): void {
-    const trial = this.trials(id).find((t) => t.state === "running");
+  /** Ends what is being tried, if anything is, or only this one. */
+  endTrial(id: string, how: Pick<Trial, "state" | "output">, only?: string): void {
+    const trial = this.trials(id).find((t) => t.state === "running" && t.id === (only ?? t.id));
     if (!trial) return;
     Object.assign(trial, how);
     this.changed([], [id]);
@@ -619,6 +646,7 @@ export class Mock {
       }
       const account = this.#account(b.accountId);
       if (!account.available && !account.limit) throw new Refused("blocked", account.why ?? "This account is not available.");
+      if (account.kept && this.toolsHang) throw new Refused("blocked", `${account.name} is too slow at the moment. That can pass, so try again.`);
       if (phase.run) phase.history.unshift(phase.run);
       if (phase.result?.decision?.kind !== "accepted") delete phase.result;
       phase.run = { generation: b.generation + 1, accountId: account.id, startedAt: iso(), publication, revision: task.design.publication!.revision };
@@ -801,6 +829,9 @@ function sameReceiver(phase: Phase, shown: Receiver): void {
   if (waits !== shown.outdates) throw outdated("Another result waits for you than the page showed.");
 }
 
+/** What this made-up computer has. */
+const PROGRAMS = new Set(["bun", "cargo", "dotnet", "go", "just", "make", "mise", "node", "npm", "pnpm", "python3", "sh", "true", "uv"]);
+export const noProgram = (name: string) => `Could not run. There is no program with this name: ${name}`;
 export const STOPPED = "You stopped it.\nThe end of what it printed until then:\nrunning 11 tests";
 
 const seenAs = (checks: SeenCheck[]) => checks.map((c) => `${c.name}\n${c.state}\n${c.attempt}`).sort().join("\n");

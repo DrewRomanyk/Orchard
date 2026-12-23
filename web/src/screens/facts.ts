@@ -61,8 +61,9 @@ export const terms = ({ id, name, available, why, pays, reach, budget, starts, a
 export const termsChanged = (was: Terms | undefined, now: Terms | undefined) =>
   !same(was && now && !was.ready ? { ...was, ready: now.ready } : was, now);
 
-export function accountsChanged(was: Terms[], now: Terms[]): string | undefined {
-  const all = [...now, ...was.filter((a) => !now.some((b) => b.id === a.id))];
+/** With `chosen`, only that one counts: what the others cost is read when one of them is chosen. */
+export function accountsChanged(was: Terms[], now: Terms[], chosen?: string): string | undefined {
+  const all = [...now, ...was.filter((a) => !now.some((b) => b.id === a.id))].filter((a) => chosen === undefined || a.id === chosen);
   const names = all.filter((a) => termsChanged(was.find((b) => b.id === a.id), now.find((b) => b.id === a.id))).map((a) => a.name);
   return names.length ? `what ${list(names)} costs or may do` : undefined;
 }
