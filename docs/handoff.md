@@ -160,7 +160,7 @@ Built so far: pnpm, and the reminder to read the brief again after a summary.
 - Data of an older version does not open. Start with a new data folder.
 - A local program that takes Orchard's port while the Host restarts could see one run's token and what that worker sends.
 - **Do not use it on repositories you do not trust.** Agents run with your sign-in, and workers and checks can read your shared package caches.
-- Only tried on macOS 27 with Apple silicon and Chrome.
+- Only used on macOS 27 with Apple silicon and Chrome. On Linux only tests ran, all on ARM.
 - Before any outside connector such as GitHub: revision and connection names must be checked more strictly, because a worker sees them.
 - The comparison of design sections only informs. It missed reordered sections and headings inside comments, so it must be rewritten and reviewed before a Lead may pass small edits.
 - If the Host dies right after it added a branch, and you reopen that phase before the restarted Host has written it down, the page later says that Orchard did not put that branch there. Nothing is lost, and the other name works.

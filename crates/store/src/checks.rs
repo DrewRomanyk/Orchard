@@ -4,7 +4,7 @@ use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store,
-    commands::{Refusal, Tap, Tapped},
+    commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     results::CheckShown,
     values::{PhaseFacts, from_json, json, last},
@@ -235,7 +235,7 @@ impl Store {
         let named = (shown.iter()).map(|(name, state, attempt)| (name, state.name(), attempt));
         let what = json(&("checks", phase, commit, named.collect::<Vec<_>>()));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Phase(phase)).await? {
             return Ok(earlier.into());
         }
         let facts = PhaseFacts::read(&mut tx, tap.space, phase).await?;

@@ -4,7 +4,6 @@
 # ///
 import importlib
 import json
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -384,7 +383,12 @@ class ContractTests(unittest.TestCase):
                     path, schema = paths[case["file"]]
                     changed = {**json.loads(path.read_text(encoding="utf-8")), **case["change"]}
                     with tempfile.TemporaryDirectory() as folder:
-                        copy = shutil.copytree(example, Path(folder) / "bundle")
+                        copy = Path(folder) / "bundle"
+                        # Only the bytes. A check's sandbox lets nobody copy flags.
+                        for file in filter(Path.is_file, example.rglob("*")):
+                            target = copy / file.relative_to(example)
+                            target.parent.mkdir(parents=True, exist_ok=True)
+                            target.write_bytes(file.read_bytes())
                         (copy / path.relative_to(example)).write_text(json.dumps(changed))
                         why = bundle_rules.problem(copy)
                     self.assertIsNotNone(why)

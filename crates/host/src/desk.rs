@@ -49,6 +49,8 @@ desk! {
         /// The repository a folder belongs to, for the owner to see before they connect it.
         repository(folder: &str) -> Repository;
         project_tasks(project: &str) -> Vec<TaskSummary>;
+        /// Those of every project.
+        tasks() -> Vec<TaskSummary>;
         task(task: &str) -> Task;
         design_revision(task: &str, revision: i64) -> DesignRevision;
         phase_log(phase: &str, part: LogPart) -> Vec<LogLine>;

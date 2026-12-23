@@ -256,6 +256,7 @@ impl Screen {
             results: &self.accepted,
             closes: &self.closes,
             saves: &self.saves,
+            opens: None,
         }
     }
 }

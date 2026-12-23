@@ -18,7 +18,7 @@ use std::{
 use host::{Desk, LEAD, Running, WORKER, read_answer, samples, with};
 use orchard_host::{
     Access, Files, Host, HostKey, Limits, Settings, own_name, routes,
-    types::{Changed, LeadStatus},
+    types::{Budget, Changed, LeadStatus},
 };
 use serde_json::{Value, json};
 use tokio::{
@@ -477,7 +477,7 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 35] = [
+const DOES: [(&str, &str); 36] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
@@ -490,6 +490,7 @@ const DOES: [(&str, &str); 35] = [
     ),
     ("GET /api/projects/:id/lead/notes", "lead_notes x"),
     ("GET /api/projects/:id/feedback", "feedback x"),
+    ("GET /api/tasks", ""),
     ("GET /api/tasks/:id", "task x"),
     ("GET /api/tasks/:id/design/:revision", "design_revision x 1"),
     (
@@ -1228,17 +1229,20 @@ fn budget_request(signed: &[(&str, String)], body: &str) -> String {
 async fn stopping_ends_streams_and_finishes_changes() {
     let mut host = host();
     *host.desk.slow.lock().unwrap() = Duration::from_millis(700);
+    // Both wait at the same time, so each has to fit whichever of them happens first.
+    *host.desk.budget.lock().unwrap() = Some(Budget::NoLimit);
+    let changes = ["tap-1", "tap-2"]
+        .map(|tap| format!(r#"{{"requestId":"{tap}","budget":"no_limit","was":"no_limit"}}"#));
     let signed = host.signed(&host.sign_in().await);
     let mut events = Events::open(&host, &signed, None).await;
     let mut idle = host.connect().await;
-    let request = budget_request(&signed, SET_BUDGET);
+    let request = budget_request(&signed, &changes[0]);
     let mut change = host.connect().await;
     change.write_all(request.as_bytes()).await.unwrap();
     until_a_change_arrives(&host.desk).await;
     // The client of this one leaves, and its change still counts.
     let mut left = host.connect().await;
-    let second = r#"{"requestId":"tap-2","budget":"not_set","was":"no_limit"}"#;
-    left.write_all(budget_request(&signed, second).as_bytes())
+    left.write_all(budget_request(&signed, &changes[1]).as_bytes())
         .await
         .unwrap();
     while host.desk.calls.lock().unwrap().len() < 2 {
@@ -1252,8 +1256,9 @@ async fn stopping_ends_streams_and_finishes_changes() {
     assert_eq!(answer.status, 200, "{}", answer.body);
     assert_eq!(read_answer(&mut idle).await.status, 0);
     assert!(host.stopped());
-    let done = ["Drew set_budget a tap-1", "Drew set_budget a tap-2"];
-    assert_eq!(host.desk.done(), done);
+    let mut done = host.desk.done();
+    done.sort_unstable();
+    assert_eq!(done, ["Drew set_budget a tap-1", "Drew set_budget a tap-2"]);
     for address in ["127.0.0.1", "::1"] {
         let late = TcpStream::connect((address, host.port)).await;
         assert!(late.is_err(), "{address} still listens");

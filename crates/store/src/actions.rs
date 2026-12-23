@@ -2,7 +2,7 @@ use sqlx::{Executor, Result, Sqlite};
 
 use crate::{
     Store,
-    commands::{Refusal, Tap, Tapped},
+    commands::{Refusal, Tap, Tapped, Touches},
     values::{PhaseFacts, json},
     workers::{Worker, is_active},
 };
@@ -56,7 +56,7 @@ impl Store {
     ) -> Result<Tapped<()>> {
         let what = json(&(change, phase, kind));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Phase(phase)).await? {
             return Ok(earlier.into());
         }
         let facts = PhaseFacts::read(&mut tx, tap.space, phase).await?;

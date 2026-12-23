@@ -13,7 +13,7 @@ use std::{
 };
 
 use orchard_packs::{Extension, Item, Job, Observation, Request, Why};
-use orchard_runner::{Attempt, CheckRoom, Commit, GuardCommand, Unsandboxed};
+use orchard_runner::{Attempt, CheckRoom, Commit, GuardCommand, Sandbox};
 use orchard_store::{CheckOn, CheckState, ProjectCheck};
 use tokio::time::sleep;
 
@@ -160,6 +160,9 @@ impl Orchard {
         let flag = stop.clone();
         let loopback = check.loopback;
         let ran = blocking(move || {
+            // Before anything is made for a check that cannot run.
+            let sandbox = Sandbox::try_out(&private)?;
+            let notice = sandbox.notice;
             let extension = Extension::load(&extension)
                 .map_err(|why| std::io::Error::other(why.to_string()))?;
             // Never the folders of another check, also not of an earlier try of this one.
@@ -172,7 +175,7 @@ impl Orchard {
                     copy: attempt.copy(),
                     scratch: attempt.scratch(),
                     output: attempt.output(),
-                    private,
+                    sandbox,
                     readable: tools.readable,
                     loopback,
                     path: tools.path,
@@ -185,9 +188,13 @@ impl Orchard {
             };
             let ran = run();
             let gone = end(attempt)?;
-            Ok::<_, orchard_runner::Error>((ran?, gone))
+            Ok::<_, orchard_runner::Error>((ran?, gone, notice))
         });
-        let (ran, gone) = ran.await??;
+        let (ran, gone, notice) = ran.await??;
+        let told = |said: String| match notice {
+            Some(notice) => format!("{said}\n\n{notice}"),
+            None => said,
+        };
         if !gone && !self.is_closing() {
             let log = match &ran {
                 Ok(seen) => &seen.log,
@@ -198,9 +205,9 @@ impl Orchard {
                 false => NO_NETWORK,
             };
             let said = format!("{NOBODY_KNOWS} {reach}\n{log}");
-            return Ok(Outcome::Ended(CheckState::Unknown, said));
+            return Ok(Outcome::Ended(CheckState::Unknown, told(said)));
         }
-        Ok(match ran {
+        let outcome = match ran {
             Ok(seen) => outcome(&seen),
             Err(problem) if problem.why == Why::Stopped && self.is_closing() => Outcome::LeftOver,
             Err(problem) if problem.why == Why::Stopped => {
@@ -210,7 +217,27 @@ impl Orchard {
                 CheckState::Unknown,
                 format!("{}\n{}", problem.why, problem.log),
             ),
+        };
+        Ok(match outcome {
+            Outcome::Ended(state, said) => Outcome::Ended(state, told(said)),
+            left => left,
         })
+    }
+
+    /// For the owner, when Orchard starts: what keeps checks apart here, or why none can run.
+    pub async fn about_checks(&self) -> String {
+        let private = self.places.private();
+        let tried = blocking(move || Sandbox::try_out(&private)).await;
+        match tried {
+            Ok(Ok(Sandbox {
+                program, notice, ..
+            })) => {
+                let with = format!("Checks run in a sandbox made by {}", program.display());
+                notice.map_or(with.clone(), |notice| format!("{with}\n{notice}"))
+            }
+            Ok(Err(why)) => why.to_string(),
+            Err(refusal) => refusal.message,
+        }
     }
 }
 
@@ -239,7 +266,7 @@ fn in_room(
         program,
         args: vec!["leash".into()],
     };
-    let held = room.leashed(attempt, &leash, env, &[], Unsandboxed::Refuse)?;
+    let held = room.leashed(attempt, &leash, env, &[])?;
     let mut wrapper: Vec<OsString> = vec![held.program.into()];
     wrapper.extend(held.args.into_iter().map(Into::into));
     let job = Job {

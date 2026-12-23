@@ -14,6 +14,7 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store,
+    board::Board,
     checks::{CheckState, ProjectCheck},
     leads::Lead,
     projects::{budget_named, kind_named},
@@ -687,6 +688,8 @@ async fn older_checks(
         WHERE t.space=? AND t.project=? AND k.checks<>j.checks
         AND EXISTS (SELECT 1 FROM phase_facts f WHERE f.space=t.space AND f.task=t.id
             AND f.accepted=0)
+        AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=t.space AND d.task=t.id
+            AND d.taken_up IS NULL)
         ORDER BY t.rowid",
     )
     .bind(space)
@@ -907,14 +910,17 @@ async fn phase_summaries(
     )
     .bind(space)
     .bind(task)
-    .fetch_all(tx)
+    .fetch_all(&mut *tx)
     .await?;
+    let board = Board::if_waiting(tx, space, task).await?;
+    let words = board.as_ref().map(Board::words).unwrap_or_default();
+    let look = board.as_ref().map(|board| board.look(&words));
     let mut tasks: BTreeMap<String, Vec<PhaseSummary>> = BTreeMap::new();
     for row in &rows {
         let id: String = row.try_get("phase")?;
         let phase = PhaseSummary {
             name: row.try_get("name")?,
-            status: PhaseFacts::from(row)?.status,
+            status: PhaseFacts::from(row, look.as_ref())?.status,
             run: runs.remove(&id),
             result: results.remove(&id),
             id,
@@ -1146,10 +1152,13 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
     )
     .bind(space)
     .bind(task)
-    .fetch_all(tx)
+    .fetch_all(&mut *tx)
     .await?;
+    let board = Board::if_waiting(tx, space, Some(task)).await?;
+    let words = board.as_ref().map(Board::words).unwrap_or_default();
+    let look = board.as_ref().map(|board| board.look(&words));
     let phases = rows.iter().map(|row| {
-        let facts = PhaseFacts::from(row)?;
+        let facts = PhaseFacts::from(row, look.as_ref())?;
         let id: String = row.try_get("phase")?;
         let old = match row.try_get("fenced")? {
             Some(true) => Some(fenced(row)?),
