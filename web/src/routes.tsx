@@ -5,6 +5,7 @@ import { InboxPage } from "./screens/Inbox.tsx";
 import { NewTaskPage } from "./screens/NewTask.tsx";
 import { PacksPage } from "./screens/Packs.tsx";
 import { NewProjectPage, ProjectPage, ProjectsPage } from "./screens/Projects.tsx";
+import { SettingsPage } from "./screens/Settings.tsx";
 import { TaskPage } from "./screens/Task.tsx";
 import { Missing } from "./ui/parts.tsx";
 import { returnToSpot, usePlace, type Place } from "./ui/route.ts";
@@ -29,6 +30,7 @@ const ROUTES = [
   route("tasks/:task", ({ task }, query) => <TaskPage key={task} id={task} params={query} />),
   route("accounts", () => <AccountsPage />),
   route("packs", () => <PacksPage />),
+  route("settings", () => <SettingsPage />),
 ];
 
 /** Orchard's own addresses are far shorter. A longer one is not worth asking the Host about. */

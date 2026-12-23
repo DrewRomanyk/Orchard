@@ -1,6 +1,6 @@
 # Web client
 
-The page people use. It shows what the Host says and asks the Host to change things. It has no authority and keeps nothing after the session ends.
+The page people use. It shows what the Host says and asks the Host to change things. It has no authority. After the session ends it keeps only how the owner wants it to look.
 
 ## Nested Context
 
@@ -28,6 +28,7 @@ Run these in `web`, each after `mise exec --`.
 - Put a `Place` beside anything that can be refused. The refusal appears there and takes the focus.
 - Draw every text Orchard did not write with `Inert`, or `Doc` for a design. Use `plain` where only a string fits. Never set HTML, and never turn such text into a link. Frame a worker's or the Lead's words with `Said`, or `Quote` inside a sentence. They are never a card's title.
 - Ask for changes by one exact commit or set-aside ref, and check that the answer names the same one.
+- What the owner chose for the look is in [`settings.ts`](src/ui/settings.ts), the only place that keeps anything in the browser. The Host has no place for it yet. Write a time with `When` or `useClock`, so 12 or 24 hours counts everywhere; a unit test looks for other ways.
 - Words for states live in [`words.ts`](src/ui/words.ts). People do not know "generation" or "publication". Say worker, approval and revision.
 - The Host serves the page with a strict content policy. No inline styles or scripts, no `style` props, and nothing from another address.
 - [`routes.tsx`](src/routes.tsx) lists every address and what it opens. An address is a promise, so never take one away; `routes.spec.ts` opens them all. They live after the `#`, because the Host serves one page. What is chosen or open inside a page stands in its query, so Back and a bookmark find it. [`route.ts`](src/ui/route.ts) is our own small router: it reads the address, takes out a one-time code, and brings the owner back to the row they left. Write a link as `href([...])`, change the page with `go`, and never call `history.pushState` elsewhere. We tried TanStack Router and took it out: its history, scrolling and hash addresses needed as much code of ours beside it.

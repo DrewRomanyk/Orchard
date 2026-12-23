@@ -1,0 +1,47 @@
+import { useId, type ReactNode } from "react";
+import { Segmented } from "../components/segmented.tsx";
+import { Title } from "../ui/parts.tsx";
+import { choose, useSettings } from "../ui/settings.ts";
+import { clock, usualHours } from "../ui/words.ts";
+
+const SCHEMES = { system: "Like the system", light: "Light", dark: "Dark" };
+
+/** The two ways, as this browser's language writes them. */
+function hourChoices(): Record<"12" | "24", string> {
+  const at = new Date(2020, 0, 1, 14, 37);
+  return { 12: clock(at, 12, at), 24: clock(at, 24, at) };
+}
+
+export function SettingsPage() {
+  const { scheme, hours } = useSettings();
+  return (
+    <div className="grid max-w-3xl content-start gap-4 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
+      <Title name="Settings" className="font-sans text-xl font-bold tracking-normal">Settings</Title>
+      <div className="grid divide-y divide-border">
+        <Setting name="Light or dark" about="Kept in this browser">
+          {(names) => <Segmented {...names} options={SCHEMES} value={scheme ?? "system"} onValueChange={(next) => choose({ scheme: next === "system" ? undefined : next })} />}
+        </Setting>
+        <Setting name="Time" about="Everywhere in Orchard. Kept in this browser.">
+          {(names) => <Segmented {...names} options={hourChoices()} value={`${hours ?? usualHours()}`} onValueChange={(next) => choose({ hours: next === "12" ? 12 : 24 })} />}
+        </Setting>
+      </div>
+    </div>
+  );
+}
+
+function Setting({ name, about, children }: {
+  name: string;
+  about: string;
+  children: (names: { "aria-labelledby": string; "aria-describedby": string }) => ReactNode;
+}) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 py-3.5">
+      <div className="grid gap-0.5">
+        <h2 id={id} className="text-base font-semibold">{name}</h2>
+        <p id={id + "a"} className="text-sm text-muted-foreground">{about}</p>
+      </div>
+      {children({ "aria-labelledby": id, "aria-describedby": id + "a" })}
+    </section>
+  );
+}

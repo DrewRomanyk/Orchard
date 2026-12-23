@@ -73,6 +73,12 @@ export function ProjectPage({ id }: { id: string }) {
                 ) : "None. Results will have no checks to back them up."],
               ]} />
             </section>
+            {/* A choice comes once the Host can let them in (issue 4). Until then this says what its runner does. */}
+            <section aria-labelledby="own">
+              <h2 id="own">Your own tools</h2>
+              <p>Left out. Agents get what Orchard and the project bring, not the skills and MCP servers you use in the terminal.</p>
+              <p className="quiet">Two exceptions: Codex still reads your own AGENTS.md, and Antigravity your own rules and skills.</p>
+            </section>
             <FeedbackArea project={id} />
           </div>
         );

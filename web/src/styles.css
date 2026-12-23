@@ -1,5 +1,4 @@
 :root {
-  color-scheme: light dark;
   --ink: light-dark(#172a25, #edf5f0);
   --sub: light-dark(#4b605a, #b2c7be);
   --line: light-dark(#cedbd4, #394940);
@@ -322,7 +321,7 @@ ins, del { text-decoration: none; }
   .rail { position: static; height: auto; padding: 8px 14px 0; border: 0; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 1fr auto; gap: 4px; align-items: center; }
   .rail .brand { padding: 8px 2px; }
   .rail nav { grid-column: 1 / -1; grid-row: 2; display: flex; justify-content: space-between; }
-  .rail nav a { padding: 0 6px; border-radius: 0; gap: 6px; border-bottom: 3px solid transparent; }
+  .rail nav a { padding: 0 3px; border-radius: 0; gap: 4px; font-size: 14px; border-bottom: 3px solid transparent; }
   .rail nav a[aria-current] { background: none; border-color: var(--green); }
   .who { margin: 0; padding: 0; }
   .who .quiet { display: none; }
