@@ -1,6 +1,6 @@
 # Initiative, format 1
 
-Proposal. The rules are in [decision 009](../../docs/decisions/009-waiting.md). Nothing is stored or offered yet.
+Proposal. The rules are in [decision 009](../../docs/decisions/009-waiting.md). The [store](../../crates/store/src/initiatives.rs) keeps an initiative and how it ends, and not yet a comparison. No page and no tool offers it yet.
 
 An initiative belongs to one project. It has a name, a goal, how anybody can see that the goal is reached, an optional day and its tasks. A task belongs to one initiative or to none.
 

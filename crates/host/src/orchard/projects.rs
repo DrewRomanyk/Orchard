@@ -267,7 +267,10 @@ impl Orchard {
         let Ok(owed) = self.store.owed(SPACE).await else {
             return;
         };
-        for owed in owed.into_iter().filter(|owed| owed.project == project) {
+        for owed in owed
+            .into_iter()
+            .filter(|owed| owed.project == project && !owed.rests)
+        {
             self.give_result(&owed.result).await;
         }
     }
