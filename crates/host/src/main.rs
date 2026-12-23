@@ -60,7 +60,7 @@ fn main() -> ExitCode {
         Some("check-bundle") => check_bundle(args),
         Some("mcp") => mcp(args),
         // Orchard starts these itself.
-        Some("guard") => return orchard_runner::guard::main(),
+        Some("guard") => return orchard_runner::guard::main(&args.collect::<Vec<_>>()),
         Some("stand-in") => return orchard_runner::stand_in::main(),
         Some(orchard_runner::limits::LIMITED) => {
             return orchard_runner::limits::main(&args.collect::<Vec<_>>());

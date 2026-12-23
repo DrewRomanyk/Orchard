@@ -6,9 +6,9 @@
 //! somebody raises it again.
 
 use std::{
-    io,
+    fs, io,
     os::unix::process::CommandExt,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, ExitCode},
 };
 
@@ -33,7 +33,10 @@ const LEAST: u64 = 100;
 /// The program and its arguments, started so that neither it nor its children can undo the limits.
 pub(crate) fn limited(program: &Path, args: &[String]) -> io::Result<Command> {
     let file = LARGEST_FILE.min(allowed(Resource::Fsize));
-    let processes = processes(Table::read()?.tasks(), allowed(Resource::Nproc))?;
+    let running = Table::read()?.tasks();
+    let room = room(Path::new("/sys/fs/cgroup"), &own_cgroup());
+    let allowed = allowed(Resource::Nproc).min(running.saturating_add(room));
+    let processes = processes(running, allowed)?;
     let mut command = Command::new(this_program()?);
     command
         .args([LIMITED, &file.to_string(), &processes.to_string()])
@@ -77,19 +80,41 @@ fn allowed(resource: Resource) -> u64 {
     most(limit.current).min(most(limit.maximum))
 }
 
+/// Where Linux keeps this process among its control groups. Empty elsewhere, and with the first
+/// version of them, which has no such line.
+fn own_cgroup() -> String {
+    let groups = fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+    let own = groups.lines().find_map(|line| line.strip_prefix("0::/"));
+    own.unwrap_or_default().into()
+}
+
+/// How many more processes this control group and all above it take. A container has such a limit.
+fn room(root: &Path, cgroup: &str) -> u64 {
+    let read = |path: PathBuf| fs::read_to_string(path).ok()?.trim().parse::<u64>().ok();
+    let own = root.join(cgroup);
+    let groups = own.ancestors().take_while(|group| group.starts_with(root));
+    // Without a limit there is no file, or it says "max".
+    let rooms = groups.filter_map(|group| {
+        let most = read(group.join("pids.max"))?;
+        Some(most.saturating_sub(read(group.join("pids.current"))?))
+    });
+    rooms.min().unwrap_or(u64::MAX)
+}
+
 fn processes(running: u64, allowed: u64) -> io::Result<u64> {
     let most = allowed.saturating_sub(SPARE);
     if most < running + LEAST {
         return Err(io::Error::other(format!(
             "too few processes are left to start this. You may run {allowed}, and {running} run \
-             now. Raise the limit for processes, which most shells call `ulimit -u`"
+             now. Raise the limit for processes, which most shells call `ulimit -u` and a \
+             container calls `pids.max`"
         )));
     }
     Ok(most.min(running + MORE_PROCESSES))
 }
 
 /// Linux finds the running program even after an update replaced its file.
-fn this_program() -> io::Result<std::path::PathBuf> {
+fn this_program() -> io::Result<PathBuf> {
     match cfg!(target_os = "linux") {
         true => Ok("/proc/self/exe".into()),
         false => std::env::current_exe(),
@@ -112,5 +137,26 @@ mod tests {
                 "{why}"
             );
         }
+    }
+
+    #[test]
+    fn the_fullest_control_group_on_the_way_up_counts() {
+        let root = tempfile::tempdir().unwrap();
+        let inner = root.path().join("outer/inner");
+        fs::create_dir_all(&inner).unwrap();
+        let room = || room(root.path(), "outer/inner");
+        assert_eq!(room(), u64::MAX);
+        let limit = |group: &Path, most: &str, now: &str| {
+            fs::write(group.join("pids.max"), format!("{most}\n")).unwrap();
+            fs::write(group.join("pids.current"), format!("{now}\n")).unwrap();
+        };
+        limit(&inner, "max", "3");
+        assert_eq!(room(), u64::MAX);
+        limit(root.path(), "2048", "48");
+        assert_eq!(room(), 2000);
+        limit(&root.path().join("outer"), "500", "400");
+        assert_eq!(room(), 100);
+        limit(&inner, "5", "6");
+        assert_eq!(room(), 0);
     }
 }

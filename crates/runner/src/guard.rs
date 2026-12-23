@@ -5,34 +5,34 @@
 use std::{
     fs::File,
     io::{self, BufRead, Read},
-    os::unix::process::ExitStatusExt,
-    process::{Child, ExitCode, ExitStatus, Stdio},
-    sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
-    },
-    thread,
-    time::{Duration, Instant},
+    path::Path,
+    process::{Child, ExitCode, Stdio},
+    sync::{Arc, atomic::AtomicBool},
+    time::Duration,
 };
 
-use rustix::process::Signal;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
 use crate::{
-    group::{Tree, spawning},
+    group::{Recorded, Seen, Stopped, spawning},
     limits::limited,
     run::Launch,
 };
 
 const LONGEST_GO: u64 = 4 * 1024 * 1024;
-const GRACE: Duration = Duration::from_secs(5);
+pub(crate) const GRACE: Duration = Duration::from_secs(5);
 
-/// Waits for one line on stdin that says what to start. Without it, nothing starts.
-/// When stdin ends later, the Host is gone, and so the whole group is stopped. The guard also
-/// outlives what the agent left running, because a group without its guard belongs to nobody that
-/// the next Host could recognize.
-pub fn main() -> ExitCode {
-    match guard() {
+/// `args` is the path that [`crate::Waiting::start`] was given. Waits for one line on stdin that
+/// says what to start. Without it, nothing starts.
+/// When stdin ends later, the Host is gone, and so everything is stopped. The guard also outlives
+/// what the agent left running, because a group without its guard belongs to nobody that the next
+/// Host could recognize.
+pub fn main(args: &[String]) -> ExitCode {
+    let done = match args {
+        [record] => guard(Path::new(record)),
+        _ => Err(io::Error::other("it needs the path of its record")),
+    };
+    match done {
         Ok(code) => code,
         Err(error) => {
             eprintln!("orchard guard: {error}");
@@ -41,7 +41,7 @@ pub fn main() -> ExitCode {
     }
 }
 
-fn guard() -> io::Result<ExitCode> {
+fn guard(record: &Path) -> io::Result<ExitCode> {
     // The Host signals the whole group. The guard outlives that, to finish the job if the Host
     // dies halfway. A caught signal goes back to normal in the program started below.
     for signal in [SIGTERM, SIGINT, SIGHUP] {
@@ -54,32 +54,44 @@ fn guard() -> io::Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let launch: Launch = serde_json::from_slice(&line)?;
-    let mut child = start(&launch)?;
-
-    let stopping = Arc::new(Mutex::new(false));
-    let ended = Arc::new(AtomicBool::new(false));
-    let watch = (Arc::clone(&stopping), Arc::clone(&ended));
-    thread::spawn(move || {
-        let _ = io::copy(&mut stdin, &mut io::sink());
-        *watch.0.lock().unwrap_or_else(PoisonError::into_inner) = true;
-        stop_all(&watch.1)
-    });
-
-    let status = child.wait()?;
-    ended.store(true, Ordering::SeqCst);
-    stop_leftovers();
-    let stopping = stopping.lock().unwrap_or_else(PoisonError::into_inner);
-    if *stopping {
-        drop(stopping);
-        // The other thread ends this process together with the group.
-        loop {
-            thread::park();
-        }
+    #[cfg(target_os = "linux")]
+    return crate::below::run(&launch, stdin, record);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = record;
+        crate::by_group::run(&launch, stdin)
     }
-    Ok(code(status))
 }
 
-fn start(launch: &Launch) -> io::Result<Child> {
+/// Stops an agent that an earlier Host started. `record` is what [`crate::Waiting::start`] was
+/// given, and `known` what an earlier try returned.
+pub fn stop_guarded(
+    recorded: &Recorded,
+    record: &Path,
+    known: &[Seen],
+    grace: Duration,
+) -> io::Result<Stopped> {
+    #[cfg(target_os = "linux")]
+    return crate::below::stop(recorded, record, known, grace);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = record;
+        crate::group::stop_recorded(recorded, known, grace)
+    }
+}
+
+/// The agent's exit code, if it has ended but its guard is still busy with what it left.
+pub(crate) fn agent_ended(record: &Path) -> Option<u8> {
+    #[cfg(target_os = "linux")]
+    return crate::below::Record::read(record).ok()??.agent;
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = record;
+        None
+    }
+}
+
+pub(crate) fn start(launch: &Launch) -> io::Result<Child> {
     let input = match &launch.stdin {
         Some(path) => File::open(path)?.into(),
         None => Stdio::null(),
@@ -94,40 +106,4 @@ fn start(launch: &Launch) -> io::Result<Child> {
         let program = launch.program.display();
         io::Error::new(error.kind(), format!("cannot start {program}: {error}"))
     })
-}
-
-/// Ends every other process of the group. If that fails, the whole group goes, with the guard and
-/// the agent's exit code. That is still better than leaving something behind.
-fn stop_leftovers() {
-    let mut tree = Tree::new(std::process::id());
-    if !tree
-        .stop_others(&mut || {})
-        .is_ok_and(|left| left.is_empty())
-    {
-        tree.signal(Signal::KILL);
-    }
-}
-
-fn stop_all(ended: &AtomicBool) -> ! {
-    let mut tree = Tree::new(std::process::id());
-    // If processes cannot be listed, the group is still stopped below.
-    let _ = tree.look();
-    tree.signal(Signal::TERM);
-    let end = Instant::now() + GRACE;
-    while !ended.load(Ordering::SeqCst) && Instant::now() < end {
-        thread::sleep(Duration::from_millis(50));
-    }
-    let _ = tree.look();
-    tree.signal_outside(Signal::KILL);
-    // This includes the guard itself.
-    tree.signal(Signal::KILL);
-    std::process::exit(1)
-}
-
-/// The agent's own exit code, or 128 and the signal, as shells do.
-fn code(status: ExitStatus) -> ExitCode {
-    let code = status
-        .code()
-        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0));
-    ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
