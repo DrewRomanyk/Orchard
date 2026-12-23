@@ -66,7 +66,7 @@
             "effort": { "enum": ["yes", "no", "unknown"] },
             "seesSent": { "description": "Report each action of a tool that sends something out of this computer.", "enum": ["yes", "no", "unknown"] },
             "confirmStop": { "description": "Answer a stop with nothing.", "enum": ["yes", "no", "unknown"] },
-            "goesOn": { "description": "After an interruption, such as a restart of its own, the product may go on with a run that is not over. The owner sees yes and unknown before the first run.", "enum": ["yes", "no", "unknown"] }
+            "goesOn": { "description": "The product may go on by itself with a run that is not over: after an interruption, such as a restart of its own, or when something ends that the agent started and waited for. The owner sees yes and unknown before the first run.", "enum": ["yes", "no", "unknown"] }
           }
         },
         "calls": {
