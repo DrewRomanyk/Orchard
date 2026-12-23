@@ -662,6 +662,9 @@ sent! {
         /// How many initiatives ask whether they are complete. They need the owner like the items
         /// under `needs_you`, but belong to no task. `GET /api/initiatives` has them as `asks`.
         initiatives: i64,
+        /// The projects in which a message to the Lead waits for a tap of the owner, because
+        /// nothing starts it by itself. `POST /api/projects/:id/lead/messages` without a text does.
+        leads: Vec<Id>,
     }
 
     struct Account {

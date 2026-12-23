@@ -93,7 +93,8 @@ impl Story {
         self.host.as_ref().unwrap()
     }
 
-    /// The Host is dead. Nothing of it may outlive the next start, which begins nothing itself.
+    /// The Host is dead. Nothing of it may outlive the next start, which begins no worker
+    /// itself. A question that waited may start its Lead.
     fn restart(&mut self) {
         self.host.take().unwrap().died();
         let before = self.place.processes(&[]);
@@ -103,9 +104,7 @@ impl Story {
         let ids: Vec<_> = before.iter().map(|line| pid(line)).collect();
         // The last Host's checks may need a moment. Its agents are gone before anyone can ask.
         let now = self.place.processes(&[]);
-        // Not the Host, which has `--stand-in`. On Linux a program that it is about to start has the
-        // same command line for a moment.
-        let agent = |line: &String| line.contains(" stand-in ");
+        let agent = |line: &String| line.contains(" stand-in ") && ids.contains(&pid(line));
         let left: Vec<_> = now.into_iter().filter(agent).collect();
         assert_eq!(left, Vec::<String>::new(), "an agent outlived its Host");
         let deadline = Instant::now() + LONG;

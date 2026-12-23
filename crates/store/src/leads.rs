@@ -63,7 +63,7 @@ pub enum LeadStarted {
     Busy,
     /// No question waits that it has not taken yet, and no message of the owner.
     NothingWaits,
-    /// It may not start, so the owner has its questions now.
+    /// It may not start, so the owner has its questions now. A message waits for their tap.
     Skipped(Skip),
 }
 
@@ -77,7 +77,8 @@ pub(crate) enum Which {
 
 impl Store {
     /// Start the Lead for the questions that wait, without asking the owner, or for a message that
-    /// the owner wrote to it while it was at work. `base` is where its notes start if it has none. Call this after a question arrives and after a Lead stopped.
+    /// the owner wrote to it while it was at work. `base` is where its notes start if it has none.
+    /// Call this after a question arrives and after a Lead stopped.
     pub async fn start_lead(
         &self,
         space: &str,
@@ -85,6 +86,31 @@ impl Store {
         base: &str,
         policy: RoutePolicy,
         reach: Reach,
+    ) -> Result<LeadStarted> {
+        self.wake(space, project, base, policy, reach, false).await
+    }
+
+    /// The same for what still waits when a Host starts. The owner may have written long ago, so a
+    /// message starts the Lead only where a question may, and never on a Claude subscription.
+    pub async fn wake_lead_again(
+        &self,
+        space: &str,
+        project: &str,
+        base: &str,
+        policy: RoutePolicy,
+        reach: Reach,
+    ) -> Result<LeadStarted> {
+        self.wake(space, project, base, policy, reach, true).await
+    }
+
+    async fn wake(
+        &self,
+        space: &str,
+        project: &str,
+        base: &str,
+        policy: RoutePolicy,
+        reach: Reach,
+        again: bool,
     ) -> Result<LeadStarted> {
         let mut tx = self.write().await?;
         let Some(lead) = Lead::read(&mut tx, space, project).await? else {
@@ -114,7 +140,7 @@ impl Store {
             tx.commit().await?;
             return Ok(LeadStarted::Busy);
         }
-        if written {
+        if written && !again {
             let owner = Trigger::OwnerRequest;
             let answer = dispatch(&mut tx, space, &lead.account, policy, owner).await?;
             let answer = answer.unwrap_or(Disposition::Block);
@@ -125,7 +151,7 @@ impl Store {
                 return Ok(LeadStarted::New(handed));
             }
         }
-        if !waits {
+        if !waits && !again {
             tx.commit().await?;
             return Ok(LeadStarted::Busy);
         }

@@ -1823,6 +1823,61 @@ hang
     assert!(silent.contains("reply_to_owner"), "{silent}");
 }
 
+/// The last Host died before it started the Lead for a message. The next one does that only where a
+/// Lead may start by itself. Otherwise the owner learns that their message waits.
+#[test]
+fn a_message_that_a_dead_host_left_starts_the_lead_or_tells_the_owner() {
+    for allowed in [true, false] {
+        let place = Place::new();
+        place.script(
+            "lead",
+            "call take_messages {}\ncall reply_to_owner {\"text\": \"Two.\"}\n\
+             call finish {\"note\": \"Told the owner.\"}\nfinish\n",
+        );
+        let orchard = Orchard::start(&place);
+        let project = orchard.add_project_with(&place, &json!([]));
+        orchard.add_lead(&project);
+        let lead = json!({ "accountId": STAND_IN, "startsItself": allowed });
+        orchard.tap(&format!("/api/projects/{project}/lead"), &lead);
+        assert_eq!(orchard.get("/api/inbox")["leads"], json!([]));
+        orchard.stop();
+        place.sql(
+            "INSERT INTO lead_messages(space,project,speaker,written_by,account,says,phase)
+            SELECT p.space, p.project, 'owner', 'owner', 'stand-in', 'What is left?', p.id
+            FROM phases p WHERE p.task IS NULL",
+        );
+
+        let orchard = Orchard::start(&place);
+        let path = format!("/api/projects/{project}/lead/messages");
+        let until = |what: &str, is: &dyn Fn() -> bool| {
+            let began = Instant::now();
+            while !is() {
+                assert!(began.elapsed().as_secs() < 20, "{what}");
+                sleep(Duration::from_millis(40));
+            }
+        };
+        if !allowed {
+            let waits = json!([project]);
+            until("the owner is told", &|| {
+                orchard.get("/api/inbox")["leads"] == waits
+            });
+            sleep(Duration::from_secs(1));
+            let lead = orchard.get("/api/projects")[0]["lead"].clone();
+            assert_eq!(lead["run"], Value::Null);
+            let newest = orchard.get(&path)[0]["n"].clone();
+            let start = json!({
+                "accountId": STAND_IN, "generation": 0, "working": false, "newest": newest,
+                "reviewed": false,
+            });
+            orchard.tap(&path, &start);
+        }
+        until("the Lead answers", &|| {
+            orchard.get(&path)[1]["text"] == "Two."
+        });
+        assert_eq!(orchard.get("/api/inbox")["leads"], json!([]));
+    }
+}
+
 /// Orchard's reason for giving a question to the owner is not something the Lead said. The owner can
 /// still ask the Lead, which costs what any other start does.
 #[test]

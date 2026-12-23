@@ -26,7 +26,7 @@ mod trials;
 mod worker;
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     io,
     ops::Deref,
     path::PathBuf,
@@ -111,6 +111,8 @@ pub struct Parts {
     stuck: Mutex<BTreeMap<String, (String, String)>>,
     /// Something changed, so a phase may start by itself now.
     maybe_free: Notify,
+    /// The projects whose Lead may be about to start.
+    waking: Mutex<BTreeSet<String>>,
     /// Set once the Host listens.
     outside: OnceLock<Outside>,
     news: Notify,
@@ -220,6 +222,7 @@ impl Orchard {
             giving: Mutex::default(),
             stuck: Mutex::default(),
             maybe_free: Notify::new(),
+            waking: Mutex::default(),
             outside: OnceLock::new(),
             news: Notify::new(),
             work: watch::Sender::new(()),
@@ -240,6 +243,7 @@ impl Orchard {
         self.ask_tools(Ask::Often);
         for project in self.store.projects(SPACE).await? {
             self.check(&project.id);
+            self.spawn(|orchard| orchard.wake_lead_again(project));
         }
         Ok(())
     }

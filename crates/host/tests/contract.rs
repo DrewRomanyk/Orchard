@@ -145,6 +145,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         vec![json(&Inbox {
             items,
             initiatives: 1,
+            leads: vec!["project-1".into()],
         })],
     );
     let mut accounts = all(AccountKind::ALL, |k| {

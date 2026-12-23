@@ -1,6 +1,8 @@
 //! What the owner and a project's Lead write to each other. It belongs to the project, so it
 //! outlives every run of the Lead.
 
+use std::collections::BTreeSet;
+
 use orchard_core::{Disposition, Trigger, handoff::Blocked, lead::may_start_for_owner};
 use sqlx::{Result, SqliteConnection};
 
@@ -297,6 +299,18 @@ impl Store {
         account: &str,
     ) -> Result<bool> {
         is_written_to(&self.0, space, project, account).await
+    }
+
+    /// The projects in which a message of the owner has no answer yet.
+    pub async fn unanswered(&self, space: &str) -> Result<BTreeSet<String>> {
+        let projects: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT project FROM lead_messages
+            WHERE space=? AND speaker='owner' AND answer IS NULL",
+        )
+        .bind(space)
+        .fetch_all(&self.0)
+        .await?;
+        Ok(projects.into_iter().collect())
     }
 
     /// The last `limit` messages of a project before one of them, or of all, oldest first.

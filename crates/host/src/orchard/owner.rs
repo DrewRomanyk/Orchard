@@ -380,6 +380,7 @@ impl OwnerDesk for Orchard {
         Ok(Inbox {
             items,
             initiatives: asking,
+            leads: self.leads_to_start().await?,
         })
     }
 
