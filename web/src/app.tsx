@@ -48,7 +48,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const search = useCallback(() => setSearching((was) => !was), []);
   useSearchKey(search);
   useNewTaskKey(target);
-  const sidebar = <Sidebar here={here} folds={folds} onSearch={search} />;
+  const sidebar = <Sidebar work={work} here={here} folds={folds} onSearch={search} />;
 
   return (
     <VoiceContext value={voice}>

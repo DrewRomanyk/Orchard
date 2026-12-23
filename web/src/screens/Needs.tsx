@@ -1,16 +1,17 @@
 import { useId, useMemo, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
+import type { Loaded } from "../api/host.ts";
 import type { InboxItem, Task, TaskSummary } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Glyph } from "../frame/Glyph.tsx";
+import { useWork } from "../frame/Sidebar.tsx";
 import type { State } from "../frame/state.ts";
-import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { Place, Quote, Title, Wait, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { count, list, stateWord } from "../ui/words.ts";
-import { Choice, known, type Option } from "./Choices.tsx";
+import { Choice, known, projectIn, type Option } from "./Choices.tsx";
 import { NotDelivered } from "./Delivery.tsx";
 import { whyFinal } from "./facts.ts";
 import { Chosen, TakeOver } from "./Question.tsx";
@@ -47,17 +48,19 @@ const kindOf: Partial<Record<InboxItem["kind"], Kind>> = {
 /** What is chosen stands in the address, so that Back from a task finds it again. */
 export function NeedsPage({ params }: { params: URLSearchParams }) {
   const inbox = useRead(paths.read.inbox);
-  const everything = useRead(paths.read.allTasks);
-  const all = everything.value;
-  const projects = useRead(paths.read.projects).value ?? [];
-  const tasks = useMemo(() => new Map(all?.map((task) => [task.id, task])), [all]);
+  const work = useWork();
+  const tasks = useMemo(() => new Map(work.tasks?.map((task) => [task.id, task])), [work.tasks]);
   const needs = inbox.value?.items.filter((item) => item.section === "needs_you");
   const n = needs?.length;
   const kind = known(KINDS, params.get("kind"));
-  const only = projects.find((project) => project.id === params.get("project"))?.id;
+  const only = projectIn(work.projects, params.get("project"));
+  // Only the tasks say which project something belongs to. Without one, what needs the owner waits for nothing else.
+  const rests: Loaded<unknown> = only === undefined ? inbox : work.all;
   const choose = (next: { kind?: Kind | undefined; project?: string | undefined }) => go(href(["needs-you"], { kind, project: only, ...next }), { replace: true });
-  const fits = (item: InboxItem) => (kind === undefined || kindOf[item.kind] === kind) && (only === undefined || tasks.get(item.taskId)?.projectId === only);
+  const fitsProject = (item: InboxItem) => only === undefined || tasks.get(item.taskId)?.projectId === only;
+  const fits = (item: InboxItem) => (kind === undefined || kindOf[item.kind] === kind) && fitsProject(item);
   const shown = needs?.filter(fits);
+  const lead = inbox.value?.items.filter((item) => item.kind === "lead_answered" || item.kind === "question" && item.section !== "needs_you") ?? [];
   const kinds = (Object.keys(KINDS) as Kind[]).map((one) => [one, needs?.filter((item) => kindOf[item.kind] === one).length ?? 0] as const)
     .filter(([one, many]) => many > 0 || one === kind).map(([one, many]): Option<Kind> => ({ value: one, name: `${KINDS[one]} (${many})`, icon: <Glyph state={SIGNS[one]} /> }));
   const of = (kind: InboxItem["kind"]) => needs?.filter((item) => item.kind === kind).length ?? 0;
@@ -76,19 +79,16 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
           </p>
         ) : null}
       </div>
-      {inbox.value && inbox.value.items.length > 0 && (
+      {(n || lead.length > 0) && (
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
-          {projects.length > 1 && <Choice label="Project" all="Every project" options={projects.map(({ id, name }) => ({ value: id, name: plain(name) }))} value={only} onChange={(project) => choose({ project })} />}
-          <Choice label="Kind" all="Every kind" options={kinds} value={kind} onChange={(next) => choose({ kind: next })} />
-          <p role="status" className="text-sm text-muted-foreground">{shown!.length === n ? `${n} in all` : `${shown!.length} of ${n}`}</p>
+          {work.projects && work.projects.length > 1 && <Choice label="Project" all="Every project" options={work.projects.map(({ id, name }) => ({ value: id, name }))} value={only} onChange={(project) => choose({ project })} />}
+          {kinds.length > 0 && <Choice label="Kind" all="Every kind" options={kinds} value={kind} onChange={(next) => choose({ kind: next })} />}
+          <p role="status" className="text-sm text-muted-foreground">{rests.value !== undefined && n ? shown!.length === n ? `${n} in all` : `${shown!.length} of ${n}` : null}</p>
         </div>
       )}
-      {/* Only the tasks say which project something belongs to. */}
-      <Wait<unknown> of={only !== undefined && !all ? everything : inbox} what="what needs you">
+      <Wait of={rests} what="what needs you">
         {() => {
           const { items } = inbox.value!;
-          const lead = items.filter((item) => (item.kind === "lead_answered" || item.kind === "question" && item.section !== "needs_you")
-            && (kind === undefined || kind === "question") && (only === undefined || tasks.get(item.taskId)?.projectId === only));
           return (<>
             {items.length === 0 ? (
               <p>Nothing here yet. <a href={href(["projects"])} className="text-primary">Open a project</a> and write its first task.</p>
@@ -98,7 +98,7 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
                 {byTask(shown!).map((item) => <NeedsRow key={item.id} item={item} task={tasks.get(item.taskId)} />)}
               </Things>
             ) : n! > 0 && <p>None. <a href={href(["needs-you"])} className="text-primary">Show everything that needs you</a></p>}
-            <Lead items={lead} tasks={tasks} />
+            <Lead items={lead.filter((item) => (kind === undefined || kind === "question") && fitsProject(item))} tasks={tasks} />
           </>);
         }}
       </Wait>
@@ -125,11 +125,12 @@ function Things({ name, what, at, children }: { name: { "aria-label": string } |
   );
 }
 
-/** What is asked of the owner. The Host's own line stands in until the name of the phase is known. */
+/** What is asked of the owner. Until its task is here, the Host's own line stands beside it. */
 function asked(item: InboxItem, task: TaskSummary | undefined): ReactNode {
   if (item.kind === "question") return <><span className="sr-only">Question: </span><Inert text={item.title} /></>;
   if (item.kind === "approve_design") return "Read and approve the design";
-  const phase = task?.phases.find((one) => one.id === item.phaseId)?.name;
+  if (!task) return stateWord[item.kind];
+  const phase = task.phases.find((one) => one.id === item.phaseId)?.name;
   if (phase === undefined) return <>{stateWord[item.kind]}: <Inert text={item.title} /></>;
   const name = <Inert text={phase} />;
   switch (item.kind) {
@@ -155,14 +156,14 @@ function NeedsRow({ item, task }: { item: InboxItem; task: TaskSummary | undefin
 /** One item about one task. All of it leads there, except for what has a button of its own. */
 function Row({ item, task, state, title, children }: { item: InboxItem; task: TaskSummary | undefined; state: State; title: ReactNode; children: ReactNode }) {
   const id = useId();
-  const name = task?.title ?? (item.kind === "question" ? item.detail : undefined);
+  const name = task?.title ?? (item.kind === "question" ? item.detail : item.title);
   return (
     <tr role="row" className={`relative grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 px-1 py-2.5 align-top hover:bg-hover ${COLUMNS}`}>
       {/* An initiative would stand below its project. */}
       <td role="cell" className="p-0 leading-5 max-lg:text-sm max-lg:text-muted-foreground"><span className="line-clamp-2"><Inert text={item.project} /></span></td>
       <th role="rowheader" scope="row" id={`${id}t`} className="col-span-2 row-start-2 grid grid-cols-[1rem_minmax(0,1fr)] gap-x-2.5 p-0 leading-5 font-normal lg:col-span-1 lg:col-start-2 lg:row-start-1">
         <span className="flex h-5 items-center"><Glyph state={state} /></span>
-        {name !== undefined && <span><Inert text={name} /></span>}
+        <span><Inert text={name} /></span>
       </th>
       <td role="cell" className="col-span-2 row-start-3 p-0 pl-6.5 lg:col-span-1 lg:col-start-3 lg:row-start-1 lg:pl-0">
         <div className="grid content-start gap-1">
@@ -180,27 +181,26 @@ function Row({ item, task, state, title, children }: { item: InboxItem; task: Ta
   );
 }
 
-/** So many are shown at first. Each reads its task, and a project gathers more and more of them. */
+/** So many are shown at first, those it looks at before those it answered. Each reads its task, and a project gathers more and more of them. */
 const MOST = 5;
 
 /** What the Lead took care of, or is looking at. It needs nothing, but the owner may want to step in. */
 function Lead({ items, tasks }: { items: InboxItem[]; tasks: Map<string, TaskSummary> }) {
   const [most, setMost] = useState(MOST);
-  const looks = items.filter((item) => item.kind === "question" && item.section !== "needs_you");
-  const answered = items.filter((item) => item.kind === "lead_answered");
-  if (!looks.length && !answered.length) return null;
-  const next = answered[most];
+  if (!items.length) return null;
+  const [answered, looks] = [items.filter((item) => item.kind === "lead_answered"), items.filter((item) => item.kind !== "lead_answered")];
+  const all = [...looks, ...answered];
+  const next = all[most];
   return (
     <section aria-labelledby="with-lead" className="grid gap-1 pt-5">
       <h2 id="with-lead" className="font-sans text-lg font-semibold">What the Lead takes care of</h2>
       <Things name={{ "aria-labelledby": "with-lead" }} what="Question" at="When">
-        {looks.map((item) => (
+        {all.slice(0, most).map((item) => item.kind === "question" ? (
           <Row key={item.id} item={item} task={tasks.get(item.taskId)} state="waiting" title={<Inert text={item.title} />}>
             <p className="text-sm text-muted-foreground">The Lead is looking at it</p>
             <Take item={item} />
           </Row>
-        ))}
-        {answered.slice(0, most).map((item) => (
+        ) : (
           <Row key={item.id} item={item} task={tasks.get(item.taskId)} state="done" title={<Inert text={item.title} />}>
             <p className="text-sm text-muted-foreground">{stateWord.lead_answered}</p>
             <LeadAnswered item={item} />
@@ -212,7 +212,7 @@ function Lead({ items, tasks }: { items: InboxItem[]; tasks: Map<string, TaskSum
           setMost(most + 20);
           // The button may be gone then, and the first new one is what the owner asked for.
           setTimeout(() => document.getElementById(`i-${next.id}`)?.focus());
-        }}>Show {Math.min(20, answered.length - most)} more of {answered.length} answers</Button>
+        }}>Show {Math.min(20, all.length - most)} more of {all.length} questions</Button>
       )}
     </section>
   );

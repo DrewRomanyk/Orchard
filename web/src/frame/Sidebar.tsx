@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { together } from "../api/host.ts";
 import { read } from "../api/paths.ts";
 import type { Project, TaskSummary } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
@@ -32,28 +33,30 @@ export function useFolds(): Folds {
   })];
 }
 
-/** Everything the sidebar lists. A project has one group of tasks. An initiative would be another one inside it. */
+/** What the frame and the lists of work rest on. Each part is there as soon as it is known, and `all` once everything is. */
 export function useWork() {
-  const projects = useRead(read.projects).value;
-  const tasks = useRead(read.allTasks).value;
-  const inbox = useRead(read.inbox).value;
+  const [projects, tasks, inbox] = [useRead(read.projects), useRead(read.allTasks), useRead(read.inbox)];
   return useMemo(() => {
-    const states = tasks && inbox && statesOf(tasks, inbox.items);
-    const byProject = Map.groupBy(tasks ?? [], (task) => task.projectId);
-    return { projects, tasks, states, needs: inbox?.items.filter((item) => item.section === "needs_you").length, of: (project: string) => byProject.get(project) ?? [] };
+    const states = tasks.value && inbox.value && statesOf(tasks.value, inbox.value.items);
+    const byProject = Map.groupBy(tasks.value ?? [], (task) => task.projectId);
+    return {
+      projects: projects.value, tasks: tasks.value, inbox: inbox.value, states, all: together({ projects, tasks, inbox }),
+      needs: inbox.value?.items.filter((item) => item.section === "needs_you").length,
+      of: (project: string) => byProject.get(project) ?? [],
+    };
   }, [projects, tasks, inbox]);
 }
+export type Work = ReturnType<typeof useWork>;
 
 /** The project the owner is in, or else the first one. */
-export const newTaskIn = ({ projects, tasks }: ReturnType<typeof useWork>, here: Here): string | undefined => {
+export const newTaskIn = ({ projects, tasks }: Work, here: Here): string | undefined => {
   const near = here.project ?? tasks?.find((task) => task.id === here.task)?.projectId;
   return projects?.find((project) => project.id === near)?.id ?? projects?.[0]?.id;
 };
 
 const ROW = "flex min-h-7.5 w-full items-center gap-2.25 rounded-md border border-transparent px-2 py-0.5 text-foreground no-underline hover:bg-border/50 focus-visible:-outline-offset-2 aria-[current]:border-border aria-[current]:bg-background touch:min-h-touch";
 
-export function Sidebar({ here, folds, onSearch }: { here: Here; folds: Folds; onSearch: () => void }) {
-  const work = useWork();
+export function Sidebar({ work, here, folds, onSearch }: { work: Work; here: Here; folds: Folds; onSearch: () => void }) {
   const { projects, states, needs, of } = work;
   const target = newTaskIn(work, here);
   const open = here.task === undefined ? undefined : states?.get(here.task);
