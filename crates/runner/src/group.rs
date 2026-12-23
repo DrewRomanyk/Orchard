@@ -110,8 +110,9 @@ struct Process {
     tasks: u64,
 }
 
-/// Every process on the computer that has not ended, and what Linux calls this start of it.
-pub(crate) struct Table(HashMap<u32, Process>, String);
+/// Every process on the computer that has not ended, what Linux calls this start of it, and how
+/// many of the owner's have ended without being collected.
+pub(crate) struct Table(HashMap<u32, Process>, String, u64);
 
 impl Table {
     /// Not from `ps`, which works out the start from the clock. When the clock is set, every
@@ -122,6 +123,7 @@ impl Table {
         let own = rustix::process::getuid().as_raw();
         let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
         let mut table = HashMap::new();
+        let mut ended = 0;
         for entry in std::fs::read_dir("/proc")? {
             let name = entry?.file_name();
             let Some(pid) = name.to_str().and_then(|name| name.parse().ok()) else {
@@ -131,13 +133,15 @@ impl Table {
             let facts = std::fs::read(format!("{of}/stat"));
             match facts.and_then(|stat| Ok((stat, std::fs::metadata(&of)?.uid()))) {
                 Ok((stat, user)) => {
-                    let process = parse_stat(&String::from_utf8_lossy(&stat), boot.trim());
-                    table.extend(process.map(|mut process| {
-                        if user != own {
-                            process.tasks = 0;
+                    match parse_stat(&String::from_utf8_lossy(&stat), boot.trim()) {
+                        Some(mut process) => {
+                            if user != own {
+                                process.tasks = 0;
+                            }
+                            table.insert(pid, process);
                         }
-                        (pid, process)
-                    }));
+                        None => ended += u64::from(user == own),
+                    }
                 }
                 // It ended meanwhile, or it belongs to someone else and the system hides it.
                 Err(error)
@@ -149,7 +153,7 @@ impl Table {
                 Err(error) => return Err(error),
             }
         }
-        Ok(Self(table, boot.trim().into()))
+        Ok(Self(table, boot.trim().into(), ended))
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -170,7 +174,7 @@ impl Table {
         }
         let text = String::from_utf8_lossy(&output.stdout);
         let processes = text.lines().filter_map(parse).collect();
-        Ok(Self(processes, String::new()))
+        Ok(Self(processes, String::new(), 0))
     }
 
     /// Tells one start of the computer from the next. The first process starts with it, or with
@@ -179,9 +183,10 @@ impl Table {
         self.started(1).unwrap_or(&self.1)
     }
 
-    /// How many the system counts towards the owner's limit.
+    /// How many the system counts towards the owner's limit. One that has ended counts until its
+    /// parent collects it, which the first program of a container often never does.
     pub fn tasks(&self) -> u64 {
-        self.0.values().map(|p| p.tasks).sum()
+        self.0.values().map(|p| p.tasks).sum::<u64>() + self.2
     }
 
     /// What stands above a process, nearest first. The first process of all is always one of them,
@@ -496,10 +501,10 @@ mod tests {
 
     #[test]
     fn a_restart_is_noticed_where_the_first_process_is_hidden() {
-        let hidden = |boot: &str| Table(HashMap::new(), boot.into());
+        let hidden = |boot: &str| Table(HashMap::new(), boot.into(), 0);
         assert_ne!(hidden("one").boot(), hidden("two").boot());
         let first = parse_stat(&stat("S", 1), "one").unwrap();
-        let seen = Table(HashMap::from([(1, first)]), "one".into());
+        let seen = Table(HashMap::from([(1, first)]), "one".into(), 0);
         // A container has its own first process, and starts again without the computer.
         assert_eq!(seen.boot(), "4321 one");
         assert!(!Table::read().unwrap().1.is_empty());
@@ -516,7 +521,7 @@ mod tests {
             };
             (*id, process)
         });
-        Table(of.collect(), "one".into())
+        Table(of.collect(), "one".into(), 0)
     }
 
     #[test]
@@ -572,6 +577,25 @@ mod tests {
         assert!(table.began_after("50 two"), "the computer");
         assert!(table.began_after("30 one"), "the container");
         assert!(!family(&[]).began_after("50 one"));
+    }
+
+    #[test]
+    fn what_nobody_collected_still_counts() {
+        let before = Table::read().unwrap().2;
+        let mut children: Vec<Child> = (0..50)
+            .map(|_| spawning(&mut Command::new("/bin/true")).unwrap())
+            .collect();
+        let end = Instant::now() + Duration::from_secs(10);
+        while Table::read().unwrap().2 < before + 50 {
+            assert!(Instant::now() < end, "they do not count");
+            thread::sleep(Duration::from_millis(20));
+        }
+        let table = Table::read().unwrap();
+        let running: u64 = table.0.values().map(|p| p.tasks).sum();
+        assert!(table.tasks() >= running + 50);
+        for child in &mut children {
+            child.wait().unwrap();
+        }
     }
 
     #[test]

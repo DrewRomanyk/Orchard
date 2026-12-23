@@ -357,7 +357,14 @@ fn a_check_and_everything_below_it_has_limits() {
     let output = bench.check(&attempt, script).output().unwrap();
     let said = said(&output);
     // The bash of macOS counts in blocks of 1,024 bytes.
-    assert!(said.contains("files 8388608 processes "), "{said}");
+    // 8 GB, in blocks that are larger in the shell of macOS.
+    let files = if cfg!(target_os = "macos") {
+        8 << 20
+    } else {
+        16 << 20
+    };
+    let files = format!("files {files} processes ");
+    assert!(said.contains(&files), "{said}");
     let processes = said.split("processes ").nth(1).unwrap();
     let processes: String = processes.chars().take_while(char::is_ascii_digit).collect();
     let processes: usize = processes.parse().unwrap();

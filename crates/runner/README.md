@@ -46,7 +46,7 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 
 The process around a check does not do this yet.
 
-Nothing an agent or a check starts may write a file over 8 GB, and at most 1,000 more processes than now may run. The system counts all processes of the owner together, so this is a brake and not a wall. Linux counts every thread as one, so there it is 1,000 more threads. A container does not see what the same account runs outside it, although Linux counts that too.
+Nothing an agent or a check starts may write a file over 8 GB, and at most 1,000 more processes than now may run. The system counts all processes of the owner together, so this is a brake and not a wall. Linux counts every thread as one, so there it is 1,000 more threads, and one that has ended counts until its parent collects it. The first program of a container often never does, so start a container that runs Orchard with `--init`. A container does not see what the same account runs outside it, although Linux counts that too.
 
 A lower limit that was there already stays. If it leaves too few processes for an agent, nothing starts, and the error says so.
 
