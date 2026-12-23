@@ -190,8 +190,32 @@ cat > "$place/outside.py" <<'OUTSIDE'
 import ctypes, glob, os, resource, signal, socket, struct, subprocess, sys, time
 
 place, *programs = sys.argv[1:]
-for asked in [signal.SIGTERM, signal.SIGHUP, signal.SIGINT]:
-    signal.signal(asked, lambda *_: sys.exit(2))
+children = []
+starting = asked = False
+
+
+def stop(*_):
+    global asked
+    asked = True
+    if not starting:
+        sys.exit(2)
+
+
+def run(command, **how):
+    """Stopped in the middle of a start, the script would not know yet what it has to end."""
+    global starting
+    starting = True
+    try:
+        children.append(subprocess.Popen(command, **how))
+    finally:
+        starting = False
+        if asked:
+            sys.exit(2)
+    return children[-1]
+
+
+for one in [signal.SIGTERM, signal.SIGHUP, signal.SIGINT]:
+    signal.signal(one, stop)
 arch, keyctl, add_key, request_key, bpf, perf, userfaultfd, clone, unshare, sockets, setrlimit, prlimit = {
     "x86_64": (0xC000003E, 250, 248, 249, 321, 298, 323, 56, 272, (41, 53), 160, 302),
     "aarch64": (0xC00000B7, 219, 217, 218, 280, 241, 282, 220, 97, (198, 199), 164, 261),
@@ -274,16 +298,12 @@ def room(bwrap, own_list, close):
     return [bwrap, *all], handle
 
 
-children = []
-
-
 def start(way, *program, **how):
     command, handle = room(*way)
     try:
-        children.append(subprocess.Popen([*command, *program], pass_fds=[handle], **how))
+        return run([*command, *program], pass_fds=[handle], **how)
     finally:
         os.close(handle)
-    return children[-1]
 
 
 def with_this_one():
@@ -337,14 +357,13 @@ for one in listening:
 
 broken = False
 try:
-    other = subprocess.Popen(
+    other = run(
         ["sleep", f"60.{os.getpid()}"],
         env={"PATH": os.environ["PATH"], "SECRET": "x"},
         stdin=open(place + "/outside"),
         start_new_session=True,
         preexec_fn=with_this_one,
     )
-    children.append(other)
     own_list = way[1]
     listed = ["own" if own_list else "theirs", ",".join(path.split("/")[2] for path in SETTINGS)]
     inside = ["/usr/bin/python3", "-I", place + "/inside.py", place, str(port), str(other.pid), *listed]
