@@ -294,7 +294,12 @@ class RunnerCases(unittest.TestCase):
                         file.write_bytes(file.read_bytes()[:-9]) if file.is_file() else None
                 else:
                     shutil.rmtree(world.files)
-                    world.files.mkdir() if harm == "gone" else shutil.copytree(other.files, world.files)
+                    world.files.mkdir()
+                    # Only the bytes. A check's sandbox lets nobody copy flags.
+                    for file in other.files.rglob("*") if harm == "foreign" else ():
+                        copy = world.files / file.relative_to(other.files)
+                        copy.parent.mkdir(parents=True, exist_ok=True)
+                        copy.write_bytes(file.read_bytes()) if file.is_file() else None
                 world.start_runner()
                 self.assertEqual(world.look()["is"], "unseen")
                 self.assertNotEqual(world.ask("go")["is"], "started")
