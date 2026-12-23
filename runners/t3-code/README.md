@@ -21,7 +21,7 @@ It is Node 22.13 or newer without packages, like the [extensions](../../extensio
 - **A folder that is only out of sight costs nothing.** The plugin acts only if the folder's parent is still the same one and can be read. So Orchard has to leave the parent in place when it deletes the notes. A thread that is still open is closed first, and its project goes at a later `describe`.
 - **The run's project belongs to the run.** A thread that you start there yourself ends with it, and goes with the project. But if a closed thread is in it that the plugin never saw open, nothing is deleted, and the project is yours. If you move the run's own thread to another project, it is yours: the plugin leaves it alone. A `stop` then says `unknown`, because its agent may still run.
 - **Lost notes start nothing.** If the plugin still knows a project of the run, `prepare` is refused.
-- **Archived and deleted threads** are missing from what T3 Code's tools list. The plugin reads them from T3 Code's own database, `userdata/statev2.sqlite`, opened only for reading and only after T3 Code answered. It changes no data. SQLite can still create its two helper files beside it, `-wal` and `-shm`, if they are not there. T3 Code's own process has to have the same files open, and they have to show that the run's thread is closed. So an old copy or a backup that was put back proves nothing. Without that proof no thread counts as deleted, no run as one that never started, and no project is deleted.
+- **Archived and deleted threads** are missing from what T3 Code's tools list. The plugin reads them from T3 Code's own database, `userdata/statev2.sqlite`, opened only for reading and only after T3 Code answered. It changes no data. SQLite can still create its two helper files beside it, `-wal` and `-shm`, if they are not there. T3 Code's own process has to have the same files open, and they have to show that the run's thread is closed. So a copy that took the place of the file proves nothing. A backup that was written into the open file is not noticed, see below. Without that proof no thread counts as deleted, no run as one that never started, and no project is deleted.
 - **Only this run's thread gets the tools.** A line of shell compares `T3CODE_THREAD_ID` before it starts them. T3 Code's settings hold the path of the token's file, never the token.
 - **An archived thread is closed for good.** It takes no message, also none that is still on its way, and T3 Code does not go on with it after a restart.
 - **T3 Code may go on by itself** with a run that is not over, after a restart, a limit, or when a helper of the agent is done. It stays the same run with the same turn, and the log says so. While T3 Code waits for a helper or a command in the background, the run is `working`, also if the agent stopped talking. The log names the helper.
@@ -33,19 +33,45 @@ It is Node 22.13 or newer without packages, like the [extensions](../../extensio
 
 - **Forged notes.** Whoever can write into the run's notes or the plugin's folder already acts as the owner, and the plugin believes what stands there.
 - **A thread that starts in the last blink.** The plugin reads the list of threads once more as its last step before `nothing`. If you start a thread in the run's project after that, it was not seen. It is closed when the run's notes are gone.
+- **A backup written over T3 Code's open database.** The file stays the same one, so the plugin believes the old state in it, and could delete a project with a thread that the backup does not know. **Close T3 Code before you put back a backup of its data.**
 - **The moment before a program is ended.** The plugin looks right before the signal if a process number still belongs to the same program, but the system could give the number away in the instant between.
 
 ## Before the first real run
 
-1. Start T3 Code and sign in to Codex, Antigravity or Claude there.
-2. Run this once and approve with **Full access** on the page it names. `<folder>` is the plugin's own folder. Orchard makes it and will show its path.
+Tried step by step with a second T3 Code 0.1.17 on a Mac, never with the owner's.
+
+1. **Start T3 Code** and sign in to Codex, Antigravity or Claude there.
+2. **Start the sign-in.** `<folder>` is the plugin's own folder. Orchard makes it and will show its path.
 
    ```sh
    ORCHARD_PLUGIN_DATA=<folder> node --disable-warning=ExperimentalWarning runners/t3-code/sign-in.mjs
    ```
 
-   A sign-in that may only read is not kept. The sign-in reaches every project and thread in T3 Code and lasts 30 days. To take it back, end the session "Orchard" in the settings of T3 Code. A new one harms no run that is under way.
-3. Confirm the account in Orchard. The agent has full access to the computer. T3 Code has no weaker mode in which a run could go on without its app.
+   It prints an address and waits ten minutes.
+3. **Get a sign-in code** in a second window. It works for five minutes, and whoever has it can get into your T3 Code, so give it to nobody.
+
+   ```sh
+   ~/.t3/bin/t3 auth pairing create --ttl 5m
+   ```
+
+   The code stands behind `Token:`.
+4. **Open the address in a browser on this computer.** The page says "Agent sign-in" and "Connect Orchard". Go on only if you just started this yourself.
+   - Paste the code under "Sign-in code".
+   - Choose **Full access** under "What it may do". "Read only" is chosen at first.
+   - Press **Approve Full access**.
+5. **Look for "Orchard is signed in."** The browser says it, and the first window adds for how many days. If you chose less than Full access, both say that Orchard is not signed in, and nothing is kept. Then start again at step 2.
+6. **Confirm the account in Orchard.** The agent has full access to the computer. T3 Code has no weaker mode in which a run could go on without its app.
+
+**What you allow:** the sign-in reaches every project and thread in T3 Code, and can change its settings. It lasts 30 days. After that, or whenever you like, do the same steps again. A new sign-in harms no run that is under way.
+
+**How to take it back:** list the sessions, find the one with `client: Orchard`, and end it by the long name above it. Orchard then says "T3 Code no longer accepts Orchard's sign-in" and can start and stop nothing there. So stop its runs first.
+
+```sh
+~/.t3/bin/t3 auth session list
+~/.t3/bin/t3 auth session revoke <name>
+```
+
+An attempt with less than Full access leaves a session named Orchard in that list too. You can end it the same way.
 
 "Continue threads after restarts" can stay on.
 
