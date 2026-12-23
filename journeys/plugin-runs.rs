@@ -4,6 +4,9 @@
 //! No Host starts such a run yet. So a stand-in makes the folder with its edits, its Host is
 //! killed, and then the run is given to the fake of the contract. What really happened to its
 //! agent is in the file of the fake's product.
+//!
+//! The last cases come before all of that: the owner attaches a plugin, signs it in and confirms
+//! an account of it.
 
 mod program;
 
@@ -148,6 +151,7 @@ impl Story {
             program: env!("CARGO_BIN_EXE_orchard").into(),
             packs: vec![],
             bundles: vec![],
+            runners: vec![],
             own_pack: PathBuf::new(),
             run_checks: PathBuf::new(),
             path: path(),
@@ -423,4 +427,142 @@ fn a_run_that_was_never_told_to_go_waits_for_no_answer() {
         assert_eq!(story.says("the plugin fake"), 0, "{:#?}", story.log());
         assert_eq!(story.product()["starts"], 0);
     });
+}
+
+/// The contract's fake as the owner would attach it, with a sign-in of its own.
+fn attach_the_fake(place: &Place) {
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/runner/fake");
+    let folder = place.path("runners/fake");
+    fs::create_dir_all(&folder).unwrap();
+    fs::create_dir(place.path("product")).unwrap();
+    for script in ["runner.py", "product.py"] {
+        fs::copy(fake.join(script), folder.join(script)).unwrap();
+    }
+    let product = place.path("product");
+    let starts = format!(
+        "import runpy, sys\nsys.argv.append({product:?})\n\
+         runpy.run_path('runner.py', run_name='__main__')\n"
+    );
+    fs::write(folder.join("fake.py"), starts).unwrap();
+    let sign_in = "import os, pathlib\n\
+        (pathlib.Path(os.environ['ORCHARD_PLUGIN_DATA']) / 'sign-in').write_text('s3cret')\n";
+    fs::write(folder.join("sign-in.py"), sign_in).unwrap();
+    let manifest = fs::read_to_string(fake.join("runner.json")).unwrap();
+    let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
+    manifest["signIn"] = json!(["python3", "./sign-in.py"]);
+    manifest["command"] = json!(["python3", "-B", "./fake.py"]);
+    fs::write(folder.join("runner.json"), manifest.to_string()).unwrap();
+}
+
+/// The one plugin, once it is like this.
+fn plugin_when(host: &Orchard, what: &str, is: impl Fn(&Value) -> bool) -> Value {
+    let began = Instant::now();
+    loop {
+        let plugins = host.get("/api/plugins");
+        let plugin = &plugins["attached"][0];
+        if is(plugin) {
+            return plugin.clone();
+        }
+        assert!(began.elapsed().as_secs() < 30, "never {what}: {plugins:#}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn account_of(host: &Orchard, id: &str) -> Value {
+    let accounts = host.get("/api/accounts");
+    let mut accounts = accounts.as_array().unwrap().iter();
+    let found = accounts.find(|account| account["id"] == id);
+    found.cloned().unwrap_or_default()
+}
+
+#[test]
+fn an_account_of_a_plugin_counts_once_the_owner_confirmed_what_it_is() {
+    let place = Place::new();
+    attach_the_fake(&place);
+    let host = Orchard::start(&place);
+    let known = host.get("/api/accounts").as_array().unwrap().len();
+
+    let plugin = plugin_when(&host, "described", |plugin| {
+        !plugin["accounts"][0].is_null()
+    });
+    let offered = &plugin["accounts"][0];
+    assert!(text(&offered["why"]).contains("The plugin fake says: "));
+    let accounts = "/api/plugins/fake/accounts";
+    let as_shown =
+        |offered: &Value| json!({"theirs": offered["theirs"], "shown": offered["shown"]});
+    let (status, _) = host.refused(accounts, &as_shown(offered));
+    assert_eq!(status, 422, "nobody is signed in");
+
+    // The page shows the whole command, and it leads to the folder that the plugin gets.
+    let sign_in = text(&plugin["signIn"]);
+    let shell = std::process::Command::new("sh")
+        .args(["-c", sign_in])
+        .env("PATH", program::path())
+        .status();
+    assert!(shell.unwrap().success(), "{sign_in}");
+    let plugin = plugin_when(&host, "ready", |plugin| {
+        plugin["accounts"][0]["why"].is_null()
+    });
+    let offered = &plugin["accounts"][0];
+    assert!(text(&offered["reach"]).contains("Orchard cannot check that"));
+    assert!(!plugin.to_string().contains("s3cret"));
+
+    let mut other = as_shown(offered);
+    other["shown"] = "something else".into();
+    let (status, _) = host.refused(accounts, &other);
+    assert_eq!(status, 409, "it was not on screen");
+    assert_eq!(host.get("/api/accounts").as_array().unwrap().len(), known);
+    let confirmed = host.tap(accounts, &as_shown(offered));
+    let id = text(&confirmed["accounts"][0]["account"]).to_owned();
+    assert!(confirmed["accounts"][0]["confirmedAt"].is_string());
+    let account = account_of(&host, &id);
+    assert_eq!(account["starts"], "ask");
+    assert_eq!(text(&account["name"]), "Script through Fake");
+    assert!(text(&account["why"]).contains("cannot start work through a plugin yet"));
+
+    // Somebody else signs in behind the same plugin, and that is another account.
+    let file = place.path("product/product.json");
+    let product = fs::read_to_string(&file).unwrap();
+    fs::write(&file, product.replace("somebody", "someone-else")).unwrap();
+    plugin_when(&host, "another account", |plugin| {
+        plugin["accounts"][0]["account"].is_null()
+    });
+    let account = account_of(&host, &id);
+    assert!(text(&account["why"]).contains("does not offer this account now"));
+    fs::write(&file, product).unwrap();
+    host.stop();
+
+    // Without the plugin the account stays, and with it all is as before.
+    fs::rename(place.path("runners"), place.path("elsewhere")).unwrap();
+    let host = Orchard::start(&place);
+    assert!(text(&account_of(&host, &id)["why"]).contains("is not attached"));
+    host.stop();
+    fs::rename(place.path("elsewhere"), place.path("runners")).unwrap();
+    let host = Orchard::start(&place);
+    let again = plugin_when(&host, "known", |plugin| {
+        plugin["accounts"][0]["account"].is_string()
+    });
+    assert_eq!(again["data"], plugin["data"]);
+    assert_eq!(again["accounts"][0]["account"], id);
+    host.stop();
+}
+
+#[test]
+fn a_plugin_that_workers_could_change_is_left_out() {
+    let place = Place::new();
+    attach_the_fake(&place);
+    Orchard::start(&place).stop();
+    let inside = place.data().join("work/fake");
+    fs::create_dir_all(place.data().join("work")).unwrap();
+    fs::rename(place.path("runners/fake"), &inside).unwrap();
+    std::os::unix::fs::symlink(&inside, place.path("runners/fake")).unwrap();
+    let host = Orchard::start(&place);
+    let plugins = host.get("/api/plugins");
+    assert_eq!(plugins["attached"], json!([]));
+    assert_eq!(plugins["refused"][0]["what"], "runner");
+    assert!(
+        text(&plugins["refused"][0]["why"]).contains("keeps its data"),
+        "{plugins:#}"
+    );
+    host.stop();
 }

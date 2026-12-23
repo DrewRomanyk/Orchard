@@ -294,6 +294,12 @@ impl Orchard {
         for bundle in &bundles {
             own.extend(["--bundle".as_ref(), bundle.as_os_str()]);
         }
+        // And plugins, which start agents.
+        let runners = fs::read_dir(place.path("runners")).into_iter().flatten();
+        let runners: Vec<_> = runners.map(|entry| entry.unwrap().path()).collect();
+        for runner in &runners {
+            own.extend(["--runner".as_ref(), runner.as_os_str()]);
+        }
         // Programs that take the place of real ones.
         let tools = place.path("tools");
         let path = format!("{}:{}", tools.display(), path());

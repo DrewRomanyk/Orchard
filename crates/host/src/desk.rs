@@ -66,6 +66,8 @@ desk! {
         packs() -> Vec<Pack>;
         skill_text(pack: &str, skill: &str) -> SkillText;
         bundles() -> Bundles;
+        /// Programs that start agents, with the accounts that they offer.
+        plugins() -> Plugins;
         /// Commands the owner tried since Orchard started, newest first.
         trials(project: &str) -> Vec<Trial>;
 
@@ -94,6 +96,8 @@ desk! {
         take(owner: &str, request: &str, take: Take) -> Task;
         ask_lead(owner: &str, request: &str, ask: AskLead) -> Task;
         set_budget(owner: &str, account: &str, set: SetBudget) -> Account;
+        /// From then on Orchard can use this account of the plugin, on the owner's tap only.
+        confirm_account(owner: &str, plugin: &str, confirm: ConfirmAccount) -> Plugin;
 
         add_initiative(owner: &str, project: &str, new: NewInitiative) -> Initiative;
         change_initiative(owner: &str, initiative: &str, change: ChangeInitiative) -> Initiative;

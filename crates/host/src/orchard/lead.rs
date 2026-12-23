@@ -15,7 +15,7 @@ impl Orchard {
     /// What the Host allows the account of a project's Lead.
     pub(super) async fn lead_policy(&self, project: &str) -> Reply<RoutePolicy> {
         match self.project_view(project).await?.lead {
-            Some(lead) => Ok(self.tools.policy(&self.account(&lead.account).await?)),
+            Some(lead) => Ok(self.policy(&self.account(&lead.account).await?)),
             None => Ok(RoutePolicy {
                 route: AccountKind::StandIn.route(),
                 source_allowed: false,
@@ -54,7 +54,7 @@ impl Orchard {
         };
         let account = self.account(&lead.account).await?;
         let base = self.empty_notes(project).await?;
-        let (policy, reach) = (self.tools.policy(&account), self.tools.reach(&account));
+        let (policy, reach) = (self.policy(&account), self.reach(&account));
         let started = (self.store).start_lead(SPACE, project, &base, policy, reach);
         if let LeadStarted::New(handed) = started.await? {
             fault::point("lead started");

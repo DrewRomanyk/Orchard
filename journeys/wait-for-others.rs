@@ -219,7 +219,7 @@ async fn another_program_that_opens_the_data_changes_nothing() -> Result<()> {
 async fn data_from_before_gets_the_new_rule_about_reading_again() -> Result<()> {
     let mut desk = Desk::open().await?;
     let before = "DROP VIEW ran_on;
-        DROP TABLE plugin_runs;
+        DROP TABLE plugin_runs; DROP TABLE plugin_accounts; DROP TABLE plugins;
         DROP TRIGGER words_read;
         DROP TRIGGER words_update;
         CREATE TRIGGER words_update AFTER UPDATE OF fresh, on_for ON words BEGIN

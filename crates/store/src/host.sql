@@ -155,6 +155,32 @@ CREATE TABLE IF NOT EXISTS plugin_runs (
     FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation)
 ) STRICT;
 
+-- A program that starts agents, as the owner attached it. The ID belongs to the folder, so another
+-- plugin with the same name never gets the sign-in that is kept under it.
+CREATE TABLE IF NOT EXISTS plugins (
+    space TEXT NOT NULL,
+    id TEXT NOT NULL CHECK (id <> ''),
+    folder TEXT NOT NULL CHECK (folder <> ''),
+    PRIMARY KEY (space, id),
+    UNIQUE (space, folder)
+) STRICT;
+
+-- What the owner confirmed. `theirs` is the plugin's own ID for who is signed in, who pays and
+-- where the data goes. If one of these changes it is another account.
+CREATE TABLE IF NOT EXISTS plugin_accounts (
+    space TEXT NOT NULL,
+    account TEXT NOT NULL,
+    plugin TEXT NOT NULL,
+    theirs TEXT NOT NULL CHECK (theirs <> ''),
+    pays TEXT NOT NULL,
+    reach TEXT NOT NULL,
+    confirmed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    PRIMARY KEY (space, account),
+    UNIQUE (space, plugin, theirs),
+    FOREIGN KEY (space, account) REFERENCES accounts (space, id),
+    FOREIGN KEY (space, plugin) REFERENCES plugins (space, id)
+) STRICT;
+
 -- What each run was on. `let_go` is the only answer to whether an agent of it can have run.
 CREATE VIEW IF NOT EXISTS ran_on AS
 SELECT r.space, r.phase, r.generation, p.plugin, p.run, p.after,

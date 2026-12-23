@@ -20,6 +20,10 @@
         "then": { "pattern": "^\\.(/(?!\\.{1,2}(/|(?![\\s\\S])))[^/\\\\]+)+(?![\\s\\S])" }
       }
     },
+    "signIn": {
+      "description": "The program that the owner runs by hand to sign the plugin in, written like command. Orchard shows it with the plugin's own folder and never runs it by itself.",
+      "$ref": "#/properties/command"
+    },
     "environment": {
       "description": "The variables of the owner's own environment that it gets, by name. The owner sees them before it runs for the first time. It gets PATH and ORCHARD_PLUGIN_DATA in any case, and nothing else.",
       "type": "array",

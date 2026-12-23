@@ -21,7 +21,7 @@ const LAST_WORK: Duration = Duration::from_secs(20);
 const USAGE: &str = "\
 Usage:
   orchard serve [--demo] [--port 4777] [--data <folder>] [--web <folder>] [--packs <folder>]
-                [--bundle <folder>] [--print-link]
+                [--bundle <folder>] [--runner <folder>] [--print-link]
       Run Orchard on this computer. The terminal shows a link to sign in.
       --demo         shows a sample project with work in every state. Stand-ins do the work, no
                      model is asked, and everything is gone afterwards.
@@ -30,6 +30,8 @@ Usage:
       --web          serves this build of the client
       --packs        also reads this pack, or every pack in this folder. Can be repeated.
       --bundle       uses this private bundle. Can be repeated. None of its programs run yet.
+      --runner       attaches this plugin that starts agents. Can be repeated. It starts none
+                     before you confirm an account of it on the page.
       --print-link   shows the link even if the output is not a terminal
 
   orchard check-bundle <folder>
@@ -115,6 +117,7 @@ struct Serve {
     print_link: bool,
     packs: Vec<PathBuf>,
     bundles: Vec<PathBuf>,
+    runners: Vec<PathBuf>,
     demo: bool,
     /// Scripts for a stand-in, for tests.
     stand_in: Option<PathBuf>,
@@ -140,6 +143,7 @@ impl Serve {
             print_link: false,
             packs: vec![in_checkout("packs")],
             bundles: vec![],
+            runners: vec![],
             demo: false,
             stand_in: None,
         };
@@ -157,6 +161,7 @@ impl Serve {
                 }
                 "--packs" => serve.packs.push(value()?.into()),
                 "--bundle" => serve.bundles.push(value()?.into()),
+                "--runner" => serve.runners.push(value()?.into()),
                 "--demo" => serve.demo = true,
                 "--stand-in" => serve.stand_in = Some(value()?.into()),
                 "--web" => serve.web = Some(value()?.into()),
@@ -166,6 +171,10 @@ impl Serve {
         }
         if serve.demo && (keeps || serve.stand_in.is_some()) {
             let why = "--demo has its own folder and stand-ins, which are gone afterwards.";
+            return Err(Stop::Usage(why.into()));
+        }
+        if serve.demo && !serve.runners.is_empty() {
+            let why = "--demo starts only stand-ins, so it takes no --runner.";
             return Err(Stop::Usage(why.into()));
         }
         Ok(serve)
@@ -222,6 +231,7 @@ async fn host(
         program: env::current_exe()?.canonicalize()?,
         packs: serve.packs.clone(),
         bundles: serve.bundles.clone(),
+        runners: serve.runners.clone(),
         own_pack: in_checkout("packs/orchard"),
         run_checks: in_checkout("extensions/run-checks"),
         path,

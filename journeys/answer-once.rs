@@ -20,10 +20,10 @@ use orchard_core::{
 use orchard_store::{
     Act, Answered, Approve, Asked, Asking, Attached, Begun, Call, CheckOn, CheckState, CheckView,
     Choice, Decide, Ending, Finished, Handed, LeadShown, LeadStarted, LeadStatus, LeadView,
-    LogKind, Loose, MOST_EVIDENCE, MessageView, Moved, NewPhase, NewProject, NewTask, Order,
-    PhaseSummary, PhaseView, PluginRun, Process, Progress, ProjectCheck, Published, Reach, Receipt,
-    Receiver, Refusal, Reported, RequestView, Role, Saving, SetAside, Shown, Store, Tap, Tapped,
-    TaskView, Undoes, Verdict, Wording, Worker,
+    LogKind, Loose, MOST_EVIDENCE, MessageView, Moved, NewPhase, NewProject, NewTask, Offered,
+    Order, PhaseSummary, PhaseView, PluginRun, Process, Progress, ProjectCheck, Published, Reach,
+    Receipt, Receiver, Refusal, Reported, RequestView, Role, Saving, SetAside, Shown, Store, Tap,
+    Tapped, TaskView, Undoes, Verdict, Wording, Worker,
 };
 use sqlx::Result;
 
@@ -2719,6 +2719,54 @@ async fn a_failed_lead_with_its_own_logins_starts_only_after_a_look() -> Result<
 }
 
 #[tokio::test]
+async fn a_plugin_is_known_by_its_folder_and_an_account_by_what_was_confirmed() -> Result<()> {
+    let team = Team::open().await?;
+    // Two connections at once, and the same folder is one plugin.
+    let (one, two) = tokio::join!(
+        team.one.know_plugin("home", "t3-code", "/a"),
+        team.two.know_plugin("home", "t3-code", "/a"),
+    );
+    assert_eq!((&*one?, &*two?), ("t3-code", "t3-code"));
+    let other = team.one.know_plugin("home", "t3-code", "/b").await?;
+    assert_eq!(other, "t3-code-2", "it would get the first one's sign-in");
+    let renamed = team.one.know_plugin("home", "another", "/a").await?;
+    assert_eq!(renamed, "t3-code");
+
+    let offered = Offered {
+        plugin: "t3-code",
+        theirs: "codex-abc",
+        name: "Codex through T3 Code",
+        kind: AccountKind::Codex,
+        pays: "chatgpt_plan",
+        reach: "own_logins",
+    };
+    let first = tap();
+    let id = done(team.one.confirm_account(first, offered).await?);
+    assert_eq!(id, "plugin-t3-code");
+    let again = team.two.confirm_account(first, offered).await?;
+    assert_eq!(again, Tapped::Repeat(id.clone()));
+    let twice = team.two.confirm_account(tap(), offered).await?;
+    assert_eq!(twice, Tapped::Refused(Refusal::Outdated));
+    let someone_else = Offered {
+        theirs: "codex-def",
+        ..offered
+    };
+    let next = done(team.one.confirm_account(tap(), someone_else).await?);
+    assert_eq!(next, "plugin-t3-code-2");
+
+    let known = team.two.plugin_accounts("home").await?;
+    let known: Vec<_> = known
+        .iter()
+        .map(|one| (&*one.account, &*one.theirs))
+        .collect();
+    assert_eq!(known, [(&*id, "codex-abc"), (&*next, "codex-def")]);
+    let all = team.one.accounts("home").await?;
+    let account = all.iter().find(|account| account.id == id).unwrap();
+    assert!(!account.balanced, "it would start by itself");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_run_of_a_plugin_is_accounted_for_like_one_of_orchards_own() -> Result<()> {
     let team = Team::open().await?;
     let build = &team.phases[0];
@@ -2830,7 +2878,7 @@ async fn a_run_from_before_plugins_is_one_of_orchards_own() -> Result<()> {
     let loose = team.two.repair("home").await?.workers;
     let made = "SELECT group_concat(sql, char(10) ORDER BY name) FROM sqlite_master";
     let now: String = sqlx::query_scalar(made).fetch_one(&team.raw).await?;
-    let before = "DROP VIEW ran_on; DROP TABLE plugin_runs; PRAGMA user_version = 4;";
+    let before = "DROP VIEW ran_on; DROP TABLE plugin_runs; DROP TABLE plugin_accounts; DROP TABLE plugins; PRAGMA user_version = 4;";
     sqlx::raw_sql(before).execute(&team.raw).await?;
 
     let store = Store::open(&team._dir.path().join("orchard.db")).await?;

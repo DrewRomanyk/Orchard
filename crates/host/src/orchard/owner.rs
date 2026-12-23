@@ -264,7 +264,7 @@ impl Orchard {
     /// Why this account cannot start anything, before anything else is tried.
     async fn usable(&self, account: &str) -> Reply<store::AccountView> {
         let view = self.account(account).await?;
-        match self.tools.why_not(account) {
+        match self.why_not(account) {
             Some(why) => Err(Refusal::new(Problem::Blocked, why)),
             None => Ok(view),
         }
@@ -275,8 +275,8 @@ impl Orchard {
             account: &account.id,
             publication,
             plan,
-            policy: self.tools.policy(account),
-            reach: self.tools.reach(account),
+            policy: self.policy(account),
+            reach: self.reach(account),
         }
     }
 
@@ -451,7 +451,7 @@ impl OwnerDesk for Orchard {
         // The answers of a moment ago will do. New ones reach the page as a change.
         self.spawn(|orchard| async move { orchard.ask_tools().await });
         let accounts = self.store.accounts(SPACE).await?;
-        Ok(accounts.iter().map(|a| self.tools.show(a)).collect())
+        Ok(accounts.iter().map(|a| self.show_account(a)).collect())
     }
 
     async fn packs(&self) -> Reply<Vec<Pack>> {
@@ -485,6 +485,12 @@ impl OwnerDesk for Orchard {
         let orchard = self.clone();
         let (alone, bundles) = blocking(move || orchard.attached()).await?;
         Ok(bundles::shown(alone.refused, bundles))
+    }
+
+    async fn plugins(&self) -> Reply<Plugins> {
+        // As with the accounts, new answers reach the page as a change.
+        self.spawn(|orchard| async move { orchard.ask_plugins().await });
+        Ok(self.show_plugins())
     }
 
     async fn repository(&self, folder: &str) -> Reply<Repository> {
@@ -1013,7 +1019,23 @@ impl OwnerDesk for Orchard {
         let was = show::spending(set.was);
         did(self.store.set_budget(tap, account, budget, was).await?)?;
         self.changed();
-        Ok(self.tools.show(&self.account(account).await?))
+        Ok(self.show_account(&self.account(account).await?))
+    }
+
+    async fn confirm_account(
+        &self,
+        owner: &str,
+        plugin: &str,
+        confirm: ConfirmAccount,
+    ) -> Reply<Plugin> {
+        let _turn = self.owner_turn.lock().await;
+        let one = self.plugin_called(plugin)?;
+        let offered = self.to_confirm(plugin, &confirm)?;
+        let tap = tap(owner, &confirm.request_id);
+        did(self.store.confirm_account(tap, offered.of(plugin)).await?)?;
+        self.read_confirmed().await?;
+        self.everything_changed();
+        Ok(self.show_plugin(one))
     }
 
     async fn add_initiative(

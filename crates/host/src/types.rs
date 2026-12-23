@@ -92,7 +92,7 @@ words! {
     enum PhaseStatus { Blocked, Ready, Working, Asks, Stopped, Continue, Result, Done, }
     /// Whose words a pack is made of. `folder` is one that the owner gave with `--packs`.
     enum PackFrom { Orchard, Bundle, Folder, }
-    enum FolderKind { Bundle, Pack, }
+    enum FolderKind { Bundle, Pack, Runner, }
     /// Where a whole task stands. Only `done` and `dropped` are finished.
     ///
     /// - `open`: not every phase is accepted.
@@ -694,6 +694,60 @@ sent! {
         description: String,
     }
 
+    struct Plugins {
+        /// These come first, because something is to be done about them.
+        refused: Vec<Refused>,
+        attached: Vec<Plugin>,
+    }
+
+    /// A program that starts agents, which the owner attached when they started Orchard. Looking at
+    /// this starts none.
+    struct Plugin {
+        id: Id,
+        name: String,
+        version: String,
+        /// Its own words, like every `about` below.
+        description: String,
+        /// Absolute real path.
+        folder: String,
+        /// Where it keeps its sign-in. An update leaves this alone.
+        data: String,
+        /// The names of the owner's variables that it gets. It inherits nothing else.
+        environment: Vec<String>,
+        accounts: Vec<PluginAccount>,
+        ;
+        /// The whole command that the owner runs in a terminal to sign it in.
+        sign_in: String,
+        /// Why nobody knows its accounts now.
+        why: String,
+    }
+
+    /// An account that a plugin offers now. Nothing uses it before the owner confirms it, and then
+    /// `GET /api/accounts` has it too. It never starts by itself.
+    struct PluginAccount {
+        /// The plugin's own ID. It stands for who is signed in, who pays and where data goes.
+        theirs: Id,
+        name: String,
+        /// What the plugin works through, with its version.
+        product: String,
+        pays: String,
+        /// Show this where the owner confirms and again at the first start, and not as a small note.
+        reach: String,
+        about: String,
+        /// What else to know before confirming it, in Orchard's words.
+        notes: Vec<String>,
+        /// Stands for all of the above. `ConfirmAccount` sends it back.
+        shown: String,
+        ;
+        /// The version of the tool that is the agent.
+        tool: String,
+        /// Why it cannot be confirmed or used now.
+        why: String,
+        /// Set once it is confirmed: its ID among all accounts.
+        account: Id,
+        confirmed_at: String,
+    }
+
     struct BundlePart { part: PartKind, name: String, description: String, }
 
     struct Workflow {
@@ -1157,6 +1211,13 @@ received! {
         waiting: Vec<Id>,
         /// The owner looked at what the Lead's last run did.
         reviewed: bool,
+    }
+
+    struct ConfirmAccount {
+        request_id: RequestId,
+        theirs: Id,
+        /// From the account on screen, so nothing else is confirmed.
+        shown: String,
     }
 
     struct SetBudget {

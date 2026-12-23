@@ -221,6 +221,13 @@ export type CompletionWarning = {
   waitedForBy: Array<string>,
 };
 
+export type ConfirmAccount = {
+  requestId: string,
+  theirs: string,
+  /** From the account on screen, so nothing else is confirmed. */
+  shown: string,
+};
+
 export type Continue = {
   requestId: string,
   accountId: string,
@@ -360,7 +367,7 @@ export type FileChange = {
   patch?: string,
 };
 
-export type FolderKind = "bundle" | "pack";
+export type FolderKind = "bundle" | "pack" | "runner";
 
 export type HelpKind = "clarification" | "decision" | "permission" | "dependency" | "environment" | "failure";
 
@@ -737,6 +744,62 @@ export type PhaseResult = {
  * - `result`: a result waits for the owner.
  */
 export type PhaseStatus = "blocked" | "ready" | "working" | "asks" | "stopped" | "continue" | "result" | "done";
+
+/**
+ * A program that starts agents, which the owner attached when they started Orchard. Looking at
+ * this starts none.
+ */
+export type Plugin = {
+  id: string,
+  name: string,
+  version: string,
+  /** Its own words, like every `about` below. */
+  description: string,
+  /** Absolute real path. */
+  folder: string,
+  /** Where it keeps its sign-in. An update leaves this alone. */
+  data: string,
+  /** The names of the owner's variables that it gets. It inherits nothing else. */
+  environment: Array<string>,
+  accounts: Array<PluginAccount>,
+  /** The whole command that the owner runs in a terminal to sign it in. */
+  signIn?: string,
+  /** Why nobody knows its accounts now. */
+  why?: string,
+};
+
+/**
+ * An account that a plugin offers now. Nothing uses it before the owner confirms it, and then
+ * `GET /api/accounts` has it too. It never starts by itself.
+ */
+export type PluginAccount = {
+  /** The plugin's own ID. It stands for who is signed in, who pays and where data goes. */
+  theirs: string,
+  name: string,
+  /** What the plugin works through, with its version. */
+  product: string,
+  pays: string,
+  /** Show this where the owner confirms and again at the first start, and not as a small note. */
+  reach: string,
+  about: string,
+  /** What else to know before confirming it, in Orchard's words. */
+  notes: Array<string>,
+  /** Stands for all of the above. `ConfirmAccount` sends it back. */
+  shown: string,
+  /** The version of the tool that is the agent. */
+  tool?: string,
+  /** Why it cannot be confirmed or used now. */
+  why?: string,
+  /** Set once it is confirmed: its ID among all accounts. */
+  account?: string,
+  confirmedAt?: string,
+};
+
+export type Plugins = {
+  /** These come first, because something is to be done about them. */
+  refused: Array<Refused>,
+  attached: Array<Plugin>,
+};
 
 /** In the order in which a task reaches them. */
 export type Point = "design_approved" | "accepted" | "merged" | "flag_some" | "flag_everyone" | "done";

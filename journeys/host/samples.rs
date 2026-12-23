@@ -570,6 +570,41 @@ pub fn bundles() -> Bundles {
     }
 }
 
+pub fn plugins() -> Plugins {
+    Plugins {
+        refused: vec![refused(FolderKind::Runner)],
+        attached: vec![plugin()],
+    }
+}
+
+pub fn plugin() -> Plugin {
+    Plugin {
+        id: s("t3-code"),
+        name: s("t3-code"),
+        version: s("0.1.0"),
+        description: s("Starts agents in T3 Code"),
+        folder: s("/Users/drew/orchard/runners/t3-code"),
+        data: s("/Users/drew/.orchard/private/plugins/t3-code"),
+        environment: vec![s("HOME")],
+        accounts: vec![PluginAccount {
+            theirs: s("codex-abc"),
+            name: s("Codex through T3 Code"),
+            product: s("T3 Code 0.0.30"),
+            pays: s("Your ChatGPT plan"),
+            reach: s("Everything that you can"),
+            about: s("Data goes to OpenAI."),
+            notes: vec![s("It may go on by itself.")],
+            shown: s("f1"),
+            tool: Some(s("0.50.0")),
+            why: Some(s("T3 Code is signed out.")),
+            account: Some(s("plugin-t3-code")),
+            confirmed_at: Some(s("2026-12-23T09:30:00Z")),
+        }],
+        sign_in: Some(s("ORCHARD_PLUGIN_DATA=/private node sign-in.mjs")),
+        why: Some(s("It took too long.")),
+    }
+}
+
 pub fn pack() -> Pack {
     Pack {
         from: PackFrom::Orchard,
@@ -616,6 +651,10 @@ fn new_wait() -> Value {
 
 pub fn bodies() -> BTreeMap<&'static str, Value> {
     BTreeMap::from([
+        (
+            "ConfirmAccount",
+            json!({"requestId": "1", "theirs": "codex-abc", "shown": "f1"}),
+        ),
         (
             "SetBudget",
             json!({"requestId": "1", "budget": "no_limit", "was": "left"}),

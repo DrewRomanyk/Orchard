@@ -34,7 +34,7 @@ const FIRST_PAUSE: Duration = Duration::from_secs(5);
 const LONGEST_PAUSE: Duration = Duration::from_secs(300);
 
 /// A program that the owner attached. Its files can change, so each call asks anew how to start it.
-struct Plugin(Box<dyn Fn() -> Result<Bridge, String> + Send + Sync>);
+pub(super) struct Plugin(Box<dyn Fn() -> Result<Bridge, String> + Send + Sync>);
 
 impl Ask for Plugin {
     fn ask(&self, request: &Request, limit: &Limit) -> Result<Answer, NoAnswer> {
@@ -47,7 +47,7 @@ impl Ask for Plugin {
 pub(super) struct Plugins(Mutex<HashMap<String, Arc<Strict<Plugin>>>>);
 
 impl Plugins {
-    fn get(&self, id: &str) -> Option<Arc<Strict<Plugin>>> {
+    pub(super) fn get(&self, id: &str) -> Option<Arc<Strict<Plugin>>> {
         lock(&self.0).get(id).cloned()
     }
 }
@@ -168,7 +168,7 @@ struct Tail {
     stored: usize,
 }
 
-fn fault_in_words(fault: &NoAnswer) -> String {
+pub(super) fn fault_in_words(fault: &NoAnswer) -> String {
     match fault {
         NoAnswer::TimeUp => "It took too long.".into(),
         NoAnswer::Died(why) => said(why),
@@ -335,7 +335,7 @@ impl Orchard {
     }
 
     /// One call on a thread of its own. It ends with whoever waits for it, and when Orchard closes.
-    async fn call<T: Send + 'static>(
+    pub(super) async fn call<T: Send + 'static>(
         &self,
         time: Duration,
         call: impl FnOnce(&Limit) -> Result<T, NoAnswer> + Send + 'static,

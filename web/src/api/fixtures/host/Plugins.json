@@ -1,0 +1,44 @@
+[
+  {
+    "attached": [
+      {
+        "accounts": [
+          {
+            "about": "Data goes to OpenAI.",
+            "account": "plugin-t3-code",
+            "confirmedAt": "2026-12-23T09:30:00Z",
+            "name": "Codex through T3 Code",
+            "notes": [
+              "It may go on by itself."
+            ],
+            "pays": "Your ChatGPT plan",
+            "product": "T3 Code 0.0.30",
+            "reach": "Everything that you can",
+            "shown": "f1",
+            "theirs": "codex-abc",
+            "tool": "0.50.0",
+            "why": "T3 Code is signed out."
+          }
+        ],
+        "data": "/Users/drew/.orchard/private/plugins/t3-code",
+        "description": "Starts agents in T3 Code",
+        "environment": [
+          "HOME"
+        ],
+        "folder": "/Users/drew/orchard/runners/t3-code",
+        "id": "t3-code",
+        "name": "t3-code",
+        "signIn": "ORCHARD_PLUGIN_DATA=/private node sign-in.mjs",
+        "version": "0.1.0",
+        "why": "It took too long."
+      }
+    ],
+    "refused": [
+      {
+        "folder": "/Users/drew/unfinished",
+        "what": "runner",
+        "why": "bundle.json is missing. Give the folder that holds it."
+      }
+    ]
+  }
+]

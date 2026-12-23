@@ -25,6 +25,9 @@
   {"why": "one variable twice", "change": {"environment": ["HOME", "HOME"]}},
   {"why": "one variable without a list", "change": {"environment": "HOME"}},
   {"why": "no word about variables", "change": {"environment": null}},
+  {"why": "a sign-in outside the folder", "change": {"signIn": ["node", "../sign-in.mjs"]}},
+  {"why": "a sign-in as a shell string", "change": {"signIn": "node ./sign-in.mjs"}},
+  {"why": "a sign-in without a program", "change": {"signIn": []}},
   {"why": "a grant", "change": {"mayStart": true}},
   {"why": "an account that nobody asked it about", "change": {"accounts": ["codex-1"]}}
 ]
