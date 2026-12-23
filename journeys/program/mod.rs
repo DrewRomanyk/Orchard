@@ -254,6 +254,16 @@ impl Orchard {
 
     /// `point` names a place in the program where it kills itself with SIGKILL.
     pub fn start_and_die_at(place: &Place, point: Option<&str>) -> Self {
+        Self::start_as(place, point.map(|point| ("ORCHARD_DIE_AT", point)))
+    }
+
+    /// What a tool said about itself is old at once.
+    pub fn start_with_old_answers(place: &Place) -> Self {
+        Self::start_as(place, Some(("ORCHARD_ANSWERS_AGE", "1")))
+    }
+
+    /// With one more variable.
+    pub fn start_as(place: &Place, variable: Option<(&str, &str)>) -> Self {
         let (data, scripts) = (place.data(), place.scripts());
         let packs = place.path("packs");
         let mut own = vec![
@@ -268,7 +278,7 @@ impl Orchard {
         }
         Self::serve(
             &own,
-            point,
+            variable,
             Some(place.path("tools")).filter(|own| own.is_dir()),
         )
     }
@@ -279,7 +289,7 @@ impl Orchard {
     }
 
     /// `tools` is a folder with made-up agent tools, if a case wrote any.
-    fn serve(more: &[&OsStr], point: Option<&str>, tools: Option<PathBuf>) -> Self {
+    fn serve(more: &[&OsStr], variable: Option<(&str, &str)>, tools: Option<PathBuf>) -> Self {
         let tools = tools.map_or(String::new(), |own| format!("{}:", own.display()));
         let mut command = Command::new(env!("CARGO_BIN_EXE_orchard"));
         command
@@ -296,9 +306,7 @@ impl Orchard {
             .env("USER", "Drew")
             .stdin(Stdio::null())
             .stdout(Stdio::piped());
-        if let Some(point) = point {
-            command.env("ORCHARD_DIE_AT", point);
-        }
+        command.envs(variable);
         let mut program = command.spawn().unwrap();
         let mut lines = BufReader::new(program.stdout.take().unwrap()).lines();
         let link = lines.find_map(|line| {

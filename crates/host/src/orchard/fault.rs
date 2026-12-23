@@ -1,5 +1,5 @@
-//! Lets a test kill the Host at an exact point, the way a power cut would. Only debug builds
-//! have it.
+//! Lets a test kill the Host at an exact point, the way a power cut would, or let time pass. Only
+//! debug builds have it.
 
 /// Dies here if `ORCHARD_DIE_AT` names this point. `saved:2` means the second time.
 #[cfg(debug_assertions)]
@@ -29,3 +29,14 @@ pub fn point(name: &str) {
 
 #[cfg(not(debug_assertions))]
 pub fn point(_: &str) {}
+
+/// Whether what a tool said is old at once, because `ORCHARD_ANSWERS_AGE` is set.
+#[cfg(debug_assertions)]
+pub fn answers_age() -> bool {
+    std::env::var_os("ORCHARD_ANSWERS_AGE").is_some()
+}
+
+#[cfg(not(debug_assertions))]
+pub fn answers_age() -> bool {
+    false
+}

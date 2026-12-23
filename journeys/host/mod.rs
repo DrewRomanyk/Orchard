@@ -263,6 +263,10 @@ impl WorkerDesk for Desk {
         Ok(place.and_then(|place| self.kept.lock().unwrap().receipts.get(&place).cloned()))
     }
 
+    async fn list_tools(&self, _worker: &Worker) -> Reply<()> {
+        Ok(())
+    }
+
     async fn reach(&self, _worker: &Worker) -> Reply<()> {
         Ok(())
     }

@@ -120,6 +120,8 @@ desk! {
         /// then, when no change can still be on its way.
         receipt(token_hash: &str, call: &str) -> Option<Receipt>;
 
+        /// Its agent wants to know which tools it has.
+        list_tools(worker: &Worker) -> ();
         reach(worker: &Worker) -> ();
         brief(worker: &Worker) -> Brief;
         take_messages(worker: &Worker) -> Digest;

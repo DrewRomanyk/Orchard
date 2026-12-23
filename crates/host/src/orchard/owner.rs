@@ -226,6 +226,14 @@ impl Orchard {
     }
 
     /// Why this account cannot start anything, before anything else is tried.
+    /// A tap that comes again starts nothing, so nobody has to be ready for it.
+    async fn ask_before_tap(&self, tap: Tap<'_>, account: &str) -> Reply<()> {
+        if self.store.was_made(tap).await? {
+            return Ok(());
+        }
+        self.ask_before_start(account).await
+    }
+
     async fn usable(&self, account: &str) -> Reply<store::AccountView> {
         let view = self.account(account).await?;
         match self.tools.why_not_start(account) {
@@ -565,7 +573,7 @@ impl OwnerDesk for Orchard {
         } else {
             None
         };
-        self.ask_if_unsure(&start.account_id).await?;
+        self.ask_before_tap(tap, &start.account_id).await?;
         let _turn = self.owner_turn.lock().await;
         let (view, position) = self.phase_in_task(phase).await?;
         let account = if self.store.was_made(tap).await? {
@@ -590,9 +598,9 @@ impl OwnerDesk for Orchard {
     }
 
     async fn resume(&self, owner: &str, phase: &str, resume: Continue) -> Reply<Task> {
-        self.ask_if_unsure(&resume.account_id).await?;
-        let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &resume.request_id);
+        self.ask_before_tap(tap, &resume.account_id).await?;
+        let _turn = self.owner_turn.lock().await;
         let (view, position) = self.phase_in_task(phase).await?;
         let account = if self.store.was_made(tap).await? {
             self.account(&resume.account_id).await?
@@ -770,10 +778,10 @@ impl OwnerDesk for Orchard {
     }
 
     async fn ask_lead(&self, owner: &str, request: &str, ask: AskLead) -> Reply<Task> {
-        self.ask_if_unsure(&ask.account_id).await?;
+        let tap = tap(owner, &ask.request_id);
+        self.ask_before_tap(tap, &ask.account_id).await?;
         let _turn = self.owner_turn.lock().await;
         let view = self.request_view(request).await?;
-        let tap = tap(owner, &ask.request_id);
         let account = if self.store.was_made(tap).await? {
             self.account(&ask.account_id).await?
         } else {
@@ -821,7 +829,7 @@ impl OwnerDesk for Orchard {
 
     async fn ask_tool(&self, _: &str, account: &str, _: AskTool) -> Reply<Account> {
         let view = self.account(account).await?;
-        self.ask_in_time(account).await?;
+        self.ask_in_time(account).await;
         Ok(self.tools.show(&view))
     }
 }

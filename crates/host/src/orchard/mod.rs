@@ -25,7 +25,7 @@ use std::{
     ops::Deref,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use orchard_store::{AccountView, ProjectView, Store};
@@ -55,7 +55,7 @@ const TICK: Duration = Duration::from_secs(5);
 
 /// How long an owner waits for a tool to say whether it is ready. The page gives up after 40
 /// seconds without an answer.
-const PATIENCE: Duration = Duration::from_secs(30);
+const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 
 pub struct Options {
     /// Orchard's data folder, as a real path that this process holds alone.
@@ -323,18 +323,28 @@ impl Orchard {
         }
     }
 
-    /// Pages hear about new answers.
     fn ask_tools(&self, when: Ask) {
         for id in self.tools.to_ask(when) {
-            self.spawn(|orchard| async move {
-                if let Err(refusal) = orchard.ask_tool_now(id, when).await {
-                    eprintln!("{id} could not be asked: {}", refusal.message);
-                }
-            });
+            self.begin_to_ask(id, when);
         }
     }
 
-    async fn ask_tool_now(&self, id: &str, when: Ask) -> Reply<()> {
+    /// Pages hear about the answer, whoever still waits for it. Closing does not wait: it changes
+    /// nothing, and the tool ends by itself.
+    fn begin_to_ask(&self, id: &str, when: Ask) -> JoinHandle<()> {
+        let id = id.to_owned();
+        self.spawn(|orchard| async move {
+            let mut closing = orchard.closing.subscribe();
+            tokio::select! {
+                asked = orchard.ask_and_tell(&id, when) => if let Err(refusal) = asked {
+                    eprintln!("{id} could not be asked: {}", refusal.message);
+                },
+                _ = closing.wait_for(|closing| *closing) => {}
+            }
+        })
+    }
+
+    async fn ask_and_tell(&self, id: &str, when: Ask) -> Reply<()> {
         let (orchard, id, at) = (self.clone(), id.to_owned(), self.store.now().await?);
         // Whether an account can be used is not in the store.
         if blocking(move || orchard.tools.ask(&id, when, &at)).await? {
@@ -343,19 +353,24 @@ impl Orchard {
         Ok(())
     }
 
-    /// Before a worker starts on an older good answer, the tool has to say it again. This can take
-    /// long, so call it before any lock.
-    async fn ask_if_unsure(&self, id: &str) -> Reply<()> {
-        if self.tools.is_unsure(id) {
-            self.ask_in_time(id).await?;
-        }
-        Ok(())
+    /// Asks the tool now and waits for the answer, but not longer than a page does.
+    async fn ask_in_time(&self, id: &str) {
+        let asked = self.begin_to_ask(id, Ask::Now);
+        let _ = tokio::time::timeout(PATIENCE, asked).await;
     }
 
-    /// Waits for the answer, but not longer than a page does. A later one still counts.
-    async fn ask_in_time(&self, id: &str) -> Reply<()> {
-        let ask = self.ask_tool_now(id, Ask::Now);
-        tokio::time::timeout(PATIENCE, ask).await.unwrap_or(Ok(()))
+    /// Before a worker starts, the tool has to say that it is ready if it did not do so a moment
+    /// ago. This can take long, so call it before any lock.
+    async fn ask_before_start(&self, id: &str) -> Reply<()> {
+        if self.tools.is_fresh(id) {
+            return Ok(());
+        }
+        let called = Instant::now();
+        self.ask_in_time(id).await;
+        match self.tools.why_still_unsure(id, called) {
+            Some(why) => Err(Refusal::new(Problem::Blocked, why)),
+            None => Ok(()),
+        }
     }
 
     async fn account(&self, id: &str) -> Reply<AccountView> {

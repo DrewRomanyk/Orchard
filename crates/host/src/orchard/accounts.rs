@@ -10,7 +10,7 @@ use orchard_core::{AccountKind as Plan, Budget as Spending, RoutePolicy};
 use orchard_runner::{Adapter, Antigravity, Claude, Codex, StandIn, WhyNot};
 use orchard_store::{AccountView, Reach};
 
-use super::{sentence, show};
+use super::{fault, sentence, show};
 use crate::types::{Account, AccountKind, KeptAnswer, Starts};
 
 /// Tools change rarely, and asking one takes up to half a minute.
@@ -181,7 +181,9 @@ impl Tools {
         })
     }
 
-    /// Why no worker can start on this account now. An older good answer is not enough for that.
+    /// Why no worker can start on this account now. A good answer is not enough for that once the
+    /// tool said nothing definite since. Whoever starts one asks first, see
+    /// [`super::Orchard::ask_before_start`].
     pub fn why_not_start(&self, id: &str) -> Option<String> {
         let missed = self.known(id, |known| {
             let why = &known.miss.as_ref()?.why;
@@ -190,10 +192,33 @@ impl Tools {
         missed.or_else(|| self.why_not(id))
     }
 
-    /// Whether the tool said nothing definite the last time.
-    pub fn is_unsure(&self, id: &str) -> bool {
-        self.find(id)
-            .is_some_and(|tool| lock(&tool.answer).miss.is_some())
+    /// Whether the tool said something definite a moment ago, or never has to be asked.
+    pub fn is_fresh(&self, id: &str) -> bool {
+        let old = |asked: Instant| fault::answers_age() || asked.elapsed() >= FRESH;
+        self.is_sure(id, |asked| !old(asked))
+    }
+
+    /// Why no worker can start, right after the tool was asked at `called`. It can still be
+    /// thinking, and then an older answer is not enough: the owner may have signed in another way
+    /// since, which can cost money.
+    pub fn why_still_unsure(&self, id: &str, called: Instant) -> Option<String> {
+        if self.is_sure(id, |asked| asked >= called) {
+            return None;
+        }
+        let name = self.find(id)?.name;
+        let slow = || format!("{name} is too slow at the moment. That can pass, so try again.");
+        Some(self.why_not_start(id).unwrap_or_else(slow))
+    }
+
+    fn is_sure(&self, id: &str, counts: impl FnOnce(Instant) -> bool) -> bool {
+        let Some(tool) = self.find(id) else {
+            return true;
+        };
+        if matches!(tool.how, How::Script { .. }) {
+            return true;
+        }
+        let known = lock(&tool.answer);
+        known.miss.is_none() && known.asked.is_some_and(counts)
     }
 
     fn known(&self, id: &str, why: impl FnOnce(&Known) -> Option<String>) -> Option<String> {
@@ -400,7 +425,10 @@ impl Tool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        super::{Options, Orchard, Outside},
+        *,
+    };
 
     const AT: &str = "2026-12-23T10:03:00.000Z";
 
@@ -437,6 +465,7 @@ mod tests {
     struct Told {
         says: Mutex<Option<WhyNot>>,
         asked: Mutex<(usize, usize)>,
+        takes: Mutex<Duration>,
     }
 
     impl Adapter for Told {
@@ -448,7 +477,8 @@ mod tests {
             let alone = lock(&self.asked).1 == 0;
             assert!(alone, "two asked it at a time");
             lock(&self.asked).1 += 1;
-            std::thread::sleep(Duration::from_millis(50));
+            let takes = *lock(&self.takes);
+            std::thread::sleep(takes.max(Duration::from_millis(50)));
             lock(&self.asked).1 -= 1;
             orchard_runner::Availability {
                 version: None,
@@ -553,5 +583,86 @@ mod tests {
         assert_eq!(lock(&tool.asked).0, 1);
         tools.ask("codex", Ask::Now, AT);
         assert_eq!(lock(&tool.asked).0, 2);
+    }
+
+    /// An Orchard with that one tool. Pages can listen to it.
+    async fn orchard() -> (Orchard, Arc<Told>, Arc<crate::Feed>, tempfile::TempDir) {
+        let (dir, (tools, tool)) = (tempfile::tempdir().unwrap(), told());
+        let options = Options {
+            data: dir.path().into(),
+            program: PathBuf::new(),
+            packs: vec![],
+            own_pack: PathBuf::new(),
+            run_checks: PathBuf::new(),
+            path: String::new(),
+            stand_in: None,
+            demo: None,
+        };
+        let mut orchard = Orchard::open(options).await.unwrap();
+        let feed = Arc::<crate::Feed>::default();
+        let parts = Arc::get_mut(&mut orchard.0).unwrap();
+        parts.tools = tools;
+        let (port, key) = (0, crate::HostKey::new());
+        let outside = Outside {
+            port,
+            key,
+            feed: feed.clone(),
+        };
+        assert!(parts.outside.set(outside).is_ok());
+        (orchard, tool, feed, dir)
+    }
+
+    #[tokio::test]
+    async fn a_start_needs_an_answer_from_a_moment_ago() {
+        let (orchard, tool, _feed, _dir) = orchard().await;
+        let start = || orchard.ask_before_start("codex");
+        let (tools, times) = (&orchard.tools, || lock(&tool.asked).0);
+        for asked in [1, 1] {
+            assert!(start().await.is_ok());
+            assert_eq!(times(), asked);
+        }
+        wait(tools, FRESH);
+        assert!(start().await.is_ok());
+        assert_eq!(times(), 2, "it has to say it again");
+
+        // It still thinks, and the owner may have signed in another way since.
+        wait(tools, FRESH);
+        *lock(&tool.takes) = Duration::from_millis(1500);
+        let refused = start().await.unwrap_err();
+        let why = "Codex is too slow at the moment. That can pass, so try again.";
+        assert_eq!(refused.message, why);
+        assert_eq!(tools.why_not("codex"), None, "the page still shows it");
+
+        *lock(&tool.takes) = Duration::ZERO;
+        says(&tool, "It is signed in with a key", false);
+        assert!(start().await.is_ok(), "it answered");
+        let why = "It is signed in with a key.";
+        assert_eq!(tools.why_not_start("codex").unwrap(), why);
+    }
+
+    #[tokio::test]
+    async fn a_page_hears_an_answer_that_nobody_waited_for() {
+        let (orchard, tool, feed, _dir) = orchard().await;
+        *lock(&tool.takes) = Duration::from_millis(1500);
+        let mut news = feed.listen();
+        orchard.ask_in_time("codex").await;
+        assert!(orchard.tools.why_not("codex").is_some(), "it still thinks");
+        assert!(!news.has_changed().unwrap());
+        let heard = tokio::time::timeout(Duration::from_secs(20), news.changed());
+        assert!(heard.await.is_ok());
+        assert_eq!(orchard.tools.why_not("codex"), None);
+    }
+
+    #[tokio::test]
+    async fn a_slow_tool_does_not_keep_orchard_from_stopping() {
+        let (orchard, tool, _feed, _dir) = orchard().await;
+        *lock(&tool.takes) = Duration::from_secs(5);
+        orchard.ask_tools(Ask::Often);
+        while lock(&tool.asked).1 == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let began = Instant::now();
+        assert!(orchard.close(Duration::from_secs(20)).await);
+        assert!(began.elapsed() < Duration::from_secs(3));
     }
 }
