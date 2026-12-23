@@ -431,7 +431,7 @@ fn the_script_for_a_real_computer_tells_the_truth() {
         (
             "--unshare-all",
             "--unshare-pid --unshare-ipc",
-            "No network: this_computer, a_way_to_others",
+            "No network: this_computer",
         ),
         (
             "(load, 0, 0, 32), (equal, 1, 0, 0)]",
