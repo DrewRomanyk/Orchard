@@ -459,7 +459,7 @@ export type Pack = {
   workflows: Array<Workflow>,
 };
 
-export type PartKind = "extension" | "kind" | "connector";
+export type PartKind = "extension" | "kind" | "connector" | "runner";
 
 export type Phase = {
   id: string,

@@ -13,5 +13,10 @@
     "description": "Reads incidents from the incident desk.",
     "name": "incident-desk",
     "part": "connector"
+  },
+  {
+    "description": "Reads incidents from the incident desk.",
+    "name": "incident-desk",
+    "part": "runner"
   }
 ]
