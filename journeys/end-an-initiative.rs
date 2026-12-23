@@ -951,6 +951,8 @@ const STILL: [(&str, &str); 61] = [
     ("save_account", "about an account"),
     ("know_account", "about an account"),
     ("know_plugin", "about an account"),
+    ("agreed_before", "only reads"),
+    ("confirmed_before", "only reads"),
     ("agree_to_plugin", "about an account"),
     ("confirm_account", "about an account"),
     ("choose", "about people"),

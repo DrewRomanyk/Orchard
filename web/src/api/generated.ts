@@ -801,8 +801,8 @@ export type Plugin = {
   /** What is different from what the owner agreed to before, one sentence each. */
   changed: Array<string>,
   /**
-   * Only it can end an agent that may still be working, and it does not run before the owner
-   * agrees. Show it under "Needs you".
+   * Only it can end an agent that may still be working, and Orchard cannot start it. The
+   * owner has to agree to it, or to do what `why` says. Show it under "Needs you".
    */
   holdsAgent: boolean,
   accounts: Array<PluginAccount>,

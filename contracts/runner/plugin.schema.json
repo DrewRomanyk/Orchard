@@ -16,7 +16,7 @@
       "maxItems": 16,
       "items": {
         "$ref": "#/$defs/text", "maxLength": 200,
-        "not": { "pattern": "^\\./\\.[gG][iI][tT](/|(?![\\s\\S]))" },
+        "not": { "pattern": "\\.([gG][iI][tT]|[dD][sS]_[sS][tT][oO][rR][eE])" },
         "if": { "pattern": "[/\\\\]" },
         "then": { "pattern": "^\\.(/(?!\\.{1,2}(/|(?![\\s\\S])))[^/\\\\]+)+(?![\\s\\S])" }
       }

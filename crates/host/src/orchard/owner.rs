@@ -1062,7 +1062,10 @@ impl OwnerDesk for Orchard {
         let one = self.plugin_called(plugin)?;
         let tap = tap(owner, &confirm.request_id);
         // It worked before, and only the answer was lost.
-        if self.store.was_made(tap).await? {
+        let (theirs, shown) = (&confirm.theirs, &confirm.shown);
+        let before = self.store.confirmed_before(tap, plugin, theirs, shown);
+        if let Some(before) = before.await? {
+            did(before)?;
             return Ok(self.show_plugin(one));
         }
         let offered = self.to_confirm(plugin, &confirm)?;
@@ -1075,11 +1078,17 @@ impl OwnerDesk for Orchard {
     async fn ask_tool(&self, _: &str, account: &str, _: AskTool) -> Reply<ToolAnswer> {
         let (view, at) = (self.account(account).await?, self.store.now().await?);
         let called = Instant::now();
-        self.ask_in_time(account).await;
+        let answered = match self.of_plugin(account) {
+            Some(known) => self.ask_plugin_in_time(&known.plugin, called).await,
+            None => {
+                self.ask_in_time(account).await;
+                self.tools.answered_since(account, called)
+            }
+        };
         Ok(ToolAnswer {
-            account: self.tools.show(&view),
+            account: self.show_account(&view),
             at,
-            answered: self.tools.answered_since(account, called),
+            answered,
         })
     }
 

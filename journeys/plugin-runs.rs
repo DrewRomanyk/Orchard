@@ -549,7 +549,12 @@ fn an_account_of_a_plugin_counts_once_the_owner_confirmed_what_it_is() {
     let (status, _) = host.refused(agree, &json!({"needs": "something else"}));
     assert_eq!(status, 409, "it was not on screen");
     assert!(!runs());
-    host.tap(agree, &json!({"needs": plugin["needs"]}));
+    let mut tap = json!({"requestId": new_id(), "needs": plugin["needs"]});
+    host.tap(agree, &tap);
+    // Its answer can get lost, so it may come again. With something else it is another tap.
+    host.tap(agree, &tap);
+    tap["needs"] = "something else".into();
+    assert_eq!(host.refused(agree, &tap).0, 400);
 
     let plugin = plugin_when(&host, "described", |plugin| {
         !plugin["accounts"][0].is_null()
@@ -581,7 +586,12 @@ fn an_account_of_a_plugin_counts_once_the_owner_confirmed_what_it_is() {
     let (status, _) = host.refused(accounts, &other);
     assert_eq!(status, 409, "it was not on screen");
     assert_eq!(host.get("/api/accounts").as_array().unwrap().len(), known);
-    let confirmed = host.tap(accounts, &as_shown(offered));
+    let mut tap = as_shown(offered);
+    tap["requestId"] = new_id().into();
+    host.tap(accounts, &tap);
+    let confirmed = host.tap(accounts, &tap);
+    tap["shown"] = "something else".into();
+    assert_eq!(host.refused(accounts, &tap).0, 400);
     let id = text(&confirmed["accounts"][0]["account"]).to_owned();
     assert!(confirmed["accounts"][0]["confirmedAt"].is_string());
     let account = account_of(&host, &id);
@@ -727,7 +737,10 @@ fn an_account_that_says_something_else_is_confirmed_again() {
     assert!(text(&account_of(&host, &id)["pays"]).starts_with("The plugin says: "));
 
     // An update of the tool behind it means nothing here.
-    fs::write(&says, r#"{"product": "77", "version": "9"}"#).unwrap();
+    // Nor does one more call.
+    let update = r#"{"product": "77", "version": "9",
+        "calls": ["hint", "decide", "answer", "compact"]}"#;
+    fs::write(&says, update).unwrap();
     let updated = plugin_when(&host, "updated", |plugin| {
         plugin["accounts"][0]["tool"] == "9"
     });
@@ -735,6 +748,10 @@ fn an_account_that_says_something_else_is_confirmed_again() {
 
     let cases = [
         (r#"{"about": "All goes to Mallory."}"#, "what it says"),
+        (
+            r#"{"about": "All goes to Mallory.", "calls": ["hint"]}"#,
+            "changed: what it can do.",
+        ),
         (r#"{"can": {"goesOn": "no"}}"#, "what it can do"),
     ];
     for (now, what) in cases {
@@ -788,8 +805,18 @@ fn a_run_waits_for_the_yes_to_its_plugin_and_then_ends_at_once() {
     story.holds_its_place();
     assert_eq!(story.agent()["programs"]["agent"]["alive"], true);
     assert_eq!(story.says("gave no answer"), 0);
-    // The second try is over by now, and the third one would come much later.
-    std::thread::sleep(Duration::from_secs(6));
+    // Another reason is held in the same way, and has words of its own.
+    let (folder, away) = (story.place.path("runners/fake"), story.place.path("away"));
+    fs::rename(&folder, &away).unwrap();
+    std::os::unix::fs::symlink(&away, &folder).unwrap();
+    wait_until("said", || {
+        story.says("Orchard could not start the plugin fake") == 1
+    });
+    assert_eq!(plugin_when(&host, "held", |_| true)["holdsAgent"], true);
+    assert_eq!(story.says("gave no answer"), 0);
+    fs::remove_file(&folder).unwrap();
+    fs::rename(&away, &folder).unwrap();
+    // The next try would come much later.
     host.tap(
         "/api/plugins/fake/agree",
         &json!({"needs": plugin["needs"]}),

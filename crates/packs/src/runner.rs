@@ -9,7 +9,7 @@ use crate::{
     Checked, Invalid, Loaded, check_format, check_line, check_list, check_name, check_version,
     ensure,
     extension::{check_command, command},
-    files::Folder,
+    files::{FINDER, Folder, GIT},
     load_all, object_of_this_format,
     run::search_path,
 };
@@ -116,6 +116,14 @@ impl RunnerPlugin {
     }
 }
 
+/// Whether it could name something that [`RunnerPlugin::files`] leaves out, wherever that stands.
+fn names_left_out(part: &str) -> bool {
+    let part = part.to_ascii_lowercase();
+    [GIT, FINDER]
+        .iter()
+        .any(|out| part.contains(&out.to_ascii_lowercase()))
+}
+
 fn check(file: &RunnerFile) -> Checked {
     check_format(file.format)?;
     check_name("name", &file.name)?;
@@ -123,16 +131,9 @@ fn check(file: &RunnerFile) -> Checked {
     check_line("description", &file.description, 1024)?;
     check_command(&file.command)?;
     file.sign_in.as_deref().map_or(Ok(()), check_command)?;
-    // The only files that [`RunnerPlugin::files`] leaves out.
     let mut parts = file.command.iter().chain(file.sign_in.iter().flatten());
-    let of_git = |part: &String| {
-        let first = part
-            .strip_prefix("./")
-            .and_then(|part| part.split('/').next());
-        first.is_some_and(|first| first.eq_ignore_ascii_case(".git"))
-    };
-    ensure(!parts.any(of_git), || {
-        "command and signIn may not name what Git keeps in .git".into()
+    ensure(!parts.any(|part| names_left_out(part)), || {
+        format!("command and signIn may not name {GIT} or {FINDER}")
     })?;
     check_list("environment", &file.environment, 16)?;
     let allowed = |b: u8| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_';

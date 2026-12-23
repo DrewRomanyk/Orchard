@@ -2,6 +2,7 @@
 //! that the owner confirmed. A plugin's own words are never taken for Orchard's.
 
 use std::{
+    collections::BTreeSet,
     ffi::{OsStr, OsString},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
@@ -380,6 +381,10 @@ impl Orchard {
                     };
                     let now = one.found();
                     let is_other = (was.0.needs, was.1) != (now.0.needs, now.1);
+                    if is_other {
+                        // A run of it may wait until it can be started again.
+                        orchard.plugins.look_again();
+                    }
                     if one.hears(answer) || is_other {
                         orchard.everything_changed();
                     }
@@ -389,6 +394,20 @@ impl Orchard {
         for one in asking {
             let _ = one.await;
         }
+    }
+
+    /// Asks one plugin now, also if that was done a moment ago, and waits as long as a page does.
+    /// Returns whether it said anything since `called`.
+    pub(super) async fn ask_plugin_in_time(&self, id: &str, called: Instant) -> bool {
+        let Ok(one) = self.plugin_called(id).cloned() else {
+            return false;
+        };
+        lock(&one.told).asked = None;
+        let asked = self.spawn(|orchard| async move { orchard.ask_plugins().await });
+        let _ = tokio::time::timeout(super::PATIENCE, asked).await;
+        // While it is asked, this is a moment to come.
+        let asked = lock(&one.told).asked;
+        asked.is_some_and(|asked| (called..=Instant::now()).contains(&asked))
     }
 
     /// `None` if Orchard closes.
@@ -482,8 +501,8 @@ impl Orchard {
     pub(super) async fn agree(&self, tap: Tap<'_>, plugin: &str, needs: &str) -> Reply<()> {
         let one = self.plugin_called(plugin)?;
         // It worked before, and only the answer was lost.
-        if self.store.was_made(tap).await? {
-            return Ok(());
+        if let Some(before) = self.store.agreed_before(tap, plugin, needs).await? {
+            return super::owner::did(before).map(drop);
         }
         let looked = one.clone();
         let _ = blocking(move || looked.look()).await?;
@@ -495,7 +514,7 @@ impl Orchard {
         if hash(&now) != needs {
             return Err(super::owner::outdated("This plugin changed meanwhile."));
         }
-        super::owner::did(self.store.agree_to_plugin(tap, plugin, &now).await?)?;
+        super::owner::did(self.store.agree_to_plugin(tap, plugin, &now, needs).await?)?;
         let place = one.folder.to_string_lossy();
         let known = self.store.know_plugin(SPACE, &one.name, &place).await?;
         *lock(&one.agreed) = known.agreed.zip(known.agreed_at);
@@ -532,6 +551,7 @@ impl Orchard {
             kind,
             pays: word(&account.pays),
             reach: word(&account.reach),
+            sent: shown.shown,
             shown: Facts::of(&told, account).text(),
         })
     }
@@ -548,9 +568,17 @@ impl Orchard {
     }
 
     /// `None` if Orchard starts this account's tool itself.
-    fn of_plugin(&self, account: &str) -> Option<PluginAccount> {
+    pub(super) fn of_plugin(&self, account: &str) -> Option<PluginAccount> {
         let known = lock(&self.confirmed);
         known.iter().find(|one| one.account == account).cloned()
+    }
+
+    /// Why no worker can start on this account now.
+    pub(super) fn why_not_start(&self, account: &str) -> Option<String> {
+        match self.of_plugin(account) {
+            Some(known) => self.why_no_plugin(&known),
+            None => self.tools.why_not_start(account),
+        }
     }
 
     /// Why this account cannot be used now, in plain words.
@@ -645,6 +673,8 @@ pub(super) struct ToConfirm {
     pays: String,
     reach: String,
     shown: String,
+    /// What the page sent for that.
+    sent: String,
 }
 
 impl ToConfirm {
@@ -657,6 +687,7 @@ impl ToConfirm {
             pays: &self.pays,
             reach: &self.reach,
             shown: &self.shown,
+            sent: &self.sent,
         }
     }
 }
@@ -692,6 +723,8 @@ struct Facts {
     reach: String,
     about: String,
     can: serde_json::Value,
+    /// What it takes beside the calls that every plugin takes.
+    calls: BTreeSet<String>,
 }
 
 impl Facts {
@@ -703,6 +736,7 @@ impl Facts {
             reach: word(&account.reach),
             about: account.about.to_string(),
             can: serde_json::to_value(account.can).unwrap_or_default(),
+            calls: account.calls.iter().map(|call| (**call).into()).collect(),
         }
     }
 
@@ -713,26 +747,24 @@ impl Facts {
 
     /// What is different from what the owner confirmed.
     fn changed(&self, confirmed: &str) -> Option<String> {
-        if self.text() == confirmed {
-            return None;
-        }
         let before = serde_json::from_str::<Self>(confirmed).ok();
         let what = before.map(|before| {
+            // One more call takes nothing from what they confirmed.
+            let fewer = !before.calls.is_subset(&self.calls);
             let all = [
                 ("its name", before.name != self.name),
                 ("its product", before.product != self.product),
                 ("who pays", before.pays != self.pays),
                 ("what it reaches", before.reach != self.reach),
                 ("what it says about itself", before.about != self.about),
-                ("what it can do", before.can != self.can),
+                ("what it can do", before.can != self.can || fewer),
             ];
             let all = all.into_iter().filter(|(_, is_other)| *is_other);
             all.map(|(what, _)| what).collect::<Vec<_>>().join(", ")
         });
         let what = what.unwrap_or_else(|| "something".into());
-        Some(format!(
-            "Since you confirmed this account, this has changed: {what}."
-        ))
+        (!what.is_empty())
+            .then(|| format!("Since you confirmed this account, this has changed: {what}."))
     }
 }
 
