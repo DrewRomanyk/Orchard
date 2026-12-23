@@ -4,14 +4,16 @@ import { App } from "./app.tsx";
 import { Pages } from "./routes.tsx";
 import { openAddress } from "./ui/route.ts";
 import { openSettings } from "./ui/settings.ts";
+import { openWindow } from "./ui/window.ts";
 import "./app.css";
 
 openSettings();
+openWindow();
 const code = openAddress((later) => {
   if (host.status().phase.kind === "signed_in") void host.useUp(later);
   else void host.signIn(later);
 });
-const host = new Host({ tabs: new BroadcastChannel("orchard") });
+const host = new Host({ tabs: new BroadcastChannel("orchard"), renew: () => location.reload() });
 void host.open(code);
 addEventListener("beforeunload", (event) => {
   if (host.hasDrafts()) event.preventDefault();

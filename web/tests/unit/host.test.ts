@@ -238,7 +238,7 @@ test("nothing is sent or kept while offline", async () => {
   assert.equal(wire.posts().length, 0);
 });
 
-test("losing the session clears everything", async () => {
+test("losing the session clears everything but what the owner is writing", async () => {
   const { wire, host } = await open();
   host.watch(THING);
   host.setDraft("note", "private");
@@ -246,9 +246,9 @@ test("losing the session clears everything", async () => {
   wire.signedOut = true;
   wire.streams[0]!.send('data: {"tasks":[],"projects":[]}\n\n');
   await settle();
-  assert.deepEqual(host.status().phase, { kind: "signed_out", ended: true });
+  assert.deepEqual(host.status().phase, { kind: "signed_out", ended: "itself" });
   assert.equal(host.peek(THING).value, undefined);
-  assert.equal(host.hasDrafts(), false);
+  assert.equal(host.draft("note"), "private");
   const streams = wire.streams.length;
   await settle();
   assert.equal(wire.streams.length, streams, "it stops following events");
@@ -388,11 +388,50 @@ test("a new session behind this one's back takes nothing over", async () => {
   await settle();
   const second = host.status().phase;
   assert.ok(first.kind === "signed_in" && second.kind === "signed_in" && first.session !== second.session);
-  assert.equal(host.hasDrafts(), false);
+  assert.equal(host.draft("note"), "private", "it is the same owner");
   assert.equal(host.peek(THING).value, undefined);
   assert.equal(wire.streams.at(-1)!.cursor, undefined, "it starts from the beginning");
   await host.change("/api/act", {});
   assert.equal(wire.posts().at(-1)!.headers["x-orchard-csrf"], "another");
+});
+
+for (const how of ["signs in here", "signs in in another tab", "is signed in before this page hears"] as const) {
+  test(`when the session ended by itself and the owner ${how}, the page is loaded again, once`, async () => {
+    const tabs = tab();
+    let renewed = 0;
+    const { wire, host } = await open({ tabs, renew: () => void renewed++ });
+    assert.equal(renewed, 0, "a page that was just loaded is new");
+    if (how !== "is signed in before this page hears") {
+      wire.signedOut = true;
+      wire.streams[0]!.drop();
+      await settle();
+      await settle();
+      assert.equal(host.status().phase.kind, "signed_out");
+    }
+    wire.signedOut = false;
+    wire.csrf = "another";
+    if (how === "signs in here") await host.signIn("code");
+    else if (how === "signs in in another tab") tabs.onmessage!({ data: "began" } as MessageEvent);
+    else wire.streams[0]!.drop();
+    await settle();
+    await settle();
+    assert.equal(renewed, 1);
+  });
+}
+
+test("the page waits with loading again while the owner is writing, and says so", async () => {
+  let renewed = 0;
+  const { wire, host } = await open({ renew: () => void renewed++ });
+  assert.equal(host.status().old, undefined);
+  host.setDraft("note", "half a sen");
+  wire.csrf = "another";
+  wire.streams[0]!.drop();
+  await settle();
+  await settle();
+  assert.equal(renewed, 0);
+  assert.equal(host.status().online, true);
+  assert.equal(host.status().old, true);
+  assert.equal(host.draft("note"), "half a sen");
 });
 
 test("signing out here ends the session in every tab", async () => {
