@@ -1,6 +1,6 @@
 # 008 · The contract between Orchard and what runs agents
 
-Proposed, not accepted. It fills in the sketch in [decision 006](006-who-runs-agents.md). The contract is in [contracts/runner](../../contracts/runner/README.md). Nothing uses it yet. Tracked in [issue 3](https://github.com/DrewRomanyk/Orchard/issues/3). Different models reviewed it, and then its types in Rust. [The last part](#what-the-reviews-changed) says what each addition buys.
+Proposed, not accepted. It fills in the sketch in [decision 006](006-who-runs-agents.md). The contract is in [contracts/runner](../../contracts/runner/README.md). The Host ends runs through it, and starts none yet. Tracked in [issue 3](https://github.com/DrewRomanyk/Orchard/issues/3). Different models reviewed it, and then its types in Rust. [The last part](#what-the-reviews-changed) says what each addition buys.
 
 ## What changed from the sketch
 
@@ -31,7 +31,7 @@ Proposed, not accepted. It fills in the sketch in [decision 006](006-who-runs-ag
 | It dies | The next one knows | What it does |
 |---|---|---|
 | Before it stored that it calls `go` | That no agent can have started | It calls `stop` to clear up, and settles the run as lost without waiting for `nothing` |
-| Around `go`, or while the agent works | The run, and its notes in `files` | It looks for the last lines, then stops |
+| Around `go`, or while the agent works | The run, and its notes in `files` | It stops first, so that no agent works on without Orchard. Then it asks for the last lines for up to 30 seconds. The runner keeps what was `sent` until then. |
 | While it stops | The same, with what the runner found so far | It calls `stop` until the answer lets it go on |
 | After that | The store's own record | Edits and folder, as today |
 
@@ -66,7 +66,7 @@ A runner can say `over` while the agent's last call to `finish_phase` is still o
 2. Three waits begin, each with a limit of its own:
    - **Calls on their way** get about 5 seconds to arrive. Then the token takes no new ones.
    - **Calls that arrived** are finished, however long the save is. The bridge gives an answer 5 minutes today, and that stays.
-   - **The last lines** get about 30 seconds. After that the Host records that lines are missing, keeps what it has, and lets the runner keep the rest.
+   - **The last lines** get about 30 seconds and 4 MB. After either the Host records that lines are missing, keeps what it has, and lets the runner keep the rest. If the agent works again meanwhile, the end does not count, and the Host goes back to `stop`.
 3. Then it records the end in one transaction. The first lasting end counts: a result, a request for help, a stop by the owner, or the runner's word. Whatever comes later is refused and logged.
 
 If the Host cannot store lines, it does not move `after` on. The 30 seconds in which an agent may go on talking after it handed in stay as they are.
@@ -162,10 +162,10 @@ The owner wants T3 Code to run the agents soon. So the Lead moved a run through 
 |---|---|---|
 | a | The bridge, the manifest and its loader, with the fake as the first plugin. **Done.** | |
 | b | The store has a table for runs of a plugin: identity, plugin, "`go` was recorded" and the last confirmed line. A run without a row is one of the built-in runner, so no old row changes. **Done.** | |
-| c | The Host ends, stops and repairs such a run through the contract | b |
+| c | The Host ends, stops and repairs such a run through the contract. Nobody accepts `detached` yet, so such a run keeps its place until f. **Done.** | |
 | d | The Host loads plugins and offers their accounts, which the owner confirms. It makes each plugin's folder for good, and the owner can start its sign-in from the page. It asks the folder with the program again before each call, and keeps workers from writing there. It still starts no run. | a |
 | e | The Host starts such a run and follows it, with the time limit of a built-in one. A product may wait for good for something that the agent left running, and the owner sees what it waits for. First whole run, with the fake. | c, d |
-| f | The owner accepts `detached` once, on the Accounts page | c |
+| f | The owner accepts `detached` once, on the Accounts page | |
 | g | [The plugin for T3 Code](../../runners/t3-code/README.md). **Written,** tried with a stand-in agent only. | a |
 
 For a while there are two ways to follow a run. But each question has one place that answers it for both:
