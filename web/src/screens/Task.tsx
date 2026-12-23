@@ -114,10 +114,10 @@ function Loaded({ task, project, accounts, params }: {
           if (!tab) opener.current = null;
           open(next);
         }}>
-          <div className="flex items-end gap-2 border-b border-border font-sans">
+          <div className="flex min-h-9.5 items-end gap-2 border-b border-border font-sans">
             <TaskTabs chosen={tab} />
             {wide && !beside && (
-              <Button id="open-beside" variant="ghost" size="icon" className="mb-1" aria-label="Open something beside the task"
+              <Button id="open-beside" variant="ghost" size="icon" className="mb-0.5" aria-label="Open something beside the task"
                 onClick={() => show(([usual(phase), "design", "changes"] as const).find((one) => one !== tab)!)}><SidePanel /></Button>
             )}
           </div>
