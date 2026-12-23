@@ -286,7 +286,12 @@ fn a_program_that_fails_gave_no_answer() {
     died("kill -9 $$", "9");
     died("true", "without an answer");
     // Only the end of what it said, and nothing that steers a terminal.
-    died("printf 'a%5000s\\033[2J' end >&2; exit 1", "end[2J");
+    died("printf 'a%5000s\\033[2J' end >&2; exit 1", "last-error.txt");
+    let kept = std::fs::read_to_string(shell.file("data/last-error.txt")).unwrap();
+    assert!(
+        kept.starts_with(' ') && kept.ends_with("end[2J"),
+        "{kept:?}"
+    );
     let mut nowhere = shell.bridge("");
     nowhere.command = vec![shell.file("missing").into()];
     let told = nowhere.describe(&soon());
