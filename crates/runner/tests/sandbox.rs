@@ -349,6 +349,24 @@ fn other_programs_are_out_of_reach() {
     }
 }
 
+/// It would write its files through the link, and compare a path that is not where it seems.
+#[test]
+fn no_sandbox_is_tried_with_a_link_to_the_private_folder() {
+    let room = Room::new();
+    let root = room.desk.root();
+    let real = root.join("elsewhere/private");
+    fs::create_dir_all(&real).unwrap();
+    symlink(&real, root.join("link")).unwrap();
+    symlink(root.join("elsewhere"), root.join("on-the-way")).unwrap();
+    for link in ["link", "on-the-way/private"] {
+        let tried = Sandbox::try_out(&root.join(link));
+        let why = tried.map(|_| ()).unwrap_err().to_string();
+        assert!(why.contains("leads elsewhere"), "{link}: {why}");
+    }
+    assert_eq!(fs::read_dir(&real).unwrap().count(), 0);
+    Sandbox::try_out(&real).unwrap();
+}
+
 /// What is compared and closed would be the link, and not the folder behind it.
 #[test]
 fn a_link_in_place_of_a_folder_is_refused() {
@@ -363,8 +381,10 @@ fn a_link_in_place_of_a_folder_is_refused() {
             symlink(&folder, &link).unwrap();
             *folder = link;
         } else {
-            symlink(room.private(), &link).unwrap();
-            changed.sandbox = Sandbox::try_out(&link).unwrap();
+            // It was real when the sandbox was tried.
+            let moved = room.desk.root().join("moved");
+            fs::rename(room.private(), &moved).unwrap();
+            symlink(&moved, room.private()).unwrap();
         }
         let why = wrapped(&changed, "/bin/ls", &[]).unwrap_err().to_string();
         assert!(why.contains("leads elsewhere"), "{which}: {why}");

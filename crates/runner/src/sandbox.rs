@@ -44,6 +44,8 @@ impl Sandbox {
     /// work. Checks never run without it. `private` is Orchard's private folder, which no check
     /// can read.
     pub fn try_out(private: &Path) -> Result<Self> {
+        // Before anything is written there or compared with it.
+        real(private)?;
         system::try_out(private)
     }
 }
