@@ -5,13 +5,16 @@ use std::{
     collections::BTreeSet,
     env,
     ffi::OsStr,
-    fs, io,
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    fs,
+    os::{
+        fd::AsRawFd,
+        unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    },
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
-use super::{CheckRoom, Sandbox, filter::filter};
+use super::{CheckRoom, Sandbox, filter::filter, leads_elsewhere};
 use crate::{
     error::{Result, refused},
     group::spawning,
@@ -65,7 +68,7 @@ const DEVICES: [&str; 5] = [
 ];
 
 /// What this system allows. Every promise but the one in [`OTHERS_SHOW`] holds in all of them.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Way {
     /// As on a real computer.
     Whole,
@@ -78,19 +81,21 @@ enum Way {
 
 const OTHERS_SHOW: &str = "This container does not let a check have a process list of its own. So \
     this check could read the names and the command lines of all programs in the container, with \
-    any password in them. It could not stop them or read their memory, variables or files. To \
-    close this, start the container with --security-opt unmask=ALL, and where that is not enough \
-    also with --security-opt label=disable.";
+    any password in them. It could also list the container's network connections, sockets and \
+    mounted folders. It could not stop the programs, connect to them or read their memory, \
+    variables or files. To close this, start the container with --security-opt unmask=ALL, and \
+    where that is not enough also with --security-opt label=disable.";
 
-pub(super) fn try_out(private: &Path) -> Result<Sandbox> {
-    let (program, way) = found(private)?;
-    let notice = (way != Way::Whole).then_some(OTHERS_SHOW);
-    Ok(Sandbox { program, notice })
+/// How the room was built that worked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct How {
+    way: Way,
+    written: Written,
 }
 
-/// The bubblewrap to use and what it can do here. Each one builds an empty room and starts a
-/// program in it, because no setting and no file says whether that works.
-fn found(private: &Path) -> Result<(PathBuf, Way)> {
+/// Builds an empty room with each bubblewrap and starts a program in it, because no setting and no
+/// file says whether that works.
+pub(super) fn try_out(private: &Path) -> Result<Sandbox> {
     let written = Written::to(private)?;
     let path = env::var_os("PATH").unwrap_or_default();
     let all = candidates(&path, private);
@@ -115,7 +120,12 @@ fn found(private: &Path) -> Result<(PathBuf, Way)> {
                 .stderr(Stdio::piped());
             let output = spawning(&mut command)?.wait_with_output()?;
             if output.status.success() {
-                return Ok((bwrap.clone(), way));
+                return Ok(Sandbox {
+                    program: bwrap.clone(),
+                    notice: (way != Way::Whole).then_some(OTHERS_SHOW),
+                    private: private.into(),
+                    how: How { way, written },
+                });
             }
             said.get_or_insert(output.stderr);
         }
@@ -126,34 +136,36 @@ fn found(private: &Path) -> Result<(PathBuf, Way)> {
     }))
 }
 
-/// Every bubblewrap on the owner's path, and the one of the system. None that a worker or a check
-/// could have put there: not in Orchard's own folders, in a repository, or where anyone may write.
+/// The bubblewrap of the system, and every other one on the owner's path that is not in danger.
 fn candidates(path: &OsStr, private: &Path) -> Vec<PathBuf> {
-    let home = env::home_dir().and_then(|home| fs::canonicalize(home).ok());
-    let safe = |program: &PathBuf| {
-        let ours = private.parent().unwrap_or(private);
-        let anyone = |path: &Path| {
-            fs::metadata(path).map_or(true, |facts| facts.permissions().mode() & 0o002 != 0)
-        };
-        let above = || program.ancestors().skip(1);
-        let project = |folder: &Path| folder.join(".git").exists();
-        program.is_file()
-            && !program.starts_with(ours)
-            && !program.ancestors().any(anyone)
-            // The home folder itself may be a repository of the owner's settings.
-            && !above().filter(|at| Some(*at) != home.as_deref()).any(project)
-    };
     let folders = env::split_paths(path).filter(|folder| folder.is_absolute());
     let mut all: Vec<PathBuf> = Vec::new();
-    for folder in folders.chain(["/usr/bin".into()]) {
+    for folder in ["/usr/bin".into()].into_iter().chain(folders) {
         if let Ok(program) = fs::canonicalize(folder.join("bwrap"))
+            && program.is_file()
             && !all.contains(&program)
-            && safe(&program)
+            && !dangers(&program, private).contains(&true)
         {
             all.push(program);
         }
     }
     all
+}
+
+/// Whether a worker or a check could have put a program there: into Orchard's own folders, into a
+/// repository, or where anyone may write.
+fn dangers(program: &Path, private: &Path) -> [bool; 3] {
+    let home = env::home_dir().and_then(|home| fs::canonicalize(home).ok());
+    let ours = private.parent().unwrap_or(private);
+    // The home folder itself may be a repository of the owner's settings.
+    let mut above = program.ancestors().skip(1);
+    let project = above.any(|folder| {
+        Some(folder) != home.as_deref() && fs::symlink_metadata(folder.join(".git")).is_ok()
+    });
+    let anyone = program.ancestors().any(|path| {
+        fs::metadata(path).map_or(true, |facts| facts.permissions().mode() & 0o002 != 0)
+    });
+    [program.starts_with(ours), project, anyone]
 }
 
 const NO_BWRAP: &str = "Checks cannot run: Orchard found no bubblewrap, which keeps them away from \
@@ -205,22 +217,26 @@ pub(super) fn command(
     args: &[String],
     leashed: bool,
 ) -> Result<(PathBuf, Vec<String>)> {
-    let (bwrap, way) = found(&room.private)?;
+    let Sandbox {
+        program: bwrap,
+        how,
+        ..
+    } = &room.sandbox;
+    let How { way, written } = how;
     let script = if leashed {
         OPEN_FILTER_AND_STAY
     } else {
         OPEN_FILTER
     };
     let mut all: Vec<PathBuf> = ["-c", script, "sh"].map(Into::into).into();
-    let written = Written::to(&room.private)?;
-    all.extend([written.filter, bwrap]);
+    all.extend([written.filter.clone(), bwrap.clone()]);
     all.extend(flags().map(Into::into));
     if leashed {
         all.push("--as-pid-1".into());
     }
-    all.extend(system(way, &written.hosts));
-    all.extend(room.folders(way)?);
-    all.extend(ending(way).map(Into::into));
+    all.extend(system(*way, &written.hosts));
+    all.extend(room.folders(*way));
+    all.extend(ending(*way).map(Into::into));
     all.extend(["--chdir".into(), room.copy.clone()]);
     all.extend(["--".into(), program.into()]);
     let text = |path: PathBuf| path.into_os_string().into_string();
@@ -244,17 +260,17 @@ fn flags() -> impl Iterator<Item = &'static str> {
 /// What is the same for every check.
 fn system(way: Way, hosts: &Path) -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> = Vec::new();
-    let mut add = |words: &[&str]| all.extend(words.iter().map(PathBuf::from));
     for folder in SYSTEM {
-        match fs::read_link(folder) {
-            Ok(to) => add(&["--symlink", &to.to_string_lossy(), folder]),
-            Err(_) => add(&["--ro-bind-try", folder, folder]),
-        }
+        all.extend(match fs::read_link(folder) {
+            Ok(to) => ["--symlink".into(), to, folder.into()],
+            Err(_) => ["--ro-bind-try", folder, folder].map(Into::into),
+        });
     }
+    all.extend(["--ro-bind".into(), hosts.into(), "/etc/hosts".into()]);
+    let mut add = |words: &[&str]| all.extend(words.iter().map(PathBuf::from));
     for path in SETTINGS {
         add(&["--ro-bind-try", path, path]);
     }
-    add(&["--ro-bind", &hosts.to_string_lossy(), "/etc/hosts"]);
     match way {
         Way::Whole => add(&["--proc", "/proc", "--remount-ro", "/proc"]),
         _ => add(&["--ro-bind", "/proc", "/proc"]),
@@ -291,23 +307,40 @@ fn ending(way: Way) -> impl Iterator<Item = &'static str> {
     closed(way).iter().copied().chain(["/"])
 }
 
-/// Which folders the room was made of. The inner half looks again once they are in place, because
-/// something could have put a link there in between.
+/// Which files and folders the room was made of. The inner half looks again once they are in place,
+/// because something could have put a link there in between.
 pub(super) fn facts(room: &CheckRoom) -> Result<Vec<String>> {
-    let own = [&room.copy, &room.scratch, &room.output];
-    let ids: io::Result<Vec<_>> = own.into_iter().map(|path| Ok((path, id(path)?))).collect();
+    let shown = room.shown().into_iter();
+    let ids: Result<Vec<_>> = shown.map(|(_, path)| Ok((path, at(path)?))).collect();
     let text = serde_json::to_string(&ids?);
     text.map(|text| vec![text])
         .or_else(|_| refused("Every path must be plain text"))
 }
 
-pub(crate) fn id(path: &Path) -> io::Result<(u64, u64)> {
-    let facts = fs::symlink_metadata(path)?;
-    Ok((facts.dev(), facts.ino()))
+/// What is really at this path, with no link on the way. Holds it while it asks for its place, so
+/// that both answers are about the same thing.
+fn at(path: &Path) -> Result<Id> {
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH)
+        .open(path)?;
+    let place = fs::read_link(format!("/proc/self/fd/{}", held.as_raw_fd()))?;
+    if place != path {
+        return leads_elsewhere(path);
+    }
+    Ok(id(&held.metadata()?))
+}
+
+/// The disk and the number on it.
+pub(crate) type Id = (u64, u64);
+
+pub(crate) fn id(facts: &fs::Metadata) -> Id {
+    (facts.dev(), facts.ino())
 }
 
 /// What a room is made of besides the system's own files. They lie beside Orchard's, where no check
 /// can change them.
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Written {
     filter: PathBuf,
     /// The owner's own list can name servers of a company.
@@ -338,32 +371,31 @@ impl Written {
 }
 
 impl CheckRoom {
-    /// The folders of this room, from the outside in, so that none covers one inside it. The
-    /// check's own come after what it may read.
-    fn folders(&self, way: Way) -> Result<Vec<PathBuf>> {
+    /// The files and folders of this room, from the outside in, so that none covers one inside it.
+    /// The check's own come after what it may read.
+    fn shown(&self) -> Vec<(&'static str, &Path)> {
         let own: BTreeSet<&Path> = [&self.copy, &self.scratch, &self.output]
             .map(PathBuf::as_path)
             .into();
         let readable: BTreeSet<&Path> = self.readable.iter().map(PathBuf::as_path).collect();
-        for path in own.iter().chain(&readable) {
-            super::real(path)?;
-        }
-        let readable = readable.iter().filter(|p| !p.starts_with(&self.private));
-        let shown: Vec<_> = readable
-            .map(|path| ("--ro-bind", *path))
-            .chain(own.iter().map(|path| ("--bind", *path)))
-            .collect();
+        readable
+            .into_iter()
+            .filter(|path| !path.starts_with(&self.sandbox.private))
+            .map(|path| ("--ro-bind", path))
+            .chain(own.into_iter().map(|path| ("--bind", path)))
+            .collect()
+    }
+
+    fn folders(&self, way: Way) -> Vec<PathBuf> {
+        let private = &self.sandbox.private;
+        let shown = self.shown();
         let mut all: Vec<PathBuf> = Vec::new();
         let mut empty: Vec<PathBuf> = Vec::new();
         // Closed although the folder around them is part of the system.
-        let home = env::home_dir().and_then(|home| fs::canonicalize(home).ok());
-        let cargo = env::var_os("CARGO_HOME").and_then(|path| fs::canonicalize(path).ok());
-        for closed in SERVERS
-            .map(PathBuf::from)
-            .into_iter()
-            .chain(home)
-            .chain(cargo)
-        {
+        let servers = SERVERS.map(PathBuf::from).into_iter();
+        let closed = servers.chain(env::home_dir());
+        let closed = closed.chain(env::var_os("CARGO_HOME").map(Into::into));
+        for closed in closed.filter_map(|path| fs::canonicalize(path).ok()) {
             if closed.starts_with("/usr") && closed.is_dir() {
                 all.extend(["--perms", "0111", "--tmpfs"].map(Into::into));
                 all.push(closed.clone());
@@ -382,18 +414,16 @@ impl CheckRoom {
         for (how, path) in &shown {
             all.extend([PathBuf::from(how), path.into(), path.into()]);
         }
-        if shown.iter().any(|(_, path)| self.private.starts_with(path))
-            || self.private.starts_with("/usr")
-        {
+        if shown.iter().any(|(_, path)| private.starts_with(path)) || private.starts_with("/usr") {
             all.extend(["--perms", "0000", "--tmpfs"].map(Into::into));
-            all.push(self.private.clone());
-            empty.push(self.private.clone());
+            all.push(private.clone());
+            empty.push(private.clone());
         }
         if way != Way::TheirListAndOpenMemory {
             let empty = empty.into_iter();
             all.extend(empty.flat_map(|path| ["--remount-ro".into(), path]));
         }
-        Ok(all)
+        all
     }
 }
 
@@ -406,6 +436,36 @@ mod tests {
             let found = settings.iter().find(|(known, _)| *known == name)?;
             Some(format!("{}\n", found.1))
         })
+    }
+
+    /// Never by its name alone: a check could not be trusted to a program that a worker wrote.
+    #[test]
+    fn a_planted_bubblewrap_is_not_used() {
+        let place = tempfile::tempdir().unwrap();
+        let place = place.path().canonicalize().unwrap();
+        let orchard = place.join("orchard");
+        for folder in ["orchard/private", "orchard/work", "project/deep", "open"] {
+            fs::create_dir_all(place.join(folder)).unwrap();
+        }
+        // Whatever it leads to.
+        std::os::unix::fs::symlink("nowhere", place.join("project/.git")).unwrap();
+        // Temporary folders are often open to everyone themselves.
+        let open = dangers(&place.join("orchard"), Path::new("/x/y"))[2];
+        fs::set_permissions(place.join("open"), fs::Permissions::from_mode(0o777)).unwrap();
+        let mut path = std::ffi::OsString::from("work:.:");
+        for (folder, danger) in [
+            ("orchard/work", [true, false, open]),
+            ("project/deep", [false, true, open]),
+            ("open", [false, false, true]),
+        ] {
+            let program = place.join(folder).join("bwrap");
+            fs::copy("/usr/bin/true", &program).unwrap();
+            assert_eq!(dangers(&program, &orchard.join("private")), danger);
+            path.push(place.join(folder));
+            path.push(":");
+        }
+        let all = candidates(&path, &orchard.join("private"));
+        assert_eq!(all, [fs::canonicalize("/usr/bin/bwrap").unwrap()]);
     }
 
     #[test]

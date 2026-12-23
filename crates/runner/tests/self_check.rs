@@ -22,7 +22,7 @@ use std::{
 
 use orchard_runner::{
     Adapter, Assignment, Attempt, CheckRoom, Chosen, Codex, Commit, GuardCommand, McpCommand, Name,
-    Project, Repository, RunFolder, Toolbox,
+    Project, Repository, RunFolder, Sandbox, Toolbox,
 };
 use serde_json::Value;
 
@@ -133,7 +133,7 @@ impl Bench {
             copy: attempt.copy(),
             scratch: attempt.scratch(),
             output: attempt.output(),
-            private: self.private.clone(),
+            sandbox: Sandbox::try_out(&self.private).unwrap(),
             readable: tools.readable,
             loopback: false,
             path: tools.path,

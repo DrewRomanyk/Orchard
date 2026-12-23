@@ -22,10 +22,13 @@ use crate::group::spawning;
 /// macOS never gives out a higher process ID.
 const LAST_ID: i32 = 99_999;
 
-/// Copies of the memory of a crash are off on macOS, unless the owner wants them.
+pub(super) struct Held;
+
+/// The inner half sees by its parent whether this one is gone. Copies of the memory of a crash are
+/// off on macOS, unless the owner wants them.
 #[allow(clippy::unnecessary_wraps)]
-pub(super) fn prepare() -> io::Result<()> {
-    Ok(())
+pub(super) fn hold(_: &mut Command) -> io::Result<Held> {
+    Ok(Held)
 }
 
 /// `sandbox-exec` becomes the inner half.

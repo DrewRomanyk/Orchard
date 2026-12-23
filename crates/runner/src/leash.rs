@@ -112,7 +112,9 @@ fn around(file: &Path, first: bool, program: &str, args: &[String]) -> io::Resul
     let stop = Stop::new(first)?;
     // Whatever Orchard was started with, such as an open file of the owner, stays out.
     close_fds::set_fds_cloexec(3, &[]);
-    system::prepare()?;
+    // First of all, because it can refuse, and then there is nothing to write down.
+    let mut command = limited(Path::new(program), args)?;
+    let _held = system::hold(&mut command)?;
     let own = std::process::id();
     let table = Table::read()?;
     if table.group_of(own) != Some(own) {
@@ -131,7 +133,9 @@ fn around(file: &Path, first: bool, program: &str, args: &[String]) -> io::Resul
     // Before the check starts, so that a restarted Host always knows where to look.
     write(file, &record)?;
     let mut tree = Tree::new(own);
-    let mut child = spawning(&mut limited(Path::new(program), args)?)?;
+    let started = spawning(&mut command);
+    // Without a record nobody has to look for anything.
+    let mut child = started.or_else(|error| fs::remove_file(file).and(Err(error)))?;
     let mut looked = Instant::now();
     let mut status = loop {
         if let Some(status) = child.try_wait()? {

@@ -22,22 +22,27 @@ mod mac;
 #[cfg(target_os = "linux")]
 use linux as system;
 #[cfg(target_os = "linux")]
-pub(crate) use linux::id;
+pub(crate) use linux::{Id, id};
 #[cfg(not(target_os = "linux"))]
 use mac as system;
 
-/// What keeps checks apart on this computer.
+/// What keeps checks apart on this computer. There is only one that was tried, and a
+/// [`CheckRoom`] is built exactly like it. So its notice is always about the same sandbox.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sandbox {
     /// The program that builds it.
     pub program: PathBuf,
     /// What it cannot promise here. Show it with every result.
     pub notice: Option<&'static str>,
+    /// Orchard's private folder.
+    private: PathBuf,
+    how: system::How,
 }
 
 impl Sandbox {
     /// Starts a program in it, and refuses with the reason and the next step if that does not
-    /// work. Checks never run without it. `private` is Orchard's private folder.
+    /// work. Checks never run without it. `private` is Orchard's private folder, which no check
+    /// can read.
     pub fn try_out(private: &Path) -> Result<Self> {
         system::try_out(private)
     }
@@ -60,8 +65,7 @@ pub struct CheckRoom {
     pub scratch: PathBuf,
     /// Build output and caches. Only for this check: an earlier one could have put anything here.
     pub output: PathBuf,
-    /// Orchard's private folder.
-    pub private: PathBuf,
+    pub sandbox: Sandbox,
     /// The only readable folders in the owner's home, such as those of a [`crate::Toolbox`].
     pub readable: Vec<PathBuf>,
     /// Lets a check talk to servers on this computer, which tests of a server need. It can then
@@ -79,13 +83,24 @@ pub struct CheckRoom {
 
 impl CheckRoom {
     /// The command, wrapped so that it runs in this room. Start it with [`crate::Waiting`].
+    ///
+    /// **Not for a check.** On Linux only [`CheckRoom::leashed`] looks at the folders again once
+    /// they are in their place. Without it, something that exchanges one of them for a link in
+    /// between chooses what the command sees there. On macOS nothing ends what the command leaves
+    /// running.
     pub fn wrap(&self, program: &Path, args: &[String]) -> Result<Launch> {
         self.inside(program, args, false)
     }
 
     fn inside(&self, program: &Path, args: &[String], leashed: bool) -> Result<Launch> {
-        for own in [&self.copy, &self.scratch, &self.output] {
-            if own.starts_with(&self.private) || self.private.starts_with(own) {
+        let private = &self.sandbox.private;
+        let own = [&self.copy, &self.scratch, &self.output];
+        // Before anything is compared, because a link has another name than what it leads to.
+        for path in own.into_iter().chain(&self.readable).chain([private]) {
+            real(path)?;
+        }
+        for own in own {
+            if own.starts_with(private) || private.starts_with(own) {
                 return refused("A check's folders and Orchard's private folder must be apart");
             }
         }
@@ -144,8 +159,8 @@ impl CheckRoom {
         // It starts in the sandbox too, and is the only file there of its folder.
         let own = leash.program.canonicalize()?;
         room.readable.push(own.clone());
-        let mut rest = vec![text(&self.private)?];
-        rest.extend(system::facts(self)?);
+        let mut rest = vec![text(&self.sandbox.private)?];
+        rest.extend(system::facts(&room)?);
         rest.push(text(program)?);
         let args: Vec<String> = words(INSIDE, &rest, args);
         let inside = room.inside(&own, &args, true)?;
@@ -196,9 +211,13 @@ fn text(path: &Path) -> Result<String> {
 }
 
 /// A sandbox works with real paths. A link could match nothing, or lead elsewhere later.
-fn real(path: &Path) -> Result<String> {
+fn real(path: &Path) -> Result<()> {
     match fs::canonicalize(path).is_ok_and(|real| real == path) {
-        true => text(path),
-        false => refused(format!("{} is missing or leads elsewhere", path.display())),
+        true => Ok(()),
+        false => leads_elsewhere(path),
     }
+}
+
+fn leads_elsewhere<T>(path: &Path) -> Result<T> {
+    refused(format!("{} is missing or leads elsewhere", path.display()))
 }

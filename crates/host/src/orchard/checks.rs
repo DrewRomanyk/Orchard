@@ -147,7 +147,8 @@ impl Orchard {
         let flag = stop.clone();
         let ran = blocking(move || {
             // Before anything is made for a check that cannot run.
-            let notice = Sandbox::try_out(&private)?.notice;
+            let sandbox = Sandbox::try_out(&private)?;
+            let notice = sandbox.notice;
             let extension = Extension::load(&extension)
                 .map_err(|why| std::io::Error::other(why.to_string()))?;
             // Never the folders of another check, also not of an earlier try of this one.
@@ -160,7 +161,7 @@ impl Orchard {
                     copy: attempt.copy(),
                     scratch: attempt.scratch(),
                     output: attempt.output(),
-                    private,
+                    sandbox,
                     readable: tools.readable,
                     loopback: false,
                     path: tools.path,
@@ -211,7 +212,9 @@ impl Orchard {
         let private = self.places.private();
         let tried = blocking(move || Sandbox::try_out(&private)).await;
         match tried {
-            Ok(Ok(Sandbox { program, notice })) => {
+            Ok(Ok(Sandbox {
+                program, notice, ..
+            })) => {
                 let with = format!("Checks run in a sandbox made by {}", program.display());
                 notice.map_or(with.clone(), |notice| format!("{with}\n{notice}"))
             }

@@ -7,7 +7,7 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-use orchard_runner::{CheckRoom, Toolbox};
+use orchard_runner::{CheckRoom, Launch, Result, Sandbox, Toolbox};
 
 use super::Desk;
 
@@ -29,21 +29,20 @@ impl Room {
             copy: desk.root().join("check/copy"),
             scratch: make("check/scratch"),
             output: make("check/output"),
-            private: make("private"),
+            sandbox: Sandbox::try_out(&make("private")).unwrap(),
             readable: toolbox.readable,
             loopback: false,
             path: toolbox.path,
             env: toolbox.env,
         };
         desk.project.copy(&desk.base, &room.copy).unwrap();
-        fs::write(room.private.join("orchard.db"), "private").unwrap();
+        fs::write(desk.root().join("private/orchard.db"), "private").unwrap();
         fs::write(desk.root().join("outside.txt"), "outside").unwrap();
         Self { desk, room }
     }
 
     pub fn run(&self, program: &str, args: &[&str]) -> Output {
-        let args: Vec<String> = args.iter().map(|a| (*a).into()).collect();
-        let launch = self.room.wrap(Path::new(program), &args).unwrap();
+        let launch = wrapped(&self.room, program, args).unwrap();
         Command::new(launch.program)
             .args(launch.args)
             .env_clear()
@@ -61,7 +60,16 @@ impl Room {
         output.status.success()
     }
 
+    pub fn private(&self) -> PathBuf {
+        self.desk.root().join("private")
+    }
+
     pub fn outside(&self) -> PathBuf {
         self.desk.root().join("outside.txt")
     }
+}
+
+pub fn wrapped(room: &CheckRoom, program: &str, args: &[&str]) -> Result<Launch> {
+    let args: Vec<String> = args.iter().map(|arg| (*arg).into()).collect();
+    room.wrap(Path::new(program), &args)
 }

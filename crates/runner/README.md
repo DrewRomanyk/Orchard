@@ -37,7 +37,7 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 
 Nothing an agent or a check starts may write a file over 8 GB, and at most 1,000 more processes than now may run. The system counts all processes of the owner together, so this is a brake and not a wall. Linux counts every thread as one, so there it is 1,000 more threads. A container does not see what the same account runs outside it, although Linux counts that too.
 
-A lower limit that was there already stays. If it leaves too few processes for an agent, nothing starts, and the error says so.
+A lower limit that was there already stays. If it leaves too few processes for an agent or a check, nothing starts, and the error says so.
 
 A small step of the `orchard` program sets both limits for itself and then becomes the agent. A shell did this before, but each has other words for a limit, and the one of macOS made 16 GB out of the 8.
 
@@ -146,12 +146,12 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 
 ## Checks
 
-A check is code that an agent wrote, so it counts as hostile. `CheckRoom::leashed` runs it in a sandbox: `sandbox-exec` on macOS, [bubblewrap](https://github.com/containers/bubblewrap) on Linux. **Without a sandbox no check runs.** `Sandbox::try_out` builds one, starts a program in it and refuses with the reason and the next step if that fails. Every check does this again first.
+A check is code that an agent wrote, so it counts as hostile. `CheckRoom::leashed` runs it in a sandbox: `sandbox-exec` on macOS, [bubblewrap](https://github.com/containers/bubblewrap) on Linux. **Without a sandbox no check runs.** `Sandbox::try_out` builds one, starts a program in it and refuses with the reason and the next step if that fails. The Host does this once for every check, and a `CheckRoom` is built exactly as it worked. So the notice in a result is about the same sandbox as the check. `CheckRoom::wrap` is the same sandbox without a leash. Only `try_programs` uses it, for programs of the owner. On Linux it does not look again whether a folder was exchanged while the room was built.
 
 | Promise | macOS | Linux | Tests that try to break it |
 |---|---|---|---|
 | No network, also not to this computer | A rule | A network of its own, with only its own servers in it. This also closes abstract sockets. Sockets in files are not there. | `there_is_no_network` on macOS, `no_kind_of_socket_leads_out` and `a_check_can_use_its_own_server_and_no_other` on Linux |
-| Writes only in its own three folders | A rule | Everything else can only be read. The leash looks again whether the three are still the same folders. | `writes_stay_in_the_room`, `what_a_check_may_read_stays_as_it_is`, `a_folder_that_is_exchanged_meanwhile_is_noticed`, `a_check_cannot_replace_its_own_folders` |
+| Writes only in its own three folders | A rule | Everything else can only be read. The leash looks again whether these and all it may read are still the same. | `writes_stay_in_the_room`, `what_a_check_may_read_stays_as_it_is`, `a_link_in_place_of_a_folder_is_refused`, `a_readable_folder_that_becomes_a_link_shows_nothing_else`, `a_folder_that_is_exchanged_meanwhile_is_noticed`, `a_check_cannot_replace_its_own_folders` |
 | No home folder, logins or private folder, not even names or sizes | A rule for each place | Only what is named exists: programs, 21 paths in `/etc` and the given folders. No `/run`, `/var` or `/tmp`. A filter closes the keyrings. | `private_and_personal_files_cannot_be_read`, `names_outside_the_room_cannot_even_be_looked_up`, `logins_beside_tools_and_the_folders_of_programs_stay_closed`, `keyrings_and_new_rights_are_out_of_reach` |
 | No open file that Orchard was started with | The leash closes them | The same | `files_that_orchard_was_started_with_stay_out` |
 | No effect on other programs, and no look into them | Signals only inside the sandbox | Process numbers of its own, no terminal, no more rights than at the start | `other_programs_are_out_of_reach`, `the_owners_terminals_are_out_of_reach`, `a_check_can_neither_disturb_nor_look_into_another_program`, `no_program_gives_a_check_more_rights` |
@@ -168,7 +168,7 @@ A check is code that an agent wrote, so it counts as hostile. `CheckRoom::leashe
 
 ### Linux
 
-**Bubblewrap** (LGPL) stays a separate program that Orchard calls and does not ship. Orchard takes the first one that works from its own `PATH`, or `/usr/bin/bwrap`, and says at its start which one. It skips one in Orchard's folders, in a git repository, or where anyone may write, because a worker could have put it there.
+**Bubblewrap** (LGPL) stays a separate program that Orchard calls and does not ship. Orchard takes `/usr/bin/bwrap` or, if that does not work, the first one from its own `PATH` that does, and says at its start which one. It skips one in Orchard's folders, in a git repository, or where anyone may write, because a worker could have put it there.
 
 **When it cannot run,** Orchard names the cause. It never runs a command as administrator itself.
 
@@ -189,11 +189,11 @@ sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
 
 Some computers have that restriction switched off, and need nothing. Without administrator rights there is no clean way around it: the profile is for `/usr/bin/bwrap` only, and we do not borrow another program's.
 
-**In a container without a process list of its own,** which is how Podman and Docker start one, a check can read the names and command lines of all programs there, with any password in them. It cannot stop them, or read their memory, variables or open files. Orchard says so at its start and in every result. `ps` and others that look up a process by its number do not work there. `--security-opt unmask=ALL`, and with SELinux also `--security-opt label=disable`, close this, but the container itself is then kept apart less strictly. Where SELinux is on, a check can also write into the empty folders around its own. They are in memory, nobody else sees them, and they are gone with it.
+**In a container without a process list of its own,** which is how Podman and Docker start one, a check can read the names and command lines of all programs there, with any password in them. It can also list the container's network connections, the paths of its sockets, and its mounts. It cannot stop these programs, connect to them, or read their memory, variables or open files. Orchard says so at its start and in every result. `ps` and others that look up a process by its number do not work there. `--security-opt unmask=ALL`, and with SELinux also `--security-opt label=disable`, close this, but the container itself is then kept apart less strictly. Where SELinux is on, a check can also write into the empty folders around its own. They are in memory, nobody else sees them, and they are gone with it. A folder that is itself mounted read-only from outside the container cannot be shown to a check there. Bubblewrap then says so, and nothing runs.
 
 **Programs a check finds** are those in `/usr`, and the owner's Rust, mise, uv, npm, pnpm and Homebrew. Not looked for yet: `nvm`, `~/.local/bin`, `/opt`, `/snap` and Nix. `run-checks` needs Node 20, and Ubuntu 24.04 comes with 18.
 
-The filter for system calls knows Intel and ARM processors with 64 bits. On others no check runs. It allows only sockets for files, IPv4, IPv6 and the kernel's list of networks, since a network of its own does not cover others, such as `vsock` to the computer around a virtual machine. It also refuses user namespaces, `bpf`, `io_uring` and a few more that checks do not need and where the kernel often had holes.
+The filter for system calls knows Intel and ARM processors with 64 bits. On others no check runs. It allows only sockets for files, IPv4, IPv6 and the kernel's list of networks. A network of its own does not cover others, such as `vsock` to the computer around a virtual machine, or the kernel's other netlink protocols. It also refuses user namespaces, `bpf`, `io_uring` and a few more that checks do not need and where the kernel often had holes.
 
 If the owner's system sets the hard limit for core files to 0, a program without administrator rights cannot raise it to the 1 that stops a crash collector. The collector then still starts for a check that crashes, and decides itself what it keeps.
 
@@ -203,14 +203,14 @@ If the owner's system sets the hard limit for core files to 0, a program without
 
 - The *inner* one is the first process in the sandbox.
   - On macOS, the sandbox lets a process signal only others in the same sandbox, whatever group, parent, name or environment they have. So when the check ends, it tries every process ID and ends all that it can reach, twice in a row until there is none. Without a sandbox it would reach every program of the owner. So it starts nothing without two proofs: the system refuses to open Orchard's private folder, and refuses to let it signal the process around it.
-  - On Linux, it is process 1 of a room with its own process numbers. When it ends, for whatever reason, the kernel ends every other process there first. It starts nothing unless it is process 1, cannot open the private folder and finds the same three folders that Orchard made.
+  - On Linux, it is process 1 of a room with its own process numbers. When it ends, for whatever reason, the kernel ends every other process there first. It starts nothing unless it is process 1, cannot open the private folder and finds the same files and folders that Orchard chose. It also needs a pipe whose other end only the outer one has. When that end closes, the leash is gone. The kernel ends the inner one with the outer one too, but not if that was over before the inner one had begun.
 - The *outer* one keeps a record outside the sandbox, stops the check when it is asked to or when the Host is gone, and gives exit code 76 when nobody can say that nothing is left. Then there is no result, whatever the check printed.
 
 After a restart, call `Attempt::left`, then `stop` and `remove` on each, before any check starts.
 
 **What is left on macOS:** a check may end the inner process, because both are in one sandbox. It then has no result. What it detached before the outer one looked, five times a second, can go on running. It still has no network, cannot read private files, and can write only to its own folders, whose names are never used again. It can use processor time and memory until the computer restarts, and with `loopback` it can reach local servers. `stop` then says that it is not confirmed, although `left` is empty.
 
-**On Linux** nobody inside can end the inner process, and nothing outlives it. If the leash is ended by force in the few milliseconds before the inner one has started, a check could run to its end unwatched, still in its room. `stop` says that it is not confirmed there too.
+**On Linux** nothing outlives the inner process. A check can ask it to stop. Then the whole check ends, and its exit code never says that it passed. If the outer one is ended by force, the check ends with it or never starts, but nobody was left to write that down. So `stop` says that it is not confirmed there too.
 
 ### Prepared downloads
 
