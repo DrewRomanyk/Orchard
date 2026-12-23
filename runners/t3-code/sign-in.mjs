@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 
 import { isPrivate, Lasting } from "./notes.mjs";
-import { Declined, installation, server, T3 } from "./t3.mjs";
+import { Declined, installation, post, server, T3 } from "./t3.mjs";
 
 const lasting = new Lasting();
 if (!lasting.folder || !isPrivate(lasting.folder)) {
@@ -18,16 +18,16 @@ const { origin } = server(), here = installation(), resource = `${origin}/mcp`;
 const secret = () => randomBytes(32).toString("base64url");
 if (!here) throw new Error("T3 Code does not say which installation this is.");
 
-async function post(path, headers, body) {
-  const answer = await fetch(origin + path, { method: "POST", headers, body, redirect: "error" });
-  if (!answer.ok) throw new Error(`T3 Code answered ${path} with HTTP ${answer.status}.`);
-  return answer.json();
+async function ask(path, type, body) {
+  const { status, text } = await post(path, { "content-type": type }, body);
+  if (status < 200 || status > 299) throw new Error(`T3 Code answered ${path} with HTTP ${status}.`);
+  return JSON.parse(text);
 }
 
 const listener = createServer().listen(0, "127.0.0.1");
 await once(listener, "listening");
 const redirect_uri = `http://127.0.0.1:${listener.address().port}/signed-in`;
-const { client_id } = await post("/oauth/mcp/register", { "content-type": "application/json" },
+const { client_id } = await ask("/oauth/mcp/register", "application/json",
   JSON.stringify({ client_name: "Orchard", redirect_uris: [redirect_uri] }));
 
 const state = secret(), code_verifier = secret();
@@ -71,10 +71,10 @@ const [code, tell] = await new Promise((done, fail) => {
 });
 try {
   if (!code) throw new Error("It was not approved.");
-  const { access_token: token, expires_in: seconds } = await post(
-    "/oauth/mcp/token", {}, new URLSearchParams({
+  const { access_token: token, expires_in: seconds } = await ask(
+    "/oauth/mcp/token", "application/x-www-form-urlencoded", new URLSearchParams({
       grant_type: "authorization_code", code, redirect_uri, client_id, code_verifier, resource,
-    }),
+    }).toString(),
   );
   if (typeof token !== "string" || !token) throw new Error("T3 Code gave no sign-in.");
   if (!await mayWork(token)) {

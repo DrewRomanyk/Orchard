@@ -128,10 +128,15 @@ class Answers(unittest.TestCase):
         self.assertEqual(self.t3.look()["is"], "unseen")
         self.assertEqual(self.t3.ask("stop")["because"], "other")
         self.assertFalse(thread["archived"])
+        # Its own note counts only in the form in which it writes one.
+        for word in ("", "no", "2026", 1, "0000-00-00T00:00:00.000Z"):
+            thread["deleted"] = word
+            self.t3.save()
+            self.assertEqual(self.t3.look()["is"], "unseen", word)
         # Deleted for sure, and there again later: then nobody knows any more.
         self.t3 = Fake(self)
         thread = self.t3.begin()
-        thread["deleted"] = "2026-01-01T00:00:00Z"
+        thread["deleted"] = "2026-01-01T00:00:00.000Z"
         self.assertEqual(self.t3.look()["state"]["end"], {"is": "unknown"})
         thread["deleted"] = None
         self.assertEqual(self.t3.look()["is"], "unseen")
@@ -147,23 +152,54 @@ class Answers(unittest.TestCase):
         self.assertEqual(self.t3.look()["state"]["is"], "over")
 
     def test_only_a_project_in_which_nothing_ever_ran_is_taken_back(self):
+        def old():
+            """A copy from before, which T3 Code no longer writes to."""
+            self.t3.save = lambda: None
+
         def other(ran):
             made = self.t3.t3_thread_launch(self.t3.projects[0]["id"])
             thread = self.t3.thread(made["threadId"])
             if ran:
                 self.t3.run(thread, "completed")
             thread["archived"] = True
-        for change, left in (
+        def late():
+            """Somebody starts another one between two looks, and archives it."""
+            def reading(wanted, usual):
+                told = usual()
+                if told["thread"]["archived"] and len(self.t3.threads) == 1:
+                    self.t3.instead["t3_thread_list"] = lambda _, usual: (usual(), other(ran=True))[0]
+                return told
+            self.t3.instead["t3_thread_read"] = reading
+
+        def very_late():
+            def reading(wanted, usual):
+                told = usual()
+                looks.append(told["thread"]["archived"])
+                if looks.count(True) == 4:
+                    other(ran=True)
+                return told
+            looks = []
+            self.t3.instead["t3_thread_read"] = reading
+        for number, (change, left) in enumerate((
             (lambda: None, "nothing"), (lambda: other(ran=False), "nothing"),
-            (lambda: other(ran=True), "unknown"),
-            (lambda: (self.t3.home / "userdata/statev2.sqlite").unlink(), "unknown"),
-        ):
-            with self.subTest(left=left):
+            (lambda: other(ran=True), "unknown"), (lambda: file.unlink(), "unknown"), (old, "unknown"),
+            (late, "unknown"), (very_late, "unknown"),
+        )):
+            with self.subTest(number=number):
+                self.t3 = Fake(self)
+                file = self.t3.home / "userdata/statev2.sqlite"
                 self.t3.prepare()
                 change()
                 self.assertEqual(self.t3.ask("stop")["left"], left)
-                self.assertEqual(len(self.t3.projects), 0 if left == "nothing" else 1)
-                self.t3 = Fake(self)
+                self.assertNotIn("t3_project_delete", self.t3.acts())
+                self.assertEqual(self.t3.ask("go")["is"], "refused")
+                # It goes with the notes, unless something is in it that the plugin never saw.
+                other_threads = self.t3.threads[1:]
+                shutil.rmtree(self.t3.files)
+                for _ in range(2):
+                    self.t3.ask("describe")
+                self.assertEqual(len(self.t3.projects), 1 if other_threads or number in (3, 4) else 0)
+                self.assertFalse([one for one in other_threads if one["deleted"]])
 
     def test_every_page_is_read(self):
         others = [
@@ -178,7 +214,8 @@ class Answers(unittest.TestCase):
         self.assertEqual(self.t3.ask("stop")["because"], "detached")
         self.assertTrue(all(one["archived"] for one in self.t3.threads))
         # A prepare that died between making the project and noting it finds it again.
-        notes = self.t3.files / "notes.json"
+        notes, (record,) = self.t3.files / "notes.json", (self.t3.data / "projects").iterdir()
+        closed = json.loads(record.read_text())
         noted = json.loads(notes.read_text())
         kept = {name: noted[name] for name in ("run", "demands", "installation")}
         notes.write_text(json.dumps(kept))
@@ -187,6 +224,8 @@ class Answers(unittest.TestCase):
         })["is"], "prepared")
         self.assertEqual(json.loads(notes.read_text())["project"], thread["projectId"])
         # And one whose run is settled goes, wherever it is in the list.
+        closed["closed"].append(self.t3.threads[-1]["threadId"])
+        record.write_text(json.dumps(closed))
         self.t3.projects.reverse()
         for one in self.t3.threads:
             one["archived"] = True
@@ -368,13 +407,46 @@ class Answers(unittest.TestCase):
     def test_a_program_that_took_the_address_of_t3_gets_no_sign_in(self):
         note = "t3/userdata/server-runtime.json"
         said = json.loads((self.t3.folder / note).read_text())
-        for change in (
-            {"pid": self.sleeper().pid}, {"origin": said["origin"].replace("127.0.0.1", "localhost")},
-        ):
-            self.t3.write(note, {**said, **change})
-            why = self.t3.ask("describe")["accounts"][0]["ready"]["why"]
-            self.assertIn("cannot be reached for sure", why)
+        self.t3.write(note, {**said, "pid": self.sleeper().pid})
+        why = self.t3.ask("describe")["accounts"][0]["ready"]["why"]
+        self.assertIn("cannot be reached for sure", why)
         self.assertEqual(self.t3.called, [])
+
+    def test_a_program_that_takes_the_address_in_between_gets_no_sign_in(self):
+        self.t3.begin()
+        heard = self.t3.folder / "heard"
+        address = str(self.t3.server.server_port)
+
+        def taken(_, usual):
+            """T3 Code answers this once more, ends the connection, and another one listens."""
+            self.t3.server.shutdown()
+            self.t3.server.server_close()
+            self.t3.hangs_up = True
+            self.other(address, str(heard))
+            return usual()
+        self.t3.instead["t3_thread_read"] = taken
+        self.assertEqual(self.t3.look()["is"], "unseen")
+        self.assertTrue(heard.exists(), "The plugin has to come by")
+        self.assertNotIn("secret", heard.read_text())
+
+    def other(self, *args):
+        """Writes down whatever it hears."""
+        words = """if True:
+            import socket, sys
+            port, heard = int(sys.argv[1]), open(sys.argv[2], "a", buffering=1)
+            with socket.create_server(("127.0.0.1", port)) as server:
+                print(flush=True)
+                while True:
+                    one, _ = server.accept()
+                    one.settimeout(3)
+                    heard.write("somebody came. ")
+                    try:
+                        heard.write(one.recv(65536).decode())
+                    except OSError:
+                        pass
+                    one.close()
+        """
+        return self.program(sys.executable, "-c", words, *args)
 
     def test_a_broken_file_stops_only_what_it_is_about(self):
         for broken in ("{", "null", "[]", "5", '{"files": 5}'):
@@ -395,8 +467,11 @@ class Answers(unittest.TestCase):
     # Which programs end.
 
     def sleeper(self, *args, **env):
+        words = "import time; print(flush=True); time.sleep(60)"
+        return self.program(sys.executable, "-c", words, *args, **env)
+
+    def program(self, *words, **env):
         path = {"PATH": os.environ["PATH"]}
-        words = [sys.executable, "-c", "import time; print(flush=True); time.sleep(60)", *args]
         program = subprocess.Popen(words, env={**path, **env}, stdout=subprocess.PIPE)
         self.addCleanup(program.stdout.close)
         self.addCleanup(program.wait)

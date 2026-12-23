@@ -57,9 +57,11 @@ class Fake:
             (self.folder / name).mkdir(parents=True)
         self.data.mkdir(mode=0o700)
         self.projects, self.threads, self.called, self.instead = [], [], [], {}
+        self.hangs_up = False
         with contextlib.closing(sqlite3.connect(self.home / "userdata/statev2.sqlite")) as data:
-            data.execute(f"CREATE TABLE {TABLE} (thread_id PRIMARY KEY, project_id, deleted_at)")
-        server = ThreadingHTTPServer(("127.0.0.1", 0), self.handler())
+            data.execute(f"CREATE TABLE {TABLE} (thread_id PRIMARY KEY, project_id, archived_at, deleted_at)")
+        self.server = server = ThreadingHTTPServer(("127.0.0.1", 0), self.handler())
+        server.daemon_threads = True  # A connection that is kept would hold up the end.
         threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
         case.addCleanup(server.server_close)
         case.addCleanup(server.shutdown)
@@ -87,6 +89,12 @@ class Fake:
 
     def handler(fake):  # noqa: N805
         class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"  # T3 Code keeps a connection, too.
+
+            def handle(self):
+                with contextlib.suppress(ConnectionResetError):  # The plugin ended.
+                    super().handle()
+
             def do_POST(self):  # noqa: N802
                 asked = json.loads(self.rfile.read(int(self.headers["content-length"])))
                 result = {}
@@ -95,6 +103,9 @@ class Fake:
                 told = json.dumps({"jsonrpc": "2.0", "id": asked.get("id"), "result": result})
                 with contextlib.suppress(BrokenPipeError):  # The plugin had enough.
                     self.send_response(200)
+                    self.send_header("content-length", str(len(told.encode())))
+                    if fake.hangs_up:
+                        self.send_header("connection", "close")
                     self.end_headers()
                     self.wfile.write(told.encode())
 
@@ -115,10 +126,15 @@ class Fake:
         file = self.home / "userdata/statev2.sqlite"
         if not file.exists():
             return  # A test took it away.
-        rows = [(one["threadId"], one["projectId"], one["deleted"]) for one in self.threads]
+        rows = [
+            (
+                one["threadId"], one["projectId"],
+                "2026-01-01T00:00:00.000Z" if one["archived"] else None, one["deleted"],
+            ) for one in self.threads
+        ]
         data = sqlite3.connect(file)
         with contextlib.closing(data), data:
-            data.executemany(f"INSERT OR REPLACE INTO {TABLE} VALUES (?, ?, ?)", rows)
+            data.executemany(f"INSERT OR REPLACE INTO {TABLE} VALUES (?, ?, ?, ?)", rows)
 
     def say(self, tool, wanted):
         usual = lambda: getattr(self, tool, lambda **_: {})(**wanted)  # noqa: E731
@@ -162,7 +178,7 @@ class Fake:
         if inside and not force:
             raise Refused("invalid_request", "The project is not empty.")
         for one in inside:
-            one["deleted"] = "2026-01-01T00:00:00Z"
+            one["deleted"] = "2026-01-01T00:00:00.000Z"
         self.projects = [one for one in self.projects if one["id"] != projectId]
         return {}
 

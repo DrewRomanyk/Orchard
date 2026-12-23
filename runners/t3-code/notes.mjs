@@ -115,6 +115,13 @@ export class Lasting {
     return made;
   }
 
+  /** Threads that the plugin closes in the project. It may delete the project with these only. */
+  saw(run, threads) {
+    const file = this.#file(run), made = existsSync(file) ? parse(file) : null;
+    if (made?.run !== run) return;
+    save(file, { ...made, closed: [...new Set([...made.closed ?? [], ...threads])] });
+  }
+
   forget(run) {
     rmSync(this.#file(run), { force: true });
   }

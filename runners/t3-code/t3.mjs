@@ -1,9 +1,13 @@
 // Finds the T3 Code of this computer and calls the tools it offers over MCP.
 import { execFileSync } from "node:child_process";
-import { readFileSync, readdirSync, readlinkSync } from "node:fs";
+import { once } from "node:events";
+import { existsSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
+import { Agent, request } from "node:http";
+import { connect } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { isKnown, label } from "./clean.mjs";
 
@@ -61,8 +65,8 @@ export const installation = () => label(read("userdata", "environment-id"));
 
 // A clock that was set moves the start of a process, by which ps tells it.
 const CLOCK = 60_000;
-const CHECKED_FOR = 1000;
-let known;
+// How long T3 Code takes at most to accept a connection.
+const ACCEPTS_WITHIN = 1000;
 
 /** After a crash the note stays, and somebody else could listen there and get the sign-in. So the
  * process that wrote it has to be there, and not a later one with the same number. A process of
@@ -79,32 +83,30 @@ function runs(pid, startedAt) {
   }
 }
 
-/** True only if nobody but this process listens at the port, whatever the address. The process
- * can still be there while another one took its place. */
-function listensAlone(pid, port) {
+/** True if this process has the other end of the connection. Who listens can change at any moment,
+ * but nobody can take over a connection. */
+function holds(pid, { localPort: ours, remotePort: its }) {
   try {
     if (process.platform === "darwin") {
-      const asked = ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fp"];
+      const asked = ["-nP", "-a", "-p", String(pid), `-iTCP:${ours}`, "-sTCP:ESTABLISHED", "-Fn"];
       const told = execFileSync("/usr/sbin/lsof", asked, {
         encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
       });
-      const found = told.match(/^p\d+$/gm) ?? [];
-      return found.length > 0 && found.every((one) => one === `p${pid}`);
+      return told.split("\n").some((line) => line.includes(`:${its}->`) && line.endsWith(`:${ours}`));
     }
-    const sockets = ["tcp", "tcp6"].flatMap((name) => {
-      const lines = readFileSync(`/proc/net/${name}`, "utf8").trim().split("\n").slice(1);
-      return lines.map((line) => line.trim().split(/\s+/))
-        .filter(([, here, , state]) => state === "0A" && parseInt(here.split(":")[1], 16) === port)
-        .map((fields) => `socket:[${fields[9]}]`);
-    });
-    const files = readdirSync(`/proc/${pid}/fd`).map((name) => {
+    const port = (place) => parseInt(place.split(":")[1], 16);
+    const sockets = ["/proc/net/tcp", "/proc/net/tcp6"].filter((name) => existsSync(name))
+      .flatMap((name) => readFileSync(name, "utf8").trim().split("\n").slice(1))
+      .map((line) => line.trim().split(/\s+/))
+      .filter(([, here, there]) => port(here) === its && port(there) === ours)
+      .map((fields) => `socket:[${fields[9]}]`);
+    return readdirSync(`/proc/${pid}/fd`).some((name) => {
       try {
-        return readlinkSync(`/proc/${pid}/fd/${name}`);
+        return sockets.includes(readlinkSync(`/proc/${pid}/fd/${name}`));
       } catch {
-        return null; // Closed just now.
+        return false; // Closed just now.
       }
     });
-    return sockets.length > 0 && sockets.every((one) => files.includes(one));
   } catch {
     return false;
   }
@@ -113,19 +115,46 @@ function listensAlone(pid, port) {
 /** Where it listens and since when, as it wrote down at its start. */
 export function server() {
   const { origin, startedAt, pid } = json(read("userdata", "server-runtime.json")) ?? {};
-  const place = URL.parse(origin), what = `${origin} ${pid} ${startedAt}`;
-  if (known?.what !== what || Date.now() - known.at > CHECKED_FOR) {
-    const here = ["127.0.0.1", "localhost", "[::1]"].includes(place?.hostname);
-    if (!here || !runs(pid, startedAt)) {
-      throw new Away("T3 Code does not run on this computer now.");
-    }
-    // This name can lead to two addresses, and so to two programs.
-    if (place.hostname === "localhost" || !listensAlone(pid, Number(place.port))) {
-      throw new Away("T3 Code cannot be reached for sure. Another program may have its address.");
-    }
-    known = { what, at: Date.now() };
-  }
+  const here = ["127.0.0.1", "localhost", "[::1]"].includes(URL.parse(origin)?.hostname);
+  if (!here || !runs(pid, startedAt)) throw new Away("T3 Code does not run on this computer now.");
   return { origin, pid, since: Date.parse(startedAt) || 0 };
+}
+
+async function toT3(place) {
+  const { pid } = server(), socket = connect(place);
+  await once(socket, "connect");
+  socket.on("error", () => {}); // Whoever uses it hears of that, too.
+  for (const until = Date.now() + ACCEPTS_WITHIN; !holds(pid, socket); await sleep(20)) {
+    if (Date.now() < until) continue;
+    socket.destroy();
+    throw new Away("T3 Code cannot be reached for sure. Another program may have its address.");
+  }
+  return socket;
+}
+
+/** One connection for all that is asked. If it ends, the next one is checked again. */
+class Line extends Agent {
+  createConnection({ host, port }, done) {
+    toT3({ host, port }).then((socket) => done(null, socket), done);
+  }
+}
+const line = new Line({ keepAlive: true, maxSockets: 1 });
+
+/** Nothing goes to T3 Code but through here, so nothing leaves before its connection is checked. */
+export async function post(path, headers, body, patience = PATIENCE) {
+  const { origin } = json(read("userdata", "server-runtime.json")) ?? {};
+  if (!URL.canParse(origin)) throw new Away("T3 Code does not run on this computer now.");
+  try {
+    const signal = AbortSignal.timeout(patience);
+    const answer = await new Promise((done, fail) => {
+      const asked = { method: "POST", agent: line, headers, signal };
+      request(origin + path, asked, done).on("error", fail).end(body);
+    });
+    return { status: answer.statusCode, headers: answer.headers, text: await whole(answer) };
+  } catch (error) {
+    if (error instanceof Away) throw error;
+    throw new Away("T3 Code does not answer. It may be closed.");
+  }
 }
 
 /** What it noted about each agent tool: who is signed in, how, and its version. The tools of MCP
@@ -139,16 +168,20 @@ export function providers() {
     .filter((one) => typeof one?.instanceId === "string" && typeof one.driver === "string");
 }
 
-/** Where T3 Code itself notes its threads, archived and deleted ones too. Its tools leave those
- * out, so this is the only source. Null if it cannot be told. */
+/** What T3 Code itself notes about its threads, archived and deleted ones too. Its tools leave
+ * those out, so this is the only source. Null if it cannot be told, also if a time does not look
+ * like one of T3 Code's. Only for whoever just heard from T3 Code. */
 function noted(field, value) {
+  server();
   let data;
   try {
     data = new DatabaseSync(join(home(), "userdata/statev2.sqlite"), {
       readOnly: true, timeout: 1000,
     });
-    return data.prepare("SELECT thread_id AS thread, deleted_at AS deleted FROM "
-      + `orchestration_v2_projection_threads WHERE ${field} = ?`).all(value);
+    const rows = data.prepare("SELECT thread_id AS thread, archived_at AS archived, deleted_at AS "
+      + `deleted FROM orchestration_v2_projection_threads WHERE ${field} = ?`).all(value);
+    const fits = ({ archived, deleted }) => [archived, deleted].every(isTimeOrNull);
+    return rows.every(fits) ? rows : null;
   } catch {
     return null;
   } finally {
@@ -156,15 +189,20 @@ function noted(field, value) {
   }
 }
 
-export const everyThread = (projectId) =>
-  noted("project_id", projectId)?.map((one) => one.thread) ?? null;
+function isTimeOrNull(value) {
+  if (value === null) return true;
+  const time = typeof value === "string" ? new Date(value) : NaN;
+  return !Number.isNaN(Number(time)) && time.toISOString() === value;
+}
+
+export const everyThread = (projectId) => noted("project_id", projectId);
 
 const isDeleted = (threadId) => Boolean(noted("thread_id", threadId)?.[0]?.deleted);
 
 async function whole(answer) {
   const parts = [];
   let size = 0;
-  for await (const part of answer.body ?? []) {
+  for await (const part of answer) {
     size += part.length;
     if (size > MOST_BYTES) throw new Strange("T3 Code answered more than this plugin takes.");
     parts.push(part);
@@ -311,28 +349,21 @@ export class T3 {
       "mcp-protocol-version": VERSION,
       ...(this.#session && { "mcp-session-id": this.#session }),
     };
-    const { origin } = server(), left = this.#until - Date.now();
+    const left = this.#until - Date.now();
     if (left <= 0) throw new Slow("T3 Code takes too long for all that has to be asked.");
-    let answer, text;
-    try {
-      answer = await fetch(`${origin}/mcp`, {
-        method: "POST", headers, redirect: "error", signal: AbortSignal.timeout(Math.min(PATIENCE, left)),
-        body: JSON.stringify({ jsonrpc: "2.0", ...message }),
-      });
-      text = await whole(answer);
-    } catch (error) {
-      if (error instanceof Strange) throw error;
-      throw new Away("T3 Code does not answer. It may be closed.");
-    }
-    if (answer.status === 401) {
+    const body = JSON.stringify({ jsonrpc: "2.0", ...message });
+    const { status, headers: told, text } = await post(
+      "/mcp", headers, body, Math.min(PATIENCE, left),
+    );
+    if (status === 401) {
       throw new SignedOut("T3 Code no longer accepts Orchard's sign-in.");
     }
-    if (answer.status === 404 && this.#session) {
+    if (status === 404 && this.#session) {
       throw new Forgotten("T3 Code started again just now.");
     }
-    if (!answer.ok) throw new Away(`T3 Code answered with HTTP ${answer.status}.`);
-    this.#session = answer.headers.get("mcp-session-id") ?? this.#session;
-    const streams = answer.headers.get("content-type")?.includes("event-stream");
+    if (status < 200 || status > 299) throw new Away(`T3 Code answered with HTTP ${status}.`);
+    this.#session = told["mcp-session-id"] ?? this.#session;
+    const streams = told["content-type"]?.includes("event-stream");
     const parts = streams ? text.split("\n").filter((line) => line.startsWith("data:")) : [text];
     return parts.map((part) => json(streams ? part.slice(5) : part));
   }

@@ -401,12 +401,14 @@ class Runner {
     if (now && !now.archived) this.remember(file, notes, now);
     const threads = new Set(notes.helpers), until = Date.now() + ENDS_WITHIN;
     if (notes.thread) threads.add(notes.thread);
+    this.lasting.saw(notes.run, threads);
     for (let quiet = false; ;) {
       const all = notes.project ? await t3.threads(notes.project, true) : [];
       const open = all.map((one) => one.threadId).filter((one) => one !== notes.thread);
       if (open.some((one) => !threads.has(one))) {
         for (const threadId of open) threads.add(threadId);
         file.add(notes, { helpers: [...threads] });
+        this.lasting.saw(notes.run, threads);
       }
       const own = notes.thread && await this.see(t3, notes);
       if (own && !own.archived) open.push(notes.thread);
@@ -525,10 +527,16 @@ class Runner {
     if (notes.nothing) return { left: "nothing" };
     if (!notes.closed) file.add(notes, { closed: true });
     const t3 = this.t3(notes.installation);
-    // Going is written down before it is tried, so without that note no start is on its way.
-    if (!notes.went && await this.undo(t3, file, notes)) {
+    const settled = () => {
       file.add(notes, { nothing: true });
       return { left: "nothing" };
+    };
+    // Going is written down before it is tried, so without that note no start is on its way.
+    if (!notes.went) {
+      const made = this.lasting.project(notes.run), project = made && await this.find(t3, made);
+      // If it is gone before this deletes it, somebody could have used it, and nobody knows.
+      if (!project && (notes.undoing || !notes.project)) return settled();
+      if (project && !notes.project) file.add(notes, { project: project.id });
     }
     const now = notes.thread ? await this.see(t3, notes) : null;
     const threads = await this.finish(t3, file, notes, now);
@@ -540,6 +548,7 @@ class Runner {
       const names = left.map(({ pid, program }) => `${program} (${pid})`).join(", ");
       return { left: "something", why: cut(`Still running: ${names}`, 1000) };
     }
+    if (!notes.went && await this.neverUsed(t3, file, notes)) return settled();
     return {
       left: "unknown", because: "detached",
       why: "T3 Code closed the thread for good, and nothing of it is in sight. A program that "
@@ -547,33 +556,31 @@ class Runner {
     };
   }
 
-  /** Takes back what was prepared. True if nothing ever ran in it and all of it is gone. If
-   * something is gone before this deletes it, somebody could have used it, and nobody knows. */
-  async undo(t3, file, notes) {
-    const made = this.lasting.project(notes.run);
-    const project = made && await this.find(t3, made);
-    if (project) await t3.threads(project.id); // Nothing is touched if that cannot be trusted.
-    if (notes.undoing && !project) return true;
-    if (notes.project && !project) return false;
-    if (notes.thread) {
-      let now = await this.see(t3, notes);
-      if (now && !now.last && !now.archived) {
-        await this.archive(t3, notes.thread);
-        now = await this.see(t3, notes);
-      }
+  /** True if nothing ever ran in the project, and nothing can any more. A closed project stays
+   * until the run's notes are gone, because T3 Code deletes one with threads only by force. */
+  async neverUsed(t3, file, notes) {
+    const all = everyThread(notes.project);
+    if (!all?.length) return !notes.thread && all !== null && this.undo(t3, file, notes);
+    // An older copy of the data does not show the closing.
+    if (notes.thread && !all.some((one) => one.thread === notes.thread)) return false;
+    for (const { thread, archived } of all) {
+      const now = archived && await this.see(t3, { ...notes, thread });
       if (!now?.archived || now.last) return false;
     }
-    if (!project) return true;
-    const all = everyThread(project.id);
-    if (!all || (notes.thread && !all.includes(notes.thread))) return false;
-    for (const thread of all) {
-      const now = await this.see(t3, { thread, project: project.id });
-      if (!now || now.last) return false;
-    }
+    return JSON.stringify(everyThread(notes.project)) === JSON.stringify(all);
+  }
+
+  /** Without force T3 Code itself refuses if there is a thread after all. */
+  async undo(t3, file, notes) {
     file.add(notes, { undoing: true });
-    // Without force T3 Code itself refuses if there is a thread after all.
-    await t3.call("t3_project_delete", { projectId: project.id, force: all.length > 0 });
-    return !await this.find(t3, made);
+    try {
+      await t3.call("t3_project_delete", { projectId: notes.project });
+    } catch (error) {
+      if (!(error instanceof Declined)) throw error;
+      file.add(notes, { undoing: false });
+      return false;
+    }
+    return !await t3.project(notes.project);
   }
 
   // Tidying up.
@@ -592,16 +599,24 @@ class Runner {
     }
   }
 
-  /** What is not closed yet is only closed. The project then goes at the next start. */
+  /** What is not closed yet is only closed, and the project then goes at the next start. It stays
+   * for good if somebody else used it: if a closed thread is in it that this plugin never saw. */
   async tidy(t3, made) {
     const project = await this.find(t3, made);
     if (project) {
       const own = { thread: made.thread, project: project.id };
       const now = made.thread ? await this.see(t3, own) : null;
-      const open = await t3.threads(project.id);
-      for (const { threadId } of open) await this.archive(t3, threadId);
+      const open = (await t3.threads(project.id)).map((one) => one.threadId);
+      if (open.length) this.lasting.saw(made.run, open);
+      for (const threadId of open) await this.archive(t3, threadId);
       if (open.length || (now && (!now.archived || (now.last && isOpen(now.last))))) return;
-      await t3.call("t3_project_delete", { projectId: project.id, force: true });
+      const all = everyThread(project.id)?.filter((one) => !one.deleted);
+      const isShown = !now || all?.some((one) => one.thread === made.thread);
+      if (!isShown || !all?.every((one) => one.archived)) return;
+      const ours = [made.thread, ...made.closed ?? []];
+      if (all.every((one) => ours.includes(one.thread))) {
+        await t3.call("t3_project_delete", { projectId: project.id, force: all.length > 0 });
+      }
     }
     this.lasting.forget(made.run);
   }

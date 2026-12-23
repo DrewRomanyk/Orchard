@@ -13,26 +13,26 @@ It is Node 22.13 or newer without packages, like the [extensions](../../extensio
 | `go` | Sends the message into that thread, once |
 | `look` | Reads the thread. Before it says `over`, it archives the thread and looks again. |
 | `answer` | Answers one open question with one of its options |
-| `stop` | Archives all threads of the project, helpers first, ends programs that are left, and says `detached`. Of a run that never started it deletes the project and says `nothing`. |
+| `stop` | Archives all threads of the project, helpers first, ends programs that are left, and says `detached`. Of a run that never started it says `nothing`. |
 
 **When in doubt, it leaves a program, thread or project alone** and says `unknown` or `detached`. The owner's own threads live in the same T3 Code. So a thread of another project, or an answer in a form or with a state that the plugin does not know, stops it before it touches anything.
 
-- **One project for each run,** because T3 Code works only in a project's own folder and gives tools to a whole project. It goes when the folder with the run's notes was deleted.
+- **One project for each run,** because T3 Code works only in a project's own folder and gives tools to a whole project. It goes when the folder with the run's notes was deleted. Until then it stays, closed, also if the run never started, because T3 Code deletes a project with threads only by force.
 - **A folder that is only out of sight costs nothing.** The plugin acts only if the folder's parent is still the same one and can be read. So Orchard has to leave the parent in place when it deletes the notes. A thread that is still open is closed first, and its project goes at a later `describe`.
-- **The run's project belongs to the run.** A thread that you start there yourself ends with it. If you move the run's own thread to another project, it is yours: the plugin leaves it alone. A `stop` then says `unknown`, because its agent may still run.
+- **The run's project belongs to the run.** A thread that you start there yourself ends with it, and goes with the project. But if a closed thread is in it that the plugin never saw open, nothing is deleted, and the project is yours. If you move the run's own thread to another project, it is yours: the plugin leaves it alone. A `stop` then says `unknown`, because its agent may still run.
 - **Lost notes start nothing.** If the plugin still knows a project of the run, `prepare` is refused.
-- **Archived and deleted threads** are missing from what T3 Code's tools list. The plugin reads them from T3 Code's own database, `userdata/statev2.sqlite`, and never writes there. Without that proof no thread counts as deleted, and no run as one that never started.
+- **Archived and deleted threads** are missing from what T3 Code's tools list. The plugin reads them from T3 Code's own database, `userdata/statev2.sqlite`, opened only for reading and only after T3 Code answered. It changes no data. SQLite can still create its two helper files beside it, `-wal` and `-shm`, if they are not there. The data has to show that the run's thread was just closed, so an old copy proves nothing. Without that proof no thread counts as deleted, no run as one that never started, and no project is deleted.
 - **Only this run's thread gets the tools.** A line of shell compares `T3CODE_THREAD_ID` before it starts them. T3 Code's settings hold the path of the token's file, never the token.
 - **An archived thread is closed for good.** It takes no message, also none that is still on its way, and T3 Code does not go on with it after a restart.
 - **T3 Code may go on by itself** with a run that is not over, after a restart, a limit, or when a helper of the agent is done. It stays the same run with the same turn, and the log says so. While T3 Code waits for a helper or a command in the background, the run is `working`, also if the agent stopped talking. The log names the helper.
-- **The sign-in goes only to T3 Code itself.** Before it is sent, the process that T3 Code noted has to be the only one that listens at that port. `lsof` tells this on a Mac, `/proc` on Linux.
+- **The sign-in goes only to T3 Code itself.** After the plugin connected and before it sends anything, it looks if the process that T3 Code noted has the other end of this very connection. `lsof` tells this on a Mac, `/proc` on Linux. It keeps that connection, and checks each new one again. What remains: the process is known by its number and the time of its start, as T3 Code noted them.
 - **A stop is no success while T3 Code is away.** Orchard asks again. A `look` that finds a stopped run still open closes it too.
 - **Programs that are left** are found by the entry `T3CODE_THREAD_ID` in their environment, and ended. A program that only mentions the thread stays, and so does T3 Code itself. On a Mac the system's own Perl reads that entry, because Node cannot. macOS hides the environment of its own programs, such as `sh` and `sleep`. So once `go` began, the answer is `detached` and never `nothing`.
 
 ## What it does not protect against
 
 - **Forged notes.** Whoever can write into the run's notes or the plugin's folder already acts as the owner, and the plugin believes what stands there.
-- **Another user of this Mac.** `lsof` shows only the owner's programs, so a listener of somebody else at the same port would not be seen. Linux shows all.
+- **A thread that starts in the last blink.** The plugin reads the list of threads once more as its last step before `nothing`. If you start a thread in the run's project after that, it was not seen. It is closed when the run's notes are gone.
 - **The moment before a program is ended.** The plugin looks right before the signal if a process number still belongs to the same program, but the system could give the number away in the instant between.
 
 ## Before the first real run

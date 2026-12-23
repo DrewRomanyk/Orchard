@@ -303,8 +303,7 @@ class Cases(unittest.TestCase):
                 heard.append(other.accept())
             except TimeoutError:
                 pass
-        # A later process with the same number is not T3 Code either, and neither is one that lives
-        # and does not listen there.
+        # A later process with the same number is not T3 Code either.
         runtime = run.product().home / "userdata/server-runtime.json"
         note = json.loads(runtime.read_text())
         for pid, started, there in (
@@ -312,7 +311,7 @@ class Cases(unittest.TestCase):
         ):
             runtime.write_text(json.dumps({**note, "pid": pid, "startedAt": started}))
             why = run.ask("stop")["why"]
-            self.assertEqual("cannot be reached for sure" in why, there, why)
+            self.assertEqual("does not answer" in why, there, why)
         run.product().start()
         self.assertEqual(heard, [])
 
@@ -408,6 +407,13 @@ class Cases(unittest.TestCase):
         folder = run.demands["place"]["folder"]
         return [one for one in run.product().projects() if one["workspaceRoot"] == folder]
 
+    def goes_with_its_notes(self, run):
+        """Until then the project stays, closed. T3 Code would delete it only by force."""
+        self.assertEqual(run.bench.threads(), [])
+        shutil.rmtree(run.files)
+        run.ask("describe", run=None)
+        self.assertEqual(self.projects(run), [])
+
     def test_nothing_is_left_of_a_run_that_never_started(self):
         run = self.run_of("works")
         run.prepare()
@@ -415,7 +421,6 @@ class Cases(unittest.TestCase):
         self.assertEqual(run.ask("stop")["because"], "unreachable")
         run.bench.mend()
         self.assertEqual(run.ask("stop")["left"], "nothing")
-        self.assertEqual(self.projects(run), [])
         self.assertEqual(run.look()["state"]["end"], {"is": "interrupted"})
         run.bench.cut()  # What is final needs nobody to say it again.
         self.assertEqual(run.ask("stop")["left"], "nothing")
@@ -423,6 +428,7 @@ class Cases(unittest.TestCase):
         self.assertEqual(run.ask("go")["is"], "refused")
         self.assertEqual(run.prepare()["is"], "refused")
         self.stays_ended(run, starts=0)
+        self.goes_with_its_notes(run)
 
     def test_nothing_is_left_wherever_prepare_died(self):
         for moment in range(1, 40):
@@ -436,7 +442,7 @@ class Cases(unittest.TestCase):
                 told = run.ask("stop")
             with self.subTest(moment=moment):
                 self.assertEqual(told["left"], "nothing" if there else "unknown")
-                self.assertEqual(self.projects(run), [])
+                self.goes_with_its_notes(run)
 
     def test_taking_back_can_die_at_each_step(self):
         for moment in range(1, 20):
@@ -448,7 +454,7 @@ class Cases(unittest.TestCase):
                 return self.assertGreater(moment, 8)
             except Died:
                 self.assertEqual(run.ask("stop")["left"], "nothing", moment)
-            self.assertEqual(self.projects(run), [])
+            self.goes_with_its_notes(run)
 
     def test_what_somebody_used_and_deleted_before_the_stop_is_not_nothing(self):
         run = self.run_of("works")
