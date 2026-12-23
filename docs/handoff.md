@@ -113,7 +113,7 @@ Built so far: pnpm, and the reminder to read the brief again after a summary.
 - **A Claude Lead that Drew started may start any workers,** also Claude. A project or initiative limits how many tasks run at once.
 - **pnpm, not npm.** It was pinned at first, removed while there was no JavaScript package, and is back now.
 - **The backlog is in [GitHub issues](https://github.com/DrewRomanyk/Orchard/issues).** The repository is private and stays so until Drew says otherwise. `main` and `next` are pushed.
-- **Packages Drew allowed:** shadcn/ui, TanStack Router, `@pierre/diffs`, `ts-rs` and `dist`. Others are fine if they are well kept and save us code.
+- **Packages Drew allowed:** shadcn/ui, `@pierre/diffs`, `ts-rs` and `dist`. Others are fine if they are well kept and save us code. TanStack Router was allowed and tried, but our own small router needs less code ([pull request 41](https://github.com/DrewRomanyk/Orchard/pull/41)).
 - **Decision 3: interrupt, do not stop.** A worker should get the new design and go on. [Issue 5](https://github.com/DrewRomanyk/Orchard/issues/5).
 - **Decision 5: a question should not end a run** while other work is left. [Issue 6](https://github.com/DrewRomanyk/Orchard/issues/6).
 - **Decision 6: fine for now,** and to be figured out, with the Lead looking for the cause. [Issue 11](https://github.com/DrewRomanyk/Orchard/issues/11).
