@@ -1,0 +1,293 @@
+//! The owner corrects a project after adding it, and tries a command before it becomes a check.
+//! All through the real program, with the sandbox of real checks.
+
+mod program;
+
+use std::{
+    fs,
+    net::TcpListener,
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
+use program::*;
+use serde_json::{Value, json};
+
+const BUILD: &str = "Implement";
+const FINISH: &str = "\
+call take_messages {}
+append quiet.txt x
+call finish_phase {\"summary\": \"Quiet\", \"gaps\": [], \"handled\": \"$ids\"}
+finish
+";
+
+struct Settings {
+    place: Place,
+    orchard: Orchard,
+    path: String,
+}
+
+impl Settings {
+    fn new(checks: &Value) -> Self {
+        let place = Place::new();
+        place.script("implement", FINISH);
+        let orchard = Orchard::start(&place);
+        let project = orchard.add_project_with(&place, checks);
+        Self {
+            place,
+            orchard,
+            path: format!("/api/projects/{project}"),
+        }
+    }
+
+    fn project(&self) -> Value {
+        self.orchard.get("/api/projects")[0].clone()
+    }
+
+    /// The change that the page would send for this name, branch and list.
+    fn change(&self, name: &str, base: &str, checks: &Value) -> Value {
+        let was = self.project();
+        json!({
+            "name": name, "base": base, "checks": checks,
+            "was": { "name": was["name"], "base": was["base"], "checks": was["checks"] },
+        })
+    }
+
+    fn save(&self, checks: &Value) -> Value {
+        let change = self.change("Bells", "main", checks);
+        (self.orchard).tap(&format!("{}/settings", self.path), &change)
+    }
+
+    fn trials(&self) -> String {
+        format!("{}/trials", self.path)
+    }
+
+    /// Waits for the newest trial to end.
+    fn ended(&self) -> Value {
+        let began = Instant::now();
+        loop {
+            let newest = self.orchard.get(&self.trials())[0].clone();
+            if newest["state"] != "running" {
+                return newest;
+            }
+            assert!(began.elapsed().as_secs() < 30, "{newest:#}");
+            sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The tap of the page as it is now.
+    fn trial(&self, base: &str, check: Value) -> Value {
+        let mut body = json!({ "requestId": new_id(), "check": check, "base": base });
+        if let Some(newest) = self.orchard.get(&self.trials()).get(0) {
+            body["newest"] = newest["id"].clone();
+        }
+        body
+    }
+
+    fn try_on(&self, base: &str, check: Value) -> Value {
+        let trials = self.orchard.tap(&self.trials(), &self.trial(base, check));
+        assert_eq!(trials[0]["state"], "running", "{trials:#}");
+        self.ended()
+    }
+
+    fn try_command(&self, script: &str) -> Value {
+        self.try_on("main", check("Trial", script))
+    }
+}
+
+fn check(name: &str, script: &str) -> Value {
+    json!({ "name": name, "command": ["sh", "-c", script] })
+}
+
+fn states(task: &Value) -> Vec<(&str, &str)> {
+    let checks = phase(task, BUILD)["checks"].as_array().unwrap().iter();
+    let states = checks.map(|c| (text(&c["name"]), text(&c["state"])));
+    states.collect()
+}
+
+#[test]
+fn a_command_is_tried_like_a_check_and_leaves_nothing() {
+    let settings = Settings::new(&json!([]));
+    let place = &settings.place;
+    let before = place.untouched_part();
+    let head = place.git(&["rev-parse", "main"]);
+
+    let passed = settings.try_command("test -s README.md && echo made > made.txt && echo Fine");
+    assert_eq!(passed["state"], "pass", "{passed:#}");
+    assert_eq!(text(&passed["commit"]), head.trim());
+    assert!(text(&passed["output"]).contains("Fine"), "{passed:#}");
+    let failed = settings.try_command("test ! -e made.txt && echo Why; exit 3");
+    assert_eq!(failed["state"], "fail", "{failed:#}");
+    assert!(text(&failed["output"]).contains("Why"), "{failed:#}");
+
+    // On the branch that the form says, whatever is saved.
+    let other = settings.try_on("own-work", check("Trial", "true"));
+    let place_and_state = (text(&other["base"]), text(&other["state"]));
+    assert_eq!(place_and_state, ("own-work", "pass"));
+    let nowhere = settings.try_on("nowhere", check("Trial", "true"));
+    assert_eq!(nowhere["state"], "unknown");
+    assert!(text(&nowhere["output"]).contains("nowhere"), "{nowhere:#}");
+    assert!(nowhere.get("commit").is_none(), "{nowhere:#}");
+
+    let all = settings.orchard.get(&settings.trials());
+    assert_eq!(all.as_array().unwrap().len(), 4);
+    assert_eq!(
+        settings.project()["checks"],
+        json!([]),
+        "a trial saves nothing"
+    );
+    assert_eq!(place.rows("SELECT name FROM checks"), [""; 0]);
+    let folders = fs::read_dir(place.data().join("checks"));
+    assert_eq!(
+        folders.map_or(0, Iterator::count),
+        0,
+        "its folders are gone"
+    );
+    place.assert_untouched(&before);
+}
+
+#[test]
+fn a_trial_runs_once_alone_and_until_the_owner_stops_it() {
+    let settings = Settings::new(&json!([]));
+    let (orchard, path) = (&settings.orchard, settings.trials());
+    let wrong = json!({ "check": { "name": "Trial", "command": [] }, "base": "main" });
+    assert_eq!(orchard.refused(&path, &wrong).0, 400);
+
+    let slow = settings.trial("main", check("Slow", "sleep 600"));
+    let id = &slow["requestId"];
+    orchard.tap(&path, &slow);
+    assert_eq!(orchard.tap(&path, &slow).as_array().unwrap().len(), 1);
+    let mut other = settings.trial("main", check("Other", "true"));
+    let (_, why) = orchard.refused(&path, &other);
+    assert!(why.contains("Another command is being tried"), "{why}");
+    // From a page that does not show the first one.
+    other.as_object_mut().unwrap().remove("newest");
+    assert_eq!(orchard.refused(&path, &other).0, 409);
+
+    let began = Instant::now();
+    while orchard.get(&path)[0].get("commit").is_none() {
+        assert!(began.elapsed().as_secs() < 20);
+        sleep(Duration::from_millis(20));
+    }
+    let stop = format!("{path}/stop");
+    assert_eq!(orchard.refused(&stop, &json!({ "trialId": "x" })).0, 404);
+    orchard.tap(&stop, &json!({ "trialId": id }));
+    let stopped = settings.ended();
+    assert_eq!(stopped["state"], "cancelled");
+    assert_eq!(stopped["output"], "You stopped it.");
+    // Now there is room, and a trial that runs does not hold Orchard up when it ends.
+    let slow = settings.trial("main", check("Slow", "sleep 600"));
+    orchard.tap(&path, &slow);
+    let began = Instant::now();
+    assert!(settings.orchard.stop().success());
+    assert!(began.elapsed().as_secs() < 15, "{:?}", began.elapsed());
+}
+
+/// The port belongs to this test, so the trial only has to reach it.
+#[test]
+fn only_a_check_that_may_use_this_computers_network_does() {
+    let settings = Settings::new(&json!([]));
+    let open = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = open.local_addr().unwrap().port();
+    let reach = format!("/usr/bin/nc -z -w 2 127.0.0.1 {port} && echo Reached");
+    let closed = settings.try_command(&reach);
+    assert_eq!(closed["state"], "fail", "{closed:#}");
+    let mut check = check("Trial", &reach);
+    check["loopback"] = true.into();
+    let reached = settings.try_on("main", check.clone());
+    assert_eq!(reached["state"], "pass", "{reached:#}");
+
+    // The same as a real check.
+    let project = settings.save(&json!([check]));
+    assert_eq!(project["checks"], json!([check]));
+    let id = text(&project["id"]).to_owned();
+    let task = settings.orchard.add_task(&id, "Quiet hours");
+    settings.orchard.start_phase(&task, BUILD);
+    settings.orchard.until_status(&task, BUILD, "result");
+    let task = settings.orchard.until_checked(&task, BUILD);
+    assert_eq!(states(&task), [("Trial", "pass")]);
+}
+
+#[test]
+fn a_task_under_way_keeps_its_checks_until_the_owner_changes_that() {
+    let old = json!([check("Tests", "echo old; exit 1"), check("Style", "true")]);
+    let settings = Settings::new(&old);
+    let orchard = &settings.orchard;
+    let id = text(&settings.project()["id"]).to_owned();
+    let task = orchard.add_task(&id, "Quiet hours");
+    orchard.start_phase(&task, BUILD);
+    orchard.until_status(&task, BUILD, "result");
+    let before = orchard.until_checked(&task, BUILD);
+    assert_eq!(states(&before), [("Tests", "fail"), ("Style", "pass")]);
+
+    // Only for what was on screen.
+    let new = json!([check("Tests", "echo new")]);
+    let change = settings.change("Bells", "main", &new);
+    let path = format!("{}/settings", settings.path);
+    let mut stale = change.clone();
+    stale["was"]["checks"] = json!([]);
+    assert_eq!(orchard.refused(&path, &stale).0, 409);
+    let project = orchard.tap(&path, &change);
+    let older = json!([{ "taskId": task, "title": "Quiet hours", "checks": old }]);
+    assert_eq!(project["olderChecks"], older);
+    let same = orchard.task(&task);
+    assert_eq!(
+        phase(&same, BUILD)["checks"],
+        phase(&before, BUILD)["checks"]
+    );
+
+    let renew = format!("/api/tasks/{task}/checks");
+    let wrong = json!({ "checks": old, "was": old });
+    assert_eq!(orchard.refused(&renew, &wrong).0, 409);
+    orchard.tap(&renew, &json!({ "checks": new, "was": old }));
+    assert!(settings.project().get("olderChecks").is_none());
+    // The result still waits. What was on screen before does not accept it any more.
+    let (path, stale) = decide(&before, BUILD, "accept");
+    assert_eq!(orchard.refused(&path, &stale).0, 409);
+    let now = orchard.until_checked(&task, BUILD);
+    assert_eq!(states(&now), [("Tests", "pass")]);
+    let output = &phase(&now, BUILD)["checks"][0]["output"];
+    assert!(text(output).contains("new"), "{output}");
+    orchard.accept(&task, BUILD, false);
+}
+
+#[test]
+fn the_name_and_the_branch_change_and_a_mistake_changes_nothing() {
+    let settings = Settings::new(&json!([]));
+    let (orchard, place) = (&settings.orchard, &settings.place);
+    let path = format!("{}/settings", settings.path);
+    let before = settings.project();
+    let checks = json!([]);
+    let twice = json!([check("Tests", "true"), check("Tests", "false")]);
+    for (name, base, checks, why) in [
+        ("", "main", &checks, "Give the project a name"),
+        ("Bells", "nowhere", &checks, "nowhere"),
+        ("Bells", "main", &twice, "Two checks are called Tests"),
+    ] {
+        let (status, said) = orchard.refused(&path, &settings.change(name, base, checks));
+        assert_eq!(status, 400, "{said}");
+        assert!(said.contains(why), "{said}");
+    }
+    assert_eq!(settings.project(), before);
+
+    let ahead = place.git(&["commit-tree", "main^{tree}", "-p", "main", "-m", "Ahead"]);
+    place.git(&["branch", "next", ahead.trim()]);
+    let change = settings.change("Chimes", "next", &checks);
+    let project = orchard.tap(&path, &change);
+    assert_eq!(
+        (&project["name"], &project["base"]),
+        (&json!("Chimes"), &json!("next"))
+    );
+    let task = orchard.add_task(text(&project["id"]), "Quiet hours");
+    let task = orchard.task(&task);
+    assert_eq!(text(&phase(&task, BUILD)["baseCommit"]), ahead.trim());
+
+    // Two projects never share a branch, also not after a change.
+    let other = json!({
+        "name": "Bells", "repo": place.repo(), "git": place.repo().join(".git"), "base": "main",
+        "checks": [],
+    });
+    orchard.tap("/api/projects", &other);
+    let (_, said) = orchard.refused(&path, &settings.change("Chimes", "main", &checks));
+    assert!(said.contains("already uses this branch"), "{said}");
+}

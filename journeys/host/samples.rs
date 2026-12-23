@@ -443,9 +443,39 @@ pub fn project(lead: Option<Lead>) -> Project {
         checks: vec![CheckCommand {
             name: s("test"),
             command: vec![s("cargo"), s("test")],
+            loopback: None,
         }],
         open_tasks: 1,
+        older_checks: lead.as_ref().map(|_| vec![older_checks()]),
         lead,
+    }
+}
+
+pub fn older_checks() -> OlderChecks {
+    OlderChecks {
+        task_id: s("t-1"),
+        title: s("Quiet hours"),
+        checks: vec![with_loopback()],
+    }
+}
+
+pub fn with_loopback() -> CheckCommand {
+    CheckCommand {
+        name: s("test"),
+        command: vec![s("npm"), s("test")],
+        loopback: Some(true),
+    }
+}
+
+pub fn trial(state: CheckState) -> Trial {
+    let ended = state != CheckState::Running;
+    Trial {
+        id: s("1"),
+        check: with_loopback(),
+        base: s("main"),
+        state,
+        commit: ended.then(|| s("c1")),
+        output: ended.then(|| s("Done.")),
     }
 }
 
@@ -578,6 +608,21 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "NewProject",
             json!({"requestId": "1", "name": "n", "repo": "/r", "git": "/r/.git", "base": "main",
             "checks": [{"name": "test", "command": ["true"]}]}),
+        ),
+        (
+            "ChangeProject",
+            json!({"requestId": "1", "name": "n", "base": "next",
+            "checks": [{"name": "test", "command": ["true"], "loopback": true}],
+            "was": {"name": "m", "base": "main", "checks": []}}),
+        ),
+        (
+            "RenewChecks",
+            json!({"requestId": "1", "checks": [{"name": "test", "command": ["true"]}], "was": []}),
+        ),
+        (
+            "TryCheck",
+            json!({"requestId": "1", "check": {"name": "test", "command": ["true"]}, "base": "main",
+            "newest": "1"}),
         ),
         (
             "SetLead",

@@ -62,6 +62,10 @@ name = "held-checks"
 path = "../../journeys/held-checks.rs"
 
 [[test]]
+name = "project-settings"
+path = "../../journeys/project-settings.rs"
+
+[[test]]
 name = "right-repository"
 path = "../../journeys/right-repository.rs"
 

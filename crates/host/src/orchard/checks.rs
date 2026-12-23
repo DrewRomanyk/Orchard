@@ -14,7 +14,7 @@ use std::{
 
 use orchard_packs::{Extension, Item, Job, Observation, Request, Why};
 use orchard_runner::{Attempt, CheckRoom, Commit, GuardCommand, Sandbox};
-use orchard_store::{CheckOn, CheckState, NextCheck, ProjectCheck, ProjectView};
+use orchard_store::{CheckOn, CheckState, ProjectCheck};
 use tokio::time::sleep;
 
 use super::{Orchard, Reply, SPACE, blocking, fault, lock};
@@ -25,17 +25,23 @@ const LOOK: Duration = Duration::from_millis(500);
 /// How long a check that Orchard could not hold any more gets to stop.
 const GRACE: Duration = Duration::from_secs(5);
 
-/// Said in place of a result, whatever the check printed.
+/// Said in place of a result, whatever the check printed. What the rest can still reach follows.
 const NOBODY_KNOWS: &str = "This check has no result. Something it started may still be running, \
-    and Orchard could not find out. It cannot reach your work, your files or another check: its \
-    own folders are removed and it has no network. If your computer stays busy, restart it.";
+    and Orchard could not find out. It cannot reach your work, your files or another check, \
+    because its own folders are removed.";
+const NO_NETWORK: &str = "It has no network. If your computer stays busy, restart it.";
+const HAS_LOOPBACK: &str = "But this check may use this computer's own network, so it can still \
+    reach programs that listen there, and others may reach it. Restart your computer to end it.";
+
+/// Said by a check that nobody needs any more.
+const REPLACED: &str = "Stopped, because there is a newer save or a newer try.";
 
 /// The projects whose checks run now. True means that something was added meanwhile.
 #[derive(Default)]
 pub struct Checks(Mutex<HashMap<String, bool>>);
 
 /// What came of one try.
-enum Outcome {
+pub enum Outcome {
     Ended(CheckState, String),
     /// Orchard closes, so the next start runs it again.
     LeftOver,
@@ -103,7 +109,7 @@ impl Orchard {
         fault::point("check started");
         let stop = Arc::new(AtomicBool::new(false));
         let outcome = {
-            let running = self.run_check(&project, &next, check, stop.clone());
+            let running = self.run_check(&project.id, &next.commit, check, stop.clone(), REPLACED);
             tokio::pin!(running);
             loop {
                 tokio::select! {
@@ -128,28 +134,31 @@ impl Orchard {
         Ok(true)
     }
 
-    async fn run_check(
+    /// Runs it on this commit. `stopped` is said if `stop` ended it.
+    pub(super) async fn run_check(
         &self,
-        project: &ProjectView,
-        next: &NextCheck,
+        project: &str,
+        commit: &str,
         check: ProjectCheck,
         stop: Arc<AtomicBool>,
+        stopped: &str,
     ) -> Reply<Outcome> {
-        let copy = self.copy_of(&project.id).await?;
-        let commit = Commit::parse(&next.commit)?;
+        let copy = self.copy_of(project).await?;
+        let at = Commit::parse(commit)?;
         let checks = self.places.checks();
-        let prepared = self.places.prepared(&project.id);
+        let prepared = self.places.prepared(project);
         let program = self.options.program.clone();
         let extension = self.options.run_checks.clone();
         let (private, orchard) = (self.places.private(), self.clone());
         let request = Request {
-            revision: next.commit.clone(),
+            revision: commit.into(),
             items: vec![Item {
-                name: next.name.clone(),
+                name: check.name,
                 input: serde_json::json!({ "command": check.command }),
             }],
         };
         let flag = stop.clone();
+        let loopback = check.loopback;
         let ran = blocking(move || {
             // Before anything is made for a check that cannot run.
             let sandbox = Sandbox::try_out(&private)?;
@@ -159,7 +168,7 @@ impl Orchard {
             // Never the folders of another check, also not of an earlier try of this one.
             let attempt = Attempt::make(&checks)?;
             let run = || {
-                copy.copy(&commit, &attempt.copy())?;
+                copy.copy(&at, &attempt.copy())?;
                 let mut tools = orchard.programs.of(&orchard.options.path, &attempt.copy());
                 tools.readable.push(extension.folder().canonicalize()?);
                 let room = CheckRoom {
@@ -168,7 +177,7 @@ impl Orchard {
                     output: attempt.output(),
                     sandbox,
                     readable: tools.readable,
-                    loopback: check.loopback,
+                    loopback,
                     path: tools.path,
                     env: tools.env,
                 };
@@ -191,16 +200,19 @@ impl Orchard {
                 Ok(seen) => &seen.log,
                 Err(problem) => &problem.log,
             };
-            let said = format!("{NOBODY_KNOWS}\n{log}");
+            let reach = match loopback {
+                true => HAS_LOOPBACK,
+                false => NO_NETWORK,
+            };
+            let said = format!("{NOBODY_KNOWS} {reach}\n{log}");
             return Ok(Outcome::Ended(CheckState::Unknown, told(said)));
         }
         let outcome = match ran {
             Ok(seen) => outcome(&seen),
             Err(problem) if problem.why == Why::Stopped && self.is_closing() => Outcome::LeftOver,
-            Err(problem) if problem.why == Why::Stopped => Outcome::Ended(
-                CheckState::Cancelled,
-                "Stopped, because there is a newer save or a newer try.".into(),
-            ),
+            Err(problem) if problem.why == Why::Stopped => {
+                Outcome::Ended(CheckState::Cancelled, stopped.into())
+            }
             Err(problem) => Outcome::Ended(
                 CheckState::Unknown,
                 format!("{}\n{}", problem.why, problem.log),

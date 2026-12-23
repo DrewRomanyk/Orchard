@@ -65,8 +65,16 @@ desk! {
         accounts() -> Vec<Account>;
         packs() -> Vec<Pack>;
         bundles() -> Vec<Bundle>;
+        /// Commands the owner tried since Orchard started, newest first.
+        trials(project: &str) -> Vec<Trial>;
 
         add_project(owner: &str, new: NewProject) -> Project;
+        change_project(owner: &str, project: &str, change: ChangeProject) -> Project;
+        /// The project's present checks count for this task from now on.
+        renew_checks(owner: &str, task: &str, renew: RenewChecks) -> Task;
+        /// Runs a command as a check would, and answers before it ends.
+        try_check(owner: &str, project: &str, body: TryCheck) -> Vec<Trial>;
+        stop_trial(owner: &str, project: &str, stop: StopTrial) -> Vec<Trial>;
         set_lead(owner: &str, project: &str, set: SetLead) -> Project;
         stop_lead(owner: &str, project: &str, stop: Stop) -> Project;
         add_task(owner: &str, project: &str, new: NewTask) -> Task;

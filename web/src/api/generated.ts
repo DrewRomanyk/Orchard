@@ -133,6 +133,16 @@ export type ChangeInitiative = {
   wantedBy?: string,
 };
 
+export type ChangeProject = {
+  requestId: string,
+  name: string,
+  base: string,
+  /** Tasks whose design is approved keep the checks they have. */
+  checks: Array<CheckCommand>,
+  /** The settings on screen before the change. */
+  was: SettingsShown,
+};
+
 export type Changed = {
   /** Load these again. An empty list means load everything again. */
   tasks: Array<string>,
@@ -165,6 +175,11 @@ export type CheckCommand = {
   name: string,
   /** Program and arguments. Never a shell string. */
   command: Array<string>,
+  /**
+   * It may use this computer's own network. Then it can reach every program that listens
+   * there. If it listens on all addresses itself, other computers can reach it on a Mac.
+   */
+  loopback?: boolean,
 };
 
 export type CheckState = "waiting" | "running" | "pass" | "fail" | "cancelled" | "skipped" | "unknown";
@@ -597,6 +612,13 @@ export type OpenInitiative = {
   version: number,
 };
 
+export type OlderChecks = {
+  taskId: string,
+  title: string,
+  /** These count for the task, and not `Project.checks`. */
+  checks: Array<CheckCommand>,
+};
+
 export type Original = {
   goal: string,
   situation: string,
@@ -725,6 +747,11 @@ export type Project = {
   openTasks: number,
   /** Absent means every question goes to the owner. */
   lead?: Lead,
+  /**
+   * Tasks under way that keep the checks from when their design was approved, because the
+   * project's changed since. Absent if there are none.
+   */
+  olderChecks?: Array<OlderChecks>,
 };
 
 export type Publication = {
@@ -738,6 +765,15 @@ export type Publication = {
 export type Refusal = {
   error: Problem,
   message: string,
+};
+
+/** Lets the project's present checks count for a task that keeps older ones. */
+export type RenewChecks = {
+  requestId: string,
+  /** `Project.checks` as on screen. */
+  checks: Array<CheckCommand>,
+  /** `OlderChecks.checks` as on screen. */
+  was: Array<CheckCommand>,
 };
 
 export type Reopen = {
@@ -921,6 +957,12 @@ export type SetPlan = {
   waits: Array<NewWait>,
 };
 
+export type SettingsShown = {
+  name: string,
+  base: string,
+  checks: Array<CheckCommand>,
+};
+
 /** Not a tap, so it has no `requestId`. */
 export type SignIn = {
   code: string,
@@ -954,6 +996,11 @@ export type StepKind = "designing" | "phase" | "merging";
 export type Stop = {
   requestId: string,
   generation: number,
+};
+
+export type StopTrial = {
+  requestId: string,
+  trialId: string,
 };
 
 export type Take = {
@@ -1028,6 +1075,27 @@ export type TaskSummary = {
   /** The tasks that wait for this one and are not finished. */
   waitedForBy: Array<string>,
   initiativeId?: string,
+};
+
+/** A command that the owner tried before making it a check. Orchard forgets it when it stops. */
+export type Trial = {
+  id: string,
+  check: CheckCommand,
+  /** The branch it ran on, and below its newest commit once that is known. */
+  base: string,
+  state: CheckState,
+  commit?: string,
+  output?: string,
+};
+
+/** Not a change, so a repeat after a restart of Orchard runs it again. */
+export type TryCheck = {
+  requestId: string,
+  check: CheckCommand,
+  /** The branch to try it on, which can be one that is not saved yet. */
+  base: string,
+  /** The newest trial on screen. Absent if there is none. */
+  newest?: string,
 };
 
 export type Verdict = "accept" | "send_back";

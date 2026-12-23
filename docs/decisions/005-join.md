@@ -21,11 +21,15 @@ A start of the Host finishes these for the last one and starts no agent. It list
 | Tap | Compared | The owner's own words and choices |
 |---|---|---|
 | `POST /api/projects` | `git` | `name` `repo` `base` `checks` |
+| `POST /api/projects/:id/settings` | `was` | `name` `base` `checks` |
+| `POST /api/projects/:id/trials` | `newest` | `check` `base` |
+| `POST /api/projects/:id/trials/stop` | `trialId` | |
 | `POST /api/projects/:id/tasks` | `fingerprint` | `title` `outcome` `workflow` `design` |
 | `POST /api/projects/:id/lead` | `was` `working` | `accountId` `startsItself` |
 | `POST /api/projects/:id/lead/stop` | `generation` | |
 | `POST /api/tasks/:id/design` | `after` | `text` |
 | `POST /api/tasks/:id/approve` | `newest` `publication` `plan` `closes` `stops` `outdates` | `revision` |
+| `POST /api/tasks/:id/checks` | `checks` `was` | |
 | `POST /api/phases/:id/start` | `publication` `plan` `generation` `baseCommit` `earlier` `waiting` | `accountId` |
 | `POST /api/phases/:id/continue` | `publication` `plan` `generation` `baseCommit` `earlier` `waiting` `save` `setAside` | `accountId` `reviewed` |
 | `POST /api/phases/:id/stop` | `generation` | |
@@ -78,7 +82,7 @@ Four of these are compared by the Host and not by the store: `git` and the first
 
 Left open:
 
-- Checks have no network and no loopback, so a test that opens a port fails there. A project's checks should be separate commands. Then one that cannot run here is visible and does not hide the others.
+- Checks have no network, so a test that opens a port fails there unless the owner [lets that check use this computer's own](011-changing-checks.md#this-computers-own-network). A project's checks should be separate commands. Then one that cannot run here is visible and does not hide the others.
 - Downloads that a check needs have to be put into `prepared/<project ID>` in the data folder by hand, laid out like `~/.cache`. [First tasks](../first-tasks/README.md) shows how for Orchard itself.
 - That a slow repository keeps no other tap waiting follows from the code. No test has a slow repository.
 - If a Lead was running when the Host died, the owner has its questions after the next start. A question whose Lead had not started yet stays with the Lead until its time is up, because a start of the Host starts nothing. The owner can answer it or ask the Lead meanwhile.
