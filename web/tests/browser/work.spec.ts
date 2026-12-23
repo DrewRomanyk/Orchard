@@ -27,6 +27,17 @@ test("all work lists every task under its project, with what it is at", async ({
   await expect(row("Show who pays").getByRole("img", { name: "Build: done, Review: working" })).toBeVisible();
 });
 
+test("what changed last stands first", async ({ page, orchard }) => {
+  const own = orchard.mock.world.tasks.filter((task) => task.projectId === "prj-orchard");
+  own.forEach((task, i) => (task.updatedAt = `2026-07-0${1 + (i % 3)}T09:00:00.000Z`));
+  // Of those that changed at the same time, the Host gives the last ID first.
+  const order = [2, 1, 0].flatMap((day) => own.filter((_, i) => i % 3 === day).sort((a, b) => (a.id < b.id ? 1 : -1)).map((task) => task.title));
+  await orchard.open("work");
+  await expect(page.getByRole("region", { name: "Orchard", exact: true }).getByRole("listitem").getByRole("link")).toHaveText(order);
+  await page.goto(`${orchard.url}#/projects/prj-orchard`);
+  await expect(page.getByRole("main").locator("a.cover")).toHaveText(order);
+});
+
 test("only what needs the owner is amber", async ({ page, orchard }) => {
   await orchard.open("work");
   const pieces = (title: string) => page.getByRole("main").getByRole("listitem").filter({ hasText: title }).getByRole("img").locator("span")
@@ -80,7 +91,7 @@ test("by state, every row names its project", async ({ page, orchard }) => {
   await page.goBack();
   await expect(page.getByRole("radio", { name: "By state" })).toBeChecked();
   await page.getByRole("radio", { name: "By project" }).check();
-  await expect(rows.first().getByRole("paragraph")).toHaveText(["Build: has a question"]);
+  await expect(rows.filter({ hasText: "Keep unfinished edits" }).getByRole("paragraph")).toHaveText(["Build: has a question"]);
 });
 
 test("what needs you is a table that says where first", async ({ page, orchard }) => {

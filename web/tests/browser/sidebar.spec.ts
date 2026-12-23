@@ -21,7 +21,9 @@ test("what needs you is listed, and everything quiet is folded under its state",
   await expect(nav.getByRole("link", { name: "Needs you" })).toHaveText("Needs you8");
   const project = nav.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Orchard", exact: true }) });
   await expect(project.getByRole("link")).toHaveText([
-    "Orchard", /, question$/, /, result ready$/, /, stopped$/, /, question$/, /, ready to start$/, /, design to approve$/,
+    "Orchard", "Write the first-run guide, design to approve", "Keep long logs readable, ready to start",
+    "Replay an approval after a restart, question", "Keep unfinished edits when a worker stops, question",
+    "Refuse late saves from a stopped worker, result ready", "Package skills without their drafts, stopped",
   ]);
   for (const name of ["Working, 1", "Waiting, 1", "Done, 1"]) await expect(project.getByRole("button", { name })).toHaveAttribute("aria-expanded", "false");
 });
