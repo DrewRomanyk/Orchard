@@ -244,6 +244,14 @@ impl OwnerDesk for Desk {
         Ok(samples::project(lead.clone()))
     }
 
+    async fn ask_tool(&self, owner: &str, account: &str, ask: AskTool) -> Reply<Account> {
+        self.note(format!(
+            "{owner} ask_tool {account} {}",
+            ask.request_id.as_str()
+        ));
+        Ok(samples::an_account())
+    }
+
     async fn set_budget(&self, owner: &str, account: &str, set: SetBudget) -> Reply<Account> {
         self.arrived(set.request_id.as_str()).await;
         let mut budget = self.budget.lock().unwrap();
@@ -280,6 +288,10 @@ impl WorkerDesk for Desk {
         Ok(place.and_then(|place| self.kept.lock().unwrap().receipts.get(&place).cloned()))
     }
 
+    async fn list_tools(&self, _worker: &Worker) -> Reply<()> {
+        Ok(())
+    }
+
     async fn reach(&self, _worker: &Worker) -> Reply<()> {
         Ok(())
     }
@@ -312,6 +324,8 @@ impl WorkerDesk for Desk {
                 })
                 .collect(),
             questions: vec![],
+            news: vec![],
+            news_left_out: 0,
         })
     }
 

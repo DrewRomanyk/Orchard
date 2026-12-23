@@ -275,6 +275,16 @@ impl Orchard {
 
     /// `point` names a place in the program where it kills itself with SIGKILL.
     pub fn start_and_die_at(place: &Place, point: Option<&str>) -> Self {
+        Self::start_as(place, point.map(|point| ("ORCHARD_DIE_AT", point)))
+    }
+
+    /// What a tool said about itself is old at once.
+    pub fn start_with_old_answers(place: &Place) -> Self {
+        Self::start_as(place, Some(("ORCHARD_ANSWERS_AGE", "1")))
+    }
+
+    /// With one more variable.
+    pub fn start_as(place: &Place, variable: Option<(&str, &str)>) -> Self {
         let (data, scripts) = (place.data(), place.scripts());
         let packs = place.path("packs");
         let mut own = vec![
@@ -297,7 +307,7 @@ impl Orchard {
         // Programs that take the place of real ones.
         let tools = place.path("tools");
         let path = format!("{}:{}", tools.display(), path());
-        Self::serve(&own, point, &path)
+        Self::serve(&own, variable, &path)
     }
 
     /// A made-up project in a folder of its own, for a first look.
@@ -305,7 +315,7 @@ impl Orchard {
         Self::serve(&["--demo".as_ref()], None, &path())
     }
 
-    fn serve(more: &[&OsStr], point: Option<&str>, path: &str) -> Self {
+    fn serve(more: &[&OsStr], variable: Option<(&str, &str)>, path: &str) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_orchard"));
         command
             .args(["serve", "--port", "0", "--print-link", "--web", "/nowhere"])
@@ -321,9 +331,7 @@ impl Orchard {
             .env("USER", "Drew")
             .stdin(Stdio::null())
             .stdout(Stdio::piped());
-        if let Some(point) = point {
-            command.env("ORCHARD_DIE_AT", point);
-        }
+        command.envs(variable);
         let mut program = command.spawn().unwrap();
         let mut lines = BufReader::new(program.stdout.take().unwrap()).lines();
         let link = lines.find_map(|line| {

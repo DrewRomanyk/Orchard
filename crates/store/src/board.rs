@@ -11,7 +11,9 @@ use sqlx::{Error, Result, Row, SqliteConnection};
 
 use crate::{
     Store,
-    values::{point_name, point_named, step_name, step_named},
+    leads::may_act,
+    values::{json, point_name, point_named, step_name, step_named},
+    workers::Worker,
 };
 
 /// What a task waits for and what is known about its own points.
@@ -120,19 +122,63 @@ impl Store {
         .bind(limit.max(0))
         .fetch_all(&self.0)
         .await?;
-        let mut news: Vec<NewsView> = Vec::new();
-        for (seq, says, at, task) in rows {
-            match news.last_mut().filter(|last| last.seq == seq) {
-                Some(last) => last.tasks.push(task),
-                None => news.push(NewsView {
-                    seq,
-                    says,
-                    at,
-                    tasks: vec![task],
-                }),
-            }
+        Ok(gather(rows))
+    }
+
+    /// The news about the Lead's project that no finished run of it was given: the last `limit`,
+    /// oldest first, and how many are left out before them. The same run gets them again each time.
+    /// `None` means that it was fenced.
+    pub async fn news_for_lead(
+        &self,
+        lead: &Worker,
+        limit: i64,
+    ) -> Result<Option<(Vec<NewsView>, i64)>> {
+        let Worker {
+            space,
+            phase,
+            generation,
+        } = lead;
+        let mut tx = self.write().await?;
+        if !may_act(&mut tx, lead).await? {
+            tx.commit().await?;
+            return Ok(None);
         }
-        Ok(news)
+        let new: Vec<i64> = sqlx::query_scalar(
+            "SELECT DISTINCT n.seq FROM news_tasks n JOIN tasks t ON t.space=n.space AND t.id=n.task
+            WHERE n.space=?1 AND t.project=(SELECT project FROM phases WHERE space=?1 AND id=?2)
+            AND n.seq>(SELECT coalesce(max(l.seq),0) FROM lead_news l
+                JOIN runs r USING(space,phase,generation)
+                WHERE l.space=?1 AND l.phase=?2 AND r.ending='finished')
+            ORDER BY n.seq DESC",
+        )
+        .bind(space)
+        .bind(phase)
+        .fetch_all(&mut *tx)
+        .await?;
+        let given: Vec<_> = new.iter().take(limit.max(0) as usize).collect();
+        let Some(newest) = given.first() else {
+            tx.commit().await?;
+            return Ok(Some((vec![], 0)));
+        };
+        sqlx::query(
+            "INSERT INTO lead_news(space,phase,generation,seq) VALUES (?,?,?,?)
+            ON CONFLICT DO UPDATE SET seq=excluded.seq",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(generation)
+        .bind(newest)
+        .execute(&mut *tx)
+        .await?;
+        let rows = sqlx::query_as(
+            "SELECT n.seq, n.says, n.at, t.task FROM news n JOIN news_tasks t USING(seq)
+            WHERE n.seq IN (SELECT value FROM json_each(?)) ORDER BY n.seq, t.rowid",
+        )
+        .bind(json(&given))
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Some((gather(rows), (new.len() - given.len()) as i64)))
     }
 
     /// The last `limit` news before one of them, or of all, oldest first.
@@ -673,6 +719,23 @@ impl<'a> Look<'a> {
         }
         Some((says, about.into_iter().chain(waiters).collect()))
     }
+}
+
+/// Each row names one task, and the rows of one piece of news stand together.
+fn gather(rows: Vec<(i64, String, i64, String)>) -> Vec<NewsView> {
+    let mut news: Vec<NewsView> = Vec::new();
+    for (seq, says, at, task) in rows {
+        match news.last_mut().filter(|last| last.seq == seq) {
+            Some(last) => last.tasks.push(task),
+            None => news.push(NewsView {
+                seq,
+                says,
+                at,
+                tasks: vec![task],
+            }),
+        }
+    }
+    news
 }
 
 /// What a change did besides what the task has reached.
