@@ -1,4 +1,5 @@
 // Finds the T3 Code of this computer and calls the tools it offers over MCP.
+import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -42,11 +43,23 @@ function json(text) {
 /** The name of this installation's data. A thread and a sign-in belong to one of them. */
 export const installation = () => read("userdata", "environment-id")?.trim() || null;
 
-/** After a crash the note stays, and somebody else could listen there and get the sign-in. This
- * also fails for a process of another user. */
-function runs(pid) {
+// A clock that was set moves the start of a process, by which ps tells it.
+const CLOCK = 60_000;
+let known;
+
+/** After a crash the note stays, and somebody else could listen there and get the sign-in. So the
+ * process that wrote it has to be there, and not a later one with the same number. A process of
+ * another user fails too. */
+function runs(pid, startedAt) {
   try {
-    return Number.isInteger(pid) && pid > 1 && process.kill(pid, 0);
+    if (!Number.isInteger(pid) || pid < 2 || !process.kill(pid, 0)) return false;
+    if (known === `${pid} ${startedAt}`) return true;
+    const began = execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], {
+      encoding: "utf8", env: { PATH: process.env.PATH, LC_ALL: "C" },
+    });
+    if (!(Date.parse(began) <= Date.parse(startedAt) + CLOCK)) return false;
+    known = `${pid} ${startedAt}`;
+    return true;
   } catch {
     return false;
   }
@@ -56,7 +69,7 @@ function runs(pid) {
 export function server() {
   const { origin, startedAt, pid } = json(read("userdata", "server-runtime.json")) ?? {};
   const here = ["127.0.0.1", "localhost", "[::1]"].includes(URL.parse(origin)?.hostname);
-  if (!here || !runs(pid)) throw new Away("T3 Code does not run on this computer now.");
+  if (!here || !runs(pid, startedAt)) throw new Away("T3 Code does not run on this computer now.");
   return { origin, since: Date.parse(startedAt) || 0 };
 }
 

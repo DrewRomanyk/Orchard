@@ -460,7 +460,8 @@ class Runner {
       file.add(notes, { helpers: [...threads] });
       let refused;
       for (const threadId of open) refused = await this.archive(t3, threadId) ?? refused;
-      if (refused && Date.now() > until) throw refused;
+      // An agent could start new ones faster than they end.
+      if (Date.now() > until) throw refused ?? new Away("The agent's own threads do not end.");
       if (refused) await sleep(100);
     }
   }
