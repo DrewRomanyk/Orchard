@@ -336,46 +336,49 @@ fn in_words(point: Point, titles: &[&str]) -> (String, &'static str, &'static st
 pub struct Affected<'a> {
     pub step: &'a str,
     pub title: &'a str,
+    /// What [`turned`] said: nothing holds it any more, or it waits again.
+    pub free: bool,
     /// It runs or left something to decide, so it goes on. See [`crate::phase::went_ahead`].
     pub begun: bool,
 }
 
 /// What is said with [`point::Task::news`] about the task `title`, and with the steps that turned.
-/// Steps can also be free without such news, when a source can be read again.
+/// Steps can also turn without such news, when a source can be read again or a flag is new.
 pub fn news(about: Option<(&str, News)>, steps: &[Affected<'_>]) -> String {
-    let named = |begun: Option<bool>| {
-        let which = steps
-            .iter()
-            .filter(|s| begun.is_none_or(|begun| s.begun == begun));
+    let named = |which: fn(&Affected<'_>) -> bool| {
+        let which = steps.iter().filter(|step| which(step));
         let names: Vec<_> = which
             .map(|s| format!("{} of “{}”", s.step, s.title))
             .collect();
         (and(&names), names.len())
     };
-    let Some((title, news)) = about else {
-        return format!("Nothing holds {} back any more.", named(None).0);
-    };
-    let (who, are, state) = in_words(news.point, &[title]);
-    let who = who.replacen("the ", "The ", usize::from(who.starts_with("the ")));
-    let mut text = match (news.reads, named(None)) {
-        (Reading::Reached, (_, 0)) => return format!("{who} {are} {state}."),
-        (Reading::Reached, (freed, _)) => {
-            return format!("{who} {are} {state}. That frees {freed}.");
-        }
-        (Reading::Dropped, _) => format!("“{title}” was dropped."),
-        _ => format!("{who} {are} not {state} any more."),
-    };
-    text += &match named(Some(false)) {
-        (_, 0) => String::new(),
-        (held, 1) => format!(" {held} waits again."),
-        (held, _) => format!(" {held} wait again."),
-    };
-    text += &match named(Some(true)) {
-        (_, 0) => String::new(),
-        (ahead, 1) => format!(" {ahead} has begun and goes on."),
-        (ahead, _) => format!(" {ahead} have begun and go on."),
-    };
-    text
+    let reached = about.is_some_and(|(_, news)| news.reads == Reading::Reached);
+    let mut parts = Vec::new();
+    if let Some((title, news)) = about {
+        let (who, are, state) = in_words(news.point, &[title]);
+        let who = who.replacen("the ", "The ", usize::from(who.starts_with("the ")));
+        parts.push(match news.reads {
+            Reading::Reached => format!("{who} {are} {state}."),
+            Reading::Dropped => format!("“{title}” was dropped."),
+            _ => format!("{who} {are} not {state} any more."),
+        });
+    }
+    match named(|step| step.free) {
+        (_, 0) => {}
+        (freed, _) if reached => parts.push(format!("That frees {freed}.")),
+        (freed, _) => parts.push(format!("Nothing holds {freed} back any more.")),
+    }
+    match named(|step| !step.free && !step.begun) {
+        (_, 0) => {}
+        (held, 1) => parts.push(format!("{held} waits again.")),
+        (held, _) => parts.push(format!("{held} wait again.")),
+    }
+    match named(|step| !step.free && step.begun) {
+        (_, 0) => {}
+        (ahead, 1) => parts.push(format!("{ahead} has begun and goes on.")),
+        (ahead, _) => parts.push(format!("{ahead} have begun and go on.")),
+    }
+    parts.join(" ")
 }
 
 fn and(parts: &[String]) -> String {
@@ -729,6 +732,7 @@ mod tests {
         let step = |title, begun| Affected {
             step: "Verify",
             title,
+            free: false,
             begun,
         };
         let all = [
@@ -740,7 +744,6 @@ mod tests {
         let undone = News {
             point: Point::DesignApproved,
             reads: Reading::NotYet,
-            said: None,
         };
         assert_eq!(
             news(Some(("X", undone)), &all),
@@ -751,11 +754,27 @@ mod tests {
         let accepted = News {
             point: Point::Accepted,
             reads: Reading::Reached,
-            said: Some(Point::Accepted),
         };
         assert_eq!(
             news(Some(("the end", accepted)), &[]),
             "“the end” is accepted."
+        );
+        // Each step says itself what happened to it, whatever is said about the other task.
+        let mixed = [
+            step("A", false),
+            Affected {
+                free: true,
+                ..step("B", true)
+            },
+        ];
+        assert_eq!(
+            news(Some(("X", accepted)), &mixed),
+            "“X” is accepted. That frees Verify of “B”. Verify of “A” waits again."
+        );
+        assert_eq!(
+            news(Some(("X", undone)), &mixed),
+            "The design of “X” is not approved any more. Nothing holds Verify of “B” back any more. \
+            Verify of “A” waits again."
         );
     }
 

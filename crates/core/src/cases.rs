@@ -64,6 +64,16 @@ fn reading(name: &str) -> Reading {
     }
 }
 
+fn stage(name: &str) -> Stage {
+    match name {
+        "open" => Stage::Open,
+        "on_its_way" => Stage::OnItsWay,
+        "done" => Stage::Done,
+        "dropped" => Stage::Dropped,
+        other => panic!("no stage {other}"),
+    }
+}
+
 /// `designing`, `merging` or the name of a phase, and the same in a sentence.
 fn step(name: &str) -> (Step, String) {
     match name {
@@ -126,6 +136,7 @@ fn known<'a>(task: &'a Value, words: &'a [Word<'a>]) -> Task<'a> {
         flag: task["flag"].as_str(),
         dropped: yes(&task["dropped"]),
         words,
+        ..Task::default()
     }
 }
 
@@ -143,13 +154,7 @@ fn a_point_is_reached_when_somebody_who_can_know_says_so() {
                 case["name"]
             );
         }
-        let stage = match text(&case, "stage") {
-            "open" => Stage::Open,
-            "on_its_way" => Stage::OnItsWay,
-            "done" => Stage::Done,
-            "dropped" => Stage::Dropped,
-            other => panic!("no stage {other}"),
-        };
+        let stage = stage(text(&case, "stage"));
         let done = task.done(case["doneSince"].as_i64(), 9);
         assert_eq!(task.stage(done.is_some()), stage, "{}", case["name"]);
     }
@@ -220,6 +225,7 @@ fn the_news_say_what_is_freed_and_what_waits_again() {
             .keys()
             .map(|id| (id.clone(), case["announced"][id].as_str().map(point)))
             .collect();
+        let mut done: BTreeMap<_, _> = tasks.keys().map(|id| (id.clone(), None)).collect();
         let listed = |field: &str, id: &str| {
             let list = case[field].as_array();
             list.is_some_and(|list| list.iter().any(|one| one == id))
@@ -229,6 +235,7 @@ fn the_news_say_what_is_freed_and_what_waits_again() {
             .map(|id| (id.clone(), listed("free", id)))
             .collect();
         for (number, event) in case["events"].as_array().unwrap().iter().enumerate() {
+            let before = tasks.clone();
             let changed = |field: &str| event[field].as_object().cloned().unwrap_or_default();
             tasks.extend(changed("tasks"));
             words.extend(changed("words"));
@@ -238,18 +245,21 @@ fn the_news_say_what_is_freed_and_what_waits_again() {
                 .collect();
             let find = |id: &String| {
                 let words = words.get(id).map_or(&[][..], |words| &words[..]);
-                Some(
-                    tasks
-                        .get(id)
-                        .map_or(Task::default(), |task| known(task, words)),
-                )
+                let Some(task) = tasks.get(id) else {
+                    return Some(Task::default());
+                };
+                Some(Task {
+                    new_flag: before[id]["flag"] != task["flag"],
+                    ..known(task, words)
+                })
             };
             let mut about = None;
             for (id, said) in &mut said {
-                if let Some(news) = find(id).unwrap().news(*said) {
+                let (now, news) = find(id).unwrap().news(*said);
+                *said = now;
+                if let Some(news) = news {
                     assert!(about.is_none(), "{}: one at a time", case["name"]);
                     about = Some((title(id), news));
-                    *said = news.said;
                 }
             }
             let mut steps = Vec::new();
@@ -258,20 +268,29 @@ fn the_news_say_what_is_freed_and_what_waits_again() {
                 let kind = at.as_ref().map(|(step, _)| *step);
                 if let Some(now) = turned(&waits(&lists[id]), kind, *free, find) {
                     *free = now;
-                    steps.push((at.unwrap().1, title(id), listed("begun", id)));
+                    steps.push((at.unwrap().1, title(id), now, listed("begun", id)));
                 }
             }
             let steps: Vec<_> = steps
                 .iter()
-                .map(|(step, title, begun)| Affected {
+                .map(|(step, title, free, begun)| Affected {
                     step,
                     title,
+                    free: *free,
                     begun: *begun,
                 })
                 .collect();
             let says = (about.is_some() || !steps.is_empty()).then(|| news(about, &steps));
             let name = &case["name"];
             assert_eq!(says.as_deref(), event["says"].as_str(), "{name}: {number}");
+            for (id, since) in &mut done {
+                let now = find(id).unwrap();
+                *since = now.done(*since, i64::try_from(number).unwrap());
+                if let Some(expected) = event["stage"][id].as_str() {
+                    let is = now.stage(since.is_some());
+                    assert_eq!(is, stage(expected), "{name}: {number}");
+                }
+            }
         }
     }
 }

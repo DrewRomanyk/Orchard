@@ -54,6 +54,9 @@ pub struct Task<'a> {
     pub result: Option<&'a str>,
     /// The flag its change ships behind.
     pub flag: Option<&'a str>,
+    /// This very change added, renamed or removed the flag. What was announced about a flag, and
+    /// since when the task is done, were about the old one.
+    pub new_flag: bool,
     pub dropped: bool,
     pub words: &'a [Word<'a>],
 }
@@ -77,8 +80,6 @@ pub struct News {
     pub point: Point,
     /// [`Reading::Reached`], or how a point that was announced reads since it was undone.
     pub reads: Reading,
-    /// The furthest point that is announced from now on.
-    pub said: Option<Point>,
 }
 
 /// The number that `word` gets. A source that gives the same answer again keeps the one it has,
@@ -121,10 +122,11 @@ impl<'a> Task<'a> {
     }
 
     /// Whether everything that was said still adds up to `point`, also if nobody can be read now.
+    /// Of a flag that is new, only what can be read counts.
     /// This starts nothing. It only tells a source that fails from something that was undone.
     pub(crate) fn stands(&self, point: Point) -> bool {
         let fresh = |word: &Word<'a>| Word {
-            fresh: true,
+            fresh: word.fresh || !self.new_flag || word.point == Point::Merged,
             ..*word
         };
         let words: Vec<_> = self.words.iter().map(fresh).collect();
@@ -136,28 +138,39 @@ impl<'a> Task<'a> {
         reached(point) && (!self.dropped || reached(Point::Merged))
     }
 
-    /// What there is to say, if `said` is the furthest point that was announced. A source that
-    /// cannot be read makes no news, and neither does one that says the same again.
-    pub fn news(&self, said: Option<Point>) -> Option<News> {
+    /// What there is to say, if `said` is the furthest point that was announced, and which point
+    /// that is from now on. A source that cannot be read makes no news, and neither does one that
+    /// says the same again or a flag that is not the task's any more. Asked once for each change.
+    pub fn news(&self, said: Option<Point>) -> (Option<Point>, Option<News>) {
+        let most = if self.new_flag {
+            Point::Merged
+        } else {
+            Point::Done
+        };
+        let said = said.min(Some(most));
         let furthest = |is: &dyn Fn(Point) -> bool| TOLD.into_iter().take_while(|p| is(*p)).last();
         let reached = furthest(&|point| self.reads(point) == Reading::Reached);
         let stands = furthest(&|point| self.stands(point));
         let (point, said) = if reached > said {
-            (reached?, reached)
+            (reached, reached)
         } else if stands < said {
-            (TOLD.into_iter().find(|p| Some(*p) > stands)?, stands)
+            (TOLD.into_iter().find(|p| Some(*p) > stands), stands)
         } else {
-            return None;
+            (None, said)
         };
-        let reads = self.reads(point);
-        Some(News { point, reads, said })
+        let reads = |point| News {
+            point,
+            reads: self.reads(point),
+        };
+        (said, point.map(reads))
     }
 
-    /// Since when it is done, if that was `since` before. It gets done only when that is read.
+    /// Since when it is done, if that was `since` before. It gets done only when that is read, and
+    /// a dropped task never is.
     pub fn done(&self, since: Option<i64>, now: i64) -> Option<i64> {
         let reached = self.reads(Point::Done) == Reading::Reached;
-        let still = since.filter(|_| self.stands(Point::Done));
-        still.or(reached.then_some(now))
+        let still = since.filter(|_| !self.new_flag && self.stands(Point::Done));
+        still.or(reached.then_some(now)).filter(|_| !self.dropped)
     }
 
     fn without_dropping(&self, point: Point) -> Reading {
@@ -236,10 +249,10 @@ impl<'a> Task<'a> {
 
     /// `done` is whether [`Task::done`] has a time.
     pub fn stage(&self, done: bool) -> Stage {
-        if done {
-            Stage::Done
-        } else if self.dropped {
+        if self.dropped {
             Stage::Dropped
+        } else if done {
+            Stage::Done
         } else if self.reads(Point::Accepted) == Reading::Reached {
             Stage::OnItsWay
         } else {
@@ -393,6 +406,7 @@ mod tests {
             let (mut said, mut since) = (None, None);
             for _ in 0..40 {
                 let mut failing = false;
+                task.new_flag = false;
                 // Two words can get the same number, but the owner's always comes after the others.
                 at += i64::from(random.below(3) > 0);
                 match random.below(20) {
@@ -408,7 +422,11 @@ mod tests {
                         assert_ne!(outside, Reached, "seed {seed}: nobody knows this result");
                     }
                     5 => task.result = None,
-                    6 => task.flag = random.one_of(&[None, Some("a"), Some("a"), Some("b")]),
+                    6 => {
+                        let old = task.flag;
+                        task.flag = random.one_of(&[None, Some("a"), Some("a"), Some("b")]);
+                        task.new_flag = old != task.flag;
+                    }
                     7 => task.dropped = !task.dropped,
                     8 => {
                         let source = random.one_of(&SOURCES[..3]);
@@ -494,7 +512,9 @@ mod tests {
     /// Nobody fails in this one, so it says what still stands.
     fn when_last_read(task: &Task, point: Point) -> Reading {
         let mut words = task.words.to_vec();
-        words.iter_mut().for_each(|word| word.fresh = true);
+        let old = |word: &&mut Word| !task.new_flag || word.point == Point::Merged;
+        let read = words.iter_mut().filter(old);
+        read.for_each(|word| word.fresh = true);
         Task {
             words: &words,
             ..*task
@@ -510,20 +530,31 @@ mod tests {
         at: i64,
         seed: u64,
     ) -> (Option<Point>, Option<i64>) {
-        while let Some(news) = task.news(said) {
+        // Only a flag that is new is forgotten in silence.
+        if task.new_flag {
+            said = said.min(Some(Point::Merged));
+        }
+        let (now, news) = task.news(said);
+        if let Some(news) = news {
             let is = task.reads(news.point);
             assert_eq!(is, news.reads, "seed {seed}");
             if is == Reached {
                 assert!(Some(news.point) > said, "seed {seed}: said twice");
-                assert_eq!(news.said, Some(news.point), "seed {seed}");
+                assert_eq!(now, Some(news.point), "seed {seed}");
             } else {
                 assert!(Some(news.point) <= said, "seed {seed}: it was never said");
-                assert!(news.said < Some(news.point), "seed {seed}");
+                assert!(now < Some(news.point), "seed {seed}");
                 let last = when_last_read(task, news.point);
                 assert_ne!(last, Reached, "seed {seed}: it only fails");
             }
-            said = news.said;
         }
+        said = now;
+        // Once for each change is enough.
+        let after = Task {
+            new_flag: false,
+            ..*task
+        };
+        assert_eq!(after.news(said), (said, None), "seed {seed}");
         for point in TOLD {
             if Some(point) <= said {
                 let last = when_last_read(task, point);
@@ -534,8 +565,12 @@ mod tests {
         }
         let done = task.done(since, at);
         let began = task.reads(Point::Done) == Reached;
-        let stays = since.is_some() && when_last_read(task, Point::Done) == Reached;
-        let expected = if stays { since } else { began.then_some(at) };
+        let stood = when_last_read(task, Point::Done) == Reached;
+        let expected = match since {
+            _ if task.dropped => None,
+            Some(since) if stood && !task.new_flag => Some(since),
+            _ => began.then_some(at),
+        };
         assert_eq!(done, expected, "seed {seed}");
         (said, done)
     }
@@ -562,8 +597,15 @@ mod tests {
             assert!(!reads.contains(&Dropped), "seed {seed}: {reads:?}");
         }
         let stage = task.stage(since.is_some());
+        // Also if the time from before it was dropped is still there.
+        assert_eq!(
+            task.stage(true) == Stage::Dropped,
+            task.dropped,
+            "seed {seed}"
+        );
         assert_eq!(stage == Stage::Done, since.is_some(), "seed {seed}");
-        assert!(since.is_some() || reads[5] != Reached, "seed {seed}");
+        let done = since.is_some() || task.dropped;
+        assert!(done || reads[5] != Reached, "seed {seed}");
         let accepted = reads[1] == Reached && since.is_none() && !task.dropped;
         assert_eq!(stage == Stage::OnItsWay, accepted, "seed {seed}: {reads:?}");
     }

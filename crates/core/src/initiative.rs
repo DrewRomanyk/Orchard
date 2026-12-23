@@ -114,10 +114,10 @@ pub fn could_not_check(title: &str, last_read: &str) -> String {
 /// What the warning says about one open task: what cancelling keeps, and what it cannot take back.
 /// `on_for` is how far the flag is on, if a connector can say so now.
 pub fn what_stays(title: &str, task: &point::Task<'_>, on_for: Option<&str>) -> String {
-    let on_for = match task.said(Point::FlagSome) {
-        Reading::Reached => on_for.or(Some("some people")),
-        _ => on_for,
-    };
+    let on = |point| task.said(point) == Reading::Reached;
+    let on_for = on_for
+        .or(on(Point::FlagEveryone).then_some("everyone"))
+        .or(on(Point::FlagSome).then_some("some people"));
     let flag = match (task.flag, on_for) {
         (None, _) => String::new(),
         (_, Some(on_for)) => format!(" Its flag stays on for {on_for}."),
