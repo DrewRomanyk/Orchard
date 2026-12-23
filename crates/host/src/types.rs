@@ -254,6 +254,9 @@ sent! {
         ;
         /// What the owner approved to start by itself. Absent once all of it has started.
         starts_itself: StartsItself,
+        /// The newest such approval, also once all of it has started. Send it back as `before` when
+        /// the owner approves another one. Absent if there never was one.
+        starts_before: StartsShown,
     }
 
     /// Phases that start without another tap, once each. It ends if the design, the flag, the
@@ -688,6 +691,17 @@ sent! {
         kept: KeptAnswer,
         /// Present if only its usage limit is in the way, so the owner may try anyway.
         limit: UsageLimit,
+        /// True if asking the tool again cannot help before Orchard was started again. `why` says
+        /// what to do.
+        needs_restart: bool,
+    }
+
+    /// What came of asking a tool now.
+    struct ToolAnswer {
+        account: Account,
+        at: String,
+        /// If not, the tool is still thinking. Orchard goes on waiting, and `account` is from before.
+        answered: bool,
     }
 
     struct KeptAnswer {
@@ -852,6 +866,15 @@ pub struct CheckCommand {
     pub loopback: Option<bool>,
 }
 
+/// The newest approval of a task to start by itself: its number, and whether it still held.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct StartsShown {
+    pub number: i64,
+    pub holds: bool,
+}
+
 /// Made by the client for one tap, or by the bridge for one tool call.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
@@ -976,19 +999,16 @@ received! {
     struct ByItself {
         account_id: Id,
         phase_ids: Vec<Id>,
-        /// What was on screen about it before.
+        /// `Task.startsBefore`, or 0 and false if it is absent.
         before: StartsShown,
     }
-
-    /// `number` and `holds` of `Task.startsItself` on screen, or 0 and false if it had none.
-    struct StartsShown { number: i64, holds: bool, }
 
     /// The same for a design that is approved already. It takes the place of an earlier one.
     struct StartByItself {
         request_id: RequestId,
         account_id: Id,
         phase_ids: Vec<Id>,
-        /// What was on screen about it before.
+        /// `Task.startsBefore`, or 0 and false if it is absent.
         before: StartsShown,
         publication: i64,
         /// The newest revision on screen.

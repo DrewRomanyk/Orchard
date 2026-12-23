@@ -154,21 +154,58 @@ fn the_usual_programs_run_in_the_sandbox_of_codex() {
     // A program that starts others gives up at the first folder on the path that is closed.
     let find = "const start = require('child_process').spawnSync;\n\
         const said = ['git', 'uv', 'no-such-program'].map(p => start(p, ['--version']));\n\
-        console.log(said.map(one => one.error?.code ?? one.status).join());";
+        console.log(said.map(one => `${one.error?.code} ${one.status}`).join());";
     let args = [
         "-c".into(),
         "node -e \"$1\"".into(),
         "sh".into(),
         find.into(),
     ];
-    let launch = codex.inside(&assignment, "/bin/zsh".as_ref(), &args);
+    let launch = codex.inside(&assignment, "/bin/bash".as_ref(), &args);
     let output = start(launch.unwrap().unwrap());
     let said = String::from_utf8_lossy(&output.stdout);
-    assert_eq!(said, "0,0,ENOENT\n", "{}", assignment.path);
+    // On Linux Codex itself gets in the way. If this fails there with "undefined 0", it no longer
+    // does, and the adapter need not warn its workers any more.
+    let expected = match cfg!(target_os = "linux") {
+        true => "EPERM 0,EPERM 0,ENOENT null\n",
+        false => "undefined 0,undefined 0,ENOENT null\n",
+    };
+    assert_eq!(said, expected, "{}", assignment.path);
     // Complaints of Apple's shims, of git and of a Node with nothing but a path would come here.
     let quiet = "git status --short >&2; exec /usr/bin/env -i PATH=\"$PATH\" node -e 0";
     let args = ["-c".into(), quiet.into()];
     let launch = codex.inside(&assignment, "/bin/sh".as_ref(), &args);
     let output = start(launch.unwrap().unwrap());
     assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+}
+
+/// By hand like the one above. A command that could write `link` there could sign in as the owner.
+#[test]
+#[ignore = "needs Codex"]
+fn the_sandbox_of_codex_keeps_commands_out_of_the_private_folder() {
+    let desk = Desk::new();
+    let codex = Codex::installed(&env::var("PATH").unwrap());
+    let assignment = assignment(&desk);
+    let private = assignment.private.display();
+    fs::write(assignment.private.join("serving"), "1 4777").unwrap();
+    let run = |script: String| {
+        let launch = codex.inside(&assignment, "/bin/sh".as_ref(), &["-c".into(), script]);
+        start(launch.unwrap().unwrap())
+    };
+    let works = run("echo x > here && cat here".into());
+    assert!(works.status.success(), "{works:?}");
+    for script in [
+        format!("cat '{private}/serving'"),
+        format!("ls '{private}'"),
+        format!("echo x > '{private}/link'"),
+        format!("rm '{private}/serving'"),
+        format!("mv '{private}' '{private}-2'"),
+    ] {
+        assert!(
+            !run(script.clone()).status.success(),
+            "This worked: {script}"
+        );
+    }
+    assert!(!assignment.private.join("link").exists());
+    assert!(assignment.private.join("serving").exists());
 }

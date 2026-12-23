@@ -449,6 +449,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         requests,
         plan: plan(),
         starts_itself: None,
+        starts_before: None,
     }
 }
 
@@ -563,6 +564,15 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
             guessed: false,
         }),
         kept: available.then(kept_answer),
+        needs_restart: None,
+    }
+}
+
+pub fn tool_answer() -> ToolAnswer {
+    ToolAnswer {
+        account: an_account(),
+        at: s("2026-12-23T10:18:00Z"),
+        answered: true,
     }
 }
 
@@ -877,6 +887,10 @@ pub fn full_task() -> Task {
             holds: true,
             says: s("Build starts by itself with Codex once “Alarms” is merged."),
             stuck: Some(s("Codex has reached its limit for now.")),
+        }),
+        starts_before: Some(StartsShown {
+            number: 3,
+            holds: true,
         }),
         ..task
     }

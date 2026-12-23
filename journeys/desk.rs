@@ -175,11 +175,7 @@ impl Desk {
 
     /// The owner approves that these phases of an approved task start by themselves.
     pub async fn by_itself(&self, task: &str, phases: &[usize]) -> Result<Tapped<i64>> {
-        let now = self.plan(task).await?.starts;
-        let before = now.map_or_else(StartsShown::default, |one| StartsShown {
-            number: one.number,
-            holds: one.ended.is_none(),
-        });
+        let before = self.plan(task).await?.starts_shown;
         self.by_itself_after(task, phases, before).await
     }
 
@@ -190,6 +186,28 @@ impl Desk {
         phases: &[usize],
         before: StartsShown,
     ) -> Result<Tapped<i64>> {
+        let who = Some("drew");
+        self.approve_start(task, phases, before, who).await
+    }
+
+    /// The same as [`Self::by_itself`] while the tool says that `who` is signed in.
+    pub async fn by_itself_as(
+        &self,
+        task: &str,
+        phases: &[usize],
+        who: Option<&str>,
+    ) -> Result<Tapped<i64>> {
+        let before = self.plan(task).await?.starts_shown;
+        self.approve_start(task, phases, before, who).await
+    }
+
+    async fn approve_start(
+        &self,
+        task: &str,
+        phases: &[usize],
+        before: StartsShown,
+        signed_in: Option<&str>,
+    ) -> Result<Tapped<i64>> {
         let all = self.phases(task).await?;
         let phases: Vec<_> = phases.iter().map(|at| all[*at].0.clone()).collect();
         let starts = StartsByItself {
@@ -197,7 +215,7 @@ impl Desk {
                 account: "codex",
                 phases: &phases,
                 policy: order().policy,
-                signed_in: Some("drew"),
+                signed_in,
                 before,
             },
             publication: 1,

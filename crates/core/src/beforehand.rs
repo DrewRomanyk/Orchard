@@ -16,7 +16,7 @@ pub struct Since {
     pub waits: bool,
     /// A phase of the task got a worker on another account.
     pub account: bool,
-    /// Its tool said that somebody else is signed in than at the approval.
+    /// Its tool did not say that the same person is signed in as at the approval.
     pub signed_in: bool,
 }
 
@@ -38,7 +38,7 @@ impl Ended {
             Self::Design => "its design changed",
             Self::Waits => "its flag or what it waits for changed",
             Self::Account => "a phase started on another account",
-            Self::SignedIn => "somebody else is signed in to its tool now",
+            Self::SignedIn => "its tool does not say that the same person is signed in",
         }
     }
 }

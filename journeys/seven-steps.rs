@@ -395,11 +395,42 @@ fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
     assert!(!repo.exists(), "it leaves nothing behind");
 }
 
+/// The commands of some tools may write to temporary folders, so a worker could leave something in
+/// Orchard's own folder there.
+#[test]
+fn no_tool_ever_runs_while_the_data_is_in_a_temporary_folder() {
+    let shared = tempfile::tempdir_in("/tmp").unwrap();
+    for (place, may) in [
+        (Place::new(), false),
+        (Place::at(shared), false),
+        (Place::lasting(), true),
+    ] {
+        let _says = made_up_codex(&place);
+        let orchard = Orchard::start(&place);
+        let began = Instant::now();
+        let account = loop {
+            let accounts = orchard.get("/api/accounts");
+            let mut accounts = accounts.as_array().unwrap().iter();
+            let account = accounts.find(|a| a["id"] == "codex").unwrap().clone();
+            if account["asking"] != true {
+                break account;
+            }
+            assert!(began.elapsed().as_secs() < 60, "{account}");
+            sleep(Duration::from_millis(100));
+        };
+        assert_eq!(account["available"], may, "{account}");
+        let why = account["why"].as_str().unwrap_or_default();
+        assert_eq!(why.contains("temporary folder"), !may, "{why}");
+        assert!(orchard.stop().success());
+        assert_eq!(place.path("tools/ran").exists(), may);
+    }
+}
+
 /// The owner can sign in with a key at any time, which costs money. So whatever starts a worker
 /// asks the tool again if its good answer is not from a moment ago.
 #[test]
 fn nothing_starts_on_an_old_answer_of_a_tool() {
-    let place = Place::new();
+    let place = Place::lasting();
     let says = made_up_codex(&place);
     place.script(
         "implement",
@@ -411,8 +442,8 @@ finish
     let orchard = Orchard::start_with_old_answers(&place);
     let switch = || {
         says("echo Logged in using ChatGPT");
-        let shown = orchard.tap("/api/accounts/codex/ask", &json!({}));
-        assert_eq!(shown["available"], true, "{shown}");
+        let answer = orchard.tap("/api/accounts/codex/ask", &json!({}));
+        assert_eq!(answer["account"]["available"], true, "{answer}");
         says("echo Logged in using an API key");
     };
     let refused = |(path, mut body): (String, Value)| {
@@ -510,7 +541,7 @@ finish
 /// would go on for minutes and could save nothing.
 #[test]
 fn an_agent_that_starts_without_our_tools_ends_at_once() {
-    let place = Place::new();
+    let place = Place::lasting();
     let (tools, home) = (place.path("tools"), place.path("home"));
     std::fs::create_dir(&tools).unwrap();
     std::fs::create_dir(&home).unwrap();
@@ -560,7 +591,7 @@ esac
 /// A tool that is only slow or fails once is not gone. But no worker starts on what it said before.
 #[test]
 fn a_tool_that_fails_once_keeps_its_good_answer_and_starts_nothing() {
-    let place = Place::new();
+    let place = Place::lasting();
     let says = made_up_codex(&place);
     let orchard = Orchard::start(&place);
     let account = || {
@@ -575,7 +606,7 @@ fn a_tool_that_fails_once_keeps_its_good_answer_and_starts_nothing() {
             sleep(Duration::from_millis(100));
         }
     };
-    let ask = || orchard.tap("/api/accounts/codex/ask", &json!({}));
+    let ask = || orchard.tap("/api/accounts/codex/ask", &json!({}))["account"].clone();
     until_ready();
     assert_eq!(account()["kept"], Value::Null);
     let project = orchard.add_project(&place);

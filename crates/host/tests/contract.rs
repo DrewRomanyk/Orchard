@@ -160,7 +160,14 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         why: Some("Orchard is still asking this tool whether it is ready.".into()),
         ..account(codex, Budget::Left, Starts::Ask, false)
     });
+    accounts.push(Account {
+        needs_restart: Some(true),
+        limit: None,
+        why: Some("Codex was not found.".into()),
+        ..account(codex, Budget::Left, Starts::Ask, false)
+    });
     add("Account", accounts.iter().map(json).collect());
+    add("ToolAnswer", vec![json(&tool_answer())]);
     add("KeptAnswer", vec![json(&kept_answer())]);
     add(
         "Pack",

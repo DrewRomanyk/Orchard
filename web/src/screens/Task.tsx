@@ -16,6 +16,7 @@ import { Begin, Stop, Waiting } from "./Begin.tsx";
 import { approved, designChanged, undecided, worker, workerChanged } from "./facts.ts";
 import { Outdates, Question } from "./Question.tsx";
 import type { Reading } from "./DesignView.tsx";
+import { useAccounts } from "./Limit.tsx";
 import { Beside, Shown, SHOWS, type Show } from "./Shown.tsx";
 import { Head, Phases } from "./TaskHead.tsx";
 import { TaskSide } from "./TaskSide.tsx";
@@ -32,7 +33,7 @@ export interface TaskView {
 export function TaskPage({ id, params }: { id: string; params: URLSearchParams }) {
   const loaded = useRead(paths.read.task(id));
   const projects = useRead(paths.read.projects).value;
-  const accounts = useRead(paths.read.accounts).value;
+  const accounts = useAccounts().value;
   return (
     <WaitPage of={loaded} name="task">
       {(task) => (

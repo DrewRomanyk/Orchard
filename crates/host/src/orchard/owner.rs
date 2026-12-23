@@ -3,7 +3,7 @@
 //! The store compares what was on screen and makes the change. What it does not compare yet is
 //! compared here first, and `owner_turn` keeps other changes of the owner out in between.
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, time::Instant};
 
 use orchard_core::{Budget as Spending, handoff::Blocked, phase::Blocker, question::Refused};
 use orchard_runner::Commit;
@@ -111,6 +111,11 @@ pub(super) fn refused(why: No) -> Refusal {
             let words = format!("{phase} has already started. Stop it there.");
             return Refusal::new(Problem::Blocked, words);
         }
+        No::NobodyNamed => (
+            Problem::Blocked,
+            "This tool does not say who is signed in at the moment. So nothing can start by itself \
+             on it, only with a tap on Start.",
+        ),
         No::InitiativeComplete(name) => {
             let words = format!("“{name}” is complete. Open it again first.");
             return Refusal::new(Problem::Blocked, words);
@@ -862,11 +867,12 @@ impl OwnerDesk for Orchard {
             (ready.view.summary.id, ready.account)
         };
         let order = self.order(&account, start.publication, start.plan);
+        let who = self.tools.who(&account.id);
         let waiting = messages(&start.waiting)?;
         let (base, earlier) = (&start.base_commit, &start.earlier);
         let done = (self.store).start(tap, phase, base, earlier, &waiting, order);
         if let Did::Now(handed) = did(done.await?)? {
-            self.launch(handed.worker, account.id);
+            self.launch(handed.worker, account.id, who);
         }
         self.full_task(&task).await
     }
@@ -896,8 +902,9 @@ impl OwnerDesk for Orchard {
             waiting: &waiting,
         };
         let order = self.order(&account, resume.publication, resume.plan);
+        let who = self.tools.who(&account.id);
         if let Did::Now(handed) = did(self.store.resume(tap, phase, shown, order).await?)? {
-            self.launch(handed.worker, account.id);
+            self.launch(handed.worker, account.id, who);
         }
         self.full_task(&view.summary.id).await
     }
@@ -1100,11 +1107,12 @@ impl OwnerDesk for Orchard {
             waiting: &messages(&ask.waiting)?,
         };
         let order = self.order(&account, 0, 0);
+        let who = self.tools.who(&account.id);
         let asked = (self.store).ask_lead(tap, request, ask.version, shown, &base, order);
         let asked = did(asked.await?).map_err(about_the_lead)?;
         if let Did::Now(Some(handed)) = asked {
             fault::point("lead started");
-            self.launch(handed.worker, account.id);
+            self.launch(handed.worker, account.id, who);
         }
         self.changed();
         self.full_task(&view.task).await
@@ -1123,10 +1131,15 @@ impl OwnerDesk for Orchard {
         Ok(self.tools.show(&self.account(account).await?))
     }
 
-    async fn ask_tool(&self, _: &str, account: &str, _: AskTool) -> Reply<Account> {
-        let view = self.account(account).await?;
+    async fn ask_tool(&self, _: &str, account: &str, _: AskTool) -> Reply<ToolAnswer> {
+        let (view, at) = (self.account(account).await?, self.store.now().await?);
+        let called = Instant::now();
         self.ask_in_time(account).await;
-        Ok(self.tools.show(&view))
+        Ok(ToolAnswer {
+            account: self.tools.show(&view),
+            at,
+            answered: self.tools.answered_since(account, called),
+        })
     }
 
     async fn add_initiative(

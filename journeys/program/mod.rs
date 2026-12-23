@@ -2,6 +2,9 @@
 //! Agents are stand-ins: real processes that follow a script.
 #![allow(dead_code)] // Each journey uses its own part of this.
 
+#[path = "../lasting.rs"]
+mod lasting;
+
 use std::{
     collections::BTreeMap,
     env,
@@ -35,9 +38,16 @@ pub struct Place {
 
 impl Place {
     pub fn new() -> Self {
-        let place = Self {
-            dir: tempfile::tempdir().unwrap(),
-        };
+        Self::at(tempfile::tempdir().unwrap())
+    }
+
+    /// Where Orchard also starts real tools, or programs that take their place.
+    pub fn lasting() -> Self {
+        Self::at(lasting::lasting_folder(""))
+    }
+
+    pub fn at(dir: TempDir) -> Self {
+        let place = Self { dir };
         fs::create_dir_all(place.repo()).unwrap();
         fs::create_dir_all(place.scripts()).unwrap();
         place.script("default", "crash 3");
@@ -262,6 +272,34 @@ impl Drop for Orchard {
     }
 }
 
+/// Holds the program at its points. The next one that comes to one of them waits.
+pub struct Hold {
+    file: PathBuf,
+    here: PathBuf,
+}
+
+impl Hold {
+    pub fn on(&self) {
+        fs::write(&self.file, "").unwrap();
+    }
+
+    pub fn until_there(&self) {
+        let began = Instant::now();
+        while !self.is_there() {
+            assert!(began.elapsed().as_secs() < 30, "nobody came to the point");
+            sleep(Duration::from_millis(20));
+        }
+    }
+
+    pub fn is_there(&self) -> bool {
+        self.here.exists()
+    }
+
+    pub fn go_on(&self) {
+        fs::remove_file(&self.here).unwrap();
+    }
+}
+
 /// A made-up `codex` that is signed in, and what changes how it answers.
 pub fn made_up_codex(place: &Place) -> impl Fn(&str) + use<> {
     let says = made_up(place, "codex");
@@ -275,7 +313,8 @@ pub fn made_up(place: &Place, name: &str) -> impl Fn(&str) + use<> {
     fs::create_dir_all(&tools).unwrap();
     let tool = tools.join(name);
     let script = format!(
-        "#!/bin/sh\n[ \"$*\" = --version ] && exec echo {name} 1.2.3\n\
+        "#!/bin/sh\ntouch \"$(dirname \"$0\")/ran\"\n\
+         [ \"$*\" = --version ] && exec echo {name} 1.2.3\n\
          . \"$(dirname \"$0\")/{name}-says\"\n"
     );
     fs::write(&tool, script).unwrap();
@@ -303,6 +342,15 @@ impl Orchard {
     /// What a tool said about itself is old at once.
     pub fn start_with_old_answers(place: &Place) -> Self {
         Self::start_as(place, Some(("ORCHARD_ANSWERS_AGE", "1")))
+    }
+
+    /// Waits at one of these points, with `|` between them, once [`Hold::on`] says so.
+    pub fn start_and_hold_at(place: &Place, points: &str) -> (Self, Hold) {
+        let file = place.path("hold");
+        let at = format!("{points}={}", file.display());
+        let here = place.path("hold.here");
+        let started = Self::start_as(place, Some(("ORCHARD_HOLD_AT", &at)));
+        (started, Hold { file, here })
     }
 
     /// With one more variable.

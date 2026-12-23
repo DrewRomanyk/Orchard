@@ -58,6 +58,15 @@ impl AccountKind {
             Self::Claude => ExecutionRoute::PersonalSubscription(Subscription::Claude),
         }
     }
+
+    /// Whether the tool can say who is signed in. An approval beforehand then needs that, see
+    /// decision 003.
+    pub fn says_who(self) -> bool {
+        match self {
+            Self::Claude => true,
+            Self::StandIn | Self::Codex | Self::Antigravity => false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

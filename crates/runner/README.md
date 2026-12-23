@@ -80,6 +80,8 @@ Checked on 2026-12-21 on macOS 27.2. **Tested** means that we ran it. **Read** m
 | Command: write outside the folder | Tested: stopped | Tested: stopped | Read: stopped |
 | Command: read the home folder and logins | Tested: stopped | Tested: stopped | Read: stopped by a rule for the whole home folder |
 | Command: read Orchard's token | Tested: stopped | Tested: stopped | Read: stopped |
+| Command: write into Orchard's private folder | Tested: stopped, also on Ubuntu 24.04 | Tested: stopped, also in the run's own folder there | Read: stopped |
+| File tools: write there | Read: the same sandbox | Tested: refused. The rule against it wins over the run's own folder. | Read: refused |
 | Command: network, also on this Mac | Tested: stopped | Tested: stopped | Read: stopped |
 | Command: `/tmp` | Tested: stopped | Tested: **open** for reading and writing | Read: reading is stopped |
 | Command: control other apps by AppleScript | Tested: stopped | **Not known.** `osascript` itself runs. | Read: stopped |
@@ -101,7 +103,7 @@ The Codex rows were tested with `codex sandbox` and the exact profile from this 
 - **Antigravity** still reads the owner's personal rules and skills, and keeps each conversation under `~/.gemini`. A hook of ours names the tools it may use and refuses every other, so also `swarm`, web search, helper agents, the browser and what a later version adds. The same hook refuses to write into `.agents`, `.agent`, `_agents`, `_agent` or `.gemini` at any depth. In a real run with agy 1.6.2 it refused a web search, a helper agent and a write to `deep/.agents`, and the run went on to its end. What stays open: Antigravity takes a hook that cannot start, or takes over two minutes, for a yes. The hook sees only the tool's own ways to write, not a shell command that writes such a folder. It follows links, but a command could still change one between its look and the write. The next Antigravity run refuses a copy that holds one with more than rules and skills. On Linux the hook needs `/usr/bin/jq`. Without it, it would refuse everything, so the adapter says that jq is missing.
 - **Claude Code** always applies settings that an organization manages. The adapter turns off loading of all `CLAUDE.md` files, because Claude Code reads them outside its sandbox and follows links and imports there. A sentence in the system prompt asks it to read the project's instructions with its own file tool instead.
 
-So the Host should keep treating all three as able to use the owner's logins. Keep Orchard's folders out of `/tmp`, which one of these sandboxes leaves open. Every path in an `Assignment` or a `CheckRoom` must be a real one, because a sandbox does not match a link.
+So the Host should keep treating all three as able to use the owner's logins. Keep Orchard's folders out of `/tmp`, which one of these sandboxes leaves open. The Host starts no real tool while its data is in a temporary folder. That protects only from its own workers: one of another Orchard on this computer could still reach such data, as that of a demo. Every path in an `Assignment` or a `CheckRoom` must be a real one, because a sandbox does not match a link.
 
 ### Programs for the commands
 
@@ -133,6 +135,7 @@ Sources: [non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-m
 - `--ignore-user-config` leaves out the owner's config with its MCP servers. Sign-in still works.
 - The permission profile starts from nothing readable. Commands get system tools, the folder, the temporary folder and `readable`.
 - Codex starts its own program again inside the sandbox to read and change files, so the profile makes that one file readable. Without it, no run starts. Codex from npm or pnpm is a script that starts a program from a second package, so there these two packages are readable as well.
+- **On Linux, Node's `execSync` and `execFileSync` throw `EPERM`** in Codex's sandbox, and `spawnSync` reports it, although the program they started ran to its end. `status` is still right: 0 if it worked, another number if it failed, and `null` if it never started or was killed. Tested with 0.180.0 on Ubuntu 24.04. It does not happen with `stdin` set to `ignore` or `inherit`, with `execFile`, on a Mac, or in Orchard's sandbox for checks. With the network allowed it is gone too, but Orchard does not open the network for that. The adapter tells the worker to look at `status` before it runs such a program again. This and the sentence can go when Codex has repaired [its open report](https://github.com/openai/codex/issues/41175). After an update of Codex, run the test `the_usual_programs_run_in_the_sandbox_of_codex` by hand on Linux. It fails once this can go.
 - `--strict-config` and `--disable` fail on a name that Codex does not know, so an update cannot silently drop a limit.
 
 ### Antigravity
