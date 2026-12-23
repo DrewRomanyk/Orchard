@@ -70,7 +70,9 @@ impl Claude {
         let home = env::home_dir().unwrap_or_else(|| "/Users".into());
         let mut open = vec![text(&assignment.folder), text(&assignment.scratch)];
         open.extend(assignment.readable.iter().map(|p| text(p)));
-        let mut deny_write: Vec<String> = assignment.readable.iter().map(|p| text(p)).collect();
+        // Whoever can write into the private folder can sign in as the owner.
+        let mut deny_write = vec![text(private)];
+        deny_write.extend(assignment.readable.iter().map(|p| text(p)));
         // What steers the next run. The disk takes many spellings for each.
         for name in [".claude", ".mcp.json"]
             .iter()
