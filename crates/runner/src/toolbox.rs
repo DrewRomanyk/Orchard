@@ -89,11 +89,14 @@ impl Toolbox {
     }
 }
 
-/// Where Rust's tools are if not in their usual place, as in Rust's own container.
+/// Where Rust's tools really are if not in their usual place, as in Rust's own container or
+/// behind a link. Only the real folders are open to a check.
 fn moved(name: &str, usual: &str, home: &Path) -> Option<String> {
-    let place = env::var(name).ok()?;
-    let folder = Path::new(&place);
-    (folder.is_absolute() && folder.is_dir() && folder != home.join(usual)).then_some(place)
+    let usual = home.join(usual);
+    let place = env::var_os(name).map_or_else(|| usual.clone(), PathBuf::from);
+    let real = fs::canonicalize(&place).ok()?;
+    let moved = place.is_absolute() && real.is_dir() && real != usual;
+    moved.then(|| real.into_os_string().into_string().ok())?
 }
 
 /// Where Rust, Node, Python and Homebrew's tools and their downloads usually are, as far as they

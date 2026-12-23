@@ -367,6 +367,47 @@ fn no_sandbox_is_tried_with_a_link_to_the_private_folder() {
     Sandbox::try_out(&real).unwrap();
 }
 
+/// As when somebody keeps them on another disk. Only the real folders are open to a check.
+#[test]
+fn rust_is_found_behind_a_link() {
+    let place = tempfile::tempdir().unwrap();
+    let place = place.path().canonicalize().unwrap();
+    for (folder, file) in [("cargo/registry", "package"), ("rustup", "toolchain")] {
+        fs::create_dir_all(place.join("disk").join(folder)).unwrap();
+        fs::write(place.join("disk").join(folder).join(file), "found").unwrap();
+    }
+    symlink(place.join("disk"), place.join("link")).unwrap();
+    let home = place.join("home");
+    fs::create_dir(&home).unwrap();
+    symlink(place.join("disk/cargo"), home.join(".cargo")).unwrap();
+    symlink(place.join("disk/rustup"), home.join(".rustup")).unwrap();
+    for by_variable in [true, false] {
+        // In a process of its own, because all tests here share their variables.
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.args(["reads_what_rust_needs", "--exact", "--ignored"]);
+        command.env_remove("CARGO_HOME").env_remove("RUSTUP_HOME");
+        if by_variable {
+            command.env("CARGO_HOME", place.join("link/cargo"));
+            command.env("RUSTUP_HOME", place.join("link/rustup"));
+        } else {
+            command.env("HOME", &home);
+        }
+        let output = command.output().unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && said.contains("1 passed"),
+            "{said}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "started by the test above"]
+fn reads_what_rust_needs() {
+    let room = Room::new();
+    assert!(room.sh("cat \"${CARGO_HOME:-$HOME/.cargo}/registry/package\" \"${RUSTUP_HOME:-$HOME/.rustup}/toolchain\""));
+}
+
 /// What is compared and closed would be the link, and not the folder behind it.
 #[test]
 fn a_link_in_place_of_a_folder_is_refused() {
