@@ -3,6 +3,7 @@ use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store, Worker,
+    checks::{ProjectCheck, expect_checks, keep_accepted},
     commands::{Refusal, Tap, Tapped, Touches},
     leads::{Which, hand_up},
     values::{json, new_id},
@@ -15,8 +16,15 @@ pub struct NewProject<'a> {
     /// The repository that folder belonged to when the owner connected it.
     pub git: &'a str,
     pub base: &'a str,
-    /// Each check's name, and its program with arguments. Never a shell string.
-    pub checks: &'a [(String, Vec<String>)],
+    pub checks: &'a [ProjectCheck],
+}
+
+/// What the owner can change about a project later.
+#[derive(Clone, Copy, Debug)]
+pub struct Settings<'a> {
+    pub name: &'a str,
+    pub base: &'a str,
+    pub checks: &'a [ProjectCheck],
 }
 
 impl Store {
@@ -142,6 +150,132 @@ impl Store {
         tap.record(&mut tx, &what, &id, Some(&id)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(id))
+    }
+
+    /// The owner changes a project's settings. `was` is what the screen showed.
+    ///
+    /// New checks count for every design that is approved from now on. A task whose design is
+    /// approved keeps the ones it has until [`Store::renew_checks`], and an accepted result keeps
+    /// the checks it was accepted with.
+    pub async fn change_project(
+        &self,
+        tap: Tap<'_>,
+        project: &str,
+        new: Settings<'_>,
+        was: Settings<'_>,
+    ) -> Result<Tapped<()>> {
+        let space = tap.space;
+        let (checks, had) = (json(new.checks), json(was.checks));
+        let what = json(&(
+            ("settings", project),
+            (new.name, new.base, &checks),
+            (was.name, was.base, &had),
+        ));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let now: Option<(String, String, String)> =
+            sqlx::query_as("SELECT name,base,checks FROM projects WHERE space=? AND id=?")
+                .bind(space)
+                .bind(project)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let Some(now) = now else {
+            return Ok(Refusal::Missing.into());
+        };
+        if (&*now.0, &*now.1, &now.2) != (was.name, was.base, &had) {
+            return Ok(Refusal::Outdated.into());
+        }
+        if checks != had {
+            // Before this record existed, a check could only be the project's own.
+            sqlx::query(
+                "INSERT INTO check_commands(space,project,files,name,item)
+                SELECT k.space, k.project, k.files, k.name, c.value
+                FROM checks k JOIN projects j ON j.space=k.space AND j.id=k.project,
+                json_each(j.checks) c
+                WHERE k.space=? AND k.project=? AND json_extract(c.value,'$[0]')=k.name
+                ON CONFLICT DO NOTHING",
+            )
+            .bind(space)
+            .bind(project)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "INSERT INTO task_checks(space,task,checks) SELECT t.space, t.id, ?3 FROM tasks t
+                WHERE t.space=?1 AND t.project=?2 AND EXISTS (SELECT 1 FROM publications b
+                    WHERE b.space=t.space AND b.task=t.id) ON CONFLICT DO NOTHING",
+            )
+            .bind(space)
+            .bind(project)
+            .bind(&had)
+            .execute(&mut *tx)
+            .await?;
+        }
+        sqlx::query("UPDATE projects SET name=?, base=?, checks=? WHERE space=? AND id=?")
+            .bind(new.name)
+            .bind(new.base)
+            .bind(&checks)
+            .bind(space)
+            .bind(project)
+            .execute(&mut *tx)
+            .await?;
+        tap.record(&mut tx, &what, project, Some(project)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
+    /// The owner lets the project's present checks count for a task that kept older ones. They
+    /// run on the current save of every phase that is not accepted. `was` and `now` are both
+    /// lists as the screen showed them. A dropped task has to be taken up first.
+    pub async fn renew_checks(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        now: &[ProjectCheck],
+        was: &[ProjectCheck],
+    ) -> Result<Tapped<()>> {
+        let space = tap.space;
+        let (now, was) = (json(now), json(was));
+        let what = json(&("renew checks", task, &now, &was));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
+            return Ok(earlier.into());
+        }
+        let found: Option<(String, String, String)> = sqlx::query_as(
+            "SELECT o.project, o.list, j.checks FROM checks_of o
+            JOIN projects j ON j.space=o.space AND j.id=o.project WHERE o.space=? AND o.task=?",
+        )
+        .bind(space)
+        .bind(task)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((project, counts, present)) = found else {
+            return Ok(Refusal::Missing.into());
+        };
+        if (&counts, &present) != (&was, &now) {
+            return Ok(Refusal::Outdated.into());
+        }
+        keep_accepted(&mut tx, space, &project, task, "").await?;
+        sqlx::query("DELETE FROM task_checks WHERE space=? AND task=?")
+            .bind(space)
+            .bind(task)
+            .execute(&mut *tx)
+            .await?;
+        let open: Vec<(String, String)> = sqlx::query_as(
+            "SELECT phase, files FROM phase_facts
+            WHERE space=? AND task=? AND accepted=0 AND files IS NOT NULL ORDER BY position",
+        )
+        .bind(space)
+        .bind(task)
+        .fetch_all(&mut *tx)
+        .await?;
+        for (phase, files) in open {
+            expect_checks(&mut tx, space, &phase, &files).await?;
+        }
+        tap.record(&mut tx, &what, task, Some(&project)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
     }
 
     /// Give a project a Lead on this account, change it, or turn it off with `None`.

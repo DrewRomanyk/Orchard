@@ -21,9 +21,9 @@ use orchard_store::{
     Act, Answered, Approve, Asked, Asking, Attached, Begun, Call, CheckOn, CheckState, CheckView,
     Choice, Decide, Ending, Finished, Handed, LeadShown, LeadStarted, LeadStatus, LeadView,
     LogKind, MOST_EVIDENCE, MessageView, Moved, NewPhase, NewProject, NewTask, Order, PhaseSummary,
-    PhaseView, Process, Progress, Published, Reach, Receipt, Receiver, Refusal, Reported,
-    RequestView, Role, Saving, SetAside, Shown, Store, Tap, Tapped, TaskView, Undoes, Verdict,
-    Wording, Worker,
+    PhaseView, Process, Progress, ProjectCheck, Published, Reach, Receipt, Receiver, Refusal,
+    Reported, RequestView, Role, Saving, SetAside, Shown, Store, Tap, Tapped, TaskView, Undoes,
+    Verdict, Wording, Worker,
 };
 use sqlx::Result;
 
@@ -294,7 +294,7 @@ impl Team {
         done(one.set_balanced(tap(), "codex", true, false).await?);
         let checks: Vec<_> = checks
             .iter()
-            .map(|name| (name.to_string(), vec!["true".to_string()]))
+            .map(|name| (name.to_string(), vec!["true".to_string()]).into())
             .collect();
         let mut team = Self {
             one,
@@ -311,7 +311,7 @@ impl Team {
         Ok(team)
     }
 
-    async fn new_project(&self, name: &str, checks: &[(String, Vec<String>)]) -> Result<String> {
+    async fn new_project(&self, name: &str, checks: &[ProjectCheck]) -> Result<String> {
         let project = NewProject {
             name,
             repo: "/repo",

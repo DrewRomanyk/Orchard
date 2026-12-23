@@ -14,7 +14,7 @@ use std::{
 
 use orchard_packs::{Extension, Item, Job, Observation, Request, Why};
 use orchard_runner::{Attempt, CheckRoom, Commit, GuardCommand, Sandbox};
-use orchard_store::{CheckOn, CheckState, NextCheck, ProjectView};
+use orchard_store::{CheckOn, CheckState, NextCheck, ProjectCheck, ProjectView};
 use tokio::time::sleep;
 
 use super::{Orchard, Reply, SPACE, blocking, fault, lock};
@@ -92,11 +92,18 @@ impl Orchard {
         let Some(attempt) = self.store.start_check(on).await? else {
             return Ok(true);
         };
+        let Some(check) = self.store.command_of(on, attempt).await? else {
+            // Replaced already, so this changes nothing. Otherwise it must not wait for ever.
+            let why = "Orchard does not know the command of this check.";
+            let unknown = CheckState::Unknown;
+            self.store.end_check(on, attempt, unknown, why).await?;
+            return Ok(true);
+        };
         self.changed();
         fault::point("check started");
         let stop = Arc::new(AtomicBool::new(false));
         let outcome = {
-            let running = self.run_check(&project, &next, stop.clone());
+            let running = self.run_check(&project, &next, check, stop.clone());
             tokio::pin!(running);
             loop {
                 tokio::select! {
@@ -125,11 +132,9 @@ impl Orchard {
         &self,
         project: &ProjectView,
         next: &NextCheck,
+        check: ProjectCheck,
         stop: Arc<AtomicBool>,
     ) -> Reply<Outcome> {
-        let command = project.checks.iter().find(|(name, _)| *name == next.name);
-        let command = command.map(|(_, command)| command.clone());
-        let command = command.ok_or_else(|| super::nothing_here("check"))?;
         let copy = self.copy_of(&project.id).await?;
         let commit = Commit::parse(&next.commit)?;
         let checks = self.places.checks();
@@ -141,7 +146,7 @@ impl Orchard {
             revision: next.commit.clone(),
             items: vec![Item {
                 name: next.name.clone(),
-                input: serde_json::json!({ "command": command }),
+                input: serde_json::json!({ "command": check.command }),
             }],
         };
         let flag = stop.clone();
@@ -163,7 +168,7 @@ impl Orchard {
                     output: attempt.output(),
                     sandbox,
                     readable: tools.readable,
-                    loopback: false,
+                    loopback: check.loopback,
                     path: tools.path,
                     env: tools.env,
                 };

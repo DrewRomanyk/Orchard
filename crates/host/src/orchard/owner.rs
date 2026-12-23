@@ -487,7 +487,9 @@ impl OwnerDesk for Orchard {
             self.not_connected_yet(&new.git, base).await?;
         }
         let checks = new.checks.into_iter();
-        let checks: Vec<_> = checks.map(|check| (check.name, check.command)).collect();
+        let checks: Vec<_> = checks
+            .map(|check| (check.name, check.command).into())
+            .collect();
         let project = store::NewProject {
             name: new.name.trim(),
             repo: &path,
