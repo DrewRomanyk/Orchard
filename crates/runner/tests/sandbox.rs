@@ -18,7 +18,7 @@ use std::{
 };
 
 use common::room::{Room, wrapped};
-use orchard_runner::Sandbox;
+use orchard_runner::{Sandbox, Toolbox};
 
 const MAC: bool = cfg!(target_os = "macos");
 
@@ -141,7 +141,9 @@ fn other_programs_get_no_notifications() {
 fn mktemp_uses_the_folder_of_the_room() {
     let room = Room::new();
     let own = "case \"$made\" in \"$TMPDIR\"/*) ;; *) exit 1 ;; esac";
-    for call in ["mktemp", "mktemp -d", "mktemp -t report"] {
+    // Linux wants to be told which part of the name to choose.
+    let named = ["mktemp -t report.XXXXXX", "mktemp -t report"][usize::from(MAC)];
+    for call in ["mktemp", "mktemp -d", named] {
         assert!(room.sh(&format!("made=$({call}) && {own}")), "{call}");
     }
 }
@@ -377,10 +379,11 @@ fn rust_is_found_behind_a_link() {
         fs::write(place.join("disk").join(folder).join(file), "found").unwrap();
     }
     symlink(place.join("disk"), place.join("link")).unwrap();
-    let home = place.join("home");
-    fs::create_dir(&home).unwrap();
-    symlink(place.join("disk/cargo"), home.join(".cargo")).unwrap();
-    symlink(place.join("disk/rustup"), home.join(".rustup")).unwrap();
+    for folder in ["cargo", "rustup"] {
+        fs::create_dir_all(place.join("home")).unwrap();
+        let usual = place.join("home").join(format!(".{folder}"));
+        symlink(place.join("disk").join(folder), usual).unwrap();
+    }
     for by_variable in [true, false] {
         // In a process of its own, because all tests here share their variables.
         let mut command = Command::new(std::env::current_exe().unwrap());
@@ -389,9 +392,9 @@ fn rust_is_found_behind_a_link() {
         if by_variable {
             command.env("CARGO_HOME", place.join("link/cargo"));
             command.env("RUSTUP_HOME", place.join("link/rustup"));
-        } else {
-            command.env("HOME", &home);
         }
+        // Not as `HOME`: Apple's shims would remember that in the owner's cache.
+        command.env("ORCHARD_TEST_HOME", place.join("home"));
         let output = command.output().unwrap();
         let said = String::from_utf8_lossy(&output.stdout);
         assert!(
@@ -404,8 +407,12 @@ fn rust_is_found_behind_a_link() {
 #[test]
 #[ignore = "started by the test above"]
 fn reads_what_rust_needs() {
-    let room = Room::new();
-    assert!(room.sh("cat \"${CARGO_HOME:-$HOME/.cargo}/registry/package\" \"${RUSTUP_HOME:-$HOME/.rustup}/toolchain\""));
+    let home = std::env::var("ORCHARD_TEST_HOME").unwrap();
+    let toolbox = Toolbox::new(&std::env::var("PATH").unwrap(), Path::new(&home));
+    let mut room = Room::new();
+    room.room.env = toolbox.env;
+    room.room.readable = toolbox.readable;
+    assert!(room.sh("cat \"$CARGO_HOME/registry/package\" \"$RUSTUP_HOME/toolchain\""));
 }
 
 /// What is compared and closed would be the link, and not the folder behind it.
