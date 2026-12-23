@@ -8,6 +8,8 @@ import { clock } from "./words.ts";
 export interface Settings {
   /** As the system if there is none. */
   scheme?: "light" | "dark";
+  /** Orchard's own if there is none. theme.css has their colors. */
+  theme?: "lake" | "stone";
   /** As this browser's language writes the time if there is none. */
   hours?: 12 | 24;
 }
@@ -20,8 +22,12 @@ export function known(text: string | null): Settings {
   try {
     kept = Object(JSON.parse(text ?? "{}"));
   } catch { /* It is not ours. */ }
-  const { scheme, hours } = kept;
-  return { ...(scheme === "light" || scheme === "dark" ? { scheme } : {}), ...(hours === 12 || hours === 24 ? { hours } : {}) };
+  const { scheme, theme, hours } = kept;
+  return {
+    ...(scheme === "light" || scheme === "dark" ? { scheme } : {}),
+    ...(theme === "lake" || theme === "stone" ? { theme } : {}),
+    ...(hours === 12 || hours === 24 ? { hours } : {}),
+  };
 }
 
 /** A browser can refuse to keep anything. The choice then holds until the page is closed. */
@@ -38,8 +44,10 @@ const listeners = new Set<() => void>();
 
 function use(next: Settings): void {
   settings = next;
-  if (next.scheme) document.documentElement.dataset.scheme = next.scheme;
-  else delete document.documentElement.dataset.scheme;
+  for (const name of ["scheme", "theme"] as const) {
+    if (next[name]) document.documentElement.dataset[name] = next[name];
+    else delete document.documentElement.dataset[name];
+  }
   for (const listener of listeners) listener();
 }
 
