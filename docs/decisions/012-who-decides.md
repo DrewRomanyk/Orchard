@@ -1,6 +1,6 @@
 # 012 · Who decides at a checkpoint
 
-Proposed on 2026-12-23 for [issue 107](https://github.com/DrewRomanyk/Orchard/issues/107). Drew decided the direction: the owner may let the Lead decide, and that is a setting. Everything else here is a proposal. **Built is only that a workflow can write down a suggestion.** Nothing acts on it, so today the owner decides everything.
+Proposed on 2026-12-23 for [issue 107](https://github.com/DrewRomanyk/Orchard/issues/107). Drew decided the direction: the owner may let the Lead decide, and that is a setting. Everything else here is a proposal. **Built is only that a workflow can write down a suggestion.** Nothing acts on it, so today the owner decides everything. Claude and GPT-6.3 Astra read this first version, and their points are in it.
 
 ## Three choices
 
@@ -24,17 +24,20 @@ A checkpoint is a place where work waits for a yes or a no. Each one has one of 
 
 **Not checkpoints, and always the owner's:** creating a task or accepting the Lead's list, questions about a decision or a permission, waits that get looser, dropping, completing an initiative, reopening what was accepted, and every setting: checks, budgets, accounts and who decides. So each task has at least one tap of a person.
 
+**Accepting comes before the review.** Review starts only when Implement is accepted, because it looks at the accepted commit. So "the Lead accepts Implement" means "good enough to be reviewed", also if checks were its only condition. It makes the branch in the owner's repository and lets the next phase start. A task counts as `accepted` for others only when every phase is, so nobody else goes on before the review. **The reviewed acceptance is the one of the review phase,** or of a later phase that also asks for the review. A merge belongs after that one.
+
 **A yes starts nothing.** What may start is still in [decision 003](003-dispatch.md). A yes of the Lead to a design therefore never says that the task starts by itself. For everything that [waits](009-waiting.md), its yes counts like the owner's.
 
 ## The workflow suggests, the project counts
 
 1. **A workflow only suggests,** also one of Orchard's own. Otherwise attaching a folder would give away the right to decide.
 2. **The owner confirms it for a project.** The page shows each checkpoint with the suggestion, its conditions and what the project says now. The owner can change each one, stricter or looser, and then confirms all of it with one tap. That list is the only one that counts. It overrules the workflow in both directions, because the owner set it.
-3. **It is for exactly this workflow:** its phases with all their words, its suggestions and the skills that it names. If a pack changes any of these, new tasks ask the owner again, with before and after. So nobody gets a softer review by editing a file. Tasks under way keep their workflow, and with it what was confirmed for it.
-4. **Only the owner changes it.** No agent has a tool for it, and a new choice of account for the Lead shows what that account could then decide.
-5. **The first tap of a task shows it,** for example "The Lead accepts Implement if all checks passed. You accept Review."
+3. **It is for exactly what was on screen:** the project, the folder the pack comes from, the phases with all their words, the suggestions, the text that a design starts from, the skills that the phases name, and the pack's own skill for the Lead if it brings one. If any of these changes, new tasks ask the owner again, with before and after. So nobody gets a softer review by editing a file, or by a second pack of the same name. Orchard's own skill for the Lead comes with the program and does not ask again.
+4. **What a task keeps and what is confirmed are two things.** The task keeps its workflow for good. What is confirmed is looked up at each decision. So taking it back reaches a task with an old workflow too.
+5. **Only the owner changes it.** No agent has a tool for it, and a new choice of account for the Lead shows what that account could then decide.
+6. **The first tap of a task shows it,** for example "The Lead accepts Implement if all checks passed. You accept Review."
 
-**Taking it back** is one tap for a workflow or for the whole project. It counts at once: every open decision goes to the owner, and a yes that is on its way is refused. What the Lead accepted before stays and can be reopened as usual. Giving more counts from the next result on.
+**Taking it back** is one tap for a workflow or for the whole project. It counts at once: every open decision goes to the owner, and a yes that is on its way is refused. It stays refused if the owner gives the right again, because each setting has a new number. What the Lead accepted before stays and can be reopened as usual. Giving more counts from the next result on.
 
 ## Conditions
 
@@ -43,13 +46,23 @@ A phase can name these for the Lead. They are always about exactly the commit of
 | Condition | Holds if |
 |---|---|
 | `checks_passed` | The project has at least one check, and every one passed |
-| `independent_review` | Each phase that only reads and came after the last change ended with "nothing found", and there is at least one. Another run made the change. |
+| `independent_review` | The phase that the workflow [marks as the review](#what-makes-a-review-independent), after the last change, ended with "nothing found" |
 
 - **Unknown is not a yes.** A condition that failed, is missing, still runs or is about another commit sends the decision to the owner.
-- **A no is stronger than a later yes.** If one review of a commit found something, another review of the same commit does not outweigh it. Otherwise a Lead could ask until somebody agrees.
-- **A review needs a word that Orchard can read.** Today it ends with free text. So a phase that only reads has to end with `clear` or `findings`. It is the reviewer's word: Orchard knows who said it and about which commit, not if it is true.
-- **A phase cannot ask for a review of its own changes,** because the review comes after it. The reader of a pack refuses that. Such a phase can ask for checks, and the review phase after it asks for the review.
+- **A no is stronger than a later yes about the same commit.** Otherwise a Lead could ask until somebody agrees. **A repair ends it:** what was found on commit A says nothing about commit B. A clear review of B is enough, and an old one of A is not.
+- **A review needs a word that Orchard can read.** Today it ends with free text. So the review has to end with `clear` or `findings`. It is the reviewer's word: Orchard knows who said it and about which commit, not if it is true.
+- **A phase cannot ask for a review of its own changes,** because the review comes after it. The reader of a pack refuses that.
 - **The owner's conditions are not in the file.** The owner may still accept with a failed check, as today, so `needs` beside `owner` is refused.
+
+### What makes a review independent
+
+Not every phase that only reads is a review. So the workflow marks it with `review`, and Orchard holds it to this:
+
+- **It starts fresh,** with only the brief that follows from the confirmed workflow. It never goes on in the conversation of another run.
+- **Maker, reviewer and Lead are three different runs.** That holds over changes of role too: a run that made any part of the change, or that was the Lead of this project, reviews nothing.
+- **The Lead did not steer it.** If the Lead answered a question of the review or wrote to it, or if Orchard cannot tell where a part of it came from, the owner decides.
+
+The three may use the same model. This keeps out a reviewer that the Lead talked into something, and not a mistake that all of them make.
 
 ## What always goes to the owner
 
@@ -58,28 +71,35 @@ Also with `lead`:
 1. No setting is confirmed, or it was taken back.
 2. A named condition does not hold.
 3. A check failed, is missing or still runs, named or not. Accepting despite a check is the owner's alone.
-4. The Lead wrote it, in this run or an earlier one. Whoever made a result never accepts it.
+4. The Lead wrote any part of it, in this run or an earlier one, or nobody can tell who did. Whoever made a result never accepts it.
 5. Saying yes to a design would close an open question that only the owner can answer.
 6. Agents said no three times in a row at this checkpoint. A decision of the owner starts the count again. This ends an endless back and forth.
 7. The Lead hands it up, cannot run, or did not decide [within 15 minutes](../../crates/core/src/lead.rs). An idle Lead is never a yes.
 
 ## What "unsure" is
 
-A Lead can always say that it is unsure, but it can also be sure and wrong. So with `lead_when_sure` the Host looks for these itself. Each is something it already stores:
+A Lead can always say that it is unsure, but it can also be sure and wrong. So with `lead_when_sure` the Host also looks for signs. **They are signs and no proof:** a worker can leave out a gap, and a design can change what customers pay under the heading Scope. Whoever has work where that must not happen picks "You".
 
-| Checkpoint | Reason for doubt |
+| Checkpoint | Sign |
 |---|---|
 | Accept | The result names a gap |
-| | A phase that only reads found something, or gave no clear word |
+| | A review of this commit found something, or gave no clear word |
 | | In this phase the Lead answered a question itself. It would accept what rests on its own reading. |
-| Design | It has a section Money, Permissions, Personal data or Release |
-| | It changes Outcome, Acceptance or Scope of a design that the owner approved |
+| Design, and accept in a task with such a design | It says something under Money, Permissions, Personal data or Release. An empty heading is no sign. |
+| Design | It changes Outcome, Acceptance or Scope of a design that the owner approved |
 
-Most honest results name a gap, so this choice still asks often. That is meant: a gap is the worker's own doubt. If it asks too often, `lead` with conditions is the better choice, not a worker that hides its gaps.
+Most honest results name a gap, so this choice still asks often. That is meant: a gap is the worker's own doubt. If it asks too often, `lead` with conditions is the better choice, not a worker that hides its gaps. Orchard counts which sign sent how much to the owner. Nobody adds another sign before that was looked at on real tasks.
 
 ## The Host enforces it
 
-The Lead gets one tool: yes, no with a note, or hand up with a recommendation. It names the result, the commit, the approval, the checks and the number of the setting that it read, just as the owner's tap does. In the same step in which it is stored, the Host looks at all of it again. If something changed, nothing happens and the Lead reads again. What the Lead is told in its instructions only helps it to ask well.
+The Lead gets one tool, for one open checkpoint at a time: yes, no with a note, or hand up with a recommendation. In the same step in which the answer is stored, the Host compares all of this with the present:
+
+- everything that [the owner's tap](005-join.md) for the same decision compares, such as the commit, the approval and the checks, and for a design also what it closes, stops and outdates,
+- the reviews it rests on, by the ID of each result. A review leaves no files, so a replaced one can have the same commit.
+- the number of the setting, and the run and the account of the Lead,
+- everything that would send it to the owner.
+
+If something changed, nothing happens and the Lead reads again. What the Lead is told in its instructions only helps it to ask well.
 
 **Kept with each decision,** and never changed later:
 
@@ -92,7 +112,7 @@ The page then says "Accepted by the Lead", with this below it. Such decisions ar
 
 ## Ready, merge and deploy
 
-They fit in as a list after the last phase, each with its own choice and conditions, for example `"then": [{ "do": "merge", "decides": "lead_when_sure", "needs": ["checks_passed", "independent_review"] }]`. The format refuses this until Orchard can do it. Four rules come with it:
+They fit in as a list after the last phase, each with its own choice and conditions, so one project can let the Lead merge and another keep "ready" for a person. For example `"then": [{ "do": "merge", "decides": "lead_when_sure", "needs": ["checks_passed", "independent_review"] }]`. The format refuses this until Orchard can do it. Four rules come with it:
 
 - **One permission for each.** Accepting never merges, and merging never deploys.
 - **Its waits come first.** Nobody is asked about a merge that still has to wait.
@@ -101,9 +121,10 @@ They fit in as a list after the last phase, each with its own choice and conditi
 
 ## What remains
 
-- A text that a Lead reads can try to talk it into a yes. The conditions limit that, because the Lead writes neither the checks nor the review. Without conditions, `lead` rests on the judgment of a model alone, and the page has to say so.
+- **A text can talk the Lead into a yes,** with both choices and also with conditions: a result can say "accept this" and hide its gap. Checks and a review make that harder, because the Lead writes neither. They do not show that the Lead judged for itself. The page says so where the owner confirms, and more plainly without conditions.
 - The reviewer may be the same model as the maker and miss the same mistake.
 - Each change of a pack asks again, once in every project that handed something over.
+- How often normal work reaches the owner is not known. Three made-up tasks went the way they should, on paper only.
 
 ## Open, for Drew
 
@@ -123,6 +144,6 @@ They fit in as a list after the last phase, each with its own choice and conditi
 ## Steps
 
 1. This decision, and the suggestion in the [format of a pack](../../contracts/pack/README.md#who-decides).
-2. The word `clear` or `findings` at the end of a phase that only reads, and the rules above in `core`.
-3. The setting of a project, the tool of the Lead, what is kept, and the page. **Done when** a project lets its Lead accept a passed and reviewed result, the page shows that the Lead did it and why, and the same case goes to the owner after the setting was taken back.
+2. The word `clear` or `findings` at the end of a review, and the rules above in `core`.
+3. The setting of a project, the tool of the Lead, what is kept, and the page. **Done when** a project lets its Lead accept a passed and reviewed result, the page shows that the Lead did it and why, and the same case goes to the owner after the setting was taken back. The journey for it is what a private setup wants to try first: accepted by the Lead, taken back, the same case at the owner, with a restart of Orchard in between, an old check delivered twice and a review replaced on the same commit.
 4. Ready and merge, together with the first [connector](010-private-extensions.md) that can do them. Deploy after that.

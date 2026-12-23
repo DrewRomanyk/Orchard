@@ -7,10 +7,10 @@ use orchard_core::document::{PROTECTED, protected_name};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Checked, Invalid, Loaded, check_format, check_line, check_list, check_name, check_version,
-    distinct, ensure,
+    Checked, Invalid, Loaded, a_word, an_object, check_format, check_line, check_list, check_name,
+    check_version, distinct, ensure,
     files::{Folder, MISSING},
-    load_all, not_null, object, quote, real, same_name, unopened,
+    load_all, not_null, object, objects, quote, real, same_name, unopened, words,
 };
 
 /// Every design has these first ones of the protected sections.
@@ -53,7 +53,7 @@ pub struct Workflow {
     /// Who should approve the design. Like [`Phase::accept`], only a suggestion.
     #[serde(
         default,
-        deserialize_with = "not_null",
+        deserialize_with = "an_object",
         skip_serializing_if = "Option::is_none"
     )]
     pub design: Option<Design>,
@@ -73,17 +73,19 @@ pub enum Decides {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Design {
+    #[serde(deserialize_with = "a_word")]
     pub decides: Decides,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Accept {
+    #[serde(deserialize_with = "a_word")]
     pub decides: Decides,
     /// What has to hold before the Lead may accept. `None` only if the owner decides.
     #[serde(
         default,
-        deserialize_with = "not_null",
+        deserialize_with = "words",
         skip_serializing_if = "Option::is_none"
     )]
     pub needs: Option<Vec<Need>>,
@@ -113,11 +115,18 @@ pub struct Phase {
         skip_serializing_if = "Option::is_none"
     )]
     pub earlier_results: Option<Vec<String>>,
+    /// Set to true for the independent review of what earlier phases changed.
+    #[serde(
+        default,
+        deserialize_with = "not_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub review: Option<bool>,
     /// Who should accept its result. Nothing acts on it yet, and it never counts by itself: the
     /// owner has to confirm it for a project.
     #[serde(
         default,
-        deserialize_with = "not_null",
+        deserialize_with = "an_object",
         skip_serializing_if = "Option::is_none"
     )]
     pub accept: Option<Accept>,
@@ -154,8 +163,9 @@ struct WorkflowFile {
     version: String,
     name: String,
     description: String,
-    #[serde(default, deserialize_with = "not_null")]
+    #[serde(default, deserialize_with = "an_object")]
     design: Option<Design>,
+    #[serde(deserialize_with = "objects")]
     phases: Vec<Phase>,
 }
 
@@ -358,26 +368,38 @@ fn check_workflow(file: &WorkflowFile, skills: &[String]) -> Checked {
                 quote(missing, "")
             ));
         }
-        let field = field("earlierResults");
+        let earlier = field("earlierResults");
         let wanted = phase.earlier_results.as_deref().unwrap_or_default();
-        check_list(&field, wanted, MOST_PHASES)?;
+        check_list(&earlier, wanted, MOST_PHASES)?;
         if let Some(missing) = wanted.iter().find(|w| !names[..position].contains(w)) {
             return Err(format!(
-                "{field} holds {}, which is not an earlier phase",
+                "{earlier} holds {}, which is not an earlier phase",
                 quote(missing, "")
             ));
         }
+        let changes = |phase: &Phase| !phase.read_only;
+        let last_change = file.phases[..=position].iter().rposition(changes);
+        ensure(phase.review != Some(false), || {
+            format!("{} is false. Leave it out", field("review"))
+        })?;
+        ensure(
+            phase.review.is_none() || last_change.is_some_and(|at| at < position),
+            || {
+                let review = field("review");
+                format!("{review} needs a readOnly phase after one that may change files")
+            },
+        )?;
         if let Some(accept) = &phase.accept {
-            let changed = file.phases[..position].iter().any(|p| !p.read_only);
-            check_accept(accept, phase.read_only && changed)
+            let since = &file.phases[last_change.unwrap_or(0)..=position];
+            check_accept(accept, since.iter().any(|phase| phase.review.is_some()))
                 .map_err(|why| format!("accept of phase {} {why}", position + 1))?;
         }
     }
     Ok(())
 }
 
-/// `reviews` is true if the phase looks at what an earlier one changed.
-fn check_accept(accept: &Accept, reviews: bool) -> Checked {
+/// `reviewed` is true if a phase that is marked as the review came after the last change.
+fn check_accept(accept: &Accept, reviewed: bool) -> Checked {
     let needs = match (&accept.needs, accept.decides) {
         (None, Decides::Owner) => return Ok(()),
         (Some(_), Decides::Owner) => {
@@ -388,9 +410,10 @@ fn check_accept(accept: &Accept, reviews: bool) -> Checked {
     };
     let twice = (needs.iter().enumerate()).any(|(at, need)| needs[..at].contains(need));
     ensure(!twice, || "names one of its needs twice".into())?;
-    ensure(reviews || !needs.contains(&Need::IndependentReview), || {
-        "needs independent_review, which only a readOnly phase after a change can give".into()
-    })
+    ensure(
+        reviewed || !needs.contains(&Need::IndependentReview),
+        || "needs independent_review, but no phase after the last change has review".into(),
+    )
 }
 
 /// Later edits are compared by section, so a protected heading must be written exactly one way, and

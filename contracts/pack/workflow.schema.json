@@ -37,13 +37,20 @@
             "type": "array", "maxItems": 12, "uniqueItems": true,
             "items": { "$ref": "#/$defs/text", "maxLength": 60 }
           },
+          "review": {
+            "description": "This phase is the independent review of what earlier phases changed.",
+            "const": true
+          },
           "accept": { "$ref": "#/$defs/accept" }
         },
         "if": { "properties": { "readOnly": { "const": false } } },
-        "then": { "properties": { "accept": { "properties": { "needs": {
-          "description": "Nobody has reviewed what this phase itself changed.",
-          "items": { "enum": ["checks_passed"] }
-        } } } } }
+        "then": { "properties": {
+          "review": false,
+          "accept": { "properties": { "needs": {
+            "description": "Nobody has reviewed what this phase itself changed.",
+            "items": { "enum": ["checks_passed"] }
+          } } }
+        } }
       }
     }
   },

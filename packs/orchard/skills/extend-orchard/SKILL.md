@@ -28,7 +28,7 @@ Add a phase only if it needs another worker, an independent look or its own proo
 - **Proof** is something another person can check without trusting the worker. Bad: "The code is tested." Good: "The test from Reproduce passes unchanged, and undoing only the repair makes it fail again."
 - Set readOnly for a phase that judges. A reviewer who repairs has nobody to review the repair. Later phases get only its summary, gaps and evidence, so say what belongs in evidence.
 - Use earlierResults to leave out a result that would steer an independent look.
-- Use design and accept only to suggest who decides. The owner confirms that for each project, and until Orchard can do so it changes nothing. Name the checks and the review that a Lead has to have.
+- Use design and accept only to suggest who decides. The owner confirms that for each project, and until Orchard can do so it changes nothing. Mark the independent look with review, and name what a Lead has to have before it accepts.
 - In design.md write what belongs in each section. Outcome, Acceptance and Scope are required. Money, Permissions, Personal data and Release are only for workflows that touch them.
 
 Raise the version when the text changes. Running tasks keep the text they started with.

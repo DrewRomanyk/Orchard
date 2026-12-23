@@ -25,10 +25,14 @@ pub use runner::{RunnerPlugin, load_runners};
 use std::{
     collections::BTreeSet,
     fmt,
+    marker::PhantomData,
     path::{Path, PathBuf},
 };
 
-use serde::{Deserialize, Deserializer, de::DeserializeOwned};
+use serde::{
+    Deserialize, Deserializer,
+    de::{DeserializeOwned, IntoDeserializer, MapAccess, Visitor, value::MapAccessDeserializer},
+};
 
 use files::MISSING;
 
@@ -228,6 +232,69 @@ where
     T: Deserialize<'de>,
 {
     T::deserialize(field).map(Some)
+}
+
+/// Only written with names. serde would also fill a struct from a list, in the order of its fields.
+struct Object<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: Deserializer<'de>>(field: D) -> Result<Self, D::Error> {
+        struct Named<T>(PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Named<T> {
+            type Value = T;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("an object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
+                T::deserialize(MapAccessDeserializer::new(map))
+            }
+        }
+        field.deserialize_map(Named(PhantomData)).map(Self)
+    }
+}
+
+/// One of a few words. serde would also take `{"word": null}`.
+struct Word<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Word<T> {
+    fn deserialize<D: Deserializer<'de>>(field: D) -> Result<Self, D::Error> {
+        let word = String::deserialize(field)?;
+        T::deserialize(word.into_deserializer()).map(Self)
+    }
+}
+
+fn an_object<'de, D, T>(field: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Object::deserialize(field).map(|found| Some(found.0))
+}
+
+fn objects<'de, D, T>(field: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    let found = Vec::<Object<T>>::deserialize(field)?;
+    Ok(found.into_iter().map(|one| one.0).collect())
+}
+
+fn a_word<'de, D, T>(field: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Word::deserialize(field).map(|found| found.0)
+}
+
+fn words<'de, D, T>(field: D) -> Result<Option<Vec<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    let found = Vec::<Word<T>>::deserialize(field)?;
+    Ok(Some(found.into_iter().map(|one| one.0).collect()))
 }
 
 fn check_format(format: u32) -> Checked {

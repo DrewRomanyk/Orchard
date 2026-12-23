@@ -74,5 +74,21 @@
   ] } },
   { "why": "a review of changes before anybody could review them", "file": "workflow.json", "change": { "phases": [
     { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists.", "accept": { "decides": "lead", "needs": ["independent_review"] } }
+  ] } },
+  { "why": "steps after the last phase, which Orchard cannot do yet", "file": "workflow.json", "change": { "then": [{ "do": "merge", "decides": "lead_when_sure", "needs": ["checks_passed", "independent_review"] }] } },
+  { "why": "a design as a list instead of an object", "file": "workflow.json", "change": { "design": ["lead"] } },
+  { "why": "a choice as an object instead of a word", "file": "workflow.json", "change": { "design": { "decides": { "lead": null } } } },
+  { "why": "a phase as a list instead of an object", "file": "workflow.json", "change": { "phases": [["Write", "Write it.", false, [], "It exists."]] } },
+  { "why": "an accept as a list instead of an object", "file": "workflow.json", "change": { "phases": [
+    { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists.", "accept": ["lead", []] }
+  ] } },
+  { "why": "a condition as an object instead of a word", "file": "workflow.json", "change": { "phases": [
+    { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists.", "accept": { "decides": "lead", "needs": [{ "checks_passed": null }] } }
+  ] } },
+  { "why": "a review that may change files", "file": "workflow.json", "change": { "phases": [
+    { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists.", "review": true }
+  ] } },
+  { "why": "a review that is none", "file": "workflow.json", "change": { "phases": [
+    { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists.", "review": false }
   ] } }
 ]

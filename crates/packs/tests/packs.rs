@@ -364,38 +364,60 @@ fn a_phase_can_only_wait_for_results_that_come_before_it() {
 
 #[test]
 fn a_workflow_can_suggest_who_decides() {
-    let phase = |name: &str, read_only: bool, accept: Value| {
+    let phase = |name: &str, read_only: bool, more: Value| {
         let mut phase = json!({"name": name, "purpose": "Do it.", "readOnly": read_only,
             "skills": [], "proof": "It is done."});
-        if !accept.is_null() {
-            phase["accept"] = accept;
-        }
+        let more = more.as_object().unwrap().clone();
+        phase.as_object_mut().unwrap().extend(more);
         phase
     };
-    let reviewed = json!({"decides": "lead", "needs": ["independent_review"]});
-    let write = || phase("Write", false, Value::Null);
-    let read = |name| phase(name, true, reviewed.clone());
+    let write = |name| phase(name, false, json!({}));
+    let asks = json!({"decides": "lead", "needs": ["independent_review"]});
+    let review = || phase("Review", true, json!({"review": true, "accept": asks}));
+    let read = || phase("Read", true, json!({"accept": asks}));
 
-    // Nothing was changed yet, so there is nothing that it could have reviewed.
-    let why = refusal("nothing to review", |pack| {
-        change(pack, RECIPE, &json!({"phases": [read("Read"), write()]}));
-    });
-    assert!(
-        why.contains("accept of phase 1 needs independent_review"),
-        "{why}"
-    );
+    // Nobody could ever meet these.
+    for (phases, expected) in [
+        (json!([review(), write("Write")]), "review of phase 1"),
+        (
+            json!([write("Write"), read()]),
+            "accept of phase 2 needs independent_review",
+        ),
+        (
+            json!([write("Write"), review(), write("Repair"), read()]),
+            "accept of phase 4 needs independent_review",
+        ),
+    ] {
+        let why = refusal(expected, |pack| {
+            change(pack, RECIPE, &json!({"phases": phases}));
+        });
+        assert!(why.contains(expected), "{why}");
+    }
 
-    let folder = example();
-    let pack = folder.path().join("pack");
-    let phases = json!([write(), read("Read"), read("Read again")]);
-    change(&pack, RECIPE, &json!({"phases": phases}));
-    let loaded = Pack::load(&pack).unwrap();
-    let snapshot = loaded.snapshot("example/describe-a-release").unwrap();
-    let saved = serde_json::to_value(&snapshot).unwrap();
-    // The task keeps it, so the tap that creates the task was about it too.
-    assert_eq!(saved["workflow"]["design"], json!({"decides": "owner"}));
-    assert_eq!(saved["workflow"]["phases"], phases);
-    assert_eq!(serde_json::from_value::<Snapshot>(saved).unwrap(), snapshot);
+    let alone = json!({"accept": {"decides": "lead", "needs": []}});
+    for (design, phases) in [
+        // A later phase can lean on the review before it.
+        (
+            json!({"decides": "lead_when_sure"}),
+            json!([write("Write"), review(), read()]),
+        ),
+        (
+            json!({"decides": "lead"}),
+            json!([phase("Write", false, alone)]),
+        ),
+        (json!({"decides": "owner"}), json!([write("Write")])),
+    ] {
+        let folder = example();
+        let pack = folder.path().join("pack");
+        change(&pack, RECIPE, &json!({"design": design, "phases": phases}));
+        let loaded = Pack::load(&pack).unwrap();
+        let snapshot = loaded.snapshot("example/describe-a-release").unwrap();
+        let saved = serde_json::to_value(&snapshot).unwrap();
+        // The task keeps it as it was written, and nothing said stays nothing said.
+        assert_eq!(saved["workflow"]["design"], design);
+        assert_eq!(saved["workflow"]["phases"], phases);
+        assert_eq!(serde_json::from_value::<Snapshot>(saved).unwrap(), snapshot);
+    }
 }
 
 #[test]
