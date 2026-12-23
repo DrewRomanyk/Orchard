@@ -720,10 +720,11 @@ impl OwnerDesk for Orchard {
             newest: write.newest,
         };
         let (text, order) = (write.text.as_deref(), self.order(&account, 0, 0));
+        let who = self.tools.who(&account.id);
         let wrote = (self.store).write_to_lead(tap, project, text, shown, &base, order);
         if let Did::Now(Some(handed)) = did(wrote.await?).map_err(about_the_lead)? {
             fault::point("lead started");
-            self.launch(handed.worker, account.id);
+            self.launch(handed.worker, account.id, who);
         }
         self.changed();
         self.talk_of(project, LogPart::default()).await

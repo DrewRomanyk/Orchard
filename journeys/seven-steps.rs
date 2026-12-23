@@ -505,7 +505,7 @@ finish
 /// They may have signed in another way since.
 #[test]
 fn a_message_that_waited_starts_the_lead_only_on_the_sign_in_of_then() {
-    let place = Place::new();
+    let place = Place::lasting();
     let says = made_up_codex(&place);
     place.script(
         "implement",
@@ -518,7 +518,7 @@ finish
     let project = orchard.add_project(&place);
     let lead = json!({ "accountId": "codex", "startsItself": false });
     orchard.tap(&format!("/api/projects/{project}/lead"), &lead);
-    let shown = orchard.tap("/api/accounts/codex/ask", &json!({}));
+    let shown = orchard.tap("/api/accounts/codex/ask", &json!({}))["account"].clone();
     assert_eq!(shown["available"], true, "{shown}");
     let task = orchard.add_task(&project, "Quiet hours");
     // What a Lead that has ended meanwhile leaves behind.
