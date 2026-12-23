@@ -102,13 +102,60 @@ fn a_program_that_is_faster_than_any_look_ends_too() {
     }
 }
 
+/// Its number and that of its group can belong to somebody else once it was collected.
+#[test]
+fn a_guard_that_ended_by_itself_is_signalled_no_more() {
+    let stage = Stage::new();
+    let nap = nap(7707);
+    let (adapter, launch) = stage.shell("");
+    // Stands for a stranger that has the group's number by then.
+    let script = format!("{nap} >/dev/null 2>&1 & read go; {FINISHED}");
+    let guard = GuardCommand {
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), script],
+    };
+    let waiting = Waiting::start(&guard, &stage.path("guard")).unwrap();
+    let (_run, events) = waiting.go(&launch, adapter.reader()).unwrap();
+    let (_, ended) = rest(&events);
+    assert_eq!(ended.ending, Ending::Finished);
+    assert!(ended.stopped.confirmed);
+    assert!(alive(&nap), "a stranger was ended");
+    kill(number(&nap));
+}
+
+/// How the system describes a process, such as Z for one that nobody collected.
+fn state(id: u32) -> String {
+    let id = id.to_string();
+    let output = Command::new("/bin/ps")
+        .args(["-p", &id, "-o", "stat="])
+        .output();
+    String::from_utf8(output.unwrap().stdout).unwrap()
+}
+
+/// Until then nobody else can get its number, which is also the group's.
+#[test]
+fn a_killed_guard_is_collected_after_its_group() {
+    let stage = Stage::new();
+    let script = format!("trap '' TERM; kill -9 $PPID; {READY}; exec {}", nap(7708));
+    let (run, events) = stage.start_shell(&script);
+    until(&events, "ready");
+    let guard = run.recorded().group;
+    while alive(&nap(7708)) {
+        assert!(state(guard).starts_with('Z') || !alive(&nap(7708)));
+        sleep(Duration::from_millis(50));
+    }
+    rest(&events);
+    assert_eq!(state(guard), "");
+}
+
 /// What the guard had taken in goes to somebody else then, so nobody can tell any more.
 #[test]
 fn a_run_whose_guard_was_killed_is_not_confirmed() {
     let stage = Stage::new();
-    let (hidden, open) = (nap(7702), nap(7703));
+    let (hidden, open, away) = (nap(7702), nap(7703), nap(7709));
+    // The Host has time to see the last one while the guard lives.
     let script = format!(
-        "{}; {open} & sleep 0.3; kill -9 $PPID; sleep 60",
+        "{}; {open} & setsid {away} >/dev/null 2>&1 & sleep 3; kill -9 $PPID; sleep 60",
         hide(&hidden)
     );
     let (run, events) = stage.start_shell(&script);
@@ -118,6 +165,7 @@ fn a_run_whose_guard_was_killed_is_not_confirmed() {
     assert!(ended.stopped.left.contains(&id), "{:?}", ended.stopped);
     assert!(!ended.stopped.known.iter().any(|seen| seen.id == id));
     assert!(!alive(&open), "This one surely belongs to it");
+    assert!(!alive(&away), "The Host saw where this one came from");
     let again = || {
         let record = stage.path("guard");
         stop_guarded(run.recorded(), &record, &ended.stopped.known, SECOND).unwrap()
@@ -151,6 +199,49 @@ fn a_host_that_started_again_waits_for_the_guard() {
     assert!(!alive(&hidden) && !alive(&stubborn));
     // The guard ended by itself. Otherwise this would still be there.
     assert!(!record.exists());
+}
+
+/// An agent can stop its guard and end before anybody looks, once or for as long as it can.
+#[test]
+fn a_guard_that_an_agent_stops_goes_on() {
+    let own = "perl -e 'use POSIX; $SIG{TERM} = \"IGNORE\"; $guard = shift; setsid; \
+        kill STOP => $guard while 1' $PPID >/dev/null 2>&1 &";
+    for (stop, seconds) in [("kill -STOP $PPID;", 10), (own, 25)] {
+        let stage = Stage::new();
+        let (_run, events) = stage.start_shell(&format!("{stop} sleep 0.2; {FINISHED}"));
+        let began = Instant::now();
+        let ended = loop {
+            match events.recv_timeout(40 * SECOND).expect("No ending arrived") {
+                Event::Line(_) => {}
+                Event::Ended(ended) => break ended,
+            }
+        };
+        assert_eq!(ended.ending, Ending::Finished, "{stop}");
+        assert!(ended.stopped.confirmed, "{stop} {:?}", ended.stopped);
+        assert!(began.elapsed() < seconds * SECOND, "{stop}");
+    }
+}
+
+/// The Host gives up on it for now, and this one ends later.
+#[test]
+fn a_guard_that_ends_after_its_run_is_collected() {
+    let stage = Stage::new();
+    let (adapter, launch) = stage.shell("");
+    let script = r#"$SIG{TERM} = "IGNORE"; $| = 1; <STDIN>;
+        print "{\"kind\":\"said\",\"text\":\"ready\"}\n"; $end = time + 14;
+        select(undef, undef, undef, 0.1) while time < $end"#;
+    let guard = GuardCommand {
+        program: "/usr/bin/perl".into(),
+        args: vec!["-e".into(), script.into()],
+    };
+    let waiting = Waiting::start(&guard, &stage.path("guard")).unwrap();
+    let (run, events) = waiting.go(&launch, adapter.reader()).unwrap();
+    until(&events, "ready");
+    let stopped = run.stop(SECOND);
+    let guard = run.recorded().group;
+    assert!(!stopped.confirmed && stopped.left == [guard], "{stopped:?}");
+    assert!(!state(guard).is_empty());
+    wait_for("it is collected", || state(guard).is_empty());
 }
 
 /// An agent can end while its guard cannot go on. The run must not look busy for ever.
