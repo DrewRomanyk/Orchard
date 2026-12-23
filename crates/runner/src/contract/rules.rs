@@ -18,6 +18,9 @@ pub const MOST_ASKED: usize = 1_000_000;
 pub const EACH_ASKED: usize = 100;
 const MOST_ACCOUNTS: usize = 1000;
 
+pub(super) const ANOTHER_CALL: NoAnswer =
+    NoAnswer::Contradiction("The answer belongs to another call");
+
 type Fits = Result<(), NoAnswer>;
 
 /// Everything that was said with one runner. A line that does not fit is refused, and what was
@@ -87,7 +90,7 @@ impl Talk {
         let now = Moment(self.heard + 1);
         match (request.run(), answer) {
             (None, Answer::Describe(told)) => self.describe(told)?,
-            (None, _) => return ensure(false, "The answer belongs to another call"),
+            (None, _) => return Err(ANOTHER_CALL),
             (Some((run, files)), _) => {
                 let Some(told) = self.runs.get_mut(run) else {
                     return Ok(());
@@ -218,7 +221,7 @@ impl Told {
                     shown.settle()?;
                 }
             }
-            _ => return ensure(false, "The answer belongs to another call"),
+            _ => return Err(ANOTHER_CALL),
         }
         Ok(())
     }
