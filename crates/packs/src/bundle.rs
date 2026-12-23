@@ -17,6 +17,13 @@ use crate::{
 const MANIFEST: &str = "bundle.json";
 const MOST_PARTS: usize = 32;
 
+/// The skills of `packs/orchard`. A test compares them. An agent must not take a skill of a bundle
+/// for one about Orchard.
+const OWN_SKILLS: [&str; 3] = ["work-on-orchard", "extend-orchard", "project-lead"];
+
+const TOKEN: &str = "token must hold commands under read and act, such as \
+    [\"desk-login\", \"token\"], and never a token itself";
+
 /// Kinds that Orchard describes itself, so that every flag system looks the same.
 const OWN_KINDS: [&str; 3] = ["pull_request", "feature_flag", "metric"];
 
@@ -125,8 +132,9 @@ struct ConnectorFile {
     command: Vec<String>,
     reads: Vec<Reads>,
     acts: Vec<Act>,
+    /// Read by `check_token`, because serde repeats what it did not expect.
     #[serde(default, deserialize_with = "not_null")]
-    token: Option<Token>,
+    token: Option<Value>,
     time_limit_seconds: u64,
 }
 
@@ -267,6 +275,12 @@ fn read_pack(folder: &Folder, bundle: &BundleFile, name: &str) -> Result<Pack, S
     let pack = folder.inside(&at).and_then(|inside| Pack::read(&inside));
     let pack = pack.map_err(|error| sentence(folder, &error))?;
     same_as_folder(&path, &pack.name, name)?;
+    let mut skills = pack.skills.iter().map(|skill| &*skill.name);
+    if let Some(taken) = skills.find(|skill| OWN_SKILLS.contains(skill)) {
+        return Err(format!(
+            "{path} has the skill '{taken}', which is one of Orchard's own. Give it another name."
+        ));
+    }
     let own = &bundle.name;
     let rest = name.strip_prefix(own.as_str());
     ensure(
@@ -298,22 +312,16 @@ fn read_connector(
             )?;
         }
         for link in reads.links {
-            ensure(!claimed.contains(&link), || {
-                format!("{path} reads {link}, which is claimed already.")
-            })?;
+            // Otherwise two connectors, or two kinds, could answer for one link.
+            if let Some(old) = claimed.iter().find(|old| overlap(old, &link)) {
+                return Err(format!("{path} reads {link}, which overlaps with {old}."));
+            }
             claimed.push(link);
         }
     }
-    let token = file
-        .token
-        .iter()
-        .flat_map(|token| [&token.read, &token.act]);
-    let programs = token.flatten().map(|command| &command[..1]);
     let inside = folder.inside(&at);
-    for command in programs.chain([&file.command[..]]) {
-        let found = inside.clone().and_then(|inside| program(&inside, command));
-        found.map_err(|error| sentence(folder, &error))?;
-    }
+    let found = inside.and_then(|inside| program(&inside, &file.command));
+    found.map_err(|error| sentence(folder, &error))?;
     Ok(Later {
         part: Part::Connector,
         name: file.name,
@@ -500,7 +508,11 @@ fn check_connector(file: &ConnectorFile) -> Checked {
         check_lines("links", &reads.links, 1..=8, 200)?;
         for link in &reads.links {
             ensure(is_start_of_links(link), || {
-                format!("link {link:?} must be https://, a plain host and folders, and end with /")
+                // Without the link, which may hold a password.
+                let kind = &reads.kind;
+                format!(
+                    "a link of '{kind}' must be https://, a plain host and folders, and end with /"
+                )
             })?;
         }
     }
@@ -511,22 +523,50 @@ fn check_connector(file: &ConnectorFile) -> Checked {
         "set_exposure is only for a connector that reads feature_flag".into()
     })?;
     if let Some(token) = &file.token {
-        let commands: Vec<_> = [&token.read, &token.act].into_iter().flatten().collect();
-        ensure(!commands.is_empty(), || "token is empty".into())?;
-        ensure(acts || token.act.is_none(), || {
-            "token.act is there, but acts is empty".into()
-        })?;
-        for command in commands {
-            check_size("a token command", command.len(), &(1..=16))?;
-            check_command(&command[..1])?;
-            for part in command {
-                check_line("a part of a token command", part, 200)?;
-            }
-        }
+        check_token(token, acts)?;
     }
     ensure((1..=120).contains(&file.time_limit_seconds), || {
         "timeLimitSeconds must be 1 to 120".into()
     })
+}
+
+/// Somebody may paste the token itself here, so no refusal repeats anything of what it found.
+fn check_token(found: &Value, acts: bool) -> Checked {
+    // serde would also fill a struct from a list.
+    let token = found.is_object().then(|| Token::deserialize(found));
+    let Some(Ok(token)) = token else {
+        return Err(TOKEN.into());
+    };
+    let commands: Vec<_> = [&token.read, &token.act].into_iter().flatten().collect();
+    ensure(!commands.is_empty(), || "token is empty".into())?;
+    ensure(acts || token.act.is_none(), || {
+        "token.act is there, but acts is empty".into()
+    })?;
+    for command in commands {
+        check_size("a token command", command.len(), &(1..=16))?;
+        for part in command {
+            check_line("a part of a token command", part, 200)?;
+        }
+        // It runs as the owner, so it is never a program that the bundle brings.
+        ensure(!command[0].contains(['/', '\\']), || {
+            "a token command must start with the name of an installed program, not with a path"
+                .into()
+        })?;
+    }
+    Ok(())
+}
+
+fn overlap(a: &str, b: &str) -> bool {
+    let (a, b) = (a.to_lowercase(), b.to_lowercase());
+    a.starts_with(&b) || b.starts_with(&a)
+}
+
+/// Written one way only. The usual port is left out, because no link shows it.
+fn is_port(port: &str) -> bool {
+    (1..=5).contains(&port.len())
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && !port.starts_with('0')
+        && port != "443"
 }
 
 /// Ends with a slash, so that `https://a.example` cannot also mean `https://a.example.org`. The
@@ -536,17 +576,19 @@ fn is_start_of_links(link: &str) -> bool {
     else {
         return false;
     };
-    let (name, port) = host.split_once(':').unwrap_or((host, "443"));
+    let (name, port) = match host.split_once(':') {
+        Some((name, port)) => (name, Some(port)),
+        None => (host, None),
+    };
     let edge = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
     let folder = |c: char| c.is_ascii_alphanumeric() || "._~-".contains(c);
     let mut parts = folders.split('/').rev();
     name.starts_with(edge)
         && name.ends_with(edge)
         && name.chars().all(|c| edge(c) || c == '.' || c == '-')
-        && (1..=5).contains(&port.len())
-        && port.bytes().all(|b| b.is_ascii_digit())
+        && port.is_none_or(is_port)
         && parts.next() == Some("")
-        && parts.all(|part| !part.is_empty() && part.chars().all(folder))
+        && parts.all(|part| !matches!(part, "" | "." | "..") && part.chars().all(folder))
 }
 
 #[cfg(test)]
@@ -562,6 +604,13 @@ mod tests {
             schema["properties"]["icon"]["enum"],
             serde_json::json!(icons)
         );
+    }
+
+    #[test]
+    fn the_skills_of_orchard_are_those_of_its_pack() {
+        let pack = include_str!("../../../packs/orchard/pack.json");
+        let pack: Value = serde_json::from_str(pack).unwrap();
+        assert_eq!(pack["skills"], serde_json::json!(OWN_SKILLS));
     }
 
     #[test]
@@ -582,6 +631,10 @@ mod tests {
             "https:///",
             "http://a.test/",
             "https://a.test/?q=/",
+            "https://a.test/i/../",
+            "https://a.test/./",
+            "https://a.test:443/",
+            "https://a.test:080/",
         ] {
             assert!(!is_start_of_links(bad), "{bad}");
         }

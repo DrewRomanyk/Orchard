@@ -229,7 +229,13 @@ told! {
     /// Programs with their versions, or with the reason.
     struct Commands { tried_in: String, run: Vec<String>, do_not_run: Vec<String>, }
 
-    struct SkillToRead { name: String, description: String, text: String, }
+    struct SkillToRead {
+        /// `orchard` for Orchard's own words. Any other pack speaks for whoever wrote it.
+        pack: String,
+        name: String,
+        description: String,
+        text: String,
+    }
 
     struct Digest {
         messages: Vec<Handed>,

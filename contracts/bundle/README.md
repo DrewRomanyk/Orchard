@@ -22,7 +22,7 @@ example/
 | Connector | [Below](#a-connector) | Yes |
 | Runner | [Runner](../runner/README.md). Its manifest is not written yet, so a bundle that lists one is refused. | Yes |
 
-**Names.** The bundle's name has at least two words, such as `example-tools`. Orchard's own packs have one word. So a newer Orchard can never take a name that a bundle uses. A pack in the bundle is named like the bundle or starts with its name and a hyphen. A kind is written with its bundle, `example-tools/incident`.
+**Names.** The bundle's name has at least two words, such as `example-tools`. Orchard's own packs have one word. So a newer Orchard can never take a name that a bundle uses. A pack in the bundle is named like the bundle or starts with its name and a hyphen. A kind is written with its bundle, `example-tools/incident`. A skill cannot be called like one of Orchard's own, such as `work-on-orchard`. Names on the disk count with their capitals, also on a Mac, because the same bundle has to fit on Linux.
 
 ## A kind
 
@@ -46,9 +46,9 @@ example/
 
 | Field | Meaning |
 |---|---|
-| `reads` | Pairs of a `kind` and the `links` it knows, as the start of an address. Orchard has kinds of its own: `pull_request`, `feature_flag` and `metric`. Their fields are not written yet. |
+| `reads` | Pairs of a `kind` and the `links` it knows, as the start of an address. Two starts in one bundle never overlap, so one link has one answer. Orchard has kinds of its own: `pull_request`, `feature_flag` and `metric`. Their fields are not written yet. |
 | `acts` | What it can change outside. Empty means nothing. The only action is `set_exposure`, for a flag. |
-| `token` | Optional. `read` and `act` each hold a command that prints a fresh token. |
+| `token` | Optional. `read` and `act` each hold a command that prints a fresh token. It starts with an installed program, never with one of the bundle. |
 
 **One reading.** Orchard starts the program as it starts an extension: a folder and an environment of Orchard's choice, and nothing inherited.
 
@@ -72,18 +72,12 @@ A bundle fits as a whole or not at all, and Orchard says why in one sentence. Th
 
 > bundle.json has format 2, and this Orchard reads format 1. Update Orchard, or go back to an older version of the bundle.
 
-[refused.json](refused.json) lists what must be refused, by a schema or by a [rule](../../scripts/bundle_rules.py) about how the files fit each other. Orchard starts all the same, without that bundle. Names of files in the bundle are never links. The bundle's own folder may be reached through one, and Orchard shows the real path.
+[refused.json](refused.json) lists what must be refused. `rule` marks what no schema can see. A refusal never repeats what stands in `token`, because somebody may have pasted one there. Orchard starts all the same, without that bundle. Names of files in the bundle are never links. The bundle's own folder may be reached through one, and Orchard shows the real path.
 
-**To check a bundle of your own,** in its own tests or before an update, run this from any folder. It uses the [rules of the start](../../crates/packs/src/bundle.rs), changes nothing and starts no program. It exits with 0 if the bundle fits.
+**To check a bundle of your own,** in its own tests or before an update, run this from any folder. It is the only check that counts, because it uses the [rules of the start](../../crates/packs/src/bundle.rs). It changes nothing and starts no program. It exits with 0 if the bundle fits.
 
 ```sh
 path/to/orchard/target/release/orchard check-bundle path/to/your/bundle
-```
-
-Without a built Orchard, the script does nearly the same. It does not look at the text of skills and designs, or at links on the disk.
-
-```sh
-uv run --python 3.13 path/to/orchard/scripts/bundle_rules.py path/to/your/bundle
 ```
 
 ## Begin your own

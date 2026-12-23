@@ -1,7 +1,9 @@
 //! Private folders that the owner attached. Their packs count like any other. Orchard starts no
 //! program of a bundle, and says so wherever it names one.
 
-use orchard_packs::{Bundle, Loaded, Pack, Part, load_bundles};
+use std::path::Path;
+
+use orchard_packs::{Bundle, Loaded, Pack, Part, load_bundles, visible};
 
 use super::Orchard;
 use crate::types;
@@ -15,10 +17,11 @@ impl Orchard {
     /// What was attached, for the terminal. One that is refused stops nothing else.
     pub fn tell_bundles(&self) {
         let loaded = self.bundles(&self.packs_alone());
+        let shown = |folder: &Path| visible(&folder.to_string_lossy());
         for refused in loaded.refused {
             eprintln!(
                 "The bundle in {} was left out. {}",
-                refused.path.display(),
+                shown(&refused.path),
                 refused.why
             );
         }
@@ -26,7 +29,7 @@ impl Orchard {
             let Bundle { name, version, .. } = &bundle;
             println!(
                 "The bundle {name} {version} is attached from {}",
-                bundle.folder.display()
+                shown(&bundle.folder)
             );
             let later: Vec<_> = (bundle.later.iter())
                 .map(|later| format!("{} {}", word(later.part), later.name))

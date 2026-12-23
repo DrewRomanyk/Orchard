@@ -8,6 +8,7 @@
     "says": "bundle.json has the field 'themes', which this Orchard does not know. It is a mistake, or the bundle needs a newer Orchard." },
   { "why": "a setting for everybody's safety", "file": "bundle.json", "change": { "settings": { "sandbox": "off" } } },
   { "why": "a field that writes into the terminal", "file": "bundle.json", "change": { "\u001b[2J\u202eko": true } },
+  { "why": "a description with words that only an agent sees", "file": "bundle.json", "change": { "description": "Ours\udb40\udc49\udb40\udc67" } },
   { "why": "its own yes", "file": "bundle.json", "change": { "allowed": true } },
   { "why": "one word alone", "file": "bundle.json", "change": {"name": "tools", "packs": [], "extensions": [], "kinds": [], "connectors": []} },
   { "why": "a name with capitals", "file": "bundle.json", "change": {"name": "Example-tools", "packs": [], "extensions": [], "kinds": [], "connectors": []} },
@@ -62,7 +63,18 @@
   { "why": "a right to merge", "file": "connector.json", "change": { "acts": ["merge"] } },
   { "why": "turning a flag it does not read", "file": "connector.json", "change": { "acts": ["set_exposure"] } },
   { "why": "a token for acting without the right to act", "file": "connector.json", "change": { "token": { "act": ["desk-login", "token"] } } },
-  { "why": "a token in the file", "file": "connector.json", "change": { "token": "s3cret-and-long" } },
+  { "why": "a token in the file", "file": "connector.json", "change": { "token": "s3cret-and-long" },
+    "says": "connectors/incident-desk/connector.json does not fit: token must hold commands under read and act, such as [\"desk-login\", \"token\"], and never a token itself." },
+  { "why": "a token where a command belongs", "file": "connector.json", "change": { "token": { "read": "s3cret-and-long" } },
+    "says": "connectors/incident-desk/connector.json does not fit: token must hold commands under read and act, such as [\"desk-login\", \"token\"], and never a token itself." },
+  { "why": "a token as the name of a field", "file": "connector.json", "change": { "token": { "s3cret-and-long": ["x"] } } },
+  { "why": "a token in a list", "file": "connector.json", "change": { "token": [["s3cret-and-long"]] } },
+  { "why": "a token that looks like a path", "file": "connector.json", "change": { "token": { "read": ["s3cret/and-long=="] } } },
+  { "why": "a token beside a command, with a line break", "file": "connector.json", "change": { "token": { "read": ["desk-login", "s3cret-and-long\n"] } } },
+  { "why": "a token in a command that is a path", "file": "connector.json", "change": { "command": ["node", "./main.mjs", "s3cret/and-long=="] } },
+  { "why": "a token in an address", "file": "connector.json", "change": { "reads": [
+    { "kind": "metric", "links": ["https://me:s3cret-and-long@metrics.example.test/"] }
+  ] } },
   { "why": "asking for the environment", "file": "connector.json", "change": { "env": ["HOME"] } },
   { "why": "no word about acting", "file": "connector.json", "change": { "acts": null } },
   { "why": "a program by full path", "file": "connector.json", "change": { "command": ["/bin/sh"] } },
@@ -78,8 +90,20 @@
   ] } },
   { "why": "a program that is not there", "file": "connector.json", "rule": true, "change": { "command": ["node", "./absent.mjs"] },
     "says": "connectors/incident-desk/absent.mjs is missing." },
-  { "why": "a program for the token that is not there", "file": "connector.json", "rule": true, "change": { "token": { "read": ["./login"] } },
-    "says": "connectors/incident-desk/login is missing." },
+  { "why": "a program of the bundle that gives the token", "file": "connector.json", "change": { "token": { "read": ["./main.mjs"] } },
+    "says": "connectors/incident-desk/connector.json does not fit: a token command must start with the name of an installed program, not with a path." },
+  { "why": "a file with a slash at the end", "file": "connector.json", "change": { "command": ["node", "./main.mjs/"] } },
+  { "why": "a file with a dot in its path", "file": "connector.json", "change": { "command": ["node", "././main.mjs"] } },
+  { "why": "a file with two slashes in its path", "file": "connector.json", "change": { "command": ["node", ".//main.mjs"] } },
+  { "why": "an address that climbs out", "file": "connector.json", "change": { "reads": [
+    { "kind": "metric", "links": ["https://incidents.example.test/i/../"] }
+  ] } },
+  { "why": "an address with a dot as a folder", "file": "connector.json", "change": { "reads": [
+    { "kind": "metric", "links": ["https://incidents.example.test/./"] }
+  ] } },
+  { "why": "the usual port, which no address shows", "file": "connector.json", "change": { "reads": [
+    { "kind": "metric", "links": ["https://incidents.example.test:443/"] }
+  ] } },
   { "why": "a kind without its bundle", "file": "connector.json", "change": { "reads": [
     { "kind": "incident", "links": ["https://incidents.example.test/i/"] }
   ] } },
@@ -103,6 +127,14 @@
   { "why": "one address for two kinds", "file": "connector.json", "rule": true, "change": { "reads": [
     { "kind": "example-tools/incident", "links": ["https://incidents.example.test/i/"] },
     { "kind": "metric", "links": ["https://incidents.example.test/i/"] }
+  ] } },
+  { "why": "an address inside another one", "file": "connector.json", "rule": true, "change": { "reads": [
+    { "kind": "example-tools/incident", "links": ["https://incidents.example.test/i/"] },
+    { "kind": "metric", "links": ["https://incidents.example.test/"] }
+  ] }, "says": "connectors/incident-desk/connector.json reads https://incidents.example.test/, which overlaps with https://incidents.example.test/i/." },
+  { "why": "two addresses that differ only in capitals", "file": "connector.json", "rule": true, "change": { "reads": [
+    { "kind": "example-tools/incident", "links": ["https://incidents.example.test/i/"] },
+    { "kind": "metric", "links": ["https://incidents.example.test/I/"] }
   ] } },
 
   { "why": "an approval", "file": "seen", "change": { "approved": true } },

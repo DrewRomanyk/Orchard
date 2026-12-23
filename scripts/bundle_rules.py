@@ -1,25 +1,18 @@
-# /// script
-# requires-python = ">=3.11"
-# dependencies = ["jsonschema==4.25.1"]
-# ///
-"""Says why a bundle does not fit contracts/bundle, in one sentence.
+"""What the examples of contracts/bundle need beyond a schema.
 
-A schema sees one file. The rest here is about how the files fit each other. The rules that count
-are in crates/packs/src/bundle.rs, and `orchard check-bundle` uses them. This one needs no build:
-
-    uv run --python 3.13 scripts/bundle_rules.py <folder>
+It is no check for a bundle. The rules for one are in crates/packs/src/bundle.rs, and
+`orchard check-bundle` uses them. Here is only what a connector may print, which no program of
+Orchard reads yet. Remove this once the Host starts connectors.
 """
 import json
 import math
 import re
-import sys
 from datetime import datetime
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
 
 CONTRACTS = Path(__file__).resolve().parents[1] / "contracts"
-FORMAT = 1
 CELLS = {"text": str, "markdown": str, "choice": str, "link": str, "time": str, "yes_no": bool}
 
 
@@ -39,124 +32,7 @@ def schema(path):
 BUNDLE, KIND, CONNECTOR, READ, SEEN = (
     schema(f"bundle/{name}.schema.json") for name in ("bundle", "kind", "connector", "read", "seen")
 )
-PACK, WORKFLOW = schema("pack/pack.schema.json"), schema("pack/workflow.schema.json")
-EXTENSION = schema("extension/extension.schema.json")
 ONE_LINE = re.compile(SEEN.schema["$defs"]["text"]["pattern"])
-
-
-def manifest(folder, path, fits):
-    """The format comes first. Otherwise a newer file would be called broken instead of newer."""
-    try:
-        found = json.loads((folder / path).read_text(encoding="utf-8"))
-    except (FileNotFoundError, NotADirectoryError):
-        help = " Give the folder that holds it." if path == "bundle.json" else ""
-        raise Misfit(f"{path} is missing.{help}") from None
-    except ValueError as error:
-        raise Misfit(f"{path} cannot be read: {error}.") from None
-    if not isinstance(found, dict):
-        raise Misfit(f"{path} must be one JSON object.")
-    number = found.get("format", FORMAT)
-    if type(number) is int and number > FORMAT:
-        raise Misfit(
-            f"{path} has format {number}, and this Orchard reads format {FORMAT}. "
-            "Update Orchard, or go back to an older version of the bundle."
-        )
-    unknown = [key for key in found if key not in fits.schema["properties"]]
-    if unknown:
-        raise Misfit(
-            f"{path} has the field {unknown[0]!r}, which this Orchard does not know. "
-            "It is a mistake, or the bundle needs a newer Orchard."
-        )
-    error = next(fits.iter_errors(found), None)
-    if error:
-        place = ".".join(map(str, error.absolute_path))
-        raise Misfit(f"{path} does not fit{' at ' + place if place else ''}: {error.message}.")
-    return found
-
-
-def same(path, found, name):
-    if found["name"] != name:
-        raise Misfit(f"{path} is named {found['name']!r} in a folder named {name!r}.")
-
-
-def distinct(path, fields):
-    ids = [field["id"] for field in fields]
-    twice = [name for name in ids if ids.count(name) > 1]
-    if twice:
-        raise Misfit(f"{path} has the field {twice[0]!r} twice.")
-    return ids
-
-
-def differ(path, names):
-    """Nobody should have to tell two names apart by their capitals."""
-    seen = set()
-    for name in names:
-        if name.lower() in seen:
-            raise Misfit(f"{path} has {name!r} twice.")
-        seen.add(name.lower())
-
-
-def programs(folder, at, *commands):
-    for command in commands:
-        for part in command:
-            if part.startswith("./") and not (folder / at / part).is_file():
-                raise Misfit(f"{at}/{part.removeprefix('./')} is missing.")
-
-
-def load(folder):
-    """The bundle and its kinds by their full names. It fits as a whole or not at all."""
-    bundle = manifest(folder, "bundle.json", BUNDLE)
-    own = bundle["name"]
-    for name in bundle.get("packs", []):
-        path = f"packs/{name}/pack.json"
-        pack = manifest(folder, path, PACK)
-        same(path, pack, name)
-        if name != own and not name.startswith(own + "-"):
-            raise Misfit(f"{path} must be named {own!r} or start with {own + '-'!r}.")
-        for recipe in pack["workflows"]:
-            manifest(folder, f"packs/{name}/workflows/{recipe}/workflow.json", WORKFLOW)
-    for name in bundle.get("extensions", []):
-        path = f"extensions/{name}/extension.json"
-        extension = manifest(folder, path, EXTENSION)
-        same(path, extension, name)
-        programs(folder, f"extensions/{name}", extension["command"])
-    kinds = {}
-    for name in bundle.get("kinds", []):
-        path = f"kinds/{name}.json"
-        kind = kinds[f"{own}/{name}"] = manifest(folder, path, KIND)
-        ids = distinct(path, kind["fields"])
-        for field in kind["fields"]:
-            distinct(path, field.get("columns", []))
-            differ(path, field.get("options", []))
-        differ(path, kind.get("stages", []))
-        missing = [name for name in kind.get("card", []) if name not in ids]
-        if missing:
-            raise Misfit(f"{path} puts {missing[0]!r} on the card, which is not one of its fields.")
-    claimed = set()
-    for name in bundle.get("connectors", []):
-        path = f"connectors/{name}/connector.json"
-        connector = manifest(folder, path, CONNECTOR)
-        same(path, connector, name)
-        tokens = [command[:1] for command in connector.get("token", {}).values()]
-        programs(folder, f"connectors/{name}", connector["command"], *tokens)
-        for reads in connector["reads"]:
-            if "/" in reads["kind"] and reads["kind"] not in kinds:
-                raise Misfit(f"{path} reads {reads['kind']!r}, which this bundle does not list.")
-            for link in reads["links"]:
-                if link in claimed:
-                    raise Misfit(f"{path} reads {link}, which is claimed already.")
-                claimed.add(link)
-    if bundle.get("runners"):
-        raise Misfit("bundle.json lists a runner, and this Orchard cannot attach runners yet.")
-    return bundle, kinds
-
-
-def problem(folder):
-    try:
-        load(Path(folder))
-    except Misfit as misfit:
-        return str(misfit)
-    return None
 
 
 def is_line(text, most):
@@ -247,11 +123,3 @@ def check_seen(request, lines, kinds):
     if kind_of:
         raise Misfit(f"Nothing was said about {next(iter(kind_of))!r}.")
 
-
-if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("Say which folder.")
-    why = problem(sys.argv[1])
-    if why:
-        sys.exit(f"This bundle does not fit. {why}")
-    print("This bundle fits.")

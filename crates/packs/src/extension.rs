@@ -152,11 +152,13 @@ pub(crate) fn check_command(command: &[String]) -> Checked {
     ensure((1..=16).contains(&command.len()), || {
         "command must have 1 to 16 parts".into()
     })?;
-    for part in command {
+    for (at, part) in command.iter().enumerate() {
         check_line("a part of command", part, 200)?;
         let path = part.contains(['/', '\\']);
+        // Only where it stands, because somebody may have put a secret there.
         ensure(!path || part.starts_with("./"), || {
-            format!("command has the path {part:?}. Only files in this folder, written ./name")
+            let at = at + 1;
+            format!("part {at} of command is a path. Only files in this folder, written ./name")
         })?;
     }
     Ok(())

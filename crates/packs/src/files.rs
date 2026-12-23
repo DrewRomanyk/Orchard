@@ -97,7 +97,17 @@ impl Folder {
         inside: &str,
         last: impl Fn(&Handle, &OsStr) -> io::Result<T>,
     ) -> Result<T, Invalid> {
-        let outside = || self.invalid("", format!("{inside:?} must stay inside the folder"));
+        let outside = || {
+            let why = format!("{inside:?} must stay inside the folder and be written plainly");
+            self.invalid("", why)
+        };
+        // Going through the parts would drop a slash at the end and a dot in the middle.
+        if inside
+            .split('/')
+            .any(|part| matches!(part, "" | "." | ".."))
+        {
+            return Err(outside());
+        }
         let steps = Path::new(inside).components().map(|step| match step {
             Component::Normal(name) => Ok(name),
             _ => Err(outside()),

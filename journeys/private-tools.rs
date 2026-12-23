@@ -103,6 +103,9 @@ fn work_that_began_with_a_private_workflow_goes_on_without_it() {
     let done = host.until_status(&task, FIRST, "result");
     let told = host.log_text(phase(&done, FIRST));
     assert!(told.contains("Mark what you concluded"), "{told}");
+    // Orchard's own words come first, and each skill says whose it is.
+    let from = |pack: &str| told.find(&format!("\"pack\": \"{pack}\"")).expect(&told);
+    assert!(from("orchard") < from("example-tools-incidents"), "{told}");
     host.accept(&task, FIRST, false);
     host.start_phase(&task, SECOND);
     let done = host.until_status(&task, SECOND, "result");
