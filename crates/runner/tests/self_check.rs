@@ -22,7 +22,7 @@ use std::{
 
 use orchard_runner::{
     Adapter, Assignment, Attempt, CheckRoom, Chosen, Codex, Commit, GuardCommand, McpCommand, Name,
-    Project, Repository, RunFolder, Toolbox, Unsandboxed,
+    Project, Repository, RunFolder, Sandbox, Toolbox,
 };
 use serde_json::Value;
 
@@ -133,7 +133,7 @@ impl Bench {
             copy: attempt.copy(),
             scratch: attempt.scratch(),
             output: attempt.output(),
-            private: self.private.clone(),
+            sandbox: Sandbox::try_out(&self.private).unwrap(),
             readable: tools.readable,
             loopback: false,
             path: tools.path,
@@ -160,9 +160,7 @@ impl Bench {
         let main = self.extension.join("main.mjs");
         let args = ["node".to_owned(), main.to_str().unwrap().to_owned()];
         let env = Path::new("/usr/bin/env");
-        let held = room
-            .leashed(attempt, &leash, env, &args, Unsandboxed::Refuse)
-            .unwrap();
+        let held = room.leashed(attempt, &leash, env, &args).unwrap();
         let mut running = Command::new(held.program)
             .args(held.args)
             .env_clear()
