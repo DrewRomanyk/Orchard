@@ -3,8 +3,10 @@ mod board;
 mod checks;
 mod commands;
 mod comments;
+mod drops;
 mod events;
 mod host;
+mod initiatives;
 mod leads;
 mod projects;
 mod read;
@@ -23,11 +25,13 @@ pub use board::{NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState};
 pub use commands::{Refusal, Tap, Tapped};
 pub use comments::Who;
+pub use drops::{Dropping, TakingUp};
 pub use events::{Change, CheckResult, Head, Recorded, Saved, Snapshot, Watch};
 pub use host::{
     Begun, Call, FeedbackView, Given, Handling, MOST_FEEDBACK, Made, NextCheck, Owed, Reported,
     Standing,
 };
+pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use projects::NewProject;
 pub use read::*;
@@ -54,7 +58,7 @@ pub struct Store(SqlitePool);
 
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`Store::upgrade`].
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -102,6 +106,10 @@ impl Store {
             let why = "A newer Orchard has used this data, and this one could damage it. Nothing \
                        was changed. Start the newer Orchard instead.";
             return Err(Error::Configuration(why.into()));
+        }
+        if version < 2 {
+            // It leaves out dropped tasks since then. A view holds no data.
+            tx.execute("DROP VIEW IF EXISTS lead_queue").await?;
         }
         // Also for this version. One from before there were numbers can have used the data since.
         tx.execute(sqlx::raw_sql(include_str!("schema.sql")))

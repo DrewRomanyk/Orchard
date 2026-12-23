@@ -29,6 +29,10 @@ pub struct PlanView {
     pub stage: Stage,
     /// Since when it is done, in Unix milliseconds.
     pub done: Option<i64>,
+    /// Since when it is dropped.
+    pub dropped: Option<i64>,
+    /// The tasks that wait for it and are not finished.
+    pub waited_for_by: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -159,8 +163,10 @@ impl Heard {
 
 pub(crate) struct Known {
     pub id: String,
-    title: String,
-    pub approved: bool,
+    pub title: String,
+    /// The newest approval, or 0.
+    pub publication: i64,
+    pub dropped: Option<i64>,
     pub phases: Vec<Phase>,
     pub version: i64,
     pub flag: Option<String>,
@@ -181,13 +187,21 @@ impl Known {
     /// `words` are its own, in the form that the rules take.
     pub fn task<'a>(&'a self, words: &'a [Word<'a>]) -> point::Task<'a> {
         point::Task {
-            approved: self.approved,
+            approved: self.approved(),
             result: self.result(),
             flag: self.flag.as_deref(),
             new_flag: false,
-            dropped: false,
+            dropped: self.dropped.is_some(),
             words,
         }
+    }
+
+    pub fn approved(&self) -> bool {
+        self.publication > 0
+    }
+
+    pub fn done(&self) -> Option<i64> {
+        self.said.done
     }
 
     pub fn flag(&self) -> Flag<'_> {
@@ -232,9 +246,10 @@ pub(crate) struct Board {
 impl Board {
     pub async fn read(tx: &mut SqliteConnection, space: &str) -> Result<Self> {
         let rows = sqlx::query(
-            "SELECT t.title, p.*, EXISTS (SELECT 1 FROM publications b
-                WHERE b.space=t.space AND b.task=t.id) AS approved
+            "SELECT t.title, p.*, (SELECT coalesce(max(b.number),0) FROM publications b
+                WHERE b.space=t.space AND b.task=t.id) AS publication, d.at AS dropped
             FROM tasks t JOIN plans p ON p.space=t.space AND p.task=t.id
+            LEFT JOIN drops d ON d.space=t.space AND d.task=t.id AND d.taken_up IS NULL
             WHERE t.space=? ORDER BY t.rowid",
         )
         .bind(space)
@@ -246,7 +261,8 @@ impl Board {
             Ok(Known {
                 id: row.try_get("task")?,
                 title: row.try_get("title")?,
-                approved: row.try_get("approved")?,
+                publication: row.try_get("publication")?,
+                dropped: row.try_get("dropped")?,
                 phases: Vec::new(),
                 version: row.try_get("version")?,
                 flag: row.try_get("flag")?,
@@ -392,14 +408,6 @@ impl Board {
     }
 }
 
-/// What a change of one task means.
-struct Settled {
-    /// What was said from now on, for each task that this is about.
-    said: BTreeMap<String, Said>,
-    /// The text and the tasks that it names.
-    news: Option<(String, Vec<String>)>,
-}
-
 /// The board as the rules see it.
 pub(crate) struct Look<'a> {
     board: &'a Board,
@@ -409,7 +417,7 @@ pub(crate) struct Look<'a> {
 }
 
 impl<'a> Look<'a> {
-    fn find(&self, id: &str) -> Option<point::Task<'a>> {
+    pub fn find(&self, id: &str) -> Option<point::Task<'a>> {
         let known = self.board.find(id)?;
         Some(point::Task {
             new_flag: self.new_flag == Some(id),
@@ -441,6 +449,17 @@ impl<'a> Look<'a> {
         !holding(&known.list(), Step::Phase(position), reads).is_empty()
     }
 
+    /// The tasks that wait for this one and are not finished.
+    pub fn waiters(&self, task: &str) -> impl Iterator<Item = &'a Known> {
+        let all = self.board.waiting_for(task);
+        all.filter(|known| self.step(known).is_some())
+    }
+
+    pub fn stage(&self, known: &Known) -> Stage {
+        let task = known.task(&self.words[&*known.id]);
+        task.stage(known.said.done.is_some())
+    }
+
     fn view(&self, known: &Known) -> PlanView {
         let list = known.list();
         let title = |id: &String| self.board.find(id).map_or("", |other| &*other.title);
@@ -454,7 +473,6 @@ impl<'a> Look<'a> {
             why: why.clone(),
             by_owner: listed.by_owner,
         });
-        let task = known.task(&self.words[&*known.id]);
         PlanView {
             version: known.version,
             flag: known.flag.clone(),
@@ -462,22 +480,31 @@ impl<'a> Look<'a> {
             waits: waits.collect(),
             says,
             words: known.heard.iter().map(|heard| heard.view.clone()).collect(),
-            stage: task.stage(known.said.done.is_some()),
+            stage: self.stage(known),
             done: known.said.done,
+            dropped: known.dropped,
+            waited_for_by: self
+                .waiters(&known.id)
+                .map(|other| other.id.clone())
+                .collect(),
         }
     }
 
     /// What the change of `known` means for it and for each task that waits for it.
-    fn settle(&self, known: &Known, new_waits: bool, now: i64) -> Settled {
+    /// `all` is what was said until now, where it is not on the board any more, and gets what is
+    /// said from now on.
+    fn settle(
+        &self,
+        known: &Known,
+        new_waits: bool,
+        now: i64,
+        all: &mut BTreeMap<String, Said>,
+    ) -> Option<(String, Vec<String>)> {
         let task = self.find(&known.id).expect("it is on this board");
-        let (announced, news) = task.news(known.said.announced);
-        let mut all = BTreeMap::new();
-        let own = Said {
-            announced,
-            done: task.done(known.said.done, now),
-            ..known.said
-        };
-        all.insert(known.id.clone(), own);
+        let own = all.entry(known.id.clone()).or_insert(known.said);
+        let (announced, news) = task.news(own.announced);
+        own.announced = announced;
+        own.done = task.done(own.done, now);
         let mut steps = Vec::new();
         // Its own step can be another one now.
         let own = Some(known).filter(|known| !known.waits.is_empty());
@@ -496,10 +523,7 @@ impl<'a> Look<'a> {
             }
         }
         if news.is_none() && steps.is_empty() {
-            return Settled {
-                said: all,
-                news: None,
-            };
+            return None;
         }
         let affected = steps.iter().map(|(waiter, step, free)| Affected {
             step: waiter.name_of(*step),
@@ -514,10 +538,7 @@ impl<'a> Look<'a> {
         let says = wait::news(news.map(|news| (&*known.title, news)), &affected);
         let about = news.map(|_| known.id.clone());
         let waiters = steps.iter().map(|(waiter, ..)| waiter.id.clone());
-        Settled {
-            said: all,
-            news: Some((says, about.into_iter().chain(waiters).collect())),
-        }
+        Some((says, about.into_iter().chain(waiters).collect()))
     }
 }
 
@@ -530,26 +551,49 @@ pub(crate) struct New {
 }
 
 /// Work out what the change of `task` means, and save it with the news. Every change of an
-/// approval, an accepted result, a word, a flag or a wait ends with this, once and in the same
-/// transaction. So a crash loses no news and says none twice.
+/// approval, an accepted result, a word, a flag or a wait ends with this, and so does dropping a
+/// task and taking it up. It runs once for each and in the same transaction. So a crash loses no news and says none twice.
+///
+/// Several tasks are for one change of all of them, such as completing an initiative.
 pub(crate) async fn settle(
     tx: &mut SqliteConnection,
     space: &str,
-    task: &str,
+    tasks: &[&str],
     new: New,
 ) -> Result<()> {
     let now = tick(tx).await?;
     let board = Board::read(tx, space).await?;
     let words = board.words();
-    let look = Look {
-        new_flag: Some(task).filter(|_| new.flag),
-        ..board.look(&words)
-    };
-    let known = board.find(task).ok_or(Error::RowNotFound)?;
-    let Settled { said, news } = look.settle(known, new.waits, now);
-    for (id, said) in &said {
-        // The task itself is written also without a difference, which tells the clients of it.
-        if id != task && board.find(id).is_some_and(|before| before.said == *said) {
+    let mut all = BTreeMap::new();
+    for task in tasks {
+        let look = Look {
+            new_flag: Some(*task).filter(|_| new.flag),
+            ..board.look(&words)
+        };
+        let known = board.find(task).ok_or(Error::RowNotFound)?;
+        let Some((says, about)) = look.settle(known, new.waits, now, &mut all) else {
+            continue;
+        };
+        let seq: i64 =
+            sqlx::query_scalar("INSERT INTO news(space,says,at) VALUES (?,?,?) RETURNING seq")
+                .bind(space)
+                .bind(says)
+                .bind(now)
+                .fetch_one(&mut *tx)
+                .await?;
+        for id in about {
+            sqlx::query("INSERT INTO news_tasks(seq,space,task) VALUES (?,?,?)")
+                .bind(seq)
+                .bind(space)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    for (id, said) in &all {
+        // The tasks themselves are written also without a difference, which tells the clients.
+        let same = board.find(id).is_some_and(|before| before.said == *said);
+        if same && !tasks.contains(&&**id) {
             continue;
         }
         sqlx::query(
@@ -563,24 +607,6 @@ pub(crate) async fn settle(
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    }
-    let Some((says, about)) = news else {
-        return Ok(());
-    };
-    let seq: i64 =
-        sqlx::query_scalar("INSERT INTO news(space,says,at) VALUES (?,?,?) RETURNING seq")
-            .bind(space)
-            .bind(says)
-            .bind(now)
-            .fetch_one(&mut *tx)
-            .await?;
-    for id in about {
-        sqlx::query("INSERT INTO news_tasks(seq,space,task) VALUES (?,?,?)")
-            .bind(seq)
-            .bind(space)
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
     }
     Ok(())
 }

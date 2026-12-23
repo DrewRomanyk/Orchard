@@ -58,7 +58,7 @@ A result of a step that went ahead can be accepted, because accepting is the own
 
 ## A task that others wait for is dropped
 
-There is no way to drop a task yet, so this adds one. Only the owner drops a task or takes it up again. The tap names the workers it stops and the tasks that wait for it. This is a decision about the task itself, so it is no exception to the rule that a wait stops nobody.
+There is no way to drop a task yet, so this adds one. Only the owner drops a task or takes it up again. Until then it stands still: no note, answer, revision, plan or Lead changes it, and taking it up brings back exactly what was there. Only what somebody says about points outside Orchard still counts. The tap names the workers it stops and the tasks that wait for it. This is a decision about the task itself, so it is no exception to the rule that a wait stops nobody.
 
 **Completing an initiative drops what is open in it.** Drew decided on 2026-12-22 that it cannot be completed while something is open, and that accepted work counts as open until it is merged and on for everyone. A warning names each open task and what stays as it is. One confirmation, for exactly what was shown, cancels them and stops their workers. The initiative is complete only once every worker is confirmed stopped, and "being completed" until then, also through a restart. [The contract](../../contracts/initiative/README.md#completing-with-open-tasks) has the steps.
 
@@ -75,6 +75,8 @@ Each revision of a design remembers, for every task it waits for, which revision
 - **Another answer is another row.** The same answer only renews when it was read, and what it was read from.
 - **Every start of the Host marks what it read before as unread.** A word of the owner stays. Another program that opens the data changes nothing.
 - **The repository's no is saved only if it had the commit before.** The store checks that, so the Host can report just what it read.
+- **One guard keeps a dropped task still.** Every tap names the task that it touches, and so does everything that a Lead writes. The same guard keeps everybody from changing a task of a complete initiative before the owner opens that again. A test goes through every method that writes.
+- **Dropping is a row with its time, and so is taking up.** The confirmation of an initiative is stored in the change that drops its tasks and cuts their workers off. Whether it is complete is never stored: it follows from which workers are confirmed stopped.
 - **The data has a number, and the upgrade is one transaction.** An Orchard that finds a higher number than its own changes nothing and says that the newer one has to be started. Every version before this one ignores the number, so it helps only from now on. There is no backup copy.
 - **Data from before this opens as it is.** Its tasks wait for nothing and have no flag. What they had reached by then is not news.
 

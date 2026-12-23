@@ -6,7 +6,7 @@ use sqlx::{Result, SqliteConnection};
 use crate::{
     Store, Worker,
     board::{New, settle},
-    commands::{Refusal, Tap, Tapped},
+    commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     values::{json, new_id},
 };
@@ -72,7 +72,7 @@ impl Store {
             new.design,
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
         let project: bool =
@@ -139,7 +139,7 @@ impl Store {
     ) -> Result<Tapped<i64>> {
         let what = json(&("revise", task, text, after));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
         }
         let Some(project) = project_of(&mut tx, tap.space, task).await? else {
@@ -186,7 +186,7 @@ impl Store {
             (&closes, &stops, &outdates),
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
         }
         let Some(project) = project_of(&mut tx, space, task).await? else {
@@ -277,7 +277,7 @@ impl Store {
         for phase in unfinished {
             tell_design(&mut tx, space, task, &phase).await?;
         }
-        settle(&mut tx, space, task, New::default()).await?;
+        settle(&mut tx, space, &[task], New::default()).await?;
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;
         let fenced = fenced.into_iter().map(|(phase, generation)| Worker {

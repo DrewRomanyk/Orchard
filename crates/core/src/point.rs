@@ -225,7 +225,9 @@ impl<'a> Task<'a> {
 
     /// A yes counts only while its source can be read, but an old no goes on counting, or a flag
     /// that was turned off would come back on when its connector fails.
-    pub(crate) fn said(&self, point: Point) -> Reading {
+    ///
+    /// This is about the point alone. Whether the ones before it are reached is for [`Task::reads`].
+    pub fn said(&self, point: Point) -> Reading {
         let mut heard = self.heard(point).into_iter();
         if self.noes(point).next().is_some() {
             Reading::NotYet

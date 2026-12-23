@@ -9,7 +9,7 @@ use sqlx::{Result, SqliteConnection};
 use crate::{
     Store, Worker,
     board::{Board, Known, New, settle, tick},
-    commands::{Refusal, Tap, Tapped},
+    commands::{Refusal, Tap, Tapped, Touches},
     leads::may_act,
     tasks::project_of,
     values::{json, point_name, step_name},
@@ -50,6 +50,8 @@ pub enum Planned {
     Impossible(Impossible),
     /// Something could start or be done earlier with it. The old plan still counts.
     OwnerDecides,
+    /// The task is dropped, or its initiative is complete.
+    Refused(Refusal),
     Outdated,
     Missing,
     Fenced,
@@ -74,14 +76,14 @@ impl Store {
         let waits: Vec<_> = waits.collect();
         let what = json(&("plan", task, plan.version, plan.flag, waits));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(Ok(earlier.into()));
         }
         let version = match set(&mut tx, tap.space, task, plan, By::Owner).await? {
             Planned::Set(version) => version,
             Planned::Impossible(why) => return Ok(Err(why)),
             Planned::Missing => return Ok(Ok(Refusal::Missing.into())),
-            Planned::Outdated | Planned::OwnerDecides | Planned::Fenced => {
+            Planned::Outdated | Planned::OwnerDecides | Planned::Refused(_) | Planned::Fenced => {
                 return Ok(Ok(Refusal::Outdated.into()));
             }
         };
@@ -111,6 +113,9 @@ impl Store {
         .await?;
         if !its_own {
             return Ok(Planned::Missing);
+        }
+        if let Some(why) = Touches::Task(task).refused(&mut tx, &lead.space).await? {
+            return Ok(Planned::Refused(why));
         }
         let planned = set(&mut tx, &lead.space, task, plan, By::Lead).await?;
         tx.commit().await?;
@@ -157,7 +162,7 @@ async fn set(
     }
     let now = known.waits.iter().map(|(listed, _)| listed.clone());
     let now: Vec<_> = now.collect();
-    if by == By::Lead && !lead_may_set(known.approved, (known.flag(), &now), (plan.flag, &next)) {
+    if by == By::Lead && !lead_may_set(known.approved(), (known.flag(), &now), (plan.flag, &next)) {
         return Ok(Planned::OwnerDecides);
     }
     let new_flag = known.flag.as_deref() != plan.flag;
@@ -207,7 +212,7 @@ async fn set(
         flag: new_flag,
         waits: true,
     };
-    settle(tx, space, task, new).await?;
+    settle(tx, space, &[task], new).await?;
     Ok(Planned::Set(plan.version + 1))
 }
 

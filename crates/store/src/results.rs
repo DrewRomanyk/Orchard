@@ -11,8 +11,9 @@ use crate::{
     Store,
     board::{New, settle},
     checks::{CheckState, required_checks},
-    commands::{Refusal, Tap, Tapped},
+    commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
+    initiatives::open_for,
     runs::{Ending, close_run},
     tasks::tell_design,
     values::{PhaseFacts, json, new_id},
@@ -90,6 +91,8 @@ pub struct Undoes<'a> {
     /// The newest save of each phase that has one, by its number. A result that nobody decided
     /// comes with a save of its own.
     pub saves: &'a [(String, i64)],
+    /// The completed initiative that it opens again, with its version.
+    pub opens: Option<(&'a str, i64)>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -190,7 +193,10 @@ impl Store {
             (decision, despite_checks, note, named),
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Result(decide.result))
+            .await?
+        {
             return Ok(earlier.into());
         }
         let Some(found) = Proposal::read(&mut tx, space, decide.result).await? else {
@@ -230,7 +236,7 @@ impl Store {
         .execute(&mut *tx)
         .await?;
         if accepted {
-            settle(&mut tx, space, found.task(), New::default()).await?;
+            settle(&mut tx, space, &[found.task()], New::default()).await?;
         } else {
             tell_note(&mut tx, tap, &found.phase, facts.publication, note).await?;
         }
@@ -251,7 +257,10 @@ impl Store {
     ) -> Result<Tapped<()>> {
         let what = json(&("branch", result, branch));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Accepted(result))
+            .await?
+        {
             return Ok(earlier.into());
         }
         let project: Option<String> = sqlx::query_scalar(
@@ -299,16 +308,22 @@ impl Store {
         let results: BTreeSet<_> = undoes.results.iter().map(String::as_str).collect();
         let what = json(&(
             ("reopen", result, undoes.publication),
-            (&results, &closes, &saves),
+            (&results, &closes, &saves, undoes.opens),
             note,
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Accepted(result))
+            .await?
+        {
             return Ok(earlier.into());
         }
         let Some(found) = Proposal::read(&mut tx, space, result).await? else {
             return Ok(Refusal::Missing.into());
         };
+        if !open_for(&mut tx, space, found.task(), undoes.opens).await? {
+            return Ok(Refusal::Outdated.into());
+        }
         if !found.is_accepted || found.facts.publication != undoes.publication {
             return Ok(Refusal::Outdated.into());
         }
@@ -379,7 +394,7 @@ impl Store {
         if found.publication < facts.publication {
             tell_design(&mut tx, space, found.task(), &found.phase).await?;
         }
-        settle(&mut tx, space, found.task(), New::default()).await?;
+        settle(&mut tx, space, &[found.task()], New::default()).await?;
         tap.record(&mut tx, &what, result, Some(&facts.project))
             .await?;
         tx.commit().await?;
@@ -398,7 +413,7 @@ impl Store {
         let text = text.trim();
         let what = json(&("note", phase, text, publication, receiver));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Phase(phase)).await? {
             return Ok(earlier.into());
         }
         let facts = PhaseFacts::read(&mut tx, tap.space, phase).await?;

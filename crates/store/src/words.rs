@@ -4,7 +4,7 @@ use sqlx::{Result, SqliteConnection};
 use crate::{
     Store,
     board::{Board, Heard, New, settle, tick},
-    commands::{Refusal, Tap, Tapped},
+    commands::{Refusal, Tap, Tapped, Touches},
     tasks::project_of,
     values::{json, point_name},
 };
@@ -135,7 +135,7 @@ impl Store {
             .await?;
         }
         if taken == Taken::New {
-            settle(&mut tx, space, task, New::default()).await?;
+            settle(&mut tx, space, &[task], New::default()).await?;
         }
         tx.commit().await?;
         Ok(taken)
@@ -181,7 +181,7 @@ impl Store {
             (point_name(says.point), says.reached, note),
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(Ok(earlier.into()));
         }
         let board = Board::read(&mut tx, space).await?;
@@ -223,7 +223,7 @@ impl Store {
             )
             .await?;
         }
-        settle(&mut tx, space, task, New::default()).await?;
+        settle(&mut tx, space, &[task], New::default()).await?;
         let project = project_of(&mut tx, tap.space, task).await?;
         tap.record(&mut tx, &what, task, project.as_deref()).await?;
         tx.commit().await?;
