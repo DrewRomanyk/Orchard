@@ -109,23 +109,23 @@ Each call has a time limit. When it runs out, that is "no answer" in the table o
 | | Built-in | Omnigent | T3 Code |
 |---|---|---|---|
 | Orchard's folder | Exists | Exists | Documented for a project's folder. A new one for each run: not confirmed. |
-| Tools for this agent only | Exists | A session got its own, with stand-in tools. That no other session can use the same agent and its tools: not confirmed. | Missing in what we read. Servers belong to a computer or a project, not to a thread. |
-| `prepare` | Exists: a waiting guard | Exists: a session without a message | To try: its launch tool seems to allow a thread without a first message |
+| Tools for this agent only | Exists | **Missing.** A second session used the same agent and its tool. | Missing in what we read. Servers belong to a computer or a project, not to a thread. |
+| `prepare` | Exists: a waiting guard | **Missing for `codex-native`:** creating the session already starts Codex. So the plugin may only note it down, and creates it at `go`. | To try: its launch tool seems to allow a thread without a first message |
 | One start for each run | The guard exists, the notes are missing | To build with notes. Whether a repeated message is noticed: not confirmed. | Documented by `clientRequestId`, but only within one session, project and computer. A new plugin process may not find it, so that is `unseen`. |
 | `look`, state | Exists | Exists, from the status and the open permissions together. A killed agent and a wrong model look the same. | Documented: `needs input`, failed or stopped |
 | `look`, lines | Exists while the Host lives. Keeping `sent` lines until they are confirmed is missing. | Exists in the stored history. The stream alone has gaps. | Documented: `t3_thread_read` |
 | `seesSent` | Partly, as its notes say for each tool | Not confirmed | Not confirmed |
 | Facts | Missing, all unknown | Exists for model, tokens and context | Missing for one run in what we read |
 | `hint` | Missing. Messages wait in `take_messages`. | A message steered a running answer. It is not bound to a turn, so `hint` is not offered until it can be. | Steered or queued, for an outside program: not confirmed. Not offered. |
-| `decide` | Missing. What needs a permission is refused. | Exists for its own permissions, also from outside. Codex's: not tried. | Documented in the app only |
-| `answer` | Missing. The agent uses `request_help`. | To try: whether questions of Codex or Claude Code come through, and are told apart from permissions | To try: `needs input` is documented, what it holds is not |
+| `decide` | Missing. What needs a permission is refused. | Exists, also for Codex's own with `codex-native`. A late answer gets the same reply as a good one, so the plugin has to look before and after. | Documented in the app only |
+| `answer` | Missing. The agent uses `request_help`. | Exists for questions of `codex-native` that block, told apart from permissions. Others vanish with the turn. Claude Code: not tried. | To try: `needs input` is documented, what it holds is not |
 | An ID for each profile | Partly: the tools say who pays, but not always who is signed in | To try, above all where a gateway sends the data | Not confirmed |
-| `nothing` after `stop` | Missing, see above | An interruption exists. Closing a session against a late message: not confirmed. | Documented to stop the helpers of a thread too. Against a late start: not confirmed. |
-| Clean setup | Exists. Codex still reads the owner's `AGENTS.md`, and Antigravity rules and skills. | Missing. Three switches did nothing. | Missing in what we read |
+| `nothing` after `stop` | Missing, see above | **Missing.** Late messages started work after a stop, and a command survived the deleted session. | Documented to stop the helpers of a thread too. Against a late start: not confirmed. |
+| Clean setup | Exists. Codex still reads the owner's `AGENTS.md`, and Antigravity rules and skills. | Partly. A home folder of its own kept the owner's setup out, the project's came in. | Missing in what we read |
 | Sandbox | Exists for Codex and Antigravity. Claude Code's was only read. | Not tried | Depends on the tool: not confirmed |
-| Never starts again by itself | Exists | Not tried during work | **Against the rule by default.** It continues threads after a restart, so that has to be off. |
+| Never starts again by itself | Exists | Went on once after a restart of client or server. After one of the machine's service, the result was lost. | **Against the rule by default.** It continues threads after a restart, so that has to be off. |
 
-Neither Omnigent nor T3 Code has shown enough for a real task yet. Both need a trial of exclusive tools, one start and a final stop first.
+Neither has shown enough for a real task. Omnigent [failed](006-who-runs-agents.md#what-the-second-trial-showed) at exclusive tools and a final stop. T3 Code still needs that trial.
 
 ## 5. Moving the built-in runner
 
@@ -170,9 +170,9 @@ The project's Lead answered these after the review. The owner can change them.
    - The Lead still starts by itself only after a confirmed stop, as [003](003-dispatch.md#a-question-may-start-the-project-lead) says. With `detached` the owner starts it. Changing that would be a decision of its own.
 
    Accepting `late` is far more serious, because the agent may not even have started yet. That stays one tap for one run.
-2. **Can a product close a session for good?** Without it, a lost start in Omnigent or T3 Code stays `unknown` until the owner takes the risk.
+2. **Can a product close a session for good?** Omnigent 0.27.0 cannot. Without it, a lost start in Omnigent or T3 Code stays `unknown` until the owner takes the risk.
 3. **Are 5 seconds for a call on its way and 30 for the last lines right?** They are guesses. Step 5 can measure them.
-4. **Do questions of Codex and Claude Code come through Omnigent or T3 Code,** and can a plugin tell them from permissions? Until it is tried, a plugin says `permission` or does not offer `answer`.
+4. **Do questions of Claude Code come through Omnigent, and any through T3 Code,** and can a plugin tell them from permissions? For Codex through Omnigent the answer is yes. Until it is tried, a plugin says `permission` or does not offer `answer`.
 
 ## What the reviews changed
 
