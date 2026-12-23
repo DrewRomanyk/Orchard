@@ -473,7 +473,7 @@ CREATE TABLE IF NOT EXISTS answers (
     CHECK ((kind = 'interpretation') = (basis <> ''))
 ) STRICT;
 
--- Open questions that are with a project's Lead. `seq` is the newest time each was given to it,
+-- Open questions that are with a project's Lead, without those of dropped tasks. `seq` is the newest time each was given to it,
 -- and `taken` means that a Lead has read it since.
 CREATE VIEW IF NOT EXISTS lead_queue AS
 SELECT r.space, p.project, p.id AS lead, r.id AS request, r.lead_deadline AS deadline,
@@ -484,7 +484,15 @@ JOIN phases p ON p.space = r.space AND p.project = t.project AND p.task IS NULL
 JOIN deliveries d ON d.space = r.space AND d.phase = p.id
 JOIN events e ON e.space = d.space AND e.seq = d.seq AND e.kind = 'question' AND e.artifact = r.id
 WHERE r.state = 'open' AND r.with_lead = 1
+AND NOT EXISTS (SELECT 1 FROM drops x WHERE x.space = r.space AND x.task = r.task
+    AND x.taken_up IS NULL)
 GROUP BY r.space, r.id;
+
+-- What a Lead was asked about tasks that are dropped now. It gets them once they are taken up.
+CREATE VIEW IF NOT EXISTS resting_questions AS
+SELECT e.space, e.seq FROM events e JOIN requests r ON r.space = e.space AND r.id = e.artifact
+JOIN drops d ON d.space = r.space AND d.task = r.task AND d.taken_up IS NULL
+WHERE e.kind = 'question';
 
 -- A worker's token, kept as a hash. A 64-digit hexadecimal hash is required, so a raw token cannot be saved by mistake.
 CREATE TABLE IF NOT EXISTS worker_sessions (
@@ -681,3 +689,221 @@ CREATE TRIGGER IF NOT EXISTS checks_update AFTER UPDATE ON checks BEGIN
         WHERE p.space = new.space AND p.project = new.project AND s.files = new.files
         AND p.task IS NOT NULL;
 END;
+
+-- One clock for everything below, in Unix milliseconds. It never goes back and never says the same
+-- twice, so of two changes the later one always has the higher time.
+CREATE TABLE IF NOT EXISTS clock (
+    only INTEGER PRIMARY KEY CHECK (only = 1),
+    last INTEGER NOT NULL
+) STRICT;
+
+-- What a task's plan says beside its design, and what was said about the task so far. `version`
+-- goes up with every new flag or list of waits. `flag_at` is when the flag last changed. What a
+-- source said about one of the same name before that counts once it is read again. `announced` is the furthest point in the news.
+-- `free` is what was last said about `step`, and only counts while the task has waits. `done` is
+-- since when it is done. Only `settle` writes the last four.
+CREATE TABLE IF NOT EXISTS plans (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 0,
+    flag TEXT CHECK (flag <> ''),
+    flag_by_owner INTEGER NOT NULL DEFAULT 0 CHECK (flag_by_owner IN (0, 1)),
+    flag_at INTEGER,
+    announced TEXT,
+    step TEXT,
+    free INTEGER NOT NULL DEFAULT 0 CHECK (free IN (0, 1)),
+    done INTEGER,
+    PRIMARY KEY (space, task),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id)
+) STRICT;
+
+-- A step is `designing`, `phase` with its position, or `merging`. The points have no CHECK, here and
+-- below, because SQLite cannot change one later and there will be more points. An unknown name is an
+-- error when it is read.
+CREATE TABLE IF NOT EXISTS waits (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    place INTEGER NOT NULL,
+    step TEXT NOT NULL,
+    other TEXT NOT NULL CHECK (other <> task),
+    until TEXT NOT NULL,
+    why TEXT NOT NULL,
+    by_owner INTEGER NOT NULL CHECK (by_owner IN (0, 1)),
+    PRIMARY KEY (space, task, place),
+    UNIQUE (space, task, step, other, until),
+    FOREIGN KEY (space, task) REFERENCES plans (space, task),
+    FOREIGN KEY (space, other) REFERENCES tasks (space, id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS waits_by_other ON waits (space, other);
+
+-- What somebody said about a point outside Orchard. Another answer is another row. `at` is when the
+-- answer changed and decides which one counts. `read_at` is when it was last read and decides
+-- nothing. `fresh` is 0 while the source cannot be read. `name` is the connector or the owner, and
+-- `proof` what it was read from: commits, the connector's record or the owner's note. `on_for` is
+-- how far a flag is on.
+CREATE TABLE IF NOT EXISTS words (
+    id INTEGER PRIMARY KEY,
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ('repository', 'connector', 'owner')),
+    name TEXT NOT NULL,
+    point TEXT NOT NULL,
+    reached INTEGER NOT NULL CHECK (reached IN (0, 1)),
+    result TEXT NOT NULL,
+    flag TEXT,
+    at INTEGER NOT NULL,
+    read_at INTEGER NOT NULL,
+    fresh INTEGER NOT NULL DEFAULT 1 CHECK (fresh IN (0, 1)),
+    on_for TEXT,
+    proof TEXT NOT NULL,
+    FOREIGN KEY (space, task) REFERENCES plans (space, task),
+    FOREIGN KEY (space, result) REFERENCES results (space, id),
+    CHECK ((source = 'repository') = (name = '')),
+    CHECK (source <> 'repository' OR point = 'merged'),
+    CHECK (source <> 'owner' OR fresh = 1),
+    CHECK ((flag IS NULL) = (point = 'merged')),
+    CHECK (on_for IS NULL OR point <> 'merged')
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS words_by_task ON words (space, task);
+
+-- What the Lead and the owner are told, once and in this order. It is saved with the change that it
+-- is about, so a crash loses none. `news_tasks` are the tasks that it names.
+CREATE TABLE IF NOT EXISTS news (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    says TEXT NOT NULL,
+    at INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS news_tasks (
+    seq INTEGER NOT NULL,
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    PRIMARY KEY (seq, task),
+    FOREIGN KEY (seq) REFERENCES news (seq),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id)
+) STRICT;
+
+-- What a task has reached shows on every task that waits for it too.
+CREATE TRIGGER IF NOT EXISTS plans_update AFTER UPDATE ON plans BEGIN
+    INSERT INTO changes (space, task) SELECT DISTINCT space, task FROM waits
+        WHERE space = new.space AND other = new.task;
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+-- A task that is done, or not any more, can end its initiative.
+CREATE TRIGGER IF NOT EXISTS plans_done AFTER UPDATE OF done ON plans
+WHEN old.done IS NOT new.done BEGIN
+    INSERT INTO changes (space, project) SELECT space, project FROM tasks
+        WHERE space = new.space AND id = new.task;
+END;
+
+CREATE TRIGGER IF NOT EXISTS words_update AFTER UPDATE OF fresh, on_for ON words
+WHEN old.fresh <> new.fresh OR old.on_for IS NOT new.on_for BEGIN
+    INSERT INTO changes (space, task) SELECT DISTINCT space, task FROM waits
+        WHERE space = new.space AND other = new.task;
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+-- An initiative belongs to one project. `confirmed` is when the owner said that it is complete. It
+-- stays until they open it again, which sets `opened_again`. Whether every worker of it has stopped
+-- is read from the workers.
+CREATE TABLE IF NOT EXISTS initiatives (
+    space TEXT NOT NULL,
+    id TEXT NOT NULL,
+    project TEXT NOT NULL,
+    name TEXT NOT NULL,
+    goal TEXT NOT NULL,
+    reached_when TEXT NOT NULL,
+    wanted_by TEXT,
+    version INTEGER NOT NULL DEFAULT 1,
+    confirmed INTEGER,
+    confirmed_by TEXT,
+    opened_again INTEGER,
+    PRIMARY KEY (space, id),
+    UNIQUE (space, id, project),
+    FOREIGN KEY (space, project) REFERENCES projects (space, id),
+    CHECK ((confirmed IS NULL) = (confirmed_by IS NULL))
+) STRICT;
+
+-- The initiative of a task, if it has one. Both are in the same project.
+CREATE TABLE IF NOT EXISTS members (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    project TEXT NOT NULL,
+    initiative TEXT NOT NULL,
+    PRIMARY KEY (space, task),
+    FOREIGN KEY (space, task, project) REFERENCES tasks (space, id, project),
+    FOREIGN KEY (space, initiative, project) REFERENCES initiatives (space, id, project)
+) STRICT;
+
+-- A task is dropped from `at` until the owner takes it up again. `initiative` is the one that was
+-- completed with the same tap, if that dropped it.
+CREATE TABLE IF NOT EXISTS drops (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    by TEXT NOT NULL,
+    note TEXT NOT NULL,
+    initiative TEXT,
+    taken_up INTEGER,
+    taken_up_by TEXT,
+    PRIMARY KEY (space, task, at),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
+    FOREIGN KEY (space, initiative) REFERENCES initiatives (space, id),
+    CHECK ((taken_up IS NULL) = (taken_up_by IS NULL))
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS dropped_once ON drops (space, task) WHERE taken_up IS NULL;
+
+-- A project shows its initiatives.
+CREATE TRIGGER IF NOT EXISTS initiatives_insert AFTER INSERT ON initiatives BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS initiatives_update AFTER UPDATE ON initiatives BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+-- It is complete once the last worker of its tasks is confirmed stopped.
+CREATE TRIGGER IF NOT EXISTS workers_stopped AFTER UPDATE OF stopped ON workers
+WHEN old.stopped <> new.stopped BEGIN
+    INSERT INTO changes (space, project) SELECT p.space, p.project FROM phases p
+        JOIN members m ON m.space = p.space AND m.task = p.task
+        WHERE p.space = new.space AND p.id = new.phase;
+END;
+
+CREATE TRIGGER IF NOT EXISTS drops_insert AFTER INSERT ON drops BEGIN
+    INSERT INTO changes (space, project) SELECT space, project FROM tasks
+        WHERE space = new.space AND id = new.task;
+END;
+
+CREATE TRIGGER IF NOT EXISTS drops_update AFTER UPDATE ON drops BEGIN
+    INSERT INTO changes (space, project) SELECT space, project FROM tasks
+        WHERE space = new.space AND id = new.task;
+END;
+
+CREATE TRIGGER IF NOT EXISTS members_insert AFTER INSERT ON members BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS members_delete AFTER DELETE ON members BEGIN
+    INSERT INTO changes (space, project) VALUES (old.space, old.project);
+    INSERT INTO changes (space, task) VALUES (old.space, old.task);
+END;
+
+-- A task from before there were plans waits for nothing, and what it reached by then is no news. One
+-- statement, so an interrupted upgrade leaves each task with a plan or without one, and the next
+-- start adds those that are missing.
+INSERT INTO plans (space, task, announced)
+SELECT t.space, t.id, CASE
+    WHEN NOT EXISTS (SELECT 1 FROM publications b WHERE b.space = t.space AND b.task = t.id)
+        THEN NULL
+    WHEN EXISTS (SELECT 1 FROM phases p WHERE p.space = t.space AND p.task = t.id
+        AND NOT EXISTS (SELECT 1 FROM results r WHERE r.space = p.space AND r.phase = p.id
+            AND r.decision = 'accepted' AND r.superseded = 0)) THEN 'design_approved'
+    ELSE 'accepted' END
+FROM tasks t WHERE NOT EXISTS (SELECT 1 FROM plans p WHERE p.space = t.space AND p.task = t.id);

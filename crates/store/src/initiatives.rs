@@ -1,0 +1,624 @@
+//! What an initiative is and how it ends. The rules are in [`orchard_core::initiative`] and the
+//! contract in `contracts/initiative`.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use orchard_core::{
+    initiative::{Facts, Standing, Task, Warning, complete, could_not_check, standing, what_stays},
+    point::{self, Point, Reading, Stage},
+};
+use sqlx::{Result, Row, SqliteConnection};
+
+use crate::{
+    Store, Worker,
+    board::{Board, Known, New, settle, tick},
+    commands::{Refusal, Tap, Tapped, Touches},
+    drops::cancel,
+    tasks::project_of,
+    values::{PhaseFacts, json, new_id},
+};
+
+/// What the owner decides about an initiative.
+#[derive(Clone, Copy, Debug)]
+pub struct Aim<'a> {
+    pub name: &'a str,
+    pub goal: &'a str,
+    /// How anybody can see that the goal is reached.
+    pub reached_when: &'a str,
+    /// A day such as 2027-01-30. The caller makes sure that it exists.
+    pub wanted_by: Option<&'a str>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InitiativeView {
+    pub id: String,
+    pub project: String,
+    pub name: String,
+    pub goal: String,
+    pub reached_when: String,
+    pub wanted_by: Option<String>,
+    /// Goes up with every change of the lines above and when it is completed or opened again.
+    pub version: i64,
+    pub standing: Standing,
+    /// When the owner confirmed that it is complete, in Unix milliseconds, and who that was.
+    pub confirmed: Option<(i64, String)>,
+    /// Its tasks, oldest first.
+    pub tasks: Vec<String>,
+    /// Those that are not confirmed stopped.
+    pub running: Vec<Worker>,
+    /// What completing it now would mean.
+    pub warning: WarningView,
+}
+
+/// What the owner sees before completing. [`Completing`] sends all of it back.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WarningView {
+    /// The accepted result of each task that has one and is not dropped.
+    pub results: Vec<String>,
+    /// Each open task. It would be dropped.
+    pub open: BTreeMap<String, Told>,
+    /// Each task that is done and cannot be read now. It would stay as it is.
+    pub unchecked: BTreeMap<String, Told>,
+    /// The tasks elsewhere that wait for one of the open ones.
+    pub waited_for_by: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Told {
+    /// Everything that the task's state consists of, as text that is only compared.
+    pub state: String,
+    /// What cancelling keeps, or when it was last read.
+    pub says: String,
+}
+
+/// The owner says that an initiative is complete, with what was on screen.
+#[derive(Clone, Copy, Debug)]
+pub struct Completing<'a> {
+    pub version: i64,
+    /// In any order, and so is the last one.
+    pub results: &'a [String],
+    /// Each task with its [`Told::state`].
+    pub open: &'a BTreeMap<String, String>,
+    pub unchecked: &'a BTreeMap<String, String>,
+    pub waited_for_by: &'a [String],
+}
+
+impl Store {
+    pub async fn create_initiative(
+        &self,
+        tap: Tap<'_>,
+        project: &str,
+        aim: Aim<'_>,
+    ) -> Result<Tapped<String>> {
+        let what = json(&("initiative", project, aim.fields()));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM projects WHERE space=? AND id=?)")
+                .bind(tap.space)
+                .bind(project)
+                .fetch_one(&mut *tx)
+                .await?;
+        if !exists {
+            return Ok(Refusal::Missing.into());
+        }
+        let id = new_id(&mut tx, "i").await?;
+        sqlx::query(
+            "INSERT INTO initiatives(space,id,project,name,goal,reached_when,wanted_by)
+            VALUES (?,?,?,?,?,?,?)",
+        )
+        .bind(tap.space)
+        .bind(&id)
+        .bind(project)
+        .bind(aim.name)
+        .bind(aim.goal)
+        .bind(aim.reached_when)
+        .bind(aim.wanted_by)
+        .execute(&mut *tx)
+        .await?;
+        tap.record(&mut tx, &what, &id, Some(project)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(id))
+    }
+
+    /// Gives the new version.
+    pub async fn change_initiative(
+        &self,
+        tap: Tap<'_>,
+        id: &str,
+        version: i64,
+        aim: Aim<'_>,
+    ) -> Result<Tapped<i64>> {
+        let what = json(&("aim", id, version, aim.fields()));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let Some(found) = Found::read(&mut tx, tap.space, id).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        if found.confirmed {
+            return Ok(Refusal::InitiativeComplete.into());
+        }
+        if found.version != version {
+            return Ok(Refusal::Outdated.into());
+        }
+        sqlx::query(
+            "UPDATE initiatives SET version=version+1, name=?, goal=?, reached_when=?, wanted_by=?
+            WHERE space=? AND id=?",
+        )
+        .bind(aim.name)
+        .bind(aim.goal)
+        .bind(aim.reached_when)
+        .bind(aim.wanted_by)
+        .bind(tap.space)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        let project = Some(&*found.project);
+        tap.record(&mut tx, &what, id, project).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(version + 1))
+    }
+
+    /// Put a task into an initiative of its project, or into none. `was` is what was on screen.
+    /// Tasks go only into an open one, and only out of an open one.
+    pub async fn move_task(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        was: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<Tapped<()>> {
+        let space = tap.space;
+        let what = json(&("move", task, was, to));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
+            return Ok(earlier.into());
+        }
+        let Some(project) = project_of(&mut tx, space, task).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        let now: Option<String> =
+            sqlx::query_scalar("SELECT initiative FROM members WHERE space=? AND task=?")
+                .bind(space)
+                .bind(task)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if now.as_deref() != was {
+            return Ok(Refusal::Outdated.into());
+        }
+        for id in [was, to].into_iter().flatten() {
+            let found = Found::read(&mut tx, space, id).await?;
+            let Some(found) = found.filter(|found| found.project == project) else {
+                return Ok(Refusal::Missing.into());
+            };
+            if found.confirmed {
+                return Ok(Refusal::InitiativeComplete.into());
+            }
+        }
+        sqlx::query("DELETE FROM members WHERE space=? AND task=?")
+            .bind(space)
+            .bind(task)
+            .execute(&mut *tx)
+            .await?;
+        if let Some(to) = to {
+            sqlx::query("INSERT INTO members(space,task,project,initiative) VALUES (?,?,?,?)")
+                .bind(space)
+                .bind(task)
+                .bind(&project)
+                .bind(to)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tap.record(&mut tx, &what, task, Some(&project)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
+    /// The owner confirms that it is complete. This drops exactly the open tasks that were shown
+    /// and cuts their workers off, which the Host then has to stop. It is being completed until
+    /// all of them are confirmed stopped, see [`Store::confirm_stopped`]. A restarted Host finds
+    /// those that are left with [`Store::repair`].
+    pub async fn complete(
+        &self,
+        tap: Tap<'_>,
+        id: &str,
+        shown: Completing<'_>,
+    ) -> Result<Tapped<Vec<Worker>>> {
+        let space = tap.space;
+        let results: BTreeSet<_> = shown.results.iter().collect();
+        let waited: BTreeSet<_> = shown.waited_for_by.iter().collect();
+        let what = json(&(
+            ("complete", id, shown.version),
+            (&results, shown.open, shown.unchecked, &waited),
+        ));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let Some(found) = Found::read(&mut tx, space, id).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        let board = Board::read(&mut tx, space).await?;
+        let members = members(&mut tx, space).await?;
+        let states = states(&mut tx, space, &board, Some(id)).await?;
+        let now = warning(&mut tx, &board, &members, &states, id).await?;
+        let states = |told: &BTreeMap<String, Told>| -> BTreeMap<String, String> {
+            let told = told.iter();
+            told.map(|(task, told)| (task.clone(), told.state.clone()))
+                .collect()
+        };
+        let is = Warning {
+            open: states(&now.open),
+            unchecked: states(&now.unchecked),
+        };
+        let named = Warning {
+            open: shown.open.clone(),
+            unchecked: shown.unchecked.clone(),
+        };
+        let current = found.version == shown.version
+            && now.results.iter().collect::<BTreeSet<_>>() == results
+            && now.waited_for_by.iter().collect::<BTreeSet<_>>() == waited;
+        let drops = match complete(found.confirmed, &is, &named) {
+            Ok(drops) if current => drops,
+            _ => return Ok(Refusal::Outdated.into()),
+        };
+        // The oldest first, so the news come in that order too.
+        let oldest = board.tasks.iter().map(|known| &known.id);
+        let drops: Vec<_> = oldest.filter(|id| drops.contains(id)).collect();
+        let at = tick(&mut tx).await?;
+        let mut cut_off = Vec::new();
+        // All of them first, so the news about one never say that another one waits again.
+        for task in &drops {
+            cut_off.extend(cancel(&mut tx, tap, task, at, "", Some(id)).await?);
+        }
+        let dropped: Vec<_> = drops.iter().map(|task| &***task).collect();
+        settle(&mut tx, space, &dropped, New::default()).await?;
+        sqlx::query(
+            "UPDATE initiatives SET version=version+1, confirmed=?, confirmed_by=?
+            WHERE space=? AND id=?",
+        )
+        .bind(at)
+        .bind(tap.owner)
+        .bind(space)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        let project = Some(&*found.project);
+        tap.record(&mut tx, &what, id, project).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(cut_off))
+    }
+
+    /// Open it again, also while it is being completed. What was dropped stays dropped, and a
+    /// worker that was cut off still has to stop. Gives the new version.
+    pub async fn open_initiative(
+        &self,
+        tap: Tap<'_>,
+        id: &str,
+        version: i64,
+    ) -> Result<Tapped<i64>> {
+        let what = json(&("open", id, version));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let Some(found) = Found::read(&mut tx, tap.space, id).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        if !found.confirmed || found.version != version {
+            return Ok(Refusal::Outdated.into());
+        }
+        open(&mut tx, tap.space, id).await?;
+        let project = Some(&*found.project);
+        tap.record(&mut tx, &what, id, project).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(version + 1))
+    }
+
+    /// Every initiative of the space, oldest first.
+    pub async fn initiatives(&self, space: &str) -> Result<Vec<InitiativeView>> {
+        let mut tx = self.0.begin().await?;
+        let rows = sqlx::query("SELECT * FROM initiatives WHERE space=? ORDER BY rowid")
+            .bind(space)
+            .fetch_all(&mut *tx)
+            .await?;
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        let board = Board::read(&mut tx, space).await?;
+        let members = members(&mut tx, space).await?;
+        let states = states(&mut tx, space, &board, None).await?;
+        let mut views = Vec::new();
+        for row in &rows {
+            let id: String = row.try_get("id")?;
+            let confirmed: Option<i64> = row.try_get("confirmed")?;
+            let by: Option<String> = row.try_get("confirmed_by")?;
+            let running = running(&mut tx, space, &id).await?;
+            let tasks: Vec<_> = of(&board, &members, &id).collect();
+            let words = board.words();
+            let look = board.look(&words);
+            let known = tasks.iter().map(|known| match look.stage(known) {
+                Stage::Open | Stage::OnItsWay => Task::Open,
+                Stage::Done => Task::Done {
+                    at: known.done().expect("a done task has a time"),
+                },
+                Stage::Dropped => Task::Dropped {
+                    at: known.dropped.expect("a dropped task has a time"),
+                },
+            });
+            let standing = standing(Facts {
+                confirmed: confirmed.is_some(),
+                running: running.len(),
+                opened_again: row.try_get("opened_again")?,
+                tasks: &known.collect::<Vec<_>>(),
+            });
+            views.push(InitiativeView {
+                project: row.try_get("project")?,
+                name: row.try_get("name")?,
+                goal: row.try_get("goal")?,
+                reached_when: row.try_get("reached_when")?,
+                wanted_by: row.try_get("wanted_by")?,
+                version: row.try_get("version")?,
+                standing,
+                confirmed: confirmed.zip(by),
+                tasks: tasks.iter().map(|known| known.id.clone()).collect(),
+                running,
+                // Nobody can complete it twice.
+                warning: match confirmed {
+                    Some(_) => WarningView::default(),
+                    None => warning(&mut tx, &board, &members, &states, &id).await?,
+                },
+                id,
+            });
+        }
+        Ok(views)
+    }
+}
+
+impl Aim<'_> {
+    fn fields(&self) -> [Option<&str>; 4] {
+        let Self {
+            name,
+            goal,
+            reached_when,
+            wanted_by,
+        } = *self;
+        [Some(name), Some(goal), Some(reached_when), wanted_by]
+    }
+}
+
+struct Found {
+    project: String,
+    version: i64,
+    confirmed: bool,
+}
+
+impl Found {
+    async fn read(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<Option<Self>> {
+        let row: Option<(String, i64, bool)> = sqlx::query_as(
+            "SELECT project, version, confirmed IS NOT NULL FROM initiatives
+            WHERE space=? AND id=?",
+        )
+        .bind(space)
+        .bind(id)
+        .fetch_optional(tx)
+        .await?;
+        Ok(row.map(|(project, version, confirmed)| Self {
+            project,
+            version,
+            confirmed,
+        }))
+    }
+}
+
+async fn open(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<()> {
+    let now = tick(tx).await?;
+    sqlx::query(
+        "UPDATE initiatives SET version=version+1, confirmed=NULL, confirmed_by=NULL,
+        opened_again=? WHERE space=? AND id=?",
+    )
+    .bind(now)
+    .bind(space)
+    .bind(id)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// Before work on a task goes on that was finished. If its initiative is complete, the same tap
+/// has to open that again, and `opens` names it with its version. False if the tap names something
+/// else than what has to be opened, and then nothing changed.
+pub(crate) async fn open_for(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    opens: Option<(&str, i64)>,
+) -> Result<bool> {
+    let complete: Option<(String, i64)> = sqlx::query_as(
+        "SELECT i.id, i.version FROM members m JOIN initiatives i
+            ON i.space=m.space AND i.id=m.initiative
+        WHERE m.space=? AND m.task=? AND i.confirmed IS NOT NULL",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if complete.as_ref().map(|(id, version)| (&**id, *version)) != opens {
+        return Ok(false);
+    }
+    if let Some((id, _)) = complete {
+        open(tx, space, &id).await?;
+    }
+    Ok(true)
+}
+
+/// The initiative of each task that has one.
+async fn members(tx: &mut SqliteConnection, space: &str) -> Result<BTreeMap<String, String>> {
+    let rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT task, initiative FROM members WHERE space=?")
+            .bind(space)
+            .fetch_all(tx)
+            .await?;
+    Ok(rows.into_iter().collect())
+}
+
+fn of<'a>(
+    board: &'a Board,
+    members: &'a BTreeMap<String, String>,
+    id: &'a str,
+) -> impl Iterator<Item = &'a Known> {
+    let tasks = board.tasks.iter();
+    tasks.filter(move |known| members.get(&known.id).is_some_and(|its| its == id))
+}
+
+/// The workers of an initiative that may still run. One that was cut off counts until it is
+/// confirmed stopped.
+async fn running(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<Vec<Worker>> {
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT w.phase, w.generation FROM workers w
+        JOIN phases p ON p.space=w.space AND p.id=w.phase
+        JOIN members m ON m.space=p.space AND m.task=p.task
+        WHERE w.space=? AND m.initiative=? AND w.state<>'replaced' AND w.stopped=0
+        ORDER BY w.rowid",
+    )
+    .bind(space)
+    .bind(id)
+    .fetch_all(tx)
+    .await?;
+    let workers = rows.into_iter().map(|(phase, generation)| Worker {
+        space: space.into(),
+        phase,
+        generation,
+    });
+    Ok(workers.collect())
+}
+
+/// What the phases of each task are doing.
+type States = BTreeMap<String, Vec<(String, String, i64)>>;
+
+async fn states(
+    tx: &mut SqliteConnection,
+    space: &str,
+    board: &Board,
+    initiative: Option<&str>,
+) -> Result<States> {
+    let rows = sqlx::query(
+        "SELECT * FROM phase_facts WHERE space=?1 AND task IN (SELECT task FROM members
+            WHERE space=?1 AND (?2 IS NULL OR initiative=?2)) ORDER BY position",
+    )
+    .bind(space)
+    .bind(initiative)
+    .fetch_all(tx)
+    .await?;
+    let words = board.words();
+    let look = board.look(&words);
+    let mut states = States::new();
+    for row in &rows {
+        let facts = PhaseFacts::from(row, Some(&look))?;
+        let state = (
+            row.try_get("phase")?,
+            format!("{:?}", facts.status),
+            facts.generation,
+        );
+        let task = facts.task.expect("only a Lead's phase has no task");
+        states.entry(task).or_default().push(state);
+    }
+    Ok(states)
+}
+
+async fn warning(
+    tx: &mut SqliteConnection,
+    board: &Board,
+    members: &BTreeMap<String, String>,
+    states: &States,
+    id: &str,
+) -> Result<WarningView> {
+    let words = board.words();
+    let look = board.look(&words);
+    let mut warning = WarningView::default();
+    let mut waiters = BTreeSet::new();
+    for known in of(board, members, id) {
+        let task = look.find(&known.id).expect("it is on this board");
+        let stage = look.stage(known);
+        if stage != Stage::Dropped {
+            warning.results.extend(known.result().map(str::to_owned));
+        }
+        match stage {
+            Stage::Open | Stage::OnItsWay => {
+                let on_for = on_for(known, &task);
+                let seen = [Point::Merged, Point::FlagSome, Point::FlagEveryone];
+                let seen = seen.map(|point| format!("{:?}", task.reads(point)));
+                let says = what_stays(&known.title, &task, on_for);
+                // The sentence too, so the owner confirms what they read.
+                let state = json(&(
+                    (known.publication, known.result(), states.get(&known.id)),
+                    (seen, known.flag.as_deref(), &says),
+                ));
+                warning.open.insert(known.id.clone(), Told { state, says });
+                let outside = look.waiters(&known.id);
+                let outside =
+                    outside.filter(|other| members.get(&other.id).is_none_or(|i| i != id));
+                waiters.extend(outside.map(|other| other.id.clone()));
+            }
+            Stage::Done if task.reads(Point::Done) != Reading::Reached => {
+                let at = last_read(known);
+                let date = sqlx::query_scalar(
+                    "SELECT strftime('%Y-%m-%d %H:%M', ?/1000, 'unixepoch', 'localtime')",
+                );
+                let date: String = date.bind(at).fetch_one(&mut *tx).await?;
+                let told = Told {
+                    state: at.to_string(),
+                    says: could_not_check(&known.title, &date),
+                };
+                warning.unchecked.insert(known.id.clone(), told);
+            }
+            Stage::Done | Stage::Dropped => {}
+        }
+    }
+    warning.waited_for_by = waiters.into_iter().collect();
+    Ok(warning)
+}
+
+/// How far the flag of now is on, if a connector that can be read says so. Nothing if it is off or
+/// on for everyone, because the points say that.
+fn on_for<'a>(known: &'a Known, task: &point::Task<'_>) -> Option<&'a str> {
+    let some = task.said(Point::FlagSome) == Reading::Reached;
+    if !some || task.said(Point::FlagEveryone) == Reading::Reached {
+        return None;
+    }
+    let words = known.heard.iter().map(|heard| &heard.view).filter(|word| {
+        word.point == Point::FlagSome
+            && word.flag == known.flag
+            && Some(&*word.result) == known.result()
+    });
+    // Only the newest word of each counts, and of those the one that was read last.
+    let newest = words.clone().filter(|word| {
+        let mut others = words.clone().filter(|other| other.by == word.by);
+        others.all(|other| other.at <= word.at)
+    });
+    let on = newest.filter(|word| word.reached && word.fresh && word.on_for.is_some());
+    on.max_by_key(|word| word.read_at)?.on_for.as_deref()
+}
+
+/// When everything was last read that a done task rests on and that cannot be read now.
+fn last_read(known: &Known) -> i64 {
+    let points = [Point::Merged, Point::FlagSome, Point::FlagEveryone];
+    let unread = points.into_iter().filter_map(|point| {
+        let words = known.heard.iter().map(|heard| &heard.view);
+        let yes = words.filter(|word| {
+            word.point == point
+                && word.reached
+                && Some(&*word.result) == known.result()
+                && (point == Point::Merged || word.flag == known.flag)
+        });
+        let yes: Vec<_> = yes.collect();
+        let unread = yes.iter().all(|word| !word.fresh);
+        let last = yes.iter().map(|word| word.read_at).max();
+        last.filter(|_| unread)
+    });
+    unread.min().or(known.done()).unwrap_or(0)
+}

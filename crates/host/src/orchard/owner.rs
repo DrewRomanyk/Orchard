@@ -91,6 +91,14 @@ fn refused(why: No) -> Refusal {
             "A later phase is running. Stop it first, because its work would start over.",
         ),
         No::NoLead => (Problem::Blocked, "This project has no Lead."),
+        No::Dropped => (
+            Problem::Blocked,
+            "This task was dropped. Take it up again first.",
+        ),
+        No::InitiativeComplete => (
+            Problem::Blocked,
+            "This initiative is complete. Open it again first.",
+        ),
     };
     Refusal::new(problem, words)
 }
@@ -694,6 +702,8 @@ impl OwnerDesk for Orchard {
             results: &reopen.undoes,
             closes: &seen(reopen.closes),
             saves: &saves.map(|s| (s.phase_id, s.number)).collect::<Vec<_>>(),
+            // The page cannot make an initiative yet.
+            opens: None,
         };
         let done = (self.store).reopen(tap, &reopen.result_id, undoes, &reopen.note);
         did(done.await?)?;

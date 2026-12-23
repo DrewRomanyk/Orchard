@@ -1,0 +1,273 @@
+use orchard_core::point::{NotTheirs, Point, Source, Word, number};
+use sqlx::{Result, SqliteConnection};
+
+use crate::{
+    Store,
+    board::{Board, Heard, New, settle, tick},
+    commands::{Refusal, Tap, Tapped, Touches},
+    tasks::project_of,
+    values::{json, point_name},
+};
+
+/// What the repository or a connector says about one accepted result.
+#[derive(Clone, Copy, Debug)]
+pub struct Report<'a> {
+    pub space: &'a str,
+    pub task: &'a str,
+    /// Never the owner, see [`Store::say`]. The repository only knows about merged.
+    pub source: Source<'a>,
+    pub result: &'a str,
+    /// The flag that was read, for its points.
+    pub flag: Option<&'a str>,
+    /// Each point that was read, and whether it is reached.
+    pub points: &'a [(Point, bool)],
+    /// How far the flag is on, for a person to read.
+    pub on_for: Option<&'a str>,
+    /// The commits or the connector's record.
+    pub proof: &'a str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Taken {
+    /// An answer changed, or can be read again.
+    New,
+    /// It said the same before. Only when it was last read is new.
+    Same,
+    /// No such result of this task, nothing that this source can know, or two answers about one
+    /// point. Nothing changed.
+    Refused,
+}
+
+/// What the owner says by hand, with what was on screen.
+#[derive(Clone, Copy, Debug)]
+pub struct Says<'a> {
+    pub result: Option<&'a str>,
+    pub flag: Option<&'a str>,
+    /// The highest [`crate::WordView::at`] on screen, or 0. The next other answer has a higher one.
+    pub newest: i64,
+    pub point: Point,
+    pub reached: bool,
+    pub note: &'a str,
+}
+
+impl Store {
+    /// Save what a source says now. If it says the same as before, the answer keeps its time.
+    ///
+    /// A repository that does not have the commit proves nothing, unless it had it before. See
+    /// decision 009. So such a no is not saved, and the Host can report just what it read.
+    pub async fn report(&self, report: Report<'_>) -> Result<Taken> {
+        let Report { space, task, .. } = report;
+        let (source, name) = named(report.source);
+        let known = |point| match report.source {
+            Source::Repository => point == Point::Merged,
+            Source::Connector(name) => !name.is_empty() && outside(point),
+            Source::Owner => false,
+        };
+        let flags = |point| point == Point::Merged || report.flag.is_some();
+        let mut points = report.points.iter().map(|(point, _)| *point);
+        let twice = (points.clone().enumerate())
+            .any(|(at, point)| report.points[..at].iter().any(|(other, _)| *other == point));
+        if twice || !points.all(|point| known(point) && flags(point)) {
+            return Ok(Taken::Refused);
+        }
+        let mut tx = self.write().await?;
+        let of_task: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM results r JOIN phases p ON p.space=r.space
+            AND p.id=r.phase WHERE r.space=? AND r.id=? AND p.task=? AND r.decision='accepted')",
+        )
+        .bind(space)
+        .bind(report.result)
+        .bind(task)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !of_task {
+            return Ok(Taken::Refused);
+        }
+        let board = Board::read(&mut tx, space).await?;
+        let known = board.find(task).ok_or(sqlx::Error::RowNotFound)?;
+        let (heard, words) = (&known.heard, known.words());
+        let now = tick(&mut tx).await?;
+        let mut taken = Taken::Same;
+        for (point, reached) in report.points {
+            let flag = report.flag.filter(|_| *point != Point::Merged);
+            let word = Word {
+                source: report.source,
+                point: *point,
+                reached: *reached,
+                result: report.result,
+                flag,
+                at: now,
+                fresh: true,
+                old: false,
+            };
+            let before = |old: &&Heard| {
+                let old = old.word();
+                (old.source, old.point, old.result, old.flag)
+                    == (word.source, word.point, word.result, word.flag)
+            };
+            let at = number(&words, &word);
+            let on_for = report.on_for.filter(|_| flag.is_some());
+            if let Some(old) = heard.iter().filter(before).find(|old| old.view.at == at) {
+                sqlx::query("UPDATE words SET read_at=?, fresh=1, on_for=?, proof=? WHERE id=?")
+                    .bind(now)
+                    .bind(on_for)
+                    .bind(report.proof)
+                    .bind(old.id)
+                    .execute(&mut *tx)
+                    .await?;
+                if !old.view.fresh {
+                    taken = Taken::New;
+                }
+                continue;
+            }
+            if word.source == Source::Repository && !reached && !heard.iter().any(|h| before(&h)) {
+                continue;
+            }
+            taken = Taken::New;
+            save(
+                &mut tx,
+                (space, task),
+                (source, name),
+                word,
+                on_for,
+                report.proof,
+            )
+            .await?;
+        }
+        if taken == Taken::New {
+            settle(&mut tx, space, &[task], New::default()).await?;
+        }
+        tx.commit().await?;
+        Ok(taken)
+    }
+
+    /// A source cannot be read now, for one task or for all of the project. Its yes does not count
+    /// until it can, and its no does. This is no news and undoes nothing.
+    pub async fn cannot_read(
+        &self,
+        space: &str,
+        source: Source<'_>,
+        project: &str,
+        task: Option<&str>,
+    ) -> Result<()> {
+        let (source, name) = named(source);
+        sqlx::query(
+            "UPDATE words SET fresh=0 WHERE space=?1 AND source=?2 AND name=?3 AND fresh=1
+            AND source<>'owner' AND task IN (SELECT id FROM tasks
+                WHERE space=?1 AND project=?4 AND (?5 IS NULL OR id=?5))",
+        )
+        .bind(space)
+        .bind(source)
+        .bind(name)
+        .bind(project)
+        .bind(task)
+        .execute(&self.0)
+        .await?;
+        Ok(())
+    }
+
+    /// The owner says that a point is reached, or is not any more. It counts for the points that
+    /// [`orchard_core::point::Task::owner_says`] names, which the page shows first.
+    pub async fn say(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        says: Says<'_>,
+    ) -> Result<std::result::Result<Tapped<()>, NotTheirs>> {
+        let space = tap.space;
+        let note = says.note.trim();
+        let what = json(&(
+            ("say", task, says.result, says.flag, says.newest),
+            (point_name(says.point), says.reached, note),
+        ));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(Ok(earlier.into()));
+        }
+        let board = Board::read(&mut tx, space).await?;
+        let Some(known) = board.find(task) else {
+            return Ok(Ok(Refusal::Missing.into()));
+        };
+        let words = known.words();
+        let newest = words.iter().map(|word| word.at).max().unwrap_or(0);
+        let now = known.task(&words);
+        if (now.result, now.flag, newest) != (says.result, says.flag, says.newest) {
+            return Ok(Ok(Refusal::Outdated.into()));
+        }
+        let sets = match now.owner_says(says.point, says.reached) {
+            Ok(tap) => tap.sets,
+            Err(why) => return Ok(Err(why)),
+        };
+        let result = now
+            .result
+            .expect("the owner speaks about an accepted result");
+        let at = tick(&mut tx).await?;
+        for point in sets {
+            let word = Word {
+                source: Source::Owner,
+                point,
+                reached: says.reached,
+                result,
+                flag: now.flag.filter(|_| point != Point::Merged),
+                at,
+                fresh: true,
+                old: false,
+            };
+            save(
+                &mut tx,
+                (space, task),
+                ("owner", tap.owner),
+                word,
+                None,
+                note,
+            )
+            .await?;
+        }
+        settle(&mut tx, space, &[task], New::default()).await?;
+        let project = project_of(&mut tx, tap.space, task).await?;
+        tap.record(&mut tx, &what, task, project.as_deref()).await?;
+        tx.commit().await?;
+        Ok(Ok(Tapped::Done(())))
+    }
+}
+
+/// Orchard knows the points before these itself, and works out what is done.
+fn outside(point: Point) -> bool {
+    matches!(point, Point::Merged | Point::FlagSome | Point::FlagEveryone)
+}
+
+fn named(source: Source<'_>) -> (&'static str, &str) {
+    match source {
+        Source::Repository => ("repository", ""),
+        Source::Connector(name) => ("connector", name),
+        Source::Owner => ("owner", ""),
+    }
+}
+
+async fn save(
+    tx: &mut SqliteConnection,
+    (space, task): (&str, &str),
+    (source, name): (&str, &str),
+    word: Word<'_>,
+    on_for: Option<&str>,
+    proof: &str,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO words(space,task,source,name,point,reached,result,flag,at,read_at,on_for,
+        proof) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,?10,?11)",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(source)
+    .bind(name)
+    .bind(point_name(word.point))
+    .bind(word.reached)
+    .bind(word.result)
+    .bind(word.flag)
+    .bind(word.at)
+    .bind(on_for)
+    .bind(proof)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
