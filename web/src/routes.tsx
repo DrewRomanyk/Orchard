@@ -20,10 +20,10 @@ const route = <Path extends string>(path: Path, draw: Draw<Names<Path>>) => ({ p
 // Every address of the page, and the first that fits counts. An address is a promise: people keep it in
 // notes and in bookmarks. Do not take one away.
 const ROUTES = [
-  route("needs-you", () => <NeedsPage />),
+  route("needs-you", (_, query) => <NeedsPage params={query} />),
   // Where it was before it had a name of its own.
-  route("", () => <NeedsPage />),
-  route("inbox", () => <NeedsPage />),
+  route("", (_, query) => <NeedsPage params={query} />),
+  route("inbox", (_, query) => <NeedsPage params={query} />),
   route("work", (_, query) => <WorkPage params={query} />),
   route("projects", () => <ProjectsPage />),
   route("projects/new", () => <NewProjectPage />),

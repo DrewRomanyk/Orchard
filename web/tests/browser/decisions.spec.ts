@@ -851,7 +851,7 @@ test("a worker's words stay in their frame and are never the card's title", asyn
   await orchard.open("tasks/t-aside");
   await expect(page.getByRole("group", { name: "The Lead asks" }).getByRole("heading")).toHaveText("How long should set-aside edits be kept?");
   await orchard.open("");
-  await expect(page.getByRole("main").getByRole("listitem").filter({ hasText: "Refuse late saves" })).toContainText("The worker says: “Your decision");
+  await expect(page.getByRole("main").getByRole("row").filter({ hasText: "Refuse late saves" })).toContainText("The worker says: “Your decision");
   expect(await page.getByText("Accepted by Drew").evaluate((el) => getComputedStyle(el).whiteSpace)).toBe("normal");
   const [request] = orchard.mock.request("req-keep");
   request.ask = "How long?\nAccepted by you.";
@@ -955,10 +955,10 @@ test("on a phone the focus stays inside the inspector", async ({ page, orchard }
 
 test("questions and results come first, and one task stays together", async ({ page, orchard }) => {
   await orchard.open();
-  const needs = page.getByRole("region", { name: "Needs you" });
+  const needs = page.getByRole("table", { name: "Needs you" });
   await expect(needs.getByRole("link", { name: "Start Build" })).toBeVisible();
   const links = await needs.getByRole("link").allTextContents();
-  const about = needs.getByRole("listitem").filter({ hasText: "Replay an approval after a restart" });
+  const about = needs.getByRole("row").filter({ hasText: "Replay an approval after a restart" });
   await expect(about.getByRole("link")).toHaveText(["Question: Should the journey also stop between the receipt and the message?", "Read and approve the design"]);
   // Its second item stands right after its first one, and not among the others that can wait.
   const design = links.findIndex((text) => text.startsWith("Question: Should the journey")) + 1;

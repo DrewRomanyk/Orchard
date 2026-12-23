@@ -25,8 +25,8 @@ test("a code in the address signs in and leaves no trace", async ({ page, orchar
 
 test("the page of what needs you puts that first, and then what the Lead takes care of", async ({ page, orchard }) => {
   await orchard.open();
-  await expect(page.getByRole("region", { name: "Needs you" }).getByRole("listitem")).toHaveCount(8);
-  await expect(page.locator("main section").first()).toHaveAccessibleName("Needs you");
+  await expect(page.getByRole("table", { name: "Needs you" }).getByRole("rowheader")).toHaveCount(8);
+  await expect(page.locator("main table").first()).toHaveAccessibleName("Needs you");
   await expect(page.getByRole("heading", { level: 2 })).toHaveText(["What the Lead takes care of"]);
   await expect(page).toHaveTitle("(8) Needs you · Orchard");
 });
@@ -108,7 +108,7 @@ test("a question the Lead answers can be read and corrected", async ({ page, orc
   await expect(waiting).toContainText("The Lead is looking at it");
   await expect(waiting.getByRole("button", { name: "Answer it myself" })).toBeVisible();
   orchard.mock.leadAnswers("req-cut", "cut-2", "Design r1, Acceptance 2: “at most 60 characters”.");
-  const settled = page.getByRole("region", { name: "What the Lead takes care of" }).getByRole("listitem").filter({ hasText: "May a long title" });
+  const settled = page.getByRole("region", { name: "What the Lead takes care of" }).getByRole("row").filter({ hasText: "May a long title" });
   await expect(settled).toContainText("The Lead answered");
   await expect(settled).toContainText("Based on: “Design r1, Acceptance 2");
   await expect(settled).not.toContainText(/your decision/i);
@@ -125,7 +125,7 @@ test("a question the Lead answers can be read and corrected", async ({ page, orc
 test("a question the Lead passes up shows both wordings", async ({ page, orchard }) => {
   await orchard.open();
   orchard.mock.leadPassesUp("req-cut", { leadNote: "The design allows both.", ask: "Where should a long branch name be cut?" });
-  await page.getByRole("region", { name: /^Needs you/ }).getByRole("link", { name: "Where should a long branch name be cut?" }).click();
+  await page.getByRole("table", { name: "Needs you" }).getByRole("link", { name: "Where should a long branch name be cut?" }).click();
   const card = page.getByRole("article", { name: "Where should a long branch name be cut?" });
   await expect(card).toContainText("The Lead says: “The design allows both.”");
   await expect(card).toContainText("The Lead reworded this question.");
@@ -183,7 +183,7 @@ test("the worker's own words stand open under a warning, and can be answered ins
 test("what needs you also shows all of what the Lead answered", async ({ page, orchard }) => {
   await orchard.open();
   orchard.mock.leadAnswers("req-cut", "cut-2", "Design r1, Acceptance 2.", "Also delete the old names while you are there.");
-  const settled = page.getByRole("region", { name: "What the Lead takes care of" }).getByRole("listitem").filter({ hasText: "May a long title" });
+  const settled = page.getByRole("region", { name: "What the Lead takes care of" }).getByRole("row").filter({ hasText: "May a long title" });
   await expect(settled).toContainText("Its note: “Also delete the old names while you are there.”");
 });
 
@@ -202,7 +202,7 @@ test("take a question from the Lead, or hand one to a Lead that waits", async ({
 
 test("approve exactly the revision on screen after a protected edit", async ({ page, orchard }) => {
   await orchard.open();
-  const row = page.getByRole("listitem").filter({ hasText: "r4 changes Acceptance." });
+  const row = page.getByRole("row").filter({ hasText: "r4 changes Acceptance." });
   await row.getByRole("link", { name: "Read and approve the design Replay an approval after a restart" }).click();
   const approve = page.getByRole("region", { name: "Approve r4" });
   await expect(page.getByRole("complementary")).toContainText("A protected section changed: Acceptance.");

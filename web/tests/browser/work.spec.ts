@@ -1,6 +1,8 @@
 import { many } from "../../mock/many.ts";
 import { audit, expect, sidebar, test } from "./orchard.ts";
 
+const phone = () => test.info().project.name === "phone";
+
 test("all work lists every task under its project, with what it is at", async ({ page, orchard }) => {
   await orchard.open();
   await (await sidebar(page)).getByRole("link", { name: "All work" }).click();
@@ -56,6 +58,72 @@ test("what one chose to see stands in the address and is there again after Back"
   await expect(page.getByRole("radio", { name: "All" })).toBeChecked();
 });
 
+test("by state, every row names its project", async ({ page, orchard }) => {
+  await orchard.open("work");
+  await page.getByRole("radio", { name: "By state" }).check();
+  await expect(page.getByRole("heading", { level: 2 })).toHaveText(["Needs you", "Working", "Waiting", "Done"]);
+  await expect(page.getByRole("region", { name: "Needs you" })).toContainText("7 tasks");
+  const rows = page.getByRole("main").getByRole("listitem");
+  await expect(rows).toHaveCount(10);
+  for (const row of await rows.all()) await expect(row.getByRole("paragraph").first()).toHaveText(/^(Orchard|Engineering pack)$/);
+  await expect(rows.filter({ hasText: "Say when a council is worth it" }).getByRole("paragraph").first()).toHaveText("Engineering pack");
+  await audit(page);
+  await rows.filter({ hasText: "Show who pays" }).getByRole("link").click();
+  await page.goBack();
+  await expect(page.getByRole("radio", { name: "By state" })).toBeChecked();
+  await page.getByRole("radio", { name: "By project" }).check();
+  await expect(rows.first().getByRole("paragraph")).toHaveText(["Build: has a question"]);
+});
+
+test("what needs you is a table that says where first", async ({ page, orchard }) => {
+  await orchard.open();
+  const table = page.getByRole("table", { name: "Needs you" });
+  await expect(table.getByRole("columnheader")).toHaveText(["Where", "Task", "What you decide", "Waiting since"]);
+  const row = table.getByRole("row").filter({ hasText: "Say when a council" });
+  await expect(row.getByRole("cell").first()).toHaveText("Engineering pack");
+  await expect(row.getByRole("rowheader")).toHaveText("Say when a council is worth it");
+  await expect(row.getByRole("cell").last()).toHaveText(/\d\d:\d\d$/);
+  const [where, task, decide] = await Promise.all([row.getByRole("cell").first(), row.getByRole("rowheader"), row.getByRole("link")].map((one) => one.boundingBox()));
+  // Beside each other, or below each other on a phone.
+  const [a, b, c] = [where!, task!, decide!].map((box) => (phone() ? box.y : box.x));
+  expect(a!).toBeLessThan(b!);
+  expect(b!).toBeLessThan(c!);
+});
+
+test("what needs you can be narrowed to a project and a kind, and Back finds it again", async ({ page, orchard }) => {
+  await orchard.open("needs-you");
+  const table = page.getByRole("table", { name: "Needs you" });
+  const rows = table.getByRole("rowheader");
+  const kind = (name: string) => page.getByRole("radiogroup", { name: "What it is" }).getByRole("radio", { name });
+  const said = page.getByRole("main").getByRole("status");
+  await expect(rows).toHaveCount(8);
+  await expect(said).toHaveText("All 8");
+  for (const [name, n] of [["Questions", 3], ["Results", 1], ["Designs", 2], ["Work to start", 2]] as const) {
+    await kind(name).check();
+    await expect(rows).toHaveCount(n);
+    await expect(said).toHaveText(`${n} of 8`);
+    await expect(page.getByRole("region", { name: "What the Lead takes care of" })).toHaveCount(name === "Questions" ? 1 : 0);
+  }
+  await kind("Questions").check();
+  await page.getByRole("combobox", { name: "Project" }).selectOption("Engineering pack");
+  await expect(rows).toHaveText(["Say when a council is worth it"]);
+  await expect(page.getByRole("region", { name: "What the Lead takes care of" })).toHaveCount(0);
+  expect(page.url()).toMatch(/#\/needs-you\?kind=question&project=/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
+  await audit(page);
+  await table.getByRole("link").click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Say when a council is worth it");
+  await page.goBack();
+  await expect(rows).toHaveCount(1);
+  await expect(kind("Questions")).toBeChecked();
+  await kind("Results").check();
+  await expect(table).toHaveCount(0);
+  await page.getByRole("link", { name: "Show everything that needs you" }).click();
+  await expect(rows).toHaveCount(8);
+  await page.goto(`${orchard.url}#/needs-you?kind=constructor&project=gone`);
+  await expect(rows).toHaveCount(8);
+});
+
 test("a task moves when its state changes, and nothing says that the owner has to act", async ({ page, orchard }) => {
   await orchard.open("work?state=working");
   const rows = page.getByRole("main").getByRole("listitem");
@@ -90,7 +158,7 @@ test("answers of the Lead come a few at a time", async ({ page, orchard }) => {
   many(orchard.mock, 2, 40);
   await orchard.open();
   const lead = page.getByRole("region", { name: "What the Lead takes care of" });
-  const answers = lead.getByRole("listitem").filter({ hasText: "The Lead answered" });
+  const answers = lead.getByRole("row").filter({ hasText: "The Lead answered" });
   await expect(answers).toHaveCount(5);
   await lead.getByRole("button", { name: "Show 20 more of 66 answers" }).click();
   await expect(answers).toHaveCount(25);

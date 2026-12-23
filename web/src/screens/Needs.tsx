@@ -2,13 +2,15 @@ import { useId, useMemo, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { InboxItem, Task, TaskSummary } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
+import { Segmented } from "../components/segmented.tsx";
 import { Glyph } from "../frame/Glyph.tsx";
 import type { State } from "../frame/state.ts";
 import { Inert } from "../text/Text.tsx";
 import { Place, Quote, Title, Wait, When } from "../ui/parts.tsx";
-import { href } from "../ui/route.ts";
+import { go, href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { count, list, stateWord } from "../ui/words.ts";
+import { chosen, ProjectChoice } from "./Choices.tsx";
 import { NotDelivered } from "./Delivery.tsx";
 import { whyFinal } from "./facts.ts";
 import { Chosen, TakeOver } from "./Question.tsx";
@@ -32,12 +34,31 @@ function byTask(items: InboxItem[]): InboxItem[] {
   return [...sorted.filter((group) => group.some(isFirst)), ...sorted.filter((group) => !group.some(isFirst))].flat();
 }
 
-export function NeedsPage() {
+const KINDS = { all: "All", question: "Questions", result: "Results", design: "Designs", start: "Work to start" };
+type Kind = keyof typeof KINDS;
+
+/** Under which of the kinds something is found. */
+const kindOf: Partial<Record<InboxItem["kind"], Kind>> = {
+  question: "question", result: "result", branch: "result", approve_design: "design", start: "start", continue: "start", stopped: "start",
+};
+
+/** What is chosen stands in the address, so that Back from a task finds it again. */
+export function NeedsPage({ params }: { params: URLSearchParams }) {
   const inbox = useRead(paths.read.inbox);
-  const all = useRead(paths.read.allTasks).value;
+  const everything = useRead(paths.read.allTasks);
+  const all = everything.value;
+  const projects = useRead(paths.read.projects).value ?? [];
   const tasks = useMemo(() => new Map(all?.map((task) => [task.id, task])), [all]);
   const needs = inbox.value?.items.filter((item) => item.section === "needs_you");
   const n = needs?.length;
+  const kind = chosen(KINDS, params.get("kind"), "all");
+  const only = projects.find((project) => project.id === params.get("project"))?.id;
+  const choose = (next: { kind?: Kind; project?: string | undefined }) => {
+    const { kind: k, project } = { kind, project: only, ...next };
+    go(href(["needs-you"], { kind: k === "all" ? undefined : k, project }), { replace: true });
+  };
+  const fits = (item: InboxItem) => (kind === "all" || kindOf[item.kind] === kind) && (only === undefined || tasks.get(item.taskId)?.projectId === only);
+  const shown = needs?.filter(fits);
   const of = (kind: InboxItem["kind"]) => needs?.filter((item) => item.kind === kind).length ?? 0;
   const first = [of("question") && count(of("question"), "question"), of("result") && count(of("result"), "result")].filter((x) => x !== 0);
   return (
@@ -54,26 +75,54 @@ export function NeedsPage() {
           </p>
         ) : null}
       </div>
-      <Wait of={inbox} what="what needs you">
-        {({ items }) => (
-          <>
+      {inbox.value && inbox.value.items.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
+          <Segmented aria-label="What it is" options={KINDS} value={kind} onValueChange={(next) => choose({ kind: next })} />
+          <ProjectChoice projects={projects} value={only} onChange={(project) => choose({ project })} />
+          <p role="status" className="text-sm text-muted-foreground">{shown!.length === n ? `All ${n}` : `${shown!.length} of ${n}`}</p>
+        </div>
+      )}
+      {/* Only the tasks say which project something belongs to. */}
+      <Wait<unknown> of={only !== undefined && !all ? everything : inbox} what="what needs you">
+        {() => {
+          const { items } = inbox.value!;
+          const lead = items.filter((item) => (item.kind === "lead_answered" || item.kind === "question" && item.section !== "needs_you")
+            && (kind === "all" || kind === "question") && (only === undefined || tasks.get(item.taskId)?.projectId === only));
+          return (<>
             {items.length === 0 ? (
               <p>Nothing here yet. <a href={href(["projects"])} className="text-primary">Open a project</a> and write its first task.</p>
             ) : n === 0 && <p>Everything else is under <a href={href(["work"])} className="text-primary">All work</a>.</p>}
-            {needs!.length > 0 && (
-              <section aria-label="Needs you">
-                <ul className={LIST}>{byTask(needs!).map((item) => <NeedsRow key={item.id} item={item} task={tasks.get(item.taskId)} />)}</ul>
-              </section>
-            )}
-            <Lead items={items} tasks={tasks} />
-          </>
-        )}
+            {shown!.length > 0 ? (
+              <Things name={{ "aria-label": "Needs you" }} what="What you decide" at="Waiting since">
+                {byTask(shown!).map((item) => <NeedsRow key={item.id} item={item} task={tasks.get(item.taskId)} />)}
+              </Things>
+            ) : n! > 0 && <p>None. <a href={href(["needs-you"])} className="text-primary">Show everything that needs you</a></p>}
+            <Lead items={lead} tasks={tasks} />
+          </>);
+        }}
       </Wait>
     </div>
   );
 }
 
-const LIST = "list-none divide-y divide-border";
+const COLUMNS = "lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,2.2fr)_7rem] lg:gap-x-4";
+
+/**
+ * A table with its place first, because that gives the rest its context. Below a wide screen each row stacks.
+ * A browser forgets that something is a table once it is laid out another way, so the roles say it again.
+ */
+function Things({ name, what, at, children }: { name: { "aria-label": string } | { "aria-labelledby": string }; what: string; at: string; children: ReactNode }) {
+  return (
+    <table role="table" className="block text-left" {...name}>
+      <thead role="rowgroup" className="block max-lg:sr-only">
+        <tr role="row" className={`grid border-b border-border px-1 pb-1.5 text-sm text-muted-foreground ${COLUMNS}`}>
+          {["Where", "Task", what, at].map((head) => <th key={head} role="columnheader" scope="col" className="p-0 font-semibold last:text-right">{head}</th>)}
+        </tr>
+      </thead>
+      <tbody role="rowgroup" className="block divide-y divide-border">{children}</tbody>
+    </table>
+  );
+}
 
 /** What is asked of the owner. The Host's own line stands in until the name of the phase is known. */
 function asked(item: InboxItem, task: TaskSummary | undefined): ReactNode {
@@ -107,23 +156,26 @@ function Row({ item, task, state, title, children }: { item: InboxItem; task: Ta
   const id = useId();
   const name = task?.title ?? (item.kind === "question" ? item.detail : undefined);
   return (
-    <li className="relative grid grid-cols-[1rem_minmax(0,1fr)] gap-x-2.5 gap-y-1 px-1 py-2.5 hover:bg-hover lg:grid-cols-[1rem_minmax(0,1.6fr)_minmax(0,1fr)_8rem_7rem] lg:gap-x-4">
-      <span className="flex h-5 items-center"><Glyph state={state} /></span>
-      <div className="grid content-start gap-1">
-        <p>
-          <a id={`i-${item.id}`} href={link(item)} aria-labelledby={`${id}q ${id}t`}
-            className="font-semibold text-foreground no-underline outline-none after:absolute after:inset-0 focus-visible:after:rounded-sm focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid">
-            <span id={`${id}q`} className="oneline">{title}</span>
-          </a>
-        </p>
-        {children}
-      </div>
-      <p id={`${id}t`} className="col-start-2 text-sm text-muted-foreground lg:col-start-3 lg:leading-5">{name !== undefined && <Inert text={name} />}</p>
-      <div className="col-start-2 flex flex-wrap gap-x-3 text-sm text-muted-foreground lg:contents">
-        <p className="line-clamp-2 min-w-0 lg:col-start-4 lg:leading-5"><Inert text={item.project} /></p>
-        <p className="lg:col-start-5 lg:text-right lg:leading-5"><When at={item.at} /></p>
-      </div>
-    </li>
+    <tr role="row" className={`relative grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 px-1 py-2.5 align-top hover:bg-hover ${COLUMNS}`}>
+      {/* An initiative would stand below its project. */}
+      <td role="cell" className="p-0 text-sm leading-5 text-muted-foreground lg:text-foreground"><span className="line-clamp-2"><Inert text={item.project} /></span></td>
+      <th role="rowheader" scope="row" id={`${id}t`} className="col-span-2 row-start-2 p-0 text-sm leading-5 font-normal text-muted-foreground lg:col-span-1 lg:col-start-2 lg:row-start-1">
+        {name !== undefined && <Inert text={name} />}
+      </th>
+      <td role="cell" className="col-span-2 row-start-3 grid grid-cols-[1rem_minmax(0,1fr)] gap-x-2.5 p-0 lg:col-span-1 lg:col-start-3 lg:row-start-1">
+        <span className="flex h-5 items-center"><Glyph state={state} /></span>
+        <div className="grid content-start gap-1">
+          <p>
+            <a id={`i-${item.id}`} href={link(item)} aria-labelledby={`${id}q ${id}t`}
+              className="font-semibold text-foreground no-underline outline-none after:absolute after:inset-0 focus-visible:after:rounded-sm focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid">
+              <span id={`${id}q`} className="oneline">{title}</span>
+            </a>
+          </p>
+          {children}
+        </div>
+      </td>
+      <td role="cell" className="col-start-2 row-start-1 p-0 text-right text-sm leading-5 text-muted-foreground lg:col-start-4"><When at={item.at} /></td>
+    </tr>
   );
 }
 
@@ -140,7 +192,7 @@ function Lead({ items, tasks }: { items: InboxItem[]; tasks: Map<string, TaskSum
   return (
     <section aria-labelledby="with-lead" className="grid gap-1 pt-5">
       <h2 id="with-lead" className="font-sans text-lg font-semibold">What the Lead takes care of</h2>
-      <ul className={LIST}>
+      <Things name={{ "aria-labelledby": "with-lead" }} what="Question" at="When">
         {looks.map((item) => (
           <Row key={item.id} item={item} task={tasks.get(item.taskId)} state="waiting" title={<Inert text={item.title} />}>
             <p className="text-sm text-muted-foreground">The Lead is looking at it</p>
@@ -153,7 +205,7 @@ function Lead({ items, tasks }: { items: InboxItem[]; tasks: Map<string, TaskSum
             <LeadAnswered item={item} />
           </Row>
         ))}
-      </ul>
+      </Things>
       {next && (
         <Button variant="outline" className="justify-self-start" onClick={() => {
           setMost(most + 20);
