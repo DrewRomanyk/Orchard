@@ -18,7 +18,7 @@ use std::{
 use host::{Desk, LEAD, Running, WORKER, read_answer, samples, with};
 use orchard_host::{
     Access, Files, Host, HostKey, Limits, Settings, own_name, routes,
-    types::{Changed, LeadStatus},
+    types::{Budget, Changed, LeadStatus},
 };
 use serde_json::{Value, json};
 use tokio::{
@@ -58,7 +58,7 @@ async fn the_owner_signs_in_acts_and_signs_out() {
     let inbox = host.ask("GET", "/api/inbox", &signed, "").await;
     assert_eq!(
         (inbox.status, inbox.body.as_str()),
-        (200, r#"{"items":[]}"#)
+        (200, r#"{"items":[],"initiatives":0}"#)
     );
     let log = "/api/phases/p/log?after=7";
     assert_eq!(host.ask("GET", log, &signed, "").await.status, 200);
@@ -477,11 +477,12 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 30] = [
+const DOES: [(&str, &str); 44] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
     ("GET /api/packs", ""),
+    ("GET /api/bundles", ""),
     ("GET /api/repository", "repository c1"),
     ("GET /api/projects/:id/tasks", "project_tasks x"),
     (
@@ -490,8 +491,15 @@ const DOES: [(&str, &str); 30] = [
     ),
     ("GET /api/projects/:id/lead/notes", "lead_notes x"),
     ("GET /api/projects/:id/feedback", "feedback x"),
+    ("GET /api/tasks", ""),
     ("GET /api/tasks/:id", "task x"),
     ("GET /api/tasks/:id/design/:revision", "design_revision x 1"),
+    ("GET /api/initiatives", ""),
+    ("GET /api/initiatives/:id", "initiative x"),
+    (
+        "GET /api/news",
+        "news LogPart { after: None, before: None }",
+    ),
     (
         "GET /api/phases/:id/log",
         "phase_log x LogPart { after: None, before: None }",
@@ -511,6 +519,21 @@ const DOES: [(&str, &str); 30] = [
     ("POST /api/phases/:id/reopen", "Drew reopen x 1"),
     ("POST /api/phases/:id/branch", "Drew add_branch x 1"),
     ("POST /api/phases/:id/checks", "Drew run_checks x 1"),
+    (
+        "POST /api/projects/:id/initiatives",
+        "Drew add_initiative x 1",
+    ),
+    ("POST /api/initiatives/:id", "Drew change_initiative x 1"),
+    ("POST /api/initiatives/:id/complete", "Drew complete x 1"),
+    (
+        "POST /api/initiatives/:id/reopen",
+        "Drew open_initiative x 1",
+    ),
+    ("POST /api/tasks/:id/initiative", "Drew move_task x 1"),
+    ("POST /api/tasks/:id/waits", "Drew set_plan x 1"),
+    ("POST /api/tasks/:id/points", "Drew say_point x 1"),
+    ("POST /api/tasks/:id/drop", "Drew drop_task x 1"),
+    ("POST /api/tasks/:id/take-up", "Drew take_up x 1"),
     ("POST /api/requests/:id/answer", "Drew answer x 1"),
     ("POST /api/requests/:id/take", "Drew take x 1"),
     ("POST /api/requests/:id/ask-lead", "Drew ask_lead x 1"),
@@ -553,17 +576,21 @@ fn body_of(route: &str, about: &str) -> String {
 
 fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
-        "Inbox" => json!({"items": []}),
+        "Inbox" => json!({"items": [], "initiatives": 0}),
         "Project" => json!(samples::project(None)),
         "Repository" => json!(samples::repository()),
         "TaskSummary" => json!(samples::summary()),
         "Task" => json!(samples::full_task()),
+        "InitiativeSummary" => json!(samples::an_initiative()),
+        "Initiative" => json!(samples::initiative()),
+        "NewsLine" => json!(samples::news()),
         "DesignRevision" => json!(samples::revision()),
         "LogLine" => json!(samples::log()[0]),
         "Changes" => json!(samples::changes()),
         "HelpRequest" => json!(samples::request()),
         "Account" => json!(samples::an_account()),
         "Pack" => json!(samples::pack()),
+        "Bundle" => json!(samples::bundle()),
         "Feedback" => json!(samples::feedback()),
         other => panic!("no sample of {other}"),
     };
@@ -633,7 +660,12 @@ fn every_tap_says_what_it_is_compared_with() {
     for tap in taps::table() {
         let route = tap.route;
         assert!(real.remove(&route), "{route} is no tap, or is there twice");
-        assert!(!tap.compared.is_empty(), "{route} is compared with nothing");
+        // Making an initiative rests on nothing that is on screen.
+        let new = route == "POST /api/projects/:id/initiatives";
+        assert!(
+            new || !tap.compared.is_empty(),
+            "{route} is compared with nothing"
+        );
         let named = tap.compared.iter().chain(&tap.own).cloned();
         let named: BTreeSet<_> = named.chain(["requestId".to_owned()]).collect();
         assert_eq!(named, bodies[&route], "{route}");
@@ -1222,17 +1254,20 @@ fn budget_request(signed: &[(&str, String)], body: &str) -> String {
 async fn stopping_ends_streams_and_finishes_changes() {
     let mut host = host();
     *host.desk.slow.lock().unwrap() = Duration::from_millis(700);
+    // Both wait at the same time, so each has to fit whichever of them happens first.
+    *host.desk.budget.lock().unwrap() = Some(Budget::NoLimit);
+    let changes = ["tap-1", "tap-2"]
+        .map(|tap| format!(r#"{{"requestId":"{tap}","budget":"no_limit","was":"no_limit"}}"#));
     let signed = host.signed(&host.sign_in().await);
     let mut events = Events::open(&host, &signed, None).await;
     let mut idle = host.connect().await;
-    let request = budget_request(&signed, SET_BUDGET);
+    let request = budget_request(&signed, &changes[0]);
     let mut change = host.connect().await;
     change.write_all(request.as_bytes()).await.unwrap();
     until_a_change_arrives(&host.desk).await;
     // The client of this one leaves, and its change still counts.
     let mut left = host.connect().await;
-    let second = r#"{"requestId":"tap-2","budget":"not_set","was":"no_limit"}"#;
-    left.write_all(budget_request(&signed, second).as_bytes())
+    left.write_all(budget_request(&signed, &changes[1]).as_bytes())
         .await
         .unwrap();
     while host.desk.calls.lock().unwrap().len() < 2 {
@@ -1246,8 +1281,9 @@ async fn stopping_ends_streams_and_finishes_changes() {
     assert_eq!(answer.status, 200, "{}", answer.body);
     assert_eq!(read_answer(&mut idle).await.status, 0);
     assert!(host.stopped());
-    let done = ["Drew set_budget a tap-1", "Drew set_budget a tap-2"];
-    assert_eq!(host.desk.done(), done);
+    let mut done = host.desk.done();
+    done.sort_unstable();
+    assert_eq!(done, ["Drew set_budget a tap-1", "Drew set_budget a tap-2"]);
     for address in ["127.0.0.1", "::1"] {
         let late = TcpStream::connect((address, host.port)).await;
         assert!(late.is_err(), "{address} still listens");

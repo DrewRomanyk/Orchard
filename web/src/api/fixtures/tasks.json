@@ -16,7 +16,10 @@
         "name": "Review",
         "status": "blocked"
       }
-    ]
+    ],
+    "stage": "open",
+    "waits": [],
+    "waitedForBy": []
   },
   {
     "id": "t-late",
@@ -35,7 +38,10 @@
         "name": "Review",
         "status": "blocked"
       }
-    ]
+    ],
+    "stage": "open",
+    "waits": [],
+    "waitedForBy": []
   },
   {
     "id": "t-drafts",
@@ -54,7 +60,10 @@
         "name": "Review",
         "status": "blocked"
       }
-    ]
+    ],
+    "stage": "open",
+    "waits": [],
+    "waitedForBy": []
   },
   {
     "id": "t-replay",
@@ -73,7 +82,10 @@
         "name": "Review",
         "status": "blocked"
       }
-    ]
+    ],
+    "stage": "open",
+    "waits": [],
+    "waitedForBy": []
   },
   {
     "id": "t-logs",
@@ -92,7 +104,10 @@
         "name": "Review",
         "status": "blocked"
       }
-    ]
+    ],
+    "stage": "open",
+    "waits": [],
+    "waitedForBy": []
   },
   {
     "id": "t-names",
@@ -111,7 +126,10 @@
         "name": "Review",
         "status": "blocked"
       }
-    ]
+    ],
+    "stage": "open",
+    "waits": [],
+    "waitedForBy": []
   },
   {
     "id": "t-pays",
@@ -130,7 +148,10 @@
         "name": "Review",
         "status": "working"
       }
-    ]
+    ],
+    "stage": "open",
+    "waits": [],
+    "waitedForBy": []
   },
   {
     "id": "t-guide",
@@ -149,7 +170,10 @@
         "name": "Review",
         "status": "blocked"
       }
-    ]
+    ],
+    "stage": "open",
+    "waits": [],
+    "waitedForBy": []
   },
   {
     "id": "t-index",
@@ -168,6 +192,9 @@
         "name": "Review",
         "status": "done"
       }
-    ]
+    ],
+    "stage": "on_its_way",
+    "waits": [],
+    "waitedForBy": []
   }
 ]

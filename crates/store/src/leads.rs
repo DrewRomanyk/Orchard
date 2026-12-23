@@ -13,7 +13,7 @@ use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store,
-    commands::{Refusal, Tap, Tapped},
+    commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     projects::dispatch,
     requests::{Answered, Choice, Found, Said, Wording, word, wording},
@@ -141,7 +141,10 @@ impl Store {
             (shown.generation, shown.working, shown.reviewed, &waiting),
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Request(request))
+            .await?
+        {
             return Ok(earlier.into());
         }
         let Some(found) = Found::read(&mut tx, tap.space, request).await? else {
@@ -210,7 +213,10 @@ impl Store {
     pub async fn take(&self, tap: Tap<'_>, request: &str, version: i64) -> Result<Tapped<()>> {
         let what = json(&("take", request, version));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Request(request))
+            .await?
+        {
             return Ok(earlier.into());
         }
         let Some(found) = Found::read(&mut tx, tap.space, request).await? else {
@@ -582,6 +588,7 @@ impl Lead {
         let order = Order {
             account: &self.account,
             publication: 0,
+            plan: 0,
             policy,
             reach,
         };
@@ -748,7 +755,8 @@ pub(crate) async fn withdraw_refused(
     Ok(())
 }
 
-/// Take back questions that are no longer the Lead's, before it reads them.
+/// Take back questions that are no longer the Lead's, before it reads them. Those of a dropped task
+/// stay for the time after.
 pub(crate) async fn withdraw_settled(
     tx: &mut SqliteConnection,
     space: &str,
@@ -758,7 +766,8 @@ pub(crate) async fn withdraw_settled(
         "UPDATE deliveries SET state='withdrawn'
         WHERE space=?1 AND phase=?2 AND state='pending'
         AND seq IN (SELECT seq FROM events WHERE space=?1 AND kind=?3)
-        AND seq NOT IN (SELECT seq FROM lead_queue WHERE space=?1 AND lead=?2)",
+        AND seq NOT IN (SELECT seq FROM lead_queue WHERE space=?1 AND lead=?2)
+        AND seq NOT IN (SELECT seq FROM resting_questions WHERE space=?1)",
     )
     .bind(space)
     .bind(phase)
@@ -768,12 +777,16 @@ pub(crate) async fn withdraw_settled(
     Ok(())
 }
 
-/// A question, if this worker is the Lead of the project that asked it.
+/// A question, if this worker is the Lead of the project that asked it and its task takes answers.
 async fn for_lead(
     tx: &mut SqliteConnection,
     lead: &Worker,
     request: &str,
 ) -> Result<Option<Found>> {
+    let touches = Touches::Request(request);
+    if touches.refused(tx, &lead.space).await?.is_some() {
+        return Ok(None);
+    }
     let Some(found) = Found::read(tx, &lead.space, request).await? else {
         return Ok(None);
     };

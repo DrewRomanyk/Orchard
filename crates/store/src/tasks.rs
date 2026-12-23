@@ -5,7 +5,8 @@ use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store, Worker,
-    commands::{Refusal, Tap, Tapped},
+    board::{New, settle},
+    commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     values::{json, new_id},
 };
@@ -42,6 +43,9 @@ pub struct Approve<'a> {
     pub newest: i64,
     /// The newest approval, or 0.
     pub publication: i64,
+    /// The version of the flag and the waits, which the owner approves with the design. See
+    /// [`crate::PlanView::version`].
+    pub plan: i64,
     /// The open questions this closes, each with its version, in any order.
     pub closes: &'a [(String, i64)],
     /// The workers this stops, each phase with its generation, in any order.
@@ -71,7 +75,7 @@ impl Store {
             new.design,
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
         let project: bool =
@@ -97,6 +101,11 @@ impl Store {
         .bind(new.snapshot)
         .execute(&mut *tx)
         .await?;
+        sqlx::query("INSERT INTO plans(space,task) VALUES (?,?)")
+            .bind(space)
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
         for (position, phase) in (1..).zip(new.phases) {
             let phase_id = new_id(&mut tx, "p").await?;
             sqlx::query(
@@ -133,7 +142,7 @@ impl Store {
     ) -> Result<Tapped<i64>> {
         let what = json(&("revise", task, text, after));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
         }
         let Some(project) = project_of(&mut tx, tap.space, task).await? else {
@@ -176,20 +185,22 @@ impl Store {
                 shown.revision,
                 shown.newest,
                 shown.publication,
+                shown.plan,
             ),
             (&closes, &stops, &outdates),
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
         }
         let Some(project) = project_of(&mut tx, space, task).await? else {
             return Ok(Refusal::Missing.into());
         };
-        let (exists, newest, latest): (bool, i64, i64) = sqlx::query_as(
+        let (exists, newest, latest, plan): (bool, i64, i64, i64) = sqlx::query_as(
             "SELECT EXISTS (SELECT 1 FROM revisions WHERE space=?1 AND task=?2 AND number=?3),
             (SELECT max(number) FROM revisions WHERE space=?1 AND task=?2),
-            (SELECT coalesce(max(number),0) FROM publications WHERE space=?1 AND task=?2)",
+            (SELECT coalesce(max(number),0) FROM publications WHERE space=?1 AND task=?2),
+            (SELECT version FROM plans WHERE space=?1 AND task=?2)",
         )
         .bind(space)
         .bind(task)
@@ -228,7 +239,7 @@ impl Store {
         .fetch_all(&mut *tx)
         .await?;
         let undecided: BTreeSet<_> = undecided.iter().map(String::as_str).collect();
-        if (newest, latest) != (shown.newest, shown.publication)
+        if (newest, latest, plan) != (shown.newest, shown.publication, shown.plan)
             || (open, working, undecided) != (closes, stops, outdates)
         {
             return Ok(Refusal::Outdated.into());
@@ -271,6 +282,7 @@ impl Store {
         for phase in unfinished {
             tell_design(&mut tx, space, task, &phase).await?;
         }
+        settle(&mut tx, space, &[task], New::default()).await?;
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;
         let fenced = fenced.into_iter().map(|(phase, generation)| Worker {
@@ -329,7 +341,12 @@ async fn add_revision(
     Ok(())
 }
 
-async fn project_of(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Option<String>> {
+/// The project of a task, or `None` if there is no such task.
+pub(crate) async fn project_of(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<Option<String>> {
     sqlx::query_scalar("SELECT project FROM tasks WHERE space=? AND id=?")
         .bind(space)
         .bind(task)

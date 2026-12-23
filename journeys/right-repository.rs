@@ -166,3 +166,40 @@ fn a_folder_that_leads_elsewhere_now_gets_and_gives_nothing() {
         assert!(!git(&copy.unwrap().path(), &objects).contains(&foreign));
     }
 }
+
+#[test]
+fn one_answer_has_the_tasks_of_every_project() {
+    let place = Place::new();
+    let other = private_one(&place);
+    let host = Orchard::start(&place);
+    assert_eq!(host.get("/api/tasks"), json!([]));
+    let bells = host.add_project(&place);
+    let more = host.tap(
+        "/api/projects",
+        &project(&other, &json!(other.join(".git"))),
+    );
+    let more = text(&more["id"]);
+    let ids = [
+        host.add_task(&bells, "Quiet hours"),
+        host.add_task(more, "Louder days"),
+        host.add_task(&bells, "Louder days"),
+    ];
+
+    let all = host.get("/api/tasks");
+    let all = all.as_array().unwrap();
+    assert_eq!(all.len(), 3);
+    for id in &ids {
+        assert!(all.iter().any(|task| task["id"] == **id), "{all:#?}");
+    }
+    // Each one is the same as in the answer about its own project.
+    for project in [bells.as_str(), more] {
+        let own: Vec<_> = all
+            .iter()
+            .filter(|task| task["projectId"] == project)
+            .collect();
+        assert_eq!(
+            json!(own),
+            host.get(&format!("/api/projects/{project}/tasks"))
+        );
+    }
+}

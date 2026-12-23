@@ -1,0 +1,183 @@
+use std::collections::BTreeSet;
+
+use sqlx::{Result, SqliteConnection};
+
+use crate::{
+    Store, Worker,
+    board::{Board, New, settle, tick},
+    commands::{Refusal, Tap, Tapped, Touches},
+    initiatives::open_for,
+    tasks::project_of,
+    values::json,
+};
+
+/// The owner drops a task, with what was on screen. Lists come in any order.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Dropping<'a> {
+    /// The newest approval, or 0.
+    pub publication: i64,
+    /// The accepted result of the whole task.
+    pub result: Option<&'a str>,
+    /// The workers that it stops, each phase with its generation.
+    pub stops: &'a [(String, i64)],
+    /// The tasks that wait for this one, see [`crate::PlanView::waited_for_by`].
+    pub waited_for_by: &'a [String],
+    pub note: &'a str,
+}
+
+/// The owner takes a dropped task up again, with what was on screen.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TakingUp<'a> {
+    pub publication: i64,
+    pub result: Option<&'a str>,
+    /// The completed initiative that it opens again, with its version.
+    pub opens: Option<(&'a str, i64)>,
+}
+
+impl Store {
+    /// Drop a task. Its work is kept, and nothing of it can start until it is taken up again. The
+    /// Host must stop the workers that this gives.
+    pub async fn drop_task(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        shown: Dropping<'_>,
+    ) -> Result<Tapped<Vec<Worker>>> {
+        let space = tap.space;
+        let note = shown.note.trim();
+        let stops: BTreeSet<_> = shown.stops.iter().map(|(id, g)| (&**id, *g)).collect();
+        let waited: BTreeSet<_> = shown.waited_for_by.iter().map(String::as_str).collect();
+        let what = json(&(
+            ("drop", task, shown.publication, shown.result),
+            (&stops, &waited, note),
+        ));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
+            return Ok(earlier.into());
+        }
+        let board = Board::read(&mut tx, space).await?;
+        let Some(known) = board.find(task) else {
+            return Ok(Refusal::Missing.into());
+        };
+        let working: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT w.phase, w.generation FROM workers w JOIN phases p
+            ON p.space=w.space AND p.id=w.phase
+            WHERE w.space=? AND p.task=? AND w.state='active'",
+        )
+        .bind(space)
+        .bind(task)
+        .fetch_all(&mut *tx)
+        .await?;
+        let working: BTreeSet<_> = working.iter().map(|(id, g)| (&**id, *g)).collect();
+        let words = board.words();
+        let look = board.look(&words);
+        let waiters: BTreeSet<_> = look.waiters(task).map(|known| &*known.id).collect();
+        let current = known.dropped.is_none()
+            && known.publication == shown.publication
+            && known.result() == shown.result
+            && (working, waiters) == (stops, waited);
+        if !current {
+            return Ok(Refusal::Outdated.into());
+        }
+        let at = tick(&mut tx).await?;
+        let cut_off = cancel(&mut tx, tap, task, at, note, None).await?;
+        settle(&mut tx, space, &[task], New::DROPPED).await?;
+        let project = project_of(&mut tx, space, task).await?;
+        tap.record(&mut tx, &what, task, project.as_deref()).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(cut_off))
+    }
+
+    /// Take a dropped task up again. It goes on where it was, and nothing starts by itself.
+    pub async fn take_up(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        shown: TakingUp<'_>,
+    ) -> Result<Tapped<()>> {
+        let space = tap.space;
+        let what = json(&(
+            "take up",
+            task,
+            shown.publication,
+            shown.result,
+            shown.opens,
+        ));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let board = Board::read(&mut tx, space).await?;
+        let Some(known) = board.find(task) else {
+            return Ok(Refusal::Missing.into());
+        };
+        let current = known.dropped.is_some()
+            && known.publication == shown.publication
+            && known.result() == shown.result;
+        if !current || !open_for(&mut tx, space, task, shown.opens).await? {
+            return Ok(Refusal::Outdated.into());
+        }
+        let at = tick(&mut tx).await?;
+        sqlx::query(
+            "UPDATE drops SET taken_up=?, taken_up_by=?
+            WHERE space=? AND task=? AND taken_up IS NULL",
+        )
+        .bind(at)
+        .bind(tap.owner)
+        .bind(space)
+        .bind(task)
+        .execute(&mut *tx)
+        .await?;
+        settle(&mut tx, space, &[task], New::default()).await?;
+        let project = project_of(&mut tx, space, task).await?;
+        tap.record(&mut tx, &what, task, project.as_deref()).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+}
+
+/// Mark a task as dropped and cut its workers off, as if the owner had stopped each. The caller
+/// settles it once everything that the same tap drops is marked.
+pub(crate) async fn cancel(
+    tx: &mut SqliteConnection,
+    tap: Tap<'_>,
+    task: &str,
+    at: i64,
+    note: &str,
+    initiative: Option<&str>,
+) -> Result<Vec<Worker>> {
+    sqlx::query("INSERT INTO drops(space,task,at,by,note,initiative) VALUES (?,?,?,?,?,?)")
+        .bind(tap.space)
+        .bind(task)
+        .bind(at)
+        .bind(tap.owner)
+        .bind(note)
+        .bind(initiative)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "UPDATE runs SET owner_stopped=1 WHERE space=?1 AND (phase, generation) IN (
+            SELECT w.phase, w.generation FROM workers w JOIN phases p
+            ON p.space=w.space AND p.id=w.phase
+            WHERE w.space=?1 AND p.task=?2 AND w.state='active')",
+    )
+    .bind(tap.space)
+    .bind(task)
+    .execute(&mut *tx)
+    .await?;
+    let cut_off: Vec<(String, i64)> = sqlx::query_as(
+        "UPDATE workers SET state='fenced' WHERE space=?1 AND state='active'
+        AND phase IN (SELECT id FROM phases WHERE space=?1 AND task=?2)
+        RETURNING phase, generation",
+    )
+    .bind(tap.space)
+    .bind(task)
+    .fetch_all(tx)
+    .await?;
+    let cut_off = cut_off.into_iter().map(|(phase, generation)| Worker {
+        space: tap.space.into(),
+        phase,
+        generation,
+    });
+    Ok(cut_off.collect())
+}

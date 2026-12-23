@@ -3,6 +3,10 @@
 
 mod adapter;
 mod attempt;
+#[cfg(target_os = "linux")]
+mod below;
+#[cfg(not(target_os = "linux"))]
+mod by_group;
 pub mod contract;
 mod error;
 mod git;
@@ -28,7 +32,8 @@ pub use git::{
     Repository, Written, park, remove,
 };
 pub use group::{Recorded, Seen, State, Stopped, stop_recorded};
+pub use guard::stop_guarded;
 pub use private::RunFolder;
 pub use run::{Ended, Event, GuardCommand, Launch, Run, Waiting};
-pub use sandbox::{CheckRoom, Unsandboxed};
+pub use sandbox::{CheckRoom, Sandbox};
 pub use toolbox::{Outcome, Toolbox, Tried, Where, try_programs};

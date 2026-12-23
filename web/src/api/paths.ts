@@ -1,6 +1,6 @@
 import type { Read } from "./host.ts";
 import type {
-  Account, Changes, DesignRevision, Feedback, Id, Inbox, LogLine, Pack, Project, Repository, Task, TaskSummary,
+  Account, Bundle, Changes, DesignRevision, Feedback, Id, Inbox, Initiative, InitiativeSummary, LogLine, NewsLine, Pack, Project, Repository, Task, TaskSummary,
 } from "./types.ts";
 
 /** One segment of an address. IDs can come from a link, so they may not climb out of theirs. */
@@ -21,8 +21,14 @@ export const read = {
   repository: (folder: string) => `/api/repository?folder=${encodeURIComponent(folder)}` as Read<Repository>,
   accounts: "/api/accounts" as Read<Account[]>,
   packs: "/api/packs" as Read<Pack[]>,
+  bundles: "/api/bundles" as Read<Bundle[]>,
   tasks: (id: Id) => `${project(id)}/tasks` as Read<TaskSummary[]>,
+  allTasks: "/api/tasks" as Read<TaskSummary[]>,
   task: (id: Id) => task(id) as Read<Task>,
+  initiatives: "/api/initiatives" as Read<InitiativeSummary[]>,
+  initiative: (id: Id) => `/api/initiatives/${segment(id)}` as Read<Initiative>,
+  /** The newest ones, oldest first. */
+  news: "/api/news" as Read<NewsLine[]>,
   revision: (id: Id, n: number) => `${task(id)}/design/${n}` as Read<DesignRevision>,
   log: (id: Id) => `${phase(id)}/log` as Read<LogLine[]>,
   /** `of` is one exact commit or set-aside ref, so an answer can never belong to another one. */

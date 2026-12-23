@@ -39,6 +39,8 @@ export function parse(hash: string): Place {
 /** What one entry of the browser's history remembers. It also survives loading the page again. */
 interface Entry {
   key: string;
+  /** How many steps inside Orchard led to it. */
+  at: number;
   /** The address before this one. */
   from?: string;
   /** A step that Back should undo, such as opening the inspector on a phone. */
@@ -55,7 +57,11 @@ interface Spot {
 const spots = new Map<string, Spot>();
 const listeners = new Set<() => void>();
 let place = parse("");
-let entry: Entry = { key: "" };
+let entry: Entry = { key: "", at: 0 };
+/** The step that Forward ends at. */
+let last = 0;
+/** After loading the page again only the browser knows whether there is one, if it is new enough to say so. */
+const browser = () => (window as { navigation?: { canGoForward: boolean } }).navigation;
 let link: HTMLAnchorElement | undefined;
 let goal: Spot | undefined;
 
@@ -93,8 +99,9 @@ function takeCode(): string | undefined {
 /** Reads the first address and answers with the code in it. `later` gets one that is opened while the page is there. */
 export function openAddress(later: (code: string) => void): string | undefined {
   history.scrollRestoration = "manual";
-  const known = () => (history.state as Entry | null)?.key ? history.state as Entry : undefined;
-  entry = known() ?? { key: crypto.randomUUID() };
+  const known = () => typeof (history.state as Entry | null)?.at === "number" ? history.state as Entry : undefined;
+  entry = known() ?? { key: crypto.randomUUID(), at: 0 };
+  last = browser()?.canGoForward ? Infinity : entry.at;
   // Orchard has no use for a query before the "#", so nothing can take it for part of the address.
   history.replaceState(entry, "", location.pathname + location.hash);
   const first = takeCode();
@@ -105,7 +112,8 @@ export function openAddress(later: (code: string) => void): string | undefined {
   addEventListener("popstate", () => {
     leave();
     const old = known();
-    entry = old ?? { key: crypto.randomUUID(), from: place.hash };
+    entry = old ?? { key: crypto.randomUUID(), at: entry.at + 1, from: place.hash };
+    if (!old || browser()?.canGoForward === false) last = entry.at;
     if (!old) history.replaceState(entry, "");
     goal = old && spots.get(old.key);
     const code = takeCode();
@@ -154,12 +162,21 @@ export function go(to: string, { replace = false, opened }: { replace?: boolean;
     history.replaceState(entry, "", to);
   } else {
     leave();
-    entry = { key: crypto.randomUUID(), from: place.hash, ...(opened ? { opened } : {}) };
+    entry = { key: crypto.randomUUID(), at: entry.at + 1, from: place.hash, ...(opened ? { opened } : {}) };
+    last = entry.at;
     history.pushState(entry, "", to);
     if (!opened) scrollTo(0, 0);
   }
   arrive();
 }
+
+/** Back and Forward inside Orchard. They never leave it. Whoever shows them also uses `usePlace`. */
+export const step = {
+  canBack: () => entry.at > 0,
+  canForward: () => entry.at < last,
+  back: () => history.back(),
+  forward: () => history.forward(),
+};
 
 /** Undoes an opening step, or goes to `otherwise` if this page was reached by a link. */
 export function back(otherwise: string): void {

@@ -21,7 +21,7 @@ const LAST_WORK: Duration = Duration::from_secs(20);
 const USAGE: &str = "\
 Usage:
   orchard serve [--demo] [--port 4777] [--data <folder>] [--web <folder>] [--packs <folder>]
-                [--print-link]
+                [--bundle <folder>] [--print-link]
       Run Orchard on this computer. The terminal shows a link to sign in.
       --demo         shows a sample project with work in every state. Stand-ins do the work, no
                      model is asked, and everything is gone afterwards.
@@ -29,7 +29,11 @@ Usage:
       --data         keeps everything here instead of the usual private folder
       --web          serves this build of the client
       --packs        also reads this pack, or every pack in this folder. Can be repeated.
+      --bundle       uses this private bundle. Can be repeated. None of its programs run yet.
       --print-link   shows the link even if the output is not a terminal
+
+  orchard check-bundle <folder>
+      Say whether a private bundle fits this Orchard. Changes and starts nothing.
 
   orchard mcp --run <file>
       Offer the tools of one run to a model over MCP. Orchard starts this itself.
@@ -45,7 +49,7 @@ fn main() -> ExitCode {
     let mut args = env::args().skip(1).peekable();
     let command = args.next();
     // Only for the commands that people type. The others pass on what follows as it is.
-    let help = matches!(command.as_deref(), Some("serve" | "mcp"))
+    let help = matches!(command.as_deref(), Some("serve" | "check-bundle" | "mcp"))
         && args.peek().is_some_and(|word| asks_for_help(word));
     let outcome = match command.as_deref() {
         _ if help => {
@@ -53,9 +57,10 @@ fn main() -> ExitCode {
             Ok(())
         }
         Some("serve") => Serve::from_args(args).and_then(serve),
+        Some("check-bundle") => check_bundle(args),
         Some("mcp") => mcp(args),
         // Orchard starts these itself.
-        Some("guard") => return orchard_runner::guard::main(),
+        Some("guard") => return orchard_runner::guard::main(&args.collect::<Vec<_>>()),
         Some("stand-in") => return orchard_runner::stand_in::main(),
         Some(orchard_runner::limits::LIMITED) => {
             return orchard_runner::limits::main(&args.collect::<Vec<_>>());
@@ -83,6 +88,8 @@ fn main() -> ExitCode {
 enum Stop {
     Usage(String),
     Failed(String),
+    /// About a bundle alone. Orchard itself can run.
+    Misfit(String),
 }
 
 impl fmt::Display for Stop {
@@ -90,6 +97,7 @@ impl fmt::Display for Stop {
         match self {
             Self::Usage(why) => write!(f, "{why}\n\n{USAGE}"),
             Self::Failed(why) => write!(f, "Orchard cannot run. {why}"),
+            Self::Misfit(why) => write!(f, "The bundle does not fit. {why}"),
         }
     }
 }
@@ -106,6 +114,7 @@ struct Serve {
     web: Option<PathBuf>,
     print_link: bool,
     packs: Vec<PathBuf>,
+    bundles: Vec<PathBuf>,
     demo: bool,
     /// Scripts for a stand-in, for tests.
     stand_in: Option<PathBuf>,
@@ -130,6 +139,7 @@ impl Serve {
             web: None,
             print_link: false,
             packs: vec![in_checkout("packs")],
+            bundles: vec![],
             demo: false,
             stand_in: None,
         };
@@ -146,6 +156,7 @@ impl Serve {
                     serve.data = Some(value()?.into());
                 }
                 "--packs" => serve.packs.push(value()?.into()),
+                "--bundle" => serve.bundles.push(value()?.into()),
                 "--demo" => serve.demo = true,
                 "--stand-in" => serve.stand_in = Some(value()?.into()),
                 "--web" => serve.web = Some(value()?.into()),
@@ -210,6 +221,7 @@ async fn host(
         data: data.path().into(),
         program: env::current_exe()?.canonicalize()?,
         packs: serve.packs.clone(),
+        bundles: serve.bundles.clone(),
         own_pack: in_checkout("packs/orchard"),
         run_checks: in_checkout("extensions/run-checks"),
         path,
@@ -223,6 +235,7 @@ async fn host(
     let host = Host::bind(settings, Arc::new(orchard.clone())).await?;
     orchard.begin(host.port(), key, host.feed()).await?;
     println!("Orchard runs at http://{}", own_name(host.port()));
+    println!("{}", orchard.about_checks().await);
     match demo {
         Some(demo) => {
             orchard.play_demo(demo, &owner);
@@ -233,6 +246,7 @@ async fn host(
         }
         None => println!("It keeps its data in {}", data.path().display()),
     }
+    orchard.tell_bundles();
     if serve.print_link || io::stdout().is_terminal() {
         offer_links(host.door(), host.port());
     } else {
@@ -306,6 +320,19 @@ fn show_link(door: &Door, port: u16) {
         door.new_code()
     );
     println!("It works once, for 10 minutes. Press Enter for a new link.");
+}
+
+/// The same rules as at the start, for the tests of a private repository.
+fn check_bundle(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
+    let (Some(folder), None) = (args.next(), args.next()) else {
+        return Err(Stop::Usage(
+            "`orchard check-bundle` needs the folder of one bundle.".into(),
+        ));
+    };
+    let bundle =
+        orchard_packs::load_bundle(folder.as_ref()).map_err(|refused| Stop::Misfit(refused.why))?;
+    println!("{} {} fits this Orchard.", bundle.name, bundle.version);
+    Ok(())
 }
 
 fn mcp(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {

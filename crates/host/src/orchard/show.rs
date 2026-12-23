@@ -6,8 +6,11 @@ use orchard_core::{
     AccountKind as Plan, Budget as Spending,
     delivery::{CHECK_CHANGED, DECISION, DESIGN, INTERPRETATION, QUESTION},
     handoff::Blocked,
+    initiative::Standing,
     phase::{Blocker, Status},
+    point::{Point as Reached, Reading, Stage},
     question::{Kind, State},
+    wait::Step,
 };
 use orchard_packs as packs;
 use orchard_store as store;
@@ -66,7 +69,7 @@ pub fn status(status: Status) -> PhaseStatus {
     }
 }
 
-pub fn summary(task: &store::TaskSummary) -> TaskSummary {
+pub fn summary(task: &store::TaskLine) -> TaskSummary {
     let phases = task.phases.iter().map(|phase| PhaseLine {
         id: phase.id.clone(),
         name: phase.name.clone(),
@@ -79,6 +82,176 @@ pub fn summary(task: &store::TaskSummary) -> TaskSummary {
         workflow: task.workflow.clone(),
         updated_at: task.updated_at.clone(),
         phases: phases.collect(),
+        stage: match task.stage {
+            Stage::Open => TaskStage::Open,
+            Stage::OnItsWay => TaskStage::OnItsWay,
+            Stage::Done => TaskStage::Done,
+            Stage::Dropped => TaskStage::Dropped,
+        },
+        waits: (task.waits.iter())
+            .map(|(on, says)| WaitLine {
+                on: on.clone(),
+                says: says.clone(),
+            })
+            .collect(),
+        waited_for_by: task.waited_for_by.clone(),
+        initiative_id: task.initiative.clone(),
+    }
+}
+
+fn task_plan(task: &store::TaskSummary) -> TaskPlan {
+    let plan = &task.plan;
+    let waits = plan.waits.iter().map(|one| {
+        let (step, phase) = match one.wait.step {
+            Step::Designing => (StepKind::Designing, None),
+            Step::Phase(position) => {
+                let phase = &task.phases[position as usize - 1];
+                (StepKind::Phase, Some(phase.name.clone()))
+            }
+            Step::Merging => (StepKind::Merging, None),
+        };
+        Wait {
+            on: one.wait.on.clone(),
+            step,
+            until: point(one.wait.until),
+            reads: match one.reads {
+                Reading::Reached => PointRead::Reached,
+                Reading::NotYet => PointRead::NotYet,
+                Reading::Unknown => PointRead::Unknown,
+                Reading::Dropped => PointRead::Dropped,
+                Reading::NoFlag => PointRead::NoFlag,
+            },
+            why: one.why.clone(),
+            by_owner: one.by_owner,
+            phase,
+            says: one.says.clone(),
+        }
+    });
+    let words = plan.words.iter().map(|word| {
+        let (by, name) = match &word.by {
+            store::Speaker::Repository => (SaidBy::Repository, None),
+            store::Speaker::Connector(name) => (SaidBy::Connector, Some(name.clone())),
+            store::Speaker::Owner(name) => (SaidBy::Owner, Some(name.clone())),
+        };
+        Word {
+            number: word.at,
+            by,
+            point: point(word.point),
+            reached: word.reached,
+            result_id: word.result.clone(),
+            at: moment(word.at),
+            read_at: moment(word.read_at),
+            fresh: word.fresh,
+            proof: word.proof.clone(),
+            name,
+            flag: word.flag.clone(),
+            on_for: word.on_for.clone(),
+        }
+    });
+    TaskPlan {
+        version: plan.version,
+        flag_by_owner: plan.flag_by_owner,
+        waits: waits.collect(),
+        words: words.collect(),
+        flag: plan.flag.clone(),
+        says: plan.says.clone(),
+        done_at: plan.done.map(moment),
+        dropped: plan.dropped.as_ref().map(|dropped| DroppedTask {
+            at: moment(dropped.at),
+            by: dropped.by.clone(),
+            note: some(&dropped.note),
+        }),
+    }
+}
+
+fn point(point: Reached) -> Point {
+    match point {
+        Reached::DesignApproved => Point::DesignApproved,
+        Reached::Accepted => Point::Accepted,
+        Reached::Merged => Point::Merged,
+        Reached::FlagSome => Point::FlagSome,
+        Reached::FlagEveryone => Point::FlagEveryone,
+        Reached::Done => Point::Done,
+    }
+}
+
+/// Unix milliseconds as the contract writes a time.
+fn moment(at: i64) -> String {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let (days, rest) = (at.div_euclid(DAY), at.rem_euclid(DAY));
+    // Counted from a March 1, so the leap day is the last one of its year.
+    let days = days + 719_468;
+    let (era, day) = (days.div_euclid(146_097), days.rem_euclid(146_097));
+    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * day + 2) / 153;
+    let day = day - (153 * month + 2) / 5 + 1;
+    let month = if month < 10 { month + 3 } else { month - 9 };
+    let year = year + era * 400 + i64::from(month <= 2);
+    let (seconds, thousandths) = (rest / 1000, rest % 1000);
+    let (hour, minute, second) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{thousandths:03}Z")
+}
+
+pub fn initiative_line(view: &store::InitiativeView) -> InitiativeSummary {
+    let running = view.running.iter().map(|worker| RunningWorker {
+        phase_id: worker.phase.clone(),
+        generation: worker.generation,
+    });
+    InitiativeSummary {
+        id: view.id.clone(),
+        project_id: view.project.clone(),
+        name: view.name.clone(),
+        goal: view.goal.clone(),
+        reached_when: view.reached_when.clone(),
+        version: view.version,
+        state: match view.standing {
+            Standing::Empty => InitiativeState::Empty,
+            Standing::UnderWay => InitiativeState::UnderWay,
+            Standing::Asks => InitiativeState::Asks,
+            Standing::OpenAgain => InitiativeState::OpenAgain,
+            Standing::Completing => InitiativeState::Completing,
+            Standing::Completed => InitiativeState::Completed,
+        },
+        tasks: view.tasks.clone(),
+        running: running.collect(),
+        wanted_by: view.wanted_by.clone(),
+        confirmed_at: view.confirmed.as_ref().map(|(at, _)| moment(*at)),
+        confirmed_by: view.confirmed.as_ref().map(|(_, by)| by.clone()),
+    }
+}
+
+pub fn initiative(view: &store::InitiativeView) -> Initiative {
+    let told = |all: &BTreeMap<String, store::Told>| {
+        // In the order of the tasks, and not of their IDs as text.
+        let tasks = view.tasks.iter();
+        let told = tasks.filter_map(|id| Some((id, all.get(id)?)));
+        told.map(|(id, told)| WarnedTask {
+            task_id: id.clone(),
+            state: told.state.clone(),
+            says: told.says.clone(),
+        })
+        .collect()
+    };
+    let warning = view.warning.clone();
+    let warning = warning.expect("the store works it out for a single one");
+    Initiative {
+        summary: initiative_line(view),
+        warning: CompletionWarning {
+            results: warning.results,
+            open: told(&warning.open),
+            unchecked: told(&warning.unchecked),
+            waited_for_by: warning.waited_for_by,
+        },
+    }
+}
+
+pub fn news(news: store::NewsView) -> NewsLine {
+    NewsLine {
+        n: news.seq,
+        at: moment(news.at),
+        text: news.says,
+        tasks: news.tasks,
     }
 }
 
@@ -91,7 +264,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
     });
     let snapshot = brief::snapshot(view);
     Task {
-        summary: summary(design),
+        summary: summary(&design.line()),
         outcome: view.outcome.clone(),
         design: Design {
             // A task has one design, so they share an ID.
@@ -120,6 +293,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         requests: (design.requests.iter())
             .map(|request| self::request(request, around))
             .collect(),
+        plan: task_plan(design),
     }
 }
 
@@ -159,7 +333,9 @@ fn phase(
                     let name = &view.summary.phases[before].name;
                     format!("{name} has to be accepted first.")
                 }
-                Blocker::OtherTask => "It still waits for another task.".into(),
+                // Whatever holds a phase back holds the step that the task is at.
+                Blocker::OtherTask => (view.summary.plan.says.clone())
+                    .unwrap_or_else(|| "It still waits for another task.".into()),
                 Blocker::ReadAgain => {
                     "Another design that this one builds on has changed. Read this one again."
                         .into()
@@ -174,6 +350,7 @@ fn phase(
             .is_some_and(|(first, head)| base_commit.is_some() && first != head),
         base_commit,
         needs_review: full.needs_review,
+        went_ahead: full.went_ahead,
         run: runs.next(),
         history: runs.collect(),
         save: full.save.as_ref().map(|save| Save {
@@ -673,11 +850,13 @@ pub fn other_name(branch: &str, result: &str) -> String {
     format!("{}-{result}", branch.replace('/', "-"))
 }
 
-/// Everything that waits for the owner or goes on without them, newest first.
-pub fn inbox(tasks: &[store::TaskSummary], around: &Around) -> Inbox {
-    let mut items: Vec<_> = tasks.iter().flat_map(|task| about(task, around)).collect();
+/// Everything that waits for the owner or goes on without them, newest first. Nothing about a
+/// task that was dropped.
+pub fn inbox(tasks: &[store::TaskSummary], around: &Around) -> Vec<InboxItem> {
+    let tasks = tasks.iter().filter(|task| task.plan.dropped.is_none());
+    let mut items: Vec<_> = tasks.clone().flat_map(|task| about(task, around)).collect();
     for given in around.owed.iter().filter(|given| !given.problem.is_empty()) {
-        let Some(task) = tasks.iter().find(|task| task.id == given.task) else {
+        let Some(task) = tasks.clone().find(|task| task.id == given.task) else {
             continue;
         };
         items.push(InboxItem {
@@ -691,7 +870,7 @@ pub fn inbox(tasks: &[store::TaskSummary], around: &Around) -> Inbox {
         });
     }
     items.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
-    Inbox { items }
+    items
 }
 
 fn item(task: &store::TaskSummary) -> InboxItem {
@@ -840,6 +1019,20 @@ fn phase_item(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moment_is_written_as_the_contract_says() {
+        for (at, expected) in [
+            (0, "1970-01-01T00:00:00.000Z"),
+            (951_782_400_000, "2000-02-29T00:00:00.000Z"),
+            (1_709_251_199_999, "2024-02-29T23:59:59.999Z"),
+            (1_709_251_200_000, "2024-03-01T00:00:00.000Z"),
+            (1_798_675_200_007, "2026-12-31T00:00:00.007Z"),
+            (4_107_542_400_000, "2100-03-01T00:00:00.000Z"),
+        ] {
+            assert_eq!(moment(at), expected);
+        }
+    }
 
     #[test]
     fn a_title_becomes_a_branch_that_git_and_the_disk_take() {

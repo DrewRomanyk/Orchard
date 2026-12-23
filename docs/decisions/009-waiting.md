@@ -58,22 +58,36 @@ A result of a step that went ahead can be accepted, because accepting is the own
 
 ## A task that others wait for is dropped
 
-There is no way to drop a task yet, so this adds one. Only the owner drops a task or takes it up again. The tap names the workers it stops and the tasks that wait for it. This is a decision about the task itself, so it is no exception to the rule that a wait stops nobody.
+There is no way to drop a task yet, so this adds one. Only the owner drops a task or takes it up again. Until then it stands still: no note, answer, revision, plan or Lead changes it, and taking it up brings back exactly what was there. Only what somebody says about points outside Orchard still counts. The tap names the workers it stops and the tasks that wait for it. This is a decision about the task itself, so it is no exception to the rule that a wait stops nobody.
 
 **Completing an initiative drops what is open in it.** Drew decided on 2026-12-22 that it cannot be completed while something is open, and that accepted work counts as open until it is merged and on for everyone. A warning names each open task and what stays as it is. One confirmation, for exactly what was shown, cancels them and stops their workers. The initiative is complete only once every worker is confirmed stopped, and "being completed" until then, also through a restart. [The contract](../../contracts/initiative/README.md#completing-with-open-tasks) has the steps.
 
-A dropped task frees nothing. Its approved design and accepted result no longer count, because nothing will come of them. What was merged stays merged, also while the repository cannot be read. It is unknown then, and never “will not happen”. Whoever waits for the rest is told that it will not happen, and the Lead proposes another wait or none. That is looser, so the owner decides.
+A dropped task frees nothing. Its approved design and accepted result no longer count, because nothing will come of them. What was merged stays merged, also while the repository cannot be read. It is unknown then, and never “will not happen”. Whoever waits for the rest is told so once, also if the dropped task is merged already or its design was never approved, and the Lead proposes another wait or none. That is looser, so the owner decides.
 
 ## When a design has to be read again
 
 Each revision of a design remembers, for every task it waits for, which revision of that design it was written against: the approved one, or else the newest. If another revision is approved there, the design is marked until the Lead or the owner says that it still fits, or writes a new revision. Approving the same revision again marks nothing. No phase of a marked task starts, and a running worker goes on. The mark ends with the task's accepted result. It passes on only if the marked design changes too.
+
+## What is kept
+
+- **A change and what follows from it are saved together:** the news, the point announced from now on, whether each waiting step is free, and since when the task is done. So a crash loses no news and says none twice.
+- **One clock orders everything.** It gives milliseconds, never goes back and never gives the same time twice. So the number of a word is also the time at which the answer changed.
+- **Another answer is another row.** The same answer only renews when it was read, and what it was read from.
+- **Every start of the Host marks what it read before as unread.** A word of the owner stays. Another program that opens the data changes nothing.
+- **The repository's no is saved only if it had the commit before.** The store checks that, so the Host can report just what it read.
+- **One guard keeps a dropped task still.** Every tap names the task that it touches, and so does everything that a Lead writes. The same guard keeps everybody from changing a task of a complete initiative before the owner opens that again. A test goes through every method that writes.
+- **Dropping is a row with its time, and so is taking up.** The confirmation of an initiative is stored in the change that drops its tasks and cuts their workers off. Whether it is complete is never stored: it follows from which workers are confirmed stopped.
+- **The data has a number, and the upgrade is one transaction.** An Orchard that finds a higher number than its own changes nothing and says that the newer one has to be started. Every version before this one ignores the number, so it helps only from now on. There is no backup copy.
+- **Data from before this opens as it is.** Its tasks wait for nothing and have no flag. What they had reached by then is not news.
 
 ## What this costs
 
 - A squash merge needs a tap until a connector for pull requests exists.
 - **A merge confirmed by hand may not be in the local base branch yet.** Then a worker would start without that code. Start has to say so when the repository does not show the merge.
 - A result that is taken back after its merge holds up the next steps of every task that waited for the merge, until the new result is merged.
-- Three small things are stored for each task that waits or is waited for: what was announced last, whether its step was last called free, and since when it is done.
+- Four small things are stored for each task: what was announced last, the step it was at then, whether that was called free, and since when it is done.
+- Each change reads what is known about every task of the space. That keeps one place with the rules, and the queries stay the same few however many tasks there are.
+- The list of all tasks has a read of its own, because the page asks for it at each change. It takes no run, result or question.
 - The rules in core write these sentences themselves, because the contract tests their exact words. Moving them to the Host would need a type for each part and a second set of tests.
 - If the plan names no flag, Orchard takes it that there is none, and done means merged.
 - A circle is refused even if one of its waits is already reached, because a reached point can be undone.

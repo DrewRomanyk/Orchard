@@ -220,6 +220,14 @@ class Shows_its_sign_in(Runner):
         return told
 
 
+class Prints_its_sign_in(Runner):
+    """Orchard shows the end of its standard error to the owner."""
+    def reply(self, ask):
+        if self.is_signed_in():
+            print("Signed in with", (self.data / "sign-in").read_text(), file=sys.stderr)
+        return super().reply(ask)
+
+
 class Starts_without_a_sign_in(Runner):
     def is_signed_in(self):
         return True

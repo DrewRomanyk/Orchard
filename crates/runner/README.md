@@ -31,19 +31,31 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 
 ## Processes
 
-`Waiting::start` starts a guard as the leader of a new process group. Record `Waiting::recorded`, then call `go`. The guard starts nothing without it. When the Host dies, the guard stops the whole group. When the agent ends, the guard first stops what it left running, so a group never outlasts its guard. After a restart, `stop_recorded` stops a group only if its guard still has the recorded start time, and the processes named in `known`, which an earlier stop returned.
+`Waiting::start` starts a guard as the leader of a new process group. Record `Waiting::recorded`, then call `go`. The guard starts nothing without it. When the Host dies, the guard stops everything. When the agent ends, the guard first stops what it left running, so nothing outlasts its guard. After a restart, `stop_guarded` stops a run only if its guard still has the recorded start time, and the processes named in `known`, which an earlier try returned.
 
-`confirmed` means that nothing of the group is left, nor any process seen below it that moved to a group of its own. The second part is a best effort, checked every two seconds and at the stop. A process that detaches itself in between is not found.
+`Stopped::confirmed` means that nothing of the run is left. How sure that is depends on the system.
 
-Nothing an agent or a check starts may write a file over 8 GB, and at most 1,000 more processes than now may run. The system counts all processes of the owner together, so this is a brake and not a wall. Linux counts every thread as one, so there it is 1,000 more threads. A container does not see what the same account runs outside it, although Linux counts that too.
+**On Linux** the guard becomes the new parent of whatever detaches below it, before the agent starts (`set_child_subreaper`). It ends only when the system says that it has no child left, so a process that hides is not missed.
 
-A lower limit that was there already stays. If it leaves too few processes for an agent, nothing starts, and the error says so.
+- **The Host never ends a guard by force.** It asks, and waits ten seconds longer than the agent may take. An agent can stop its guard. So the Host wakes the guard at every look, and once the agent's time is over it also ends what runs below the guard, which is certain for as long as the guard lives. Then it says that something is left. The guard goes on trying, and the Host asks again.
+- **Numbers that are used again:** the guard's own children keep their numbers until it collects them, so it signals those directly. A signal to any other single process goes through a handle (`pidfd`, Linux 5.3), and only if the process began when it should have. Where the system refuses the handle, the process is left alone, and the stop is not confirmed. A guard that ended by itself has seen to everything, so the Host signals nobody then. One that was killed is collected only after its group was dealt with, because nobody else can get its number before that.
+- **Faster than any look:** a program can start the next one and end, over and over. The guard does not trust what it sees and goes on until the system says that there is none. Hitting such a chain takes luck: of 48 in C and Perl, 47 were gone within the ten seconds, some at once and some just before the end. For the last one the stop was not confirmed. The guard goes on then, the Host asks again, no other worker starts in that phase, and the run's log tells the owner. Other agents of the same account can fail to start a program while it runs.
+- **A guard that somebody killed:** what it had taken in goes to the next process above that does the same, usually the first one, where the owner's own programs also are. A file, `RunFolder::guard_record`, exists for as long as something may run below the guard, so the Host knows that the guard did not finish. It ends what it surely knows, also a program outside the group if one of its looks every two seconds saw where it came from. Processes of this account that began after the guard, and now have a parent that stood above it, are named in `left` but not in `known`. Nothing ends them, and the stop is not confirmed until they are gone or the computer started again. On a desktop these can be the owner's own programs. A system can hide details of processes (`hidepid`), even of the owner's own. Then nobody can tell after a killed guard, and only a new start of the computer settles it. In a container the Host may be the first process itself. Start such a container with `--init`, so that something collects what has ended. Without that the Host remembers which guards it started, and names any other child, such as a check of another phase while it runs.
+- **Not covered:** programs that a run asks another service to start, such as `systemd-run`, a container service or `cron`. They were never below the guard. A program of another account, such as one started with `sudo`, cannot be ended. With a living guard the stop then stays unconfirmed. After a killed guard it is not seen. An agent that can write to Orchard's private folder could remove the file. The tools' sandboxes keep its commands out.
+
+**On a Mac** there is nothing like it. `confirmed` covers the group and any process seen below it that moved to a group of its own, checked every two seconds and at the stop. A process that detaches itself in between is not found.
+
+The process around a check does not do this yet.
+
+Nothing an agent or a check starts may write a file over 8 GB, and at most 1,000 more processes than now may run. The system counts all processes of the owner together, so this is a brake and not a wall. Linux counts every thread as one, so there it is 1,000 more threads, and one that has ended counts until its parent collects it. The first program of a container often never does, so start a container that runs Orchard with `--init`. A container does not see what the same account runs outside it, although Linux counts that too. If its control group or one above it (version 2) has a limit of its own, `pids.max`, the smaller number counts.
+
+A lower limit that was there already stays. If it leaves too few processes for an agent or a check, nothing starts, and the error says so.
 
 A small step of the `orchard` program sets both limits for itself and then becomes the agent. A shell did this before, but each has other words for a limit, and the one of macOS made 16 GB out of the 8.
 
 On Linux, processes are read from `/proc`. `ps` works out the start of a process from the clock, so after the clock was set, the guard would no longer be recognized and its group would count as gone.
 
-The `orchard` program needs four subcommands: `limited` calls `orchard_runner::limits::main` with the rest of its arguments, `guard` calls `orchard_runner::guard::main`, `leash` calls `orchard_runner::leash::main` with the rest of its arguments, and `stand-in` calls `orchard_runner::stand_in::main`. The [scripts](scripts) for the stand-in cover finish, ask, crash and hang.
+The `orchard` program needs four subcommands: `limited` calls `orchard_runner::limits::main` with the rest of its arguments, `guard` calls `orchard_runner::guard::main` and `leash` calls `orchard_runner::leash::main`, both with the rest of their arguments, and `stand-in` calls `orchard_runner::stand_in::main`. The [scripts](scripts) for the stand-in cover finish, ask, crash and hang.
 
 ## The runner contract
 
@@ -128,7 +140,7 @@ Sources: [non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-m
 Sources: [headless mode](https://antigravity.google/docs/cli/headless/), [sandbox](https://antigravity.google/docs/sandbox/), [permissions](https://antigravity.google/docs/permissions/), [MCP](https://antigravity.google/docs/mcp/), [customizations](https://antigravity.google/docs/customization-discovery/), [FAQ](https://antigravity.google/docs/faq/), `agy --help`.
 
 - **It runs a project's own hooks and MCP servers without asking, outside its sandbox.** Tested with a planted `.agents/hooks.json` and `mcp_config.json`. The adapter refuses a project that has them, and the settings stop the worker from adding them, in any spelling the disk takes for the same name. The shell cannot make them either: tested for `.agents`.
-- It has no way to turn off the owner's own MCP servers, plugins and hooks for one run. The adapter reports itself as unavailable while there are any, and looks again right before a start. It does the same for rules in the owner's settings that allow something, because nothing says whether they still count, and for a proxy or another way to pay.
+- It has no way to turn off the owner's own MCP servers, plugins and hooks for one run. The adapter reports itself as unavailable while there are any, and looks again right before a start. A server that the owner turned off with `agy mcp disable` does not count, because Antigravity's documentation says that it is not started. If `agy mcp list` says anything unexpected, nothing starts. It does the same for rules in the owner's settings that allow something, because nothing says whether they still count, and for a proxy or another way to pay.
 - It has no flag for MCP servers. The adapter passes a private folder with `--add-dir` that holds only the server's entry.
 - By default it offers MCP tools by name only and keeps how to call them in a file under `~/.gemini`. The adapter asks for full tools, which needs their names in `McpCommand::tools`.
 - Its settings have no way to leave out a tool. Before each tool it asks the hooks, and ours, in the private folder, refuses what reaches past the folder. The run goes on after that. Everything such a tool was given is logged in full, even when the log is full. A run that sends out more than 2,000 such lines is stopped.
@@ -148,24 +160,78 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 
 ## Checks
 
-`CheckRoom::wrap` runs a project's checks with `sandbox-exec`. Tested: no network, no writes outside its own three folders, no reads of the home folder, temporary folders or Orchard's private folder, not even names or sizes, no settings or data of Homebrew's servers in `etc` and `var`, no terminals, no shared memory, no signals to other programs, no notifications, no control of other apps, and no flags or access lists on files. Tested to work: cargo with packages downloaded before, `node --test`, git, the usual ways to copy and unpack files, and the [run-checks](../../extensions/run-checks/main.mjs) extension with everything it starts and stops. `npm ci` from its cache worked by hand. pnpm works too, as below.
+A check is code that an agent wrote, so it counts as hostile. `CheckRoom::leashed` runs it in a sandbox: `sandbox-exec` on macOS, [bubblewrap](https://github.com/containers/bubblewrap) on Linux. **Without a sandbox no check runs.** `Sandbox::try_out` builds one, starts a program in it and refuses with the reason and the next step if that fails. The Host does this once for every check, and a `CheckRoom` is built exactly as it worked. So the notice in a result is about the same sandbox as the check. `CheckRoom::wrap` is the same sandbox without a leash. Only `try_programs` uses it, for programs of the owner. On Linux it does not look again whether a folder was exchanged while the room was built.
 
+| Promise | macOS | Linux | Tests that try to break it |
+|---|---|---|---|
+| No network, also not to this computer | A rule | A network of its own, with only its own servers in it. This also closes abstract sockets. Sockets in files are not there. | `there_is_no_network` on macOS, `no_kind_of_socket_leads_out` and `a_check_can_use_its_own_server_and_no_other` on Linux |
+| Writes only in its own three folders | A rule | Everything else can only be read. The leash looks again whether these and all it may read are still the same. | `writes_stay_in_the_room`, `what_a_check_may_read_stays_as_it_is`, `a_link_in_place_of_a_folder_is_refused`, `a_readable_folder_that_becomes_a_link_shows_nothing_else`, `a_folder_that_is_exchanged_meanwhile_is_noticed`, `a_check_cannot_replace_its_own_folders` |
+| No home folder, logins or private folder, not even names or sizes | A rule for each place | Only what is named exists: programs, 21 paths in `/etc` and the given folders. No `/run`, `/var` or `/tmp`. A filter closes the keyrings. | `private_and_personal_files_cannot_be_read`, `names_outside_the_room_cannot_even_be_looked_up`, `logins_beside_tools_and_the_folders_of_programs_stay_closed`, `keyrings_and_new_rights_are_out_of_reach` |
+| No open file that Orchard was started with | The leash closes them | The same | `files_that_orchard_was_started_with_stay_out` |
+| No effect on other programs, and no look into them | Signals only inside the sandbox | Process numbers of its own, no terminal, no more rights than at the start | `other_programs_are_out_of_reach`, `the_owners_terminals_are_out_of_reach`, `a_check_can_neither_disturb_nor_look_into_another_program`, `no_program_gives_a_check_more_rights` |
+| No copy of its memory for others | Off, unless the owner switched them on | A limit of 1 byte, which also keeps the program that collects crashes from starting. A check cannot change it. | `a_crash_leaves_no_copy_of_its_memory` |
+| Nothing left running | The leash searches and ends it | The leash is the first process of the room. When it ends, the kernel ends all others. | All of `checks.rs` |
+| Nothing reaches the next check | New folders, no shared memory | The same, and shared memory of its own that ends with it | `no_check_finds_the_folders_of_another`, `nothing_is_left_for_another_check_to_find`, `no_shared_memory_outlives_a_check` |
+| No lock on a file that Orchard cannot remove | No flags and access lists | Only an administrator could lock a file. Access lists do not stop its owner. | `a_check_cannot_lock_its_files`, `whatever_a_check_does_to_its_files_they_can_be_removed` |
+
+- **Tested to work:** cargo with packages downloaded before, `node --test`, git, the usual ways to copy and unpack files, and the [run-checks](../../extensions/run-checks/main.mjs) extension with everything it starts and stops. On macOS also pnpm, as below, and `npm ci` from its cache by hand.
+- Temporary files go to `TMPDIR`, also those of `mktemp`. macOS would name the owner's own temporary folder for it, which is closed, so a check cannot ask for that name.
 - Give the command pipes for its output. Node ends at once if its output goes to a file that the sandbox closes.
 - **Every check gets folders of its own.** `Attempt::make` gives new ones each time, and no check ever sees what another one built, cached or left running. Prepared downloads are copied in each time, which took 0.1 seconds for the 5 MB of this repository. A Rust project is built from nothing for each check. Measured here on 2026-12-22, with other work on the Mac: building all tests took 24 seconds instead of 4, and clippy 13 instead of 2.4.
-- `loopback` opens this Mac's own network, which tests of a server need. Those tests could then also reach other local services. macOS does not tell a server for this Mac only from one for the whole network, so other computers can reach a check that listens on all addresses.
-- Multiprocessing in Python and other programs that need shared memory do not work. Nothing in this repository needs it.
-- Without `sandbox-exec`, as on Linux, `wrap` refuses unless the owner allowed checks with their full rights.
+- `loopback` opens a Mac's own network, which tests of a server need. Those tests could then also reach other local services. macOS does not tell a server for this Mac only from one for the whole network, so other computers can reach a check that listens on all addresses. On Linux it changes nothing: a check can always use servers that it started itself.
+- Multiprocessing in Python and other programs that need `/dev/shm` do not work. Nothing in this repository needs it.
+
+### Linux
+
+**Bubblewrap** (LGPL) stays a separate program that Orchard calls and does not ship. Orchard takes `/usr/bin/bwrap` or, if that does not work, the first one from its own `PATH` that does, and says at its start which one. It skips one in Orchard's folders, in a git repository, or where anyone may write, because a worker could have put it there.
+
+**When it cannot run,** Orchard names the cause. It never runs a command as administrator itself.
+
+| Cause | Next step |
+|---|---|
+| Bubblewrap is missing | `sudo apt install bubblewrap` or `sudo dnf install bubblewrap` |
+| AppArmor forbids it, as on Ubuntu 24.04 as it comes | The three commands below |
+| User namespaces are switched off | `echo user.max_user_namespaces=10000 \| sudo tee /etc/sysctl.d/60-orchard.conf && sudo sysctl --system`, or the same with `kernel.unprivileged_userns_clone=1`. Orchard says which. |
+| A container forbids it | Whoever starts the container has to allow user namespaces. Podman does by default, Docker does not. |
+
+On Ubuntu 24.04 the package of bubblewrap alone is not enough. Its profile is in another package and switched off:
+
+```sh
+sudo apt install bubblewrap apparmor-profiles
+sudo install -m 644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
+sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+```
+
+Some computers have that restriction switched off, and need nothing. Without administrator rights there is no clean way around it: the profile is for `/usr/bin/bwrap` only, and we do not borrow another program's.
+
+**Try a computer first.** This attacks the same room and says what was kept. It only touches what it made itself, connects to nothing outside, changes nothing and needs no administrator. What it prints can be pasted anywhere, because it shows no name and no folder of the owner:
+
+```sh
+sh scripts/try-linux-sandbox.sh
+```
+
+**In a container without a process list of its own,** which is how Podman and Docker start one, a check can read the names and command lines of all programs there, with any password in them. It can also list the container's network connections, the paths of its sockets, and its mounts. It cannot stop these programs, connect to them, or read their memory, variables or open files. Orchard says so at its start and in every result. `ps` and others that look up a process by its number do not work there. `--security-opt unmask=ALL`, and with SELinux also `--security-opt label=disable`, close this, but the container itself is then kept apart less strictly. Where SELinux is on, a check can also write into the empty folders around its own. They are in memory, nobody else sees them, and they are gone with it. And a folder that Podman mounts there from the computer around cannot be shown to a check. Bubblewrap says so, and nothing runs. A volume of Podman's own works, and so does `label=disable`.
+
+**Programs a check finds** are those in `/usr`, and the owner's Rust, mise, uv, npm, pnpm and Homebrew. Not looked for yet: `nvm`, `~/.local/bin`, `/opt`, `/snap` and Nix. `run-checks` needs Node 20, and Ubuntu 24.04 comes with 18.
+
+The filter for system calls knows Intel and ARM processors with 64 bits. On others no check runs. It allows only sockets for files, IPv4, IPv6 and the kernel's list of networks. A network of its own does not cover others, such as `vsock` to the computer around a virtual machine, or the kernel's other netlink protocols. It also refuses user namespaces, `bpf`, `io_uring` and a few more that checks do not need and where the kernel often had holes.
+
+If the owner's system sets the hard limit for core files to 0, a program without administrator rights cannot raise it to the 1 that stops a crash collector. The collector then still starts for a check that crashes, and decides itself what it keeps.
 
 ### The leash
 
 `CheckRoom::leashed` puts two small processes around a check.
 
-- The *inner* one is the first process in the sandbox. The sandbox lets a process signal only others in the same sandbox, whatever group, parent, name or environment they have. So when the check ends, it tries every process ID and ends all that it can reach, twice in a row until there is none. Without a sandbox it would reach every program of the owner. So it starts nothing without two proofs: the system refuses to open Orchard's private folder, and refuses to let it signal the process around it.
+- The *inner* one is the first process in the sandbox.
+  - On macOS, the sandbox lets a process signal only others in the same sandbox, whatever group, parent, name or environment they have. So when the check ends, it tries every process ID and ends all that it can reach, twice in a row until there is none. Without a sandbox it would reach every program of the owner. So it starts nothing without two proofs: the system refuses to open Orchard's private folder, and refuses to let it signal the process around it.
+  - On Linux, it is process 1 of a room with its own process numbers. When it ends, for whatever reason, the kernel ends every other process there first. It starts nothing unless it is process 1, cannot open the private folder and finds the same files and folders that Orchard chose. It also needs a pipe whose other end only the outer one has. When that end closes, the leash is gone. The kernel ends the inner one with the outer one too, but not if that was over before the inner one had begun.
 - The *outer* one keeps a record outside the sandbox, stops the check when it is asked to or when the Host is gone, and gives exit code 76 when nobody can say that nothing is left. Then there is no result, whatever the check printed.
 
 After a restart, call `Attempt::left`, then `stop` and `remove` on each, before any check starts.
 
-**What is left:** a check may end the inner process, because both are in one sandbox. It then has no result. What it detached before the outer one looked, five times a second, can go on running. It still has no network, cannot read private files, and can write only to its own folders, whose names are never used again. It can use processor time and memory until the computer restarts, and with `loopback` it can reach local servers. `stop` then says that it is not confirmed, although `left` is empty. Without a sandbox there is only the outer process.
+**What is left on macOS:** a check may end the inner process, because both are in one sandbox. It then has no result. What it detached before the outer one looked, five times a second, can go on running. It still has no network, cannot read private files, and can write only to its own folders, whose names are never used again. It can use processor time and memory until the computer restarts, and with `loopback` it can reach local servers. `stop` then says that it is not confirmed, although `left` is empty.
+
+**On Linux** nothing outlives the inner process. A check can ask it to stop. Then the whole check ends, and its exit code never says that it passed. If the outer one is ended by force, the check ends with it or never starts, but nobody was left to write that down. So `stop` says that it is not confirmed there too.
 
 ### Prepared downloads
 
@@ -204,13 +270,15 @@ It reads the commands from that page and runs each as the Host does, without `lo
 
 | Package | Why | License |
 |---|---|---|
+| `close_fds` | Closes files that Orchard was started with before a check starts, which the standard library cannot do without unsafe code | MIT |
+| `libc`, Linux only | The numbers of system calls for the filter. `rustix` brings it in anyway. | Apache-2.0 or MIT |
 | `rustix` | Signals to a group, waiting on two pipes and opening files without following links, all without unsafe code here | Apache-2.0 or MIT |
 | `signal-hook` | Lets the guard outlive the signal it sends to its own group | Apache-2.0 or MIT |
 | `serde`, `serde_json` | The tools' output and settings | Apache-2.0 or MIT |
 | `tempfile`, tests only | Temporary folders | Apache-2.0 or MIT |
 
-They bring in `bitflags`, `errno`, `itoa`, `libc`, `memchr`, `proc-macro2`, `quote`, `serde_core`, `serde_derive`, `signal-hook-registry`, `syn`, `unicode-ident` and `zmij`. All are under MIT, Apache-2.0, Unlicense or Unicode-3.0, and each except `unicode-ident`'s data can be used under MIT.
+They bring in `bitflags`, `cfg-if`, `errno`, `itoa`, `libc`, `memchr`, `proc-macro2`, `quote`, `serde_core`, `serde_derive`, `signal-hook-registry`, `syn`, `unicode-ident` and `zmij`. All are under MIT, Apache-2.0, Unlicense or Unicode-3.0, and each except `unicode-ident`'s data can be used under MIT.
 
 ## Tests
 
-`cargo test -p orchard-runner` needs Git and Node, on Linux also `jq` and `ps`, and no network or agent tool. [Samples](tests/samples/README.md) of tool output say whether they were recorded or written from documentation. [`tests/real.rs`](tests/real.rs) starts a real tool and [`tests/self_check.rs`](tests/self_check.rs) runs Orchard's own checks in the sandbox. Both only run by hand. So does the one test in [`tests/programs.rs`](tests/programs.rs) that needs Codex, which asks no model.
+`cargo test -p orchard-runner` needs Git and Node, on Linux also bubblewrap, `jq`, `ps` and `python3`, and no network or agent tool. [Samples](tests/samples/README.md) of tool output say whether they were recorded or written from documentation. [`tests/real.rs`](tests/real.rs) starts a real tool and [`tests/self_check.rs`](tests/self_check.rs) runs Orchard's own checks in the sandbox. Both only run by hand. So does the one test in [`tests/programs.rs`](tests/programs.rs) that needs Codex, which asks no model.

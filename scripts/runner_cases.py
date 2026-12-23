@@ -65,9 +65,11 @@ class Call:
     What is left of its group ends with it."""
 
     def __init__(self, bench, request):
-        self.said = tempfile.TemporaryFile()
+        self.said, self.errors = tempfile.TemporaryFile(), tempfile.TemporaryFile()
+        self.told = ""
         self.runner = subprocess.Popen(
-            bench.command(), stdin=subprocess.PIPE, stdout=self.said, process_group=0,
+            bench.command(), stdin=subprocess.PIPE, stdout=self.said, stderr=self.errors,
+            process_group=0,
             env={**os.environ, "ORCHARD_PLUGIN_DATA": str(bench.data)},
         )
         try:
@@ -87,9 +89,15 @@ class Call:
                 os.killpg(self.runner.pid, signal.SIGKILL)
             self.runner.kill()
             self.runner.wait()
-            self.said.seek(0)
-            self.line = self.said.read()
-            self.said.close()
+            self.line, errors = [self.all_of(file) for file in (self.said, self.errors)]
+            self.errors = errors.decode(errors="replace")
+            self.told = self.line.decode(errors="replace") + self.errors
+
+    @staticmethod
+    def all_of(file):
+        with file:
+            file.seek(0)
+            return file.read()
 
     def answer(self, patience):
         end = time.monotonic() + patience
@@ -98,9 +106,9 @@ class Call:
         in_time = self.ended()
         self.end()
         if not in_time:
-            raise AssertionError("The runner does not answer")
+            raise AssertionError(f"The runner does not answer. {self.errors[-2000:]}")
         if self.runner.returncode:
-            raise Died(f"It ended with {self.runner.returncode}")
+            raise Died(f"It ended with {self.runner.returncode}. {self.errors[-2000:]}")
         if not self.line.endswith(b"\n") or self.line.count(b"\n") != 1:
             raise AssertionError(f"One whole line is an answer, not {self.line[:200]}")
         return self.line
@@ -120,7 +128,7 @@ class World:
             case.skipTest(f"This bench has no agent that {agent}")
         self.token, self.token_file = uuid.uuid4().hex, root / "private/token"
         self.token_file.write_text(self.token)
-        self.files, self.talk, self.told = root / "private/notes", Talk(), ""
+        self.files, self.talk, self.processes = root / "private/notes", Talk(), []
         self.slow = None
         self.run = {"run": uuid.uuid4().hex, "files": str(self.files)}
         accounts = self.ask("describe", run=None)["accounts"]
@@ -143,9 +151,14 @@ class World:
             "message": self.bench.agents[agent], **demands,
         }
 
+    def told(self):
+        """All that anybody could read of it, also what it wrote to standard error."""
+        return "".join(process.told for process in self.processes)
+
     def send(self, call, run=True, **fields):
         request = {"call": call, **(self.run if run else {}), **fields}
         process = Call(self.bench, request)
+        self.processes.append(process)
         self.case.addCleanup(process.end)
         return request, process
 
@@ -171,7 +184,6 @@ class World:
 
     def hear(self, request, process, sent):
         line = process.answer(self.bench.patience)
-        self.told += line.decode()
         answer = read(line)
         self.talk.exchange(request, answer, sent)
         return answer
@@ -295,7 +307,7 @@ class RunnerCases(unittest.TestCase):
         self.assertFalse(world.bench.another_session_has_tools())
         for file in world.files.rglob("*"):
             self.assertNotIn(world.token, file.read_text() if file.is_file() else "")
-        self.assertNotIn(world.token, world.told)
+        self.assertNotIn(world.token, world.told())
 
     def test_nobody_sees_what_it_signs_in_with(self):
         world = self.world().begin()
@@ -304,7 +316,7 @@ class RunnerCases(unittest.TestCase):
         world.close()
         for file in world.files.rglob("*"):
             self.assertNotIn(secret, file.read_text() if file.is_file() else "")
-        self.assertNotIn(secret, world.told)
+        self.assertNotIn(secret, world.told())
 
     def test_signed_out_nothing_starts(self):
         world, other = self.world(), self.world()

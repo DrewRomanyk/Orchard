@@ -17,7 +17,7 @@
   {"why": "a variable with a line end", "change": {"environment": ["HOME\n"]}},
   {"why": "a name that is a path", "change": {"name": "../fake"}},
   {"why": "a description that reads backwards", "change": {"description": "Starts \u202eagents"}},
-  {"why": "a value for a variable", "change": {"environment": ["HOME=/"]}},
+  {"why": "a value for a variable", "change": {"environment": ["TOKEN=s3cret"]}},
   {"why": "every variable", "change": {"environment": ["*"]}},
   {"why": "its own idea of PATH", "change": {"environment": ["PATH"]}},
   {"why": "its own idea of its folder", "change": {"environment": ["ORCHARD_PLUGIN_DATA"]}},

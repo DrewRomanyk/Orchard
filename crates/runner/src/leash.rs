@@ -1,9 +1,8 @@
 //! What holds one check. Two small processes, both run by the `orchard` program through [`main`]
 //! and put in place by [`crate::CheckRoom::leashed`].
 //!
-//! The one *inside* the sandbox starts the check. The sandbox lets a process signal only others in
-//! the same sandbox, whatever group, parent or name they have by then. So when the check ends, it
-//! tries every process ID and ends all that it can reach, until there is none.
+//! The one *inside* the sandbox starts the check, and sees to it that nothing the check started
+//! outlives it. How it does that depends on the system.
 //!
 //! The one *around* the sandbox writes down what it sees below itself, for a restarted Host. It
 //! ends the check when it is asked to stop or when the Host is gone.
@@ -12,7 +11,7 @@ use std::{
     fs, io,
     os::unix::process::{ExitStatusExt, parent_id},
     path::Path,
-    process::{Child, Command, ExitCode, ExitStatus},
+    process::{Child, ExitCode, ExitStatus},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -21,10 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rustix::{
-    io::Errno,
-    process::{Pid, Signal, getpgid, getpid, kill_process, test_kill_process},
-};
+use rustix::process::{Signal, kill_process};
 use serde::{Deserialize, Serialize};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
@@ -33,12 +29,19 @@ use crate::{
     limits::limited,
 };
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(not(target_os = "linux"))]
+mod mac;
+#[cfg(target_os = "linux")]
+use linux as system;
+#[cfg(not(target_os = "linux"))]
+use mac as system;
+
 const LOOK: Duration = Duration::from_millis(200);
 const TICK: Duration = Duration::from_millis(20);
 /// How long the inner one gets to end everything.
 const SWEEP: Duration = Duration::from_secs(5);
-/// macOS never gives out a higher process ID.
-const LAST_ID: i32 = 99_999;
 
 /// The exit code when something may still run. The result of the check counts for nothing then,
 /// whatever it printed.
@@ -46,8 +49,6 @@ pub const LEFT_RUNNING: u8 = 76;
 
 pub(crate) const INSIDE: &str = "inside";
 pub(crate) const AROUND: &str = "around";
-/// Like `AROUND`, for a system without a sandbox. There nothing can sweep.
-pub(crate) const ALONE: &str = "alone";
 
 /// What a restarted Host needs to find the processes of a check.
 #[derive(Serialize, Deserialize)]
@@ -63,11 +64,9 @@ pub(crate) struct Record {
 /// `args` come from [`crate::CheckRoom::leashed`], after the subcommand's own name.
 pub fn main(args: &[String]) -> ExitCode {
     let held = match args {
-        [half, closed, program, args @ ..] if half == INSIDE => {
-            inside(Path::new(closed), program, args)
-        }
-        [half, record, program, args @ ..] if half == AROUND || half == ALONE => {
-            around(Path::new(record), program, args, half == AROUND)
+        [half, args @ ..] if half == INSIDE => system::inside(args),
+        [half, record, host, program, args @ ..] if half == AROUND => {
+            around(Path::new(record), host == "1", program, args)
         }
         _ => Err(io::Error::other("Orchard starts this itself")),
     };
@@ -84,104 +83,38 @@ pub fn main(args: &[String]) -> ExitCode {
 struct Stop {
     asked: Arc<AtomicBool>,
     parent: u32,
+    /// An orphan gets another parent, often the first process there is.
+    orphan: bool,
 }
 
 impl Stop {
-    fn new() -> io::Result<Self> {
+    /// `first` if the first process is the one that may start this, as when Orchard is all that a
+    /// container runs.
+    fn new(first: bool) -> io::Result<Self> {
         let asked = Arc::new(AtomicBool::new(false));
         for signal in [SIGTERM, SIGINT, SIGHUP] {
             signal_hook::flag::register(signal, Arc::clone(&asked))?;
         }
         let parent = parent_id();
-        Ok(Self { asked, parent })
+        Ok(Self {
+            asked,
+            parent,
+            orphan: parent == 1 && !first,
+        })
     }
 
     fn now(&self) -> bool {
-        // An orphan gets another parent.
-        self.asked.load(Ordering::SeqCst) || parent_id() != self.parent || self.parent == 1
+        self.asked.load(Ordering::SeqCst) || self.orphan || parent_id() != self.parent
     }
 }
 
-fn inside(closed: &Path, program: &str, args: &[String]) -> io::Result<u8> {
-    let stop = Stop::new()?;
-    confined(closed)?;
-    // Looking around takes a moment.
-    if stop.now() {
-        return Ok(code(None));
-    }
-    let mut child = spawning(Command::new(program).args(args))?;
-    let status = loop {
-        match child.try_wait()? {
-            Some(status) => break Some(status),
-            None if stop.now() => break None,
-            None => thread::sleep(TICK),
-        }
-    };
-    let end = Instant::now() + SWEEP;
-    // Twice nobody, once up and once down: a process that starts another one just behind the
-    // place where we look would be missed by one pass.
-    let mut empty = 0;
-    while empty < 2 {
-        let found = signal_all(Some(Signal::KILL), empty == 1);
-        empty = if found == 0 { empty + 1 } else { 0 };
-        let _ = child.try_wait();
-        if Instant::now() >= end {
-            eprintln!("orchard leash: the check keeps starting processes");
-            return Ok(LEFT_RUNNING);
-        }
-        if found > 0 {
-            thread::sleep(TICK);
-        }
-    }
-    Ok(code(status))
-}
-
-/// Without a sandbox, sweeping would end every program of the owner. So nothing starts without two
-/// proofs that do not depend on each other. The system refuses to open `closed`, a folder of the
-/// owner's that only the sandbox closes. And it refuses to signal the process around this one,
-/// while this one is alone in here. The second alone could also be true for a user with a single
-/// process.
-fn confined(closed: &Path) -> io::Result<()> {
-    // Missing rights and a missing folder give other errors.
-    let refusal = fs::read_dir(closed).err().and_then(|e| e.raw_os_error());
-    if refusal != Some(Errno::PERM.raw_os_error()) {
-        return Err(io::Error::other(
-            "this could read Orchard's private folder, so it is not in the sandbox for checks",
-        ));
-    }
-    let outside = i32::try_from(parent_id()).ok().and_then(Pid::from_raw);
-    let refused = |pid| test_kill_process(pid) == Err(Errno::PERM);
-    if !outside.is_some_and(refused) {
-        return Err(io::Error::other("this is not in a sandbox of its own"));
-    }
-    match signal_all(None, false) {
-        0 => Ok(()),
-        _ => Err(io::Error::other("something else is in this sandbox")),
-    }
-}
-
-/// How many other processes this one is allowed to signal. Sends the signal to each, if any. One
-/// by one, never to "all" at once: `confined` proved for one process that the system refuses.
-fn signal_all(signal: Option<Signal>, down: bool) -> usize {
-    let own = getpid();
-    let reach = |id: &i32| {
-        let id = if down { LAST_ID + 2 - id } else { *id };
-        let Some(pid) = Pid::from_raw(id).filter(|pid| *pid != own) else {
-            return false;
-        };
-        // Anyone may signal a process that has ended and was not collected yet. It is in no group
-        // any more. Asked first, because the signal can end it at once.
-        getpgid(Some(pid)).is_ok()
-            && match signal {
-                Some(signal) => kill_process(pid, signal).is_ok(),
-                None => test_kill_process(pid).is_ok(),
-            }
-    };
-    (2..=LAST_ID).filter(reach).count()
-}
-
-fn around(file: &Path, program: &str, args: &[String], swept: bool) -> io::Result<u8> {
-    let stop = Stop::new()?;
+fn around(file: &Path, first: bool, program: &str, args: &[String]) -> io::Result<u8> {
+    let stop = Stop::new(first)?;
+    // Whatever Orchard was started with, such as an open file of the owner, stays out.
+    close_fds::set_fds_cloexec(3, &[]);
+    // First of all, because it can refuse, and then there is nothing to write down.
+    let mut command = limited(Path::new(program), args)?;
+    let _held = system::hold(&mut command)?;
     let own = std::process::id();
     let table = Table::read()?;
     if table.group_of(own) != Some(own) {
@@ -200,7 +133,9 @@ fn around(file: &Path, program: &str, args: &[String], swept: bool) -> io::Resul
     // Before the check starts, so that a restarted Host always knows where to look.
     write(file, &record)?;
     let mut tree = Tree::new(own);
-    let mut child = spawning(&mut limited(Path::new(program), args)?)?;
+    let started = spawning(&mut command);
+    // Without a record nobody has to look for anything.
+    let mut child = started.or_else(|error| fs::remove_file(file).and(Err(error)))?;
     let mut looked = Instant::now();
     let mut status = loop {
         if let Some(status) = child.try_wait()? {
@@ -224,7 +159,7 @@ fn around(file: &Path, program: &str, args: &[String], swept: bool) -> io::Resul
         thread::sleep(TICK);
     };
     let ended = status.is_some();
-    if status.is_none() && swept {
+    if status.is_none() {
         status = ask(&mut child)?;
     }
     let left = tree.stop_others(&mut || {
@@ -235,7 +170,7 @@ fn around(file: &Path, program: &str, args: &[String], swept: bool) -> io::Resul
         let code = status.code();
         code.is_some() && code != Some(i32::from(LEFT_RUNNING))
     };
-    let clean = !swept || status.is_some_and(own_end);
+    let clean = status.is_some_and(own_end);
     let what = match left {
         Ok(left) if left.is_empty() && clean => None,
         Ok(left) if left.is_empty() => {
@@ -265,13 +200,16 @@ pub(crate) fn boot(table: &Table) -> String {
     table.boot().to_owned()
 }
 
-/// Lets the inner one sweep, which reaches more than any look from outside.
-fn ask(inner: &mut Child) -> io::Result<Option<ExitStatus>> {
-    let _ = kill_process(Pid::from_child(inner), Signal::TERM);
+/// Lets the inner one end the check, which reaches more than any look from outside. More than
+/// once, because it does not listen before it has started.
+fn ask(child: &mut Child) -> io::Result<Option<ExitStatus>> {
     let end = Instant::now() + SWEEP + Duration::from_secs(1);
     while Instant::now() < end {
-        if let Some(status) = inner.try_wait()? {
+        if let Some(status) = child.try_wait()? {
             return Ok(Some(status));
+        }
+        if let Some(inner) = system::inner(child) {
+            let _ = kill_process(inner, Signal::TERM);
         }
         thread::sleep(TICK);
     }

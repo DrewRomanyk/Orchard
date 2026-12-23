@@ -7,19 +7,22 @@ use orchard_core::{
     document::{Edit, compare},
     handoff::{Blocked, Fenced, may_replace},
     lead::{LastRun, QUESTIONS, Skip},
-    phase::Status,
+    phase::{Status, status},
+    point::Stage,
     question::{Kind, State},
 };
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store,
+    board::{Board, Look, PlanView},
     checks::CheckState,
+    initiatives::{asking, members},
     leads::Lead,
     projects::{budget_named, kind_named},
     requests::{Receipt, Wording, kind_of},
     runs::{Ending, LogKind, Process, SetAside},
-    values::{PhaseFacts, from_json},
+    values::{FACTS, PhaseFacts, from_json},
     workers::Worker,
 };
 
@@ -42,7 +45,7 @@ pub struct ProjectView {
     pub git: String,
     pub base: String,
     pub checks: Vec<(String, Vec<String>)>,
-    /// Tasks with a phase that is not done.
+    /// Tasks with a phase that is not done, without those that were dropped.
     pub open_tasks: i64,
     pub lead: Option<LeadView>,
 }
@@ -124,7 +127,30 @@ pub struct Publication {
     pub at: String,
 }
 
-/// Enough for a list or the Inbox.
+/// What a list of many tasks shows of each.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskLine {
+    pub id: String,
+    pub project: String,
+    pub title: String,
+    pub workflow: String,
+    pub updated_at: String,
+    pub phases: Vec<PhaseLine>,
+    pub stage: Stage,
+    /// The other task and a sentence for each point that is not reached.
+    pub waits: Vec<(String, String)>,
+    pub waited_for_by: Vec<String>,
+    pub initiative: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PhaseLine {
+    pub id: String,
+    pub name: String,
+    pub status: Status,
+}
+
+/// Enough for the Inbox, and a part of each single task.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskSummary {
     pub id: String,
@@ -139,6 +165,8 @@ pub struct TaskSummary {
     pub phases: Vec<PhaseSummary>,
     /// Every question of the task, oldest first.
     pub requests: Vec<RequestView>,
+    pub plan: PlanView,
+    pub initiative: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -199,6 +227,8 @@ pub struct PhaseView {
     pub evidence: Vec<EvidenceView>,
     /// What the current or next worker has not handled, oldest first.
     pub waiting: Vec<MessageView>,
+    /// It began, and now it waits for something in another task. It goes on.
+    pub went_ahead: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -381,7 +411,9 @@ impl Store {
         let mut tx = self.0.begin().await?;
         let rows = sqlx::query(
             "SELECT j.*, (SELECT count(DISTINCT f.task) FROM phase_facts f WHERE f.space=j.space
-                AND f.project=j.id AND f.task IS NOT NULL AND f.accepted=0) AS open_tasks
+                AND f.project=j.id AND f.task IS NOT NULL AND f.accepted=0 AND NOT EXISTS (SELECT 1
+                    FROM drops d WHERE d.space=f.space AND d.task=f.task AND d.taken_up IS NULL))
+                AS open_tasks
             FROM projects j WHERE j.space=? ORDER BY j.rowid",
         )
         .bind(space)
@@ -408,12 +440,89 @@ impl Store {
         Ok(projects)
     }
 
+    /// Every task of the space or of one project, newest change first. The page asks for this at each
+    /// change, so it reads no run, result, question or design.
+    pub async fn task_lines(&self, space: &str, project: Option<&str>) -> Result<Vec<TaskLine>> {
+        let mut tx = self.0.begin().await?;
+        let rows = sqlx::query(&format!(
+            "SELECT p.id, p.name, p.project, (SELECT r.id FROM results r WHERE r.space=p.space
+                AND r.phase=p.id AND r.decision='accepted' AND r.superseded=0) AS result, {FACTS}
+            FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
+            WHERE f.space=? AND f.task IS NOT NULL ORDER BY f.position"
+        ))
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?;
+        let known = rows.iter().map(|row| {
+            let ran: Option<i64> = row.try_get("generation")?;
+            Ok((
+                row.try_get("task")?,
+                row.try_get("name")?,
+                row.try_get("result")?,
+                ran.is_some(),
+            ))
+        });
+        let board = Board::with(&mut tx, space, known.collect::<Result<_>>()?).await?;
+        let words = board.words();
+        let look = board.look(&words);
+        let mut members = members(&mut tx, space).await?;
+        let mut phases: BTreeMap<String, Vec<PhaseLine>> = BTreeMap::new();
+        for row in &rows {
+            let its: &str = row.try_get("project")?;
+            if project.is_some_and(|project| project != its) {
+                continue;
+            }
+            let line = PhaseLine {
+                id: row.try_get("id")?,
+                name: row.try_get("name")?,
+                status: status(PhaseFacts::rules(row, Some(&look))?),
+            };
+            phases.entry(row.try_get("task")?).or_default().push(line);
+        }
+        let rows = sqlx::query(
+            "SELECT t.id, t.project, t.title, t.workflow, c.at AS updated_at
+            FROM tasks t LEFT JOIN changes c ON c.space=t.space AND c.task=t.id
+            WHERE t.space=?1 AND (?2 IS NULL OR t.project=?2)
+            ORDER BY c.at DESC, t.id DESC",
+        )
+        .bind(space)
+        .bind(project)
+        .fetch_all(&mut *tx)
+        .await?;
+        let lines = rows.iter().map(|row| {
+            let id: String = row.try_get("id")?;
+            let known = board.find(&id).ok_or(sqlx::Error::RowNotFound)?;
+            Ok(TaskLine {
+                project: row.try_get("project")?,
+                title: row.try_get("title")?,
+                workflow: row.try_get("workflow")?,
+                updated_at: row.try_get("updated_at")?,
+                phases: phases.remove(&id).unwrap_or_default(),
+                stage: look.stage(known),
+                waits: look.missing(known),
+                waited_for_by: look.waiters(&id).map(|other| other.id.clone()).collect(),
+                initiative: members.remove(&id),
+                id,
+            })
+        });
+        lines.collect()
+    }
+
     /// Every task of the space, newest change first.
     pub async fn tasks(&self, space: &str) -> Result<Vec<TaskSummary>> {
         let mut tx = self.0.begin().await?;
         let mut tasks = summaries(&mut tx, space, None).await?;
         tasks.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(b.id.cmp(&a.id)));
         Ok(tasks)
+    }
+
+    /// The same with how many initiatives ask the owner whether they are complete, from one moment.
+    /// The tasks say all that this needs, so it reads only the initiatives beside them.
+    pub async fn inbox(&self, space: &str) -> Result<(Vec<TaskSummary>, i64)> {
+        let mut tx = self.0.begin().await?;
+        let tasks = summaries(&mut tx, space, None).await?;
+        let asking = asking(&mut tx, space, &tasks).await?;
+        Ok((tasks, asking))
     }
 
     pub async fn task(&self, space: &str, task: &str) -> Result<Option<TaskView>> {
@@ -721,6 +830,31 @@ async fn lead(
     }))
 }
 
+impl TaskSummary {
+    /// The part of it that a list shows, the same as [`Store::task_lines`] gives.
+    pub fn line(&self) -> TaskLine {
+        let phases = self.phases.iter().map(|phase| PhaseLine {
+            id: phase.id.clone(),
+            name: phase.name.clone(),
+            status: phase.status,
+        });
+        let waits = self.plan.waits.iter();
+        let waits = waits.filter_map(|one| Some((one.wait.on.clone(), one.says.clone()?)));
+        TaskLine {
+            id: self.id.clone(),
+            project: self.project.clone(),
+            title: self.title.clone(),
+            workflow: self.workflow.clone(),
+            updated_at: self.updated_at.clone(),
+            phases: phases.collect(),
+            stage: self.plan.stage,
+            waits: waits.collect(),
+            waited_for_by: self.plan.waited_for_by.clone(),
+            initiative: self.initiative.clone(),
+        }
+    }
+}
+
 impl RunView {
     fn from(row: &SqliteRow) -> Result<Self> {
         let ending: Option<&str> = row.try_get("ending")?;
@@ -792,7 +926,11 @@ async fn summaries(
     .bind(task)
     .fetch_all(&mut *tx)
     .await?;
-    let mut phases = phase_summaries(tx, space, task).await?;
+    let board = Board::read(tx, space).await?;
+    let words = board.words();
+    let look = board.look(&words);
+    let mut members = members(tx, space).await?;
+    let mut phases = phase_summaries(tx, space, task, &look).await?;
     let mut asked: BTreeMap<String, Vec<RequestView>> = BTreeMap::new();
     for request in requests(tx, space, task, None).await? {
         asked.entry(request.task.clone()).or_default().push(request);
@@ -818,6 +956,8 @@ async fn summaries(
             publication,
             phases: phases.remove(&id).unwrap_or_default(),
             requests: asked.remove(&id).unwrap_or_default(),
+            plan: look.view(board.find(&id).ok_or(sqlx::Error::RowNotFound)?),
+            initiative: members.remove(&id),
             id,
         })
     });
@@ -829,6 +969,7 @@ async fn phase_summaries(
     tx: &mut SqliteConnection,
     space: &str,
     task: Option<&str>,
+    look: &Look<'_>,
 ) -> Result<BTreeMap<String, Vec<PhaseSummary>>> {
     let rows = sqlx::query(
         "SELECT r.*, b.revision, w.stopped, w.automatic
@@ -866,14 +1007,14 @@ async fn phase_summaries(
     )
     .bind(space)
     .bind(task)
-    .fetch_all(tx)
+    .fetch_all(&mut *tx)
     .await?;
     let mut tasks: BTreeMap<String, Vec<PhaseSummary>> = BTreeMap::new();
     for row in &rows {
         let id: String = row.try_get("phase")?;
         let phase = PhaseSummary {
             name: row.try_get("name")?,
-            status: PhaseFacts::from(row)?.status,
+            status: PhaseFacts::from(row, Some(look))?.status,
             run: runs.remove(&id),
             result: results.remove(&id),
             id,
@@ -1094,10 +1235,13 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
     )
     .bind(space)
     .bind(task)
-    .fetch_all(tx)
+    .fetch_all(&mut *tx)
     .await?;
+    let board = Board::if_waiting(tx, space, Some(task)).await?;
+    let words = board.as_ref().map(Board::words).unwrap_or_default();
+    let look = board.as_ref().map(|board| board.look(&words));
     let phases = rows.iter().map(|row| {
-        let facts = PhaseFacts::from(row)?;
+        let facts = PhaseFacts::from(row, look.as_ref())?;
         let id: String = row.try_get("phase")?;
         let old = match row.try_get("fenced")? {
             Some(true) => Some(fenced(row)?),
@@ -1132,6 +1276,7 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
             checks: checks.remove(&id).unwrap_or_default(),
             evidence: evidence.remove(&id).unwrap_or_default(),
             waiting: waiting.remove(&id).unwrap_or_default(),
+            went_ahead: facts.went_ahead,
             id,
         })
     });

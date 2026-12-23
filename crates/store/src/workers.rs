@@ -12,7 +12,7 @@ use crate::{
     Store,
     actions::has_unknown_outcome,
     checks::expect_checks,
-    commands::{Refusal, Tap, Tapped},
+    commands::{Refusal, Tap, Tapped, Touches},
     comments::take_chosen,
     events::deliveries,
     leads::{allow_time, may_act, withdraw_refused, withdraw_settled},
@@ -44,6 +44,9 @@ pub struct Order<'a> {
     pub account: &'a str,
     /// The design approval that was on screen.
     pub publication: i64,
+    /// The version of the task's flag and waits that was on screen, and 0 for a Lead. See
+    /// [`crate::PlanView::version`].
+    pub plan: i64,
     /// The Host's policy for this account. The stored account's own settings apply as well.
     pub policy: RoutePolicy,
     pub reach: Reach,
@@ -148,13 +151,13 @@ impl Store {
         let earlier: BTreeSet<_> = earlier.iter().map(String::as_str).collect();
         let what = json(&(
             ("start", phase, base),
-            (order.account, order.publication),
+            (order.account, order.publication, order.plan),
             (&earlier, &waiting),
         ));
         // RETURNING answers before the commit, so commit here. Otherwise a worker whose commit
         // failed would look real.
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Phase(phase)).await? {
             return Ok(earlier.into());
         }
         let facts = match startable(&mut tx, tap.space, phase, &order).await? {
@@ -202,7 +205,13 @@ impl Store {
         let waiting: BTreeSet<_> = shown.waiting.iter().copied().collect();
         let earlier: BTreeSet<_> = shown.earlier.iter().map(String::as_str).collect();
         let what = json(&(
-            ("resume", phase, order.account, order.publication),
+            (
+                "resume",
+                phase,
+                order.account,
+                order.publication,
+                order.plan,
+            ),
             (
                 shown.generation,
                 shown.base,
@@ -213,7 +222,7 @@ impl Store {
             ),
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Phase(phase)).await? {
             return Ok(earlier.into());
         }
         let facts = match startable(&mut tx, tap.space, phase, &order).await? {
@@ -349,7 +358,8 @@ impl Store {
         withdraw_settled(&mut tx, space, phase).await?;
         sqlx::query(
             "UPDATE deliveries SET state='leased', generation=?
-            WHERE space=? AND phase=? AND state='pending'",
+            WHERE space=? AND phase=? AND state='pending'
+            AND seq NOT IN (SELECT seq FROM resting_questions WHERE space=deliveries.space)",
         )
         .bind(generation)
         .bind(space)
@@ -585,8 +595,17 @@ async fn startable(
     let Some(facts) = facts.filter(|facts| facts.task.is_some()) else {
         return Ok(Err(Refusal::Missing));
     };
+    // An owner's tap was asked this before. The Host's replacement was not.
+    if let Some(why) = Touches::Phase(phase).refused(tx, space).await? {
+        return Ok(Err(why));
+    }
+    let plan: i64 = sqlx::query_scalar("SELECT version FROM plans WHERE space=? AND task=?")
+        .bind(space)
+        .bind(&facts.task)
+        .fetch_one(tx)
+        .await?;
     Ok(match facts.status {
-        _ if facts.publication != order.publication => Err(Refusal::Outdated),
+        _ if (facts.publication, plan) != (order.publication, order.plan) => Err(Refusal::Outdated),
         Status::Blocked(why) => Err(Refusal::PhaseBlocked(why)),
         Status::Done => Err(Refusal::PhaseDone),
         _ => Ok(facts),

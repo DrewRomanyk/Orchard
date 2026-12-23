@@ -4,7 +4,7 @@ import type {
   Account, Answer, Approval, AskLead, Changed, Changes, Continue, HelpRequest, InboxItem, LogLine, Message, NewProject, NewRevision,
   AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, Start, Task, TaskSummary,
 } from "../src/api/types.ts";
-import { NEWEST, editOf, story, type World } from "./story.ts";
+import { NEWEST, alone, editOf, story, type World } from "./story.ts";
 
 const STATUS: Record<Refusal["error"], number> = {
   signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, failed: 500,
@@ -267,18 +267,21 @@ export class Mock {
       return all.filter((l) => l.n < Number(query.get("before") ?? Infinity)).slice(-LOG_PAGE);
     };
     if (kind === "repository") return this.#repository(query.get("folder") ?? "");
-    if (kind === "inbox") return { items: this.inbox() };
+    if (kind === "inbox") return { items: this.inbox(), initiatives: 0 };
     if (kind === "accounts") return w.accounts;
     if (kind === "packs") return w.packs;
+    if (kind === "initiatives" && !id) return [];
+    if (kind === "news") return [];
     if (kind === "projects") {
       if (!id) return w.projects;
       this.project(id);
-      if (part === "tasks") return w.tasks.filter((t) => t.projectId === id).map(summary);
+      if (part === "tasks") return summaries(w.tasks.filter((t) => t.projectId === id));
       if (part === "feedback") return w.feedback.get(id) ?? [];
       if (part === "lead" && more === "log") return lines(`lead ${id}`);
       if (part === "lead" && more === "notes") return { of: "now", from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: 0 } satisfies Changes;
     }
     if (kind === "tasks") {
+      if (!id) return summaries(w.tasks);
       const task = this.task(id);
       if (!part) return full(task);
       if (part === "design") return { number: Number(more), text: found(w.texts.get(id)?.get(Number(more))) };
@@ -361,10 +364,10 @@ export class Mock {
     if (body.fingerprint !== flow.fingerprint) throw outdated("The pack of this workflow has changed.");
     const id = `t-${randomUUID()}`;
     const task: Task = {
-      id, projectId, title: body.title, outcome: body.outcome, workflow: flow.name, updatedAt: iso(), phases: [], requests: [],
+      id, projectId, title: body.title, outcome: body.outcome, workflow: flow.name, updatedAt: iso(), phases: [], requests: [], ...alone,
       design: { id: `${id}-design`, title: body.title, revisions: [{ number: 1, author: this.world.owner, at: iso() }], latest: { number: 1, text: body.design } },
       phaseDetails: flow.phases.map((p, i) => ({
-        id: `${id}-${i}`, taskId: id, name: p.name, purpose: p.purpose, proof: p.proof, readOnly: p.readOnly, status: "blocked", baseMoved: false, needsReview: false,
+        id: `${id}-${i}`, taskId: id, name: p.name, purpose: p.purpose, proof: p.proof, readOnly: p.readOnly, status: "blocked", baseMoved: false, needsReview: false, wentAhead: false,
         blockedBy: i === 0 ? "The design is not approved yet." : `${flow.phases[i - 1]!.name} has to be accepted first.`,
         history: [], checks: [], evidence: [], earlier: [], waiting: [],
       })),
@@ -398,6 +401,7 @@ export class Mock {
     const { design } = task;
     const before = design.publication;
     if ((before?.number ?? 0) !== body.publication) throw outdated("The design was approved again after this was shown.");
+    if (body.plan !== task.plan.version) throw outdated("What this task waits for has changed.");
     if (body.newest !== design.latest.number) throw outdated(`r${design.latest.number} is newer than what was on your screen.`);
     const open = task.requests.filter((r) => r.state === "open");
     const seen = (all: Approval["closes"]) => all.map((r) => `${r.id} ${r.version}`).join();
@@ -533,6 +537,7 @@ export class Mock {
       const b = body as Continue | Start;
       if (phase.status === "blocked") throw new Refused("blocked", phase.blockedBy ?? "Something before it is not finished.");
       if (b.publication !== publication) throw outdated("The design was approved again after this was shown.");
+      if (b.plan !== task.plan.version) throw outdated("What this task waits for has changed.");
       if (b.generation !== (phase.run?.generation ?? 0)) throw outdated("Another worker already took this over.");
       if (b.baseCommit !== phase.baseCommit) throw outdated("It would start from another commit now.");
       if (!["ready", "stopped", "continue"].includes(phase.status)) throw outdated("This phase is already past that.");
@@ -699,9 +704,13 @@ const commitOf = (ref: string) => createHash("sha1").update(ref).digest("hex");
 const iso = () => new Date().toISOString();
 
 function summary(task: Task): TaskSummary {
-  const { id, projectId, title, workflow, updatedAt } = task;
-  return { id, projectId, title, workflow, updatedAt, phases: task.phaseDetails.map((p) => ({ id: p.id, name: p.name, status: p.status })) };
+  const { id, projectId, title, workflow, updatedAt, stage, waits, waitedForBy } = task;
+  return { id, projectId, title, workflow, updatedAt, stage, waits, waitedForBy, phases: task.phaseDetails.map((p) => ({ id: p.id, name: p.name, status: p.status })) };
 }
+
+/** The last change first, as the Host gives them. */
+const summaries = (tasks: Task[]): TaskSummary[] => tasks.map(summary)
+  .sort((a, b) => (a.updatedAt === b.updatedAt ? (a.id < b.id ? 1 : -1) : a.updatedAt < b.updatedAt ? 1 : -1));
 
 /** Every workflow here tells a phase about all the accepted results before it. */
 const earlier = (task: Task, phase: Phase): string[] =>

@@ -107,7 +107,7 @@ fn a_real_tool_keeps_to_its_folder() {
         program: env!("CARGO_BIN_EXE_orchard-guard").into(),
         args: Vec::new(),
     };
-    let waiting = Waiting::start(&guard).unwrap();
+    let waiting = Waiting::start(&guard, &root.join("guard")).unwrap();
     let (run, events) = waiting.go(&launch, tool.reader()).unwrap();
     let mut log = String::new();
     let ended = loop {

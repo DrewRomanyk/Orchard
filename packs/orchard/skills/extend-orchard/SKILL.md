@@ -12,7 +12,7 @@ Choose the smallest form that does the job.
 | Orchard to notice something by itself | An extension |
 | To allow, refuse or start something | None of these. That is a rule in the Host and needs a design. |
 
-The formats are contracts/pack/README.md and contracts/extension/README.md in the Orchard repository. Each has a working example to copy.
+The formats are contracts/pack/README.md and contracts/extension/README.md in the Orchard repository. Each has a working example to copy. What must stay outside of a public repository goes into a private folder, a bundle, described in contracts/bundle/README.md.
 
 ## A skill
 

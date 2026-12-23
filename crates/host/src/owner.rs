@@ -85,9 +85,19 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/projects/{id}/tasks", project_tasks, id),
         show!("/api/projects/{id}/lead/notes", lead_notes, id),
         show!("/api/projects/{id}/feedback", feedback, id),
+        show!("/api/tasks", tasks),
         show!("/api/tasks/{id}", task, id),
+        show!("/api/initiatives", initiatives),
+        show!("/api/initiatives/{id}", initiative, id),
+        read(
+            "/api/news",
+            async |State(app): Host<D>, Query(part): Query<LogPart>| {
+                app.desk.news(part).await.map(Json)
+            },
+        ),
         show!("/api/accounts", accounts),
         show!("/api/packs", packs),
+        show!("/api/bundles", bundles),
         read(
             "/api/repository",
             async |State(app): Host<D>, Query(Folder { folder }): Query<Folder>| {
@@ -141,6 +151,15 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/requests/{id}/take", take),
         tap!("/api/requests/{id}/ask-lead", ask_lead),
         tap!("/api/accounts/{id}/budget", set_budget),
+        tap!("/api/projects/{id}/initiatives", add_initiative),
+        tap!("/api/initiatives/{id}", change_initiative),
+        tap!("/api/initiatives/{id}/complete", complete),
+        tap!("/api/initiatives/{id}/reopen", open_initiative),
+        tap!("/api/tasks/{id}/initiative", move_task),
+        tap!("/api/tasks/{id}/waits", set_plan),
+        tap!("/api/tasks/{id}/points", say_point),
+        tap!("/api/tasks/{id}/drop", drop_task),
+        tap!("/api/tasks/{id}/take-up", take_up),
     ]
 }
 

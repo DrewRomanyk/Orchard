@@ -1,6 +1,52 @@
-use orchard_core::phase::{Facts, Outcome, Status, Worker, status};
+use orchard_core::{
+    phase::{Facts, Outcome, Status, Worker, status, went_ahead},
+    point::Point,
+    wait::Step,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use sqlx::{Error, Result, Row, SqliteConnection, sqlite::SqliteRow};
+
+use crate::board::{Board, Look};
+
+const POINTS: [(Point, &str); 6] = [
+    (Point::DesignApproved, "design_approved"),
+    (Point::Accepted, "accepted"),
+    (Point::Merged, "merged"),
+    (Point::FlagSome, "flag_some"),
+    (Point::FlagEveryone, "flag_everyone"),
+    (Point::Done, "done"),
+];
+
+/// As in `contracts/waits`.
+pub(crate) fn point_name(point: Point) -> &'static str {
+    let found = POINTS.iter().find(|(known, _)| *known == point);
+    found.expect("every point has a name").1
+}
+
+pub(crate) fn point_named(name: &str) -> Result<Point> {
+    let found = POINTS.iter().find(|(_, known)| *known == name);
+    let found = found.ok_or_else(|| Error::Decode(format!("no point {name}").into()))?;
+    Ok(found.0)
+}
+
+pub(crate) fn step_name(step: Step) -> String {
+    match step {
+        Step::Designing => "designing".into(),
+        Step::Phase(position) => format!("phase {position}"),
+        Step::Merging => "merging".into(),
+    }
+}
+
+pub(crate) fn step_named(name: &str) -> Result<Step> {
+    let position = || name.strip_prefix("phase ")?.parse().ok();
+    match name {
+        "designing" => Ok(Step::Designing),
+        "merging" => Ok(Step::Merging),
+        _ => position()
+            .map(Step::Phase)
+            .ok_or_else(|| Error::Decode(format!("no step {name}").into())),
+    }
+}
 
 /// A new ID. The letter says what it names, so an ID used in the wrong place finds nothing.
 pub(crate) async fn new_id(tx: &mut SqliteConnection, letter: &str) -> Result<String> {
@@ -54,29 +100,45 @@ pub(crate) struct PhaseFacts {
     /// what the owner sees beside Start and Continue.
     pub started_from: Option<String>,
     pub status: Status,
+    pub went_ahead: bool,
 }
+
+/// The columns of the `phase_facts` view, as `f`, that decide what a phase is doing.
+pub(crate) const FACTS: &str = "f.task, f.position, f.publication, f.base, f.generation,
+    f.redo_after, f.active, f.open_question, f.has_message, f.accepted, f.proposed";
 
 impl PhaseFacts {
     pub async fn read(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<Option<Self>> {
         let row = sqlx::query("SELECT * FROM phase_facts WHERE space=? AND phase=?")
             .bind(space)
             .bind(phase)
-            .fetch_optional(tx)
+            .fetch_optional(&mut *tx)
             .await?;
-        row.map(|row| Self::from(&row)).transpose()
+        let Some(row) = row else { return Ok(None) };
+        let task: Option<&str> = row.try_get("task")?;
+        let board = match task {
+            Some(task) => Board::if_waiting(tx, space, Some(task)).await?,
+            None => None,
+        };
+        let words = board.as_ref().map(Board::words).unwrap_or_default();
+        let look = board.as_ref().map(|board| board.look(&words));
+        Self::from(&row, look.as_ref()).map(Some)
     }
 
-    pub fn from(row: &SqliteRow) -> Result<Self> {
-        let publication: i64 = row.try_get("publication")?;
-        let base: Option<String> = row.try_get("base")?;
+    /// What the rules ask about a phase. Needs only the columns that [`FACTS`] names. `look` has the
+    /// task, unless that waits for nothing.
+    pub fn rules(row: &SqliteRow, look: Option<&Look<'_>>) -> Result<Facts> {
+        let task: Option<&str> = row.try_get("task")?;
+        let position: i64 = row.try_get("position")?;
+        let holds = |look: &Look<'_>| task.is_some_and(|task| look.holds(task, position));
         let generation = row.try_get::<Option<i64>, _>("generation")?.unwrap_or(0);
         // Earlier work was reopened and accepted again since the last worker here.
         let new_base = generation > 0 && generation == row.try_get::<i64, _>("redo_after")?;
-        let facts = Facts {
-            approved: publication > 0,
-            previous_done: row.try_get::<i64, _>("position")? <= 1 || base.is_some(),
-            // Nothing stores what a task waits for or was designed against yet.
-            held: false,
+        Ok(Facts {
+            approved: row.try_get::<i64, _>("publication")? > 0,
+            previous_done: position <= 1 || row.try_get::<Option<&str>, _>("base")?.is_some(),
+            held: look.is_some_and(holds),
+            // Nothing stores yet which other design one was written against.
             read_again: false,
             worker: if generation == 0 {
                 Worker::Never
@@ -94,19 +156,25 @@ impl PhaseFacts {
             } else {
                 Outcome::Nothing
             },
-        };
+        })
+    }
+
+    pub fn from(row: &SqliteRow, look: Option<&Look<'_>>) -> Result<Self> {
+        let facts = Self::rules(row, look)?;
+        let base: Option<String> = row.try_get("base")?;
         Ok(Self {
             project: row.try_get("project")?,
             task: row.try_get("task")?,
-            publication,
+            publication: row.try_get("publication")?,
             started_from: row
                 .try_get::<Option<_>, _>("started_from")?
                 .or(base.clone()),
             base,
-            generation,
+            generation: row.try_get::<Option<i64>, _>("generation")?.unwrap_or(0),
             save: row.try_get::<Option<i64>, _>("save")?.unwrap_or(0),
             files: row.try_get("files")?,
             status: status(facts),
+            went_ahead: went_ahead(facts),
         })
     }
 }

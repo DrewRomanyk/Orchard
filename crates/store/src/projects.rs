@@ -3,7 +3,7 @@ use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store, Worker,
-    commands::{Refusal, Tap, Tapped},
+    commands::{Refusal, Tap, Tapped, Touches},
     leads::{Which, hand_up},
     values::{json, new_id},
 };
@@ -52,7 +52,7 @@ impl Store {
         let (budget, was) = (name_of(&BUDGETS, budget), name_of(&BUDGETS, was));
         let what = json(&("budget", account, budget, was));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
         let now: Option<String> =
@@ -88,7 +88,7 @@ impl Store {
     ) -> Result<Tapped<()>> {
         let what = json(&("balanced", account, balanced, was));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
         let now: Option<bool> =
@@ -123,7 +123,7 @@ impl Store {
         let checks = json(new.checks);
         let what = json(&("project", new.name, new.repo, new.git, new.base, &checks));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
         let id = new_id(&mut tx, "j").await?;
@@ -164,7 +164,7 @@ impl Store {
         let space = tap.space;
         let what = json(&("lead", project, account, starts_itself, was, working));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
         let before: Option<(Option<String>, bool)> = sqlx::query_as(

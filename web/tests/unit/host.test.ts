@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Host, type Read } from "../../src/api/host.ts";
+import { Host, together, type Read } from "../../src/api/host.ts";
 import type { LogLine } from "../../src/api/types.ts";
 import { tab } from "./tab.ts";
 
@@ -160,6 +160,31 @@ test("an answer that was on its way before a change is not shown after it", asyn
   await settle();
   assert.deepEqual(host.peek(THING).value, { n: 3 });
   assert.ok(!seen.some((v) => (v as { n: number }).n === 0));
+});
+
+test("a second place that shows the same thing asks for it only if it is not there", async () => {
+  const { wire, host } = await open();
+  const first = host.watch(THING);
+  await settle();
+  const second = host.watch(THING);
+  await settle();
+  assert.equal(wire.reads().length, 1);
+  wire.streams[0]!.send('id: 1\ndata: {"tasks":[],"projects":[]}\n\n');
+  await settle();
+  assert.equal(wire.reads().length, 2, "both follow the same changes");
+  first();
+  second();
+  host.watch(THING);
+  await settle();
+  assert.equal(wire.reads().length, 3, "nobody kept it up to date meanwhile");
+});
+
+test("several reads count together once all are here, and a refused one speaks for them", () => {
+  const refusal = { error: "forbidden", message: "No." } as const;
+  assert.deepEqual(together({ a: { value: 1 }, b: {} }), {});
+  assert.deepEqual(together({ a: { value: 0 }, b: { value: [] } }), { value: { a: 0, b: [] } });
+  assert.deepEqual(together({ a: { value: 1 }, b: {}, c: { refusal } }), { refusal });
+  assert.deepEqual(together({}), { value: {} });
 });
 
 test("every event loads again, and many at once do not pile up", async () => {

@@ -6,12 +6,14 @@
 
 mod accounts;
 mod brief;
+mod bundles;
 mod checks;
 mod demo;
 mod fault;
 mod lead;
 mod owner;
 mod places;
+mod plans;
 mod programs;
 mod projects;
 mod repair;
@@ -60,6 +62,8 @@ pub struct Options {
     pub program: PathBuf,
     /// Each is a pack or a folder of packs.
     pub packs: Vec<PathBuf>,
+    /// Private folders that the owner attached. A pack in one is text, and nothing else counts yet.
+    pub bundles: Vec<PathBuf>,
     /// The pack that comes with Orchard. How to work in a run is only ever read from here.
     pub own_pack: PathBuf,
     /// The folder of the `run-checks` extension.
@@ -134,10 +138,12 @@ async fn runner<T: Send + 'static>(
 
 impl From<orchard_store::Error> for Refusal {
     fn from(error: orchard_store::Error) -> Self {
-        Self::new(
-            Problem::Failed,
-            format!("Orchard's database did not take this: {error}."),
-        )
+        let message = match error {
+            // It says itself what to do.
+            orchard_store::Error::Configuration(why) => why.to_string(),
+            error => format!("Orchard's database did not take this: {error}."),
+        };
+        Self::new(Problem::Failed, message)
     }
 }
 
@@ -168,10 +174,12 @@ fn sentence(text: &str) -> String {
 }
 
 impl Orchard {
-    /// Opens the data and makes the tools known. Nothing runs yet.
+    /// Opens the data and makes the tools known. Nothing runs yet. The caller holds the lock on the
+    /// data folder, so there is no other Host.
     pub async fn open(options: Options) -> Reply<Self> {
         let places = Places::open(&options.data)?;
         let store = Store::open(&places.database()).await?;
+        store.forget_reads().await?;
         let stand_in = options.stand_in.as_deref();
         let stand_in = stand_in.map(|scripts| (&*options.program, scripts));
         let tools = match stand_in.filter(|_| options.demo.is_some()) {

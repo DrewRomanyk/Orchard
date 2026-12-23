@@ -1,11 +1,13 @@
 import { useEffect, type ReactNode } from "react";
 import { Shell } from "./app.tsx";
 import { AccountsPage } from "./screens/Accounts.tsx";
-import { InboxPage } from "./screens/Inbox.tsx";
+import { NeedsPage } from "./screens/Needs.tsx";
 import { NewTaskPage } from "./screens/NewTask.tsx";
 import { PacksPage } from "./screens/Packs.tsx";
 import { NewProjectPage, ProjectPage, ProjectsPage } from "./screens/Projects.tsx";
+import { SettingsPage } from "./screens/Settings.tsx";
 import { TaskPage } from "./screens/Task.tsx";
+import { WorkPage } from "./screens/Work.tsx";
 import { Missing } from "./ui/parts.tsx";
 import { returnToSpot, usePlace, type Place } from "./ui/route.ts";
 
@@ -18,17 +20,19 @@ const route = <Path extends string>(path: Path, draw: Draw<Names<Path>>) => ({ p
 // Every address of the page, and the first that fits counts. An address is a promise: people keep it in
 // notes and in bookmarks. Do not take one away.
 const ROUTES = [
-  route("needs-you", () => <InboxPage />),
+  route("needs-you", (_, query) => <NeedsPage params={query} />),
   // Where it was before it had a name of its own.
-  route("", () => <InboxPage />),
-  route("inbox", () => <InboxPage />),
+  route("", (_, query) => <NeedsPage params={query} />),
+  route("inbox", (_, query) => <NeedsPage params={query} />),
+  route("work", (_, query) => <WorkPage params={query} />),
   route("projects", () => <ProjectsPage />),
   route("projects/new", () => <NewProjectPage />),
   route("projects/:project", ({ project }) => <ProjectPage key={project} id={project} />),
-  route("projects/:project/new", ({ project }) => <NewTaskPage key={project} projectId={project} />),
+  route("projects/:project/new", ({ project }) => <NewTaskPage projectId={project} />),
   route("tasks/:task", ({ task }, query) => <TaskPage key={task} id={task} params={query} />),
   route("accounts", () => <AccountsPage />),
   route("packs", () => <PacksPage />),
+  route("settings", () => <SettingsPage />),
 ];
 
 /** Orchard's own addresses are far shorter. A longer one is not worth asking the Host about. */
