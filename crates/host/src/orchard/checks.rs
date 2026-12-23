@@ -264,8 +264,11 @@ impl Orchard {
                 copy.copy(&at, &attempt.copy())?;
                 let mut tools = orchard.programs.of(&orchard.options.path, &attempt.copy());
                 tools.readable.push(extension.folder().canonicalize()?);
-                // Everything that gets it runs inside the sandbox.
-                tools.env.extend(mise_trust(&attempt.copy()));
+                // Everything that gets these runs inside the sandbox. mise trusts every folder there
+                // as long as `CI` is set, so they only matter to a check that takes that away.
+                tools
+                    .env
+                    .extend(mise_trust(&attempt.copy(), &attempt.scratch()));
                 let room = CheckRoom {
                     copy: attempt.copy(),
                     scratch: attempt.scratch(),

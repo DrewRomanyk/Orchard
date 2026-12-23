@@ -5,14 +5,14 @@ mod common;
 use std::{
     env, fs,
     os::unix::fs::PermissionsExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Output},
 };
 
 use common::Desk;
 use orchard_runner::{
     Adapter, Assignment, Codex, Launch, McpCommand, Name, Outcome, RunFolder, StandIn, Toolbox,
-    Tried, Where, try_programs,
+    Tried, Where, before_mise, try_programs,
 };
 
 fn assignment(desk: &Desk) -> Assignment {
@@ -171,6 +171,31 @@ fn the_usual_programs_run_in_the_sandbox_of_codex() {
     let launch = codex.inside(&assignment, "/bin/sh".as_ref(), &args);
     let output = start(launch.unwrap().unwrap());
     assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+}
+
+/// By hand like the one above, and it needs mise with the tools of this repository. The words are
+/// those of a worker's brief. `mise exec` fails if it cannot save that it trusts the folder.
+#[test]
+#[ignore = "needs Codex and mise"]
+fn mise_runs_the_projects_tools_in_the_sandbox_of_codex() {
+    let desk = Desk::new();
+    let settings = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mise.toml");
+    fs::copy(settings, desk.folder.join("mise.toml")).unwrap();
+    let codex = Codex::installed(&env::var("PATH").unwrap());
+    let assignment = assignment(&desk);
+    let run = |before: &str| {
+        let script = format!(
+            "test -z \"$CI\" && {before} mise exec -- sh -c \
+             'node --version && cargo --version && uv --version && pnpm --version'"
+        );
+        let launch = codex.inside(&assignment, "/bin/sh".as_ref(), &["-c".into(), script]);
+        start(launch.unwrap().unwrap())
+    };
+    let without = run("");
+    assert!(!without.status.success(), "nobody needs the words any more");
+    let output = run(&before_mise(&desk.folder, &assignment.scratch).unwrap());
+    assert!(output.status.success(), "{output:?}");
+    println!("{output:?}");
 }
 
 /// By hand like the one above. A command that could write `link` there could sign in as the owner.

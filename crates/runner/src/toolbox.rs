@@ -22,8 +22,18 @@ use crate::{
 /// How long one program may take to say its version.
 const PATIENCE: Duration = Duration::from_secs(10);
 
-/// Where mise looks for a project's settings. It reads others too, but a project has one of these.
+/// Where a project pins versions for mise. The others in [`MISE_ASKS`] are rare for that.
 const MISE: [&str; 3] = ["mise.toml", ".mise.toml", ".config/mise.toml"];
+/// More settings that mise uses only in a folder that it trusts. One in a folder below, or in
+/// `conf.d`, is not looked for.
+const MISE_ASKS: [&str; 6] = [
+    "mise.local.toml",
+    ".mise.local.toml",
+    "mise/config.toml",
+    ".mise/config.toml",
+    ".config/mise/config.toml",
+    ".config/mise/config.local.toml",
+];
 
 /// The programs that the commands of workers and checks find.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,16 +102,38 @@ impl Toolbox {
     }
 }
 
-/// The variable that lets mise use the settings in this folder without asking, if the project has
+/// The variables that let mise use the settings in this folder without asking, if the project has
 /// any. Only for commands inside a sandbox: mise then runs what these settings say, and a worker
-/// may have written them. So it is no part of [`Toolbox::env`], which the agent tool gets too, and
-/// that runs outside its sandbox. Nothing is written into mise's own list of trusted folders.
-pub fn mise_trust(project: &Path) -> Option<(String, String)> {
-    let uses_mise = MISE
-        .iter()
-        .any(|name| project_file(project, name).is_some());
-    let folder = project.to_str().filter(|_| uses_mise)?;
-    Some(("MISE_TRUSTED_CONFIG_PATHS".into(), folder.into()))
+/// may have written them. So they are no part of [`Toolbox::env`], which the agent tool gets too,
+/// and that runs outside its sandbox.
+///
+/// `mise exec` and `mise run` also save the trust, and fail if they cannot. The second variable
+/// sends that into `scratch`, so nothing reaches the owner's own list of trusted folders.
+pub fn mise_trust(project: &Path, scratch: &Path) -> Vec<(String, String)> {
+    let mut names = MISE.iter().chain(&MISE_ASKS);
+    if !names.any(|name| project_file(project, name).is_some()) {
+        return vec![];
+    }
+    // mise takes a colon for the start of another folder.
+    let folder = project.to_str().filter(|folder| !folder.contains(':'));
+    let (Some(folder), Some(scratch)) = (folder, scratch.to_str()) else {
+        return vec![];
+    };
+    vec![
+        ("MISE_TRUSTED_CONFIG_PATHS".into(), folder.into()),
+        ("MISE_STATE_DIR".into(), format!("{scratch}/mise")),
+    ]
+}
+
+/// The same for the start of a command in a shell. `None` if the project does not need it.
+pub fn before_mise(project: &Path, scratch: &Path) -> Option<String> {
+    let set = mise_trust(project, scratch);
+    let set = set.iter().map(|(name, value)| {
+        let value = value.replace('\'', r"'\''");
+        format!("{name}='{value}'")
+    });
+    let set: Vec<_> = set.collect();
+    (!set.is_empty()).then(|| set.join(" "))
 }
 
 /// Where Rust's tools really are if not in their usual place, as in Rust's own container or
@@ -547,11 +579,20 @@ mod tests {
         assert_eq!(toolbox.env, [("RUSTUP_TOOLCHAIN".into(), "1.95.0".into())]);
         assert_eq!(toolbox.missing, ["uv 9", "go 1.2"]);
         // The agent tool gets `env` outside its sandbox, where nobody may trust a worker's file.
-        let folder = project.path().to_str().unwrap();
-        let trust = ("MISE_TRUSTED_CONFIG_PATHS".into(), folder.into());
-        assert_eq!(mise_trust(project.path()), Some(trust));
-        fs::remove_file(project.path().join("mise.toml")).unwrap();
-        assert_eq!(mise_trust(project.path()), None);
+        let (folder, scratch) = (project.path(), Path::new("/it's"));
+        let trust = format!(
+            "MISE_TRUSTED_CONFIG_PATHS='{}' MISE_STATE_DIR='/it'\\''s/mise'",
+            folder.display()
+        );
+        assert_eq!(before_mise(folder, scratch), Some(trust));
+        fs::remove_file(folder.join("mise.toml")).unwrap();
+        assert_eq!(before_mise(folder, scratch), None);
+        let two = folder.join("a:b/.mise");
+        fs::create_dir_all(&two).unwrap();
+        fs::write(two.join("config.toml"), "").unwrap();
+        assert_eq!(before_mise(two.parent().unwrap(), scratch), None);
+        fs::rename(folder.join("a:b"), folder.join("ab")).unwrap();
+        assert!(before_mise(&folder.join("ab"), scratch).is_some());
     }
 
     /// The agent tool itself looks for programs on this path, outside every sandbox.
