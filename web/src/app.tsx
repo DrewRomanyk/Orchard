@@ -1,11 +1,10 @@
-import { Outlet, useRouterState } from "@tanstack/react-router";
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Host } from "./api/host.ts";
 import { read } from "./api/paths.ts";
 import { SignIn } from "./screens/SignIn.tsx";
 import { Inert } from "./text/Text.tsx";
 import { Place } from "./ui/parts.tsx";
-import { href, NEEDS_YOU } from "./ui/route.ts";
+import { href, NEEDS_YOU, usePlace } from "./ui/route.ts";
 import { FRAME, Troubles } from "./ui/trouble.ts";
 import { HostContext, VoiceContext, useDemo, useHost, useRead, useStatus, type Voice } from "./ui/use.ts";
 import { clock } from "./ui/words.ts";
@@ -33,15 +32,16 @@ function Gate({ pages }: { pages: ReactNode }) {
 }
 
 /** What stands around every page. */
-export function Shell() {
+export function Shell({ children }: { children: ReactNode }) {
   const [said, setSaid] = useState({ text: "", n: 0 });
   const voice = useMemo<Voice>(() => ({ say: (text) => setSaid((last) => ({ text, n: last.n + 1 })), troubles: new Troubles() }), []);
   const host = useHost();
   const { phase } = useStatus();
-  const place = useRouterState({ select: (state) => (state.resolvedLocation ?? state.location).pathname });
+  const { path } = usePlace();
+  const place = path.join("/");
   const inbox = useRead(read.inbox).value;
   const needs = inbox?.items.filter((item) => item.section === "needs_you").length;
-  const at = place.split("/")[1] || "needs-you";
+  const at = path[0] ?? "needs-you";
   useEffect(() => () => voice.troubles.set(undefined), [place, voice]);
   const here = (names: string[]) => (names.includes(at) ? "page" : undefined);
 
@@ -70,7 +70,7 @@ export function Shell() {
         <div className="stage">
           <Offline />
           <Demo />
-          <main id="main" tabIndex={-1}><Outlet /></main>
+          <main id="main" tabIndex={-1}>{children}</main>
         </div>
       </div>
       <div className="warning"><Place id={FRAME} /></div>
