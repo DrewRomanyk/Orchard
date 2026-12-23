@@ -34,10 +34,10 @@ Counted without a network, each test file in a container of its own:
 |---|---|---|---|
 | At first | Podman, Debian 12, git 2.39 | 373 | 99 |
 | Agents start | Podman, Debian 13, git 2.47 | 426 | 52 |
-| Checks run | The same | 532 | 0 |
-| Checks run | Virtual machine, Ubuntu 24.04.5 with AppArmor's restriction, git 2.43 | 532 | 0 |
+| Checks run | The same | 572 | 0 |
+| Checks run | Virtual machine, Ubuntu 24.04.5 with AppArmor's restriction, git 2.43 | 571 | 1 |
 
-In the virtual machine three tests that do not need a check failed at first, because it was slow or its `/tmp` was in memory. They passed when run again. The 52 from before all needed a check to run. There are more tests now, because those of the sandbox and of checks run on both systems, and Linux has some of its own.
+The one in the virtual machine is `it_dies_again_and_again_at_any_moment`. It expects a Host to die more than five times before a task is done, and there the task was done sooner. Everything it looks at afterwards was right. The 52 from before all needed a check to run. There are more tests now, because those of the sandbox and of checks run on both systems, and Linux has some of its own.
 
 **Why bubblewrap**
 
@@ -59,12 +59,12 @@ Orchard does not fall back to Landlock, because it cannot keep all the promises.
 |---|---|---|
 | Kernel | Fedora's, SELinux on | Ubuntu's 6.8, AppArmor's restriction on |
 | Process list | The container's. Its own only with two protections of the container off. | Its own |
-| Attacks on each promise | All refused, except that command lines can be read | All refused |
-| Removing each protection once | Its test fails | Tried for the one that only matters with AppArmor: a leash that is ended by force takes its check with it. Its tests fail there. |
+| Attacks on each promise | All refused, except that command lines, sockets and mounts can be listed | All refused |
+| Removing each protection once | Its test fails. For `bpf`, `perf_event_open` and `userfaultfd` only the unit test does, because Podman's own filter gives the same answer. | Tried for the links, the leash that is gone and the calls that a container hides. Their tests fail there. |
 | Memory of a crashed check | Its limit was looked at | The kernel's log says that nothing was collected. With a limit of 0, Ubuntu's collector started. |
 | Processor | ARM | ARM |
 
-**Nothing ran on an Intel or AMD processor.** The runner compiles for them, and the numbers of the system calls were compared with the `libc` package. `scripts/try-linux-sandbox.sh` attacks the same room on any computer and changes nothing.
+**Nothing ran on an Intel or AMD processor.** The runner compiles for them, and the numbers of the system calls were compared with the `libc` package. `scripts/try-linux-sandbox.sh` attacks the same room on any computer, connects to nothing outside and changes nothing.
 
 **What was wrong, besides the sandbox**
 
