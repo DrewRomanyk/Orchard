@@ -166,7 +166,7 @@ The owner wants T3 Code to run the agents soon. So the Lead moved a run through 
 | d | The Host loads plugins and offers their accounts, which the owner confirms. It makes each plugin's folder for good, and the owner can start its sign-in from the page. It asks the folder with the program again before each call, and keeps workers from writing there. It still starts no run. | a |
 | e | The Host starts such a run and follows it, with the time limit of a built-in one. A product may wait for good for something that the agent left running, and the owner sees what it waits for. First whole run, with the fake. | c, d |
 | f | The owner can accept a risk with a tap | c |
-| g | The plugin for T3 Code | a |
+| g | [The plugin for T3 Code](../../runners/t3-code/README.md). **Written,** tried with a stand-in agent only. | a |
 
 For a while there are two ways to follow a run. But each question has one place that answers it for both:
 
