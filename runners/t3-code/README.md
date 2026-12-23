@@ -13,15 +13,18 @@ It is Node 22.13 or newer without packages, like the [extensions](../../extensio
 | `go` | Sends the message into that thread, once |
 | `look` | Reads the thread. Before it says `over`, it archives the thread and looks again. |
 | `answer` | Answers one open question with one of its options |
-| `stop` | Archives the thread and all others in the project, ends programs that are left, and says `detached`. Of a run that never started it deletes the project and says `nothing`. |
+| `stop` | Archives all threads of the project, helpers first, ends programs that are left, and says `detached`. Of a run that never started it deletes the project and says `nothing`. |
+
+**When in doubt, it leaves a program, thread or project alone** and says `unknown` or `detached`. The owner's own threads live in the same T3 Code. So a list with a thread of another project, or an answer in a form that the plugin does not know, stops it before it touches anything.
 
 - **One project for each run,** because T3 Code works only in a project's own folder and gives tools to a whole project. It goes when the folder with the run's notes was deleted.
 - **A folder that is only out of sight costs nothing.** The plugin acts only if the folder's parent is still the same one and can be read. So Orchard has to leave the parent in place when it deletes the notes. A thread that is still open is closed first, and its project goes at a later `describe`.
+- **The run's project belongs to the run.** A thread that you start there yourself ends with it.
 - **Only this run's thread gets the tools.** A line of shell compares `T3CODE_THREAD_ID` before it starts them. T3 Code's settings hold the path of the token's file, never the token.
 - **An archived thread is closed for good.** It takes no message, also none that is still on its way, and T3 Code does not go on with it after a restart.
 - **T3 Code may go on by itself** with a run that is not over, after a restart, a limit, or when a helper of the agent is done. It stays the same run with the same turn, and the log says so. While T3 Code waits for a helper or a command in the background, the run is `working`, also if the agent stopped talking. The log names the helper.
 - **A stop is no success while T3 Code is away.** Orchard asks again. A `look` that finds a stopped run still open closes it too.
-- **Programs that are left** are found by `T3CODE_THREAD_ID` in their environment, and ended. macOS hides the environment of its own programs, such as `sh` and `sleep`. So once `go` began, the answer is `detached` and never `nothing`.
+- **Programs that are left** are found by the entry `T3CODE_THREAD_ID` in their environment, and ended. A program that only mentions the thread stays, and so does T3 Code itself. On a Mac the system's own Perl reads that entry, because Node cannot. macOS hides the environment of its own programs, such as `sh` and `sleep`. So once `go` began, the answer is `detached` and never `nothing`.
 
 ## Before the first real run
 
@@ -32,7 +35,7 @@ It is Node 22.13 or newer without packages, like the [extensions](../../extensio
    ORCHARD_PLUGIN_DATA=<folder> node --disable-warning=ExperimentalWarning runners/t3-code/sign-in.mjs
    ```
 
-   The sign-in reaches every project and thread in T3 Code and lasts 30 days. To take it back, end the session "Orchard" in the settings of T3 Code. A new one harms no run that is under way.
+   A sign-in that may only read is not kept. The sign-in reaches every project and thread in T3 Code and lasts 30 days. To take it back, end the session "Orchard" in the settings of T3 Code. A new one harms no run that is under way.
 3. Confirm the account in Orchard. The agent has full access to the computer. T3 Code has no weaker mode in which a run could go on without its app.
 
 "Continue threads after restarts" can stay on.
@@ -46,15 +49,16 @@ It is Node 22.13 or newer without packages, like the [extensions](../../extensio
 
 ## Tests
 
-They start a second copy of T3 Code with data and a port of its own, and never reach the owner's. `T3_PROGRAM` names the program if it is not `~/.t3/bin/t3`.
+The first two start a second copy of T3 Code with data and a port of its own, and never reach the owner's. The other two need no T3 Code: `answers.py` puts a stand-in for its answers in its place. `T3_PROGRAM` names the program if it is not `~/.t3/bin/t3`.
 
 ```sh
 ORCHARD_RUNNER_BENCH=runners/t3-code/trial/bench.py mise exec -- uv run --python 3.13.12 --locked scripts/check-contracts.py RunnerCases
 mise exec -- uv run --python 3.13.12 --with jsonschema runners/t3-code/trial/cases.py
+mise exec -- uv run --python 3.13.12 --with jsonschema runners/t3-code/trial/answers.py
 mise exec -- node --disable-warning=ExperimentalWarning --test runners/t3-code/trial/log.test.mjs
 ```
 
-The full check of this repository does not run them, because they need T3 Code. Five cases of the contract are skipped:
+The full check of this repository does not run them, because most need T3 Code. Five cases of the contract are skipped:
 
 | Case | Why |
 |---|---|

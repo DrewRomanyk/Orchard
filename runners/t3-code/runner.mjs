@@ -74,9 +74,7 @@ class Runner {
   t3(expected) {
     const { token, installation: signedIn, why } = this.lasting.signIn();
     if (why) throw new SignedOut(why);
-    const here = installation();
-    if (!here) throw new SignedOut("T3 Code does not say which installation this is.");
-    if (signedIn !== here || (expected && expected !== signedIn)) {
+    if (signedIn !== installation() || (expected && expected !== signedIn)) {
       throw new SignedOut("This is another T3 Code than the one that Orchard is signed in to.");
     }
     this.connection ??= new T3(token);
@@ -380,22 +378,25 @@ class Runner {
   /** Closes every thread of the run, after which T3 Code can never go on with one. Returns them.
    *
    * Helpers go first. T3 Code closes no thread while a helper of it works, and wakes its agent
-   * when that one is done, so all of them are looked at again until none is open. */
+   * when that one is done, so all of them are looked at again until none is open. Asking an agent
+   * to stop would only make T3 Code wait until it agrees. */
   async finish(t3, file, notes, now) {
     if (now && !now.archived) this.remember(file, notes, now);
     const threads = new Set(notes.helpers);
     for (const until = Date.now() + ENDS_WITHIN; ;) {
       const all = notes.project ? await t3.threads(notes.project) : [];
-      const open = all.map((one) => one.threadId).filter((one) => one !== notes.thread);
-      if (open.some((one) => !threads.has(one))) {
-        for (const threadId of open) threads.add(threadId);
+      const helpers = all.map((one) => one.threadId).filter((one) => one !== notes.thread);
+      if (helpers.some((one) => !threads.has(one))) {
+        for (const threadId of helpers) threads.add(threadId);
         file.add(notes, { helpers: [...threads] });
       }
       const own = notes.thread && await this.see(t3, notes);
-      if (own && !own.archived) open.push(notes.thread);
-      if (!open.length) break;
+      if (!helpers.length && (!own || own.archived)) break;
       let refused = null;
-      for (const threadId of open) refused = await this.shut(t3, threadId) ?? refused;
+      for (const threadId of helpers.length ? helpers : [notes.thread]) {
+        refused = await this.archive(t3, threadId) ?? refused;
+        if (!refused) await this.ended(t3, { thread: threadId });
+      }
       // An agent could start new ones faster than they end.
       if (Date.now() > until) throw refused ?? new Away("The agent's own threads do not end.");
       if (refused) await sleep(100);
@@ -412,18 +413,6 @@ class Runner {
       if (!now?.archived || !now.last || !isOpen(now.last)) return now;
       if (Date.now() > until) throw new Away("T3 Code is still ending the agent.");
     }
-  }
-
-  /** Null if it is closed. If T3 Code refuses, what works in it has to end first. */
-  async shut(t3, threadId) {
-    const refused = await this.archive(t3, threadId);
-    if (!refused) return null;
-    try {
-      await t3.call("t3_thread_interrupt", { threadId, stop: true });
-    } catch (error) {
-      if (!(error instanceof Declined)) throw error;
-    }
-    return refused;
   }
 
   /** Somebody else may have been faster, so a refusal means nothing by itself. */
@@ -580,7 +569,7 @@ class Runner {
     const project = await this.find(t3, made);
     if (project) {
       const open = await t3.threads(project.id);
-      for (const { threadId } of open) await this.shut(t3, threadId);
+      for (const { threadId } of open) await this.archive(t3, threadId);
       const now = made.thread && !open.length ? await this.see(t3, made) : null;
       if (open.length || (now && (!now.archived || (now.last && isOpen(now.last))))) return;
       await t3.call("t3_project_delete", { projectId: project.id, force: true });

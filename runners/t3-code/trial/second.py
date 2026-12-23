@@ -100,11 +100,12 @@ class Second:
         self.end()
         shutil.rmtree(self.home, ignore_errors=True)
 
-    def sign_in(self, folder):
+    def sign_in(self, folder, access="full-access"):
         """The owner's step, with a code of the second copy in place of the owner's click."""
         program = subprocess.Popen(
             ["node", "--disable-warning=ExperimentalWarning", PLUGIN / "sign-in.mjs"],
-            env={**self.env(), "ORCHARD_PLUGIN_DATA": str(folder)}, stdout=subprocess.PIPE, text=True,
+            env={**self.env(), "ORCHARD_PLUGIN_DATA": str(folder)}, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True,
         )
         page = next(line for line in program.stdout if line.startswith("http"))
         wanted = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(page.strip()).query))
@@ -114,16 +115,25 @@ class Second:
         ).stdout
         told = json.loads(made[made.index("{"):])
         code = told.get("credential") or told.get("token") or told.get("code")
-        decision = {"_tag": "pairing-code", "access": "full-access", "code": code}
+        decision = {"_tag": "pairing-code", "access": access, "code": code}
         answer, _ = post(
             f"{self.origin}/oauth/mcp/decision", {"authorization": wanted, "decision": decision},
             origin=self.origin,
         )
-        with urllib.request.urlopen(json.loads(answer)["redirectTo"], timeout=10):
-            pass
+        with urllib.request.urlopen(json.loads(answer)["redirectTo"], timeout=20) as page:
+            shown = page.read().decode()
         rest = program.communicate(timeout=20)[0]
-        assert program.returncode == 0 and re.search(r"signed in for \d+ days", rest), rest
+        if program.returncode:
+            return shown, rest
+        assert "is signed in" in shown and re.search(r"signed in for \d+ days", rest), rest
         return folder / "sign-in.json"
+
+    def projects(self):
+        found, cursor = [], 0
+        while cursor is not None:
+            told = self.call("t3_project_list", limit=100, cursor=cursor)
+            found, cursor = [*found, *told["projects"]], told["nextCursor"]
+        return found
 
     def call(self, tool, **arguments):
         """As a client of its own. What T3 Code refuses comes back as None."""

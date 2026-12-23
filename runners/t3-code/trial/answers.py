@@ -1,0 +1,302 @@
+"""What the plugin makes of answers that the real T3 Code does not give today, and which programs it
+ends. No T3 Code is needed. When in doubt it has to leave everything alone and say so.
+
+mise exec -- uv run --python 3.13.12 --with jsonschema runners/t3-code/trial/answers.py
+"""
+import copy
+import json
+import os
+import shutil
+import subprocess
+import sys
+import unittest
+
+from fake import PLUGIN, Fake, Refused
+
+LONG, ODD = "\x01😀" * 30_000, "Co\ndex\x00 \u2028" + "x" * 400
+
+
+def refuse(code, message="Not now."):
+    def answer(*_):
+        raise Refused(code, message)
+    return answer
+
+
+def item(position, **more):
+    return {
+        "position": position, "type": "command_execution", "itemId": f"item-{position}",
+        "runId": None, "status": "completed", "title": None, "text": None, "commandInput": None,
+        "textTruncated": False, **more,
+    }
+
+
+class Answers(unittest.TestCase):
+    def setUp(self):
+        self.t3 = Fake(self)
+
+    # Models and effort.
+
+    def test_each_tool_gets_the_model_and_the_effort_under_its_own_name(self):
+        for driver, model, effort in (
+            ("codex", "gpt-one", "reasoningEffort"), ("antigravity", "gemini-one", "thought_level"),
+        ):
+            with self.subTest(driver=driver):
+                self.t3 = Fake(self)
+                self.assertEqual(self.t3.prepare(driver, model, "high")["is"], "prepared")
+                (wanted,) = [more for tool, more in self.t3.called if tool == "t3_thread_launch"]
+                self.assertEqual(wanted["modelSelection"], {
+                    "instanceId": driver, "model": model, "options": {effort: "high"},
+                })
+                self.assertNotIn("message", wanted)
+
+    def test_what_a_model_does_not_have_is_refused_before_anything_is_made(self):
+        for model, effort in (("gpt-one", "highest"), ("gpt-two", "low"), ("gpt-none", None)):
+            self.assertEqual(self.t3.prepare("codex", model, effort)["is"], "refused")
+        self.assertEqual(self.t3.acts(), [])
+
+    # Whose thread and project it is.
+
+    def test_threads_of_another_project_stop_everything(self):
+        thread = self.t3.begin()
+        own = {"threadId": "the-owners", "projectId": "the-owners-project", "latestRunId": None}
+        before = self.t3.acts()
+
+        def careless(_, usual):
+            told = usual()
+            return {**told, "threads": [*told["threads"], own]}
+        self.t3.instead["t3_thread_list"] = careless
+        told = self.t3.ask("stop")
+        self.assertEqual((told["left"], told["because"]), ("unknown", "other"))
+        self.t3.ask("describe")
+        self.assertEqual((self.t3.acts(), thread["archived"]), (before, False))
+
+    def test_a_thread_that_was_not_asked_for_is_not_believed(self):
+        self.t3.begin("completed")
+        self.t3.instead["t3_thread_read"] = lambda _, usual: {
+            **(told := usual()), "thread": {**told["thread"], "threadId": "another"},
+        }
+        before = self.t3.acts()
+        self.assertEqual(self.t3.look()["is"], "unseen")
+        self.assertEqual(self.t3.ask("stop")["left"], "unknown")
+        self.assertEqual(self.t3.acts(), before)
+
+    def test_every_page_is_read(self):
+        others = [
+            {"id": f"other-{number}", "title": "Other", "workspaceRoot": f"/other/{number}"}
+            for number in range(250)
+        ]
+        self.t3.projects = copy.deepcopy(others)
+        thread = self.t3.begin()
+        for _ in range(120):
+            helper = self.t3.t3_thread_launch(thread["projectId"])
+            self.t3.run(self.t3.thread(helper["threadId"]), "running")
+        self.assertEqual(self.t3.ask("stop")["because"], "detached")
+        self.assertTrue(all(one["archived"] for one in self.t3.threads))
+        # A prepare that died between making the project and noting it finds it again.
+        notes = self.t3.files / "notes.json"
+        noted = json.loads(notes.read_text())
+        kept = {name: noted[name] for name in ("run", "demands", "installation")}
+        notes.write_text(json.dumps(kept))
+        self.assertEqual(self.t3.ask("prepare", **{
+            name: value for name, value in kept["demands"].items() if name not in ("call", "run", "files")
+        })["is"], "prepared")
+        self.assertEqual(json.loads(notes.read_text())["project"], thread["projectId"])
+        # And one whose run is settled goes, wherever it is in the list.
+        self.t3.projects.reverse()
+        for one in self.t3.threads:
+            one["archived"] = True
+        shutil.rmtree(self.t3.files)
+        self.t3.ask("describe")
+        self.assertEqual(sorted(one["id"] for one in self.t3.projects), sorted(one["id"] for one in others))
+
+    def test_a_list_that_never_ends_or_moves_is_no_answer(self):
+        self.t3.begin()
+        before = self.t3.acts()
+        for pages in ({"nextCursor": 0}, {"nextCursor": -1}, {}):
+            with self.subTest(pages=pages):
+                self.t3.instead["t3_thread_list"] = lambda *_, pages=pages: {"threads": [], **pages}
+                self.assertEqual(self.t3.ask("stop")["left"], "unknown")
+        self.assertEqual(self.t3.acts(), before)
+
+    # Closing.
+
+    def test_a_refused_closing_is_no_work(self):
+        thread = self.t3.begin("completed")
+        self.t3.instead["t3_thread_organize"] = refuse("capability_denied", "Read-only access.")
+        told = self.t3.look()
+        self.assertEqual(told["is"], "unseen")
+        self.assertIn("Read-only access.", told["why"])
+        thread["more"] = {"pendingBackgroundTasks": [{"kind": "subagent"}]}
+        self.assertEqual(self.t3.look()["state"]["is"], "working")
+        thread["more"] = {}
+        del self.t3.instead["t3_thread_organize"]
+        self.assertEqual(self.t3.look()["state"]["is"], "over")
+
+    def test_the_turn_stays_the_same_after_more_than_fifty_runs(self):
+        thread = self.t3.begin()
+        turn = self.t3.look()["state"]["turn"]
+        for _ in range(60):
+            thread["runs"][-1]["status"] = "completed"
+            self.t3.run(thread, "running")
+        self.assertEqual(self.t3.look()["state"], {"is": "working", "turn": turn})
+        thread["runs"][-1]["status"] = "completed"
+        self.assertEqual(self.t3.look()["state"]["turn"], turn)
+
+    def test_a_turn_that_nobody_saw_in_time_is_unknown(self):
+        thread = self.t3.begin()
+        for _ in range(60):
+            self.t3.run(thread, "running")
+        self.assertIsNone(self.t3.look()["state"]["turn"])
+
+    def test_a_start_that_was_refused_for_sure_can_be_tried_again(self):
+        self.t3.prepare()
+        self.t3.instead["t3_thread_send"] = refuse("busy")
+        self.assertEqual(self.t3.ask("go")["is"], "refused")
+        self.assertEqual(self.t3.look()["state"], {"is": "prepared"})
+        del self.t3.instead["t3_thread_send"]
+        self.assertEqual(self.t3.ask("go")["is"], "started")
+        self.assertEqual(self.t3.ask("go")["is"], "refused")
+        self.assertEqual(len(self.t3.threads[0]["runs"]), 1)
+
+    # Text and shapes.
+
+    def test_names_that_do_not_fit_are_made_to_fit(self):
+        self.t3.account("codex", "chatgpt", displayName=ODD, version=ODD)
+        self.t3.account("antigravity", "oauth-personal", displayName=" ", version=7, auth=None)
+        names = [one["name"] for one in self.t3.ask("describe")["accounts"]]
+        self.assertEqual(len(names), 2)
+        self.t3.account("codex", "chatgpt")
+        thread = self.t3.begin()
+        for model in (ODD, "", " ", "gpt\n5", 5, None, {}):
+            thread["runs"][-1]["executedModel"] = model
+            self.assertEqual(self.t3.look()["state"]["is"], "working")
+
+    def test_long_text_is_cut_and_no_answer_has_too_many_lines(self):
+        thread = self.t3.begin()
+        thread["items"] = [item(at, commandInput=LONG if at % 2 else "ls") for at in range(300)]
+        place, places = None, set()
+        while place not in places:
+            places.add(place)
+            told = self.t3.look(place)
+            self.assertLessEqual(len(told["lines"]), 200)
+            place = told["next"]
+        self.assertEqual(place, "299")
+
+    def test_what_it_asks_always_fits_into_one_line(self):
+        thread = self.t3.begin()
+        thread["more"] = {
+            "pendingRequestCount": 60,
+            "pendingQuestionRequestIds": [f"request-{number}" for number in range(60)],
+        }
+        for size in (800, 4000):
+            self.t3.instead["t3_pending_request"] = lambda *_, size=size: {"questions": [{
+                "id": "q", "question": "\x01" * 100 + "?",
+                "options": [{"label": f"{number}" + "\x01😀" * size} for number in range(20)],
+            }]}
+            state = self.t3.look()["state"]
+            self.assertEqual((state["is"], len(state["on"])), ("waiting", 50))
+
+    def test_an_unknown_shape_is_never_taken_for_an_answer(self):
+        thread = self.t3.begin("completed")
+        good = self.t3.t3_thread_read(thread["threadId"], 100, 50)
+        bad = [
+            None, [], "text", 5, {}, {**good, "recentRuns": None}, {**good, "items": {}},
+            {**good, "thread": None}, {**good, "thread": {**good["thread"], "archived": None}},
+            {**good, "items": [item("1")]}, {**good, "items": [item(1, text=5)]},
+            {**good, "recentRuns": [{**good["recentRuns"][0], "runId": ODD}]},
+            {**good, "recentRuns": [{**good["recentRuns"][0], "status": None}]},
+        ]
+        before = self.t3.acts()
+        for told in bad:
+            with self.subTest(told=str(told)[:200]):
+                self.t3.instead["t3_thread_read"] = lambda *_, told=told: told
+                self.assertEqual(self.t3.look()["is"], "unseen")
+                self.assertEqual(self.t3.ask("stop")["left"], "unknown")
+        self.assertEqual(self.t3.acts(), before)
+        for tool in ("orchestrator_capabilities", "t3_project_list"):
+            with self.subTest(tool=tool):
+                self.t3 = Fake(self)
+                accounts = self.t3.ask("describe")["accounts"]
+                self.t3.instead[tool] = lambda *_: {"else": 1}
+                self.assertEqual(self.t3.prepare()["is"], "unknown")
+                self.assertEqual(len(accounts), 2)
+
+    def test_more_than_it_takes_is_no_answer(self):
+        self.t3.begin("completed")
+        self.t3.instead["t3_thread_read"] = lambda *_: {"text": "x" * (65 * 1024 * 1024)}
+        self.assertEqual(self.t3.look()["is"], "unseen")
+
+    # The files.
+
+    def test_without_the_name_of_the_installation_no_sign_in_counts(self):
+        (self.t3.home / "userdata/environment-id").unlink()
+        for name in (None, "", "here"):
+            self.t3.write("data/sign-in.json", {"token": "secret", "installation": name})
+            for account in self.t3.ask("describe")["accounts"]:
+                self.assertEqual(account["ready"]["is"], "no")
+        self.assertEqual(self.t3.called, [])
+
+    def test_a_broken_file_stops_only_what_it_is_about(self):
+        for broken in ("{", "null", "[]", "5", '{"files": 5}'):
+            self.t3.write("data/projects/broken.json", broken)
+            self.assertEqual(self.t3.ask("describe")["accounts"][0]["ready"], {"is": "yes"})
+        for broken in ("{", "null", "[]", '{"token": ""}', '{"installation": "here"}'):
+            self.t3.write("data/sign-in.json", broken)
+            self.assertEqual(self.t3.ask("describe")["accounts"][0]["ready"]["is"], "no")
+
+    def test_a_note_never_keeps_the_rights_of_an_older_file(self):
+        note = self.t3.files / "note"
+        left = note.with_name("note.new")
+        left.write_text("")
+        left.chmod(0o644)
+        self.node(f'import {{ save }} from "{(PLUGIN / "notes.mjs").as_uri()}"; save("{note}", 1)')
+        self.assertEqual((note.read_text(), note.stat().st_mode & 0o777), ("1", 0o600))
+
+    # Which programs end.
+
+    def sleeper(self, *args, **env):
+        path = {"PATH": os.environ["PATH"]}
+        words = [sys.executable, "-c", "import time; print(flush=True); time.sleep(60)", *args]
+        program = subprocess.Popen(words, env={**path, **env}, stdout=subprocess.PIPE)
+        self.addCleanup(program.stdout.close)
+        self.addCleanup(program.wait)
+        self.addCleanup(program.kill)
+        program.stdout.readline()
+        return program
+
+    def node(self, words, **env):
+        return subprocess.run(
+            ["node", "--input-type=module", "-e", words], capture_output=True, text=True,
+            env={"PATH": os.environ["PATH"], **env}, check=True,
+        ).stdout
+
+    def end(self, thread, server=0, **env):
+        return json.loads(self.node(
+            f'import {{ end }} from "{(PLUGIN / "leftovers.mjs").as_uri()}";'
+            f'console.log(JSON.stringify(await end(["{thread}"], {server})))', **env,
+        ))
+
+    def test_only_a_real_entry_of_the_environment_makes_a_program_ours(self):
+        name = "thread-that-ends"
+        mark = f"T3CODE_THREAD_ID={name}"
+        others = [
+            self.sleeper(mark), self.sleeper("", mark, ""), self.sleeper(OTHER=f"a {mark} b"),
+            self.sleeper(OTHER=f"a\n{mark}"), self.sleeper(MY_T3CODE_THREAD_ID=name),
+            self.sleeper(T3CODE_THREAD_ID=f"{name}-too"), self.sleeper(T3CODE_THREAD_ID=""),
+        ]
+        ours = [self.sleeper(T3CODE_THREAD_ID=name), self.sleeper("", "x", T3CODE_THREAD_ID=name, A="1")]
+        self.assertEqual(self.end(name), [])
+        self.assertEqual([one.wait(5) for one in ours], [-9, -9])
+        self.assertEqual([one.poll() for one in others], [None] * len(others))
+
+    def test_it_never_ends_itself_what_it_runs_in_or_t3(self):
+        name = "thread-of-all"
+        server, other = (self.sleeper(T3CODE_THREAD_ID=name) for _ in range(2))
+        left = self.end(name, server.pid, T3CODE_THREAD_ID=name)
+        self.assertIn(server.pid, [one["pid"] for one in left])
+        self.assertTrue(all(one["spared"] for one in left))
+        self.assertEqual((len(left), server.poll(), other.wait(5)), (2, None, -9))
+
+
+if __name__ == "__main__":
+    unittest.main()

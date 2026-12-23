@@ -269,6 +269,15 @@ class Cases(unittest.TestCase):
             self.assertEqual((run.bench.threads(), run.bench.running()), ([], 0))
         self.assertEqual(max(threads), 2, "Nowhere did it die between the thread and its note")
 
+    def test_a_sign_in_that_may_only_read_is_not_taken(self):
+        run = self.run_of("works")
+        file = run.bench.data / "sign-in.json"
+        before = file.read_text()
+        for told in run.product().sign_in(run.bench.data, access="read-only"):
+            self.assertIn('is not signed in. This sign-in may only read.', told)
+            self.assertIn("Full access", told)
+        self.assertEqual(file.read_text(), before)
+
     def test_an_old_sign_in_or_another_t3_starts_nothing(self):
         for wrong in ({"token": "old"}, {"installation": "another"}):
             with self.subTest(wrong=wrong):
@@ -352,12 +361,34 @@ class Cases(unittest.TestCase):
         run.end()
         self.stays_ended(run)
 
+    def test_a_stop_while_the_agent_waits_for_its_helper_ends_both(self):
+        for closes in ("stop", "look"):
+            with self.subTest(closes=closes):
+                run = self.run_of("hands_over").begin()
+                until(lambda run=run: run.thread()["recentRuns"][0]["status"] == "completed", 20, "it")
+                helper = run.bench.folder / "helper-0"
+                until(lambda helper=helper: run.bench.noted("start", folder=helper), 20, "the helper")
+                if closes == "look":
+                    run.bench.cut()
+                    self.assertEqual(run.ask("stop")["because"], "unreachable")
+                    run.bench.mend()
+                    run.until("over")
+                else:
+                    run.end()
+                # T3 Code wakes the agent once more, and it can be done before the thread closes.
+                newest = run.thread()["recentRuns"][0]
+                woken = (newest["ordinal"], newest["status"]) == (2, "completed")
+                end = {"is": "completed" if woken else "interrupted"}
+                self.assertEqual(run.look()["state"]["end"], end)
+                self.assertEqual(run.bench.threads(), [])
+                self.assertEqual(run.bench.alive(run.bench.noted("start", folder=helper)), 0)
+                self.stays_ended(run)
+
     # A run that never started.
 
     def projects(self, run):
         folder = run.demands["place"]["folder"]
-        told = run.product().call("t3_project_list")["projects"]
-        return [one for one in told if one["workspaceRoot"] == folder]
+        return [one for one in run.product().projects() if one["workspaceRoot"] == folder]
 
     def test_nothing_is_left_of_a_run_that_never_started(self):
         run = self.run_of("works")
@@ -503,9 +534,13 @@ class Cases(unittest.TestCase):
         run = self.run_of("finishes").begin()
         run.until("over")
         run.end()
-        folders = lambda: [  # noqa: E731
-            one["workspaceRoot"] for one in run.product().call("t3_project_list")["projects"]
-        ]
+        for number in range(25):  # T3 Code shows only twenty at once.
+            other = run.bench.folder / f"project-{number}"
+            other.mkdir()
+            run.product().call("t3_project_create", title="Another", workspaceRoot=str(other))
+        folders = lambda: sorted(  # noqa: E731
+            one["workspaceRoot"] for one in run.product().projects()
+        )
         folder = run.demands["place"]["folder"]
         run.ask("describe", run=None)
         self.assertIn(folder, folders())
@@ -522,9 +557,7 @@ class Cases(unittest.TestCase):
         own = run.product().call("t3_project_create", title="The owner's", workspaceRoot=folder)
         self.assertEqual(run.prepare()["is"], "refused")
         run.ask("stop")
-        self.assertIn(own["id"], [
-            one["id"] for one in run.product().call("t3_project_list")["projects"]
-        ])
+        self.assertIn(own["id"], [one["id"] for one in run.product().projects()])
 
 
 if __name__ == "__main__":
