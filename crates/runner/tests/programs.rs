@@ -184,9 +184,10 @@ fn the_sandbox_of_codex_keeps_commands_out_of_the_private_folder() {
     fs::write(assignment.private.join("serving"), "1 4777").unwrap();
     let run = |script: String| {
         let launch = codex.inside(&assignment, "/bin/sh".as_ref(), &["-c".into(), script]);
-        start(launch.unwrap().unwrap()).status.success()
+        start(launch.unwrap().unwrap())
     };
-    assert!(run("echo x > here && cat here".into()));
+    let works = run("echo x > here && cat here".into());
+    assert!(works.status.success(), "{works:?}");
     for script in [
         format!("cat '{private}/serving'"),
         format!("ls '{private}'"),
@@ -194,7 +195,10 @@ fn the_sandbox_of_codex_keeps_commands_out_of_the_private_folder() {
         format!("rm '{private}/serving'"),
         format!("mv '{private}' '{private}-2'"),
     ] {
-        assert!(!run(script.clone()), "This worked: {script}");
+        assert!(
+            !run(script.clone()).status.success(),
+            "This worked: {script}"
+        );
     }
     assert!(!assignment.private.join("link").exists());
     assert!(assignment.private.join("serving").exists());
