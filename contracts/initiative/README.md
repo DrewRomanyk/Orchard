@@ -21,7 +21,7 @@ An initiative belongs to one project. It has a name, a goal, how anybody can see
 | `completed` | The owner confirmed it, and every worker is confirmed stopped |
 
 - **Only the owner completes it.** No agent has a tool for that, and no date or number of accepted tasks does it.
-- **It asks once nothing in it is open.** Drew has not confirmed this yet. Issue 12 says that it asks when the last task is accepted, but a yes would then cancel merges that are still on their way.
+- **It asks once nothing in it is open.** Issue 12 first said that it asks when the last task is accepted. A yes would then cancel merges that are still on their way, so Drew changed this on 2026-12-22.
 - **It asks also without a comparison.** Then it says that the Lead has not compared yet. No Lead is started for it, because [decision 003](../../docs/decisions/003-dispatch.md#who-can-start-work-automatically) does not allow that.
 - **A comparison names the results it is about.** If the accepted results are not exactly those any more, it is shown as outdated.
 - **It cannot be completed while something is open.** A task is open until it is done or dropped. So one that is accepted but not merged, or whose flag is not on for everyone, is open too. The owner can tap Complete earlier and gets the warning below. A source that cannot be read opens nothing again: what was done when it was last read stays done.
