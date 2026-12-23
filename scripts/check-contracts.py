@@ -12,7 +12,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, ValidationError
 
 sys.dont_write_bytecode = True
 import bundle_rules  # noqa: E402
@@ -70,6 +70,9 @@ CAUGHT = {
     "Answers_whatever_is_open": "an_answer_belongs_to_the_question_that_was_shown_and_counts_once",
     "Just_says_it": "a_hint_answers_no_question",
     "Hangs": "each_end_says_how",
+    "Keeps_its_notes_in_its_head": "one_run_starts_once_whatever_is_repeated",
+    "Says_more_than_its_answer": "each_end_says_how",
+    "Fails_after_its_answer": "each_end_says_how",
 }
 # One mistake, and each order in which it does harm.
 OVERLAPS = [
@@ -333,8 +336,8 @@ class ContractTests(unittest.TestCase):
         plugin.validate(example)
         self.assert_strict(plugin, example, optional=())
         for case in load("runner", "refused-plugins.json"):
-            with self.subTest(why=case["why"]):
-                self.assertFalse(plugin.is_valid({**example, **case["change"]}))
+            with self.subTest(why=case["why"]), self.assertRaises((Contradiction, ValidationError)):
+                plugin.validate(read(json.dumps({**example, **case["change"]}).encode()))
 
     def test_the_example_bundle_fits(self):
         example = CONTRACTS / "bundle/example"
