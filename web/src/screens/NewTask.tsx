@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { NewTask, Project, Task, Workflow } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
@@ -18,6 +18,9 @@ interface Draft {
 
 export function NewTaskPage({ projectId }: { projectId: string }) {
   const packs = useRead(paths.read.packs);
+  // The one just picked in the form. The focus then stays there. Any other way here is a new page.
+  const picked = useRef<string>(undefined);
+  useEffect(() => { if (picked.current !== projectId) picked.current = undefined; }, [projectId]);
   return (
     <WaitPage of={useRead(paths.read.projects)} name="project">
       {(projects) => {
@@ -26,10 +29,10 @@ export function NewTaskPage({ projectId }: { projectId: string }) {
         return (
           <div className="page form">
             <p className="crumb"><a href={href(["projects", projectId])}><Inert text={project.name} /></a></p>
-            <Title name="New task">Write a task</Title>
+            <Title key={projectId} focus={picked.current !== projectId} name="New task">Write a task</Title>
             <p className="lede">Say what should be true at the end. No agent sees it until you approve the design and start the work.</p>
             <Wait of={packs} what="workflows">
-              {(all) => <Form projectId={projectId} projects={projects} workflows={all.flatMap((p) => p.workflows)} />}
+              {(all) => <Form projectId={projectId} projects={projects} workflows={all.flatMap((p) => p.workflows)} onPick={(to) => (picked.current = to)} />}
             </Wait>
           </div>
         );
@@ -38,9 +41,14 @@ export function NewTaskPage({ projectId }: { projectId: string }) {
   );
 }
 
-function Form({ projectId, projects, workflows }: { projectId: string; projects: Project[]; workflows: Workflow[] }) {
-  const [draft = { title: "", outcome: "" }, set] = useDraft<Draft>(`new-task ${projectId}`);
-  const [asked, setAsked] = useState(false);
+/** Whether the owner wrote anything that would be a loss. */
+const hasWords = (draft: Draft | undefined) => !!draft && (draft.title !== "" || draft.outcome !== "" || draft.design !== undefined);
+
+function Form({ projectId, projects, workflows, onPick }: { projectId: string; projects: Project[]; workflows: Workflow[]; onPick: (project: string) => void }) {
+  const [draft = { title: "", outcome: "" }, keep] = useDraft<Draft>(`new-task ${projectId}`);
+  const set = (next: Draft) => keep(hasWords(next) || next.workflow !== undefined ? next : undefined);
+  /** The project for which the owner asked to create it. */
+  const [asked, setAsked] = useState<string>();
   const path = paths.project(projectId) + "/tasks";
   const host = useHost();
   const change = useChange(undefined, true);
@@ -55,7 +63,7 @@ function Form({ projectId, projects, workflows }: { projectId: string; projects:
     : undefined;
   const shown = useShown({ workflows }, { workflows: "the workflows you can choose from" });
   const save = (was: { workflows: Workflow[] }) => {
-    setAsked(true);
+    setAsked(projectId);
     if (missing || !chosen) return;
     void change.send<Task, NewTask>(path, {
       title: draft.title.trim(), outcome: draft.outcome.trim(), workflow: chosen.id, design,
@@ -68,10 +76,11 @@ function Form({ projectId, projects, workflows }: { projectId: string; projects:
   /** What is written goes along, unless something else is already written there. */
   const move = (to: string) => {
     const there = `new-task ${to}`;
-    if (host.draft(there) === undefined && host.draft(`new-task ${projectId}`) !== undefined) {
+    if (!hasWords(host.draft<Draft>(there)) && host.draft(`new-task ${projectId}`) !== undefined) {
       host.setDraft(there, draft);
-      set(undefined);
+      keep(undefined);
     }
+    onPick(to);
     go(href(["projects", to, "new"]), { replace: true });
   };
   if (!workflows.length) return <p>No workflow is installed, so a task has no phases to follow. Look at <a href={href(["packs"])}>Packs</a>.</p>;
@@ -124,7 +133,7 @@ function Form({ projectId, projects, workflows }: { projectId: string; projects:
         </>
       )}
       </fieldset>
-      {asked && missing && <p className="note bad" role="alert">{missing}</p>}
+      {asked === projectId && missing && <p className="note bad" role="alert">{missing}</p>}
       {unsure && <Unsure path={path} what="task" where="the project" />}
       <Act look="go" change={change} shown={shown} onAct={save}>Create task</Act>
       <p className="quiet">This starts nothing. You approve the design next.</p>

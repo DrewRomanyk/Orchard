@@ -64,7 +64,7 @@ export function Sidebar({ here, folds, onSearch }: { here: Here; folds: Folds; o
 
   // What is open is unfolded under its own state and in sight, whichever page it was opened from. Only when
   // it opens or changes its state: afterwards the owner may fold it and look elsewhere.
-  const at = `${here.project ?? here.task ?? ""} ${open ?? ""}`;
+  const at = `${here.page} ${here.project ?? here.task ?? ""} ${open ?? ""}`;
   const bring = useRef(false);
   useLayoutEffect(() => {
     bring.current = true;
