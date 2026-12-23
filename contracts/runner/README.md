@@ -53,7 +53,7 @@ All text is untrusted, also a reason or a model's name.
 
 ## Examples and cases
 
-[A whole run](example.json), [a lost start](lost-start.json), [missing lines](missed-lines.json), [a wait that looks idle](permission-looks-idle.json) and [lost contact](lost-contact.json). [refused.json](refused.json) lists what must be refused, by a schema or by the [rules](../../scripts/runner_rules.py) about how lines fit together. The sentences under `then` are not checked yet.
+[A whole run](example.json), [a lost start](lost-start.json), [missing lines](missed-lines.json), [a wait that looks idle](permission-looks-idle.json) and [lost contact](lost-contact.json). [refused.json](refused.json) and [refused-stories.json](refused-stories.json) list what must be refused, by a schema or by the [rules](../../scripts/runner_rules.py) about how lines fit together. The sentences under `then` are not checked yet.
 
 [runner_cases.py](../../scripts/runner_cases.py) drives any runner as a separate program. What really happened comes from a [bench](fake/bench.py) beside it, never from the runner. The [fake](fake/runner.py) passes, also [with an honest limit](fake/limited.py). [Versions that each break one rule](fake/broken.py) must be caught.
 

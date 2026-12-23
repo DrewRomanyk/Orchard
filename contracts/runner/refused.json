@@ -46,20 +46,7 @@
   {"why": "notes outside the private folder", "request": "prepare", "rule": true, "change": {"files": "/orchard/work"}},
   {"why": "a token among the runner's notes", "request": "prepare", "rule": true, "change": {"files": "/orchard/private/runs/7b1e6c52/secret"}},
   {"why": "tools whose token nobody can find", "request": "prepare", "rule": true, "change": {"place": {"is": "local", "folder": "/orchard/work/p12-3", "scratch": "/orchard/scratch/p12-3", "readable": [], "private": "/orchard/private", "tools": {"program": "/opt/orchard/orchard", "args": ["mcp", "--token", "3f9c"], "names": ["get_brief", "take_messages", "save_progress", "request_help", "finish_phase"]}}}},
-  {"why": "a start for somebody else's bill", "request": "prepare", "rule": true, "change": {"pays": "claude_plan"}},
-  {"why": "notes that move to another folder", "request": "go", "rule": true, "change": {"files": "/orchard/private/runs/7b1e6c52/other"}},
+  {"why": "tools with two files that could be the token", "request": "prepare", "rule": true, "change": {"place": {"is": "local", "folder": "/orchard/work/p12-3", "scratch": "/orchard/scratch/p12-3", "readable": [], "private": "/orchard/private", "tools": {"program": "/opt/orchard/orchard", "args": ["/orchard/private/runs/7b1e6c52/secret/token", "/orchard/private/runs/7b1e6c52/secret/other"], "names": ["get_brief", "take_messages", "save_progress", "request_help", "finish_phase"]}}}},
   {"why": "two permissions with one ID", "answer": "look", "rule": true, "change": {"state": {"is": "waiting", "turn": "turn-1", "on": [{"id": "7", "for": "permission", "text": "Read a file"}, {"id": "7", "for": "permission", "text": "Publish"}]}}},
-  {"why": "a last line while it works", "answer": "look", "rule": true, "change": {"last": true}},
-  {"why": "a start that is taken back", "answer": "look", "rule": true, "change": {"state": {"is": "prepared"}}},
-  {"why": "a question that is allowed like a permission", "request": "decide", "rule": true, "change": {"permission": "turn-1-ask-6", "text": "Where do the new cases belong?"}},
-  {"why": "an account that goes elsewhere under the same ID", "answer": "describe", "rule": true, "again": true, "change": {"accounts": [{"id": "codex-1", "name": "Codex", "version": "0.179.0", "pays": "api_key", "reach": "own_logins", "about": "The owner's own MCP servers are there. Codex sends what it reads to OpenAI. This runner cannot tell what a tool sent out.", "ready": {"is": "yes"}, "can": {"ownTools": "yes", "cleanSetup": "no", "ownerSetup": "yes", "sandbox": "unknown", "model": "yes", "effort": "yes", "seesSent": "no", "confirmStop": "yes"}, "calls": ["hint", "decide", "answer"]}]}},
-  {"why": "other work under the same identity", "request": "prepare", "rule": true, "again": true, "change": {"title": "Something else"}},
-  {"why": "a second start", "answer": "go", "rule": true, "again": true, "change": {}},
-  {"why": "one permission used twice", "answer": "decide", "rule": true, "again": true, "change": {}},
-  {"why": "one question answered twice", "answer": "answer", "rule": true, "again": true, "change": {}},
-  {"why": "another turn in a run that has one", "answer": "look", "rule": true, "again": true, "change": {"state": {"is": "over", "turn": "turn-2", "end": {"is": "completed"}}}},
-  {"why": "another conversation", "answer": "look", "rule": true, "again": true, "change": {"thread": "session-82"}},
-  {"why": "lines after the last one", "answer": "look", "rule": true, "again": true, "change": {"next": "item-5", "lines": [{"kind": "ran", "text": "curl", "sent": true}]}},
-  {"why": "a last line that was not the last", "answer": "look", "rule": true, "again": true, "change": {"last": false}},
-  {"why": "something left after nothing was", "answer": "stop", "rule": true, "again": true, "change": {"left": "something", "why": "A helper still runs."}}
+  {"why": "a last line while it works", "answer": "look", "rule": true, "change": {"last": true}}
 ]

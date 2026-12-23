@@ -234,7 +234,7 @@ class ContractTests(unittest.TestCase):
         """What is said fits the schemas, the rules and what was said before."""
         files = [
             path.name for path in (CONTRACTS / "runner").glob("*.json")
-            if "schema" not in path.name and path.name != "refused.json"
+            if "schema" not in path.name and "refused" not in path.name
         ]
         self.assertGreaterEqual(len(files), 4)
         for filename in files:
@@ -254,29 +254,37 @@ class ContractTests(unittest.TestCase):
                         self.assertTrue(step["then"])
                 self.assertIsNone(asked)
 
-    def test_runner_refusals(self):
-        """Every listed change to one exchange of the example breaks it."""
+    def said(self, call, changes):
+        """The first exchange of this call in the example, with some of it changed."""
         lines = [
             step.get("orchard") or step["runner"] for step in load("runner", "example.json")["steps"]
             if step.keys() & {"orchard", "runner"}
         ]
-        pairs = list(zip(lines[::2], lines[1::2]))
+        request, answer = next(p for p in zip(lines[::2], lines[1::2]) if p[0]["call"] == call)
+        return request | changes.get("request", {}), answer | changes.get("answer", {})
+
+    def test_runner_refusals(self):
+        """One changed line is enough to see that it is wrong, by a schema or by a rule."""
         for case in load("runner", "refused.json"):
             (side,) = {"request", "answer"} & case.keys()
-            found = [n for n, pair in enumerate(pairs) if pair[0]["call"] == case[side]]
-            # Again means that all of it was said, and then the last one once more with a change.
-            place = found[-1] if case.get("again") else found[0]
-            changed = dict(zip(("request", "answer"), pairs[place]))
-            changed[side] = {**changed[side], **case["change"]}
-            fits = REQUEST.is_valid(changed["request"]) and ANSWER.is_valid(changed["answer"])
+            request, answer = self.said(case[side], {side: case["change"]})
             with self.subTest(why=case["why"]):
+                fits = REQUEST.is_valid(request) and ANSWER.is_valid(answer)
                 self.assertEqual(fits, case.get("rule", False), "only a rule can refuse it")
-                talk = Talk()
-                for before in pairs[:place + case.get("again", 0)]:
-                    talk.exchange(*before)
                 if fits:
                     with self.assertRaises(Contradiction):
-                        talk.exchange(changed["request"], changed["answer"])
+                        Talk().exchange(request, answer)
+
+    def test_runner_stories(self):
+        """Each line fits by itself, and the last one does not fit what was said before."""
+        for story in load("runner", "refused-stories.json"):
+            with self.subTest(why=story["why"]):
+                talk = Talk()
+                *before, last = [self.said(step["call"], step) for step in story["steps"]]
+                for exchange in before:
+                    talk.exchange(*exchange)
+                with self.assertRaises(Contradiction):
+                    talk.exchange(*last)
 
     def play(self, pairs):
         """Runs one case with one version of the fake runner each, a few at the same time."""
