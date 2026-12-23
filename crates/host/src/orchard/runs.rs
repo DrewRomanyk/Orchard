@@ -17,7 +17,7 @@ use std::{
 use orchard_runner::{
     Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, LeftOut, LineKind,
     McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Seen, Waiting, park,
-    stop_recorded,
+    stop_guarded,
 };
 use orchard_store::{Ending, LogKind, Process, SetAside, Standing, Worker};
 use tokio::{
@@ -248,8 +248,14 @@ impl Orchard {
             args: vec!["guard".into()],
         };
         let reader = adapter.reader();
-        let (launch, waiting) =
-            runner(move || Ok((adapter.prepare(&assignment)?, Waiting::start(&guard)?))).await?;
+        let record = assignment.run.guard_record();
+        let start = move || {
+            Ok((
+                adapter.prepare(&assignment)?,
+                Waiting::start(&guard, &record)?,
+            ))
+        };
+        let (launch, waiting) = runner(start).await?;
         fault::point("guard waits");
         let recorded = waiting.recorded().clone();
         let process = Process {
@@ -486,7 +492,8 @@ impl Orchard {
     /// Tries until nothing of a run is left. What an earlier try saw counts too, because it may
     /// have left the group.
     async fn make_sure(&self, worker: &Worker, process: Recorded, seen: Vec<Seen>) -> Reply<()> {
-        let mut told = false;
+        let mut told = Told::default();
+        let (runs, name) = (self.places.runs(), places::name(&places::run_name(worker))?);
         self.remember(worker, &seen).await?;
         loop {
             let known = self.store.left_running(worker).await?.into_iter();
@@ -496,19 +503,23 @@ impl Orchard {
                     Some(Seen { id, started })
                 })
                 .collect();
-            let group = process.clone();
-            let work = move || Ok(stop_recorded(&group, &known, GRACE)?);
+            let (group, runs, name) = (process.clone(), runs.clone(), name.clone());
+            let work = move || {
+                let record = RunFolder::open(&runs, &name)?.guard_record();
+                Ok(stop_guarded(&group, &record, &known, GRACE)?)
+            };
+            let mut strange = Vec::new();
             if let Ok(stopped) = runner(work).await {
                 if stopped.confirmed {
                     return Ok(());
                 }
                 self.remember(worker, &stopped.known).await?;
+                strange = stopped.left;
+                strange.retain(|id| !stopped.known.iter().any(|seen| seen.id == *id));
             }
-            if !told {
-                told = true;
-                let line = "Something of this agent is still running. Orchard keeps trying to \
-                            stop it, and no other worker starts here meanwhile.";
-                self.write_down(worker, &[(LogKind::Problem, line)]).await;
+            if told.is_news(&strange, Instant::now()) {
+                let line = still_running(&strange);
+                self.write_down(worker, &[(LogKind::Problem, &line)]).await;
             }
             if self.is_closing() {
                 return Err(Refusal::new(Problem::Failed, "It is still running."));
@@ -705,6 +716,44 @@ struct Edits {
     unreadable: Option<String>,
 }
 
+/// `strange` is what may belong to a run whose guard is gone. Nobody can tell, so nothing ends it.
+/// What the log says last about processes that may be left of a run. They can start others all the
+/// time, so there is a pause between two lines, and it grows.
+#[derive(Default)]
+struct Told(Option<(Vec<u32>, Instant, Duration)>);
+
+impl Told {
+    const FIRST: Duration = Duration::from_secs(5);
+    const LONGEST: Duration = Duration::from_secs(600);
+
+    fn is_news(&mut self, strange: &[u32], now: Instant) -> bool {
+        let pause = match &self.0 {
+            None => Self::FIRST,
+            Some((last, at, pause)) if last != strange && now >= *at + *pause => {
+                (*pause * 2).min(Self::LONGEST)
+            }
+            Some(_) => return false,
+        };
+        self.0 = Some((strange.to_vec(), now, pause));
+        true
+    }
+}
+
+fn still_running(strange: &[u32]) -> String {
+    if strange.is_empty() {
+        return "Something of this agent is still running. Orchard keeps trying to stop it, and no \
+                other worker starts here meanwhile."
+            .into();
+    }
+    let numbers: Vec<String> = strange.iter().map(u32::to_string).collect();
+    format!(
+        "Something ended the process that watches over this agent. These processes may be left of \
+         it, but Orchard cannot tell, so it does not touch them: {}. No other worker starts here \
+         until they have ended. End those that you do not need, or restart your computer.",
+        numbers.join(", ")
+    )
+}
+
 fn files(count: i64) -> String {
     match count {
         1 => "1 file".into(),
@@ -743,6 +792,23 @@ pub fn left_out(left: &LeftOut) -> Vec<String> {
 #[path = "../../../../journeys/older_store.rs"]
 #[allow(dead_code)]
 mod older_store;
+
+#[test]
+fn what_may_be_left_is_said_when_it_changes_and_ever_more_rarely() {
+    let (mut told, began) = (Told::default(), Instant::now());
+    let mut says = |strange: &[u32], second| {
+        let now = began + Duration::from_secs(second);
+        told.is_news(strange, now)
+    };
+    assert!(says(&[], 0));
+    assert!(!says(&[7], 4), "too soon");
+    assert!(says(&[7], 5));
+    assert!(!says(&[7], 1_000), "nothing new");
+    assert!(says(&[7, 8], 1_001));
+    // Another process at every look for a day.
+    let lines = (1_002..87_402).filter(|second| says(&[*second as u32], *second));
+    assert!((140..160).contains(&lines.count()));
+}
 
 #[tokio::test]
 async fn a_refused_call_still_reached_orchard() {
