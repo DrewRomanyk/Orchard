@@ -206,6 +206,13 @@
       "stage": "dropped"
     },
     {
+      "name": "It was done and then dropped",
+      "task": { "approved": true, "result": "r1", "dropped": true }, "doneSince": 1,
+      "words": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }],
+      "reads": { "merged": "reached", "done": "reached" },
+      "stage": "dropped"
+    },
+    {
       "name": "It was accepted and dropped, and the owner had said that it is not merged",
       "task": { "approved": true, "result": "r1", "dropped": true },
       "words": [{ "by": "owner", "point": "merged", "yes": false, "result": "r1", "at": 1 }],
@@ -584,13 +591,79 @@
       ]
     },
     {
-      "name": "Another flag proves something else, so the old news does not hold",
+      "name": "A flag is added to a merged task, so what waits until it is done waits again",
+      "waits": { "update": [{ "on": "engine", "until": "done" }] },
+      "at": { "update": "Implement" }, "tasks": { "engine": { "approved": true, "result": "r1" } },
+      "announced": { "engine": "accepted" },
+      "events": [
+        { "words": { "engine": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }] }, "says": "“Draw with the new engine” is merged. That frees Implement of “Update now”.", "stage": { "engine": "done" } },
+        { "tasks": { "engine": { "approved": true, "result": "r1", "flag": "new-charts" } }, "says": "Implement of “Update now” waits again.", "stage": { "engine": "on_its_way" } },
+        { "words": { "engine": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }] }, "says": null, "stage": { "engine": "on_its_way" } }
+      ]
+    },
+    {
+      "name": "The same while one task runs and another has not begun",
+      "waits": { "update": [{ "on": "engine", "until": "done" }], "old": [{ "on": "engine", "until": "done" }] },
+      "at": { "update": "Implement", "old": "Implement" }, "tasks": { "engine": { "approved": true, "result": "r1" } },
+      "announced": { "engine": "accepted" }, "begun": ["update"],
+      "events": [
+        { "words": { "engine": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }] }, "says": "“Draw with the new engine” is merged. That frees Implement of “Remove the old charts” and Implement of “Update now”." },
+        { "tasks": { "engine": { "approved": true, "result": "r1", "flag": "new-charts" } }, "says": "Implement of “Remove the old charts” waits again. Implement of “Update now” has begun and goes on." }
+      ]
+    },
+    {
+      "name": "A flag is removed, so merged is done",
+      "waits": { "update": [{ "on": "engine", "until": "done" }] },
+      "at": { "update": "Implement" }, "tasks": { "engine": { "approved": true, "result": "r1", "flag": "new-charts" } },
+      "announced": { "engine": "accepted" },
+      "events": [
+        { "words": { "engine": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }, { "by": "flags", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 2 }] }, "says": "The flag of “Draw with the new engine” is on for some people.", "stage": { "engine": "on_its_way" } },
+        { "tasks": { "engine": { "approved": true, "result": "r1" } }, "says": "Nothing holds Implement of “Update now” back any more.", "stage": { "engine": "done" } },
+        { "words": { "engine": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }] }, "says": null, "stage": { "engine": "done" } }
+      ]
+    },
+    {
+      "name": "A flag is renamed, and nobody is told that the old one is off",
       "waits": { "update": [{ "on": "engine", "until": "flag_everyone" }] },
       "at": { "update": "Implement" }, "tasks": { "engine": { "approved": true, "result": "r1", "flag": "new-charts" } },
       "announced": { "engine": "accepted" },
       "events": [
-        { "words": { "engine": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }, { "by": "flags", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 2 }, { "by": "flags", "point": "flag_everyone", "yes": true, "result": "r1", "flag": "new-charts", "at": 2 }] }, "says": "The flag of “Draw with the new engine” is on for everyone. That frees Implement of “Update now”." },
-        { "tasks": { "engine": { "approved": true, "result": "r1", "flag": "other-charts" } }, "says": "The flag of “Draw with the new engine” is not on for some people any more. Implement of “Update now” waits again." }
+        { "words": { "engine": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }, { "by": "flags", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 2 }, { "by": "flags", "point": "flag_everyone", "yes": true, "result": "r1", "flag": "new-charts", "at": 2 }] }, "says": "The flag of “Draw with the new engine” is on for everyone. That frees Implement of “Update now”.", "stage": { "engine": "done" } },
+        { "tasks": { "engine": { "approved": true, "result": "r1", "flag": "other-charts" } }, "says": "Implement of “Update now” waits again.", "stage": { "engine": "on_its_way" } },
+        { "words": { "engine": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }, { "by": "flags", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 2 }, { "by": "flags", "point": "flag_everyone", "yes": true, "result": "r1", "flag": "new-charts", "at": 2 }] }, "says": null, "stage": { "engine": "on_its_way" } }
+      ]
+    },
+    {
+      "name": "The new flag is on for everyone already",
+      "waits": { "update": [{ "on": "engine", "until": "flag_everyone" }] },
+      "at": { "update": "Implement" }, "tasks": { "engine": { "approved": true, "result": "r1", "flag": "new-charts" } },
+      "announced": { "engine": "accepted" },
+      "events": [
+        { "words": { "engine": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }, { "by": "flags", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 2 }, { "by": "flags", "point": "flag_everyone", "yes": true, "result": "r1", "flag": "new-charts", "at": 2 }, { "by": "flags", "point": "flag_some", "yes": true, "result": "r1", "flag": "other-charts", "at": 3 }, { "by": "flags", "point": "flag_everyone", "yes": true, "result": "r1", "flag": "other-charts", "at": 3 }] }, "says": "The flag of “Draw with the new engine” is on for everyone. That frees Implement of “Update now”.", "stage": { "engine": "done" } },
+        { "tasks": { "engine": { "approved": true, "result": "r1", "flag": "other-charts" } }, "says": "The flag of “Draw with the new engine” is on for everyone.", "stage": { "engine": "done" } }
+      ]
+    },
+    {
+      "name": "A flag gets its old name back, and what was said about that cannot be read now",
+      "waits": { "update": [{ "on": "engine", "until": "flag_everyone" }] },
+      "at": { "update": "Implement" }, "tasks": { "engine": { "approved": true, "result": "r1", "flag": "other-charts" } },
+      "announced": { "engine": "accepted" },
+      "events": [
+        { "words": { "engine": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }, { "by": "flags", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 2, "fresh": false }, { "by": "flags", "point": "flag_everyone", "yes": true, "result": "r1", "flag": "new-charts", "at": 2, "fresh": false }, { "by": "flags", "point": "flag_some", "yes": true, "result": "r1", "flag": "other-charts", "at": 3 }, { "by": "flags", "point": "flag_everyone", "yes": true, "result": "r1", "flag": "other-charts", "at": 3 }] }, "says": "The flag of “Draw with the new engine” is on for everyone. That frees Implement of “Update now”.", "stage": { "engine": "done" } },
+        { "tasks": { "engine": { "approved": true, "result": "r1", "flag": "new-charts" } }, "says": "Implement of “Update now” waits again.", "stage": { "engine": "on_its_way" } },
+        { "words": { "engine": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }, { "by": "flags", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 2, "fresh": false }, { "by": "flags", "point": "flag_everyone", "yes": true, "result": "r1", "flag": "new-charts", "at": 2, "fresh": false }] }, "says": null, "stage": { "engine": "on_its_way" } },
+        { "words": { "engine": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }, { "by": "flags", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 2 }, { "by": "flags", "point": "flag_everyone", "yes": true, "result": "r1", "flag": "new-charts", "at": 2 }] }, "says": "The flag of “Draw with the new engine” is on for everyone. That frees Implement of “Update now”.", "stage": { "engine": "done" } }
+      ]
+    },
+    {
+      "name": "A dropped task was merged all the same, which frees others and leaves it dropped",
+      "waits": { "update": [{ "on": "engine" }] },
+      "at": { "update": "Implement" }, "tasks": { "engine": { "approved": true, "result": "r1", "dropped": true } },
+      "announced": {},
+      "events": [
+        { "words": { "engine": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }] }, "says": "“Draw with the new engine” is merged. That frees Implement of “Update now”.", "stage": { "engine": "dropped" } },
+        { "tasks": { "engine": { "approved": true, "result": "r1" } }, "says": null, "stage": { "engine": "done" } },
+        { "tasks": { "engine": { "approved": true, "result": "r1", "dropped": true } }, "says": null, "stage": { "engine": "dropped" } }
       ]
     }
   ],

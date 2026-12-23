@@ -76,6 +76,15 @@
       "says": "“Draw with the new engine” is accepted. Its result is kept. Orchard cannot see whether it is merged. If it is, it stays merged. Its flag stays on for some people."
     },
     {
+      "name": "A flag that knows only on or off is on for everyone, and nobody said whether it is merged",
+      "task": { "approved": true, "result": "r1", "flag": "new-charts" },
+      "words": [
+        { "by": "flags", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 1 },
+        { "by": "flags", "point": "flag_everyone", "yes": true, "result": "r1", "flag": "new-charts", "at": 1 }
+      ],
+      "says": "“Draw with the new engine” is accepted. Its result is kept. Orchard cannot see whether it is merged. If it is, it stays merged. Its flag stays on for everyone."
+    },
+    {
       "name": "Its result was taken back while its flag is on",
       "task": { "approved": true, "result": null, "flag": "new-charts" }, "flagIsOnFor": "10%",
       "words": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }],

@@ -1,0 +1,50 @@
+import { useEffect, type ReactNode } from "react";
+import { Shell } from "./app.tsx";
+import { AccountsPage } from "./screens/Accounts.tsx";
+import { InboxPage } from "./screens/Inbox.tsx";
+import { NewTaskPage } from "./screens/NewTask.tsx";
+import { PacksPage } from "./screens/Packs.tsx";
+import { NewProjectPage, ProjectPage, ProjectsPage } from "./screens/Projects.tsx";
+import { TaskPage } from "./screens/Task.tsx";
+import { Missing } from "./ui/parts.tsx";
+import { returnToSpot, usePlace, type Place } from "./ui/route.ts";
+
+type Names<Path extends string> = Path extends `${infer One}/${infer Rest}` ? Names<One> | Names<Rest> : Path extends `:${infer Name}` ? Name : never;
+type Draw<Name extends string> = (names: Record<Name, string>, query: URLSearchParams) => ReactNode;
+
+/** A part that starts with ":" stands for any name, and `draw` gets it. */
+const route = <Path extends string>(path: Path, draw: Draw<Names<Path>>) => ({ parts: path.split("/").filter(Boolean), draw: draw as Draw<string> });
+
+// Every address of the page, and the first that fits counts. An address is a promise: people keep it in
+// notes and in bookmarks. Do not take one away.
+const ROUTES = [
+  route("needs-you", () => <InboxPage />),
+  // Where it was before it had a name of its own.
+  route("", () => <InboxPage />),
+  route("inbox", () => <InboxPage />),
+  route("projects", () => <ProjectsPage />),
+  route("projects/new", () => <NewProjectPage />),
+  route("projects/:project", ({ project }) => <ProjectPage key={project} id={project} />),
+  route("projects/:project/new", ({ project }) => <NewTaskPage key={project} projectId={project} />),
+  route("tasks/:task", ({ task }, query) => <TaskPage key={task} id={task} params={query} />),
+  route("accounts", () => <AccountsPage />),
+  route("packs", () => <PacksPage />),
+];
+
+/** Orchard's own addresses are far shorter. A longer one is not worth asking the Host about. */
+const LONGEST = 1000;
+
+function draw({ hash, path, query }: Place): ReactNode {
+  const found = hash.length <= LONGEST && ROUTES.find(({ parts }) =>
+    parts.length === path.length && parts.every((part, i) => part.startsWith(":") || part === path[i]));
+  if (!found) return <Missing title="There is nothing at this address" />;
+  return found.draw(Object.fromEntries(found.parts.map((part, i) => [part.slice(1), path[i]!])), query);
+}
+
+/** The page that belongs to the address, inside the frame. */
+export function Pages() {
+  const place = usePlace();
+  // Runs after the new page took the focus, so a row the owner comes back to gets it.
+  useEffect(returnToSpot, [place]);
+  return <Shell>{draw(place)}</Shell>;
+}
