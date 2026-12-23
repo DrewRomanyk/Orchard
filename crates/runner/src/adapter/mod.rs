@@ -13,6 +13,7 @@ pub use antigravity::Antigravity;
 pub use claude::Claude;
 pub use codex::Codex;
 pub(crate) use probe::{answer, ask as asked};
+use serde::{Deserialize, Serialize};
 pub use stand_in::StandIn;
 
 use crate::{
@@ -96,7 +97,8 @@ pub struct Assignment {
     pub env: Vec<(String, String)>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Effort {
     Low,
     Medium,
@@ -119,7 +121,8 @@ pub enum Stream {
     Err,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum LineKind {
     Said,
     Ran,
