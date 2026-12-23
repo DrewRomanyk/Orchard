@@ -2,6 +2,7 @@ import { useContext, useEffect, useId, useRef, useState, useSyncExternalStore, t
 import type { Loaded } from "../api/host.ts";
 import { Inert } from "../text/Text.tsx";
 import { plain } from "../text/inert.ts";
+import { NEEDS_YOU } from "./route.ts";
 import { useClock } from "./settings.ts";
 import type { Shown } from "./shown.ts";
 import { VoiceContext, useHost, useStatus, type Change, type Words } from "./use.ts";
@@ -145,6 +146,26 @@ export function Wait<T>({ of, children, what }: { of: Loaded<T>; what: string; c
   if (of.value !== undefined) return children(of.value);
   if (of.refusal) return <p className="note"><Inert text={of.refusal.message} /></p>;
   return <p className="quiet" aria-busy="true">Loading {what}…</p>;
+}
+
+/** A page about one thing. If that cannot be shown, the page says so in its heading and has a way back. */
+export function WaitPage<T>({ of, name, children }: { of: Loaded<T>; name: "task" | "project"; children: (value: T) => ReactNode }) {
+  if (of.value === undefined && of.refusal) {
+    const { error, message } = of.refusal;
+    return error === "not_found" ? <Missing title={`This ${name} does not exist`} /> : <Missing title={`This ${name} cannot be shown`} why={message} />;
+  }
+  return <Wait of={of} what={`the ${name}`}>{children}</Wait>;
+}
+
+/** Stands where a page would be that is not there. */
+export function Missing({ title, why }: { title: string; why?: string }) {
+  return (
+    <div className="page">
+      <Title name="Not found">{title}</Title>
+      {why && <p><Inert text={why} /></p>}
+      <p><a href={NEEDS_YOU}>Go to the Inbox</a></p>
+    </div>
+  );
 }
 
 /** What is inside only exists while it is open, so it always starts from the newest state. */
