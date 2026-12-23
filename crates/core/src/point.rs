@@ -34,7 +34,7 @@ pub struct Word<'a> {
     pub result: &'a str,
     /// The flag it is about. Only for the points of a flag.
     pub flag: Option<&'a str>,
-    /// Its place in the order in which everything was said. The same answer again keeps it.
+    /// Its place in the order in which everything was said. See [`number`].
     pub at: i64,
     /// The source can still be read. Always true for the owner.
     pub fresh: bool,
@@ -56,13 +56,49 @@ pub struct Task<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reading {
     Reached,
+    /// Somebody said so who cannot be read now.
+    Unread,
     NotYet,
-    /// Nobody who can be read says so. The owner can.
+    /// Nobody said anything. The owner can.
     Unknown,
     /// It will not happen, because the task was dropped before.
     Dropped,
     /// The task has no flag, so it never has this point.
     NoFlag,
+}
+
+impl Reading {
+    /// It was reached when somebody last looked.
+    pub fn stood(self) -> bool {
+        matches!(self, Self::Reached | Self::Unread)
+    }
+}
+
+/// Whether it is news that a point was reached, or that it was undone. That a source cannot be
+/// read or can be read again is neither.
+pub fn change(before: Reading, after: Reading) -> Option<bool> {
+    match (before.stood(), after) {
+        (false, Reading::Reached) => Some(true),
+        (true, after) if !after.stood() => Some(false),
+        _ => None,
+    }
+}
+
+/// The number that `word` gets. A source that gives the same answer again keeps the one it has,
+/// also if it could not be read in between, or it would undo what the owner said since. The
+/// owner speaks about what is on screen now, so their word is always a new one.
+pub fn number(words: &[Word<'_>], word: &Word<'_>) -> i64 {
+    let same = |old: &&Word| {
+        old.source == word.source
+            && old.point == word.point
+            && old.result == word.result
+            && old.flag == word.flag
+    };
+    let last = words.iter().filter(same).max_by_key(|old| old.at);
+    match last {
+        Some(last) if word.source != Source::Owner && last.reached == word.reached => last.at,
+        _ => word.at,
+    }
 }
 
 /// An initiative is complete only if each of its tasks is [`Stage::Done`] or [`Stage::Dropped`].
@@ -72,17 +108,17 @@ pub enum Stage {
     Open,
     /// Accepted, but not merged or not on for everyone, as far as anybody said.
     OnItsWay,
+    /// Also while nobody can read it, or each restart would open it again.
     Done,
     Dropped,
 }
 
-impl Task<'_> {
+impl<'a> Task<'a> {
     pub fn reads(&self, point: Point) -> Reading {
         let now = self.without_dropping(point);
-        let lost = self.dropped
-            && (now != Reading::Reached
-                || self.without_dropping(Point::Merged) != Reading::Reached);
-        if lost && now != Reading::NoFlag {
+        // What was merged stays merged. Nothing will come of the rest.
+        let kept = now.stood() && self.without_dropping(Point::Merged).stood();
+        if self.dropped && !kept && now != Reading::NoFlag {
             Reading::Dropped
         } else {
             now
@@ -96,11 +132,11 @@ impl Task<'_> {
         if !self.approved || (point >= Point::Accepted && self.result.is_none()) {
             return Reading::NotYet;
         }
-        let missing = self.outside(point).map(|p| self.said(p));
-        missing
-            .into_iter()
-            .find(|reading| *reading != Reading::Reached)
-            .unwrap_or(Reading::Reached)
+        // What is missing says more than what cannot be read.
+        let readings: Vec<_> = self.outside(point).map(|p| self.said(p)).collect();
+        let missing = readings.iter().find(|reading| !reading.stood());
+        let unread = readings.iter().find(|reading| **reading == Reading::Unread);
+        *missing.or(unread).unwrap_or(&Reading::Reached)
     }
 
     /// The points outside Orchard that `point` needs, itself included, in order.
@@ -110,39 +146,61 @@ impl Task<'_> {
         OUTSIDE.into_iter().filter(needed)
     }
 
-    /// A no holds unless the owner said yes after it. A yes counts only while its source can be
-    /// read, but an old no goes on counting, or a flag that was turned off would come back on
-    /// when its connector fails.
-    fn said(&self, point: Point) -> Reading {
+    /// The newest word of each source about `point`, for the result and the flag of now.
+    fn heard(&self, point: Point) -> Vec<&'a Word<'a>> {
         let about = |word: &&Word| {
             word.point == point
                 && Some(word.result) == self.result
                 && (point == Point::Merged || word.flag == self.flag)
         };
         let words: Vec<_> = self.words.iter().filter(about).collect();
-        let newest = |word: &&&Word| {
+        let newest = |word: &&Word| {
             let same = words.iter().filter(|other| other.source == word.source);
             same.map(|other| other.at).max() == Some(word.at)
         };
-        let words: Vec<_> = words.iter().filter(newest).collect();
-        let overruled = words
-            .iter()
-            .find(|word| word.source == Source::Owner && word.reached)
-            .map(|word| word.at);
-        if words
-            .iter()
-            .any(|word| !word.reached && overruled.is_none_or(|at| word.at > at))
-        {
+        words.iter().copied().filter(newest).collect()
+    }
+
+    /// A no holds unless the owner said yes after it.
+    fn noes(&self, point: Point) -> impl Iterator<Item = &'a Word<'a>> + use<'a> {
+        let heard = self.heard(point);
+        let mut yes = heard.iter().filter(|word| word.reached);
+        let overruled = yes.find(|word| word.source == Source::Owner).map(|w| w.at);
+        let holds = move |word: &&Word| !word.reached && overruled.is_none_or(|at| word.at >= at);
+        heard.into_iter().filter(holds)
+    }
+
+    /// A yes counts only while its source can be read, but an old no goes on counting, or a flag
+    /// that was turned off would come back on when its connector fails.
+    fn said(&self, point: Point) -> Reading {
+        let heard = self.heard(point);
+        let mut yes = heard.iter().filter(|word| word.reached).peekable();
+        if self.noes(point).next().is_some() {
             Reading::NotYet
-        } else if words.iter().any(|word| word.reached && word.fresh) {
+        } else if yes.peek().is_none() {
+            Reading::Unknown
+        } else if yes.any(|word| word.fresh) {
             Reading::Reached
         } else {
-            Reading::Unknown
+            Reading::Unread
         }
     }
 
+    /// Whether another result than the one of now stands as merged. Nothing here takes it back.
+    pub fn earlier_merge(&self) -> bool {
+        let results = self.words.iter().map(|word| word.result);
+        let mut earlier = results.filter(|result| Some(*result) != self.result);
+        earlier.any(|result| {
+            let then = Self {
+                result: Some(result),
+                ..*self
+            };
+            then.said(Point::Merged).stood()
+        })
+    }
+
     pub fn stage(&self) -> Stage {
-        if self.reads(Point::Done) == Reading::Reached {
+        if self.reads(Point::Done).stood() {
             Stage::Done
         } else if self.dropped {
             Stage::Dropped
@@ -153,10 +211,12 @@ impl Task<'_> {
         }
     }
 
-    /// Which words to keep when the owner says by hand that a point is reached, or is not any
-    /// more. A yes includes what has to be true for it and is not known. A no includes what
-    /// cannot be true without it.
-    pub fn owner_says(&self, point: Point, reached: bool) -> Result<Vec<Point>, NotTheirs> {
+    /// What it means when the owner says by hand that a point is reached, or is not any more. The
+    /// page shows all of it before the tap.
+    ///
+    /// A yes is one for every point before it too, also if somebody else said so already. So it
+    /// does not depend on whether they can be read later. A no is one for every later point.
+    pub fn owner_says(&self, point: Point, reached: bool) -> Result<Tap<'a>, NotTheirs> {
         if matches!(point, Point::DesignApproved | Point::Accepted) {
             return Err(NotTheirs::OrchardKnows);
         }
@@ -168,13 +228,26 @@ impl Task<'_> {
         }
         // Done is no point of its own. It is the last one that this task has.
         let last = self.outside(point).last().unwrap_or(Point::Merged);
-        if reached {
-            let unknown = |p: &Point| self.said(*p) != Reading::Reached;
-            Ok(self.outside(last).filter(unknown).collect())
-        } else {
-            Ok(self.outside(Point::Done).filter(|p| *p >= last).collect())
+        if !reached {
+            let later = self.outside(Point::Done).filter(|p| *p >= last);
+            return Ok(Tap {
+                sets: later.collect(),
+                overrules: Vec::new(),
+            });
         }
+        let sets: Vec<_> = self.outside(last).collect();
+        let overrules = sets.iter().flat_map(|point| self.noes(*point)).collect();
+        Ok(Tap { sets, overrules })
     }
+}
+
+/// What one tap of the owner about a point does.
+#[derive(Clone, Debug)]
+pub struct Tap<'a> {
+    /// The points that get the owner's word.
+    pub sets: Vec<Point>,
+    /// Each no that holds until then.
+    pub overrules: Vec<&'a Word<'a>>,
 }
 
 /// Why the owner cannot say this by hand.
@@ -197,7 +270,7 @@ pub fn read_again(read: i64, approved: Option<i64>) -> bool {
 mod tests {
     use super::*;
     use crate::random::Random;
-    use Reading::{Dropped, NoFlag, NotYet, Reached, Unknown};
+    use Reading::{Dropped, NoFlag, NotYet, Reached, Unknown, Unread};
 
     const POINTS: [Point; 6] = [
         Point::DesignApproved,
@@ -225,7 +298,8 @@ mod tests {
     /// The same answer as [`Task::said`], found by going through everything in order.
     fn replay(task: &Task, point: Point) -> Reading {
         let mut words = task.words.to_vec();
-        words.sort_by_key(|word| word.at);
+        // Of two words with one number the no counts, so it comes last.
+        words.sort_by_key(|word| (word.at, !word.reached));
         let mut stand = [None; SOURCES.len()];
         for word in words {
             let other_flag = point != Point::Merged && word.flag != task.flag;
@@ -251,13 +325,15 @@ mod tests {
             NotYet
         } else if stand.contains(&Some((Stands::Yes, true))) {
             Reached
+        } else if stand.contains(&Some((Stands::Yes, false))) {
+            Unread
         } else {
             Unknown
         }
     }
 
     /// Everything that can happen to a task, in random order: approving, accepting, taking back,
-    /// what each source says, sources that cannot be read, other flags and dropping.
+    /// what each source says once or again, sources that cannot be read, other flags and dropping.
     #[test]
     fn a_reached_point_stands_only_as_long_as_what_it_rests_on() {
         const RESULTS: [&str; 6] = ["r1", "r2", "r3", "r4", "r5", "r6"];
@@ -266,8 +342,10 @@ mod tests {
             let mut random = Random::new(seed);
             let mut words: Vec<Word> = Vec::new();
             let mut task = Task::default();
-            let mut accepted = 0;
-            for at in 0..40 {
+            let (mut accepted, mut at) = (0, 0);
+            for _ in 0..40 {
+                // Two words can get the same number, but the owner's always comes after the others.
+                at += i64::from(random.below(3) > 0);
                 match random.below(20) {
                     0..=1 => task.approved = true,
                     2..=4 if task.approved && accepted < RESULTS.len() => {
@@ -293,12 +371,13 @@ mod tests {
                         let Some(result) = task.result else { continue };
                         let (source, reached) = (random.one_of(&SOURCES), random.below(3) > 0);
                         let point = random.one_of(&OUTSIDE);
+                        at += i64::from(source == Source::Owner);
                         let word = |point| Word {
                             source,
                             point,
                             reached,
                             result,
-                            flag: task.flag,
+                            flag: task.flag.filter(|_| point != Point::Merged),
                             at,
                             fresh: true,
                         };
@@ -307,20 +386,29 @@ mod tests {
                                 words: &words,
                                 ..task
                             };
-                            let Ok(points) = now.owner_says(point, reached) else {
+                            let Ok(tap) = now.owner_says(point, reached) else {
                                 continue;
                             };
-                            words.extend(points.into_iter().map(word));
-                            let now = Task {
-                                words: &words,
-                                ..task
-                            };
-                            if !now.dropped || now.reads(Point::Merged) == Reached {
-                                let is = now.reads(point) == Reached;
+                            words.extend(tap.sets.into_iter().map(word));
+                            // It rests on nobody else, so all of them can fail.
+                            let mut alone = words.clone();
+                            let others = alone.iter_mut().filter(|w| w.source != Source::Owner);
+                            others.for_each(|word| word.fresh = false);
+                            for words in [&words, &alone] {
+                                let is = Task { words, ..task }.reads(point) == Reached;
                                 assert_eq!(is, reached, "seed {seed}: the owner has the last word");
                             }
                         } else {
-                            words.push(word(point));
+                            let word = word(point);
+                            let kept = number(&words, &word);
+                            let old = words.iter_mut().find(|old| {
+                                (old.source, old.point, old.at) == (source, point, kept)
+                                    && (old.result, old.reached) == (result, reached)
+                            });
+                            match old {
+                                Some(old) if kept != at => old.fresh = true,
+                                _ => words.push(word),
+                            }
                         }
                     }
                 }
@@ -363,15 +451,15 @@ mod tests {
         if task.result.is_none() {
             assert!(!reads[1..].contains(&Reached), "seed {seed}: {reads:?}");
         }
-        if task.dropped && reads[2] != Reached {
+        if task.dropped && !reads[2].stood() {
             assert!(!reads.contains(&Reached), "seed {seed}: {reads:?}");
         }
         if !task.dropped {
             assert!(!reads.contains(&Dropped), "seed {seed}: {reads:?}");
         }
         let stage = task.stage();
-        assert_eq!(stage == Stage::Done, reads[5] == Reached, "seed {seed}");
-        let accepted = reads[1] == Reached && reads[5] != Reached && !task.dropped;
+        assert_eq!(stage == Stage::Done, reads[5].stood(), "seed {seed}");
+        let accepted = reads[1] == Reached && !reads[5].stood() && !task.dropped;
         assert_eq!(stage == Stage::OnItsWay, accepted, "seed {seed}: {reads:?}");
     }
 
@@ -388,54 +476,20 @@ mod tests {
         };
         for reached in [true, false] {
             for point in [Point::DesignApproved, Point::Accepted] {
-                assert_eq!(
-                    flagged.owner_says(point, reached),
-                    Err(NotTheirs::OrchardKnows)
-                );
+                let refused = flagged.owner_says(point, reached).unwrap_err();
+                assert_eq!(refused, NotTheirs::OrchardKnows);
             }
             let open = Task {
                 result: None,
                 ..flagged
             };
-            assert_eq!(
-                open.owner_says(Point::Merged, reached),
-                Err(NotTheirs::NotAccepted)
-            );
-            let none = accepted.owner_says(Point::FlagSome, reached);
-            assert_eq!(none, Err(NotTheirs::NoFlag));
-            assert_eq!(
-                accepted.owner_says(Point::Done, reached),
-                Ok(vec![Point::Merged])
-            );
+            let refused = open.owner_says(Point::Merged, reached).unwrap_err();
+            assert_eq!(refused, NotTheirs::NotAccepted);
+            for point in [Point::FlagSome, Point::FlagEveryone] {
+                let refused = accepted.owner_says(point, reached).unwrap_err();
+                assert_eq!(refused, NotTheirs::NoFlag);
+            }
         }
-        assert_eq!(flagged.owner_says(Point::Done, true), Ok(OUTSIDE.to_vec()));
-        assert_eq!(
-            flagged.owner_says(Point::Done, false),
-            Ok(vec![Point::FlagEveryone])
-        );
-        assert_eq!(
-            flagged.owner_says(Point::Merged, false),
-            Ok(OUTSIDE.to_vec())
-        );
-        let merged = Word {
-            source: Source::Repository,
-            point: Point::Merged,
-            reached: true,
-            result: "r1",
-            flag: None,
-            at: 1,
-            fresh: true,
-        };
-        let known = Task {
-            words: &[merged],
-            ..flagged
-        };
-        let said = known.owner_says(Point::FlagSome, true);
-        assert_eq!(
-            said,
-            Ok(vec![Point::FlagSome]),
-            "git already shows the merge"
-        );
     }
 
     #[test]
@@ -455,10 +509,8 @@ mod tests {
             ..Task::default()
         };
         assert!(!POINTS.map(|point| task.reads(point)).contains(&Reached));
-        assert_eq!(
-            task.owner_says(Point::Merged, true),
-            Err(NotTheirs::NotAccepted)
-        );
+        let refused = task.owner_says(Point::Merged, true).unwrap_err();
+        assert_eq!(refused, NotTheirs::NotAccepted);
         let approved = Task {
             approved: true,
             ..task

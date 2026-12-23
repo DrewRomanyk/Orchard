@@ -7,10 +7,10 @@ use serde_json::Value;
 use crate::{
     initiative::{self, Refused as NotComplete, Standing, complete, standing, what_stays},
     phase::{self, Blocker, Outcome, Status, Worker, went_ahead},
-    point::{Point, Reading, Source, Stage, Task, Word},
+    point::{Point, Reading, Source, Stage, Task, Word, change, number},
     wait::{
-        Affected, Listed, Other, Refused, Step, Wait, check, holding, lead_may_set, news, sentence,
-        turned,
+        Affected, Flag, Listed, Other, Refused, Step, Wait, check, holding, lead_may_set, news,
+        sentence, turned,
     },
 };
 
@@ -53,6 +53,7 @@ fn point(name: &str) -> Point {
 fn reading(name: &str) -> Reading {
     match name {
         "reached" => Reading::Reached,
+        "unread" => Reading::Unread,
         "not_yet" => Reading::NotYet,
         "unknown" => Reading::Unknown,
         "dropped" => Reading::Dropped,
@@ -93,7 +94,11 @@ fn waits(value: &Value) -> Vec<Wait<String>> {
 }
 
 fn words(case: &Value) -> Vec<Word<'_>> {
-    let words = case["words"].as_array().unwrap().iter().map(|word| Word {
+    case["words"].as_array().unwrap().iter().map(word).collect()
+}
+
+fn word(word: &Value) -> Word<'_> {
+    Word {
         source: match text(word, "by") {
             "repository" => Source::Repository,
             "owner" => Source::Owner,
@@ -105,8 +110,7 @@ fn words(case: &Value) -> Vec<Word<'_>> {
         flag: word["flag"].as_str(),
         at: word["at"].as_i64().unwrap(),
         fresh: word["fresh"].as_bool().unwrap_or(true),
-    });
-    words.collect()
+    }
 }
 
 fn task<'a>(case: &'a Value, words: &'a [Word<'a>]) -> Task<'a> {
@@ -145,6 +149,40 @@ fn a_point_is_reached_when_somebody_who_can_know_says_so() {
 }
 
 #[test]
+fn only_another_answer_gets_a_new_number() {
+    for case in waits_cases("numbers") {
+        let says = word(&case["says"]);
+        let number = number(&words(&case), &says);
+        assert_eq!(Some(number), case["at"].as_i64(), "{}", case["name"]);
+    }
+}
+
+#[test]
+fn a_tap_of_the_owner_names_all_that_it_sets_and_overrules() {
+    for case in waits_cases("taps") {
+        let words = words(&case);
+        let said = case["yes"].as_bool().unwrap();
+        let tap = task(&case, &words).owner_says(point(text(&case, "point")), said);
+        let tap = tap.unwrap();
+        let names = |field: &str| {
+            let names = case[field].as_array().unwrap().iter();
+            names.map(|name| name.as_str().unwrap().to_owned())
+        };
+        let sets: Vec<_> = names("sets").map(|name| point(&name)).collect();
+        assert_eq!(tap.sets, sets, "{}", case["name"]);
+        let listed = case["words"].as_array().unwrap().iter().zip(&words);
+        let overruled = tap.overrules.iter().map(|no| {
+            let mut listed = listed.clone();
+            let (no, _) = listed.find(|(_, word)| std::ptr::eq(*word, *no)).unwrap();
+            format!("{}: {}", text(no, "by"), text(no, "point"))
+        });
+        let overruled: Vec<_> = overruled.collect();
+        let expected: Vec<_> = names("overrules").collect();
+        assert_eq!(overruled, expected, "{}", case["name"]);
+    }
+}
+
+#[test]
 fn a_waiting_step_says_what_it_waits_for() {
     let all: Value = serde_json::from_str(WAITS).unwrap();
     for case in waits_cases("waiting") {
@@ -171,18 +209,27 @@ fn the_news_say_what_is_freed_and_what_waits_again() {
         let lists = case["waits"].as_object().unwrap().iter();
         let lists = lists.map(|(id, list)| (id.clone(), waits(list))).collect();
         let (task, until) = (text(&case, "task"), point(text(&case, "point")));
-        let reached = case["reached"].as_bool().unwrap();
+        let (was, is) = (reading(text(&case, "was")), reading(text(&case, "is")));
         // Everything before the point stays reached, and no other task reached anything.
-        let reads = |with: bool| {
+        let reads = |reading: Reading| {
             move |on: &String, point: Point| {
-                if on == task && (point < until || with && point == until) {
+                if on == task && point == until {
+                    reading
+                } else if on == task && point < until {
                     Reading::Reached
                 } else {
                     Reading::NotYet
                 }
             }
         };
-        let now = turned(&lists, reads(!reached), reads(reached));
+        let at = |id: &String| case["at"][id].as_str().map(|name| step(name).0);
+        let now = turned(&lists, at, reads(was), reads(is));
+        let Some(reached) = change(was, is) else {
+            assert!(now.freed.is_empty(), "{}", case["name"]);
+            assert!(now.held.is_empty(), "{}", case["name"]);
+            assert!(case["says"].is_null(), "{}", case["name"]);
+            continue;
+        };
         let (steps, none) = if reached {
             (now.freed, now.held)
         } else {
@@ -216,8 +263,13 @@ fn the_lead_makes_it_stricter_and_the_owner_looser() {
             by_owner: yes(&value["byOwner"]),
         });
         let now: Vec<_> = now.collect();
-        let flag = (case["flag"][0].as_str(), case["flag"][1].as_str());
-        let may = lead_may_set(yes(&case["approved"]), flag, &now, &waits(&case["next"]));
+        let flag = Flag {
+            name: case["flag"][0].as_str(),
+            by_owner: yes(&case["flagByOwner"]),
+        };
+        let next = waits(&case["next"]);
+        let next = (case["flag"][1].as_str(), &next[..]);
+        let may = lead_may_set(yes(&case["approved"]), (flag, &now), next);
         assert_eq!(may, yes(&case["leadMay"]), "{}", case["name"]);
     }
 }
@@ -256,6 +308,7 @@ fn a_step_that_runs_is_never_stopped_by_a_wait() {
                 "ended" => Worker::Ended,
                 other => panic!("no worker {other}"),
             },
+            read_again: yes(&case["readAgain"]),
             open_question: false,
             news: false,
             outcome: match case["result"].as_str() {
@@ -268,6 +321,7 @@ fn a_step_that_runs_is_never_stopped_by_a_wait() {
         let status = match text(&case, "status") {
             "ready" => Status::Ready,
             "waits" => Status::Blocked(Blocker::OtherTask),
+            "read_again" => Status::Blocked(Blocker::ReadAgain),
             "working" => Status::Working,
             "result" => Status::Result,
             "done" => Status::Done,
@@ -288,8 +342,8 @@ fn an_initiative_asks_and_only_the_owner_completes_it() {
     for case in cases(INITIATIVES, "standing") {
         let tasks = case["tasks"].as_array().unwrap().iter().map(|task| {
             let at = |field: &str| task[field].as_i64();
-            match (at("accepted"), at("dropped")) {
-                (Some(at), _) => initiative::Task::Accepted { at },
+            match (at("done"), at("dropped")) {
+                (Some(at), _) => initiative::Task::Done { at },
                 (_, Some(at)) => initiative::Task::Dropped { at },
                 _ => initiative::Task::Open,
             }
@@ -306,7 +360,7 @@ fn an_initiative_asks_and_only_the_owner_completes_it() {
         };
         let is = standing(initiative::Facts {
             confirmed: yes(&case["confirmed"]),
-            running: usize::from(case["running"] == 1),
+            running: case["running"].as_u64().unwrap_or(0).try_into().unwrap(),
             opened_again: case["openedAgain"].as_i64(),
             tasks: &tasks,
         });

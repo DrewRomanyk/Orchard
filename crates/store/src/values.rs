@@ -75,8 +75,9 @@ impl PhaseFacts {
         let facts = Facts {
             approved: publication > 0,
             previous_done: row.try_get::<i64, _>("position")? <= 1 || base.is_some(),
-            // Nothing stores what a task waits for yet.
+            // Nothing stores what a task waits for or was designed against yet.
             held: false,
+            read_again: false,
             worker: if generation == 0 {
                 Worker::Never
             } else if row.try_get("active")? {

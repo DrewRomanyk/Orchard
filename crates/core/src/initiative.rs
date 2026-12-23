@@ -4,12 +4,13 @@ use std::collections::BTreeMap;
 
 use crate::point::{self, Point, Reading};
 
-/// A task of an initiative. `at` is its place in the order in which everything happened.
+/// A task of an initiative, as its [`point::Stage`] says. `at` is when it got done or was
+/// dropped, in the order in which everything happened. It is not when it came into the initiative.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Task {
-    /// Neither accepted nor dropped.
+    /// Neither done nor dropped. An accepted one that is still on its way is open.
     Open,
-    Accepted {
+    Done {
         at: i64,
     },
     Dropped {
@@ -19,12 +20,12 @@ pub enum Task {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Standing {
-    /// Nothing in it is open or accepted, so there is nothing to compare with its goal.
+    /// Nothing in it is open or done, so there is nothing to compare with its goal.
     Empty,
     UnderWay,
-    /// Its last task was accepted or dropped. The owner is asked whether it is complete.
+    /// Nothing in it is open any more. The owner is asked whether it is complete.
     Asks,
-    /// The owner opened it again, and nothing was accepted or dropped since.
+    /// The owner opened it again, and nothing got done or was dropped since.
     OpenAgain,
     /// The owner confirmed it, and a worker is not confirmed stopped yet.
     Completing,
@@ -47,17 +48,17 @@ pub struct Facts<'a> {
 pub fn standing(facts: Facts<'_>) -> Standing {
     let last = facts.tasks.iter().filter_map(|task| match task {
         Task::Open => None,
-        Task::Accepted { at } | Task::Dropped { at } => Some(*at),
+        Task::Done { at } | Task::Dropped { at } => Some(*at),
     });
     let mut tasks = facts.tasks.iter();
-    let accepted = tasks.any(|t| matches!(t, Task::Accepted { .. }));
+    let done = tasks.any(|t| matches!(t, Task::Done { .. }));
     if facts.confirmed && facts.running > 0 {
         Standing::Completing
     } else if facts.confirmed {
         Standing::Completed
     } else if facts.tasks.contains(&Task::Open) {
         Standing::UnderWay
-    } else if !accepted {
+    } else if !done {
         Standing::Empty
     } else if last.max() <= facts.opened_again {
         Standing::OpenAgain
@@ -106,22 +107,24 @@ pub fn what_stays(title: &str, task: &point::Task<'_>, on_for: Option<&str>) -> 
         }
         _ => " Its flag stays as it is.".into(),
     };
-    if task.reads(Point::Accepted) != Reading::Reached {
-        let mut text = format!("“{title}” is cancelled. Its work so far is kept.");
-        if task.words.iter().any(|word| word.reached) {
-            text += " What an earlier result merged stays merged.";
-            text += &flag;
+    let now = if task.reads(Point::Accepted) != Reading::Reached {
+        format!("“{title}” is cancelled. Its work so far is kept.")
+    } else {
+        match task.reads(Point::Merged) {
+            Reading::Reached => format!("“{title}” is merged and stays merged."),
+            Reading::NotYet => {
+                format!("“{title}” is accepted and not merged. Its result is kept.")
+            }
+            _ => format!(
+                "“{title}” is accepted. Its result is kept. Orchard cannot see whether it is \
+                merged. If it is, it stays merged."
+            ),
         }
-        return text;
-    }
-    match task.reads(Point::Merged) {
-        Reading::Reached => format!("“{title}” is merged and stays merged.{flag}"),
-        Reading::NotYet => {
-            format!("“{title}” is accepted and not merged. Its result is kept.{flag}")
-        }
-        _ => format!(
-            "“{title}” is accepted. Its result is kept. Orchard cannot see whether it is merged. \
-            If it is, it stays merged.{flag}"
-        ),
-    }
+    };
+    let earlier = if task.earlier_merge() {
+        " What an earlier result merged stays merged."
+    } else {
+        ""
+    };
+    format!("{now}{earlier}{flag}")
 }

@@ -3,9 +3,9 @@
 //! [`crate::phase`] says when a phase starts. This says whether another task holds it back, and
 //! that holds for designing and merging too, which are no phases.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 
-use crate::point::{Point, Reading};
+use crate::point::{self, Point, Reading};
 
 /// In the order in which a task takes them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -21,6 +21,21 @@ pub enum Step {
 pub const FIRST: Step = Step::Phase(1);
 
 impl Step {
+    /// The step that a task is at, which is the first one that is not finished. A task that is
+    /// merged or dropped is at none. `accepted` is how many phases in a row have a result that
+    /// was accepted.
+    pub fn of(task: &point::Task<'_>, accepted: u32) -> Option<Self> {
+        if task.dropped || task.reads(Point::Merged).stood() {
+            None
+        } else if !task.approved {
+            Some(Self::Designing)
+        } else if task.result.is_none() {
+            Some(Self::Phase(accepted + 1))
+        } else {
+            Some(Self::Merging)
+        }
+    }
+
     /// Whether a task has to take this step before it can reach `point`.
     fn leads_to(self, point: Point) -> bool {
         match self {
@@ -76,6 +91,13 @@ pub struct Listed<Id> {
     pub by_owner: bool,
 }
 
+/// The flag that a task's plan names, and whether the owner set it by hand.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Flag<'a> {
+    pub name: Option<&'a str>,
+    pub by_owner: bool,
+}
+
 /// Whether something could start or be done earlier with `next` than with `now`.
 pub fn is_looser<Id: PartialEq>(now: &[Wait<Id>], next: &[Wait<Id>]) -> bool {
     let kept = |old: &Wait<Id>| next.iter().any(|new| new.covers(old));
@@ -84,19 +106,18 @@ pub fn is_looser<Id: PartialEq>(now: &[Wait<Id>], next: &[Wait<Id>]) -> bool {
 
 /// Whether the Lead's list counts at once. If not, the old one stays and the owner is asked.
 ///
-/// Until the owner approved the plan once, only what they set themselves binds the Lead. `flag`
-/// is the task's flag before and after. A task that loses it is done earlier, and what was said
-/// about one flag proves nothing about another.
+/// Until the owner approved the plan once, only what they set themselves binds the Lead. A task
+/// that loses its flag is done earlier, and what was said about one flag proves nothing about
+/// another.
 pub fn lead_may_set<Id: PartialEq + Clone>(
     approved: bool,
-    flag: (Option<&str>, Option<&str>),
-    now: &[Listed<Id>],
-    next: &[Wait<Id>],
+    (flag, now): (Flag<'_>, &[Listed<Id>]),
+    (next_flag, next): (Option<&str>, &[Wait<Id>]),
 ) -> bool {
     let bound = now.iter().filter(|listed| approved || listed.by_owner);
     let bound: Vec<_> = bound.map(|listed| listed.wait.clone()).collect();
-    let keeps_flag = !approved || flag.0.is_none() || flag.0 == flag.1;
-    keeps_flag && !is_looser(&bound, next)
+    let free = flag.name.is_none() || !(approved || flag.by_owner);
+    (free || flag.name == next_flag) && !is_looser(&bound, next)
 }
 
 /// What a new list needs to know about another task.
@@ -209,17 +230,21 @@ pub fn need_flag<'a, Id: Ord>(all: &'a BTreeMap<Id, Vec<Wait<Id>>>, task: &Id) -
     found.map(|(id, _)| id).collect()
 }
 
-/// What changed for the tasks that wait, because something was reached or undone.
+/// What changed for the tasks that wait, because something was reached or undone. Each task is
+/// named with the step it is at.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Turned<Id> {
-    /// The first step of each task that no other task holds back any more.
+    /// No other task holds these back any more.
     pub freed: Vec<(Id, Step)>,
-    /// The first step of each task that is held back now and was not before.
+    /// These are held back now and were not before.
     pub held: Vec<(Id, Step)>,
 }
 
+/// `at` is the step of a task, see [`Step::of`]. As in [`point::change`], a source that cannot be
+/// read or can be read again turns nothing.
 pub fn turned<Id: Ord + Clone>(
     all: &BTreeMap<Id, Vec<Wait<Id>>>,
+    at: impl Fn(&Id) -> Option<Step>,
     before: impl Fn(&Id, Point) -> Reading,
     after: impl Fn(&Id, Point) -> Reading,
 ) -> Turned<Id> {
@@ -228,13 +253,15 @@ pub fn turned<Id: Ord + Clone>(
         held: Vec::new(),
     };
     for (id, waits) in all {
-        let steps: BTreeSet<_> = waits.iter().map(|wait| wait.step).collect();
-        let was = |step: &Step| !holding(waits, *step, &before).is_empty();
-        let is = |step: &Step| !holding(waits, *step, &after).is_empty();
-        let freed = steps.iter().find(|step| was(step) && !is(step));
-        let held = steps.iter().find(|step| !was(step) && is(step));
-        turned.freed.extend(freed.map(|step| (id.clone(), *step)));
-        turned.held.extend(held.map(|step| (id.clone(), *step)));
+        let Some(step) = at(id) else { continue };
+        let stood = |(_, reading): &(_, Reading)| reading.stood();
+        let was_free = holding(waits, step, &before).iter().all(stood);
+        let now = holding(waits, step, &after);
+        if !was_free && now.is_empty() {
+            turned.freed.push((id.clone(), step));
+        } else if was_free && !now.iter().all(stood) {
+            turned.held.push((id.clone(), step));
+        }
     }
     turned
 }
@@ -246,9 +273,10 @@ pub fn sentence<'a, Id: PartialEq>(
     holding: &[(&Wait<Id>, Reading)],
     title: impl Fn(&Id) -> &'a str,
 ) -> Option<String> {
+    let unseen = |reading| matches!(reading, Reading::Unknown | Reading::Unread);
     let until = clause(holding, &title, |_| true)?;
     let mut text = format!("{step} waits until {until}.");
-    if let Some(unseen) = clause(holding, &title, |reading| reading == Reading::Unknown) {
+    if let Some(unseen) = clause(holding, &title, unseen) {
         text += &format!(" Orchard cannot see whether {unseen}. Say so once it is true.");
     }
     let mut never: Vec<(&Id, &str)> = Vec::new();
@@ -256,7 +284,7 @@ pub fn sentence<'a, Id: PartialEq>(
         let why = match reading {
             Reading::Dropped => "was dropped",
             Reading::NoFlag => "has no flag",
-            Reading::Reached | Reading::NotYet | Reading::Unknown => continue,
+            Reading::Reached | Reading::Unread | Reading::NotYet | Reading::Unknown => continue,
         };
         if !never.contains(&(&wait.on, why)) {
             never.push((&wait.on, why));
@@ -271,14 +299,21 @@ pub fn sentence<'a, Id: PartialEq>(
     Some(text)
 }
 
-/// Such as “A” and “B” are merged.
+/// Such as “A” and “B” are merged. Of two points of one task it names the later one.
 fn clause<'a, Id: PartialEq>(
     holding: &[(&Wait<Id>, Reading)],
     title: &impl Fn(&Id) -> &'a str,
     which: impl Fn(Reading) -> bool,
 ) -> Option<String> {
     let mut points: BTreeMap<Point, Vec<&Id>> = BTreeMap::new();
-    for (wait, _) in holding.iter().filter(|(_, reading)| which(*reading)) {
+    let last = |wait: &Wait<Id>| {
+        let mut others = holding.iter().filter(|(other, _)| other.on == wait.on);
+        others.all(|(other, _)| other.until <= wait.until)
+    };
+    for (wait, reading) in holding {
+        if !last(wait) || !which(*reading) {
+            continue;
+        }
         let tasks = points.entry(wait.until).or_default();
         if !tasks.contains(&&wait.on) {
             tasks.push(&wait.on);
@@ -623,16 +658,17 @@ mod tests {
             (4, vec![Wait::on(1)]),
         ]);
         let (accepted, merged) = ([2, 0, 0, 0, 0], [3, 0, 0, 0, 0]);
-        let now = turned(&all, reads(&accepted), reads(&merged));
-        assert_eq!(
-            now.freed,
-            [(1, FIRST), (3, Step::Merging)],
-            "2 still waits for 1"
-        );
+        let at = |id: &usize| [FIRST, FIRST, Step::Merging, FIRST].get(id - 1).copied();
+        let now = turned(&all, at, reads(&accepted), reads(&merged));
+        let freed = [(1, FIRST), (3, Step::Merging)];
+        assert_eq!(now.freed, freed, "2 still waits for 1");
         assert!(now.held.is_empty());
-        let undone = turned(&all, reads(&merged), reads(&[1, 0, 0, 0, 0]));
-        assert_eq!(undone.held, [(1, FIRST), (3, FIRST)]);
+        let undone = turned(&all, at, reads(&merged), reads(&accepted));
+        assert_eq!(undone.held, freed);
         assert!(undone.freed.is_empty());
+        // One that is at no step is not named, whatever it waited for.
+        let nobody = turned(&all, |_| None, reads(&accepted), reads(&merged));
+        assert!(nobody.freed.is_empty());
         for seed in 1..=300 {
             let mut random = Random::new(seed);
             let all: BTreeMap<usize, Waits> = (0..4)
@@ -640,13 +676,88 @@ mod tests {
                 .collect();
             let mut state = || (0..4).map(|_| random.below(7)).collect::<Vec<_>>();
             let (one, other) = (state(), state());
-            let there = turned(&all, reads(&one), reads(&other));
-            let back = turned(&all, reads(&other), reads(&one));
+            let steps = [0; 4].map(|_| random.one_of(&STEPS));
+            let at = |id: &usize| Some(steps[*id]);
+            let there = turned(&all, at, reads(&one), reads(&other));
+            let back = turned(&all, at, reads(&other), reads(&one));
             assert_eq!(
                 (there.freed, there.held),
                 (back.held, back.freed),
                 "seed {seed}"
             );
+        }
+    }
+
+    /// Two waits hold one step: every pair of readings before and after.
+    #[test]
+    fn only_a_changed_answer_turns_a_step() {
+        const ALL: [Reading; 6] = [
+            Reading::Reached,
+            Reading::Unread,
+            Reading::NotYet,
+            Reading::Unknown,
+            Reading::Dropped,
+            Reading::NoFlag,
+        ];
+        let all = BTreeMap::from([(2, vec![Wait::on(0), Wait::on(1)])]);
+        for one in ALL {
+            for other in ALL {
+                for then in [Reading::Reached, Reading::Unread] {
+                    let (before, after) = ([one, other], [one, then]);
+                    let now = turned(&all, |_| Some(FIRST), |t, _| before[*t], |t, _| after[*t]);
+                    let free = after == [Reading::Reached; 2];
+                    let freed = free && !(one.stood() && other.stood());
+                    assert_eq!(!now.freed.is_empty(), freed, "{before:?} {after:?}");
+                    assert!(now.held.is_empty(), "{before:?} {after:?}");
+                    let back = turned(&all, |_| Some(FIRST), |t, _| after[*t], |t, _| before[*t]);
+                    let held = one.stood() && !other.stood();
+                    assert_eq!(!back.held.is_empty(), held, "{after:?} {before:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_task_is_at_its_first_step_that_is_not_finished() {
+        let merged = |fresh| {
+            [point::Word {
+                source: point::Source::Repository,
+                point: Point::Merged,
+                reached: true,
+                result: "r1",
+                flag: None,
+                at: 1,
+                fresh,
+            }]
+        };
+        let new = Task::default();
+        assert_eq!(Step::of(&new, 0), Some(Step::Designing));
+        let approved = Task {
+            approved: true,
+            ..new
+        };
+        assert_eq!(Step::of(&approved, 0), Some(FIRST));
+        assert_eq!(Step::of(&approved, 1), Some(Step::Phase(2)));
+        let accepted = Task {
+            result: Some("r1"),
+            flag: Some("new"),
+            ..approved
+        };
+        assert_eq!(Step::of(&accepted, 3), Some(Step::Merging));
+        for fresh in [true, false] {
+            let words = merged(fresh);
+            let merged = Task {
+                words: &words,
+                ..accepted
+            };
+            assert_eq!(Step::of(&merged, 3), None, "its flag is no step");
+        }
+        for task in [new, approved, accepted] {
+            let dropped = Task {
+                dropped: true,
+                ..task
+            };
+            assert_eq!(Step::of(&dropped, 0), None);
         }
     }
 
@@ -693,6 +804,17 @@ mod tests {
         let dropped = says(Reading::Dropped).unwrap();
         assert_eq!(dropped.matches("was dropped").count(), 3, "{dropped}");
         assert_eq!(says(Reading::Reached), None);
+        // The later point is named, but what is wrong with the earlier one is said too.
+        let engine = [
+            wait(FIRST, 1, Point::FlagSome),
+            wait(Step::Merging, 1, Point::Done),
+        ];
+        let held = holding(&engine, Step::Merging, |_, until| match until {
+            Point::FlagSome => Reading::NoFlag,
+            _ => Reading::NotYet,
+        });
+        let says = sentence("Merging", &held, title).unwrap();
+        assert!(says.starts_with("Merging waits until “A” is done. “A” has no flag"));
     }
 
     /// The whole way: what is known about a task decides whether another one starts.
