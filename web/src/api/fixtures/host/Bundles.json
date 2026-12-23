@@ -1,0 +1,34 @@
+[
+  {
+    "attached": [
+      {
+        "description": "A fictional bundle.",
+        "folder": "/Users/drew/example-tools",
+        "later": [
+          {
+            "description": "Reads incidents from the incident desk.",
+            "name": "incident-desk",
+            "part": "connector"
+          }
+        ],
+        "name": "example-tools",
+        "packs": [
+          "example-tools-incidents"
+        ],
+        "version": "1.0.0"
+      }
+    ],
+    "refused": [
+      {
+        "folder": "/Users/drew/unfinished",
+        "what": "bundle",
+        "why": "bundle.json is missing. Give the folder that holds it."
+      },
+      {
+        "folder": "/Users/drew/unfinished",
+        "what": "pack",
+        "why": "bundle.json is missing. Give the folder that holds it."
+      }
+    ]
+  }
+]

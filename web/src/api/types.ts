@@ -69,7 +69,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/accounts                     Account[]
  * POST   /api/accounts/:id/budget SetBudget → Account
  * GET    /api/packs                        Pack[]      Also those of bundles
- * GET    /api/bundles                      Bundle[]    Those that were refused first
+ * GET    /api/packs/:pack/skills/:skill   SkillText
+ * GET    /api/bundles                      Bundles     Also packs that were refused
  * GET    /api/events                       Server-sent events: `id` is a cursor, `data` is Changed
  *
  * Every POST body except the sign-in also carries `requestId`, made by the client for one tap.

@@ -108,10 +108,7 @@ export type Budget = "not_set" | "no_limit" | "left" | "spent";
 /** The two amounts an owner can choose in the MVP. */
 export type BudgetChoice = "not_set" | "no_limit";
 
-/**
- * A private folder that the owner attached when they started Orchard. It fits as a whole or
- * nothing of it counts.
- */
+/** A private folder that the owner attached when they started Orchard. */
 export type Bundle = {
   /** Absolute real path. */
   folder: string,
@@ -119,17 +116,21 @@ export type Bundle = {
   packs: Array<string>,
   /** Listed, but Orchard does nothing with them yet. Say so, or somebody waits for them. */
   later: Array<BundlePart>,
-  name?: string,
-  version?: string,
-  description?: string,
-  /** Why nothing of it counts, in one sentence that says what to do. Then there is no name. */
-  refused?: string,
+  name: string,
+  version: string,
+  description: string,
 };
 
 export type BundlePart = {
   part: PartKind,
   name: string,
   description: string,
+};
+
+export type Bundles = {
+  /** These come first, because something is to be done about them. */
+  refused: Array<Refused>,
+  attached: Array<Bundle>,
 };
 
 /** All of it replaces what was there. */
@@ -358,6 +359,8 @@ export type FileChange = {
   /** Unified diff. Absent when the file is binary or too large. */
   patch?: string,
 };
+
+export type FolderKind = "bundle" | "pack";
 
 export type HelpKind = "clarification" | "decision" | "permission" | "dependency" | "environment" | "failure";
 
@@ -641,12 +644,18 @@ export type Original = {
 };
 
 export type Pack = {
+  from: PackFrom,
+  /** Absolute real path. */
+  folder: string,
   name: string,
   version: string,
   description: string,
   skills: Array<Skill>,
   workflows: Array<Workflow>,
 };
+
+/** Whose words a pack is made of. `folder` is one that the owner gave with `--packs`. */
+export type PackFrom = "orchard" | "bundle" | "folder";
 
 export type PartKind = "extension" | "kind" | "connector" | "runner";
 
@@ -776,6 +785,14 @@ export type Publication = {
 export type Refusal = {
   error: Problem,
   message: string,
+};
+
+/** A folder that the owner gave, of which nothing counts. */
+export type Refused = {
+  what: FolderKind,
+  folder: string,
+  /** One sentence or two that say what to do. */
+  why: string,
 };
 
 /** Lets the project's present checks count for a task that keeps older ones. */
@@ -982,6 +999,12 @@ export type SignIn = {
 export type Skill = {
   name: string,
   description: string,
+};
+
+/** Apart from `Pack`, which every new task reads. The texts of a large pack are megabytes. */
+export type SkillText = {
+  /** The whole `SKILL.md`, as an agent gets it. */
+  text: string,
 };
 
 export type Start = {

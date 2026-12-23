@@ -64,7 +64,8 @@ desk! {
         feedback(project: &str) -> Vec<Feedback>;
         accounts() -> Vec<Account>;
         packs() -> Vec<Pack>;
-        bundles() -> Vec<Bundle>;
+        skill_text(pack: &str, skill: &str) -> SkillText;
+        bundles() -> Bundles;
         /// Commands the owner tried since Orchard started, newest first.
         trials(project: &str) -> Vec<Trial>;
 

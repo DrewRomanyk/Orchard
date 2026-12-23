@@ -61,7 +61,7 @@ It depends on the part. A kind is only a description and can do none of this.
 
 | | Pack | Connector | Extension | Runner |
 |---|---|---|---|---|
-| **Runs a program** | No. But its skills steer agents that have tools, and the owner sees only their names and descriptions. | Yes, in a sandbox. Not built. | Yes. As the owner, until it goes into the same sandbox. | Yes, as the owner, and it starts the agents |
+| **Runs a program** | No. But its skills steer agents that have tools, and only the owner can judge them. The page shows each one word for word, with whose words they are. | Yes, in a sandbox. Not built. | Yes. As the owner, until it goes into the same sandbox. | Yes, as the owner, and it starts the agents |
 | **Approve, accept, answer or decide** | Never. No agent can, whatever a skill says. | No line has a word for it. What it says is a report, also "waits for you". | Not by what it reports | Not by its contract. It could speak as its agent, because it knows where that run's token is, or change an answer that it passes on. |
 | **Start work in Orchard** | No. A workflow waits for a tap. | No. Reports wake nobody, as in [decision 003](003-dispatch.md). | No. The same. | Only what Orchard asks for. Nothing stops its program from starting an agent on its own, outside of Orchard. |
 | **Loosen a rule** | No. Its files have no settings, and an unknown field is refused. | No. The same. | No. The same. | **Yes.** It puts the sandbox around the agent and says which account pays. Orchard has only its word. |

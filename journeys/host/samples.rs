@@ -548,27 +548,31 @@ pub fn bundle() -> Bundle {
             name: s("incident-desk"),
             description: s("Reads incidents from the incident desk."),
         }],
-        name: Some(s("example-tools")),
-        version: Some(s("1.0.0")),
-        description: Some(s("A fictional bundle.")),
-        refused: None,
+        name: s("example-tools"),
+        version: s("1.0.0"),
+        description: s("A fictional bundle."),
     }
 }
 
-pub fn refused_bundle() -> Bundle {
-    Bundle {
-        packs: vec![],
-        later: vec![],
-        name: None,
-        version: None,
-        description: None,
-        refused: Some(s("bundle.json is missing. Give the folder that holds it.")),
-        ..bundle()
+pub fn refused(what: FolderKind) -> Refused {
+    Refused {
+        what,
+        folder: s("/Users/drew/unfinished"),
+        why: s("bundle.json is missing. Give the folder that holds it."),
+    }
+}
+
+pub fn bundles() -> Bundles {
+    Bundles {
+        refused: all(FolderKind::ALL, refused),
+        attached: vec![bundle()],
     }
 }
 
 pub fn pack() -> Pack {
     Pack {
+        from: PackFrom::Orchard,
+        folder: s("/Users/drew/orchard/packs/engineering"),
         name: s("engineering"),
         version: s("0.1.0"),
         description: s("Skills"),
@@ -591,6 +595,12 @@ pub fn pack() -> Pack {
                 skills: vec![s("review")],
             }],
         }],
+    }
+}
+
+pub fn skill_text() -> SkillText {
+    SkillText {
+        text: s("# Review"),
     }
 }
 
