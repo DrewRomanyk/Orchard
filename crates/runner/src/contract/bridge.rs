@@ -119,9 +119,6 @@ impl Call {
             }
             // Asked before the last look at its output, so nothing that it wrote is missed.
             let ended = self.has_ended();
-            if ended {
-                self.end_group();
-            }
             let news = take(&mut output, &mut said) | take(&mut log, &mut self.log);
             if said.len() > LONGEST_LINE + 1 {
                 return Err(NoAnswer::Unreadable("The line is too long".into()));
@@ -158,16 +155,11 @@ impl Call {
         !matches!(found, Ok(None))
     }
 
-    /// Ends all of it for good. Nothing may signal its group after this.
+    /// Ends all of it for good. Its number is only safe to signal until its status is collected.
     fn end(&mut self) -> io::Result<ExitStatus> {
-        self.end_group();
+        let _ = kill_process_group(Pid::from_child(&self.child), Signal::KILL);
         self.collected = true;
         self.child.wait()
-    }
-
-    /// Only before its status is collected. Fails if nothing but the ended program is left.
-    fn end_group(&self) {
-        let _ = kill_process_group(Pid::from_child(&self.child), Signal::KILL);
     }
 }
 

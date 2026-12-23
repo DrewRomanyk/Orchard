@@ -197,6 +197,30 @@ impl Shell {
 const NOTHING: &str = r#"echo '{"call":"stop","left":"nothing"}'"#;
 
 #[test]
+fn the_rules_hold_nobody_up_while_a_call_is_under_way() {
+    let shell = Shell::new();
+    let runner = Strict::new(shell.bridge(&format!(
+        r#"read line; case $line in *'"call":"stop"'*) {NOTHING};; *) echo > looks; sleep 300;; esac"#
+    )));
+    let (stop, _) = said(&json!("stop"), &Value::Null);
+    let Request::Stop(run) = request(&stop) else {
+        panic!("It is another call");
+    };
+    let limit = soon();
+    thread::scope(|scope| {
+        let waits = scope.spawn(|| runner.look(&look(&run, None, 1000), &limit));
+        while !shell.file("looks").exists() {
+            assert!(!waits.is_finished(), "It never looked");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(runner.stop(&run, &soon()), Ok(Left::Nothing));
+        assert!(!waits.is_finished(), "The stop waited for the look");
+        limit.give_up();
+        assert_eq!(waits.join().unwrap(), Err(NoAnswer::TimeUp));
+    });
+}
+
+#[test]
 fn a_call_that_is_over_leaves_no_program_behind() {
     let shell = Shell::new();
     let hangs = "sleep 300 & echo $! > id; wait";
