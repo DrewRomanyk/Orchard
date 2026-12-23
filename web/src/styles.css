@@ -33,7 +33,7 @@ ol { list-style: decimal; }
 :is(ol, ul) :is(ol, ul) ul { list-style: square; }
 small { font-size: smaller; }
 option { padding: 0 2px 1px; }
-::placeholder { color: #757575; }
+::placeholder { color: var(--sub); }
 ::before, ::after { box-sizing: content-box; }
 
 * { box-sizing: border-box; }

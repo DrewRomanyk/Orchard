@@ -79,7 +79,7 @@ for (const theme of ["Lake", "Stone"]) {
       await page.emulateMedia({ colorScheme });
       await orchard.open("settings");
       await page.getByRole("radio", { name: theme }).check();
-      for (const address of ["settings", "needs-you", "projects/prj-orchard", "tasks/t-late?show=changes", "tasks/t-aside", "tasks/t-replay?show=design"]) {
+      for (const address of ["settings", "needs-you", "projects/new", "projects/prj-orchard", "tasks/t-late?show=changes", "tasks/t-aside", "tasks/t-replay?show=design"]) {
         await page.goto(`${orchard.url}#/${address}`);
         await expect(page.locator("#main [aria-busy=true]")).toHaveCount(0);
         await expect(page.locator("#main h1")).toBeVisible();
