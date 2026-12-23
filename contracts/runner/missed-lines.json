@@ -1,11 +1,15 @@
 {
-  "why": "Orchard was away while the agent worked. The runner does not send all of what happened meanwhile.",
+  "why": "Orchard was away while the agent worked. The runner cannot give all of what happened meanwhile.",
   "steps": [
-    {"orchard": {"call": "look", "handle": "session-81", "after": "item-2", "wait": 1000}},
-    {"runner": {"call": "look", "is": "seen", "state": {"is": "working"}, "facts": {"model": null, "effort": null, "tokens": 30112, "context": null, "agents": null, "commands": null}, "lines": [{"kind": "ran", "text": "cargo test"}], "missed": false, "next": "item-3"}},
-    {"then": "Orchard is killed. The agent works on, asks for a permission and gets a few lines further. Orchard starts again and has the handle and item-3."},
-    {"orchard": {"call": "look", "handle": "session-81", "after": "item-3", "wait": 1000}},
-    {"runner": {"call": "look", "is": "seen", "state": {"is": "waiting", "on": [{"id": "ask-9", "for": "permission", "text": "Run: cargo fetch"}]}, "facts": {"model": null, "effort": null, "tokens": 52400, "context": null, "agents": null, "commands": null}, "lines": [{"kind": "said", "text": "I need the packages first."}], "missed": true, "next": "item-9"}},
-    {"then": "The log says that lines are missing here. Nothing else is lost: the state is whole in every answer, and saves, questions and results came through Orchard's own tools."}
+    {"orchard": {"call": "prepare", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52", "title": "Say how long is left · Build", "account": "codex", "pays": "chatgpt_plan", "reach": "own_logins", "setup": "owner", "sandbox": false, "model": null, "effort": "low", "place": {"is": "local", "folder": "/orchard/work/p12-3", "scratch": "/orchard/scratch/p12-3", "readable": [], "private": "/orchard/private", "tools": {"program": "/opt/orchard/orchard", "args": ["mcp", "--run", "/orchard/private/runs/7b1e6c52/secret/token"], "names": ["get_brief", "take_messages", "save_progress", "request_help", "finish_phase"]}}, "message": "You are an Orchard worker with one phase of one task. Call get_brief first."}},
+    {"runner": {"call": "prepare", "is": "prepared"}},
+    {"orchard": {"call": "go", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52"}},
+    {"runner": {"call": "go", "is": "started"}},
+    {"orchard": {"call": "look", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52", "after": null, "wait": 1000}},
+    {"runner": {"call": "look", "is": "seen", "thread": "session-81", "state": {"is": "working", "turn": "turn-1"}, "facts": {"model": null, "effort": null, "tokens": 30112, "context": null, "agents": null, "commands": null}, "lines": [{"kind": "ran", "text": "cargo test", "sent": false}], "missing": "nothing", "next": "item-3", "last": false}},
+    {"then": "The answer is lost with Orchard's connection. Nothing was stored, so it asks from the same place again."},
+    {"orchard": {"call": "look", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52", "after": null, "wait": 1000}},
+    {"runner": {"call": "look", "is": "seen", "thread": "session-81", "state": {"is": "waiting", "turn": "turn-1", "on": [{"id": "turn-1-ask-9", "for": "permission", "text": "Run: cargo fetch"}]}, "facts": {"model": null, "effort": null, "tokens": 52400, "context": null, "agents": null, "commands": null}, "lines": [{"kind": "said", "text": "I need the packages first.", "sent": false}], "missing": "lines", "next": "item-9", "last": false}},
+    {"then": "The log says that lines are missing here. Nothing else is lost: the state is whole in every answer, and saves, questions and results came through Orchard's own tools. Had one of the lines been about something that was sent, missing would say so in every later answer and the run would end."}
   ]
 }

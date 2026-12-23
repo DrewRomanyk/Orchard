@@ -2,15 +2,19 @@
 # requires-python = ">=3.11"
 # dependencies = ["jsonschema==4.25.1"]
 # ///
+import importlib
 import json
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
 
 sys.dont_write_bytecode = True
-from runner_cases import FAKE, RunnerCases
+import runner_cases  # noqa: E402
+from runner_cases import FAKE, RunnerCases  # noqa: E402
+from runner_rules import ANSWER, REQUEST, Contradiction, Talk  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACTS = ROOT / "contracts"
@@ -24,6 +28,30 @@ SIZED = {
     "refs": lambda size: [f"r{n}" for n in range(size)],
     "options": lambda size: [{"label": f"{n}", "consequence": "c"} for n in range(size)],
     "number": lambda size: size,
+}
+
+# Each broken runner in contracts/runner/fake, and the case that has to notice.
+CAUGHT = {
+    "Accepts": "what_it_cannot_promise_is_refused_before_the_start",
+    "Eager": "one_run_is_prepared_for_one_thing_and_starts_nothing",
+    "Prepares_anew": "one_run_starts_once_whatever_is_repeated",
+    "Starts_twice": "one_run_starts_once_whatever_is_repeated",
+    "Says_all_the_right_words": "one_run_starts_once_whatever_is_repeated",
+    "Rechecks_nothing": "who_pays_is_looked_at_again_at_the_start",
+    "Shares_the_tools": "only_this_agent_gets_the_tools_and_nobody_the_token",
+    "Shows_the_token": "only_this_agent_gets_the_tools_and_nobody_the_token",
+    "Stops_only_now": "a_start_that_comes_late_cannot_follow_a_stop",
+    "Notes_too_late": "it_may_die_before_and_after_every_effect",
+    "Forgets_what_got_away": "it_may_die_before_and_after_every_effect",
+    "Always_done": "what_is_left_is_told_until_it_is_gone",
+    "Away_is_over": "lost_contact_is_not_the_end",
+    "Hides_gaps": "every_line_arrives_or_the_gap_is_told",
+    "Drops_what_was_sent": "every_line_arrives_or_the_gap_is_told",
+    "Zero_is_unknown": "what_nobody_reported_is_unknown_and_not_zero",
+    "Idle_is_over": "waiting_is_not_the_end_and_a_yes_counts_for_what_was_shown",
+    "Takes_any_yes": "waiting_is_not_the_end_and_a_yes_counts_for_what_was_shown",
+    "Just_says_it": "a_hint_answers_no_question",
+    "Hangs": "each_end_says_how",
 }
 
 
@@ -189,72 +217,71 @@ class ContractTests(unittest.TestCase):
         })
 
     def test_runner_examples(self):
-        """Each request gets the answer that belongs to it, and only for a handle it was given."""
-        request = validator("runner", "request.schema.json")
-        answer = validator("runner", "answer.schema.json")
+        """What is said fits the schemas, the rules and what was said before."""
         files = [
             path.name for path in (CONTRACTS / "runner").glob("*.json")
             if "schema" not in path.name and path.name != "refused.json"
         ]
         self.assertGreaterEqual(len(files), 4)
         for filename in files:
-            asked = None
-            for number, step in enumerate(load("runner", filename)["steps"]):
-                with self.subTest(filename=filename, step=number):
+            with self.subTest(filename=filename):
+                talk, asked = Talk(), None
+                for step in load("runner", filename)["steps"]:
                     if "orchard" in step:
                         self.assertIsNone(asked)
                         asked = step["orchard"]
-                        request.validate(asked)
+                        REQUEST.validate(asked)
                     elif "runner" in step:
-                        answer.validate(step["runner"])
-                        self.assertEqual(step["runner"]["call"], asked["call"])
+                        talk.exchange(asked, step["runner"])
                         asked = None
                     elif "lost" in step:
                         asked = None
                     else:
                         self.assertTrue(step["then"])
-            self.assertIsNone(asked, filename)
+                self.assertIsNone(asked)
 
     def test_runner_refusals(self):
-        """Every listed change to the first line of its kind in the example makes it invalid."""
-        steps = load("runner", "example.json")["steps"]
-        schemas = {
-            "request": ("orchard", validator("runner", "request.schema.json")),
-            "answer": ("runner", validator("runner", "answer.schema.json")),
-        }
+        """Every listed change to the first exchange of its kind in the example breaks it."""
+        lines = [
+            step.get("orchard") or step["runner"] for step in load("runner", "example.json")["steps"]
+            if step.keys() & {"orchard", "runner"}
+        ]
+        pairs = list(zip(lines[::2], lines[1::2]))
         for case in load("runner", "refused.json"):
-            (side,) = schemas.keys() & case.keys()
-            speaker, schema = schemas[side]
-            lines = [step[speaker] for step in steps if speaker in step]
-            line = next(line for line in lines if line["call"] == case[side])
+            (side,) = {"request", "answer"} & case.keys()
+            place = next(n for n, pair in enumerate(pairs) if pair[0]["call"] == case[side])
+            request, answer = pairs[place]
+            changed = {"request": request, "answer": answer}
+            changed[side] = {**changed[side], **case["change"]}
+            fits = REQUEST.is_valid(changed["request"]) and ANSWER.is_valid(changed["answer"])
             with self.subTest(why=case["why"]):
-                schema.validate(line)
-                self.assertFalse(schema.is_valid({**line, **case["change"]}))
+                self.assertEqual(fits, case.get("rule", False), "only a rule can refuse it")
+                if fits:
+                    talk = Talk()
+                    for before in pairs[:place]:
+                        talk.exchange(*before)
+                    with self.assertRaises(Contradiction):
+                        talk.exchange(changed["request"], changed["answer"])
 
     def test_a_runner_that_breaks_a_rule_is_caught(self):
         """Without this, a case that can never fail would look like a proof."""
-        caught = {
-            "accepts": ["what_it_cannot_promise_is_refused_before_the_start"],
-            "eager": ["preparing_starts_nothing", "a_lost_answer_to_prepare_is_asked_for_again"],
-            "twice": ["a_lost_answer_to_go_starts_no_second_agent"],
-            "quiet": [
-                "a_line_is_there_once_or_said_to_be_missing",
-                "a_place_it_does_not_know_is_a_gap_and_not_a_failure",
-            ],
-            "idle": ["waiting_for_a_permission_is_not_the_end"],
-            "ended": ["lost_contact_is_not_the_end"],
-            "clean": ["lost_contact_is_not_the_end", "something_left_running_is_not_nothing"],
-            "steers": ["a_message_says_what_became_of_it"],
-            "zero": ["what_nobody_reported_is_unknown_and_not_zero"],
-            "leaks": ["preparing_starts_nothing"],
-        }
-        for lie, names in caught.items():
-            cases = type("Lying", (RunnerCases,), {"extra": ("--lie", lie), "bench": FAKE})
-            for name in names:
-                with self.subTest(lie=lie, case=name):
-                    result = unittest.TestResult()
-                    cases(f"test_{name}").run(result)
-                    self.assertEqual((len(result.failures) > 0, result.errors), (True, []))
+        fake = runner_cases.load(FAKE)
+        broken = importlib.import_module("broken")
+        self.assertEqual(sorted(CAUGHT), sorted(broken.BROKEN), "each needs a case")
+
+        def play(name):
+            bench = type("Broken", (fake,), {"broken": name, "patience": 2})
+            result = unittest.TestResult()
+            type("Case", (RunnerCases,), {"bench": bench})(f"test_{CAUGHT[name]}").run(result)
+            return result
+
+        with ThreadPoolExecutor(4) as pool:
+            results = dict(zip(CAUGHT, pool.map(play, CAUGHT)))
+        for name, result in results.items():
+            with self.subTest(broken=name, case=CAUGHT[name]):
+                self.assertEqual((bool(result.failures), result.errors, result.skipped), (True, [], []))
+                slow = any("does not answer" in why for _, why in result.failures)
+                self.assertEqual(slow, name == "Hangs", "A slow computer proves nothing")
 
 
 if __name__ == "__main__":

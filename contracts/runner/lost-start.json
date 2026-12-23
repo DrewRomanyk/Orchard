@@ -1,16 +1,18 @@
 {
-  "why": "The answer to go never arrives. Starting again could put two agents on one task.",
+  "why": "The answer to go never arrives, and the owner gives up on the run before anyone knows.",
   "steps": [
-    {"orchard": {"call": "prepare", "run": "p12-4", "title": "Say how long is left · Build", "account": "codex", "model": null, "effort": "low", "setup": "owner", "sandbox": false, "folder": "/orchard/work/p12-4", "scratch": "/orchard/scratch/p12-4", "readable": [], "private": "/orchard/private", "files": "/orchard/private/runs/p12-4", "tools": {"program": "/opt/orchard/orchard", "args": ["mcp", "--run", "/orchard/private/runs/p12-4/secret/token"], "names": ["get_brief", "take_messages", "save_progress", "request_help", "finish_phase"]}, "programs": ["node", "cargo"], "message": "You are an Orchard worker with one phase of one task. Call get_brief first."}},
-    {"runner": {"call": "prepare", "is": "prepared", "handle": "session-82", "programs": null}},
-    {"then": "Orchard stores the handle."},
-    {"orchard": {"call": "go", "handle": "session-82"}},
-    {"lost": "The connection broke. Orchard takes this as unknown and never calls go for this handle again."},
-    {"orchard": {"call": "look", "handle": "session-82", "after": null, "wait": 1000}},
+    {"orchard": {"call": "prepare", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52", "title": "Say how long is left · Build", "account": "codex", "pays": "chatgpt_plan", "reach": "own_logins", "setup": "owner", "sandbox": false, "model": null, "effort": "low", "place": {"is": "local", "folder": "/orchard/work/p12-3", "scratch": "/orchard/scratch/p12-3", "readable": [], "private": "/orchard/private", "tools": {"program": "/opt/orchard/orchard", "args": ["mcp", "--run", "/orchard/private/runs/7b1e6c52/secret/token"], "names": ["get_brief", "take_messages", "save_progress", "request_help", "finish_phase"]}}, "message": "You are an Orchard worker with one phase of one task. Call get_brief first."}},
+    {"runner": {"call": "prepare", "is": "prepared"}},
+    {"orchard": {"call": "go", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52"}},
+    {"lost": "The connection broke. Orchard takes this as unknown and never calls go for this run again."},
+    {"orchard": {"call": "look", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52", "after": null, "wait": 1000}},
     {"runner": {"call": "look", "is": "unseen", "why": "The session has no message yet. One can still be on its way."}},
-    {"then": "The page says that Orchard does not know whether the run started. No other worker starts here."},
-    {"orchard": {"call": "look", "handle": "session-82", "after": null, "wait": 1000}},
-    {"runner": {"call": "look", "is": "seen", "state": {"is": "working"}, "facts": {"model": null, "effort": null, "tokens": null, "context": null, "agents": null, "commands": null}, "lines": [{"kind": "said", "text": "I read the brief first."}], "missed": false, "next": "item-1"}},
-    {"then": "It did start, and it is the only one. Orchard goes on with it. Had it said prepared, or stayed unseen until the owner stopped it, the run would end as lost and a new start would be p12-5 with a folder and a token of its own."}
+    {"then": "The page says that Orchard does not know whether the run started. No other worker starts here. The owner stops the run, which ends its token."},
+    {"orchard": {"call": "stop", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52"}},
+    {"runner": {"call": "stop", "left": "unknown", "because": "late", "why": "The session is not closed yet, so a late message could still start it."}},
+    {"then": "Nothing runs at this moment. That is not enough, because the message could still arrive."},
+    {"orchard": {"call": "stop", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52"}},
+    {"runner": {"call": "stop", "left": "nothing"}},
+    {"then": "The product closed the session for good. Whatever arrives now starts nothing. A new start is a new run with a folder and a token of its own."}
   ]
 }
