@@ -1,0 +1,615 @@
+//! The owner corrects a project's checks while tasks are under way. Nothing changes under a
+//! task's feet, an old pass never counts for a new command, and accepted results stay as they were.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use orchard_core::{AccountKind, Budget, ExecutionRoute, RoutePolicy};
+use orchard_store::*;
+use sqlx::Result;
+
+const OPEN: RoutePolicy = RoutePolicy {
+    route: ExecutionRoute::Managed {
+        allow_automatic: true,
+    },
+    source_allowed: true,
+    provider_allowed: true,
+    data_allowed: true,
+    grant_active: true,
+    budget: Budget::NoLimit,
+    balanced: true,
+};
+
+static TAPS: AtomicU64 = AtomicU64::new(0);
+
+fn tap() -> Tap<'static> {
+    let request = format!("tap-{}", TAPS.fetch_add(1, Ordering::Relaxed));
+    Tap {
+        space: "home",
+        owner: "Drew",
+        request: request.leak(),
+    }
+}
+
+fn done<T: std::fmt::Debug>(tapped: Tapped<T>) -> T {
+    match tapped {
+        Tapped::Done(done) => done,
+        other => panic!("not done: {other:?}"),
+    }
+}
+
+fn check(name: &str, program: &str) -> ProjectCheck {
+    (name.into(), vec![program.into()]).into()
+}
+
+fn settings<'a>(name: &'a str, base: &'a str, checks: &'a [ProjectCheck]) -> Settings<'a> {
+    Settings { name, base, checks }
+}
+
+struct Desk {
+    one: Store,
+    raw: sqlx::SqlitePool,
+    project: String,
+    dir: tempfile::TempDir,
+}
+
+impl Desk {
+    async fn open(checks: &[ProjectCheck]) -> Result<Self> {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("orchard.db");
+        let one = Store::open(&db).await?;
+        let raw = sqlx::SqlitePool::connect(&format!("sqlite://{}", db.display())).await?;
+        one.save_account("home", "codex", "Codex", AccountKind::Codex)
+            .await?;
+        let (new, was) = (Budget::NoLimit, Budget::NotSet);
+        done(one.set_budget(tap(), "codex", new, was).await?);
+        let project = NewProject {
+            name: "Radio",
+            repo: "/repo",
+            git: "/repo/.git",
+            base: "main",
+            checks,
+        };
+        let project = done(one.create_project(tap(), project).await?);
+        Ok(Self {
+            one,
+            raw,
+            project,
+            dir,
+        })
+    }
+
+    async fn draft(&self, title: &str) -> Result<String> {
+        let phase = |name, read_only| NewPhase {
+            name,
+            purpose: "",
+            proof: "",
+            read_only,
+            skills: &[],
+        };
+        let task = NewTask {
+            project: &self.project,
+            title,
+            outcome: "Louder",
+            design: "# Volume",
+            workflow: "w",
+            snapshot: "{}",
+            phases: &[phase("build", false), phase("review", true)],
+        };
+        Ok(done(self.one.create_task(tap(), task).await?))
+    }
+
+    async fn approve(&self, task: &str) -> Result<()> {
+        let shown = Approve {
+            revision: 1,
+            newest: 1,
+            publication: 0,
+            plan: 0,
+            closes: &[],
+            stops: &[],
+            outdates: &[],
+        };
+        done(self.one.approve(tap(), task, shown).await?);
+        Ok(())
+    }
+
+    async fn approved(&self, title: &str) -> Result<String> {
+        let task = self.draft(title).await?;
+        self.approve(&task).await?;
+        Ok(task)
+    }
+
+    async fn phase(&self, task: &str, position: usize) -> Result<PhaseView> {
+        let task = self.one.task("home", task).await?.unwrap();
+        Ok(task.phases.into_iter().nth(position).unwrap())
+    }
+
+    /// A worker saves this commit and proposes it. Returns the result.
+    async fn propose(
+        &self,
+        task: &str,
+        position: usize,
+        base: &str,
+        files: &str,
+    ) -> Result<String> {
+        let phase = self.phase(task, position).await?.id;
+        let newest = "SELECT max(number) FROM publications WHERE task=?";
+        let newest = sqlx::query_scalar(newest).bind(task);
+        let order = Order {
+            account: "codex",
+            publication: newest.fetch_one(&self.raw).await?,
+            plan: 0,
+            policy: OPEN,
+            reach: Reach::HostOnly,
+        };
+        // The Host names the results this phase builds on. It is no part of these cases.
+        let earlier: Vec<String> = sqlx::query_scalar(
+            "SELECT r.id FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
+            WHERE p.task=? AND r.decision='accepted'",
+        )
+        .bind(task)
+        .fetch_all(&self.raw)
+        .await?;
+        let started = (self.one).start(tap(), &phase, base, &earlier, &[], order);
+        let worker = done(started.await?).worker;
+        let saving = Saving {
+            after: 0,
+            files,
+            note: "",
+            handled: &[],
+        };
+        match self.one.finish(&worker, saving, "Done", &[]).await? {
+            Finished::Proposed(result) => Ok(result),
+            other => panic!("not proposed: {other:?}"),
+        }
+    }
+
+    async fn accept(&self, task: &str, position: usize, result: &str, commit: &str) -> Result<()> {
+        let decide = Decide {
+            result,
+            commit,
+            publication: 1,
+            checks: &self.shown(task, position).await?,
+            verdict: Verdict::Accept {
+                despite_checks: true,
+            },
+            note: "",
+        };
+        done(self.one.decide(tap(), decide).await?);
+        Ok(())
+    }
+
+    fn on<'a>(&'a self, commit: &'a str, name: &'a str) -> CheckOn<'a> {
+        CheckOn {
+            space: "home",
+            project: &self.project,
+            commit,
+            name,
+        }
+    }
+
+    /// Runs whatever waits, as the Host does. Each passes and says which program ran.
+    async fn run_all(&self) -> Result<Vec<ProjectCheck>> {
+        let mut ran = vec![];
+        while let Some(next) = self.one.next_check("home", &self.project).await? {
+            let on = self.on(&next.commit, &next.name);
+            let attempt = self.one.start_check(on).await?.unwrap();
+            assert!(self.one.check_is_wanted(on, attempt).await?);
+            let runs = self.one.command_of(on, attempt).await?.unwrap();
+            let end = (self.one).end_check(on, attempt, CheckState::Pass, &runs.command[0]);
+            assert!(end.await?);
+            ran.push(runs);
+        }
+        Ok(ran)
+    }
+
+    async fn shown(&self, task: &str, position: usize) -> Result<Vec<CheckShown>> {
+        let checks = self.phase(task, position).await?.checks.into_iter();
+        Ok(checks.map(|c| (c.name, c.state, c.attempt)).collect())
+    }
+
+    /// Each check as its name, state and what it printed.
+    async fn seen(&self, task: &str, position: usize) -> Result<Vec<(String, CheckState, String)>> {
+        let checks = self.phase(task, position).await?.checks.into_iter();
+        Ok(checks.map(|c| (c.name, c.state, c.output)).collect())
+    }
+
+    /// What the next worker of the first phase is told about checks.
+    async fn heard(&self, task: &str) -> Result<Vec<String>> {
+        let waiting = self.phase(task, 0).await?.waiting.into_iter();
+        Ok(waiting
+            .map(|m| format!("{}: {}", m.text, m.output))
+            .collect())
+    }
+
+    async fn change(&self, new: &[ProjectCheck], was: &[ProjectCheck]) -> Result<()> {
+        let (new, was) = (
+            settings("Radio", "main", new),
+            settings("Radio", "main", was),
+        );
+        done(
+            (self.one)
+                .change_project(tap(), &self.project, new, was)
+                .await?,
+        );
+        Ok(())
+    }
+
+    async fn view(&self) -> Result<ProjectView> {
+        Ok(self.one.projects("home").await?.remove(0))
+    }
+}
+
+fn row(name: &str, state: CheckState, output: &str) -> (String, CheckState, String) {
+    (name.into(), state, output.into())
+}
+
+use CheckState::{Pass, Waiting};
+
+#[tokio::test]
+async fn settings_change_only_as_they_were_on_screen() -> Result<()> {
+    let first = [check("test", "old")];
+    let desk = Desk::open(&first).await?;
+    let new = [check("test", "new"), check("lint", "lint")];
+    let (was, now) = (
+        settings("Radio", "main", &first),
+        settings("Wireless", "next", &new),
+    );
+    let change = async |tap, project: &str, new, was| {
+        (desk.one.change_project(tap, project, new, was)).await
+    };
+    for wrong in [
+        settings("Other", "main", &first),
+        settings("Radio", "other", &first),
+        settings("Radio", "main", &new),
+    ] {
+        let refused = change(tap(), &desk.project, now, wrong).await?;
+        assert_eq!(refused, Tapped::Refused(Refusal::Outdated));
+    }
+    let missing = change(tap(), "j9", now, was).await?;
+    assert_eq!(missing, Tapped::Refused(Refusal::Missing));
+    assert_eq!(desk.view().await?.checks, first);
+
+    let tap = tap();
+    done(change(tap, &desk.project, now, was).await?);
+    let again = change(tap, &desk.project, now, was).await?;
+    assert_eq!(again, Tapped::Repeat(desk.project.clone()));
+    let view = desk.view().await?;
+    assert_eq!((&*view.name, &*view.base), ("Wireless", "next"));
+    assert_eq!(view.checks, new);
+    assert_eq!(view.repo, "/repo");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_task_keeps_the_checks_its_design_was_approved_with() -> Result<()> {
+    let old = [check("test", "old"), check("gone", "gone")];
+    let new = [check("test", "new"), check("lint", "lint")];
+    let desk = Desk::open(&old).await?;
+    let before = desk.approved("Before").await?;
+    let draft = desk.draft("Draft").await?;
+    desk.change(&new, &old).await?;
+
+    let older = desk.view().await?.older;
+    let expected = OlderChecks {
+        task: before.clone(),
+        title: "Before".into(),
+        checks: old.to_vec(),
+    };
+    assert_eq!(older, [expected], "a draft has no older checks");
+    desk.approve(&draft).await?;
+    desk.propose(&before, 0, "base", "c1").await?;
+    desk.propose(&draft, 0, "base", "c2").await?;
+    assert_eq!(desk.run_all().await?, [old.clone(), new.clone()].concat());
+
+    // Another change does not move it either.
+    let third = [check("test", "third")];
+    desk.change(&third, &new).await?;
+    let old_ones = [row("test", Pass, "old"), row("gone", Pass, "gone")];
+    let new_ones = [row("test", Pass, "new"), row("lint", Pass, "lint")];
+    assert_eq!(desk.seen(&before, 0).await?, old_ones);
+    assert_eq!(desk.seen(&draft, 0).await?, new_ones);
+    // Back to where it was, so nothing is older for that task.
+    desk.change(&new, &third).await?;
+    let older = desk.view().await?.older;
+    assert_eq!(older.iter().map(|o| &o.task).collect::<Vec<_>>(), [&before]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_owner_brings_a_task_to_the_present_checks() -> Result<()> {
+    let old = [check("test", "old"), check("gone", "gone")];
+    let new = [check("test", "new"), check("lint", "lint")];
+    let desk = Desk::open(&old).await?;
+    let task = desk.approved("Volume").await?;
+    let result = desk.propose(&task, 0, "base", "c1").await?;
+    desk.run_all().await?;
+    let passed = desk.shown(&task, 0).await?;
+    desk.change(&new, &old).await?;
+
+    for (now, was) in [(&new, &new), (&old, &old), (&old, &new)] {
+        let refused = desk.one.renew_checks(tap(), &task, now, was).await?;
+        assert_eq!(refused, Tapped::Refused(Refusal::Outdated));
+    }
+    let missing = desk.one.renew_checks(tap(), "t9", &new, &old).await?;
+    assert_eq!(missing, Tapped::Refused(Refusal::Missing));
+
+    let tap_it = tap();
+    done(desk.one.renew_checks(tap_it, &task, &new, &old).await?);
+    let again = desk.one.renew_checks(tap_it, &task, &new, &old).await?;
+    assert_eq!(again, Tapped::Repeat(task.clone()));
+    assert_eq!(desk.view().await?.older, []);
+    // The old pass is about another command.
+    let waits = [row("test", Waiting, ""), row("lint", Waiting, "")];
+    assert_eq!(desk.seen(&task, 0).await?, waits);
+    let decide = Decide {
+        result: &result,
+        commit: "c1",
+        publication: 1,
+        checks: &passed,
+        verdict: Verdict::Accept {
+            despite_checks: false,
+        },
+        note: "",
+    };
+    let late = desk.one.decide(tap(), decide).await?;
+    assert_eq!(late, Tapped::Refused(Refusal::Outdated));
+    assert_eq!(desk.run_all().await?, new);
+    Ok(())
+}
+
+/// Its work is kept as it was, also what it was checked with.
+#[tokio::test]
+async fn a_dropped_task_takes_no_other_checks_until_it_is_taken_up() -> Result<()> {
+    let (old, new) = ([check("test", "old")], [check("test", "new")]);
+    let desk = Desk::open(&old).await?;
+    let task = desk.approved("Volume").await?;
+    desk.propose(&task, 0, "base", "c1").await?;
+    desk.change(&new, &old).await?;
+    let shown = Dropping {
+        publication: 1,
+        ..Dropping::default()
+    };
+    done(desk.one.drop_task(tap(), &task, shown).await?);
+    let refused = desk.one.renew_checks(tap(), &task, &new, &old).await?;
+    assert_eq!(refused, Tapped::Refused(Refusal::Dropped));
+    assert_eq!(desk.view().await?.older, []);
+    assert_eq!(desk.run_all().await?, [], "nothing runs for it");
+
+    let shown = TakingUp {
+        publication: 1,
+        ..TakingUp::default()
+    };
+    done(desk.one.take_up(tap(), &task, shown).await?);
+    assert_eq!(desk.view().await?.older.len(), 1);
+    assert_eq!(desk.seen(&task, 0).await?, [row("test", Waiting, "")]);
+    done(desk.one.renew_checks(tap(), &task, &new, &old).await?);
+    assert_eq!(desk.run_all().await?, new);
+    Ok(())
+}
+
+/// The review saved nothing of its own, so both phases are on the same commit.
+#[tokio::test]
+async fn an_accepted_result_keeps_the_checks_it_was_accepted_with() -> Result<()> {
+    let old = [check("test", "old")];
+    let new = [check("test", "new")];
+    let desk = Desk::open(&old).await?;
+    let task = desk.approved("Volume").await?;
+    let result = desk.propose(&task, 0, "base", "c1").await?;
+    desk.run_all().await?;
+    desk.accept(&task, 0, &result, "c1").await?;
+    desk.propose(&task, 1, "c1", "c1").await?;
+    let shown = desk.shown(&task, 0).await?;
+    desk.change(&new, &old).await?;
+    done(desk.one.renew_checks(tap(), &task, &new, &old).await?);
+
+    let accepted = [row("test", Pass, "old")];
+    assert_eq!(desk.seen(&task, 0).await?, accepted);
+    assert_eq!(desk.seen(&task, 1).await?, [row("test", Waiting, "")]);
+    assert_eq!(desk.run_all().await?, new);
+    assert_eq!(desk.seen(&task, 0).await?, accepted);
+    assert_eq!(desk.seen(&task, 1).await?, [row("test", Pass, "new")]);
+    let build = desk.phase(&task, 0).await?.id;
+    let again = desk.one.rerun_checks(tap(), &build, "c1", &shown).await?;
+    assert_eq!(again, Tapped::Refused(Refusal::PhaseDone));
+    Ok(())
+}
+
+/// The owner did not wait for a check, and then the project got others.
+#[tokio::test]
+async fn an_accepted_result_keeps_no_check_running_for_good() -> Result<()> {
+    let old = [check("test", "old"), check("slow", "slow"), check("z", "z")];
+    let new = [check("test", "new")];
+    let desk = Desk::open(&old).await?;
+    let task = desk.approved("Volume").await?;
+    let result = desk.propose(&task, 0, "base", "c1").await?;
+    let test = desk.one.start_check(desk.on("c1", "test")).await?.unwrap();
+    assert!((desk.one.end_check(desk.on("c1", "test"), test, Pass, "old")).await?);
+    desk.one.start_check(desk.on("c1", "slow")).await?.unwrap();
+    let decide = Decide {
+        result: &result,
+        commit: "c1",
+        publication: 1,
+        checks: &desk.shown(&task, 0).await?,
+        verdict: Verdict::Accept {
+            despite_checks: true,
+        },
+        note: "",
+    };
+    done(desk.one.decide(tap(), decide).await?);
+    desk.change(&new, &old).await?;
+    done(desk.one.renew_checks(tap(), &task, &new, &old).await?);
+    let kept = [
+        row("test", Pass, "old"),
+        row("slow", CheckState::Cancelled, ""),
+        row("z", CheckState::Cancelled, ""),
+    ];
+    assert_eq!(desk.seen(&task, 0).await?, kept);
+    Ok(())
+}
+
+/// A corrected design brings no other checks with it. The owner takes those with a tap of its own.
+#[tokio::test]
+async fn a_second_approval_keeps_the_checks_of_the_first() -> Result<()> {
+    let (old, new) = ([check("test", "old")], [check("test", "new")]);
+    let desk = Desk::open(&old).await?;
+    let task = desk.approved("Volume").await?;
+    desk.change(&new, &old).await?;
+    done(desk.one.revise(tap(), &task, "# Louder", 1).await?);
+    let again = Approve {
+        revision: 2,
+        newest: 2,
+        publication: 1,
+        plan: 0,
+        closes: &[],
+        stops: &[],
+        outdates: &[],
+    };
+    done(desk.one.approve(tap(), &task, again).await?);
+    assert_eq!(desk.view().await?.older[0].checks, old);
+    desk.propose(&task, 0, "base", "c1").await?;
+    assert_eq!(desk.run_all().await?, old);
+    Ok(())
+}
+
+/// Two tasks can be on one commit and need different commands under one name.
+#[tokio::test]
+async fn one_tasks_pass_never_counts_for_another_command() -> Result<()> {
+    let old = [check("test", "old")];
+    let new = [check("test", "new")];
+    let desk = Desk::open(&old).await?;
+    let first = desk.approved("First").await?;
+    let result = desk.propose(&first, 0, "base", "base").await?;
+    desk.run_all().await?;
+    desk.accept(&first, 0, &result, "base").await?;
+    let kept = desk.approved("Kept").await?;
+    desk.propose(&kept, 0, "base", "base").await?;
+    assert_eq!(desk.seen(&kept, 0).await?, [row("test", Pass, "old")]);
+
+    desk.change(&new, &old).await?;
+    let second = desk.approved("Second").await?;
+    desk.propose(&second, 0, "base", "base").await?;
+    assert_eq!(desk.seen(&second, 0).await?, [row("test", Waiting, "")]);
+    assert_eq!(desk.run_all().await?, new);
+    assert_eq!(desk.seen(&second, 0).await?, [row("test", Pass, "new")]);
+    // Nobody hears of a pass that belongs to the other command, or what it printed.
+    assert_eq!(desk.heard(&second).await?, ["pass: new"]);
+    assert_eq!(desk.heard(&kept).await?, [""; 0]);
+    assert_eq!(desk.seen(&first, 0).await?, [row("test", Pass, "old")]);
+    // Its result is gone, and says so. The owner can run it again.
+    assert_eq!(desk.seen(&kept, 0).await?, [row("test", Waiting, "")]);
+    let (phase, shown) = (desk.phase(&kept, 0).await?.id, desk.shown(&kept, 0).await?);
+    done(desk.one.rerun_checks(tap(), &phase, "base", &shown).await?);
+    assert_eq!(desk.run_all().await?, old);
+    assert_eq!(desk.seen(&second, 0).await?, [row("test", Waiting, "")]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_check_that_nobody_needs_any_more_ends() -> Result<()> {
+    let old = [check("test", "old"), check("slow", "slow")];
+    let new = [check("test", "new")];
+    let desk = Desk::open(&old).await?;
+    let task = desk.approved("Volume").await?;
+    desk.propose(&task, 0, "base", "c1").await?;
+    let (test, slow) = (desk.on("c1", "test"), desk.on("c1", "slow"));
+    let one = desk.one.start_check(test).await?.unwrap();
+    let two = desk.one.start_check(slow).await?.unwrap();
+    desk.change(&new, &old).await?;
+    assert!(desk.one.check_is_wanted(test, one).await?);
+    assert_eq!(
+        desk.one.command_of(slow, two).await?,
+        Some(check("slow", "slow"))
+    );
+
+    done(desk.one.renew_checks(tap(), &task, &new, &old).await?);
+    for (on, attempt) in [(test, one), (slow, two)] {
+        assert!(!desk.one.check_is_wanted(on, attempt).await?);
+    }
+    assert_eq!(desk.one.command_of(test, one).await?, None);
+    // A late report of the old command says nothing about the new one.
+    assert!(!desk.one.end_check(test, one, Pass, "old").await?);
+    assert_eq!(desk.run_all().await?, new);
+    assert_eq!(desk.seen(&task, 0).await?, [row("test", Pass, "new")]);
+    Ok(())
+}
+
+/// Takes away everything that this change and later ones added to the database, which leaves a
+/// store as the version before made it.
+const AS_BEFORE: &str = "DROP VIEW ran_on; DROP TABLE plugin_runs; DROP TRIGGER projects_settings; DROP TRIGGER task_checks_insert;
+    DROP TRIGGER task_checks_delete; DROP VIEW check_states; DROP VIEW checks_of;
+    DROP TABLE result_checks; DROP TABLE check_commands; DROP TABLE task_checks;
+    PRAGMA user_version = 2;";
+
+/// The number of the data, and everything that `schema.sql` and `host.sql` make.
+const MADE: &str = "SELECT (SELECT user_version FROM pragma_user_version),
+    group_concat(sql, char(10) ORDER BY name) FROM sqlite_master";
+
+#[tokio::test]
+async fn data_from_before_reads_as_it_did() -> Result<()> {
+    let old = [check("test", "old"), check("lint", "lint")];
+    let new = [check("test", "new")];
+    let desk = Desk::open(&old).await?;
+    let task = desk.approved("Volume").await?;
+    let result = desk.propose(&task, 0, "base", "c1").await?;
+    desk.run_all().await?;
+    desk.accept(&task, 0, &result, "c1").await?;
+    desk.propose(&task, 1, "c1", "c2").await?;
+    let open = desk.one.start_check(desk.on("c2", "test")).await?.unwrap();
+    let ended = (desk.one).end_check(desk.on("c2", "test"), open, CheckState::Fail, "No.");
+    assert!(ended.await?);
+    let before = desk.one.task("home", &task).await?;
+    let made: (i64, String) = sqlx::query_as(MADE).fetch_one(&desk.raw).await?;
+    sqlx::raw_sql(AS_BEFORE).execute(&desk.raw).await?;
+
+    let desk = Desk {
+        one: Store::open(&desk.dir.path().join("orchard.db")).await?,
+        ..desk
+    };
+    let now: (i64, String) = sqlx::query_as(MADE).fetch_one(&desk.raw).await?;
+    assert_eq!(now, made);
+    assert_eq!(desk.one.task("home", &task).await?, before);
+    let accepted = [row("test", Pass, "old"), row("lint", Pass, "lint")];
+    assert_eq!(desk.seen(&task, 0).await?, accepted);
+    let under_way = [
+        row("test", CheckState::Fail, "No."),
+        row("lint", Waiting, ""),
+    ];
+    assert_eq!(desk.seen(&task, 1).await?, under_way);
+
+    // The first change writes down what those results were about.
+    desk.change(&new, &old).await?;
+    assert_eq!(desk.seen(&task, 0).await?, accepted);
+    assert_eq!(desk.seen(&task, 1).await?, under_way);
+    assert_eq!(desk.run_all().await?, [check("lint", "lint")]);
+    done(desk.one.renew_checks(tap(), &task, &new, &old).await?);
+    assert_eq!(desk.seen(&task, 0).await?, accepted);
+    assert_eq!(desk.seen(&task, 1).await?, [row("test", Waiting, "")]);
+    assert_eq!(desk.run_all().await?, new);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_check_with_a_network_is_another_check() -> Result<()> {
+    let old = [check("test", "old")];
+    let mut open = check("test", "old");
+    open.loopback = true;
+    let desk = Desk::open(&old).await?;
+    let task = desk.approved("Volume").await?;
+    desk.propose(&task, 0, "base", "c1").await?;
+    desk.run_all().await?;
+    let stored: String = sqlx::query_scalar("SELECT checks FROM projects")
+        .fetch_one(&desk.raw)
+        .await?;
+    assert_eq!(stored, r#"[["test",["old"]]]"#, "as it was always stored");
+    let passed = [row("test", Pass, "old")];
+    assert_eq!(desk.seen(&task, 0).await?, passed);
+
+    let open = [open];
+    desk.change(&open, &old).await?;
+    assert_eq!(desk.view().await?.checks, open);
+    assert_eq!(desk.seen(&task, 0).await?, passed);
+    done(desk.one.renew_checks(tap(), &task, &open, &old).await?);
+    assert_eq!(desk.seen(&task, 0).await?, [row("test", Waiting, "")]);
+    assert_eq!(desk.run_all().await?, open);
+    Ok(())
+}

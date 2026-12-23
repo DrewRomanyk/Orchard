@@ -573,7 +573,7 @@ test("an account runs without a limit only when you say so", async ({ page, orch
 });
 
 const SCREENS = {
-  "lists and forms": ["", "work", "work?state=needs", "projects", "projects/new", "projects/prj-orchard", "projects/prj-orchard/new", "accounts", "packs", "nowhere"],
+  "lists and forms": ["", "work", "work?state=needs", "projects", "projects/new", "projects/prj-orchard", "projects/prj-orchard/new", "accounts", "packs", "packs?open=example-tools-incidents/look-back+example-tools-incidents/skills/write-timeline", "nowhere"],
   tasks: ["t-aside", "t-late", "t-drafts", "t-logs", "t-names", "t-pays"].map((t) => `tasks/${t}`),
   "more tasks": ["t-guide", "t-council", "t-index?phase=t-index-build&question=req-sort"].map((t) => `tasks/${t}`),
   "tabs of a task": [...["design", "changes", "checks", "log"].map((s) => `tasks/t-late?show=${s}`), "tasks/t-replay?show=design"],

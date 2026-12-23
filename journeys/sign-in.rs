@@ -305,6 +305,17 @@ async fn someone_at_another_local_name_is_shown_the_right_one() {
             assert_eq!(answer.header("set-cookie"), None);
         }
     }
+    // As when a port that SSH forwards got another number.
+    let other = port ^ 1;
+    for name in ["orchard.localhost", "localhost", "127.0.0.1", "[::1]"] {
+        let headers = [("Host", format!("{name}:{other}"))];
+        let answer = host.ask("GET", "/", &headers, "").await;
+        assert_eq!(answer.status, 403);
+        let forward = format!("ssh -N -L {port}:127.0.0.1:{port} ");
+        assert!(answer.body.contains(&forward), "{}", answer.body);
+        assert!(!answer.body.contains("the page"));
+        assert_eq!(answer.header("set-cookie"), None);
+    }
     let headers = [("Host", format!("evil.example:{port}"))];
     let answer = host.ask("GET", "/", &headers, "").await;
     assert_eq!(
@@ -477,11 +488,12 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 44] = [
+const DOES: [(&str, &str); 51] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
     ("GET /api/packs", ""),
+    ("GET /api/packs/:pack/skills/:skill", "skill_text x x"),
     ("GET /api/bundles", ""),
     ("GET /api/repository", "repository c1"),
     ("GET /api/projects/:id/tasks", "project_tasks x"),
@@ -506,6 +518,11 @@ const DOES: [(&str, &str); 44] = [
     ),
     ("GET /api/phases/:id/changes", "changes x c1"),
     ("POST /api/projects", "Drew add_project 1"),
+    ("GET /api/projects/:id/trials", "trials x"),
+    ("POST /api/projects/:id/settings", "Drew change_project x 1"),
+    ("POST /api/projects/:id/trials", "Drew try_check x 1"),
+    ("POST /api/projects/:id/trials/stop", "Drew stop_trial x 1"),
+    ("POST /api/tasks/:id/checks", "Drew renew_checks x 1"),
     ("POST /api/projects/:id/tasks", "Drew add_task x 1"),
     ("POST /api/projects/:id/lead", "Drew set_lead x 1"),
     ("POST /api/projects/:id/lead/stop", "Drew stop_lead x 1"),
@@ -534,6 +551,7 @@ const DOES: [(&str, &str); 44] = [
     ("POST /api/tasks/:id/points", "Drew say_point x 1"),
     ("POST /api/tasks/:id/drop", "Drew drop_task x 1"),
     ("POST /api/tasks/:id/take-up", "Drew take_up x 1"),
+    ("POST /api/phases/:id/checks/stop", "Drew stop_check x 1"),
     ("POST /api/requests/:id/answer", "Drew answer x 1"),
     ("POST /api/requests/:id/take", "Drew take x 1"),
     ("POST /api/requests/:id/ask-lead", "Drew ask_lead x 1"),
@@ -558,7 +576,7 @@ fn body_of(route: &str, about: &str) -> String {
     let named = about.split('→').next().unwrap().trim();
     let body = if let Some(fields) = named.strip_prefix('{') {
         let all = json!({"generation": 1, "version": 1, "publication": 1, "text": "n",
-            "outdates": "r1", "commit": "c1", "accountId": "codex", "resultId": "r1"});
+            "outdates": "r1", "commit": "c1", "accountId": "codex", "resultId": "r1", "trialId": "1"});
         let fields = fields.trim_end_matches('}').split(", ");
         let mut body: Value = fields
             .map(|f| f.trim_end_matches('?'))
@@ -590,8 +608,10 @@ fn sample_of(answer: &str) -> Value {
         "HelpRequest" => json!(samples::request()),
         "Account" => json!(samples::an_account()),
         "Pack" => json!(samples::pack()),
-        "Bundle" => json!(samples::bundle()),
+        "SkillText" => json!(samples::skill_text()),
+        "Bundles" => json!(samples::bundles()),
         "Feedback" => json!(samples::feedback()),
+        "Trial" => json!(samples::trial(orchard_host::types::CheckState::Pass)),
         other => panic!("no sample of {other}"),
     };
     if answer.ends_with("[]") {
@@ -618,6 +638,8 @@ async fn every_route_does_its_own_work_for_the_owner() {
         let (path, about) = (
             path.replace(":id", "x")
                 .replace(":revision", "1")
+                .replace(":pack", "x")
+                .replace(":skill", "x")
                 .replace("=x", "=c1"),
             about,
         );

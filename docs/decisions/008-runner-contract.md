@@ -161,12 +161,12 @@ The owner wants T3 Code to run the agents soon. So the Lead moved a run through 
 | | One change | Waits for |
 |---|---|---|
 | a | The bridge, the manifest and its loader, with the fake as the first plugin. **Done.** | |
-| b | The store has a table for runs of a plugin: identity, plugin, "`go` was recorded" and the last confirmed line. A run without a row is one of the built-in runner, so no old row changes. | |
+| b | The store has a table for runs of a plugin: identity, plugin, "`go` was recorded" and the last confirmed line. A run without a row is one of the built-in runner, so no old row changes. **Done.** | |
 | c | The Host ends, stops and repairs such a run through the contract | b |
 | d | The Host loads plugins and offers their accounts, which the owner confirms. It makes each plugin's folder for good, and the owner can start its sign-in from the page. It asks the folder with the program again before each call, and keeps workers from writing there. It still starts no run. | a |
 | e | The Host starts such a run and follows it, with the time limit of a built-in one. A product may wait for good for something that the agent left running, and the owner sees what it waits for. First whole run, with the fake. | c, d |
-| f | The owner can accept a risk with a tap | c |
-| g | The plugin for T3 Code | a |
+| f | The owner accepts `detached` once, on the Accounts page | c |
+| g | [The plugin for T3 Code](../../runners/t3-code/README.md). **Written,** tried with a stand-in agent only. | a |
 
 For a while there are two ways to follow a run. But each question has one place that answers it for both:
 
@@ -174,7 +174,7 @@ For a while there are two ways to follow a run. But each question has one place 
 |---|---|
 | Was it let go? | A view in the store: its process is known, or its `go` was recorded. Everything that asks "had it a process" reads this. |
 | Is it over? | Its first recorded ending |
-| May another worker start? | The column `stopped`, as today. Only `nothing` or the owner's tap sets it. The tap leaves a row of its own, so the record never says `nothing`, and no Lead starts by itself after it. |
+| May another worker start? | The column `stopped`, as today. Only `nothing` sets it, or the risk that the owner accepted. That is recorded with the run, so the record never says `nothing`, and no Lead starts by itself after it. |
 | How is it repaired? | The store says what it ran on, a process or a plugin. The Host has one fork for that. |
 
 An account of a plugin never starts by itself at first, and counts as one with the owner's own logins, so each run is reviewed. Who pays decides which plan's rules hold. API keys and unknown payers are refused for now.
@@ -196,20 +196,17 @@ The project's Lead answered these after the review. The owner can change them.
 3. **A hint comes first.** An interruption follows when a real agent ignores one.
 4. **Only this computer** in format 1.
 5. **T3 Code gets a trial before a plugin.** Done, see [006](006-who-runs-agents.md#what-the-t3-code-trial-showed).
+6. **The owner accepts `detached` once,** and not after each run. Drew decided this on 2026-12-23, with the wish to keep it simple. There is one acceptance for the built-in runner on this computer, and one for each account of a plugin, given when the owner confirms it as having full access. It is stored with its date, stands on the Accounts page and can be taken back, which holds from the next worker on.
+   - It needs evidence that all known programs ended and that no start can follow. It never covers missing or torn notes, a search that failed, a known survivor or lost contact.
+   - The run's token ends, its edits are kept, and what it sent out is still reviewed. The record says that the acceptance was used, and never `nothing`.
+   - A Lead still starts by itself only after a confirmed stop, as [003](003-dispatch.md#a-question-may-start-the-project-lead) says.
+   - `late` is far more serious, because the agent may not even have started yet. That stays one tap for one run.
 
 ## Open
 
-1. **May the owner accept `detached` once for the built-in runner,** instead of with a tap after each run? The owner has not decided, and step 4 waits for it. The review and we recommend yes, within these limits:
-   - It holds for the built-in runner of this installation on this computer, with this sandbox and this way of finding programs. If one of them gets weaker, it is asked again.
-   - It needs evidence that all known programs ended and that no start can follow. It never covers missing or torn notes, a search that failed, a known survivor, lost contact or another plugin.
-   - The run's token ends, its edits are kept, and what it sent out is still reviewed. Each run records that the owner's acceptance was used, and never `nothing`.
-   - The run and the Accounts page show the risk that stays. The owner can take the acceptance back, and that holds from the next worker on.
-   - The Lead still starts by itself only after a confirmed stop, as [003](003-dispatch.md#a-question-may-start-the-project-lead) says. With `detached` the owner starts it. Changing that would be a decision of its own.
-
-   Accepting `late` is far more serious, because the agent may not even have started yet. That stays one tap for one run.
-2. **Can a product close a session for good?** Omnigent 0.27.0 cannot, so a lost start there stays `unknown` until the owner takes the risk. T3 Code 0.1.17 can: an archived thread takes no message. That says nothing about commands that detached themselves.
-3. **Are 5 seconds for a call on its way and 30 for the last lines right?** They are guesses. Step 5 can measure them.
-4. **Do questions of Claude Code come through Omnigent, and any through T3 Code,** and can a plugin tell them from permissions? For Codex through Omnigent the answer is yes. T3 Code does it for a stand-in, and Claude Code was not started there. Until it is tried, a plugin says `permission` or does not offer `answer`.
+1. **Can a product close a session for good?** Omnigent 0.27.0 cannot, so a lost start there stays `unknown` until the owner takes the risk. T3 Code 0.1.17 can: an archived thread takes no message. That says nothing about commands that detached themselves.
+2. **Are 5 seconds for a call on its way and 30 for the last lines right?** They are guesses. Step 5 can measure them.
+3. **Do questions of Claude Code come through Omnigent, and any through T3 Code,** and can a plugin tell them from permissions? For Codex through Omnigent the answer is yes. T3 Code does it for a stand-in, and Claude Code was not started there. Until it is tried, a plugin says `permission` or does not offer `answer`.
 
 ## What the reviews changed
 

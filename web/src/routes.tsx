@@ -31,7 +31,7 @@ const ROUTES = [
   route("projects/:project/new", ({ project }) => <NewTaskPage projectId={project} />),
   route("tasks/:task", ({ task }, query) => <TaskPage key={task} id={task} params={query} />),
   route("accounts", () => <AccountsPage />),
-  route("packs", () => <PacksPage />),
+  route("packs", (_, query) => <PacksPage params={query} />),
   route("settings", () => <SettingsPage />),
 ];
 

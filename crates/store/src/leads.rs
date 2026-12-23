@@ -16,6 +16,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     projects::dispatch,
+    read::limits,
     requests::{Answered, Choice, Found, Said, Wording, word, wording},
     runs::{Ending, close_run},
     values::{PhaseFacts, json},
@@ -512,9 +513,10 @@ impl Lead {
         type Run = (i64, String, bool, bool, Option<String>, bool, String);
         let run: Option<Run> = sqlx::query_as(
             "SELECT generation, state,
-            stopped=1 AND (process_group IS NULL OR aside_files IS NOT NULL),
+            stopped=1 AND (let_go=0 OR aside_files IS NOT NULL),
             own_logins=0 OR reviewed_by IS NOT NULL, ending, limited_until IS NOT NULL, account
             FROM workers JOIN runs USING(space,phase,generation)
+            JOIN ran_on USING(space,phase,generation)
             WHERE space=? AND phase=? ORDER BY generation DESC LIMIT 1",
         )
         .bind(space)
@@ -561,7 +563,14 @@ impl Lead {
         let trigger = Trigger::LeadQuestion;
         let answer = dispatch(tx, &self.space, &self.account, policy, trigger).await?;
         let answer = answer.unwrap_or(Disposition::Block);
-        Ok(may_take(self.allowed, answer, questions, self.last))
+        let at_limit = limits(tx, &self.space).await?.contains_key(&self.account);
+        Ok(may_take(
+            self.allowed,
+            answer,
+            questions,
+            self.last,
+            at_limit,
+        ))
     }
 
     /// The questions its next run would get, by the delivery that brings each.

@@ -3,29 +3,34 @@
 
 use std::path::Path;
 
-use orchard_packs::{Bundle, Loaded, Pack, Part, load_bundles, visible};
+use orchard_packs::{Bundle, Invalid, Loaded, Pack, Part, load_bundles, load_places, visible};
 
 use super::Orchard;
-use crate::types;
+use crate::types::{self, BundlePart, Bundles, FolderKind, PartKind, Refused};
 
 impl Orchard {
-    /// Read again every time, like the packs. `taken` are the packs that keep their names.
-    pub(super) fn bundles(&self, taken: &[Pack]) -> Loaded<Bundle> {
-        load_bundles(&self.options.bundles, taken)
+    /// The packs that no bundle brings, which keep their names, and the bundles. Read again every
+    /// time.
+    pub(super) fn attached(&self) -> (Loaded<Pack>, Loaded<Bundle>) {
+        let alone = load_places(&self.options.packs);
+        let bundles = load_bundles(&self.options.bundles, &alone.ready);
+        (alone, bundles)
     }
 
     /// What was attached, for the terminal. One that is refused stops nothing else.
-    pub fn tell_bundles(&self) {
-        let loaded = self.bundles(&self.packs_alone());
+    pub fn tell_attached(&self) {
+        let (alone, bundles) = self.attached();
         let shown = |folder: &Path| visible(&folder.to_string_lossy());
-        for refused in loaded.refused {
+        let packs = alone.refused.iter().map(|refused| ("pack", refused));
+        let refused = bundles.refused.iter().map(|refused| ("bundle", refused));
+        for (what, refused) in packs.chain(refused) {
             eprintln!(
-                "The bundle in {} was left out. {}",
+                "The {what} in {} was left out. {}",
                 shown(&refused.path),
                 refused.why
             );
         }
-        for bundle in loaded.ready {
+        for bundle in bundles.ready {
             let Bundle { name, version, .. } = &bundle;
             println!(
                 "The bundle {name} {version} is attached from {}",
@@ -53,36 +58,38 @@ fn word(part: Part) -> &'static str {
     }
 }
 
-/// The refused ones come first, because something is to be done about them.
-pub fn shown(loaded: Loaded<Bundle>) -> Vec<types::Bundle> {
-    let refused = loaded.refused.into_iter().map(|refused| types::Bundle {
-        folder: refused.path.display().to_string(),
-        packs: vec![],
-        later: vec![],
-        name: None,
-        version: None,
-        description: None,
-        refused: Some(refused.why),
-    });
-    let ready = loaded.ready.into_iter().map(|bundle| types::Bundle {
+pub fn shown(packs: Vec<Invalid>, bundles: Loaded<Bundle>) -> Bundles {
+    let refused = |what| {
+        move |refused: Invalid| Refused {
+            what,
+            folder: refused.path.display().to_string(),
+            why: refused.why,
+        }
+    };
+    let packs = packs.into_iter().map(refused(FolderKind::Pack));
+    let attached = bundles.ready.into_iter().map(|bundle| types::Bundle {
         folder: bundle.folder.display().to_string(),
         packs: bundle.packs.into_iter().map(|pack| pack.name).collect(),
         later: (bundle.later.into_iter())
-            .map(|later| types::BundlePart {
+            .map(|later| BundlePart {
                 part: match later.part {
-                    Part::Extension => types::PartKind::Extension,
-                    Part::Kind => types::PartKind::Kind,
-                    Part::Connector => types::PartKind::Connector,
-                    Part::Runner => types::PartKind::Runner,
+                    Part::Extension => PartKind::Extension,
+                    Part::Kind => PartKind::Kind,
+                    Part::Connector => PartKind::Connector,
+                    Part::Runner => PartKind::Runner,
                 },
                 name: later.name,
                 description: later.description,
             })
             .collect(),
-        name: Some(bundle.name),
-        version: Some(bundle.version),
-        description: Some(bundle.description),
-        refused: None,
+        name: bundle.name,
+        version: bundle.version,
+        description: bundle.description,
     });
-    refused.chain(ready).collect()
+    Bundles {
+        refused: (bundles.refused.into_iter().map(refused(FolderKind::Bundle)))
+            .chain(packs)
+            .collect(),
+        attached: attached.collect(),
+    }
 }

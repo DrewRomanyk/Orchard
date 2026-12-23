@@ -1,5 +1,7 @@
 [
   {
+    "from": "orchard",
+    "folder": "/Users/drew/orchard/packs/engineering",
     "name": "engineering",
     "version": "0.3.0",
     "description": "Design first, then build, then have someone else look.",

@@ -25,7 +25,7 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/projects/prj-orchard/new", "Write a task", undefined],
     ["#/tasks/t-late?phase=t-late-build&show=changes", "Refuse late saves from a stopped worker", "Refuse late saves"],
     ["#/accounts", "Accounts", "Settings"],
-    ["#/packs", "Packs", "Settings"],
+    ["#/packs", "Packs and bundles", "Settings"],
   ],
 };
 

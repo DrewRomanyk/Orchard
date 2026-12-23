@@ -32,7 +32,7 @@ function hourChoices(): Record<"12" | "24", string> {
 }
 
 /** Pages that have no place of their own in the sidebar yet. */
-const MORE = [["projects", "Projects"], ["accounts", "Accounts"], ["packs", "Packs"]] as const;
+const MORE = [["projects", "Projects"], ["accounts", "Accounts"], ["packs", "Packs and bundles"]] as const;
 
 export function SettingsPage() {
   const host = useHost();

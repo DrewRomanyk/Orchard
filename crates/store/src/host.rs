@@ -216,6 +216,13 @@ impl Store {
         .await
     }
 
+    /// This moment, as everything here writes it down.
+    pub async fn now(&self) -> Result<String> {
+        sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')")
+            .fetch_one(&self.0)
+            .await
+    }
+
     /// Name a call before doing its work. Whatever the run then makes is written down as made by
     /// this call, in the same transaction. A call that failed can be made again.
     pub async fn begin_call(&self, worker: &Worker, call: Call<'_>, extra: &str) -> Result<Begun> {
@@ -504,14 +511,14 @@ impl Store {
     }
 
     /// The oldest check of a project that waits, on a commit that is some phase's current save. One
-    /// of a dropped task goes on waiting.
-    /// One that was running when the Host died waits again. Checks on older commits are cancelled.
+    /// of a dropped task goes on waiting. One that was running when the Host died waits again.
+    /// Checks on older commits, and those that count for no task any more, are cancelled.
     pub async fn next_check(&self, space: &str, project: &str) -> Result<Option<NextCheck>> {
         let mut tx = self.write().await?;
         sqlx::query(
             "UPDATE checks SET state='cancelled', output='' WHERE space=?1 AND project=?2
-            AND state IN ('waiting','running') AND files NOT IN (SELECT files FROM phase_facts
-                WHERE space=?1 AND project=?2 AND task IS NOT NULL AND files IS NOT NULL)",
+            AND state IN ('waiting','running') AND (files,name) NOT IN
+                (SELECT files,name FROM check_states WHERE space=?1 AND project=?2)",
         )
         .bind(space)
         .bind(project)
@@ -538,13 +545,12 @@ impl Store {
     }
 
     /// Whether this attempt still says something: nobody asked for a newer one, and the commit
-    /// is still some phase's current save.
+    /// is still the current save of some phase that needs this check.
     pub async fn check_is_wanted(&self, check: crate::CheckOn<'_>, attempt: i64) -> Result<bool> {
         sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM checks c JOIN phase_facts f
-            ON f.space=c.space AND f.project=c.project AND f.files=c.files AND f.task IS NOT NULL
+            "SELECT EXISTS (SELECT 1 FROM checks c JOIN check_states s USING(space,project,files,name)
             WHERE c.space=? AND c.project=? AND c.files=? AND c.name=? AND c.attempt=?
-            AND c.state='running')",
+            AND c.state='running' AND s.counts)",
         )
         .bind(check.space)
         .bind(check.project)

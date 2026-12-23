@@ -85,6 +85,120 @@ async fn a_step_starts_only_once_all_it_waits_for_is_there() -> Result<()> {
     Ok(())
 }
 
+/// The day that Orchard learns to look, everything that was merged long ago is there at once.
+#[tokio::test]
+async fn the_first_look_tells_of_old_merges_in_one_line() -> Result<()> {
+    let desk = Desk::open().await?;
+    // A new project has nothing from before.
+    assert!(desk.store.has_looked("home", &desk.project).await?);
+    sqlx::query("DELETE FROM first_looks")
+        .execute(&desk.raw)
+        .await?;
+    let (a, b) = (desk.ready("A").await?, desk.ready("B").await?);
+    let (c, waiter) = (desk.ready("C").await?, desk.ready("Waiter").await?);
+    done(desk.set(&waiter, None, &[on(&a)]).await?.unwrap());
+    for task in [&a, &b, &c] {
+        desk.accept_all(task).await?;
+    }
+    let mut seen = 0;
+    desk.news(&mut seen).await?;
+    let store = &desk.store;
+    let accepted = store.accepted_commits("home", &desk.project).await?;
+    let tasks: Vec<_> = accepted.iter().map(|one| one.task.clone()).collect();
+    assert_eq!(tasks, [a.clone(), b.clone(), c.clone()]);
+    assert!(!store.has_looked("home", &desk.project).await?);
+    for one in &accepted[..2] {
+        let report = Report {
+            first: true,
+            ..repository(&one.task, &one.result, true)
+        };
+        assert_eq!(store.report(report).await?, Taken::New);
+    }
+    store
+        .end_first_look("home", &desk.project, &tasks[..2])
+        .await?;
+    store
+        .end_first_look("home", &desk.project, &tasks[..2])
+        .await?;
+    let expected = [
+        "Nothing holds Implement of “Waiter” back any more.",
+        "Orchard looked at main of Orchard for the first time. 2 accepted tasks are merged already.",
+    ];
+    assert_eq!(desk.news(&mut seen).await?, expected);
+    assert_eq!(desk.plan(&a).await?.stage, Stage::Done);
+    // From here on each one is news.
+    assert!(store.has_looked("home", &desk.project).await?);
+    desk.merged(&c, true).await?;
+    assert_eq!(desk.news(&mut seen).await?, ["“C” is merged."]);
+    Ok(())
+}
+
+/// The Host reads the repository again after every start. That is one write for all of them, and only
+/// what changed is more than that.
+#[tokio::test]
+async fn reading_the_same_again_moves_no_task_and_says_nothing() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let (a, b) = (desk.ready("A").await?, desk.ready("B").await?);
+    let (c, waiter) = (desk.ready("C").await?, desk.ready("Waiter").await?);
+    done(desk.set(&waiter, None, &[on(&a)]).await?.unwrap());
+    let mut results = Vec::new();
+    for task in [&a, &b, &c] {
+        results.push(desk.accept_all(task).await?);
+    }
+    desk.merged(&a, true).await?;
+    desk.merged(&b, true).await?;
+    let times = "UPDATE changes SET at='2026-01-01' WHERE task<>''";
+    sqlx::query(times).execute(&desk.raw).await?;
+    desk.restart().await?;
+    assert_eq!(
+        desk.phases(&waiter).await?[0].1,
+        Status::Blocked(Blocker::OtherTask)
+    );
+    let mut seen = 0;
+    desk.news(&mut seen).await?;
+    let cursor = desk.store.changes("home", None).await?.cursor;
+
+    // A as before, B not any more, and C was never merged.
+    let says = [(&a, true), (&b, false), (&c, false)];
+    let reports = says.iter().zip(&results);
+    let reports = reports.map(|((task, reached), result)| repository(task, result, *reached));
+    let others = desk.store.read_again(reports.collect()).await?;
+    let others: Vec<_> = others.iter().map(|one| one.task).collect();
+    assert_eq!(others, [&*b]);
+    assert_eq!(desk.phases(&waiter).await?[0].1, Status::Ready);
+    assert_eq!(desk.news(&mut seen).await?, Vec::<String>::new());
+    let mut told = desk.store.changes("home", Some(cursor)).await?.tasks;
+    told.sort();
+    let mut both = [a.clone(), waiter.clone()];
+    both.sort();
+    assert_eq!(told, both, "the pages hear of it");
+    for task in desk.store.task_lines("home", None).await? {
+        assert_eq!(task.updated_at, "2026-01-01", "{}", task.title);
+    }
+    Ok(())
+}
+
+/// After a squash nobody sees the commit, and the owner says that it is merged.
+#[tokio::test]
+async fn a_merge_that_only_the_owner_knows_is_marked_for_whoever_builds_on_it() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (a, b) = (desk.ready("A").await?, desk.ready("B").await?);
+    let waits = [on(&a), until(&a, Point::Accepted)];
+    done(desk.set(&b, None, &waits[..1]).await?.unwrap());
+    let marked = async || -> Result<bool> { Ok(desk.plan(&b).await?.waits[0].not_in_base) };
+    desk.accept_all(&a).await?;
+    assert!(!marked().await?, "it is not merged at all");
+    done(desk.say(&a, Point::Merged, true).await?.unwrap());
+    assert!(marked().await?);
+    done(desk.set(&b, None, &waits[1..]).await?.unwrap());
+    assert!(!marked().await?, "nobody has to merge that");
+    done(desk.set(&b, None, &waits[..1]).await?.unwrap());
+    assert!(marked().await?);
+    desk.merged(&a, true).await?;
+    assert!(!marked().await?);
+    Ok(())
+}
+
 /// Such as a command that only reads, or a second Host that finds the first one and ends.
 #[tokio::test]
 async fn another_program_that_opens_the_data_changes_nothing() -> Result<()> {
@@ -97,6 +211,32 @@ async fn another_program_that_opens_the_data_changes_nothing() -> Result<()> {
     Store::open(&desk.file).await?.close().await;
     assert_eq!(desk.store.plans("home").await?, before);
     assert_eq!(desk.phases(&update).await?[0].1, Status::Ready);
+    Ok(())
+}
+
+/// Before number 4, a merge that was only read again moved its task up. The old rule goes.
+#[tokio::test]
+async fn data_from_before_gets_the_new_rule_about_reading_again() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let before = "DROP VIEW ran_on;
+        DROP TABLE plugin_runs;
+        DROP TRIGGER words_read;
+        DROP TRIGGER words_update;
+        CREATE TRIGGER words_update AFTER UPDATE OF fresh, on_for ON words BEGIN
+            INSERT INTO changes (space, task) VALUES (new.space, new.task);
+        END;
+        PRAGMA user_version = 3;";
+    sqlx::raw_sql(before).execute(&desk.raw).await?;
+    desk.restart().await?;
+    let task = desk.ready("A").await?;
+    desk.accept_all(&task).await?;
+    desk.merged(&task, true).await?;
+    let times = "UPDATE changes SET at='2026-01-01' WHERE task<>''";
+    sqlx::query(times).execute(&desk.raw).await?;
+    desk.restart().await?;
+    desk.merged(&task, true).await?;
+    let lines = desk.store.task_lines("home", None).await?;
+    assert_eq!(lines[0].updated_at, "2026-01-01");
     Ok(())
 }
 
@@ -1011,7 +1151,8 @@ async fn the_news_are_those_that_the_contract_lists() -> Result<()> {
 }
 
 /// What this version added to the database.
-const ADDED: [&str; 20] = [
+const ADDED: [&str; 21] = [
+    "TABLE first_looks",
     "VIEW resting_questions",
     "TRIGGER workers_stopped",
     "TRIGGER drops_insert",

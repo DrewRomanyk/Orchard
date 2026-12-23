@@ -574,6 +574,32 @@ fn an_error_claude_code_recovered_from_is_forgotten() {
     assert_eq!(failure(reader.end(DONE)), Failure::Connection);
 }
 
+/// A time that nobody can name would come back as an error wherever it is read.
+#[test]
+fn a_limit_of_claude_code_resets_at_a_real_time_or_at_none() {
+    let unknown = Reset::Said("at a time that Orchard cannot read".into());
+    for (at, resets) in [
+        ("253402300799", Reset::At(253_402_300_799)),
+        ("253402300800", unknown.clone()),
+        ("1798362000000", unknown.clone()),
+        ("-5", unknown),
+    ] {
+        let mut reader = Claude::installed("").reader();
+        let limit =
+            r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":AT}}"#;
+        let ended = r#"{"type":"result","subtype":"success","is_error":true,"result":"No"}"#;
+        for line in [&*limit.replace("AT", at), ended] {
+            reader.line(Stream::Out, line.as_bytes());
+        }
+        assert_eq!(
+            failure(reader.end(DONE)),
+            Failure::UsageLimit {
+                resets: Some(resets)
+            }
+        );
+    }
+}
+
 /// What our hook answers, run the way the tool runs it, with nothing in the environment.
 fn hook_says(input: &str) -> Value {
     let dir = tempfile::tempdir().unwrap();

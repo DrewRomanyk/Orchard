@@ -97,6 +97,45 @@ fn edits_that_were_set_aside_can_be_opened_by_their_name() {
     assert_eq!((&saved["of"], &saved["to"]), (commit, commit));
 }
 
+/// Only its plugin knows whether anything of such a run still works. No Orchard starts one yet, so
+/// this turns a run into one while no Host is there.
+#[test]
+fn a_new_orchard_leaves_what_a_run_of_a_plugin_may_still_use() {
+    let (place, orchard, _, task) = a_task("call get_brief {}\nhang");
+    let view = orchard.start_phase(&task, BUILD);
+    let id = text(&phase(&view, BUILD)["id"]).to_owned();
+    let folders = ["work", "scratch", "private/runs"]
+        .map(|folder| place.data().join(folder).join(format!("{id}-1")));
+    let began = Instant::now();
+    while !orchard
+        .log_text(phase(&orchard.task(&task), BUILD))
+        .contains("get_brief")
+    {
+        assert!(began.elapsed().as_secs() < 20, "it never asked");
+        sleep(Duration::from_millis(40));
+    }
+    orchard.signal("-KILL");
+    orchard.died();
+    place.sql(
+        "INSERT INTO plugin_runs (space, phase, generation, plugin, run, go_at)
+        SELECT space, phase, generation, 't3', 'run-1', started_at FROM runs",
+    );
+    place.sql("UPDATE runs SET process_group = NULL, process_started = NULL");
+
+    let orchard = Orchard::start(&place);
+    for folder in &folders {
+        assert!(folder.is_dir(), "{} is gone", folder.display());
+    }
+    assert_eq!(
+        place.rows("SELECT CAST(stopped AS TEXT) FROM workers"),
+        ["0"]
+    );
+    let (path, tap) = resume(&orchard.task(&task), BUILD);
+    let (status, _) = orchard.refused(&path, &tap);
+    assert_eq!(status, 409);
+    orchard.stop();
+}
+
 /// Git cannot take the edits, so the folder is moved. The Host dies before it writes that down.
 #[test]
 fn a_folder_that_was_moved_away_before_a_crash_is_still_named() {
@@ -1244,7 +1283,11 @@ fn an_approval_names_the_newest_revision_that_was_on_screen() {
 
 /// A tap that says something else than what is there now, in one field at a time.
 fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
+    let commands = right
+        .and_then(|right| right.get(0)?.get("command"))
+        .is_some();
     let one = match field {
+        "checks" | "was" if commands => json!({ "name": "Another", "command": ["true"] }),
         "waiting" => json!("m99"),
         "outdates" | "undoes" | "earlier" | "results" | "resultId" => json!("r99"),
         "waitedForBy" => json!("t99"),
@@ -1267,6 +1310,20 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         // Leaving it out says that the page showed none.
         Value::String(text) if text == "not_set" => vec![json!("left")],
         Value::String(text) => vec![json!(format!("{text}0")), Value::Null],
+        // The settings of a project are one field with several in it.
+        Value::Object(settings) if settings.contains_key("base") => {
+            let mut wrong = vec![Value::Null];
+            for (name, value) in settings {
+                let another = match value.is_array() {
+                    true => json!([]),
+                    false => json!("another"),
+                };
+                let mut other = right.clone();
+                other[name] = another;
+                wrong.push(other);
+            }
+            wrong
+        }
         Value::Object(_) => vec![Value::Null],
         Value::Array(all) => {
             let mut more = all.clone();
@@ -1279,6 +1336,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
                 let mut other = object.clone();
                 let number = ["version", "generation", "number", "attempt"];
                 match number.iter().find(|name| object.get(name).is_some()) {
+                    _ if commands => other["loopback"] = json!(true),
                     Some(name) => other[name] = json!(object[name].as_i64().unwrap() + 1),
                     None => other["state"] = "[]".into(),
                 }
@@ -1455,6 +1513,23 @@ finish
     });
     let project = taps.tap("POST /api/projects", "/api/projects", &new);
     let project = format!("/api/projects/{}", text(&project["id"]));
+    let had = &new["checks"];
+    let checks = json!([{ "name": "Has a README", "command": ["test", "-e", "README.md"] }]);
+    let was = json!({ "name": "Bells", "base": "main", "checks": had });
+    let settings = json!({ "name": "Bells", "base": "main", "checks": checks, "was": was });
+    let mut trial =
+        json!({ "check": { "name": "Slow", "command": ["sleep", "600"] }, "base": "main" });
+    let trials = format!("{project}/trials");
+    let quick = json!({ "check": { "name": "Quick", "command": ["true"] }, "base": "main" });
+    let quick = &orchard.tap(&trials, &quick)[0]["id"];
+    while orchard.get(&trials)[0]["state"] == "running" {
+        sleep(Duration::from_millis(30));
+    }
+    trial["newest"] = quick.clone();
+    let trial = &taps.tap("POST /api/projects/:id/trials", &trials, &trial)[0];
+    let stop = json!({ "trialId": trial["id"] });
+    let path = format!("{trials}/stop");
+    taps.tap("POST /api/projects/:id/trials/stop", &path, &stop);
     let budget = json!({ "budget": "no_limit", "was": "not_set" });
     let path = "/api/accounts/stand-in/budget";
     taps.tap("POST /api/accounts/:id/budget", path, &budget);
@@ -1462,18 +1537,32 @@ finish
     let set_lead = "POST /api/projects/:id/lead";
     let path = format!("{project}/lead");
     taps.tap(set_lead, &path, &lead);
-    let new = json!({
+    let task = json!({
         "title": "Quiet hours", "outcome": "Nothing rings.", "workflow": BUILD_A_CHANGE,
         "fingerprint": orchard.fingerprint(BUILD_A_CHANGE), "design": DESIGN,
     });
+    for (field, most) in [("title", 200), ("design", 100_000)] {
+        let mut long = task.clone();
+        long[field] = "a".repeat(most + 1).into();
+        let (status, why) = orchard.refused(&format!("{project}/tasks"), &long);
+        assert!(
+            status == 400 && why.contains(&format!("At most {most}")),
+            "{why}"
+        );
+    }
     let path = format!("{project}/tasks");
-    let task = taps.tap("POST /api/projects/:id/tasks", &path, &new);
+    let task = taps.tap("POST /api/projects/:id/tasks", &path, &task);
     let id = text(&task["id"]).to_owned();
     let path = format!("/api/tasks/{id}/design");
     let edit = json!({ "text": "## Scope\n\nBells.\n", "after": 1 });
     let task = taps.tap("POST /api/tasks/:id/design", &path, &edit);
     let path = format!("/api/tasks/{id}/approve");
     taps.tap("POST /api/tasks/:id/approve", &path, &approval(&task));
+    let path = format!("{project}/settings");
+    taps.tap("POST /api/projects/:id/settings", &path, &settings);
+    let path = format!("/api/tasks/{id}/checks");
+    let renew = json!({ "checks": checks, "was": had });
+    taps.tap("POST /api/tasks/:id/checks", &path, &renew);
 
     let (path, body) = start(&orchard.task(&id), BUILD);
     taps.tap("POST /api/phases/:id/start", &path, &body);
@@ -1529,6 +1618,15 @@ finish
     let path = at(implement, "checks");
     taps.tap("POST /api/phases/:id/checks", &path, &again);
     let task = orchard.until_checked(&id, BUILD);
+    // It has ended, which is all that this tap is for.
+    let implement = phase(&task, BUILD);
+    let check = &implement["checks"][0];
+    let stop = json!({
+        "commit": check["commit"], "name": check["name"], "attempt": check["attempt"],
+    });
+    let path = at(implement, "checks/stop");
+    let task = taps.tap("POST /api/phases/:id/checks/stop", &path, &stop);
+    assert_eq!(phase(&task, BUILD)["checks"][0]["state"], "pass");
     let (path, body) = decide(&task, BUILD, "accept");
     let task = taps.tap("POST /api/phases/:id/result", &path, &body);
     let implement = phase(&task, BUILD);
@@ -1845,7 +1943,7 @@ fn a_waiting_task_says_what_for_in_every_place() {
     assert_eq!(task["plan"]["flag"], "update-now");
     let expected = json!([{
         "on": older, "step": "phase", "phase": "Implement", "until": "accepted",
-        "reads": "not_yet", "why": "It opens older data", "byOwner": true, "says": says,
+        "reads": "not_yet", "why": "It opens older data", "byOwner": true, "notInBase": false, "says": says,
     }]);
     assert_eq!(task["plan"]["waits"], expected);
     let implement = phase(&task, BUILD);
@@ -2127,6 +2225,7 @@ fn a_host_that_starts_trusts_no_old_reading_and_no_newer_data() {
         "implement",
         "call finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n",
     );
+    place.before_git("");
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
     let task = orchard.add_task(&project, "Alarms");
@@ -2137,9 +2236,10 @@ fn a_host_that_starts_trusts_no_old_reading_and_no_newer_data() {
     }
     let shown = orchard.task(&task);
     let result = text(&phase(&shown, "Review")["result"]["id"]).to_owned();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
+    // The work changed no file, so its commit is in the base branch. The Host says so too when it
+    // looks, once a minute. Whoever comes second says the same again, and one piece of news is told.
     let database = place.data().join("private/orchard.db");
-    let report = async || {
+    let report = async {
         let store = Store::open(&database).await.unwrap();
         let merged = Report {
             space: "home",
@@ -2150,13 +2250,19 @@ fn a_host_that_starts_trusts_no_old_reading_and_no_newer_data() {
             points: &[(Point::Merged, true)],
             on_for: None,
             proof: "main has it",
+            first: false,
         };
-        assert_eq!(store.report(merged).await.unwrap(), Taken::New);
+        assert_ne!(store.report(merged).await.unwrap(), Taken::Refused);
         store.close().await;
     };
     let fresh = |orchard: &Orchard| orchard.task(&task)["plan"]["words"][0]["fresh"].clone();
-    runtime.block_on(report());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(report);
     assert_eq!(fresh(&orchard), true);
+    let news = orchard.get("/api/news");
+    let told = news.as_array().unwrap().iter();
+    let merged = told.filter(|one| one["text"].as_str().unwrap().contains("is merged"));
+    assert_eq!(merged.count(), 1, "{news:#}");
     // It is all that its initiative has, so the owner is asked whether that is complete.
     let new = json!({ "name": "Nights", "goal": "Quiet.", "reachedWhen": "Nothing rings." });
     let made = orchard.tap(&format!("/api/projects/{project}/initiatives"), &new);
@@ -2165,10 +2271,22 @@ fn a_host_that_starts_trusts_no_old_reading_and_no_newer_data() {
     orchard.tap(&format!("/api/tasks/{task}/initiative"), &to);
     assert_eq!(orchard.get("/api/inbox")["initiatives"], 1);
     orchard.stop();
+    // The next Host looks at once, so its git waits until the page was read.
+    let marker = place.path("unread");
+    std::fs::write(&marker, "").unwrap();
+    place.before_git(&format!(
+        "case \"$*\" in *--update-shallow*) while [ -e {} ]; do sleep 0.1; done;; esac",
+        marker.display()
+    ));
     let orchard = Orchard::start(&place);
     assert_eq!(fresh(&orchard), false);
     assert_eq!(orchard.task(&task)["stage"], "done", "nobody took it back");
-    runtime.block_on(report());
+    std::fs::remove_file(marker).unwrap();
+    let began = Instant::now();
+    while fresh(&orchard) != true {
+        assert!(began.elapsed().as_secs() < 60, "nobody looked");
+        sleep(Duration::from_millis(100));
+    }
     orchard.stop();
 
     place.rows("PRAGMA user_version = 99");

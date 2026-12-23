@@ -135,6 +135,7 @@ impl Visitor {
         let check = |name: &str, command: &[&str]| CheckCommand {
             name: name.into(),
             command: command.iter().map(|word| (*word).into()).collect(),
+            loopback: None,
         };
         let budget = SetBudget {
             request_id: Self::tap(),

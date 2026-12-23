@@ -1,7 +1,7 @@
 //! The tools Orchard can run work with, and what the owner is told about each.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
@@ -12,7 +12,7 @@ use orchard_runner::{Adapter, Antigravity, Claude, Codex, StandIn};
 use orchard_store::{AccountView, Reach};
 
 use super::show;
-use crate::types::{Account, AccountKind, Starts};
+use crate::types::{Account, AccountKind, Starts, UsageLimit};
 
 /// Tools change rarely, and asking one takes up to half a minute.
 const FRESH: Duration = Duration::from_secs(60);
@@ -37,8 +37,15 @@ struct Tool {
 
 enum How {
     Installed(Arc<dyn Adapter>),
-    Missing,
-    Script { program: PathBuf, scripts: PathBuf },
+    /// Nothing with this name is in these folders.
+    Missing {
+        program: String,
+        path: String,
+    },
+    Script {
+        program: PathBuf,
+        scripts: PathBuf,
+    },
 }
 
 const CODEX: &str = "Its own copy of the project. Commands it runs have no network and cannot \
@@ -65,7 +72,10 @@ impl Tools {
             let mut folders = std::env::split_paths(path);
             match folders.any(|folder| folder.join(program).is_file()) {
                 true => How::Installed(adapter),
-                false => How::Missing,
+                false => How::Missing {
+                    program: program.into(),
+                    path: path.into(),
+                },
             }
         };
         let mut known = vec![
@@ -178,7 +188,7 @@ impl Tools {
     ) -> Option<Arc<dyn Adapter>> {
         match &self.find(id)?.how {
             How::Installed(adapter) => Some(adapter.clone()),
-            How::Missing => None,
+            How::Missing { .. } => None,
             How::Script { program, scripts } => {
                 let (task, phase) = (show::slug(task, 60), show::slug(phase, 60));
                 let answered = answer.map(|answer| show::slug(answer, 60));
@@ -222,7 +232,10 @@ impl Tools {
     }
 
     pub fn show(&self, account: &AccountView) -> Account {
-        let why = self.why_not(&account.id);
+        let broken = self.why_not(&account.id);
+        // Waiting does not help against anything else.
+        let limit = account.limit.as_ref().filter(|_| broken.is_none());
+        let why = broken.or_else(|| limit.map(|limit| limit.said.clone()));
         let tool = self.find(&account.id);
         let kind = show::plan(account.kind);
         Account {
@@ -240,6 +253,10 @@ impl Tools {
             },
             why,
             asking: self.asking(&account.id).then_some(true),
+            limit: limit.map(|limit| UsageLimit {
+                until: limit.until.clone(),
+                guessed: limit.guessed,
+            }),
         }
     }
 }
@@ -262,14 +279,34 @@ impl Tool {
     fn why_not(&self) -> Option<String> {
         match &self.how {
             How::Installed(adapter) => adapter.available().why_not,
-            How::Missing => Some(format!("{} is not installed.", self.name)),
+            How::Missing { program, path } => Some(not_found(self.name, program, path)),
             How::Script { .. } => None,
         }
     }
 }
 
+/// Orchard's `PATH` can be shorter than the one in a terminal, so this names every folder.
+fn not_found(name: &str, program: &str, path: &str) -> String {
+    let mut folders: Vec<_> = std::env::split_paths(path)
+        .map(|folder| folder.display().to_string())
+        .filter(|folder| !folder.is_empty())
+        .collect();
+    let mut seen = HashSet::new();
+    folders.retain(|folder| seen.insert(folder.clone()));
+    let looked = match folders.is_empty() {
+        true => "nowhere, because its PATH is empty".into(),
+        false => format!("in {}", folders.join(", ")),
+    };
+    format!(
+        "{name} was not found. Orchard looked for `{program}` {looked}. Install it, or put its \
+         folder on the PATH that Orchard starts with. Then start Orchard again."
+    )
+}
+
 #[cfg(test)]
 mod tests {
+    use orchard_store::AtLimit;
+
     use super::*;
 
     #[test]
@@ -292,13 +329,53 @@ mod tests {
     }
 
     #[test]
+    fn an_account_at_its_limit_is_not_available_and_says_until_when() {
+        let said = "Usage limit reached.";
+        let shown = |tools: &Tools, id: &str| {
+            tools.show(&AccountView {
+                id: id.into(),
+                name: id.into(),
+                kind: Plan::StandIn,
+                budget: Spending::NoLimit,
+                balanced: false,
+                limit: Some(AtLimit {
+                    said: said.into(),
+                    until: "2026-12-27T09:30:00Z".into(),
+                    guessed: true,
+                }),
+            })
+        };
+        let limited = shown(
+            &Tools::of_demo(Path::new("/orchard"), Path::new("/s")),
+            STAND_IN,
+        );
+        assert!(!limited.available);
+        assert_eq!(limited.why.unwrap(), said);
+        let limit = limited.limit.unwrap();
+        assert_eq!(
+            (&*limit.until, limit.guessed),
+            ("2026-12-27T09:30:00Z", true)
+        );
+        // Trying anyway cannot help against this, so nothing offers it.
+        let tools = Tools::new("/nowhere", None);
+        assert!(tools.ask());
+        let missing = shown(&tools, "codex");
+        assert!(missing.why.unwrap().contains("was not found"));
+        assert_eq!(missing.limit, None);
+    }
+
+    #[test]
     fn a_tool_that_is_missing_says_so_once_it_was_asked() {
         let tools = Tools::new("/nowhere", None);
         assert!(tools.why_not("codex").unwrap().contains("still asking"));
         assert!(tools.asking("codex") && !tools.asking("nobody"));
         assert!(tools.ask());
         assert!(!tools.ask(), "a moment ago");
-        assert!(!tools.why_not("codex").unwrap().contains("still asking"));
         assert!(!tools.asking("codex"));
+        let why = tools.why_not("codex").unwrap();
+        assert!(why.contains("looked for `codex` in /nowhere. "), "{why}");
+        let why = not_found("Codex", "codex", "/a:/b::/a");
+        assert!(why.contains("in /a, /b. "), "{why}");
+        assert!(not_found("Codex", "codex", "").contains("PATH is empty"));
     }
 }
