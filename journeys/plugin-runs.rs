@@ -309,7 +309,19 @@ fn no_answer_and_an_unsure_one_keep_the_place() {
         let host = story.next_host(&differs(&story.place, fails)).await;
         let words = "gave no answer to a stop";
         story.until("said", || story.says(words) == 1).await;
-        assert_eq!(story.says("It wrote: All is well. Go on."), 1);
+        // What it wrote may be anything, so only the owner finds it, and not in the log.
+        assert_eq!(story.says("It ended with exit status: 1."), 1);
+        assert_eq!(story.says("All is well"), 0);
+        let place = story.place.path("plugin-data/last-error.txt");
+        assert_eq!(
+            story.says(&format!("Why can be in {}.", place.display())),
+            1
+        );
+        assert!(fs::read_to_string(&place).unwrap().contains("All is well."));
+        assert_eq!(
+            fs::metadata(&place).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         story.holds_its_place();
         assert!(host.close(Duration::from_secs(20)).await);
 
@@ -347,6 +359,47 @@ fn an_agent_that_works_after_its_end_is_stopped_again() {
     });
 }
 
+/// Another plugin takes its place during the stop. The new one knows nothing of that answer.
+#[test]
+fn a_new_plugin_that_sees_the_agent_work_takes_the_end_back_too() {
+    let (story, runtime) = story(Some("works"));
+    runtime.block_on(async {
+        let called = story.place.path("called");
+        let lies = format!(
+            "    def stop(self, ask):\n        Path({called:?}).touch()\n        \
+             time.sleep(1)\n        return {{'left': 'nothing'}}"
+        );
+        let host = story.next_host(&differs(&story.place, &lies)).await;
+        story.until("called", || called.exists()).await;
+        let root = story.place.path("");
+        host.attach("fake", move || Ok(fake(&root, "runner.py")));
+        story.is_settled(host).await;
+        assert_eq!(story.says("and then that it works"), 1);
+        assert_eq!(story.agent()["programs"]["agent"]["alive"], false);
+    });
+}
+
+#[test]
+fn a_gap_is_in_the_log_with_the_lines_after_it_also_if_the_host_goes() {
+    let (story, runtime) = story(Some("works"));
+    runtime.block_on(async {
+        let look = "    def look(self, ask):\n        \
+             over = {'is': 'over', 'turn': None, 'end': {'is': 'unknown'}}\n        \
+             if ask['after'] is None:\n            \
+             return self.seen(over, [{'text': 'After it.', 'sent': False}], '1', 'lines')\n        ";
+        let hangs = format!("{look}time.sleep(15)");
+        let host = story.next_host(&differs(&story.place, &hangs)).await;
+        story.until("stored", || story.says("After it.") == 1).await;
+        assert!(host.close(Duration::from_secs(20)).await);
+        assert_eq!(story.says("lost some lines"), 1);
+
+        let ends = format!("{look}return self.seen(over, [], '1', last=True)");
+        let host = story.next_host(&differs(&story.place, &ends)).await;
+        story.is_settled(host).await;
+        assert_eq!(story.says("lost some lines"), 1);
+    });
+}
+
 #[test]
 fn a_plugin_that_hangs_or_never_ends_its_line_holds_up_nobody() {
     let (story, runtime) = story(Some("works"));
@@ -377,13 +430,13 @@ fn only_so_many_last_lines_are_stored_and_the_rest_is_said() {
     let (story, runtime) = story(Some("works"));
     runtime.block_on(async {
         let floods = "    def look(self, ask):\n        \
-             line = {'kind': 'said', 'text': 'x' * 4000, 'sent': False}\n        \
+             line = {'kind': 'said', 'text': '🪴' * 4000, 'sent': False}\n        \
              over = {'is': 'over', 'turn': None, 'end': {'is': 'unknown'}}\n        \
              return self.seen(over, [line] * 200, str(int(ask['after'] or 0) + 200))";
         let host = story.next_host(&differs(&story.place, floods)).await;
         story.is_settled(host).await;
         let size: usize = story.log().iter().map(String::len).sum();
-        assert!((4_000_000..5_000_000).contains(&size), "{size}");
+        assert!((3_000_000..4_010_000).contains(&size), "{size}");
         assert_eq!(story.says("more lines than Orchard stores"), 1);
     });
 }

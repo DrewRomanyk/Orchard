@@ -67,7 +67,7 @@ A folder with a [runner.json](plugin.schema.json) names the program. [The fake's
 - **Nothing is inherited.** It gets `PATH`, `ORCHARD_PLUGIN_DATA` and the variables that `environment` names. The owner sees these names before it runs for the first time. Names that start with `ORCHARD_` cannot be asked for. It works in its own folder, not in the project's.
 - **It has one folder for good.** `ORCHARD_PLUGIN_DATA` is its full path. It is there before the first call, only the owner's account can open it, and an update of the plugin keeps it. Here belong a sign-in and a list of what the plugin made in its product. The plugin's own sign-in program gets it the same way. Nothing from a sign-in may appear in an answer, a log or the notes of a run. `files` stay what they are, and go when the run is settled.
 - **No worker may write to the folder with the plugin's program,** because whoever can change the program acts as the owner. Orchard looks before each start that its files are there and are no links. That is no protection against somebody who can write there.
-- **Standard error is for people.** Orchard shows the end of it when a call fails. Write no secrets there.
+- **Standard error is for people.** When a call fails, Orchard writes the end of it to `last-error.txt` in the plugin's own folder, over the one before. No log and no page shows it, because it can hold more than the plugin meant to say. They show the exit code and that place. What the owner should read goes into a `why` or a line of the log.
 
 ## Examples and cases
 

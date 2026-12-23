@@ -281,7 +281,7 @@ fn a_program_that_fails_gave_no_answer() {
         Err(NoAnswer::Died(why)) => assert!(why.contains(says), "{script}: {why}"),
         other => panic!("{script}: {other:?}"),
     };
-    died("echo 'No sign-in.' >&2; exit 3", "3. It wrote: No sign-in.");
+    died("echo 'No sign-in.' >&2; exit 3", "3. Why can be in ");
     died(&format!("{NOTHING}; exit 1"), "1");
     died("kill -9 $$", "9");
     died("true", "without an answer");
