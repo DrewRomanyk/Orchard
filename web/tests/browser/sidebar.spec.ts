@@ -159,7 +159,7 @@ test("without a project there is no button for a task", async ({ page, orchard }
   await orchard.open();
   const nav = await sidebar(page);
   await expect(nav.getByRole("link", { name: "New project" })).toBeVisible();
-  await expect(nav.getByRole("link")).toHaveText(["Orchard", "Needs you", "New project", "Settings"]);
+  await expect(nav.getByRole("link")).toHaveText(["Orchard", "Needs you", "All work", "New project", "Settings"]);
   await expect(page.getByRole("link", { name: "New task" })).toHaveCount(0);
 });
 

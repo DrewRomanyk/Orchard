@@ -19,7 +19,7 @@ test("a branch that Git refused is never said to be there, and can be tried agai
   await expect(card).not.toContainText("Your repository has it");
 
   await page.goto(`${orchard.url}#/`);
-  const item = page.getByRole("listitem").filter({ hasText: "Not in your repository" }).last();
+  const item = page.getByRole("row").filter({ hasText: "Not in your repository" }).last();
   await expect(item).toContainText(LOCKED);
   await expect(item).not.toContainText("The worker says");
   await item.getByRole("button", { name: "Try again" }).click();
@@ -55,14 +55,14 @@ test("something in the way of the branch can stay, and the commit gets another n
   expect(orchard.sent().at(-1)!.body).toMatchObject({ resultId: phase.result!.id, branch: otherName });
 });
 
-test("the Inbox does not call things fine while accepted work is missing", async ({ page, orchard }) => {
+test("the page of what needs you does not call things fine while accepted work is missing", async ({ page, orchard }) => {
   const phase = orchard.mock.phase("t-index-build")[0];
   for (const task of orchard.mock.world.tasks) if (task.id !== "t-index") task.phaseDetails.forEach((p) => (p.status = "blocked"));
   phase.delivery = { state: "failed", branch: phase.branch!, why: LOCKED, otherName: "orchard-index-r1" };
   await orchard.open();
   await expect(page.getByText("Not in your repository").first()).toBeVisible();
-  await expect(page.locator(".lede")).toContainText("An accepted commit is not in your repository yet.");
-  await expect(page.locator(".lede")).not.toContainText("Nothing is held up");
+  await expect(page.locator("[data-slot=summary]")).toContainText("An accepted commit is not in your repository yet.");
+  await expect(page.locator("[data-slot=summary]")).not.toContainText("Nothing is held up");
 });
 
 test("edits of a worker that never saved are not after a save", async ({ page, orchard }) => {
@@ -93,11 +93,11 @@ test("the owner's receipt says what the chosen option means", async ({ page, orc
   await expect(card.locator(".answered")).not.toContainText("At home.");
 });
 
-test("an answer without an option shows its words, on the question and in the Inbox", async ({ page, orchard }) => {
+test("an answer without an option shows its words, on the question and beside what needs you", async ({ page, orchard }) => {
   const [r] = orchard.mock.request("req-sort");
   Object.assign(r.answer!, { label: "Newest first, always.", responseId: undefined, consequence: undefined, note: undefined });
   await orchard.open();
-  const item = page.getByRole("listitem").filter({ hasText: "The Lead answered" }).last();
+  const item = page.getByRole("row").filter({ hasText: "The Lead answered" }).last();
   await expect(item).toContainText("“Newest first, always.”");
   await page.goto(`${orchard.url}#/tasks/t-index?phase=t-index-build&question=req-sort`);
   await expect(page.locator("#a-req-sort")).toContainText("None of the options. “Newest first, always.”");
@@ -193,7 +193,7 @@ test("real work does not look like a demo", async ({ page, orchard }) => {
 test("an answer of the Lead in an accepted phase is corrected by reopening that phase first", async ({ page, orchard }) => {
   const [request] = orchard.mock.request("req-sort");
   await orchard.open();
-  const settled = page.getByRole("region", { name: /^Settled/ }).getByRole("listitem").filter({ hasText: request.ask });
+  const settled = page.getByRole("region", { name: "What the Lead takes care of" }).getByRole("row").filter({ hasText: request.ask });
   await expect(settled).toContainText("The Lead answered");
   await expect(settled).toContainText("Build is accepted, so this answer is final for now. To correct it, reopen Build first.");
   await expect(settled.getByRole("link", { name: "Correct this" })).toHaveCount(0);

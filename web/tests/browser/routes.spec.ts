@@ -5,6 +5,8 @@ type Address = [address: string, heading: string, place: string | undefined];
 const ADDRESSES: Record<string, Address[]> = {
   "from the new frame": [
     ["#/settings", "Settings", "Settings"],
+    ["#/work", "All work", "All work"],
+    ["#/work?state=waiting&project=prj-orchard", "All work", "All work"],
   ],
   "with a name for what needs you": [
     ["#/needs-you", "8 things need you", "Needs you"],
@@ -201,7 +203,7 @@ for (const [where, address, heading] of [
 test("what is not there has a heading, a way back, and no form", async ({ page, orchard }) => {
   await orchard.open();
   const title = page.locator("h1");
-  const wayBack = page.getByRole("main").getByRole("link", { name: "Go to the Inbox" });
+  const wayBack = page.getByRole("main").getByRole("link", { name: "Go to what needs you" });
   for (const [address, heading] of [
     ["#/projects/gone/new", "This project does not exist"], ["#/projects/gone", "This project does not exist"],
     ["#/tasks/gone", "This task does not exist"], ["#/gone", "There is nothing at this address"],

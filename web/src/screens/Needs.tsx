@@ -1,0 +1,255 @@
+import { useId, useMemo, useState, type ReactNode } from "react";
+import * as paths from "../api/paths.ts";
+import type { InboxItem, Task, TaskSummary } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
+import { Glyph } from "../frame/Glyph.tsx";
+import type { State } from "../frame/state.ts";
+import { plain } from "../text/inert.ts";
+import { Inert } from "../text/Text.tsx";
+import { Place, Quote, Title, Wait, When } from "../ui/parts.tsx";
+import { go, href } from "../ui/route.ts";
+import { useRead } from "../ui/use.ts";
+import { count, list, stateWord } from "../ui/words.ts";
+import { Choice, known } from "./Choices.tsx";
+import { NotDelivered } from "./Delivery.tsx";
+import { whyFinal } from "./facts.ts";
+import { Chosen, TakeOver } from "./Question.tsx";
+
+function link(item: InboxItem): string {
+  return href(["tasks", item.taskId], {
+    phase: item.phaseId,
+    question: item.requestId,
+    show: item.kind === "approve_design" ? "design" : undefined,
+  });
+}
+
+/** What stops work until the owner has read and decided. Everything else can wait for a good moment. */
+const FIRST: InboxItem["kind"][] = ["question", "result"];
+const isFirst = (item: InboxItem) => FIRST.includes(item.kind);
+
+/** The items of one task stay together. Tasks with a question or a result come first, else the Host's order holds. */
+function byTask(items: InboxItem[]): InboxItem[] {
+  const sorted = [...Map.groupBy(items, (item) => item.taskId).values()]
+    .map((group) => [...group.filter(isFirst), ...group.filter((item) => !isFirst(item))]);
+  return [...sorted.filter((group) => group.some(isFirst)), ...sorted.filter((group) => !group.some(isFirst))].flat();
+}
+
+const KINDS = { question: "Questions", result: "Results", design: "Designs", start: "Work to start" };
+type Kind = keyof typeof KINDS;
+
+/** Under which of the kinds something is found. */
+const kindOf: Partial<Record<InboxItem["kind"], Kind>> = {
+  question: "question", result: "result", branch: "result", approve_design: "design", start: "start", continue: "start", stopped: "start",
+};
+
+/** What is chosen stands in the address, so that Back from a task finds it again. */
+export function NeedsPage({ params }: { params: URLSearchParams }) {
+  const inbox = useRead(paths.read.inbox);
+  const everything = useRead(paths.read.allTasks);
+  const all = everything.value;
+  const projects = useRead(paths.read.projects).value ?? [];
+  const tasks = useMemo(() => new Map(all?.map((task) => [task.id, task])), [all]);
+  const needs = inbox.value?.items.filter((item) => item.section === "needs_you");
+  const n = needs?.length;
+  const kind = known(KINDS, params.get("kind"));
+  const only = projects.find((project) => project.id === params.get("project"))?.id;
+  const choose = (next: { kind?: Kind | undefined; project?: string | undefined }) => go(href(["needs-you"], { kind, project: only, ...next }), { replace: true });
+  const fits = (item: InboxItem) => (kind === undefined || kindOf[item.kind] === kind) && (only === undefined || tasks.get(item.taskId)?.projectId === only);
+  const shown = needs?.filter(fits);
+  const kinds = (Object.keys(KINDS) as Kind[]).map((one) => [one, needs?.filter((item) => kindOf[item.kind] === one).length ?? 0] as const)
+    .filter(([one, many]) => many > 0 || one === kind).map(([one, many]): [Kind, string] => [one, `${KINDS[one]} (${many})`]);
+  const of = (kind: InboxItem["kind"]) => needs?.filter((item) => item.kind === kind).length ?? 0;
+  const first = [of("question") && count(of("question"), "question"), of("result") && count(of("result"), "result")].filter((x) => x !== 0);
+  return (
+    <div className="grid max-w-7xl grid-cols-[minmax(0,1fr)] content-start gap-3 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
+      <div className="grid gap-1">
+        <Title name={n ? `(${n}) Needs you` : "Needs you"} className="font-sans text-xl font-bold tracking-normal">
+          {n === undefined ? "Needs you" : n === 0 ? "Nothing needs you" : n === 1 ? "One thing needs you" : `${n} things need you`}
+        </Title>
+        {n ? (
+          <p className="text-muted-foreground" data-slot="summary">
+            {of("branch") > 0 && `${of("branch") === 1 ? "An accepted commit is" : `${of("branch")} accepted commits are`} not in your repository yet. `}
+            {first.length ? `${list(first)} ${of("question") + of("result") === 1 ? "holds" : "hold"} up work. The rest can wait for a good moment.`
+              : !of("branch") ? "Nothing is held up. These can wait for a good moment." : n > of("branch") && "The rest can wait for a good moment."}
+          </p>
+        ) : null}
+      </div>
+      {inbox.value && inbox.value.items.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
+          {projects.length > 1 && <Choice label="Project" all="Every project" options={projects.map(({ id, name }) => [id, plain(name)])} value={only} onChange={(project) => choose({ project })} />}
+          <Choice label="Kind" all="Every kind" options={kinds} value={kind} onChange={(next) => choose({ kind: next })} />
+          <p role="status" className="text-sm text-muted-foreground">{shown!.length === n ? `${n} in all` : `${shown!.length} of ${n}`}</p>
+        </div>
+      )}
+      {/* Only the tasks say which project something belongs to. */}
+      <Wait<unknown> of={only !== undefined && !all ? everything : inbox} what="what needs you">
+        {() => {
+          const { items } = inbox.value!;
+          const lead = items.filter((item) => (item.kind === "lead_answered" || item.kind === "question" && item.section !== "needs_you")
+            && (kind === undefined || kind === "question") && (only === undefined || tasks.get(item.taskId)?.projectId === only));
+          return (<>
+            {items.length === 0 ? (
+              <p>Nothing here yet. <a href={href(["projects"])} className="text-primary">Open a project</a> and write its first task.</p>
+            ) : n === 0 && <p>Everything else is under <a href={href(["work"])} className="text-primary">All work</a>.</p>}
+            {shown!.length > 0 ? (
+              <Things name={{ "aria-label": "Needs you" }} what="What you decide" at="Waiting since">
+                {byTask(shown!).map((item) => <NeedsRow key={item.id} item={item} task={tasks.get(item.taskId)} />)}
+              </Things>
+            ) : n! > 0 && <p>None. <a href={href(["needs-you"])} className="text-primary">Show everything that needs you</a></p>}
+            <Lead items={lead} tasks={tasks} />
+          </>);
+        }}
+      </Wait>
+    </div>
+  );
+}
+
+const COLUMNS = "lg:grid-cols-[minmax(0,.8fr)_minmax(0,1.5fr)_minmax(0,2fr)_7rem] lg:gap-x-4";
+
+/**
+ * A table with its place first, because that gives the rest its context. Below a wide screen each row stacks.
+ * Some browsers forget that something is a table once it is laid out another way, so the roles say it again.
+ */
+function Things({ name, what, at, children }: { name: { "aria-label": string } | { "aria-labelledby": string }; what: string; at: string; children: ReactNode }) {
+  return (
+    <table role="table" className="block text-left" {...name}>
+      <thead role="rowgroup" className="block max-lg:sr-only">
+        <tr role="row" className={`grid border-b border-border px-1 pb-1.5 text-sm text-muted-foreground ${COLUMNS}`}>
+          {["Where", "Task", what, at].map((head) => <th key={head} role="columnheader" scope="col" className="p-0 font-semibold last:text-right">{head}</th>)}
+        </tr>
+      </thead>
+      <tbody role="rowgroup" className="block divide-y divide-border">{children}</tbody>
+    </table>
+  );
+}
+
+/** What is asked of the owner. The Host's own line stands in until the name of the phase is known. */
+function asked(item: InboxItem, task: TaskSummary | undefined): ReactNode {
+  if (item.kind === "question") return <><span className="sr-only">Question: </span><Inert text={item.title} /></>;
+  if (item.kind === "approve_design") return "Read and approve the design";
+  const phase = task?.phases.find((one) => one.id === item.phaseId)?.name;
+  if (phase === undefined) return <>{stateWord[item.kind]}: <Inert text={item.title} /></>;
+  const name = <Inert text={phase} />;
+  switch (item.kind) {
+    case "result": return <>Review the result of {name}</>;
+    case "stopped": return <>{name} stopped</>;
+    case "continue": return <>Continue {name}</>;
+    case "start": return <>Start {name}</>;
+    case "branch": return <>The result of {name} is not in your repository</>;
+    default: return <Inert text={item.title} />;
+  }
+}
+
+function NeedsRow({ item, task }: { item: InboxItem; task: TaskSummary | undefined }) {
+  return (
+    <Row item={item} task={task} state={item.kind as State} title={asked(item, task)}>
+      {item.kind === "branch" ? <BranchMissing item={item} />
+        : item.kind === "result" ? <p className="line-clamp-3 text-sm text-muted-foreground">The worker says: <Quote text={item.detail} /></p>
+        : item.kind !== "question" && item.detail && <p className="oneline line-clamp-3 text-sm text-muted-foreground"><Inert text={item.detail} /></p>}
+    </Row>
+  );
+}
+
+/** One item about one task. All of it leads there, except for what has a button of its own. */
+function Row({ item, task, state, title, children }: { item: InboxItem; task: TaskSummary | undefined; state: State; title: ReactNode; children: ReactNode }) {
+  const id = useId();
+  const name = task?.title ?? (item.kind === "question" ? item.detail : undefined);
+  return (
+    <tr role="row" className={`relative grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 px-1 py-2.5 align-top hover:bg-hover ${COLUMNS}`}>
+      {/* An initiative would stand below its project. */}
+      <td role="cell" className="p-0 leading-5 max-lg:text-sm max-lg:text-muted-foreground"><span className="line-clamp-2"><Inert text={item.project} /></span></td>
+      <th role="rowheader" scope="row" id={`${id}t`} className="col-span-2 row-start-2 grid grid-cols-[1rem_minmax(0,1fr)] gap-x-2.5 p-0 leading-5 font-normal lg:col-span-1 lg:col-start-2 lg:row-start-1">
+        <span className="flex h-5 items-center"><Glyph state={state} /></span>
+        {name !== undefined && <span><Inert text={name} /></span>}
+      </th>
+      <td role="cell" className="col-span-2 row-start-3 p-0 pl-6.5 lg:col-span-1 lg:col-start-3 lg:row-start-1 lg:pl-0">
+        <div className="grid content-start gap-1">
+          <p>
+            <a id={`i-${item.id}`} href={link(item)} aria-labelledby={`${id}q ${id}t`}
+              className="font-semibold text-foreground no-underline outline-none after:absolute after:inset-0 focus-visible:after:rounded-sm focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid">
+              <span id={`${id}q`} className="oneline">{title}</span>
+            </a>
+          </p>
+          {children}
+        </div>
+      </td>
+      <td role="cell" className="col-start-2 row-start-1 p-0 text-right text-sm leading-5 text-muted-foreground lg:col-start-4"><When at={item.at} /></td>
+    </tr>
+  );
+}
+
+/** So many are shown at first. Each reads its task, and a project gathers more and more of them. */
+const MOST = 5;
+
+/** What the Lead took care of, or is looking at. It needs nothing, but the owner may want to step in. */
+function Lead({ items, tasks }: { items: InboxItem[]; tasks: Map<string, TaskSummary> }) {
+  const [most, setMost] = useState(MOST);
+  const looks = items.filter((item) => item.kind === "question" && item.section !== "needs_you");
+  const answered = items.filter((item) => item.kind === "lead_answered");
+  if (!looks.length && !answered.length) return null;
+  const next = answered[most];
+  return (
+    <section aria-labelledby="with-lead" className="grid gap-1 pt-5">
+      <h2 id="with-lead" className="font-sans text-lg font-semibold">What the Lead takes care of</h2>
+      <Things name={{ "aria-labelledby": "with-lead" }} what="Question" at="When">
+        {looks.map((item) => (
+          <Row key={item.id} item={item} task={tasks.get(item.taskId)} state="waiting" title={<Inert text={item.title} />}>
+            <p className="text-sm text-muted-foreground">The Lead is looking at it</p>
+            <Take item={item} />
+          </Row>
+        ))}
+        {answered.slice(0, most).map((item) => (
+          <Row key={item.id} item={item} task={tasks.get(item.taskId)} state="done" title={<Inert text={item.title} />}>
+            <p className="text-sm text-muted-foreground">{stateWord.lead_answered}</p>
+            <LeadAnswered item={item} />
+          </Row>
+        ))}
+      </Things>
+      {next && (
+        <Button variant="outline" className="justify-self-start" onClick={() => {
+          setMost(most + 20);
+          // The button may be gone then, and the first new one is what the owner asked for.
+          setTimeout(() => document.getElementById(`i-${next.id}`)?.focus());
+        }}>Show {Math.min(20, answered.length - most)} more of {answered.length} answers</Button>
+      )}
+    </section>
+  );
+}
+
+const requestOf = (task: Task | undefined, item: InboxItem) => task?.requests.find((r) => r.id === item.requestId);
+
+/** The answer and what it rests on, because the owner may want to correct it. */
+function LeadAnswered({ item }: { item: InboxItem }) {
+  const task = useRead(paths.read.task(item.taskId)).value;
+  const request = requestOf(task, item);
+  const phase = task?.phaseDetails.find((p) => p.id === item.phaseId);
+  const answer = request?.answer;
+  if (!task || !phase || !answer) return <p className="text-sm text-muted-foreground"><Inert text={item.detail} /></p>;
+  const final = whyFinal(request, phase, task);
+  return (
+    <div className="grid justify-items-start gap-1 text-sm">
+      <Chosen answer={answer} />
+      {answer.note && <p>Its note: <Quote text={answer.note} /></p>}
+      {answer.basis && <p className="text-muted-foreground">Based on: <Quote text={answer.basis} /></p>}
+      {final ? <p className="text-muted-foreground"><Inert text={final} /></p>
+        : <a href={href(["tasks", item.taskId], { phase: item.phaseId, question: item.requestId, correct: 1 })}
+            className="relative z-1 inline-flex min-h-6 items-center font-semibold text-primary touch:min-h-11">Correct this</a>}
+    </div>
+  );
+}
+
+/** Orchard's own problem, so the reason is never shown as something a worker said. */
+function BranchMissing({ item }: { item: InboxItem }) {
+  const phase = useRead(paths.read.task(item.taskId)).value?.phaseDetails.find((p) => p.id === item.phaseId);
+  if (phase?.delivery?.state !== "failed") return null;
+  return <Above><Place id={`phase ${phase.id}`} /><NotDelivered phase={phase} /></Above>;
+}
+
+function Take({ item }: { item: InboxItem }) {
+  const request = requestOf(useRead(paths.read.task(item.taskId)).value, item);
+  if (!request || request.with !== "lead" || request.state !== "open") return null;
+  return <Above><TakeOver request={request} to={link(item)} /></Above>;
+}
+
+/** Stands above the link that covers the row, so that its own buttons can be used. */
+const Above = ({ children }: { children: ReactNode }) => <div className="relative z-1 grid justify-items-start gap-2 text-sm">{children}</div>;
