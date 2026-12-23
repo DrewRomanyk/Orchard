@@ -93,6 +93,10 @@
     {"call": "look", "answer": {"state": {"is": "waiting", "turn": "turn-1", "on": [{"id": "turn-1-ask-6", "for": "question", "text": "Where do the new cases belong?", "options": ["Beside the code", "In a folder of their own"], "free": false}]}, "lines": []}},
     {"call": "decide", "request": {"permission": "turn-1-ask-6", "text": "Where do the new cases belong?"}}
   ]},
+  {"why": "a permission that is answered like a question", "steps": [
+    {"call": "look", "answer": {"state": {"is": "waiting", "turn": "turn-1", "on": [{"id": "turn-1-ask-7", "for": "permission", "text": "Run: cargo fetch"}]}, "lines": []}},
+    {"call": "answer", "request": {"question": "turn-1-ask-7", "text": "Run: cargo fetch", "answer": "Yes"}}
+  ]},
   {"why": "one permission used twice", "steps": [
     {"call": "look", "answer": {"state": {"is": "waiting", "turn": "turn-1", "on": [{"id": "turn-1-ask-7", "for": "permission", "text": "Run: cargo fetch"}]}, "lines": []}},
     {"call": "decide"},
