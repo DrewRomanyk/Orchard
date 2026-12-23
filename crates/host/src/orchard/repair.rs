@@ -23,7 +23,11 @@ impl Orchard {
         for settling in self.settle_loose().await? {
             let _ = timeout(PATIENCE, settling).await;
         }
-        for (phase, commit) in self.store.repair(SPACE).await?.branches {
+        let left = self.store.repair(SPACE).await?;
+        // Something of these may still work in its folder.
+        let going = left.workers.into_iter().filter(|run| !run.stopped);
+        let going: Vec<_> = going.map(|run| run.worker).collect();
+        for (phase, commit) in left.branches {
             if let Err(refusal) = self.move_branch(&phase, &commit).await {
                 let worker = self.store.holder(SPACE, &phase).await?;
                 if let Some(worker) = worker {
@@ -34,7 +38,7 @@ impl Orchard {
         }
         self.stop_overdue_leads().await;
         for worker in self.places.left_over(SPACE) {
-            if self.live.has(&worker) {
+            if self.live.has(&worker) || going.contains(&worker) {
                 continue;
             }
             if let Err(refusal) = self.tidy(&worker).await {

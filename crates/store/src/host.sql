@@ -150,7 +150,7 @@ CREATE TABLE IF NOT EXISTS plugin_runs (
     plugin TEXT NOT NULL CHECK (plugin <> ''),
     run TEXT NOT NULL UNIQUE CHECK (run <> ''),
     go_at TEXT,
-    after TEXT,
+    after TEXT CHECK (after <> ''),
     PRIMARY KEY (space, phase, generation),
     FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation)
 ) STRICT;

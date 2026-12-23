@@ -2753,6 +2753,8 @@ async fn a_run_of_a_plugin_is_accounted_for_like_one_of_orchards_own() -> Result
     assert!(one.log_from_plugin(&worker, None, "2", &lines).await?);
     assert!(!two.log_from_plugin(&worker, None, "2", &lines).await?);
     let more = [(LogKind::Said, "Three")];
+    assert!(!two.log_from_plugin(&worker, Some("2"), "2", &more).await?);
+    assert!(two.log_from_plugin(&worker, Some("2"), "2", &[]).await?);
     assert!(two.log_from_plugin(&worker, Some("2"), "3", &more).await?);
     let log = one.log_after("home", build, 0, 9).await?;
     let texts: Vec<_> = log.iter().map(|line| &*line.text).collect();
@@ -2780,6 +2782,34 @@ async fn a_run_of_a_plugin_is_accounted_for_like_one_of_orchards_own() -> Result
     assert!(one.record_process(&next, &process).await?);
     assert!(!one.record_plugin(&next, "t3", "run-2").await?);
     assert!(!one.log_from_plugin(&next, None, "1", &more).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn lines_of_a_plugin_and_their_place_are_stored_together_or_not_at_all() -> Result<()> {
+    let team = Team::open().await?;
+    let build = &team.phases[0];
+    let worker = team.start(build).await?;
+    assert!(team.one.record_plugin(&worker, "t3", "run-1").await?);
+    let lines = [(LogKind::Said, "One"), (LogKind::Ran, "Two")];
+    let mut cut = 0;
+    loop {
+        let adding = team.one.log_from_plugin(&worker, None, "2", &lines);
+        let finished = cut_short(cut, adding).await;
+        let workers = team.two.repair("home").await?.workers;
+        let after = workers[0].plugin.as_ref().unwrap().after.as_deref();
+        let stored = team.two.log_after("home", build, 0, 9).await?.len();
+        assert!(
+            matches!((after, stored), (None, 0) | (Some("2"), 2)),
+            "cut at {cut}: {after:?} with {stored} lines"
+        );
+        if after.is_some() {
+            break;
+        }
+        assert!(finished.is_none(), "it said so without storing it");
+        cut += 1;
+    }
+    assert!(cut > 2, "it was cut {cut} times");
     Ok(())
 }
 

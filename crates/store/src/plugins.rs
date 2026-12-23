@@ -75,7 +75,8 @@ impl Store {
     }
 
     /// Add what a plugin said since `after` to the log, together with the place to go on from. So
-    /// no line is lost or there twice. False, with nothing added, if that place has moved.
+    /// no line is lost or there twice. False, with nothing added, if that place has moved, or if
+    /// there are lines and it stays: the next call would bring them again.
     pub async fn log_from_plugin(
         &self,
         worker: &Worker,
@@ -83,6 +84,9 @@ impl Store {
         next: &str,
         lines: &[(LogKind, &str)],
     ) -> Result<bool> {
+        if !lines.is_empty() && after == Some(next) {
+            return Ok(false);
+        }
         let mut tx = self.write().await?;
         let moved = sqlx::query(&format!(
             "UPDATE plugin_runs SET after=?4 WHERE {OF} AND after IS ?5"
