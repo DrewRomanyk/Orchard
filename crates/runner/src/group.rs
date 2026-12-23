@@ -190,6 +190,14 @@ impl Table {
         self.0.get(&pid).map(|p| p.started.as_str())
     }
 
+    /// The only one, if there is just one.
+    #[cfg(target_os = "linux")]
+    pub fn child_of(&self, parent: u32) -> Option<u32> {
+        let mut children = self.0.iter().filter(|(_, p)| p.parent == parent);
+        let (child, _) = children.next()?;
+        children.next().is_none().then_some(*child)
+    }
+
     fn members(&self, group: u32) -> Vec<u32> {
         let mut members: Vec<u32> = self
             .0

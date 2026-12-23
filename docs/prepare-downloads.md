@@ -9,6 +9,8 @@ prepared="$HOME/Library/Application Support/Orchard/prepared/<project>"
 mkdir -p "$prepared"
 ```
 
+On Linux the data folder is `${XDG_DATA_HOME:-$HOME/.local/share}/orchard`.
+
 | Tool | Prepare | The check |
 |---|---|---|
 | Bun | `BUN_INSTALL_CACHE_DIR="$prepared/bun" bun install --frozen-lockfile` | `sh -c 'bun install --frozen-lockfile && bun run test'` |
