@@ -132,7 +132,7 @@ Sources: [non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-m
 
 - `--ignore-user-config` leaves out the owner's config with its MCP servers. Sign-in still works.
 - The permission profile starts from nothing readable. Commands get system tools, the folder, the temporary folder and `readable`.
-- Codex starts its own program again inside the sandbox to read and change files, so the profile makes that one file readable. Without it, no run starts.
+- Codex starts its own program again inside the sandbox to read and change files, so the profile makes that one file readable. Without it, no run starts. Codex from npm or pnpm is a script that starts a program from a second package, so there these two packages are readable as well.
 - `--strict-config` and `--disable` fail on a name that Codex does not know, so an update cannot silently drop a limit.
 
 ### Antigravity
@@ -189,7 +189,7 @@ A check is code that an agent wrote, so it counts as hostile. `CheckRoom::leashe
 
 | Cause | Next step |
 |---|---|
-| Bubblewrap is missing | `sudo apt install bubblewrap` or `sudo dnf install bubblewrap` |
+| Bubblewrap is missing | `sudo apt install bubblewrap` or `sudo dnf install bubblewrap`. On Ubuntu 24.04 the three commands below at once. |
 | AppArmor forbids it, as on Ubuntu 24.04 as it comes | The three commands below |
 | User namespaces are switched off | `echo user.max_user_namespaces=10000 \| sudo tee /etc/sysctl.d/60-orchard.conf && sudo sysctl --system`, or the same with `kernel.unprivileged_userns_clone=1`. Orchard says which. |
 | A container forbids it | Whoever starts the container has to allow user namespaces. Podman does by default, Docker does not. |

@@ -305,6 +305,17 @@ async fn someone_at_another_local_name_is_shown_the_right_one() {
             assert_eq!(answer.header("set-cookie"), None);
         }
     }
+    // As when a port that SSH forwards got another number.
+    let other = port ^ 1;
+    for name in ["orchard.localhost", "localhost", "127.0.0.1", "[::1]"] {
+        let headers = [("Host", format!("{name}:{other}"))];
+        let answer = host.ask("GET", "/", &headers, "").await;
+        assert_eq!(answer.status, 403);
+        let forward = format!("ssh -N -L {port}:127.0.0.1:{port} ");
+        assert!(answer.body.contains(&forward), "{}", answer.body);
+        assert!(!answer.body.contains("the page"));
+        assert_eq!(answer.header("set-cookie"), None);
+    }
     let headers = [("Host", format!("evil.example:{port}"))];
     let answer = host.ask("GET", "/", &headers, "").await;
     assert_eq!(

@@ -69,7 +69,7 @@ The owner can approve that phases of a task start by themselves, with the approv
 
 **Accepted by Drew on 2026-12-21, and on 2026-12-22 without a fixed number of questions. The limit of 10 below is still in the code, see [issue 9](https://github.com/DrewRomanyk/Orchard/issues/9).**
 
-This is a third thing that may start by itself. It needs all of the following. Drew turned it on for that project. The account is not a Claude subscription, which `core` enforces. A budget or No limit is set. The question comes from a worker Drew started, never from an outside event or a shared job. Fewer than 10 questions went to the Lead since Drew last acted on the project. The Lead's last run ended normally and is confirmed stopped. After a usage limit, a failure or a stop, Drew acts first. The Lead cannot start, approve, accept or decide anything.
+This is a third thing that may start by itself. It needs all of the following. Drew turned it on for that project. The account is not a Claude subscription, which `core` enforces. A budget or No limit is set. The question comes from a worker Drew started, never from an outside event or a shared job. Fewer than 10 questions went to the Lead since Drew last acted on the project. The Lead's last run ended normally and is confirmed stopped. After a usage limit, a failure or a stop, Drew acts first. The Lead cannot start, approve, accept or decide anything. [Decision 012](012-who-decides.md) proposes how the owner can let it approve and accept. That is not built.
 
 ### What the providers say
 
