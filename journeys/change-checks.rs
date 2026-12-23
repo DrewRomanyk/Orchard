@@ -353,6 +353,36 @@ async fn the_owner_brings_a_task_to_the_present_checks() -> Result<()> {
     Ok(())
 }
 
+/// Its work is kept as it was, also what it was checked with.
+#[tokio::test]
+async fn a_dropped_task_takes_no_other_checks_until_it_is_taken_up() -> Result<()> {
+    let (old, new) = ([check("test", "old")], [check("test", "new")]);
+    let desk = Desk::open(&old).await?;
+    let task = desk.approved("Volume").await?;
+    desk.propose(&task, 0, "base", "c1").await?;
+    desk.change(&new, &old).await?;
+    let shown = Dropping {
+        publication: 1,
+        ..Dropping::default()
+    };
+    done(desk.one.drop_task(tap(), &task, shown).await?);
+    let refused = desk.one.renew_checks(tap(), &task, &new, &old).await?;
+    assert_eq!(refused, Tapped::Refused(Refusal::Dropped));
+    assert_eq!(desk.view().await?.older, []);
+    assert_eq!(desk.run_all().await?, [], "nothing runs for it");
+
+    let shown = TakingUp {
+        publication: 1,
+        ..TakingUp::default()
+    };
+    done(desk.one.take_up(tap(), &task, shown).await?);
+    assert_eq!(desk.view().await?.older.len(), 1);
+    assert_eq!(desk.seen(&task, 0).await?, [row("test", Waiting, "")]);
+    done(desk.one.renew_checks(tap(), &task, &new, &old).await?);
+    assert_eq!(desk.run_all().await?, new);
+    Ok(())
+}
+
 /// The review saved nothing of its own, so both phases are on the same commit.
 #[tokio::test]
 async fn an_accepted_result_keeps_the_checks_it_was_accepted_with() -> Result<()> {
@@ -446,7 +476,12 @@ async fn a_check_that_nobody_needs_any_more_ends() -> Result<()> {
 /// version before made it.
 const AS_BEFORE: &str = "DROP TRIGGER projects_settings; DROP TRIGGER task_checks_insert;
     DROP TRIGGER task_checks_delete; DROP VIEW check_states; DROP VIEW checks_of;
-    DROP TABLE result_checks; DROP TABLE check_commands; DROP TABLE task_checks;";
+    DROP TABLE result_checks; DROP TABLE check_commands; DROP TABLE task_checks;
+    PRAGMA user_version = 2;";
+
+/// The number of the data, and everything that `schema.sql` and `host.sql` make.
+const MADE: &str = "SELECT (SELECT user_version FROM pragma_user_version),
+    group_concat(sql, char(10) ORDER BY name) FROM sqlite_master";
 
 #[tokio::test]
 async fn data_from_before_reads_as_it_did() -> Result<()> {
@@ -462,12 +497,15 @@ async fn data_from_before_reads_as_it_did() -> Result<()> {
     let ended = (desk.one).end_check(desk.on("c2", "test"), open, CheckState::Fail, "No.");
     assert!(ended.await?);
     let before = desk.one.task("home", &task).await?;
+    let made: (i64, String) = sqlx::query_as(MADE).fetch_one(&desk.raw).await?;
     sqlx::raw_sql(AS_BEFORE).execute(&desk.raw).await?;
 
     let desk = Desk {
         one: Store::open(&desk.dir.path().join("orchard.db")).await?,
         ..desk
     };
+    let now: (i64, String) = sqlx::query_as(MADE).fetch_one(&desk.raw).await?;
+    assert_eq!(now, made);
     assert_eq!(desk.one.task("home", &task).await?, before);
     let accepted = [row("test", Pass, "old"), row("lint", Pass, "lint")];
     assert_eq!(desk.seen(&task, 0).await?, accepted);

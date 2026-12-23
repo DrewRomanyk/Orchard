@@ -103,15 +103,10 @@ impl Story {
         let ids: Vec<_> = before.iter().map(|line| pid(line)).collect();
         // The last Host's checks may need a moment. Its agents are gone before anyone can ask.
         let now = self.place.processes(&[]);
-        let agents = |lines: &[String]| {
-            let agents = lines.iter().filter(|line| line.contains("stand-in"));
-            agents.cloned().collect::<Vec<_>>()
-        };
-        let own = host.id().to_string();
-        let left: Vec<_> = agents(&now)
-            .into_iter()
-            .filter(|line| pid(line) != own)
-            .collect();
+        // Not the Host, which has `--stand-in`. On Linux a program that it is about to start has the
+        // same command line for a moment.
+        let agent = |line: &String| line.contains(" stand-in ");
+        let left: Vec<_> = now.into_iter().filter(agent).collect();
         assert_eq!(left, Vec::<String>::new(), "an agent outlived its Host");
         let deadline = Instant::now() + LONG;
         while let Some(line) = (self.place.processes(&[]).iter()).find(|l| ids.contains(&pid(l))) {

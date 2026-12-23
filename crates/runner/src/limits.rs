@@ -81,7 +81,7 @@ fn processes(running: u64, allowed: u64) -> io::Result<u64> {
     let most = allowed.saturating_sub(SPARE);
     if most < running + LEAST {
         return Err(io::Error::other(format!(
-            "too few processes are left for an agent. You may run {allowed}, and {running} run \
+            "too few processes are left to start this. You may run {allowed}, and {running} run \
              now. Raise the limit for processes, which most shells call `ulimit -u`"
         )));
     }
