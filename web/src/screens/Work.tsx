@@ -123,7 +123,7 @@ function Phases({ task, about }: { task: TaskSummary; about: InboxItem[] }) {
   const needs = new Set(about.filter((item) => item.section === "needs_you").map((item) => item.phaseId));
   const words = task.phases.map((phase) => `${plain(phase.name)}: ${phaseWord[phase.status].toLowerCase()}`).join(", ");
   return (
-    <span role="img" aria-label={words} className="col-start-3 row-start-1 flex h-5 w-18 items-center gap-0.5 lg:col-start-auto lg:row-start-auto forced-color-adjust-none">
+    <span role="img" aria-label={words} className="col-start-3 row-start-1 flex h-5 w-[min(4.5rem,20vw)] items-center gap-0.5 lg:col-start-auto lg:row-start-auto forced-color-adjust-none">
       {task.phases.map((phase) => (
         <span key={phase.id} className={`h-1.25 flex-1 rounded-[1px] ${needs.has(phase.id) ? "bg-needs-mark" : phase.status === "done" ? "bg-done" : phase.status === "working" ? "bg-working" : "bg-border"}`} />
       ))}

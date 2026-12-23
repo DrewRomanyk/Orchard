@@ -50,7 +50,7 @@ export const newTaskIn = ({ projects, tasks }: ReturnType<typeof useWork>, here:
   return projects?.find((project) => project.id === near)?.id ?? projects?.[0]?.id;
 };
 
-const ROW = "flex min-h-7.5 w-full items-center gap-2.25 rounded-md border border-transparent px-2 py-0.5 text-foreground no-underline hover:bg-border/50 focus-visible:-outline-offset-2 aria-[current]:border-border aria-[current]:bg-background touch:min-h-11";
+const ROW = "flex min-h-7.5 w-full items-center gap-2.25 rounded-md border border-transparent px-2 py-0.5 text-foreground no-underline hover:bg-border/50 focus-visible:-outline-offset-2 aria-[current]:border-border aria-[current]:bg-background touch:min-h-touch";
 
 export function Sidebar({ here, folds, onSearch }: { here: Here; folds: Folds; onSearch: () => void }) {
   const work = useWork();
@@ -84,7 +84,7 @@ export function Sidebar({ here, folds, onSearch }: { here: Here; folds: Folds; o
   return (
     <nav aria-label="Orchard" className="flex h-full flex-col bg-muted font-sans text-base text-foreground">
       <div className="flex items-center gap-0.5 pt-2.25 pr-2.5 pb-2 pl-3">
-        <a href={NEEDS_YOU} className="mr-auto flex min-h-8 items-center gap-2.25 rounded-sm pr-2 text-[1rem] font-bold tracking-tight text-foreground no-underline touch:min-h-11"><Logo />Orchard</a>
+        <a href={NEEDS_YOU} className="mr-auto flex min-h-8 items-center gap-2.25 rounded-sm pr-2 text-[1rem] font-bold tracking-tight text-foreground no-underline touch:min-h-touch"><Logo />Orchard</a>
         <Steps />
       </div>
       <div className="px-2.5 pb-1.5">
@@ -167,7 +167,7 @@ function Tasks({ of, tasks, states, here, folds: [open, setOpen] }: {
             <button key={key} type="button" aria-expanded={open.has(key)} aria-label={`${stateWord[state]}, ${list.length}`} title={stateWord[state]}
               aria-current={!open.has(key) && list.some((task) => task.id === here) ? "true" : undefined}
               onClick={() => setOpen(key, !open.has(key))}
-              className="flex min-h-6 cursor-pointer items-center gap-1.25 rounded-md border border-transparent px-1.5 text-xs text-muted-foreground hover:bg-border/50 aria-[current]:border-border aria-[current]:bg-background aria-expanded:border-border aria-expanded:bg-background aria-expanded:text-foreground touch:min-h-11 touch:min-w-11 touch:justify-center">
+              className="flex min-h-6 cursor-pointer items-center gap-1.25 rounded-md border border-transparent px-1.5 text-xs text-muted-foreground hover:bg-border/50 aria-[current]:border-border aria-[current]:bg-background aria-expanded:border-border aria-expanded:bg-background aria-expanded:text-foreground touch:min-h-touch touch:min-w-touch touch:justify-center">
               <Glyph state={state} />{list.length}
             </button>
           ))}

@@ -235,7 +235,7 @@ function LeadAnswered({ item }: { item: InboxItem }) {
       {answer.basis && <p className="text-muted-foreground">Based on: <Quote text={answer.basis} /></p>}
       {final ? <p className="text-muted-foreground"><Inert text={final} /></p>
         : <a href={href(["tasks", item.taskId], { phase: item.phaseId, question: item.requestId, correct: 1 })}
-            className="relative z-1 inline-flex min-h-6 items-center font-semibold text-primary touch:min-h-11">Correct this</a>}
+            className="relative z-1 inline-flex min-h-6 items-center font-semibold text-primary touch:min-h-touch">Correct this</a>}
     </div>
   );
 }

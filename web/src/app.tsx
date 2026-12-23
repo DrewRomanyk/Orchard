@@ -59,7 +59,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <div className="grid min-h-dvh grid-cols-[var(--side)_minmax(0,1fr)] content-start sm:content-stretch">
         {wide
           ? <div data-frame="" className="sticky top-0 h-dvh border-r border-border">{sidebar}</div>
-          : <TopBar place={place} searching={searching} needs={work.needs} target={target}>{sidebar}</TopBar>}
+          : <TopBar place={place} searching={searching} needs={work.needs} target={target} onSearch={search}>{sidebar}</TopBar>}
         <div className="stage col-start-2">
           <Offline />
           <Demo />

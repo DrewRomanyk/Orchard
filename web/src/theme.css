@@ -60,6 +60,9 @@
   /* Below this size, a phone zooms in as soon as one starts to type. */
   --text-field: 1rem;
 
+  /* What a finger needs does not grow with the text. */
+  --spacing-touch: 44px;
+
   --radius-*: initial;
   --radius-sm: 6px;
   --radius-md: 8px;
