@@ -161,10 +161,16 @@ fn the_usual_programs_run_in_the_sandbox_of_codex() {
         "sh".into(),
         find.into(),
     ];
-    let launch = codex.inside(&assignment, "/bin/zsh".as_ref(), &args);
+    let launch = codex.inside(&assignment, "/bin/bash".as_ref(), &args);
     let output = start(launch.unwrap().unwrap());
     let said = String::from_utf8_lossy(&output.stdout);
-    assert_eq!(said, "0,0,ENOENT\n", "{}", assignment.path);
+    // On Linux Codex itself gets in the way. If this fails there with "0,0", it no longer does, and
+    // the adapter need not warn its workers any more.
+    let expected = match cfg!(target_os = "linux") {
+        true => "EPERM,EPERM,ENOENT\n",
+        false => "0,0,ENOENT\n",
+    };
+    assert_eq!(said, expected, "{}", assignment.path);
     // Complaints of Apple's shims, of git and of a Node with nothing but a path would come here.
     let quiet = "git status --short >&2; exec /usr/bin/env -i PATH=\"$PATH\" node -e 0";
     let args = ["-c".into(), quiet.into()];

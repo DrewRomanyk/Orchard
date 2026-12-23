@@ -60,6 +60,13 @@ const SETTINGS: &[&str] = &[
     "default_permissions=\"orchard\"",
 ];
 
+/// Said to every agent there. <https://github.com/openai/codex/issues/41175> is open, and 0.180.0
+/// still does this. It can go when `the_usual_programs_run_in_the_sandbox_of_codex` says so.
+const ON_LINUX: &str = "\n\nIn the sandbox of your commands, Node's spawnSync, execSync and \
+    execFileSync can report EPERM although the program they started ran to its end. That is no \
+    mistake in the project, so look at what the program did before you run it again. Orchard's \
+    checks run outside of that sandbox and do not have this problem.";
+
 impl Codex {
     pub fn installed(path: &str) -> Self {
         let program = installed("codex", path);
@@ -226,12 +233,16 @@ impl Adapter for Codex {
         }
         // Read the task from stdin, where other programs cannot see it.
         args.push("-".into());
+        let mut task = assignment.task.clone();
+        if cfg!(target_os = "linux") {
+            task.push_str(ON_LINUX);
+        }
         Ok(Launch {
             program,
             args,
             env: environment(assignment, OWN),
             folder: assignment.folder.clone(),
-            stdin: Some(assignment.run.write("task", assignment.task.as_bytes())?),
+            stdin: Some(assignment.run.write("task", task.as_bytes())?),
         })
     }
 

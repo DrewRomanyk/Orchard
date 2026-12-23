@@ -257,6 +257,8 @@ fn a_token_or_the_task_never_shows_in_arguments_or_environment() {
         assert!(!visible.contains("whole task"), "{:?}", tool.kind());
         let input = fs::read_to_string(launch.stdin.unwrap()).unwrap();
         assert!(input.contains("whole task"));
+        let warned = tool.kind() == orchard_runner::Kind::Codex && cfg!(target_os = "linux");
+        assert_eq!(input.contains("can report EPERM"), warned, "{input}");
         // Keys would change who pays. Nothing outside this list may pass by accident.
         let allowed = [
             "HOME",

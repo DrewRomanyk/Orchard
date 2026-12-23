@@ -135,6 +135,7 @@ Sources: [non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-m
 - `--ignore-user-config` leaves out the owner's config with its MCP servers. Sign-in still works.
 - The permission profile starts from nothing readable. Commands get system tools, the folder, the temporary folder and `readable`.
 - Codex starts its own program again inside the sandbox to read and change files, so the profile makes that one file readable. Without it, no run starts. Codex from npm or pnpm is a script that starts a program from a second package, so there these two packages are readable as well.
+- **On Linux, Node's `execSync` and `execFileSync` throw `EPERM`** in Codex's sandbox, and `spawnSync` reports it, although the program they started ran to its end. Tested with 0.180.0 on Ubuntu 24.04. It does not happen with `stdin` set to `ignore` or `inherit`, with `execFile`, on a Mac, or in Orchard's sandbox for checks. With the network allowed it is gone too, but Orchard does not open the network for that. The adapter tells the worker not to run such a program again blindly. This and the sentence can go when Codex has repaired [its open report](https://github.com/openai/codex/issues/41175). The test `the_usual_programs_run_in_the_sandbox_of_codex` fails on Linux once it has.
 - `--strict-config` and `--disable` fail on a name that Codex does not know, so an update cannot silently drop a limit.
 
 ### Antigravity
