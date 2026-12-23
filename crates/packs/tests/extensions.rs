@@ -100,8 +100,10 @@ fn values(observation: &Observation) -> Vec<(&str, &str)> {
 }
 
 fn is_running(pid: &str) -> bool {
-    let found = Command::new("kill").args(["-0", pid]).output().unwrap();
-    found.status.success()
+    let found = Command::new("ps").args(["-o", "stat=", "-p", pid]).output();
+    let state = String::from_utf8(found.unwrap().stdout).unwrap();
+    // One that has ended stays until its new parent collects it, which in a container may be never.
+    !state.trim().is_empty() && !state.trim().starts_with('Z')
 }
 
 /// The process gets a moment, because its new parent has to collect it.
@@ -839,7 +841,7 @@ fn run_checks_ends_everything_a_check_started_before_going_on() {
         (trap '' TERM HUP; while :; do echo bad > first; sleep 0.1; printf first > first; sleep 0.1; done) &
         echo $! > .git/child; sleep 0.05; printf first > first";
     let watches = "
-        kill -0 $(cat .git/child) && exit 1
+        ps -o stat= -p $(cat .git/child) | grep -v Z && exit 1
         for i in 1 2 3 4 5 6 7 8 9 10; do test \"$(cat first)\" = first || exit 1; sleep 0.05; done";
     let items = [("meddles", sh(meddles)), ("watches", sh(watches))];
     // The first check may be caught in the act. It must never reach the second.
@@ -928,6 +930,22 @@ fn run_checks_survives_a_check_that_signals_its_group_and_reports_one_that_escap
     let problem = repo.run("run-checks", &head, &[("one", escapes)]).1;
     let problem = problem.unwrap_err();
     assert!(problem.log.contains("cannot stop"), "{problem:?}");
+}
+
+/// In a container the first program may be one that collects nothing. Here a parent that left the
+/// group plays that part.
+#[cfg(target_os = "linux")]
+#[test]
+fn run_checks_does_not_wait_for_an_ended_process_that_nobody_collects() {
+    let repo = Repo::new();
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    let leaves = "perl -MPOSIX -e '
+        if (!fork) { sleep 300 }
+        setsid; close $_ for *STDIN, *STDOUT, *STDERR;
+        sleep 8' &
+        sleep 0.5";
+    let seen = repo.run("run-checks", &head, &[("one", sh(leaves))]).1;
+    assert_eq!(values(&seen.unwrap()), [("one", "pass")]);
 }
 
 #[test]
