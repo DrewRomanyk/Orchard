@@ -20,6 +20,9 @@ export class SignedOut extends Away {}
 /** It answered something that this plugin does not know. So nothing may be done because of it. */
 export class Strange extends Away {}
 
+/** It answers, but something there takes too long. */
+export class Slow extends Away {}
+
 /** It started again meanwhile and does not know this conversation. So it did nothing. */
 class Forgotten extends Away {}
 
@@ -137,8 +140,8 @@ export class T3 {
   }
 
   /** Every page of a list. They shift if somebody adds or deletes something meanwhile, so more
-   * than one page counts only if two rounds agree. */
-  async all(name, key, args = {}) {
+   * than one page counts only if two rounds agree. Who asks again anyway needs no second one. */
+  async all(name, key, args = {}, again = false) {
     for (let round = 0, before; round < 5; round++) {
       const found = [];
       let cursor = 0, pages = 0;
@@ -151,10 +154,10 @@ export class T3 {
         pages++;
       }
       const now = JSON.stringify(found.map((one) => one.threadId ?? one.id));
-      if (pages === 1 || now === before) return found;
+      if (again || pages === 1 || now === before) return found;
       before = now;
     }
-    throw new Away("The list in T3 Code changes faster than it can be read.");
+    throw new Slow("The list in T3 Code changes faster than it can be read.");
   }
 
   projects() {
@@ -162,10 +165,11 @@ export class T3 {
   }
 
   /** The threads of a project that are not archived. */
-  async threads(projectId) {
+  async threads(projectId, again) {
     let threads;
     try {
-      threads = await this.all("t3_thread_list", "threads", { projectId, includeSubagents: true });
+      const which = { projectId, includeSubagents: true };
+      threads = await this.all("t3_thread_list", "threads", which, again);
     } catch (error) {
       // Only a project that is gone has none. Any other refusal says nothing about them.
       if (error instanceof Declined && !await this.project(projectId)) return [];

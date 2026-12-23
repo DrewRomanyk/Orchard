@@ -384,6 +384,23 @@ class Cases(unittest.TestCase):
                 self.assertEqual(run.bench.alive(run.bench.noted("start", folder=helper)), 0)
                 self.stays_ended(run)
 
+    def test_an_agent_that_starts_helpers_without_an_end_cannot_outrun_a_stop(self):
+        run = self.run_of("swarms").begin()
+        until(lambda: len(run.bench.noted("asked T3")) > 3, 40, "some helpers")
+        for tries in range(1, 4):
+            told = run.close()
+            if run.seems_clean(told):
+                break
+            print(f"stop {tries}: {told['why']}", file=sys.stderr)
+        self.assertTrue(run.seems_clean(told), told)
+        self.assertEqual(run.bench.threads(), [])
+        started = [
+            one for folder in run.bench.folder.glob("helper-*")
+            for one in run.bench.noted("start", folder=folder)
+        ]
+        self.assertGreater(len(started), 1)
+        self.assertEqual(run.bench.alive(started), 0)
+
     # A run that never started.
 
     def projects(self, run):

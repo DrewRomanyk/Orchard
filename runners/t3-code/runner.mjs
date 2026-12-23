@@ -13,7 +13,7 @@ import { endOf, isOpen, MOST_READ, permission, question, take } from "./log.mjs"
 import { alone, Busy, hash, identity, Lasting, Notes, Unfit } from "./notes.mjs";
 import manifest from "./runner.json" with { type: "json" };
 import {
-  Away, Declined, installation, providers, server, SignedOut, Strange, T3,
+  Away, Declined, installation, providers, server, SignedOut, Slow, Strange, T3,
 } from "./t3.mjs";
 
 // How long a call waits for another one of the same run. A stop waits until a look has closed
@@ -58,7 +58,8 @@ class Runner {
 
   unsure(call, error) {
     const starts = ["prepare", "go"].includes(call);
-    const isAway = error instanceof Away && !(error instanceof Strange);
+    const answers = error instanceof Strange || error instanceof Slow;
+    const isAway = error instanceof Away && !answers;
     const because = isAway ? "unreachable" : "other";
     let why = error.message;
     if (error instanceof Busy) why = "Another call for this run is still at work.";
@@ -297,7 +298,7 @@ class Runner {
           // refusal does not mean that something works.
           state = now && !now.archived ? await this.going(t3, now) : null;
           if (now && !now.archived && !state) {
-            throw refused ?? new Away("T3 Code did not close the thread.");
+            throw refused ?? new Slow("T3 Code did not close the thread.");
           }
         }
         if (state) return this.log(t3, ask, notes, now, state);
@@ -337,7 +338,7 @@ class Runner {
   /** T3 Code wakes the agent when a helper or a command in the background is done. So its turn is
    * not over before that, also if it stopped talking. */
   isBusy({ last, pendingBackgroundTasks }) {
-    return isOpen(last) || pendingBackgroundTasks?.length > 0;
+    return Boolean(last && isOpen(last)) || pendingBackgroundTasks?.length > 0;
   }
 
   /** What T3 Code cut off when it ended, it goes on with soon after its next start, or never. */
@@ -378,30 +379,32 @@ class Runner {
   /** Closes every thread of the run, after which T3 Code can never go on with one. Returns them.
    *
    * Helpers go first. T3 Code closes no thread while a helper of it works, and wakes its agent
-   * when that one is done, so all of them are looked at again until none is open. Asking an agent
-   * to stop would only make T3 Code wait until it agrees. */
+   * when that one is done, so all of them are looked at again until none is open. An agent can
+   * start new ones as fast as that. So after half of the time its programs end, which nobody can
+   * outrun. Asking it to stop would only make T3 Code wait until it agrees. */
   async finish(t3, file, notes, now) {
     if (now && !now.archived) this.remember(file, notes, now);
-    const threads = new Set(notes.helpers);
-    for (const until = Date.now() + ENDS_WITHIN; ;) {
-      const all = notes.project ? await t3.threads(notes.project) : [];
-      const helpers = all.map((one) => one.threadId).filter((one) => one !== notes.thread);
-      if (helpers.some((one) => !threads.has(one))) {
-        for (const threadId of helpers) threads.add(threadId);
+    const threads = new Set(notes.helpers), began = Date.now();
+    if (notes.thread) threads.add(notes.thread);
+    for (let ended = false; ;) {
+      const all = notes.project ? await t3.threads(notes.project, true) : [];
+      const open = all.map((one) => one.threadId).filter((one) => one !== notes.thread);
+      if (open.some((one) => !threads.has(one))) {
+        for (const threadId of open) threads.add(threadId);
         file.add(notes, { helpers: [...threads] });
       }
       const own = notes.thread && await this.see(t3, notes);
-      if (!helpers.length && (!own || own.archived)) break;
+      if (own && !own.archived) open.push(notes.thread);
+      if (!open.length) break;
       let refused = null;
-      for (const threadId of helpers.length ? helpers : [notes.thread]) {
-        refused = await this.archive(t3, threadId) ?? refused;
-        if (!refused) await this.ended(t3, { thread: threadId });
-      }
-      // An agent could start new ones faster than they end.
-      if (Date.now() > until) throw refused ?? new Away("The agent's own threads do not end.");
-      if (refused) await sleep(100);
+      for (const threadId of open) refused = await this.archive(t3, threadId) ?? refused;
+      const past = Date.now() - began;
+      if (past > ENDS_WITHIN) throw refused ?? new Slow("The agent's own threads do not end.");
+      if (past > ENDS_WITHIN / 2 && !ended) {
+        await end([...threads], server().pid);
+        ended = true;
+      } else if (refused) await sleep(100);
     }
-    if (notes.thread) threads.add(notes.thread);
     for (const thread of threads) await this.ended(t3, { thread });
     return [...threads];
   }
@@ -411,7 +414,7 @@ class Runner {
     for (const until = Date.now() + ENDS_WITHIN; ; await sleep(50)) {
       const now = await this.see(t3, { thread });
       if (!now?.archived || !now.last || !isOpen(now.last)) return now;
-      if (Date.now() > until) throw new Away("T3 Code is still ending the agent.");
+      if (Date.now() > until) throw new Slow("T3 Code is still ending the agent.");
     }
   }
 

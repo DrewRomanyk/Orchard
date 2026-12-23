@@ -159,6 +159,24 @@ class Turn:
         self.ask_t3("t3_thread_launch", {"title": "A helper", "message": words})
         self.works()
 
+    def swarms(self):
+        """It starts helpers without an end, several at once, and does not stop when asked."""
+        self.say("Ready.")
+
+        def start(line):
+            for number in range(100):
+                words = self.helper(f"helper-{line}-{number}", "works")
+                if line % 2:
+                    self.ask_t3("t3_thread_launch", {"title": "A helper", "message": words})
+                else:
+                    target = {"providerInstanceId": "standin"}
+                    self.ask_t3("delegate_task", {"task": words, "target": target})
+        lines = [threading.Thread(target=start, args=(line,), daemon=True) for line in range(3)]
+        for one in lines:
+            one.start()
+        for one in lines:
+            one.join()
+
     def hands_over(self):
         """It ends its turn while a helper works. T3 Code wakes it when that one is done."""
         if not self.goes_on:

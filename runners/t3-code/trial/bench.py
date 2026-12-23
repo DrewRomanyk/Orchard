@@ -18,7 +18,7 @@ from second import PLUGIN, Second, until  # noqa: E402
 
 SCRIPTS = (
     "works", "finishes", "crashes", "limited", "leaves", "detaches", "talks", "wonders",
-    "delegates", "hands_over",
+    "delegates", "hands_over", "swarms",
 )
 NOT_THERE_YET = ["preparing", "queued", "starting"]
 
