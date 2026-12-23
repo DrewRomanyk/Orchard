@@ -6,8 +6,6 @@ mod taps;
 
 use std::{
     fs,
-    io::{Read, Write},
-    net::TcpStream,
     process::Command,
     thread::sleep,
     time::{Duration, Instant},
