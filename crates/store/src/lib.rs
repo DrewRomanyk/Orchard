@@ -22,7 +22,7 @@ mod workers;
 
 pub use actions::{Act, Outcome as ActionOutcome};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
-pub use checks::{CheckOn, CheckState};
+pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
 pub use comments::Who;
 pub use drops::{Dropping, TakingUp};
@@ -33,13 +33,13 @@ pub use host::{
 };
 pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
-pub use projects::NewProject;
+pub use projects::{NewProject, Settings};
 pub use read::*;
 pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
 pub use results::{
     Attached, CheckShown, Decide, Finished, MOST_EVIDENCE, Receiver, Undoes, Verdict,
 };
-pub use runs::{Ending, LogKind, Process, SetAside};
+pub use runs::{Ending, LogKind, NO_RESET, Process, SetAside};
 pub use sessions::Role;
 pub use sqlx::Error;
 pub use tasks::{Approve, NewPhase, NewTask, Published};
@@ -58,7 +58,7 @@ pub struct Store(SqlitePool);
 
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`Store::upgrade`].
-const VERSION: i64 = 2;
+const VERSION: i64 = 3;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {

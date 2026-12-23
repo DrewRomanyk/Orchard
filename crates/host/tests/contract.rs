@@ -52,7 +52,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
             .collect(),
     );
     add("Lead", all(LeadStatus::ALL, |status| json(&lead(status))));
-    add("CheckCommand", vec![json(&project(None).checks[0])]);
+    add(
+        "CheckCommand",
+        vec![json(&project(None).checks[0]), json(&with_loopback())],
+    );
+    add("OlderChecks", vec![json(&older_checks())]);
+    add("Trial", all(CheckState::ALL, |state| json(&trial(state))));
     let mut lines = vec![summary()];
     lines.extend(summaries());
     add("TaskSummary", lines.iter().map(json).collect());
@@ -239,11 +244,14 @@ const PARTS: &[&str] = &[
     "RevisionLine",
     "RunningWorker",
     "SetAside",
+    "SettingsShown",
     "Skill",
     "WorkflowPhase",
     "SignIn",
     "Stop",
+    "StopTrial",
     "Take",
+    "UsageLimit",
     "WaitLine",
     "WarnedTask",
 ];
@@ -301,6 +309,9 @@ fn the_host_reads_what_the_client_sends() {
         assert_eq!(&keys(&body), all, "{name}");
         match name {
             "NewProject" => reads::<NewProject>(name, &body, required),
+            "ChangeProject" => reads::<ChangeProject>(name, &body, required),
+            "RenewChecks" => reads::<RenewChecks>(name, &body, required),
+            "TryCheck" => reads::<TryCheck>(name, &body, required),
             "SetLead" => reads::<SetLead>(name, &body, required),
             "NewTask" => reads::<NewTask>(name, &body, required),
             "NewRevision" => reads::<NewRevision>(name, &body, required),
@@ -316,6 +327,7 @@ fn the_host_reads_what_the_client_sends() {
             "Note" => reads::<Note>(name, &body, required),
             "AddBranch" => reads::<AddBranch>(name, &body, required),
             "RunChecks" => reads::<RunChecks>(name, &body, required),
+            "StopCheck" => reads::<StopCheck>(name, &body, required),
             "SeenCheck" => reads::<SeenCheck>(name, &body, required),
             "AskLead" => reads::<AskLead>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),

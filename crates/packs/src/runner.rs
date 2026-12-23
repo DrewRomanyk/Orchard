@@ -76,7 +76,7 @@ impl RunnerPlugin {
         command(&self.folder, &self.command)
     }
 
-    /// All of its environment: `path` without relative entries, and what it names. `own` looks up
+    /// Its environment: `path` without relative entries, and what it names. `own` looks up
     /// a variable of the owner. One that is not set is left out.
     pub fn env(
         &self,
@@ -100,10 +100,11 @@ fn check(file: &RunnerFile) -> Checked {
     let allowed = |b: u8| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_';
     let fits = |name: &&String| {
         let starts = name.starts_with(|c: char| c.is_ascii_uppercase());
-        starts && name.len() <= 64 && name.bytes().all(allowed) && *name != "PATH"
+        let taken = *name == "PATH" || name.starts_with("ORCHARD_");
+        starts && name.len() <= 64 && name.bytes().all(allowed) && !taken
     };
     // Without what it found, because somebody may have written `TOKEN=` and the value.
     ensure(file.environment.iter().all(|name| fits(&name)), || {
-        "environment may hold only names such as HOME, without a value, and never PATH".into()
+        "environment may hold only names such as HOME, without a value, and never PATH or one of Orchard's own".into()
     })
 }
