@@ -75,10 +75,16 @@ loginctl enable-linger
 
 Without the last command it ends some seconds after your last logout. If the machine refuses it, an administrator has to run `sudo loginctl enable-linger <user>` once.
 
-**Sign in:** the service shows no link, because others may read its log. Ask for one in any terminal of the machine, or from the laptop with `ssh -t`:
+**Sign in:** the service shows no link, because others may read its log. Ask for one in a terminal of the machine:
 
 ```sh
 ~/orchard/target/release/orchard link
+```
+
+Or from the laptop, with the user and machine from step 4:
+
+```sh
+ssh -t <user>@<machine> '~/orchard/target/release/orchard link'
 ```
 
 You need a new one after each start of Orchard, because that signs everyone out.
@@ -88,13 +94,17 @@ You need a new one after each start of Orchard, because that signs everyone out.
 | Is it running, and what did it say? | `systemctl --user status orchard`, `journalctl --user -u orchard` |
 | Stop, start | `systemctl --user stop orchard`, `systemctl --user start orchard`. Agents are stopped, and their unsaved edits are kept apart. A check that ran starts again. |
 | Another port | `systemctl --user edit orchard`, with the three lines below |
-| A new version | Stop it **before** you change anything, because a running Orchard starts parts of itself from this folder. Then `git pull`, the [build](../README.md#build), and start it. It brings older data up to date by itself. There is no way back, so copy `~/.local/share/orchard` before, while it is stopped. |
+| A new version | Stop it **before** you change anything, because a running Orchard starts parts of itself from this folder. Then `git pull`, the [build](../README.md#build), and start it. If `docs/orchard.service` changed, copy it again as above and run `systemctl --user daemon-reload` before the start: the service uses its own copy. Orchard brings older data up to date by itself. There is no way back, so copy `~/.local/share/orchard` before, while it is stopped. |
 
 ```ini
 [Service]
 ExecStart=
-ExecStart=%h/.local/bin/mise exec -- target/release/orchard serve --port 4801
+ExecStart=/usr/bin/env mise exec -- target/release/orchard serve --port 4801
 ```
+
+**After a crash** it starts again by itself, which can take half a minute, and what ran is ended. A task may then say "Orchard has not confirmed yet that the last worker stopped". It can wait for programs of your own that you started after that worker, such as `tmux`, because Orchard cannot tell them from what the worker left. End them, or restart the machine. Then you can start the next worker.
+
+**Memory.** If a worker or check needs too much, systemd does not stop Orchard because of it. The kernel can still pick Orchard itself. Then it starts again, as after a crash.
 
 **Programs it doesn't find.** A service doesn't read your shell's settings, so its `PATH` is short: `~/.local/bin`, the system's folders and what mise adds. Accounts shows every folder that Orchard looked in. If yours is another one, add it with `systemctl --user edit orchard`, for example `Environment=PATH=%h/.npm-global/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin` below `[Service]`, and restart it.
 
