@@ -76,12 +76,18 @@ impl Ask for Bridge {
                 }
                 answer => answer,
             },
-            Some(_) => Err(unreadable("It wrote more than one line")),
+            Some(_) => {
+                let what = "It wrote more than one line.".into();
+                Err(NoAnswer::Unreadable(self.keeps(&call.log, what)))
+            }
             None if said.is_empty() => {
                 let what = "It ended without an answer.".into();
                 Err(NoAnswer::Died(self.keeps(&call.log, what)))
             }
-            None => Err(unreadable("Its line has no end")),
+            None => {
+                let what = "Its line has no end.".into();
+                Err(NoAnswer::Unreadable(self.keeps(&call.log, what)))
+            }
         }
     }
 }
