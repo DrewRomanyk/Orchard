@@ -968,7 +968,9 @@ CREATE TABLE IF NOT EXISTS beforehand (
     publication INTEGER NOT NULL,
     revision INTEGER NOT NULL,
     plan INTEGER NOT NULL,
-    ended TEXT CHECK (ended IN ('taken_back', 'account')),
+    -- Who was signed in to the tool, as a hash. Empty if the tool does not say.
+    signed_in TEXT,
+    ended TEXT CHECK (ended IN ('taken_back', 'account', 'signed_in')),
     FOREIGN KEY (space, account) REFERENCES accounts (space, id),
     FOREIGN KEY (space, task, publication) REFERENCES publications (space, task, number)
 ) STRICT;

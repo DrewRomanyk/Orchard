@@ -16,6 +16,8 @@ pub struct Since {
     pub waits: bool,
     /// A phase of the task got a worker on another account.
     pub account: bool,
+    /// Its tool said that somebody else is signed in than at the approval.
+    pub signed_in: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +27,7 @@ pub enum Ended {
     Design,
     Waits,
     Account,
+    SignedIn,
 }
 
 impl Ended {
@@ -35,6 +38,7 @@ impl Ended {
             Self::Design => "its design changed",
             Self::Waits => "its flag or what it waits for changed",
             Self::Account => "a phase started on another account",
+            Self::SignedIn => "somebody else is signed in to its tool now",
         }
     }
 }
@@ -47,6 +51,7 @@ pub fn ended(since: Since) -> Option<Ended> {
         (since.design, Ended::Design),
         (since.waits, Ended::Waits),
         (since.account, Ended::Account),
+        (since.signed_in, Ended::SignedIn),
     ];
     let first = reasons.into_iter().find(|(is, _)| *is);
     first.map(|(_, why)| why)
@@ -65,9 +70,10 @@ mod tests {
             design: place == 2,
             waits: place == 3,
             account: place == 4,
+            signed_in: place == 5,
         };
-        use Ended::{Account, Design, Dropped, TakenBack, Waits};
-        for (place, why) in [TakenBack, Dropped, Design, Waits, Account]
+        use Ended::{Account, Design, Dropped, SignedIn, TakenBack, Waits};
+        for (place, why) in [TakenBack, Dropped, Design, Waits, Account, SignedIn]
             .into_iter()
             .enumerate()
         {

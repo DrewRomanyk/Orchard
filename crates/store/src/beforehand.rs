@@ -29,6 +29,17 @@ pub struct ByItself<'a> {
     pub phases: &'a [String],
     /// The Host's policy for the account.
     pub policy: RoutePolicy,
+    /// Who is signed in to the tool, in a form that shows nobody. `None` if it does not say.
+    pub signed_in: Option<&'a str>,
+    /// What was on screen about it before.
+    pub before: StartsShown,
+}
+
+/// The approval that was on screen: its number and whether it still held. Nothing is 0 and false.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StartsShown {
+    pub number: i64,
+    pub holds: bool,
 }
 
 /// The same for a task whose design is approved already, with what was on screen.
@@ -76,6 +87,9 @@ pub(crate) struct Beforehand {
     pub by: String,
     pub at: i64,
     pub ended: Option<Ended>,
+    pub signed_in: Option<String>,
+    /// One of its phases that works now.
+    pub working: Option<String>,
     /// The account has a budget. The owner can take that back after the approval.
     pub may_spend: bool,
     /// Those that had no worker yet, each with its position, in order.
@@ -112,7 +126,8 @@ impl Store {
         .bind(task)
         .fetch_one(&mut *tx)
         .await?;
-        if now != (shown.publication, shown.newest, shown.plan) || shown.publication == 0 {
+        let same = is_as_shown(&mut tx, space, task, shown.starts).await?;
+        if now != (shown.publication, shown.newest, shown.plan) || shown.publication == 0 || !same {
             return Ok(Refusal::Outdated.into());
         }
         let number = match add(&mut tx, tap, task, shown.starts).await? {
@@ -124,12 +139,18 @@ impl Store {
         Ok(Tapped::Done(number))
     }
 
-    /// From now on the owner is asked before each start of the task. `number` is what they saw.
+    /// From now on the owner is asked before each start of the task. `number` is what they saw. A
+    /// phase that started already goes on, and the owner stops it there.
     pub async fn ask_first(&self, tap: Tap<'_>, task: &str, number: i64) -> Result<Tapped<()>> {
         let what = json(&("ask first", task, number));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
+        }
+        let one = read(&mut tx, tap.space, Some(task)).await?.remove(task);
+        let one = one.filter(|one| one.number == number && one.phases.is_empty());
+        if let Some(phase) = one.and_then(|one| one.working) {
+            return Ok(Refusal::HasStarted(phase).into());
         }
         let ended = sqlx::query(
             "UPDATE beforehand SET ended='taken_back' WHERE number=?3 AND ended IS NULL
@@ -178,13 +199,15 @@ impl Store {
     }
 
     /// Start the first worker of a phase, because the owner approved that beforehand. `base` counts
-    /// for the first phase of a task, and is the newest commit of the base branch.
+    /// for the first phase of a task, and is the newest commit of the base branch. `signed_in` is who
+    /// is signed in to the tool now, see [`ByItself::signed_in`].
     pub async fn start_approved(
         &self,
         space: &str,
         phase: &str,
         base: &str,
         order: Order<'_>,
+        signed_in: Option<&str>,
     ) -> Result<std::result::Result<Handed, Refusal>> {
         let mut tx = self.write().await?;
         let task: Option<Option<String>> =
@@ -197,11 +220,19 @@ impl Store {
             return Ok(Err(Refusal::Missing));
         };
         let mut found = read(&mut tx, space, Some(&task)).await?;
-        let holds = found.remove(&task).is_some_and(|one| {
+        let one = found.remove(&task).filter(|one| {
             let names = one.phases.iter().any(|(id, _)| id == phase);
             one.ended.is_none() && names && one.account == order.account
         });
-        if !holds {
+        let Some(one) = one else {
+            return Ok(Err(Refusal::Handoff(Blocked::AskOwner)));
+        };
+        if one.signed_in.is_some() && one.signed_in.as_deref() != signed_in {
+            sqlx::query("UPDATE beforehand SET ended='signed_in' WHERE number=?")
+                .bind(one.number)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
             return Ok(Err(Refusal::Handoff(Blocked::AskOwner)));
         }
         // Another run can have found the limit a moment ago.
@@ -217,9 +248,28 @@ impl Store {
     }
 }
 
-fn named(starts: ByItself<'_>) -> (&str, BTreeSet<&str>) {
+fn named(starts: ByItself<'_>) -> (&str, BTreeSet<&str>, (i64, bool)) {
     let phases = starts.phases.iter().map(String::as_str);
-    (starts.account, phases.collect())
+    let StartsShown { number, holds } = starts.before;
+    (starts.account, phases.collect(), (number, holds))
+}
+
+/// Whether the owner saw what is there now. Otherwise a late tap could bring back what they took
+/// back since. Ask this before the tap changes anything.
+pub(crate) async fn is_as_shown(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    starts: ByItself<'_>,
+) -> Result<bool> {
+    let now = read(tx, space, Some(task)).await?.remove(task);
+    // The page shows it as long as something of it did not start.
+    let now = now.filter(|one| !one.phases.is_empty());
+    let now = now.map_or_else(StartsShown::default, |one| StartsShown {
+        number: one.number,
+        holds: one.ended.is_none(),
+    });
+    Ok(now == starts.before)
 }
 
 /// What a tap that also approves the design has to compare. Empty without one, as it was before.
@@ -235,7 +285,7 @@ pub(crate) async fn add(
     starts: ByItself<'_>,
 ) -> Result<std::result::Result<i64, Refusal>> {
     let space = tap.space;
-    let (account, phases) = named(starts);
+    let (account, phases, _) = named(starts);
     let by = Trigger::ApprovedStart;
     match dispatch(tx, space, account, starts.policy, by).await? {
         None => return Ok(Err(Refusal::Missing)),
@@ -255,8 +305,8 @@ pub(crate) async fn add(
     }
     let at = tick(tx).await?;
     let number: i64 = sqlx::query_scalar(
-        "INSERT INTO beforehand(space,task,at,by,account,publication,revision,plan)
-        SELECT ?1, ?2, ?3, ?4, ?5,
+        "INSERT INTO beforehand(space,task,at,by,account,signed_in,publication,revision,plan)
+        SELECT ?1, ?2, ?3, ?4, ?5, ?6,
             (SELECT max(number) FROM publications WHERE space=?1 AND task=?2),
             (SELECT max(number) FROM revisions WHERE space=?1 AND task=?2),
             (SELECT version FROM plans WHERE space=?1 AND task=?2) RETURNING number",
@@ -266,6 +316,7 @@ pub(crate) async fn add(
     .bind(at)
     .bind(tap.owner)
     .bind(account)
+    .bind(starts.signed_in)
     .fetch_one(&mut *tx)
     .await?;
     for phase in phases {
@@ -286,8 +337,11 @@ pub(crate) async fn read(
     task: Option<&str>,
 ) -> Result<BTreeMap<String, Beforehand>> {
     let rows = sqlx::query(
-        "SELECT b.number, b.task, b.account, a.name, b.by, b.at, b.ended,
-        a.budget<>'not_set' AS may_spend,
+        "SELECT b.number, b.task, b.account, a.name, b.by, b.at, b.ended, b.signed_in,
+        (SELECT p.name FROM beforehand_phases s JOIN phases p ON p.space=s.space AND p.id=s.phase
+            JOIN workers w ON w.space=p.space AND w.phase=p.id
+            WHERE s.number=b.number AND w.state='active' LIMIT 1) AS working,
+        a.budget NOT IN ('not_set', 'spent') AS may_spend,
         b.publication<>(SELECT max(n.number) FROM publications n
             WHERE n.space=b.space AND n.task=b.task)
         OR b.revision<>(SELECT max(r.number) FROM revisions r
@@ -320,6 +374,7 @@ pub(crate) async fn read(
         let since = Since {
             taken_back: end == Some("taken_back"),
             account: end == Some("account"),
+            signed_in: end == Some("signed_in"),
             dropped: row.try_get("dropped")?,
             design: row.try_get("design")?,
             waits: row.try_get("waits")?,
@@ -331,6 +386,8 @@ pub(crate) async fn read(
             by: row.try_get("by")?,
             at: row.try_get("at")?,
             ended: ended(since),
+            signed_in: row.try_get("signed_in")?,
+            working: row.try_get("working")?,
             may_spend: row.try_get("may_spend")?,
             phases,
         };

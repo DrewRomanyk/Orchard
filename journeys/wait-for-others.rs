@@ -16,7 +16,8 @@ use orchard_core::{
 };
 use orchard_store::{
     Ending, Impossible, LeadShown, LeadStarted, NO_RESET, NewWait, Order, Plan, Planned, Progress,
-    Refusal, Report, Saving, Says, Speaker, Store, Taken, Tapped, TaskSummary, WaitView, Worker,
+    Refusal, Report, Saving, Says, Speaker, StartsShown, Store, Taken, Tapped, TaskSummary,
+    WaitView, Worker,
 };
 use serde_json::Value;
 use sqlx::Result;
@@ -263,7 +264,7 @@ async fn nothing_starts_by_itself_on_an_account_at_its_limit() -> Result<()> {
     // Also for a Host that asked before the limit was known.
     let late = desk
         .store
-        .start_approved("home", &one.phase, "base", order());
+        .start_approved("home", &one.phase, "base", order(), Some("drew"));
     let no = Refusal::Handoff(Blocked::Denied);
     assert_eq!(late.await?.unwrap_err(), no);
     let hour = "UPDATE runs SET ended_at='2026-01-01T00:00:00Z'";
@@ -342,19 +343,40 @@ async fn a_change_ends_what_would_start_by_itself() -> Result<()> {
         let phase = desk.phases(task).await?.remove(0).0;
         let plan = desk.plan(task).await?.version;
         let order = Order { plan, ..order() };
-        let late = store.start_approved("home", &phase, "base", order).await?;
+        let late = store
+            .start_approved("home", &phase, "base", order, Some("drew"))
+            .await?;
         assert_eq!(late.unwrap_err(), Refusal::Handoff(Blocked::AskOwner));
     }
+
+    // Two pages showed that nothing starts by itself. The tap of one comes after the other one
+    // was taken back, and it brings nothing back.
+    let none = StartsShown::default();
+    let held = StartsShown {
+        number: taken_back.1,
+        holds: true,
+    };
+    for before in [none, held] {
+        let late = desk.by_itself_after(&taken_back.0, &[0], before).await?;
+        assert_eq!(late, Tapped::Refused(Refusal::Outdated), "{before:?}");
+    }
+    // Nor does a late tap take back a newer one.
+    let newer = done(desk.by_itself(&taken_back.0, &[0]).await?);
+    let late = store.ask_first(tap(), &taken_back.0, taken_back.1).await?;
+    assert_eq!(late, Tapped::Refused(Refusal::Outdated));
+    done(store.ask_first(tap(), &taken_back.0, newer).await?);
 
     // Nor does anything start on another account, or on one without a decision about money.
     let phase = &left[0].phase;
     let late = store
-        .start_approved("home", phase, "base", elsewhere)
+        .start_approved("home", phase, "base", elsewhere, Some("drew"))
         .await?;
     assert_eq!(late.unwrap_err(), Refusal::Handoff(Blocked::AskOwner));
     let mut order = order();
     order.policy.budget = Budget::NotSet;
-    let late = store.start_approved("home", phase, "base", order).await?;
+    let late = store
+        .start_approved("home", phase, "base", order, Some("drew"))
+        .await?;
     assert_eq!(late.unwrap_err(), Refusal::Handoff(Blocked::Denied));
     assert_eq!(desk.start_approved().await?.len(), 1);
 
@@ -1762,5 +1784,56 @@ async fn asks(desk: &Desk, (task, result, flags): &About, (flag, points): &Answe
         ..repository(task, result, true)
     };
     assert_ne!(desk.store.report(report).await?, Taken::Refused);
+    Ok(())
+}
+
+/// The tool stands for whoever is signed in to it. If that is somebody else, the owner did not
+/// approve that they pay.
+#[tokio::test]
+async fn an_approval_ends_when_somebody_else_is_signed_in() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let task = desk.ready("Alarms").await?;
+    done(desk.by_itself(&task, &[0]).await?);
+    let phase = desk.phases(&task).await?.remove(0).0;
+    // Also if the tool does not say it any more.
+    for who in [Some("anna"), None] {
+        let start = store.start_approved("home", &phase, "base", order(), who);
+        let said = start.await?.unwrap_err();
+        assert_eq!(said, Refusal::Handoff(Blocked::AskOwner));
+        let starts = desk.plan(&task).await?.starts.unwrap();
+        let why = "somebody else is signed in to its tool now";
+        assert_eq!(
+            starts.says,
+            format!("It does not start by itself any more, because {why}.")
+        );
+        assert!(store.to_start("home").await?.is_empty());
+        done(desk.by_itself(&task, &[0]).await?);
+    }
+    assert_eq!(desk.start_approved().await?.len(), 1);
+    Ok(())
+}
+
+/// Taking it back does not reach a worker that has begun. The owner reads where to stop it.
+#[tokio::test]
+async fn taking_it_back_too_late_names_the_phase_that_works() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let works = "Implement has already started. Stop it there.";
+    for phases in [&[0][..], &[0, 1]] {
+        let task = desk.ready("Alarms").await?;
+        let number = done(desk.by_itself(&task, phases).await?);
+        assert_eq!(desk.start_approved().await?.len(), 1);
+        let said = store.ask_first(tap(), &task, number).await?;
+        if phases.len() == 1 {
+            let phase = "Implement".into();
+            assert_eq!(said, Tapped::Refused(Refusal::HasStarted(phase)));
+        } else {
+            done(said);
+            let says = desk.plan(&task).await?.starts.unwrap().says;
+            assert!(says.contains("you took that back"), "{says}");
+            assert!(says.ends_with(works), "{says}");
+        }
+    }
     Ok(())
 }

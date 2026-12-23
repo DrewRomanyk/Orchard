@@ -359,6 +359,7 @@ fn the_host_reads_what_the_client_sends() {
             "SayPoint" => reads::<SayPoint>(name, &body, required),
             "DropTask" => reads::<DropTask>(name, &body, required),
             "ByItself" => reads::<ByItself>(name, &body, required),
+            "StartsShown" => reads::<StartsShown>(name, &body, required),
             "StartByItself" => reads::<StartByItself>(name, &body, required),
             "AskFirst" => reads::<AskFirst>(name, &body, required),
             "TakeUpTask" => reads::<TakeUpTask>(name, &body, required),

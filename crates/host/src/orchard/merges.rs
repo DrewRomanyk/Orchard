@@ -20,6 +20,8 @@ pub(super) const PATIENCE: Duration = Duration::from_secs(10);
 pub struct Looked {
     head: String,
     results: BTreeSet<String>,
+    /// When the last look began.
+    began: Option<Instant>,
 }
 
 impl Orchard {
@@ -65,14 +67,23 @@ impl Orchard {
     /// Writes down what the base branch has. If nobody can tell, that is written down too, and
     /// whoever waits for it goes on waiting.
     async fn look_for_merges(&self, project: &ProjectView) {
+        let wanted = Instant::now();
         // One at a time, so an older look never overtakes a newer one.
         let turn = lock(&self.looked)
             .entry(project.id.clone())
             .or_default()
             .clone();
         let mut looked = turn.lock().await;
+        // Everybody who waited takes the first look that began after they wanted it.
+        if looked.began.is_some_and(|began| began >= wanted) {
+            return;
+        }
+        looked.began = Some(Instant::now());
         if self.look(project, &mut looked).await.is_err() {
-            *looked = Looked::default();
+            *looked = Looked {
+                began: looked.began,
+                ..Looked::default()
+            };
             let source = Source::Repository;
             let unread = self.store.cannot_read(SPACE, source, &project.id, None);
             if let Err(error) = unread.await {
@@ -97,6 +108,7 @@ impl Orchard {
         if looked.head != head {
             *looked = Looked {
                 head: head.clone(),
+                began: looked.began,
                 ..Looked::default()
             };
         }

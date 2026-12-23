@@ -8,7 +8,7 @@ use std::{
 };
 
 use orchard_core::Budget;
-use orchard_store::{AccountView, ByItself, Order, Tap, ToStart};
+use orchard_store::{self as store, AccountView, ByItself, Order, Tap, ToStart};
 
 use super::{Orchard, Reply, SPACE, first::StartedBy, lock, owner::refused};
 use crate::types::*;
@@ -83,7 +83,9 @@ impl Orchard {
             publication: (ready.view.summary.publication.as_ref()).map_or(0, |p| p.number),
             ..self.order(&ready.account, 0, ready.view.summary.plan.version)
         };
-        let handed = (self.store).start_approved(SPACE, &one.phase, &ready.base, order);
+        let who = self.tools.who(&ready.account.id);
+        let handed =
+            (self.store).start_approved(SPACE, &one.phase, &ready.base, order, who.as_deref());
         let handed = handed.await?.map_err(refused)?;
         self.launch(handed.worker, ready.account.id);
         Ok(())
@@ -95,6 +97,8 @@ impl Orchard {
         tap: Tap<'_>,
         account: &'a str,
         phases: &'a [Id],
+        before: &StartsShown,
+        signed_in: Option<&'a str>,
     ) -> Reply<ByItself<'a>> {
         let view = self.account(account).await?;
         // The same tap again only shows what it did.
@@ -105,6 +109,11 @@ impl Orchard {
             account,
             phases,
             policy: self.tools.policy(&view),
+            signed_in,
+            before: store::StartsShown {
+                number: before.number,
+                holds: before.holds,
+            },
         })
     }
 }
@@ -118,6 +127,14 @@ fn may_spend(account: &AccountView) -> Reply<()> {
             );
             Err(Refusal::new(Problem::Blocked, why))
         }
-        Budget::NoLimit | Budget::Left | Budget::Spent => Ok(()),
+        Budget::Spent => {
+            let why = format!(
+                "{} has used up what you allowed. Allow it more under Accounts. Until then \
+                 nothing starts by itself on it.",
+                account.name
+            );
+            Err(Refusal::new(Problem::Blocked, why))
+        }
+        Budget::NoLimit | Budget::Left => Ok(()),
     }
 }

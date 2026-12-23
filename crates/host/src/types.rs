@@ -952,13 +952,23 @@ received! {
     }
 
     /// Phases without a worker so far, and the account that they start on.
-    struct ByItself { account_id: Id, phase_ids: Vec<Id>, }
+    struct ByItself {
+        account_id: Id,
+        phase_ids: Vec<Id>,
+        /// What was on screen about it before.
+        before: StartsShown,
+    }
+
+    /// `number` and `holds` of `Task.startsItself` on screen, or 0 and false if it had none.
+    struct StartsShown { number: i64, holds: bool, }
 
     /// The same for a design that is approved already. It takes the place of an earlier one.
     struct StartByItself {
         request_id: RequestId,
         account_id: Id,
         phase_ids: Vec<Id>,
+        /// What was on screen about it before.
+        before: StartsShown,
         publication: i64,
         /// The newest revision on screen.
         newest: i64,

@@ -105,6 +105,10 @@ pub(super) fn refused(why: No) -> Refusal {
             Problem::Blocked,
             "This task was dropped. Take it up again first.",
         ),
+        No::HasStarted(phase) => {
+            let words = format!("{phase} has already started. Stop it there.");
+            return Refusal::new(Problem::Blocked, words);
+        }
         No::InitiativeComplete(name) => {
             let words = format!("“{name}” is complete. Open it again first.");
             return Refusal::new(Problem::Blocked, words);
@@ -711,11 +715,14 @@ impl OwnerDesk for Orchard {
         let closes = seen(approval.closes);
         let stops = approval.stops.into_iter();
         let stops: Vec<_> = stops.map(|w| (w.phase_id, w.generation)).collect();
+        let who;
         let starts = match &approval.starts_itself {
-            Some(starts) => Some(
-                self.by_itself(tap, &starts.account_id, &starts.phase_ids)
-                    .await?,
-            ),
+            Some(starts) => {
+                let (account, phases) = (&starts.account_id, &starts.phase_ids);
+                who = self.tools.who(account);
+                let starts = self.by_itself(tap, account, phases, &starts.before, who.as_deref());
+                Some(starts.await?)
+            }
             None => None,
         };
         let shown = Approve {
@@ -741,8 +748,11 @@ impl OwnerDesk for Orchard {
     async fn start_by_itself(&self, owner: &str, task: &str, new: StartByItself) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &new.request_id);
+        let (account, phases) = (&new.account_id, &new.phase_ids);
+        let who = self.tools.who(account);
+        let starts = self.by_itself(tap, account, phases, &new.before, who.as_deref());
         let shown = StartsByItself {
-            starts: self.by_itself(tap, &new.account_id, &new.phase_ids).await?,
+            starts: starts.await?,
             publication: new.publication,
             newest: new.newest,
             plan: new.plan,
