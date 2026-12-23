@@ -1,5 +1,6 @@
 use std::{
     env, fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -68,8 +69,11 @@ pub struct CheckRoom {
     /// Build output and caches. Only for this check: an earlier one could have put anything here.
     pub output: PathBuf,
     pub sandbox: Sandbox,
-    /// The only readable folders in the owner's home, such as those of a [`crate::Toolbox`].
+    /// What a check may read in the owner's home besides `tools`, such as its extension. All of it
+    /// must be there.
     pub readable: Vec<PathBuf>,
+    /// The `readable` of a [`crate::Toolbox`]. What is gone by now is left out.
+    pub tools: Vec<PathBuf>,
     /// Lets a check talk to servers on this computer, which tests of a server need. It can then
     /// also reach other local services, so ask the owner. macOS cannot tell a server on this
     /// computer's own address from one on all addresses, so other computers in the same network
@@ -91,16 +95,27 @@ impl CheckRoom {
     /// between chooses what the command sees there. On macOS nothing ends what the command leaves
     /// running.
     pub fn wrap(&self, program: &Path, args: &[String]) -> Result<Launch> {
-        self.inside(program, args, false)
+        self.looked_at()?.inside(program, args, false)
     }
 
+    /// The same room with only what is there now, and all of it in `readable`. Comes before
+    /// anything is compared, because a link has another name than what it leads to.
+    fn looked_at(&self) -> Result<Self> {
+        let own = [&self.copy, &self.scratch, &self.output];
+        for path in own.into_iter().chain(&self.readable) {
+            real(path)?;
+        }
+        real(&self.sandbox.private)?;
+        let mut room = self.clone();
+        room.readable.extend(still_there(&self.tools)?);
+        room.tools.clear();
+        Ok(room)
+    }
+
+    /// Only for a room that was [`CheckRoom::looked_at`].
     fn inside(&self, program: &Path, args: &[String], leashed: bool) -> Result<Launch> {
         let private = &self.sandbox.private;
         let own = [&self.copy, &self.scratch, &self.output];
-        // Before anything is compared, because a link has another name than what it leads to.
-        for path in own.into_iter().chain(&self.readable).chain([private]) {
-            real(path)?;
-        }
         for own in own {
             if own.starts_with(private) || private.starts_with(own) {
                 return refused("A check's folders and Orchard's private folder must be apart");
@@ -157,7 +172,7 @@ impl CheckRoom {
             let own = leash.args.iter().cloned().chain([half.to_owned()]);
             own.chain(rest.iter().chain(args).cloned()).collect()
         };
-        let mut room = self.clone();
+        let mut room = self.looked_at()?;
         // It starts in the sandbox too, and is the only file there of its folder.
         let own = leash.program.canonicalize()?;
         room.readable.push(own.clone());
@@ -224,11 +239,25 @@ fn text(path: &Path) -> Result<String> {
 }
 
 /// A sandbox works with real paths. A link could match nothing, or lead elsewhere later.
-fn real(path: &Path) -> Result<()> {
+pub(crate) fn real(path: &Path) -> Result<()> {
     match fs::canonicalize(path).is_ok_and(|real| real == path) {
         true => Ok(()),
         false => leads_elsewhere(path),
     }
+}
+
+/// Tools delete files of their own at any time, such as those that a database has only while it is
+/// open. What is gone shows nothing to anyone. A link is never gone, wherever it leads.
+pub(crate) fn still_there(tools: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    let mut there = Vec::new();
+    for path in tools {
+        match (real(path), fs::symlink_metadata(path)) {
+            (Ok(()), _) => there.push(path.clone()),
+            (Err(_), Err(why)) if why.kind() == ErrorKind::NotFound => {}
+            (Err(why), _) => return Err(why),
+        }
+    }
+    Ok(there)
 }
 
 fn leads_elsewhere<T>(path: &Path) -> Result<T> {

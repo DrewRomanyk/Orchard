@@ -71,6 +71,7 @@ fn a_real_tool_keeps_to_its_folder() {
         run,
         generation: 1,
         readable: vec![root.join("readable")],
+        tools: Vec::new(),
         task: TASK.into(),
         mcp: McpCommand {
             program: node,

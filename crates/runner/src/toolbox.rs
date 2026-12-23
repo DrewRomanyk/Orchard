@@ -29,7 +29,7 @@ pub struct Toolbox {
     pub path: String,
     /// What the programs need to run where they cannot read the owner's settings.
     pub env: Vec<(String, String)>,
-    /// Where they are.
+    /// Where they are. A tool can remove some of it later, such as a file of its cache.
     pub readable: Vec<PathBuf>,
     /// What the project pins and this computer does not have, such as `node 99`.
     pub missing: Vec<String>,
@@ -418,6 +418,7 @@ fn room(assignment: &Assignment) -> Result<CheckRoom> {
         output: assignment.scratch.clone(),
         sandbox: Sandbox::try_out(&assignment.private)?,
         readable: assignment.readable.clone(),
+        tools: assignment.tools.clone(),
         loopback: false,
         path: assignment.path.clone(),
         env: assignment.env.clone(),

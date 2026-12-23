@@ -81,6 +81,7 @@ impl Stage {
             run,
             generation,
             readable: Vec::new(),
+            tools: Vec::new(),
             task: "The task".into(),
             mcp: McpCommand {
                 program: node(),

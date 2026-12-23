@@ -35,7 +35,8 @@ fn assignment(dir: &TempDir) -> Assignment {
         private,
         run,
         generation: 2,
-        readable: vec![make("tools")],
+        readable: Vec::new(),
+        tools: vec![make("tools")],
         task: "Do the whole task".into(),
         mcp: McpCommand {
             program: root.join("orchard"),
@@ -297,15 +298,44 @@ fn text_that_could_add_a_rule_or_a_flag_is_refused() {
         };
         refuse(&|a| a.readable.push(odd.clone()));
         refuse(&|a| a.readable.push(link.clone()));
+        refuse(&|a| a.tools.push(odd.clone()));
+        refuse(&|a| a.tools.push(link.clone()));
         refuse(&|a| a.folder = "relative".into());
         refuse(&|a| a.scratch = a.run.path().into());
         // A folder that is open to the worker cannot hold the private one either.
         refuse(&|a| a.folder = root.clone());
         refuse(&|a| a.readable.push(root.clone()));
+        refuse(&|a| a.tools.push(root.clone()));
         refuse(&|a| a.readable.push(a.run.path().into()));
         refuse(&|a| a.model = Some("--dangerously-skip-permissions".into()));
         refuse(&|a| a.model = Some("x\" y".into()));
         refuse(&|a| a.mcp.tools.push("*".into()));
+    }
+}
+
+/// The Host lists the tools once, and one of them can remove a file of its own until a worker
+/// starts.
+#[test]
+fn a_file_of_a_tool_that_is_gone_is_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let gone = root.join("index.db-shm");
+    for tool in tools() {
+        let mut listed = assignment(&dir);
+        fs::write(&gone, "").unwrap();
+        listed.tools.push(gone.clone());
+        tool.prepare(&listed).unwrap();
+        fs::remove_file(&gone).unwrap();
+        tool.prepare(&listed).unwrap();
+        // What a project names itself is not a tool's to remove.
+        let mut named = assignment(&dir);
+        named.readable.push(gone.clone());
+        let refused = tool.prepare(&named);
+        assert!(
+            matches!(refused, Err(Error::Refused(_))),
+            "{:?}",
+            tool.kind()
+        );
     }
 }
 

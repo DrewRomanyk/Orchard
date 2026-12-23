@@ -183,7 +183,7 @@ impl Adapter for Codex {
     }
 
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
-        check(assignment)?;
+        let assignment = &check(assignment)?;
         let names = ["agents.md", "agents.override.md", ".codex", ".agents"];
         instructions_stay_inside(&assignment.folder, &names)?;
         // The sandbox compares real paths, and the usual one is a link.
@@ -245,7 +245,7 @@ impl Adapter for Codex {
         program: &Path,
         args: &[String],
     ) -> Result<Option<Launch>> {
-        check(assignment)?;
+        let assignment = &check(assignment)?;
         let Ok(codex) = fs::canonicalize(&self.program) else {
             return refused("Codex is not installed");
         };

@@ -105,7 +105,7 @@ So the Host should keep treating all three as able to use the owner's logins. Ke
 
 ### Programs for the commands
 
-`Toolbox::new` finds what this computer has, and `Toolbox::for_project` puts the versions that the project pins for mise in front. Give its path, variables and folders to every `Assignment` and `CheckRoom`. The first real run showed why. We found each cause on 2026-12-22 with `codex sandbox --log-denials` and the profile of the adapter:
+`Toolbox::new` finds what this computer has, and `Toolbox::for_project` puts the versions that the project pins for mise in front. Give its path, variables and folders to every `Assignment` and `CheckRoom`. Its folders go into `tools`, where one that is gone by then is left out: a tool may delete files of its cache at any time. What stands in `readable` must be there. The first real run showed why. We found each cause on 2026-12-22 with `codex sandbox --log-denials` and the profile of the adapter:
 
 | What failed | Cause | Now |
 |---|---|---|
