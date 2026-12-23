@@ -21,16 +21,20 @@ A runner starts agents for Orchard and says what it sees of them. Omnigent, T3 C
 
 An account lists the optional calls it takes, and Orchard sends no others. Within format 1 nothing is added to a call that exists. What comes later is a new optional call, so an old plugin stays valid.
 
+**No answer is not `unknown`.** The program died, its time ran out, its line cannot be read, or the line contradicts an earlier one. Then the runner is at fault or too slow, and Orchard shows that. About the run it means only what the table says.
+
+**One line** has at most 16 MiB and is UTF-8. Each key is there once, none is missing and none is added. Numbers are whole and written without a point or an exponent.
+
 ## What a runner promises
 
 - **An account ID stands for one fixed profile:** who is signed in, who pays and where the data goes. If one of them changes, it gets a new ID, and the owner confirms that.
 - **`prepare` is a list of demands.** What a runner cannot meet or does not know, it refuses. `go` compares again. The same demands twice are fine. Other demands under the same `run` are refused.
-- **One call at a time owns a run,** across all processes. Reading the notes, deciding, writing and acting belong together. A second call waits a moment and then says `unknown`, or `unseen`. So a call that lost its time can change nothing after a newer one.
+- **One call at a time owns a run,** across all processes. Reading the notes, deciding, writing and acting belong together. A second call waits a moment and then says `unknown`, or `unseen`. So a call that lost its time can change nothing after a newer one. A `look` owns the run only while it reads, never while it waits, so a `stop` gets past it.
 - **It writes down first, then acts.** So a second `go` starts no other agent, and what a stop found is not lost with the program that led there. Notes that are torn, missing or about another run lead to `refused` or `unknown`, never to a guess.
-- **`nothing` is final.** Nothing of the run is running, waiting or on its way, and nothing of it can ever start again, also when `go` was never confirmed. Anything less is `something` or `unknown`, with a reason. Helpers and commands that the agent started belong to the run.
+- **`nothing` is final.** Nothing of the run is running, waiting or on its way, and nothing of it can ever start again, also when `go` was never confirmed. `prepare` and `go` are refused from then on. Anything less is `something` or `unknown`, with a reason. Helpers and commands that the agent started belong to the run.
 - **Only this run's agent gets Orchard's tools.** The runner passes on the path of the token's file and never opens, copies or shows the file.
 - **Only Orchard starts.** A runner never repeats, resumes or replaces a run by itself.
-- **A permission or question has an ID of its own** for one action of one turn. `decide` and `answer` repeat the text that was shown, and count once. A `hint` carries no words, starts no turn and answers nothing.
+- **A permission or question has an ID of its own** for one action of one turn. `decide` and `answer` repeat the text that was shown, and the turn if it is known by now. They count once. A run may ask for a million characters in all, because Orchard never forgets an ID while the run is open. A `hint` carries no words, starts no turn and answers nothing.
 - **A permission never comes as a question.** Only the owner decides one, but the project's Lead may answer a question. A runner that cannot tell them apart says `permission`.
 
 ## States that look alike
@@ -39,9 +43,10 @@ An account lists the optional calls it takes, and Orchard sends no others. Withi
 |---|---|
 | Waiting and over | A runner looks for open permissions and questions before it says `over`, whatever its product calls the status. |
 | Away and ended | `unseen` says nothing about the agent. The run stays active and its tool calls count. |
-| Over and gone | `over` is about the agent's turn. Only `stop` says what is left. |
+| Over and gone | `over` is about the agent's turn. Only `stop` says what is left. It stays over with the same end, but an unknown end can become known. |
 | Completed and done | `completed` means that the agent stopped talking. Only a call to Orchard's tools hands something in. |
-| Unknown and none | `null` is unknown. `0` is a claim. Every key has to be there. |
+| Unknown and none | `null` is unknown. `0` is a claim. A turn or thread can become known, or unknown again, but never another one. |
+| Late and wrong | Calls can overlap. An answer has to fit what Orchard knew when it sent the request, not what it learned since. So `started` may arrive after a `stop` that was sent later. |
 
 ## The log and its gaps
 
@@ -53,7 +58,7 @@ All text is untrusted, also a reason or a model's name.
 
 ## Examples and cases
 
-[A whole run](example.json), [a lost start](lost-start.json), [missing lines](missed-lines.json), [a wait that looks idle](permission-looks-idle.json) and [lost contact](lost-contact.json). [refused.json](refused.json) and [refused-stories.json](refused-stories.json) list what must be refused, by a schema or by the [rules](../../scripts/runner_rules.py) about how lines fit together. The sentences under `then` are not checked yet.
+[A whole run](example.json), [a lost start](lost-start.json), [missing lines](missed-lines.json), [a wait that looks idle](permission-looks-idle.json), [lost contact](lost-contact.json), [a start that is heard late](late-start.json) and [a turn that gets its name later](named-later.json). [refused.json](refused.json), [refused-stories.json](refused-stories.json) and [refused-lines.json](refused-lines.json) list what must be refused, by a schema or by the [rules](../../scripts/runner_rules.py) about how a line is written and fits the others. The sentences under `then` are not checked yet.
 
 [runner_cases.py](../../scripts/runner_cases.py) drives any runner as a separate program. What really happened comes from a [bench](fake/bench.py) beside it, never from the runner. The [fake](fake/runner.py) passes, also [with an honest limit](fake/limited.py). [Versions that each break one rule](fake/broken.py) must be caught.
 
