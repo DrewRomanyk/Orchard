@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "call": "read",
+  "token": "made-up-token",
+  "items": [
+    { "name": "1", "kind": "example-tools/incident", "link": "https://incidents.example.test/i/12" },
+    { "name": "2", "kind": "example-tools/incident", "link": "https://incidents.example.test/i/13" },
+    { "name": "3", "kind": "example-tools/incident", "link": "https://incidents.example.test/i/99" }
+  ]
+}

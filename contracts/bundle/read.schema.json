@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "What Orchard writes to a connector's standard input to read, format 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "call", "items"],
+  "properties": {
+    "format": { "const": 1 },
+    "call": { "const": "read" },
+    "token": {
+      "description": "What the token command printed. There only if the connector names one.",
+      "type": "string",
+      "minLength": 8,
+      "pattern": "^[!-~]+$",
+      "maxLength": 16384
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "kind", "link"],
+        "properties": {
+          "name": { "$ref": "#/$defs/text", "maxLength": 100 },
+          "kind": { "type": "string", "maxLength": 105 },
+          "link": { "type": "string", "maxLength": 2000, "pattern": "^https://" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "text": {
+      "description": "One line, without spaces around it, control or hidden characters, or direction marks.",
+      "type": "string",
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b\\u200e\\u200f\\u2028-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]+$"
+    }
+  }
+}
