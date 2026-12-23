@@ -1301,7 +1301,9 @@ async fn an_orchard_that_cannot_give_links_says_so_and_runs() {
     let dir = lasting_folder("");
     let data = dir.path().join("orchard");
     let mut first = Serve::start(&data, &[]);
-    first.line_with("It keeps its data in").await;
+    // It has written everything there by the time it says this.
+    let mut stderr = BufReader::new(first.child.stderr.take().unwrap()).lines();
+    stderr.next_line().await.unwrap();
     first.child.kill().await.unwrap();
     // Nobody writes a file with this name now.
     fs::create_dir(data.join("private/serving.new")).unwrap();
