@@ -81,7 +81,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
       </div>
       <p className="flex flex-wrap gap-2">
         <Button variant="outline" onClick={() => view.show("changes", { of: result.commit })}>See changed files</Button>
-        <Button variant="outline" className="max-w-full whitespace-normal" onClick={() => view.show("checks")}>
+        <Button variant="outline" onClick={() => view.show("checks")}>
           Check output and {count(claims, "claim")}{old ? `, ${old} outdated` : ""}
         </Button>
       </p>

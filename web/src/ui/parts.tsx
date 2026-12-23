@@ -40,7 +40,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, loo
       {changed.length > 0 && <Changed shown={shown} />}
       <button
         type="button"
-        className={cn(buttonVariants({ variant: disabled ? "outline" : LOOKS[look] }), "max-w-full font-sans whitespace-normal transition-none aria-disabled:cursor-not-allowed aria-disabled:border-dashed aria-disabled:bg-transparent aria-disabled:text-muted-foreground")}
+        className={cn(buttonVariants({ variant: disabled ? "outline" : LOOKS[look] }), "font-sans transition-none aria-disabled:cursor-not-allowed aria-disabled:border-dashed aria-disabled:bg-transparent aria-disabled:text-muted-foreground")}
         aria-disabled={disabled}
         aria-describedby={reason ? id : undefined}
         // The second tap of a double tap was aimed at whatever was here before.
