@@ -1,0 +1,93 @@
+//! Writes the contract as TypeScript. After a change of a type, write the page's copy again with
+//! `ORCHARD_WRITE_TYPES=1 cargo test -p orchard-host --lib types`.
+
+use std::{env, fs};
+
+use ts_rs::{Config, TS};
+
+use super::*;
+
+const FILE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../web/src/api/generated.ts"
+);
+const TOP: &str = "\
+// Written from crates/host/src/types.rs. Do not edit it here. The top of crates/host/src/types/page.rs
+// says how to write it again.
+";
+
+/// One type: its name, and how the file declares it.
+pub(super) type Declared = (String, String);
+
+pub(super) fn declared<T: TS>(cfg: &Config) -> Declared {
+    let docs = T::docs().unwrap_or_default();
+    (T::name(cfg), laid_out(&docs, &T::decl(cfg)))
+}
+
+/// Text in the page. What it may contain is checked when it arrives.
+impl TS for RequestId {
+    type WithoutGenerics = Self;
+    type OptionInnerType = Self;
+
+    fn name(cfg: &Config) -> String {
+        String::name(cfg)
+    }
+
+    fn inline(cfg: &Config) -> String {
+        String::inline(cfg)
+    }
+}
+
+/// `ts-rs` puts all fields on one line. Here each one gets its own, so a change is easy to read.
+fn laid_out(docs: &str, declaration: &str) -> String {
+    let mut lines = comment(docs);
+    let mut rest = format!("export {declaration}");
+    while !rest.is_empty() {
+        let after = rest.split_off(rest.find("/**").unwrap_or(rest.len()));
+        for code in rest.split_inclusive(['{', ',']).map(str::trim) {
+            match code {
+                "" => {}
+                _ if code.starts_with("export ") || code == "};" => lines.push(code.into()),
+                field => lines.push(format!("  {field}")),
+            }
+        }
+        let (docs, after) = after.split_once("*/").unwrap_or_default();
+        lines.extend(comment(docs).iter().map(|line| format!("  {line}")));
+        rest = after.into();
+    }
+    lines.join("\n") + "\n"
+}
+
+fn comment(docs: &str) -> Vec<String> {
+    let text = docs.trim().trim_start_matches("/**");
+    let text = text.trim_end_matches("*/");
+    let lines = text.lines().map(|line| line.trim().trim_start_matches('*'));
+    let lines: Vec<_> = lines.map(str::trim).filter(|l| !l.is_empty()).collect();
+    match lines.as_slice() {
+        [] => vec![],
+        [line] => vec![format!("/** {line} */")],
+        _ => format!("/**\n * {}\n */", lines.join("\n * "))
+            .lines()
+            .map(String::from)
+            .collect(),
+    }
+}
+
+#[test]
+fn the_page_has_the_types_of_the_host() {
+    // All numbers here are counts and small, so none loses digits in the page.
+    let cfg = Config::new().with_large_int("number");
+    let mut all = [words(&cfg), sent(&cfg), received(&cfg)].concat();
+    all.push(declared::<CheckCommand>(&cfg));
+    all.sort();
+    let all: Vec<_> = all.into_iter().map(|(_, text)| text).collect();
+    let text = format!("{TOP}\n{}", all.join("\n"));
+    if env::var_os("ORCHARD_WRITE_TYPES").is_some() {
+        fs::write(FILE, &text).unwrap();
+    }
+    assert!(
+        fs::read_to_string(FILE).unwrap_or_default() == text,
+        "web/src/api/generated.ts is not what the Host has now. The top of {} says how to write it.",
+        file!()
+    );
+}

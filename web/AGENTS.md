@@ -21,7 +21,7 @@ Run these in `web`, each after `mise exec --`.
 
 ## Rules
 
-- [`types.ts`](src/api/types.ts) is the contract with the Host. Change it only together with the Host.
+- [`types.ts`](src/api/types.ts) is the contract with the Host. It lists the routes. The types come from [the Host's](../crates/host/src/types.rs): change them there, then run `ORCHARD_WRITE_TYPES=1 cargo test -p orchard-host --lib types`, which writes [`generated.ts`](src/api/generated.ts). A Host test fails while the two differ.
 - [`host.ts`](src/api/host.ts) is the only place that talks to the Host or holds what it said. Read with `useRead`, change with `useChange`. Never show success before the answer.
 - Every decision goes through `useShown` and `Act` ([`shown.ts`](src/ui/shown.ts), [`parts.tsx`](src/ui/parts.tsx)). Give `useShown` all facts on screen the decision rests on, and send only what `onAct` hands you. If one of them changes, the button stays off until the owner says they read the change. A confirmation uses `useConfirmed`, so it ends with the state it was given for. The one exception is `quiet`: a check that only went on or passed.
 - Text the owner types goes in `useWords`, with what it is about. If that changes, their words stay as an old draft and are never sent by themselves.

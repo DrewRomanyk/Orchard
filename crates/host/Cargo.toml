@@ -34,6 +34,8 @@ tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "rt-m
 sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "sqlite"] }
 tempfile = "3"
 tokio = { version = "1", features = ["process"] }
+# Only the tests write the page's types, so the Host itself does not contain it.
+ts-rs = "12.0.1"
 
 [[test]]
 name = "sign-in"
