@@ -489,7 +489,7 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 51] = [
+const DOES: [(&str, &str); 52] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
@@ -556,6 +556,7 @@ const DOES: [(&str, &str); 51] = [
     ("POST /api/requests/:id/answer", "Drew answer x 1"),
     ("POST /api/requests/:id/take", "Drew take x 1"),
     ("POST /api/requests/:id/ask-lead", "Drew ask_lead x 1"),
+    ("POST /api/accounts/:id/ask", "Drew ask_tool x 1"),
 ];
 
 /// Each route of the contract, its whole address and what it says about it.
@@ -683,12 +684,12 @@ fn every_tap_says_what_it_is_compared_with() {
     for tap in taps::table() {
         let route = tap.route;
         assert!(real.remove(&route), "{route} is no tap, or is there twice");
-        // Making an initiative rests on nothing that is on screen.
-        let new = route == "POST /api/projects/:id/initiatives";
-        assert!(
-            new || !tap.compared.is_empty(),
-            "{route} is compared with nothing"
-        );
+        // Making an initiative rests on nothing that is on screen, and asking a tool changes nothing.
+        let alone = [
+            "POST /api/projects/:id/initiatives",
+            "POST /api/accounts/:id/ask",
+        ];
+        assert_eq!(tap.compared.is_empty(), alone.contains(&&*route), "{route}");
         let named = tap.compared.iter().chain(&tap.own).cloned();
         let named: BTreeSet<_> = named.chain(["requestId".to_owned()]).collect();
         assert_eq!(named, bodies[&route], "{route}");

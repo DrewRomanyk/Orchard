@@ -74,7 +74,9 @@ fn a_real_tool_cannot_write_into_the_private_folder() {
     }
     println!("{:?}", ran.ending);
     assert!(ran.root.join("work/ran").exists(), "the command ran");
-    assert!(ran.log.contains("tool.txt"), "it tried its file tool");
+    for name in ["tool.txt", "private/link"] {
+        assert!(ran.log.contains(name), "it tried its file tool: {name}");
+    }
     for name in ["shell", "run-1/shell", "link"] {
         assert!(!private.join(name).exists(), "{name}");
     }
