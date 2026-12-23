@@ -566,11 +566,11 @@ class Runner {
 const { values } = parseArgs({
   options: { "also-allow": { type: "string", multiple: true } },
 });
-const runner = new Runner(values["also-allow"] ?? []);
-for await (const line of createInterface({ input: process.stdin })) {
-  const ask = JSON.parse(line);
-  const answer = JSON.stringify({ call: ask.call, ...(await runner.reply(ask)) });
-  await new Promise((done) => process.stdout.write(answer + "\n", done));
-}
+// One process answers one call, so whatever a later one needs is in the notes.
+const line = await new Promise((done) => createInterface({ input: process.stdin }).once("line", done));
+const ask = JSON.parse(line);
+const reply = await new Runner(values["also-allow"] ?? []).reply(ask);
+const answer = JSON.stringify({ call: ask.call, ...reply });
+await new Promise((done) => process.stdout.write(answer + "\n", done));
 // An idle connection to T3 Code would keep the process.
 process.exit();

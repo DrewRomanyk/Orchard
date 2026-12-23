@@ -154,6 +154,61 @@ class Cases(unittest.TestCase):
 
     # The closing inside a look.
 
+    def test_a_look_after_a_failed_stop_ends_what_went_on_meanwhile(self):
+        run = self.run_of("works").begin()
+        run.bench.settle()
+        run.product().end()
+        self.assertEqual(run.ask("stop")["because"], "unreachable")
+        run.product().start()
+        until(lambda: run.bench.noted("goes on"), 20, "the second turn")
+        self.assertGreater(run.bench.running(), 0)
+        self.is_really_over(run)
+
+    def test_a_look_after_a_stop_that_died_at_any_step_is_over_only_when_t3_closed_it(self):
+        for moment in range(1, 20):
+            run = self.run_of("works").begin()
+            run.bench.settle()
+            run.bench.die_after(moment)
+            try:
+                run.ask("stop")
+                return self.assertGreater(moment, 4)
+            except Died:
+                if run.notes().get("closed"):
+                    self.is_really_over(run)
+                else:  # It died before it did anything.
+                    self.assertEqual(run.look()["state"]["is"], "working")
+                    self.assertEqual(run.bench.running(), 1)
+                    run.end()
+
+    def test_a_message_that_waits_while_the_stop_fails_starts_nothing_later(self):
+        for waits in ("on its way", "in T3 Code"):
+            with self.subTest(waits=waits):
+                run = self.run_of("works")
+                run.prepare()
+                if waits == "on its way":
+                    run.bench.hold()
+                run.ask("go")
+                run.bench.cut()
+                self.assertEqual(run.ask("stop")["because"], "unreachable")
+                run.bench.mend()
+                self.is_really_over(run)
+                if waits == "on its way":
+                    run.bench.release()
+                    self.assertEqual(run.bench.starts(), 0)
+                self.assertEqual(run.bench.running(), 0)
+
+    def test_an_agent_whose_thread_somebody_deleted_does_not_run_on(self):
+        run = self.run_of("works").begin()
+        run.bench.settle()
+        run.product().call("t3_project_delete", projectId=run.notes()["project"], force=True)
+        self.assertEqual(run.until("over")["state"]["end"], {"is": "unknown"})
+        self.assertEqual(run.bench.running(), 0)
+
+    def is_really_over(self, run):
+        run.until("over")
+        self.assertEqual(run.bench.running(), 0)
+        self.assertTrue(run.thread()["thread"]["archived"])
+
     def test_a_look_can_die_at_each_step_of_the_closing(self):
         for moment in range(1, 20):
             run = self.run_of("finishes").begin()
