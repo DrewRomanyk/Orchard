@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "name": "incident-desk",
+  "version": "1.0.0",
+  "description": "Reads incidents from the incident desk.",
+  "command": ["node", "./main.mjs"],
+  "reads": [{ "kind": "example-tools/incident", "links": ["https://incidents.example.test/i/"] }],
+  "acts": [],
+  "token": { "read": ["desk-login", "token", "--read-only"] },
+  "timeLimitSeconds": 20
+}

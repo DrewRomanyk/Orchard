@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Orchard connector.json, format 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "name", "version", "description", "command", "reads", "acts", "timeLimitSeconds"],
+  "properties": {
+    "format": { "const": 1 },
+    "name": { "$ref": "#/$defs/name" },
+    "version": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,4})(\\.(0|[1-9][0-9]{0,4})){2}$" },
+    "description": { "$ref": "#/$defs/text", "maxLength": 1024 },
+    "command": { "$ref": "#/$defs/command" },
+    "reads": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "links"],
+        "properties": {
+          "kind": {
+            "description": "A kind of this bundle, written bundle/kind, or one of Orchard's own.",
+            "anyOf": [
+              { "enum": ["pull_request", "feature_flag", "metric"] },
+              { "type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)+/[a-z][a-z0-9-]{0,63}$" }
+            ]
+          },
+          "links": {
+            "description": "How its addresses start. Each ends with a slash, so that no other host fits.",
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?/([A-Za-z0-9._~-]+/)*$"
+            }
+          }
+        }
+      }
+    },
+    "acts": {
+      "description": "Actions of Orchard that it can carry out. An empty list means that it only reads.",
+      "type": "array",
+      "maxItems": 1,
+      "items": { "enum": ["set_exposure"] }
+    },
+    "token": {
+      "description": "Commands that print a fresh token, one for each right.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": { "read": { "$ref": "#/$defs/print" }, "act": { "$ref": "#/$defs/print" } }
+    },
+    "timeLimitSeconds": { "type": "integer", "minimum": 1, "maximum": 120 }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "acts": { "minItems": 1 } } },
+      "then": {
+        "properties": { "reads": { "contains": { "properties": { "kind": { "const": "feature_flag" } } } } }
+      },
+      "else": { "properties": { "token": { "properties": { "act": false } } } }
+    }
+  ],
+  "$defs": {
+    "text": {
+      "description": "One line, without spaces around it, control or hidden characters, or direction marks.",
+      "type": "string",
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b\\u200e\\u200f\\u2028-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]+$"
+    },
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+    "command": {
+      "description": "Program and arguments, never a shell string. ./name is a file in this folder.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "$ref": "#/$defs/text",
+        "maxLength": 200,
+        "if": { "pattern": "[/\\\\]" },
+        "then": { "pattern": "^\\./", "not": { "pattern": "(^|/)\\.\\.(/|$)" } }
+      }
+    },
+    "print": {
+      "description": "The same, but its arguments may hold a slash, because they often name a secret.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": { "$ref": "#/$defs/text", "maxLength": 200 },
+      "prefixItems": [{ "$ref": "#/$defs/command/items" }]
+    }
+  }
+}

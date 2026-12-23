@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "name": "Incident",
+  "description": "Something that broke for customers, from the first alarm to the lessons.",
+  "icon": "flame",
+  "stages": ["Open", "Contained", "Solved", "Reviewed"],
+  "fields": [
+    { "id": "severity", "label": "Severity", "type": "choice", "options": ["Low", "High", "Critical"] },
+    { "id": "started", "label": "Started", "type": "time" },
+    { "id": "orders_lost", "label": "Orders lost", "type": "number" },
+    { "id": "summary", "label": "Summary", "type": "markdown" },
+    {
+      "id": "timeline",
+      "label": "Timeline",
+      "type": "table",
+      "columns": [
+        { "id": "at", "label": "At", "type": "time" },
+        { "id": "what", "label": "What happened", "type": "text" }
+      ]
+    },
+    { "id": "channel", "label": "Conversation", "type": "link" }
+  ],
+  "card": ["severity", "started"]
+}

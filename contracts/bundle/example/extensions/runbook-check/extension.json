@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "name": "runbook-check",
+  "version": "1.0.0",
+  "description": "Checks that a service has a runbook.",
+  "command": ["node", "./main.mjs"],
+  "observes": "commit",
+  "reports": ["check_changed"],
+  "timeLimitSeconds": 10
+}
