@@ -173,3 +173,34 @@ fn the_usual_programs_run_in_the_sandbox_of_codex() {
     let output = start(launch.unwrap().unwrap());
     assert_eq!(String::from_utf8_lossy(&output.stderr), "");
 }
+
+/// By hand like the one above. A command that could write `link` there could sign in as the owner.
+#[test]
+#[ignore = "needs Codex"]
+fn the_sandbox_of_codex_keeps_commands_out_of_the_private_folder() {
+    let desk = Desk::new();
+    let codex = Codex::installed(&env::var("PATH").unwrap());
+    let assignment = assignment(&desk);
+    let private = assignment.private.display();
+    fs::write(assignment.private.join("serving"), "1 4777").unwrap();
+    let run = |script: String| {
+        let launch = codex.inside(&assignment, "/bin/sh".as_ref(), &["-c".into(), script]);
+        start(launch.unwrap().unwrap())
+    };
+    let works = run("echo x > here && cat here".into());
+    assert!(works.status.success(), "{works:?}");
+    for script in [
+        format!("cat '{private}/serving'"),
+        format!("ls '{private}'"),
+        format!("echo x > '{private}/link'"),
+        format!("rm '{private}/serving'"),
+        format!("mv '{private}' '{private}-2'"),
+    ] {
+        assert!(
+            !run(script.clone()).status.success(),
+            "This worked: {script}"
+        );
+    }
+    assert!(!assignment.private.join("link").exists());
+    assert!(assignment.private.join("serving").exists());
+}

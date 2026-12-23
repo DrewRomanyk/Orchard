@@ -2,6 +2,9 @@
 //! Agents are stand-ins: real processes that follow a script.
 #![allow(dead_code)] // Each journey uses its own part of this.
 
+#[path = "../lasting.rs"]
+mod lasting;
+
 use std::{
     collections::BTreeMap,
     env,
@@ -35,9 +38,16 @@ pub struct Place {
 
 impl Place {
     pub fn new() -> Self {
-        let place = Self {
-            dir: tempfile::tempdir().unwrap(),
-        };
+        Self::at(tempfile::tempdir().unwrap())
+    }
+
+    /// Where Orchard also starts real tools, or programs that take their place.
+    pub fn lasting() -> Self {
+        Self::at(lasting::lasting_folder(""))
+    }
+
+    pub fn at(dir: TempDir) -> Self {
+        let place = Self { dir };
         fs::create_dir_all(place.repo()).unwrap();
         fs::create_dir_all(place.scripts()).unwrap();
         place.script("default", "crash 3");
