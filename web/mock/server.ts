@@ -37,6 +37,8 @@ export class Mock {
   code = "orchard-demo";
   /** False makes every connection drop, as if the Host had stopped. */
   up = true;
+  /** What a tool says when the owner asks it again. Without it, nothing is new. */
+  toolSays: Partial<Account> = {};
   /** Drops every connection after its change was made, so the answer never arrives. */
   loseAnswers = false;
   /** Folders that belong to a repository somewhere else. */
@@ -311,6 +313,11 @@ export class Mock {
       const project = this.project(id);
       if (!repeat) more === "stop" ? this.#stopLead(project, body) : this.#setLead(project, body);
       return project;
+    }
+    if (kind === "accounts" && part === "ask") {
+      const account = Object.assign(this.#account(id), this.toolSays);
+      this.changed();
+      return account;
     }
     if (kind === "accounts" && part === "budget") {
       const account = this.#account(id);

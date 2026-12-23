@@ -17,15 +17,16 @@ const LOOKS = { go: "default", plain: "outline", stop: "destructive" } as const;
  * A button that asks the Host for something, with everything that belongs to it: what changed since
  * the owner read it, why it cannot be used, and what the Host said. It hands over the facts the
  * owner read, and nothing newer. It stays focusable while it cannot be used, so the reason can be
- * read. `off` is that reason.
+ * read. `off` is that reason. `sending` is what it says meanwhile, for something that takes long.
  */
-export function Act<T extends object>({ children, shown, onAct, change, off, look = "plain" }: {
+export function Act<T extends object>({ children, shown, onAct, change, off, look = "plain", sending = "Sending…" }: {
   children: ReactNode;
   shown: Shown<T>;
   onAct: (was: T) => void;
   change: Change;
   off?: string | false | undefined;
   look?: "go" | "plain" | "stop";
+  sending?: string;
 }) {
   const { online } = useStatus();
   const id = useId();
@@ -50,7 +51,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, loo
         {children}
       </button>
       {reason && <span className="hint" id={id}>{reason}</span>}
-      {change.busy && <span className="hint" role="status">Sending…</span>}
+      {change.busy && <span className="hint" role="status">{sending}</span>}
     </div>
   );
 }

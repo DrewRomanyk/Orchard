@@ -5,6 +5,7 @@ import { Act, Facts, Title, Wait } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { budgetWord } from "../ui/words.ts";
+import { AskAgain, Kept } from "./AskAgain.tsx";
 import { terms } from "./facts.ts";
 import { Limit } from "./Limit.tsx";
 
@@ -41,6 +42,8 @@ function Row({ account }: { account: Account }) {
       <h2 id={`account-${account.id}`} tabIndex={-1}><Inert text={account.name} /></h2>
       <Limit account={account} />
       {!account.available && !account.limit && <p className="note">{!account.asking && "Not available. "}<Inert text={account.why ?? ""} /></p>}
+      <Kept account={account} />
+      {(account.kept || (!account.available && !account.limit)) && <AskAgain account={account} focus={`account-${account.id}`} />}
       <Facts rows={[
         ["Who pays", <Inert text={account.pays} />],
         ["Can reach", <Inert text={account.reach} />],

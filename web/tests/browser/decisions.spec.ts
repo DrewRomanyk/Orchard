@@ -500,6 +500,54 @@ test("a start on an account at its usage limit is there under its own name, and 
   expect(orchard.sent()[0]).toMatchObject({ path: "/api/phases/t-logs-build/start", body: { accountId: "acc-codex", generation: 0 } });
 });
 
+test("a tool that was only slow can be asked again where the owner needs it, and says what it does meanwhile", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [codex] = mock.world.accounts;
+  Object.assign(codex!, { available: false, asking: true, why: "Codex could not list its models. Orchard asks again by itself." });
+  await orchard.open("tasks/t-logs");
+  const card = page.getByRole("region", { name: "Start Build" });
+  await expect(card.getByRole("radio", { name: /Codex/ })).toBeDisabled();
+  // Signed out is a definite answer, so asking again is no help here.
+  await expect(card.getByRole("button", { name: /^Ask .* again$/ })).toHaveText(["Ask Codex again"]);
+  await audit(page);
+  mock.slow = 400;
+  mock.toolSays = { available: true, asking: undefined, why: undefined } as object;
+  await card.getByRole("button", { name: "Ask Codex again" }).click();
+  await expect(card.getByText("Asking Codex. This can take half a minute.")).toBeVisible();
+  await expect(card.getByRole("radio", { name: /Codex/ })).toBeEnabled();
+  await expect(card.getByRole("button", { name: /^Ask/ })).toHaveCount(0);
+  await expect(card.getByText("Which agent does it?")).toBeFocused();
+  await expect(page.getByText("Changed while you were here:")).toHaveCount(0);
+  expect(orchard.sent()).toHaveLength(1);
+  expect(orchard.sent()[0]!.path).toBe("/api/accounts/acc-codex/ask");
+});
+
+test("an older good answer still allows a start, says so, and comes and goes without a word about changes", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [codex] = mock.world.accounts;
+  await orchard.open("tasks/t-logs");
+  const card = page.getByRole("region", { name: "Start Build" });
+  await card.getByRole("radio", { name: /Codex/ }).check();
+  codex!.kept = { at: "2026-12-23T10:17:00Z", why: "Codex could not list its models." };
+  mock.changed();
+  await expect(card.getByText("Since then: Codex could not list its models.")).toBeVisible();
+  await expect(page.getByText("Changed while you were here:")).toHaveCount(0);
+  await audit(page);
+  mock.slow = 400;
+  await card.getByRole("button", { name: "Start with Codex" }).click();
+  await expect(card.getByText("Asking Codex first. This can take half a minute.")).toBeVisible();
+  await expect(page.getByText("Codex is working on Build")).toBeAttached();
+
+  mock.slow = 0;
+  await page.goto(`${orchard.url}#/accounts`);
+  await expect(page.getByRole("button", { name: /^Ask .* again$/ })).toHaveText(["Ask Codex again", "Ask Antigravity again"]);
+  mock.toolSays = { kept: undefined } as object;
+  await page.getByRole("button", { name: "Ask Codex again" }).click();
+  await expect(page.getByText("Since then:")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Codex" })).toBeFocused();
+  await audit(page);
+});
+
 test("nothing can be tried on an account that is off for another reason", async ({ page, orchard }) => {
   const [codex] = orchard.mock.world.accounts;
   Object.assign(codex!, { available: false, why: "Signed out." });
