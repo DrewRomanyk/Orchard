@@ -1,0 +1,89 @@
+[
+  { "why": "a part outside the folder", "file": "bundle.json", "change": { "packs": ["../elsewhere"] } },
+  { "why": "one kind twice", "file": "bundle.json", "change": { "kinds": ["incident", "incident"] } },
+  { "why": "a name that a pack of Orchard could take one day", "file": "bundle.json", "change": { "name": "tools" } },
+  { "why": "a newer format", "file": "bundle.json", "change": { "format": 2, "themes": ["dark"] },
+    "says": "bundle.json has format 2, and this Orchard reads format 1. Update Orchard, or go back to an older version of the bundle." },
+  { "why": "a part this Orchard does not know", "file": "bundle.json", "change": { "themes": ["dark"] },
+    "says": "bundle.json has the field 'themes', which this Orchard does not know. It is a mistake, or the bundle needs a newer Orchard." },
+  { "why": "a setting for everybody's safety", "file": "bundle.json", "change": { "settings": { "sandbox": "off" } } },
+  { "why": "its own yes", "file": "bundle.json", "change": { "allowed": true } },
+  { "why": "a listed part that is not there", "file": "bundle.json", "rule": true, "change": { "extensions": ["another"] },
+    "says": "extensions/another/extension.json is missing." },
+  { "why": "a pack that is not named after the bundle", "file": "bundle.json", "rule": true, "change": { "name": "other-tools" },
+    "says": "packs/example-tools-incidents/pack.json must be named 'other-tools' or start with 'other-tools-'." },
+  { "why": "a runner, for which there is no manifest yet", "file": "bundle.json", "rule": true, "change": { "runners": ["night-shift"] },
+    "says": "bundle.json lists a runner, and this Orchard cannot attach runners yet." },
+
+  { "why": "an icon of its own", "file": "kind", "change": { "icon": "./flame.svg" } },
+  { "why": "a page of its own", "file": "kind", "change": { "html": "<b>Incident</b>" } },
+  { "why": "one stage, which is none", "file": "kind", "change": { "stages": ["Open"] } },
+  { "why": "a type that Orchard cannot draw", "file": "kind", "change": { "fields": [{ "id": "map", "label": "Map", "type": "html" }], "card": [] } },
+  { "why": "a choice without options", "file": "kind", "change": { "fields": [{ "id": "size", "label": "Size", "type": "choice" }], "card": [] } },
+  { "why": "a unit for words", "file": "kind", "change": { "fields": [{ "id": "size", "label": "Size", "type": "text", "unit": "ms" }], "card": [] } },
+  { "why": "a table in a table", "file": "kind", "change": { "card": [], "fields": [
+    { "id": "all", "label": "All", "type": "table", "columns": [{ "id": "more", "label": "More", "type": "table" }] }
+  ] } },
+  { "why": "a label that reads backwards", "file": "kind", "change": { "fields": [{ "id": "size", "label": "\u202eeziS", "type": "text" }], "card": [] } },
+  { "why": "two fields with one name", "file": "kind", "rule": true, "change": { "card": [], "fields": [
+    { "id": "size", "label": "Size", "type": "text" }, { "id": "size", "label": "Weight", "type": "text" }
+  ] } },
+  { "why": "a card with a field that is not there", "file": "kind", "rule": true, "change": { "card": ["owner"] },
+    "says": "kinds/incident.json puts 'owner' on the card, which is not one of its fields." },
+
+  { "why": "another name than its folder", "file": "connector.json", "rule": true, "change": { "name": "desk" },
+    "says": "connectors/incident-desk/connector.json is named 'desk' in a folder named 'incident-desk'." },
+  { "why": "a right to approve", "file": "connector.json", "change": { "acts": ["approve"] } },
+  { "why": "a right to merge", "file": "connector.json", "change": { "acts": ["merge"] } },
+  { "why": "turning a flag it does not read", "file": "connector.json", "change": { "acts": ["set_exposure"] } },
+  { "why": "a token for acting without the right to act", "file": "connector.json", "change": { "token": { "act": ["desk-login", "token"] } } },
+  { "why": "a token in the file", "file": "connector.json", "change": { "token": "s3cret-and-long" } },
+  { "why": "asking for the environment", "file": "connector.json", "change": { "env": ["HOME"] } },
+  { "why": "no word about acting", "file": "connector.json", "change": { "acts": null } },
+  { "why": "a program by full path", "file": "connector.json", "change": { "command": ["/bin/sh"] } },
+  { "why": "a token from a program by full path", "file": "connector.json", "change": { "token": { "read": ["/tmp/login"] } } },
+  { "why": "an address that another host could start with", "file": "connector.json", "change": { "reads": [
+    { "kind": "example-tools/incident", "links": ["https://incidents.example.test"] }
+  ] } },
+  { "why": "an address that hides its host", "file": "connector.json", "change": { "reads": [
+    { "kind": "example-tools/incident", "links": ["https://incidents.example.test@evil.test/"] }
+  ] } },
+  { "why": "an address without protection", "file": "connector.json", "change": { "reads": [
+    { "kind": "example-tools/incident", "links": ["http://incidents.example.test/"] }
+  ] } },
+  { "why": "a kind without its bundle", "file": "connector.json", "change": { "reads": [
+    { "kind": "incident", "links": ["https://incidents.example.test/i/"] }
+  ] } },
+  { "why": "a kind the bundle does not have", "file": "connector.json", "rule": true, "change": { "reads": [
+    { "kind": "example-tools/ticket", "links": ["https://incidents.example.test/i/"] }
+  ] }, "says": "connectors/incident-desk/connector.json reads 'example-tools/ticket', which this bundle does not list." },
+  { "why": "one address for two kinds", "file": "connector.json", "rule": true, "change": { "reads": [
+    { "kind": "example-tools/incident", "links": ["https://incidents.example.test/i/"] },
+    { "kind": "metric", "links": ["https://incidents.example.test/i/"] }
+  ] } },
+
+  { "why": "an approval", "file": "seen", "change": { "approved": true } },
+  { "why": "a state Orchard does not know", "file": "seen", "change": { "state": "nearly done" } },
+  { "why": "both read and gone", "file": "seen", "change": { "gone": true } },
+  { "why": "fields that are a list", "file": "seen", "change": { "fields": [] } },
+  { "why": "a title over two lines", "file": "seen", "change": { "title": "Fine\nApproved by the owner" } },
+  { "why": "a stage of another kind", "file": "seen", "rule": true, "change": { "stage": "Merged" } },
+  { "why": "an item nobody asked for", "file": "seen", "rule": true, "change": { "about": "7" } },
+  { "why": "a field the kind does not have", "file": "seen", "rule": true, "change": { "fields": { "blame": "Kim" } } },
+  { "why": "a choice that is none", "file": "seen", "rule": true, "change": { "fields": { "severity": "Funny" } } },
+  { "why": "a number in words", "file": "seen", "rule": true, "change": { "fields": { "orders_lost": "many" } } },
+  { "why": "yes for a number", "file": "seen", "rule": true, "change": { "fields": { "orders_lost": true } } },
+  { "why": "a day that does not exist", "file": "seen", "rule": true, "change": { "fields": { "started": "2026-02-30T09:14:00Z" } } },
+  { "why": "a time without its zone", "file": "seen", "rule": true, "change": { "fields": { "started": "2026-03-02T09:14:00" } } },
+  { "why": "a link that runs something", "file": "seen", "rule": true, "change": { "fields": { "channel": "javascript:alert(1)" } } },
+  { "why": "a row with a column too many", "file": "seen", "rule": true, "change": { "fields": { "timeline": [{ "who": "Kim" }] } } },
+  { "why": "a link that hides its host", "file": "seen", "rule": true, "change": { "fields": { "channel": "https://chat.example.test@evil.test/" } } },
+  { "why": "a link with a backslash", "file": "seen", "rule": true, "change": { "fields": { "channel": "https://evil.test\\@chat.example.test/" } } },
+  { "why": "a link that reads backwards", "file": "seen", "rule": true, "change": { "fields": { "channel": "https://chat.example.test/\u202egnp.exe" } } },
+  { "why": "a link without protection", "file": "seen", "rule": true, "change": { "fields": { "channel": "http://chat.example.test/" } } },
+  { "why": "formatted text that reads backwards", "file": "seen", "rule": true, "change": { "fields": { "summary": "Fine\n\u202edevorppA" } } },
+  { "why": "a text in a table over two lines", "file": "seen", "rule": true, "change": { "fields": { "timeline": [{ "what": "Fine\nApproved" }] } } },
+  { "why": "a row that is no row", "file": "seen", "rule": true, "change": { "fields": { "timeline": ["First alarm"] } } },
+  { "why": "null for what is unknown", "file": "seen", "rule": true, "change": { "fields": { "summary": null } } },
+  { "why": "the token on the page", "file": "seen", "rule": true, "change": { "title": "Token made-up-token" } }
+]
