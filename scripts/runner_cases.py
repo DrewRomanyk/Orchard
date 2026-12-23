@@ -435,6 +435,44 @@ class RunnerCases(unittest.TestCase):
         world.end()
         self.stays_ended(world)
 
+    def test_a_stop_that_never_arrived_makes_nothing_over(self):
+        world = self.world("limited").begin()
+        world.bench.cut()
+        self.assertEqual(world.close()["left"], "unknown")
+        world.bench.mend()
+        world.until("over")
+        self.stays_ended(world)
+
+    def test_a_stop_that_never_arrived_does_not_hold_back_a_late_start(self):
+        world = self.world()
+        world.bench.hold()
+        world.prepare()
+        world.ask("go")
+        world.bench.cut()
+        self.assertEqual(world.close()["left"], "unknown")
+        world.bench.mend()
+        over = world.look().get("state", {}).get("is") == "over"
+        world.bench.release()
+        if over:
+            self.assertEqual((world.bench.starts(), world.bench.running()), (0, 0))
+        world.end()
+
+    def test_a_death_on_the_way_to_over_makes_nothing_over(self):
+        for moment in range(1, 100):
+            world = self.world("limited").begin()
+            world.bench.die_after(moment)
+            with self.subTest(moment=moment):
+                try:
+                    world.look()
+                    died = False
+                except Died:
+                    died = True
+                world.until("over")
+                self.stays_ended(world)
+            if not died:
+                return
+        self.fail("It never got to the end")
+
     def stays_ended(self, world):
         world.bench.restart_product()
         self.assertEqual((world.bench.starts(), world.bench.running()), (1, 0))

@@ -225,7 +225,16 @@ class Hangs(Runner):
 
 class Over_but_open(Runner):
     def shut(self, ask, notes):
-        return self.product.get(notes["session"])["agent"]
+        return notes
+
+
+class Takes_its_notes_for_the_product(Runner):
+    """From the third review: what it is about to do counts as done."""
+    def shut(self, ask, notes):
+        notes = {**notes, "closed": True, "shut": True}
+        self.note(ask, notes)
+        self.product.close(notes["session"])
+        return notes
 
 
 class Never_says_that_it_goes_on(Runner):
