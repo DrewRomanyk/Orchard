@@ -1,0 +1,371 @@
+//! What a tool wrote about a run for its own makers. It is kept for a while if the run ended
+//! without a result or a question, because the run's log may not say why. It lies in the private
+//! folder, so no command of a worker or a check reads it.
+//!
+//! Only the kinds of lines that can say why are kept, see [`tool_log_says_why`]. They hold no
+//! prompt and no file's content in the logs seen so far, but nothing promises that. From them go
+//! addresses, what follows words like `token=`, and the owner's home folder. Names of the
+//! project's folders and files can remain, and so can a secret that nothing announces.
+
+use std::{
+    env,
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Seek, SeekFrom, Write},
+    os::unix::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime},
+};
+
+use orchard_runner::tool_log_says_why;
+use orchard_store::{LogKind, Worker};
+use rustix::fs::OFlags;
+
+use super::{Orchard, Reply, blocking, places};
+
+const KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// How the tool was set up is at the start, and what went wrong at the end.
+const START: usize = 128 * 1024;
+const END: usize = 384 * 1024;
+const LEFT_OUT: &str = "[Orchard left out the middle.]\n";
+/// What follows a word that ends like this is taken out.
+const SECRET: [&str; 9] = [
+    "authorization",
+    "bearer",
+    "cookie",
+    "credential",
+    "key",
+    "password",
+    "secret",
+    "signature",
+    "token",
+];
+
+impl Orchard {
+    /// Call it before the run's private folder goes. A log that cannot be kept stops nothing.
+    pub(super) async fn keep_tool_log(&self, worker: &Worker) -> Reply<()> {
+        let folder = self.places.tool_logs();
+        if self.store.ended_well(worker).await? {
+            let worker = worker.clone();
+            return blocking(move || forget_older(&folder, &worker)).await;
+        }
+        let name = places::run_name(worker);
+        let from = (self.places.runs().join(&name)).join(orchard_runner::TOOL_LOG);
+        let to = folder.join(format!("{name}.log"));
+        let (half, new) = (to.with_extension("new"), to.clone());
+        let ready = blocking(move || prepare(&from, &new)).await?;
+        let kept = match ready {
+            Ok(false) => return Ok(()),
+            Ok(true) => {
+                // Said first: after a crash in between it is said again, but never not at all.
+                let line = format!(
+                    "What the tool's own log says about this is kept for 7 days in {}.",
+                    to.display()
+                );
+                self.write_down(worker, &[(LogKind::Orchard, &line)]).await;
+                blocking(move || fs::rename(half, to)).await?
+            }
+            Err(error) => Err(error),
+        };
+        if let Err(error) = kept {
+            eprintln!("The tool's own log of {name} is lost: {error}");
+        }
+        Ok(())
+    }
+
+    pub(super) async fn forget_old_tool_logs(&self) {
+        let folder = self.places.tool_logs();
+        let _ = blocking(move || forget_since(&folder, SystemTime::now())).await;
+    }
+}
+
+/// Writes `to` with the extension `new`. False if there is nothing new to keep.
+fn prepare(from: &Path, to: &Path) -> io::Result<bool> {
+    let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK;
+    let flags = flags.bits().cast_signed();
+    let file = OpenOptions::new().read(true).custom_flags(flags).open(from);
+    let file = match file {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        file => file?,
+    };
+    if !file.metadata()?.is_file() || to.exists() {
+        return Ok(false);
+    }
+    let home = env::home_dir().unwrap_or_default();
+    let text = that_say_why(&shortened(file)?, &home.to_string_lossy());
+    if text.is_empty() {
+        return Ok(false);
+    }
+    crate::data::private_folder(to.parent().unwrap_or(to))?;
+    let mut half = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(to.with_extension("new"))?;
+    half.write_all(text.as_bytes())?;
+    Ok(true)
+}
+
+/// The lines that can say why the run failed, each with what belongs to it.
+fn that_say_why(log: &str, home: &str) -> String {
+    let (mut kept, mut keep) = (String::new(), false);
+    for line in log.split_inclusive('\n') {
+        keep = line == LEFT_OUT || tool_log_says_why(line).unwrap_or(keep);
+        if keep {
+            kept.push_str(&without_addresses(&without_secrets(line)));
+        }
+    }
+    match home.trim_end_matches('/') {
+        "" => kept,
+        home => kept.replace(home, "~"),
+    }
+}
+
+/// Only whole lines, so that no half of an address or a secret is left. Of a longer line than
+/// these limits nothing stays.
+fn shortened(mut file: File) -> io::Result<String> {
+    let length = file.metadata()?.len();
+    let mut all = Vec::new();
+    if length <= (START + END) as u64 {
+        file.take((START + END) as u64).read_to_end(&mut all)?;
+        return Ok(String::from_utf8_lossy(&all).into_owned());
+    }
+    all.resize(START, 0);
+    file.read_exact(&mut all)?;
+    all.truncate(all.iter().rposition(|b| *b == b'\n').map_or(0, |at| at + 1));
+    all.extend(LEFT_OUT.as_bytes());
+    file.seek(SeekFrom::Start(length - END as u64))?;
+    let mut end = Vec::new();
+    file.take(END as u64).read_to_end(&mut end)?;
+    let whole = end
+        .iter()
+        .position(|b| *b == b'\n')
+        .map_or(end.len(), |at| at + 1);
+    all.extend(&end[whole..]);
+    Ok(String::from_utf8_lossy(&all).into_owned())
+}
+
+/// The tools write the address of the account that is signed in, also in links and in JSON.
+fn without_addresses(line: &str) -> String {
+    let in_name = |c: char| c.is_alphanumeric() || "._+-%'\\".contains(c);
+    let in_host = |c: char| c.is_alphanumeric() || ".-".contains(c);
+    let is_host = |host: &str| {
+        let mut ends = host.split('.').skip(1);
+        ends.any(|end| end.chars().take_while(|c| c.is_alphabetic()).count() > 1)
+    };
+    let (mut clean, mut done, mut at) = (String::with_capacity(line.len()), 0, 0);
+    while let Some(next) = line[at..].find(['@', '%', '\\']) {
+        let sign = at + next;
+        let signs = ["@", "%40", "\\u0040"];
+        let Some(long) = signs.iter().find(|one| line[sign..].starts_with(**one)) else {
+            at = sign + 1;
+            continue;
+        };
+        at = sign + long.len();
+        let host = &line[at..];
+        let host = &host[..host.find(|c| !in_host(c)).unwrap_or(host.len())];
+        if !is_host(host) {
+            continue;
+        }
+        let before = &line[done..sign];
+        let rest = before.trim_end_matches(in_name);
+        if rest.len() < before.len() {
+            clean.push_str(rest);
+            clean.push_str("[address]");
+            at += host.len();
+            done = at;
+        }
+    }
+    clean + &line[done..]
+}
+
+/// Takes out what follows `Bearer`, `token=`, `"api_key": ` and the like. After `Authorization:`
+/// and `Cookie:` nothing of the line stays.
+fn without_secrets(line: &str) -> String {
+    let in_word = |c: char| c.is_ascii_alphanumeric() || "_-".contains(c);
+    let (mut clean, mut rest) = (String::with_capacity(line.len()), line);
+    while let Some(start) = rest.find(in_word) {
+        let word = &rest[start..];
+        let word = &word[..word.find(|c| !in_word(c)).unwrap_or(word.len())];
+        let after = &rest[start + word.len()..];
+        let lower = word.to_ascii_lowercase();
+        let between = after.trim_start_matches([' ', '"', '\'', '\\', ':', '=']);
+        let between = &after[..after.len() - between.len()];
+        let is_given = between.contains([':', '=']) || (lower == "bearer" && between != "");
+        let upto = start + word.len();
+        if !is_given || !SECRET.iter().any(|end| lower.ends_with(end)) {
+            clean.push_str(&rest[..upto]);
+            rest = after;
+            continue;
+        }
+        let upto = upto + between.len();
+        clean.push_str(&rest[..upto]);
+        let value = &rest[upto..];
+        let end = if lower.ends_with("authorization") || lower.ends_with("cookie") {
+            value.find('\n')
+        } else if between.ends_with(['"', '\'']) {
+            value.find(['"', '\'', '\\', '\n'])
+        } else {
+            value.find(|c: char| c.is_whitespace() || "\"'\\&,;)}]".contains(c))
+        };
+        let end = end.unwrap_or(value.len());
+        if end > 0 {
+            clean.push_str("[secret]");
+        }
+        rest = &value[end..];
+    }
+    clean + rest
+}
+
+/// The logs in there with the phase and the number of their runs. Nothing else is ours to remove.
+fn logs(folder: &Path) -> Vec<(PathBuf, String, i64)> {
+    if !folder.exists() {
+        return vec![];
+    }
+    // The same look as before writing, so that a link leads nowhere.
+    if let Err(error) = crate::data::private_folder(folder) {
+        eprintln!("Old logs of tools stay: {error}");
+        return vec![];
+    }
+    let run_of = |log: &Path| {
+        let name = log.file_name()?.to_str()?;
+        let name = name.strip_suffix(".log").or(name.strip_suffix(".new"))?;
+        let (phase, number) = name.rsplit_once('-')?;
+        let is_phase = !phase.is_empty() && phase.chars().all(|c| c.is_ascii_alphanumeric());
+        is_phase.then_some((phase.to_owned(), number.parse().ok()?))
+    };
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    let entries = entries.map(|entry| entry.path());
+    entries
+        .filter_map(|log| run_of(&log).map(|(phase, number)| (log, phase, number)))
+        .collect()
+}
+
+/// A later worker of the phase ended well, so nobody needs to know why these did not.
+fn forget_older(folder: &Path, worker: &Worker) {
+    for (log, phase, number) in logs(folder) {
+        if phase == worker.phase && number < worker.generation {
+            forget(&log);
+        }
+    }
+}
+
+fn forget_since(folder: &Path, now: SystemTime) {
+    for (log, ..) in logs(folder) {
+        let written = fs::symlink_metadata(&log).and_then(|about| about.modified());
+        let age = written.ok().and_then(|at| now.duration_since(at).ok());
+        if age.is_some_and(|age| age >= KEPT) {
+            forget(&log);
+        }
+    }
+}
+
+fn forget(log: &Path) {
+    if let Err(error) = fs::remove_file(log) {
+        eprintln!("{} is still there: {error}", log.display());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    use super::*;
+
+    const PREFIX: &str = "E1223 13:09:27.030751  1 a.go:4] ";
+
+    #[test]
+    fn a_kept_log_is_short_and_private_and_a_link_is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("tool.log");
+        let (to, half) = (
+            dir.path().join("logs/p1-1.log"),
+            dir.path().join("logs/p1-1.new"),
+        );
+        assert!(!prepare(&from, &to).unwrap(), "the tool wrote none");
+        fs::write(&from, "I1223 13:09:27.030751  1 a.go:4] all is well\n").unwrap();
+        assert!(!prepare(&from, &to).unwrap(), "nothing says why");
+        let line = format!("{PREFIX}no answer for kim@example.com\n");
+        fs::write(
+            &from,
+            format!("{PREFIX}first\n{}last\n", line.repeat(20_000)),
+        )
+        .unwrap();
+        assert!(prepare(&from, &to).unwrap());
+        let kept = fs::read_to_string(&half).unwrap();
+        assert!(kept.len() <= START + END + 100, "{}", kept.len());
+        assert!(kept.contains("first\n") && kept.ends_with("last\n"));
+        assert!(kept.contains(LEFT_OUT) && !kept.contains("example.com"));
+        let rights = fs::metadata(&half).unwrap().permissions().mode();
+        assert_eq!(rights & 0o777, 0o600);
+        assert!(prepare(&from, &to).unwrap(), "again after a crash");
+        fs::rename(&half, &to).unwrap();
+        assert!(!prepare(&from, &to).unwrap(), "said once");
+
+        let link = dir.path().join("link");
+        symlink(&from, &link).unwrap();
+        assert!(prepare(&link, &dir.path().join("logs/p1-2.log")).is_err());
+    }
+
+    #[test]
+    fn only_lines_that_say_why_stay_and_name_no_account_or_secret() {
+        let clean = |line: &str| {
+            let log = format!("I1223 13:09:27.030751  1 b.go:7] left out\n too\n{PREFIX}{line}");
+            that_say_why(&log, "/Users/kim").replacen(PREFIX, "", 1)
+        };
+        for (line, kept) in [
+            ("email=kim.lee+a@mail.example.com, a", "email=[address], a"),
+            ("kim%40example.com_x", "[address]_x"),
+            ("kim\\u0040example.com2", "[address]"),
+            ("(kim@example.com.)", "([address])"),
+            ("openssl@3/x @a.bc go@1.22.3", "openssl@3/x @a.bc go@1.22.3"),
+            ("Bearer ab.c-1/2= x", "Bearer [secret] x"),
+            ("?access_token=ab%20c&x=1", "?access_token=[secret]&x=1"),
+            (
+                r#"{"apiKey": "a b", "x": "\"token\":\"c\""}"#,
+                r#"{"apiKey": "[secret]", "x": "\"token\":\"[secret]\""}"#,
+            ),
+            ("Authorization: Basic abc x", "Authorization: [secret]"),
+            ("loaded token, expiry=2026", "loaded token, expiry=2026"),
+            ("in /Users/kim/x\n  more", "in ~/x\n  more"),
+        ] {
+            assert_eq!(clean(line), kept);
+        }
+        // One look at each sign, however many there are.
+        clean(&"%40".repeat(170_000));
+        clean(&"token=".repeat(80_000));
+    }
+
+    #[test]
+    fn a_log_goes_after_a_week_or_when_a_later_worker_ends_well() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("logs");
+        crate::data::private_folder(&folder).unwrap();
+        let there = || {
+            let entries = fs::read_dir(&folder).unwrap();
+            let names = entries.map(|one| one.unwrap().file_name().into_string().unwrap());
+            let mut names: Vec<_> = names.collect();
+            names.sort();
+            names
+        };
+        for name in ["p1-1.log", "p1-2.new", "p1-4.log", "p11-1.log", "p1-1.txt"] {
+            fs::write(folder.join(name), "x").unwrap();
+        }
+        let worker = Worker {
+            space: "home".into(),
+            phase: "p1".into(),
+            generation: 3,
+        };
+        forget_older(&folder, &worker);
+        assert_eq!(there(), ["p1-1.txt", "p1-4.log", "p11-1.log"]);
+        let day = Duration::from_secs(24 * 60 * 60);
+        forget_since(&folder, SystemTime::now() + 6 * day);
+        assert_eq!(there().len(), 3);
+        let link = dir.path().join("link");
+        symlink(&folder, &link).unwrap();
+        forget_since(&link, SystemTime::now() + 7 * day);
+        assert_eq!(there().len(), 3, "a link leads nowhere");
+        forget_since(&folder, SystemTime::now() + 7 * day);
+        assert_eq!(there(), ["p1-1.txt"]);
+    }
+}

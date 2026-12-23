@@ -764,6 +764,7 @@ impl Orchard {
             .await?;
         }
         self.note_kept(worker).await?;
+        self.keep_tool_log(worker).await?;
         let used: [PathBuf; 3] = [
             self.places.scratch(worker),
             self.places.readable(worker),
