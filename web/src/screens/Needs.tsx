@@ -109,7 +109,7 @@ const COLUMNS = "lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,2.2fr)_7re
 
 /**
  * A table with its place first, because that gives the rest its context. Below a wide screen each row stacks.
- * A browser forgets that something is a table once it is laid out another way, so the roles say it again.
+ * Some browsers forget that something is a table once it is laid out another way, so the roles say it again.
  */
 function Things({ name, what, at, children }: { name: { "aria-label": string } | { "aria-labelledby": string }; what: string; at: string; children: ReactNode }) {
   return (
