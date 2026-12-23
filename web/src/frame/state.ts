@@ -1,0 +1,29 @@
+import type { InboxItem, TaskSummary } from "../api/types.ts";
+
+/** What the owner sees of a task at a glance. The first seven need them. */
+export type State = Exclude<InboxItem["kind"], "lead_answered">;
+
+/** What holds up work comes first, so a task that needs several things shows the most urgent one. */
+const NEEDS: State[] = ["question", "result", "stopped", "branch", "approve_design", "continue", "start"];
+
+/** The states that need nothing from the owner, in the order they are listed. */
+export const QUIET = ["working", "waiting", "done"] as const satisfies State[];
+export type Quiet = (typeof QUIET)[number];
+
+export const isQuiet = (state: State): state is Quiet => QUIET.includes(state as Quiet);
+
+/** What the Host says about each task. Only its inbox says that something needs the owner. */
+export function statesOf(tasks: TaskSummary[], inbox: InboxItem[]): Map<string, State> {
+  const needs = new Map<string, number>();
+  for (const { section, kind, taskId } of inbox) {
+    if (section !== "needs_you") continue;
+    const rank = NEEDS.indexOf(kind as State);
+    if (rank >= 0) needs.set(taskId, Math.min(rank, needs.get(taskId) ?? rank));
+  }
+  return new Map(tasks.map(({ id, phases }) => {
+    const rank = needs.get(id);
+    return [id, rank !== undefined ? NEEDS[rank]!
+      : phases.some((phase) => phase.status === "working") ? "working"
+      : phases.every((phase) => phase.status === "done") ? "done" : "waiting"];
+  }));
+}

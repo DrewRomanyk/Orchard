@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
-import { audit, expect, readWorkerLog, test } from "./orchard.ts";
+import { audit, expect, readWorkerLog, sidebar, test } from "./orchard.ts";
 
 // What the owner read is what gets sent. In every case here something changes between reading a
 // decision and finishing the tap.
@@ -782,14 +782,14 @@ test("signing out reaches every tab, and the next session starts empty", async (
   await orchard.open("projects/new");
   await page.getByLabel("Name", { exact: true }).fill("Private draft");
   const other = await page.context().newPage();
-  await other.goto(orchard.url);
+  await other.goto(`${orchard.url}#/settings`);
   await other.getByRole("button", { name: "Sign out" }).click();
   await expect(other.getByLabel("One-time code")).toBeVisible();
   await expect(page.getByLabel("One-time code")).toBeVisible();
   expect(await page.content()).not.toContain("Private draft");
   await other.goto(`${orchard.url}#code=${orchard.mock.code}`);
-  await expect(other.getByRole("navigation")).toBeVisible();
-  await expect(page.getByRole("navigation")).toBeVisible();
+  await expect(other.locator("#main")).toBeVisible();
+  await expect(page.locator("#main")).toBeVisible();
   await page.goto(`${orchard.url}#/projects/new`);
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
   await page.getByLabel("Name", { exact: true }).fill("Next");
@@ -851,7 +851,7 @@ test("a worker's words stay in their frame and are never the card's title", asyn
   await orchard.open("tasks/t-aside");
   await expect(page.getByRole("group", { name: "The Lead asks" }).getByRole("heading")).toHaveText("How long should set-aside edits be kept?");
   await orchard.open("");
-  await expect(page.getByRole("listitem").filter({ hasText: "Refuse late saves" })).toContainText("The worker says: “Your decision");
+  await expect(page.getByRole("main").getByRole("listitem").filter({ hasText: "Refuse late saves" })).toContainText("The worker says: “Your decision");
   expect(await page.getByText("Accepted by Drew").evaluate((el) => getComputedStyle(el).whiteSpace)).toBe("normal");
 });
 
@@ -899,8 +899,8 @@ test("not now and Back return to the same row and position", async ({ page, orch
 test("a new page starts at its top", async ({ page, orchard }) => {
   await orchard.open();
   await page.evaluate(() => scrollTo(0, 400));
-  await page.getByRole("link", { name: "Accounts" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Accounts");
+  await (await sidebar(page)).getByRole("link", { name: "Settings" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
   expect(await page.evaluate(() => scrollY)).toBe(0);
 });
 
@@ -935,6 +935,8 @@ test("on a phone the focus stays inside the inspector", async ({ page, orchard }
   test.skip(wide(), "The inspector covers nothing here.");
   await orchard.open("tasks/t-aside");
   await page.getByRole("article").getByRole("button", { name: "r2", exact: true }).click();
+  const bar = page.locator("header", { has: page.getByRole("button", { name: /^Open the sidebar/ }) });
+  await expect(bar).toHaveJSProperty("inert", true);
   const inside = () => page.evaluate(() => document.activeElement?.closest(".inspector") !== null && document.activeElement !== document.body);
   for (const key of ["Shift+Tab", "Tab"]) {
     for (let i = 0; i < 14; i++) {
@@ -944,6 +946,7 @@ test("on a phone the focus stays inside the inspector", async ({ page, orchard }
   }
   await page.keyboard.press("Escape");
   await expect(page.getByRole("complementary")).toHaveCount(0);
+  await expect(bar).toHaveJSProperty("inert", false);
 });
 
 test("the Inbox puts questions and results first, and keeps one task together", async ({ page, orchard }) => {
