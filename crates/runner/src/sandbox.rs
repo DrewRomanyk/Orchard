@@ -188,6 +188,8 @@ impl CheckRoom {
             ("LANG", LANGUAGE.into()),
             ("TMPDIR", text(&self.scratch)),
             ("CI", "true".into()),
+            // Without a home of its own, dotnet does not start.
+            ("DOTNET_CLI_HOME", text(&self.scratch)),
             ("GIT_CONFIG_GLOBAL", "/dev/null".into()),
             // Homebrew's git has its own in a closed folder, and stops when it cannot read them.
             ("GIT_CONFIG_NOSYSTEM", "1".into()),
@@ -200,6 +202,15 @@ impl CheckRoom {
             ("XDG_CONFIG_HOME", text(&self.output.join("config"))),
         ];
         list.extend(own.map(|(k, v)| (k.to_owned(), v)));
+        // These look in the owner's home folder instead of `XDG_CACHE_HOME`. It is closed.
+        let caches = [
+            ("BUN_INSTALL_CACHE_DIR", "bun"),
+            ("GOCACHE", "go-build"),
+            ("GOMODCACHE", "go/mod"),
+            ("NUGET_PACKAGES", "nuget"),
+        ];
+        let cache = self.output.join("cache");
+        list.extend(caches.map(|(key, name)| (key.to_owned(), text(&cache.join(name)))));
         list.extend(self.env.iter().cloned());
         list
     }

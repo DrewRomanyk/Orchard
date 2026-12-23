@@ -610,6 +610,30 @@ fn prepared_downloads_arrive_whole_every_time_and_stay_as_they_are() {
     );
 }
 
+/// They ignore `XDG_CACHE_HOME`, at least on macOS.
+#[test]
+fn bun_go_and_nuget_find_prepared_downloads_by_themselves() {
+    let room = Room::new();
+    let prepared = room.desk.root().join("prepared");
+    for (folder, variable) in [
+        ("bun", "BUN_INSTALL_CACHE_DIR"),
+        ("go-build", "GOCACHE"),
+        ("go/mod", "GOMODCACHE"),
+        ("nuget", "NUGET_PACKAGES"),
+    ] {
+        fs::create_dir_all(prepared.join(folder)).unwrap();
+        fs::write(prepared.join(folder).join("package"), folder).unwrap();
+        room.room.use_prepared(&prepared).unwrap();
+        let read = format!("cat \"${variable}/package\" && touch \"${variable}/new\"");
+        let output = room.run("/bin/sh", &["-c", &read]);
+        assert!(output.status.success(), "{variable}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), folder);
+    }
+    // The owner's downloads stay as they are, whatever a check does with its copy.
+    assert!(!prepared.join("bun/new").exists());
+    assert!(room.sh("touch \"$DOTNET_CLI_HOME/first-use\""));
+}
+
 /// The package comes from the downloads on this computer, which these tests needed as well.
 #[test]
 fn a_rust_project_uses_packages_downloaded_before() {
