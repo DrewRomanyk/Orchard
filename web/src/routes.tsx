@@ -1,4 +1,5 @@
-import { createRootRoute, createRoute, createRouter, type RouterHistory } from "@tanstack/react-router";
+import { useState } from "react";
+import { createRootRoute, createRoute, createRouter, RouterProvider, type RouterHistory } from "@tanstack/react-router";
 import { Shell } from "./app.tsx";
 import { AccountsPage } from "./screens/Accounts.tsx";
 import { InboxPage } from "./screens/Inbox.tsx";
@@ -7,7 +8,7 @@ import { PacksPage } from "./screens/Packs.tsx";
 import { NewProjectPage, ProjectPage, ProjectsPage } from "./screens/Projects.tsx";
 import { TaskPage } from "./screens/Task.tsx";
 import { Title } from "./ui/parts.tsx";
-import { NEEDS_YOU, readQuery, writeQuery } from "./ui/route.ts";
+import { follow, NEEDS_YOU, readQuery, writeQuery } from "./ui/route.ts";
 
 // Every address of the page. An address is a promise: people keep it in notes and in bookmarks. Do not
 // take one away.
@@ -50,7 +51,7 @@ const routes = root.addChildren([
   createRoute({ getParentRoute, path: "/packs", component: PacksPage }),
 ]);
 
-export const openRouter = (history: RouterHistory) => createRouter({
+const openRouter = (history: RouterHistory) => createRouter({
   routeTree: routes, history,
   // Every value in an address is text. The router would otherwise read `rev=3` as a number and write quotes.
   parseSearch: readQuery, stringifySearch: writeQuery,
@@ -62,6 +63,16 @@ declare module "@tanstack/react-router" {
   interface Register {
     router: ReturnType<typeof openRouter>;
   }
+}
+
+/** The pages of one session. A router keeps what it drew last, and none of that may show in the next session. */
+export function Pages({ history }: { history: RouterHistory }) {
+  const [router] = useState(() => {
+    const own = openRouter(history);
+    follow(own);
+    return own;
+  });
+  return <RouterProvider router={router} />;
 }
 
 function NotFound() {

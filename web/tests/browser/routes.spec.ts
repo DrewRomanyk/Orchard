@@ -131,3 +131,48 @@ test("opening another phase leaves the page where it is", async ({ page, orchard
   await expect(build).toHaveAttribute("aria-expanded", "true");
   expect(await page.evaluate(() => scrollY)).toBe(100);
 });
+
+test("a query before the # changes nothing", async ({ page, orchard }) => {
+  const start = `${orchard.url}?show=log`;
+  await page.goto(`${start}#code=${orchard.mock.code}`);
+  await expect(page.locator("h1")).toHaveText("8 things need you");
+  expect(page.url()).toBe(start);
+
+  const asked = new Set<string>();
+  page.on("request", (request) => { if (request.url().includes("/changes")) asked.add(request.url().slice(orchard.url.length - 1)); });
+  const changes = `${start}#/tasks/t-late?show=changes&of=a41f09c2be70`;
+  await page.goto(changes);
+  await expect(page.getByRole("complementary")).toContainText("crates/store/src/saves.rs");
+  expect([...asked]).toEqual(["/api/phases/t-late-build/changes?of=a41f09c2be70"]);
+  expect(page.url()).toBe(changes);
+
+  // A decision that is still on its way when the owner answers it ends where it should, and Back leads out again.
+  const question = `${start}#/tasks/t-aside?question=req-keep`;
+  await page.goto(question);
+  orchard.mock.slow = 300;
+  await page.getByRole("radio", { name: /For 30 days/ }).check();
+  await page.getByRole("button", { name: "Record for r2" }).click();
+  await expect(page.getByRole("article", { name: "How long should set-aside edits be kept?" })).toContainText("Your decision for r2");
+  await expect.poll(() => page.url()).toBe(`${start}#/tasks/t-aside?phase=t-aside-build&question=req-keep`);
+  await page.goBack();
+  await expect(page.getByRole("complementary")).toContainText("crates/store/src/saves.rs");
+  expect(page.url()).toBe(changes);
+});
+
+test("signing in opens the address that is asked for by then", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-late");
+  await expect(page.locator("h1")).toHaveText("Refuse late saves from a stopped worker");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.locator("h1")).toHaveText("Sign in with your one-time code");
+  await page.goto(`${orchard.url}#/projects/prj-orchard`);
+  await page.getByLabel("One-time code").fill(orchard.mock.code);
+  await page.keyboard.press("Enter");
+  await expect(page.locator("h1")).toHaveText("Orchard");
+  expect(page.url()).toBe(`${orchard.url}#/projects/prj-orchard`);
+
+  // The page still changes the address by itself in the new session.
+  await page.goto(`${orchard.url}#/tasks/t-pays`);
+  await page.getByRole("button", { name: /^Build/ }).click();
+  await expect(page.getByRole("button", { name: /^Build/ })).toHaveAttribute("aria-expanded", "true");
+  expect(page.url()).toContain("phase=t-pays-build");
+});
