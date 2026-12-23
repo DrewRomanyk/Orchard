@@ -76,6 +76,8 @@ pub(crate) struct Beforehand {
     pub by: String,
     pub at: i64,
     pub ended: Option<Ended>,
+    /// The account has a budget. The owner can take that back after the approval.
+    pub may_spend: bool,
     /// Those that had no worker yet, each with its position, in order.
     pub phases: Vec<(String, u32)>,
 }
@@ -285,6 +287,7 @@ pub(crate) async fn read(
 ) -> Result<BTreeMap<String, Beforehand>> {
     let rows = sqlx::query(
         "SELECT b.number, b.task, b.account, a.name, b.by, b.at, b.ended,
+        a.budget<>'not_set' AS may_spend,
         b.publication<>(SELECT max(n.number) FROM publications n
             WHERE n.space=b.space AND n.task=b.task)
         OR b.revision<>(SELECT max(r.number) FROM revisions r
@@ -328,6 +331,7 @@ pub(crate) async fn read(
             by: row.try_get("by")?,
             at: row.try_get("at")?,
             ended: ended(since),
+            may_spend: row.try_get("may_spend")?,
             phases,
         };
         all.insert(row.try_get("task")?, one);

@@ -8,14 +8,9 @@ use std::{
 };
 
 use orchard_core::Budget;
-use orchard_store::{AccountView, ByItself, Order, ToStart};
+use orchard_store::{AccountView, ByItself, Order, Tap, ToStart};
 
-use tokio::time::timeout;
-
-use super::{
-    Orchard, Reply, SPACE, lock,
-    merges::{PATIENCE, no_answer},
-};
+use super::{Orchard, Reply, SPACE, first::StartedBy, lock, owner::refused};
 use crate::types::*;
 
 /// A limit or a repository that comes back tells nobody.
@@ -71,47 +66,41 @@ impl Orchard {
     }
 
     async fn start_one(&self, one: &ToStart) -> Reply<()> {
-        let account = self.usable(&one.account).await?;
+        let account = self.account(&one.account).await?;
         if one.limited {
             let why = format!("{} has reached its limit for now.", account.name);
             return Err(Refusal::new(Problem::Blocked, why));
         }
-        let (view, position) = self.phase_in_task(&one.phase).await?;
-        self.look_before_start(&view).await?;
-        let base = match &view.phases[position].base {
-            Some(base) => base.clone(),
-            None => {
-                let project = self.project_view(&view.summary.project).await?;
-                let (orchard, name) = (self.clone(), project.name.clone());
-                // It goes on without us if it takes long.
-                let read = tokio::spawn(async move { orchard.read_head(&project).await });
-                let read = timeout(PATIENCE, read).await;
-                let read = read.map_err(|_| no_answer(&name))?;
-                read.map_err(|_| Refusal::new(Problem::Failed, "Orchard could not finish this."))??
-            }
-        };
+        may_spend(&account)?;
+        let by = StartedBy::Itself;
+        let head = self.look_before_first(&one.phase, &one.account, by).await?;
         let _turn = self.owner_turn.lock().await;
         if self.is_closing() {
             return Ok(());
         }
+        let ready = self.ready_to_start(&one.phase, &one.account, head).await?;
         let order = Order {
-            publication: view.summary.publication.as_ref().map_or(0, |p| p.number),
-            ..self.order(&account, 0, view.summary.plan.version)
+            publication: (ready.view.summary.publication.as_ref()).map_or(0, |p| p.number),
+            ..self.order(&ready.account, 0, ready.view.summary.plan.version)
         };
-        let handed = self.store.start_approved(SPACE, &one.phase, &base, order);
-        let handed = handed.await?.map_err(super::owner::refused)?;
-        self.launch(handed.worker, account.id);
+        let handed = (self.store).start_approved(SPACE, &one.phase, &ready.base, order);
+        let handed = handed.await?.map_err(refused)?;
+        self.launch(handed.worker, ready.account.id);
         Ok(())
     }
 
     /// What the owner's tap says about starting by itself, for the store.
     pub(super) async fn by_itself<'a>(
         &self,
+        tap: Tap<'_>,
         account: &'a str,
         phases: &'a [Id],
     ) -> Reply<ByItself<'a>> {
         let view = self.account(account).await?;
-        may_spend(&view)?;
+        // The same tap again only shows what it did.
+        if !self.store.was_made(tap).await? {
+            may_spend(&view)?;
+        }
         Ok(ByItself {
             account,
             phases,

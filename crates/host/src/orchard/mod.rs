@@ -11,6 +11,7 @@ mod bundles;
 mod checks;
 mod demo;
 mod fault;
+mod first;
 mod lead;
 mod merges;
 mod owner;
@@ -377,6 +378,8 @@ impl Orchard {
         // Whether an account can be used is not in the store.
         if blocking(move || orchard.tools.ask(&id, when, &at)).await? {
             self.everything_changed();
+            // The owner may have signed in again.
+            self.maybe_free.notify_one();
         }
         Ok(())
     }
@@ -393,6 +396,11 @@ impl Orchard {
         if self.tools.is_fresh(id) {
             return Ok(());
         }
+        self.ask_right_now(id).await
+    }
+
+    /// The same, but an answer from a moment ago is not enough.
+    async fn ask_right_now(&self, id: &str) -> Reply<()> {
         let called = Instant::now();
         self.ask_in_time(id).await;
         match self.tools.why_still_unsure(id, called) {

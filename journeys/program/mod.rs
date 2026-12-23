@@ -262,6 +262,20 @@ impl Drop for Orchard {
     }
 }
 
+/// A made-up `codex` that is signed in, and what changes how it answers.
+pub fn made_up_codex(place: &Place) -> impl Fn(&str) + use<> {
+    let tools = place.path("tools");
+    fs::create_dir(&tools).unwrap();
+    let codex = tools.join("codex");
+    let script = "#!/bin/sh\n[ \"$*\" = --version ] && exec echo codex 1.2.3\n\
+                  . \"$(dirname \"$0\")/says\"\n";
+    fs::write(&codex, script).unwrap();
+    fs::set_permissions(&codex, fs::Permissions::from_mode(0o755)).unwrap();
+    let says = move |line: &str| fs::write(tools.join("says"), line).unwrap();
+    says("echo Logged in using ChatGPT");
+    says
+}
+
 pub fn new_id() -> String {
     static LAST: AtomicU64 = AtomicU64::new(0);
     let own = std::process::id();

@@ -136,7 +136,8 @@ impl Tools {
                 name: "Claude Code",
                 kind: Plan::Claude,
                 reach: CLAUDE,
-                pays: "Your Claude plan, within its limits. It never starts by itself.",
+                pays: "Your Claude plan, within its limits. It starts by itself only where \
+                       you approved that beforehand.",
                 how: installed("claude", Arc::new(Claude::installed(path))),
                 asking: Mutex::default(),
                 answer: Mutex::default(),
@@ -153,8 +154,8 @@ impl Tools {
     /// Every tool to register: ID, name, plan and whether it may start by itself at first.
     pub fn all(&self) -> impl Iterator<Item = (&str, &str, Plan, bool)> {
         let known = self.known.iter();
-        // Decision 003: a Claude plan never starts by itself, and the others do by default once
-        // the owner sets a budget.
+        // Decision 003: only what the owner approved beforehand starts by itself on a Claude plan.
+        // The others do more by default, once the owner sets a budget.
         known.map(|tool| (tool.id, tool.name, tool.kind, tool.kind != Plan::Claude))
     }
 
@@ -198,6 +199,13 @@ impl Tools {
         self.is_sure(id, |asked| !old(asked))
     }
 
+    /// Why no worker can start, if the tool was asked a moment ago and was not ready.
+    pub fn just_said_no(&self, id: &str) -> Option<String> {
+        let asked = lock(&self.find(id)?.answer).asked?;
+        let why = self.why_not_start(id)?;
+        (!fault::answers_age() && asked.elapsed() < FRESH).then_some(why)
+    }
+
     /// Why no worker can start, right after the tool was asked at `called`. It can still be
     /// thinking, and then an older answer is not enough: the owner may have signed in another way
     /// since, which can cost money.
@@ -205,9 +213,11 @@ impl Tools {
         if self.is_sure(id, |asked| asked >= called) {
             return None;
         }
-        let name = self.find(id)?.name;
+        let tool = self.find(id)?;
+        let (name, silent) = (tool.name, lock(&tool.answer).asked.is_none());
         let slow = || format!("{name} is too slow at the moment. That can pass, so try again.");
-        Some(self.why_not_start(id).unwrap_or_else(slow))
+        let why = self.why_not_start(id).filter(|_| !silent);
+        Some(why.unwrap_or_else(slow))
     }
 
     fn is_sure(&self, id: &str, counts: impl FnOnce(Instant) -> bool) -> bool {

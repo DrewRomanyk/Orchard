@@ -16,7 +16,9 @@ use orchard_store::{
 use super::{
     Orchard, Reply, SPACE,
     accounts::Ask,
-    blocking, brief, bundles, fault, lock, nothing_here, places, plans,
+    blocking, brief, bundles, fault,
+    first::{StartedBy, told},
+    lock, nothing_here, places, plans,
     projects::{check_new, real_folder, repository_of},
     runner,
     runs::Why,
@@ -182,23 +184,13 @@ fn most_for(now: &str) -> usize {
     LONGEST_DESIGN.max(now.encode_utf16().count())
 }
 
-/// The commit the owner saw beside the button has to be where the work starts. `head` is where
-/// the base branch is now, for a first phase.
-fn same_base(view: &TaskView, position: usize, head: Option<String>, shown: &str) -> Reply<()> {
-    let base = view.phases[position].base.clone();
-    let now = base.or(head.filter(|_| position == 0));
-    match now {
-        Some(now) if now == shown => Ok(()),
-        Some(_) => Err(outdated("The commit this would start from has changed.")),
-        None => Err(refused(No::PhaseBlocked(Blocker::PreviousPhase))),
-    }
-}
-
 /// The results the owner saw have to be exactly those that the worker will be told about.
 fn same_earlier(view: &TaskView, position: usize, shown: &[Id]) -> Reply<()> {
-    let snapshot = brief::snapshot(view)?;
-    let told = brief::told_about(view, position, &snapshot).map(|(.., result)| &result.id);
-    if told.collect::<BTreeSet<_>>() == shown.iter().collect() {
+    same_results(&told(view, position)?, shown)
+}
+
+fn same_results(told: &BTreeSet<Id>, shown: &[Id]) -> Reply<()> {
+    if *told == shown.iter().cloned().collect() {
         return Ok(());
     }
     Err(outdated("An earlier phase has another result now."))
@@ -721,7 +713,7 @@ impl OwnerDesk for Orchard {
         let stops: Vec<_> = stops.map(|w| (w.phase_id, w.generation)).collect();
         let starts = match &approval.starts_itself {
             Some(starts) => Some(
-                self.by_itself(&starts.account_id, &starts.phase_ids)
+                self.by_itself(tap, &starts.account_id, &starts.phase_ids)
                     .await?,
             ),
             None => None,
@@ -748,13 +740,13 @@ impl OwnerDesk for Orchard {
 
     async fn start_by_itself(&self, owner: &str, task: &str, new: StartByItself) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &new.request_id);
         let shown = StartsByItself {
-            starts: self.by_itself(&new.account_id, &new.phase_ids).await?,
+            starts: self.by_itself(tap, &new.account_id, &new.phase_ids).await?,
             publication: new.publication,
             newest: new.newest,
             plan: new.plan,
         };
-        let tap = tap(owner, &new.request_id);
         did(self.store.start_by_itself(tap, task, shown).await?)?;
         self.changed();
         self.full_task(task).await
@@ -770,32 +762,27 @@ impl OwnerDesk for Orchard {
 
     async fn start(&self, owner: &str, phase: &str, start: Start) -> Reply<Task> {
         let tap = tap(owner, &start.request_id);
-        let (view, position) = self.phase_in_task(phase).await?;
-        // Before the base branch is read. If a merge is found that came after the page, the commit
-        // on it is an older one, and the comparison below says so.
-        if !self.store.was_made(tap).await? {
-            self.look_and_ask(&view, &start.account_id).await?;
-        }
-        // The base branch is read again, because work starts at the commit beside the button.
-        // That can take long, so no other tap waits for it.
-        let head = if view.phases[position].base.is_none() && !self.store.was_made(tap).await? {
-            let project = self.project_view(&view.summary.project).await?;
-            Some(self.read_head(&project).await?)
-        } else {
+        let head = if self.store.was_made(tap).await? {
             None
+        } else {
+            self.look_before_first(phase, &start.account_id, StartedBy::Tap)
+                .await?
         };
         let _turn = self.owner_turn.lock().await;
-        let (view, position) = self.phase_in_task(phase).await?;
-        let account = if self.store.was_made(tap).await? {
-            self.account(&start.account_id).await?
+        let (task, account) = if self.store.was_made(tap).await? {
+            let task = self.task_of(phase).await?;
+            (task, self.account(&start.account_id).await?)
         } else {
-            let account = self.usable(&start.account_id).await?;
+            let ready = self.ready_to_start(phase, &start.account_id, head).await?;
             if start.generation != 0 {
                 return Err(outdated("This phase has had a worker."));
             }
-            same_base(&view, position, head, &start.base_commit)?;
-            same_earlier(&view, position, &start.earlier)?;
-            account
+            // The owner saw both beside the button.
+            if ready.base != start.base_commit {
+                return Err(outdated("The commit this would start from has changed."));
+            }
+            same_results(&ready.earlier, &start.earlier)?;
+            (ready.view.summary.id, ready.account)
         };
         let order = self.order(&account, start.publication, start.plan);
         let waiting = messages(&start.waiting)?;
@@ -804,7 +791,7 @@ impl OwnerDesk for Orchard {
         if let Did::Now(handed) = did(done.await?)? {
             self.launch(handed.worker, account.id);
         }
-        self.full_task(&view.summary.id).await
+        self.full_task(&task).await
     }
 
     async fn resume(&self, owner: &str, phase: &str, resume: Continue) -> Reply<Task> {

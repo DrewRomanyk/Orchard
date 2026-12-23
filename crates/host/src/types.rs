@@ -648,14 +648,15 @@ sent! {
         name: String,
         kind: AccountKind,
         /// False with `why` when the tool is missing, signed out or at its usage limit. The
-        /// Host still takes a start at a limit if the owner taps it. No Lead starts by itself.
+        /// Host still takes a start at a limit if the owner taps it. Nothing starts by itself then.
         available: bool,
         /// Plain words shown before Start: what it can reach and who pays.
         reach: String,
         pays: String,
         /// Amounts come later. The owner can only choose "not_set" or "no_limit" in the MVP.
         budget: Budget,
-        /// "ask" means this account never starts by itself, not even as a Lead.
+        /// "ask" means that only what the owner approved beforehand starts by itself on this account.
+        /// No Lead does.
         starts: Starts,
         ;
         why: String,

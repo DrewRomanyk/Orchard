@@ -114,7 +114,8 @@ pub struct RunView {
     pub set_aside: Option<SetAside>,
     /// Nothing of it is running, as the Host confirmed.
     pub stopped: bool,
-    /// Orchard started it by itself, and not the owner. So far only a Lead can start that way.
+    /// Orchard started it by itself, and not the owner: a Lead, or a phase that the owner approved
+    /// beforehand.
     pub automatic: bool,
 }
 
