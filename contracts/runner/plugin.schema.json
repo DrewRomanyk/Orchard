@@ -6,8 +6,8 @@
   "required": ["format", "name", "version", "description", "command", "environment"],
   "properties": {
     "format": { "const": 1 },
-    "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
-    "version": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,4})(\\.(0|[1-9][0-9]{0,4})){2}$" },
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}(?![\\s\\S])" },
+    "version": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,4})(\\.(0|[1-9][0-9]{0,4})){2}(?![\\s\\S])" },
     "description": { "$ref": "#/$defs/text", "maxLength": 1024 },
     "command": {
       "description": "Program and arguments, never a shell string. ./name is a file in this folder.",
@@ -17,7 +17,7 @@
       "items": {
         "$ref": "#/$defs/text", "maxLength": 200,
         "if": { "pattern": "[/\\\\]" },
-        "then": { "pattern": "^\\./", "not": { "pattern": "(^|/)\\.\\.(/|$)" } }
+        "then": { "pattern": "^\\.(/(?!\\.{1,2}(/|(?![\\s\\S])))[^/\\\\]+)+(?![\\s\\S])" }
       }
     },
     "environment": {
@@ -25,7 +25,7 @@
       "type": "array",
       "maxItems": 16,
       "uniqueItems": true,
-      "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$", "not": { "const": "PATH" } }
+      "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}(?![\\s\\S])", "not": { "const": "PATH" } }
     }
   },
   "$defs": {

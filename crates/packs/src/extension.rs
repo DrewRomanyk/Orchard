@@ -152,8 +152,12 @@ pub(crate) fn check_command(command: &[String]) -> Checked {
     for part in command {
         check_line("a part of command", part, 200)?;
         let path = part.contains(['/', '\\']);
-        ensure(!path || part.starts_with("./"), || {
-            format!("command has the path {part:?}. Only files in this folder, written ./name")
+        let inside = part.strip_prefix("./").unwrap_or_default();
+        let plain = |step: &str| !matches!(step, "" | "." | "..") && !step.contains('\\');
+        ensure(!path || inside.split('/').all(plain), || {
+            format!(
+                "command has the path {part:?}. Only files that stay inside this folder, written ./name"
+            )
         })?;
     }
     Ok(())

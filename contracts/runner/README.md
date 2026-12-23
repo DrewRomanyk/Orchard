@@ -6,7 +6,7 @@ A runner starts agents for Orchard and says what it sees of them. Omnigent, T3 C
 
 ## The calls
 
-[Requests](request.schema.json) and [answers](answer.schema.json) are JSON, one per line, in the same order. Every call about a run carries `run`, an identity that Orchard never gives out twice, and `files`, a folder on Orchard's disk for the runner's own notes. A runner can die at any time, and a new one goes on from these two alone.
+[Requests](request.schema.json) and [answers](answer.schema.json) are JSON, one line each. Every call about a run carries `run`, an identity that Orchard never gives out twice, and `files`, a folder on Orchard's disk for the runner's own notes. A runner can die at any time, and a new one goes on from these two alone.
 
 | Call | Does | Answers | No answer means |
 |---|---|---|---|
@@ -64,13 +64,14 @@ A folder with a [runner.json](plugin.schema.json) names the program. [The fake's
 - **It ends with exit code 0.** Any other end is no answer, also after a line that reads well, because nobody knows what it still wanted to do. So is a second line, or one without its end.
 - **Its process group ends with the call.** Orchard kills what is left when the answer is there or the time is up. A plugin that starts something that has to go on, asks its product to do it.
 - **Nothing is inherited.** It gets `PATH` and the variables that `environment` names. The owner sees these names before it runs for the first time. It works in its own folder, not in the project's.
+- **No worker may write to the plugin's folder,** because whoever can change the program acts as the owner. Orchard looks before each start that its files are there and are no links. That is no protection against somebody who can write there.
 - **Standard error is for people.** Orchard shows the end of it when a call fails. Write no secrets there.
 
 ## Examples and cases
 
 [A whole run](example.json), [a lost start](lost-start.json), [missing lines](missed-lines.json), [a wait that looks idle](permission-looks-idle.json), [lost contact](lost-contact.json), [a start that is heard late](late-start.json) and [a turn that gets its name later](named-later.json). [refused.json](refused.json), [refused-stories.json](refused-stories.json) and [refused-lines.json](refused-lines.json) list what must be refused, by a schema or by the [rules](../../scripts/runner_rules.py) about how a line is written and fits the others. The sentences under `then` are not checked yet.
 
-[runner_cases.py](../../scripts/runner_cases.py) drives any runner as a separate program. What really happened comes from a [bench](fake/bench.py) beside it, never from the runner. The [fake](fake/runner.py) passes, also [with an honest limit](fake/limited.py). [Versions that each break one rule](fake/broken.py) must be caught.
+[runner_cases.py](../../scripts/runner_cases.py) drives any runner as Orchard does, with a new process for each call. What really happened comes from a [bench](fake/bench.py) beside it, never from the runner. The [fake](fake/runner.py) passes, also [with an honest limit](fake/limited.py). [Versions that each break one rule](fake/broken.py) must be caught.
 
 ```sh
 ORCHARD_RUNNER_BENCH=path/bench.py mise exec -- uv run --python 3.13.12 --locked scripts/check-contracts.py RunnerCases

@@ -509,7 +509,10 @@ fn a_runner_says_how_it_is_started_and_nothing_more() {
     for case in cases {
         copy(&fake, &copied);
         change(&copied, "runner.json", &case["change"]);
-        assert!(RunnerPlugin::load(&copied).is_err(), "{}", case["why"]);
+        let why = RunnerPlugin::load(&copied).unwrap_err().why;
+        let newer = case["change"]["format"] == 2;
+        assert_eq!(why == "format 2 is not supported, use 1", newer, "{why}");
+        assert!(!why.contains("Some("), "{why}");
     }
     copy(&fake, &copied);
     let loaded = load_runners(&[fake, copied.clone()]);
