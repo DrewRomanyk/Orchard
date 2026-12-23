@@ -82,6 +82,23 @@ class Cases(unittest.TestCase):
                 run.end()
                 self.stays_ended(run)
 
+    def test_a_run_that_t3_cut_off_is_over_only_when_t3_had_time_to_go_on(self):
+        run = self.run_of("works").begin()
+        run.bench.settle()
+        run.product().end()
+        file = run.product().home / "userdata/settings.json"
+        settings = json.loads(file.read_text())
+        never = {"continueThreadsAfterServerUpdate": False}
+        settings["projectSettingsOverrides"][run.notes()["project"]].update(never)
+        file.write_text(json.dumps(settings))
+        run.product().start()
+        until(lambda: "does not run" not in run.look().get("why", ""), 5, "its note")
+        self.assertIn("may still go on", run.look().get("why", ""))
+        self.assertFalse(run.thread()["thread"]["archived"])
+        self.assertEqual(run.until("over")["state"]["end"], {"is": "interrupted"})
+        self.assertEqual(run.bench.noted("goes on"), [])
+        self.stays_ended(run)
+
     def test_a_restart_before_the_agent_began_starts_it_once(self):
         run = self.run_of("works").begin()
         run.product().end()

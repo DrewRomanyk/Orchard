@@ -13,7 +13,7 @@ with (FOLDER / "agent.jsonl").open("a") as file:
 if role == "helps":
     (FOLDER / "helped").touch()
 END = time.monotonic() + 600
-while not (FOLDER / "relent").exists() and time.monotonic() < END:
+while FOLDER.exists() and not (FOLDER / "relent").exists() and time.monotonic() < END:
     if role == "hides":
         env = {"PATH": os.environ["PATH"], "T3CODE_THREAD_ID": thread[0]}
         subprocess.run([sys.executable, __file__, "helps", folder], env=env)
