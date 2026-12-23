@@ -84,6 +84,16 @@ export const requestWord: Record<HelpRequest["kind"], string> = {
   failure: "Something failed",
 };
 
+/** The same once it is answered or closed, so that nothing sounds as if it still waited. */
+export const askedWord: Record<HelpRequest["kind"], string> = {
+  clarification: "Asked what was meant",
+  decision: "Asked for a decision",
+  permission: "Asked for permission",
+  dependency: "Needed something else first",
+  environment: "Needed its setup fixed",
+  failure: "Something failed",
+};
+
 export const budgetWord: Record<Account["budget"], string> = {
   not_set: "No budget chosen",
   no_limit: "No limit, chosen by you",

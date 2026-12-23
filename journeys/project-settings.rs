@@ -208,6 +208,10 @@ fn a_trial_runs_once_alone_and_until_the_owner_stops_it() {
     let id = &slow["requestId"];
     orchard.tap(&path, &slow);
     assert_eq!(orchard.tap(&path, &slow).as_array().unwrap().len(), 1);
+    let mut changed = slow.clone();
+    changed["check"] = check("Slow", "true");
+    let (_, why) = orchard.refused(&path, &changed);
+    assert!(why.contains("already sent with something else"), "{why}");
     let mut other = settings.trial("main", check("Other", "true"));
     let (_, why) = orchard.refused(&path, &other);
     assert!(why.contains("Another command is being tried"), "{why}");

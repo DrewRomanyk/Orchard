@@ -3,6 +3,10 @@
     "available": true,
     "budget": "left",
     "id": "codex",
+    "kept": {
+      "at": "2026-12-21T22:20:00Z",
+      "why": "It is too slow."
+    },
     "kind": "stand_in",
     "name": "Codex",
     "pays": "Your plan",
@@ -13,6 +17,10 @@
     "available": true,
     "budget": "left",
     "id": "codex",
+    "kept": {
+      "at": "2026-12-21T22:20:00Z",
+      "why": "It is too slow."
+    },
     "kind": "codex",
     "name": "Codex",
     "pays": "Your plan",
@@ -23,6 +31,10 @@
     "available": true,
     "budget": "left",
     "id": "codex",
+    "kept": {
+      "at": "2026-12-21T22:20:00Z",
+      "why": "It is too slow."
+    },
     "kind": "antigravity",
     "name": "Codex",
     "pays": "Your plan",
@@ -33,6 +45,10 @@
     "available": true,
     "budget": "left",
     "id": "codex",
+    "kept": {
+      "at": "2026-12-21T22:20:00Z",
+      "why": "It is too slow."
+    },
     "kind": "claude",
     "name": "Codex",
     "pays": "Your plan",
@@ -98,5 +114,17 @@
     "reach": "Its worktree",
     "starts": "balanced",
     "why": "Usage limit reached until 09:30."
+  },
+  {
+    "asking": true,
+    "available": false,
+    "budget": "left",
+    "id": "codex",
+    "kind": "codex",
+    "name": "Codex",
+    "pays": "Your plan",
+    "reach": "Its worktree",
+    "starts": "ask",
+    "why": "Orchard is still asking this tool whether it is ready."
   }
 ]
