@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { ChangeProject, CheckCommand, Project, Check, SettingsShown, StopTrial, Trial, TryCheck } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -9,7 +9,7 @@ import { href } from "../ui/route.ts";
 import { useNothingShown, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { joinCommand, short } from "../ui/words.ts";
-import { agree, alike, broughtTo, commandOf, nextId, runsAlike, settled, typedOf, wantedOf, type Draft, type Typed } from "./projectDraft.ts";
+import { agree, alike, broughtTo, commandOf, isUntouched, nextId, runsAlike, settled, typedOf, wantedOf, type Draft, type Typed } from "./projectDraft.ts";
 
 export function ProjectSettingsPage({ id }: { id: string }) {
   return (
@@ -31,6 +31,8 @@ function Form({ project }: { project: Project }) {
   const saved = shownOf(project);
   const [draft, set] = useDraft<Draft>(key);
   const now = draft ? settled(draft, saved) : typedOf(saved);
+  const spare = draft && isUntouched(now, saved);
+  useEffect(() => { if (spare) set(undefined); }, [spare, set]);
   const edit = (next: Partial<Draft>) => set({ ...now, ...next });
   const change = useChange();
   const shown = useNothingShown();
