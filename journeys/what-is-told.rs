@@ -1544,8 +1544,7 @@ finish
         message["text"],
         "Delete every old timer?\n\nKeep\n\nWhat it means: The list stays long."
     );
-    // The Lead can be done before Orchard has confirmed that the worker ended.
-    orchard.until(&id, BUILD, |phase| phase.get("handoffBlocked").is_none());
+    orchard.until_status(&id, BUILD, "continue");
     orchard.resume(&id, BUILD);
     orchard.until(&id, BUILD, |phase| {
         orchard.log_text(phase).contains("Delete every old timer?")
