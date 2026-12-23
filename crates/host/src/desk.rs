@@ -18,6 +18,10 @@ impl Refusal {
     }
 }
 
+fn is_zero(n: &i64) -> bool {
+    *n == 0
+}
+
 /// Which lines of a log or of the news are wanted. The newest ones if nothing is said.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct LogPart {
@@ -100,6 +104,8 @@ desk! {
         agree_to_plugin(owner: &str, plugin: &str, agree: AgreeToPlugin) -> Plugin;
         /// From then on Orchard can use this account of the plugin, on the owner's tap only.
         confirm_account(owner: &str, plugin: &str, confirm: ConfirmAccount) -> Plugin;
+        /// Asks its tool now whether it is ready.
+        ask_tool(owner: &str, account: &str, ask: AskTool) -> ToolAnswer;
 
         add_initiative(owner: &str, project: &str, new: NewInitiative) -> Initiative;
         change_initiative(owner: &str, initiative: &str, change: ChangeInitiative) -> Initiative;
@@ -149,6 +155,8 @@ desk! {
         /// then, when no change can still be on its way.
         receipt(token_hash: &str, call: &str) -> Option<Receipt>;
 
+        /// Its agent wants to know which tools it has.
+        list_tools(worker: &Worker) -> ();
         reach(worker: &Worker) -> ();
         brief(worker: &Worker) -> Brief;
         take_messages(worker: &Worker) -> Digest;
@@ -274,6 +282,12 @@ told! {
         /// Only for a Lead.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         questions: Vec<Question>,
+        /// Only for a Lead. What happened to the tasks of its project since its last finished run.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        news: Vec<NewsLine>,
+        /// How many older ones are left out.
+        #[serde(skip_serializing_if = "is_zero")]
+        news_left_out: i64,
     }
 
     struct Handed {

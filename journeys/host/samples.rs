@@ -522,12 +522,20 @@ pub fn inbox_item(section: Section, kind: InboxKind, full: bool) -> InboxItem {
     }
 }
 
+pub fn kept_answer() -> KeptAnswer {
+    KeptAnswer {
+        at: s(AT),
+        why: s("It is too slow."),
+    }
+}
+
 pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: bool) -> Account {
     Account {
         id: s("codex"),
         name: s("Codex"),
         kind,
         available,
+        asking: None,
         reach: s("Its worktree"),
         pays: s("Your plan"),
         budget,
@@ -537,6 +545,16 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
             until: s("2026-12-27T09:30:00Z"),
             guessed: false,
         }),
+        kept: available.then(kept_answer),
+        needs_restart: None,
+    }
+}
+
+pub fn tool_answer() -> ToolAnswer {
+    ToolAnswer {
+        account: an_account(),
+        at: s("2026-12-23T10:18:00Z"),
+        answered: true,
     }
 }
 
@@ -663,6 +681,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "ConfirmAccount",
             json!({"requestId": "1", "theirs": "codex-abc", "shown": "f1"}),
         ),
+        ("AskTool", json!({"requestId": "1"})),
         (
             "SetBudget",
             json!({"requestId": "1", "budget": "no_limit", "was": "left"}),

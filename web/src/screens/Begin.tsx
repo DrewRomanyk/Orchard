@@ -1,13 +1,18 @@
 import { useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Continue, Phase, Start, Task } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
+import { cardVariants } from "../components/card.tsx";
+import { Choice, Choices, Tick } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Quote, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useSeenEnd } from "../ui/use.ts";
 import { accountName, count, howItEnded, list, messageWord, short } from "../ui/words.ts";
-import { accountsChanged, approved, designChanged, instructions, terms } from "./facts.ts";
+import { AskAgain, askingFirst, Kept } from "./AskAgain.tsx";
+import { accountsChanged, approved, designChanged, instructions, notReady, terms } from "./facts.ts";
+import { Limit } from "./Limit.tsx";
 import { logOf } from "./Log.tsx";
 import type { TaskView } from "./Task.tsx";
 
@@ -28,7 +33,7 @@ function earlierChanged(was: HandedOn, now: HandedOn): string {
 function what(account: Account | undefined, task: Task, phase?: Phase): [string, ReactNode][] {
   const { publication } = task.design;
   return [
-    ...(phase?.earlier.length ? [["Is told about", <ul className="plain">{handedOn(task, phase).map((r) => (
+    ...(phase?.earlier.length ? [["Is told about", <ul className="list-none">{handedOn(task, phase).map((r) => (
       <li key={r.id}>The result of <Inert text={r.from} />, accepted <When at={r.at} /></li>
     ))}</ul>]] as [string, ReactNode][] : []),
     ...(phase && !phase.run && phase.baseCommit ? [["Starts at", <>Commit <code>{short(phase.baseCommit)}</code></>]] as [string, ReactNode][] : []),
@@ -40,9 +45,9 @@ function what(account: Account | undefined, task: Task, phase?: Phase): [string,
 /** The messages that a phase's worker has not dealt with yet. */
 export function Waiting({ phase, title }: { phase: Phase; title: string }) {
   return phase.waiting.length > 0 && (
-    <section className="waiting">
-      <h4>{title}</h4>
-      <ul className="plain">
+    <section className="grid grid-cols-[minmax(0,1fr)] gap-1 font-sans text-base">
+      <h4 className="font-semibold">{title}</h4>
+      <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-1">
         {phase.waiting.map((m) => <li key={m.id}><b>{messageWord[m.kind]}:</b> <Quote text={m.text} /></li>)}
       </ul>
     </section>
@@ -53,9 +58,9 @@ export function Waiting({ phase, title }: { phase: Phase; title: string }) {
 export function Plan({ task }: { task: Task }) {
   const { flag, waits } = task.plan;
   return (flag !== undefined || waits.length > 0) && (
-    <section className="waiting">
-      <h4>What the plan says</h4>
-      <ul className="plain">
+    <section className="grid grid-cols-[minmax(0,1fr)] gap-1 font-sans text-base">
+      <h4 className="font-semibold">What the plan says</h4>
+      <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-1">
         {flag !== undefined && <li>It ships behind the flag <code><Inert text={flag} /></code>.</li>}
         {waits.map((w, i) => (
           <li key={i}>{w.says === undefined ? "One thing that it waited for is there." : <Inert text={w.says} />}{w.why && <> <Quote text={w.why} /></>}</li>
@@ -94,7 +99,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     earlier: earlierChanged,
     needsReview: "whether you have to look at its log",
     waiting: "what the next worker is told",
-    accounts: accountsChanged,
+    accounts: (was, now) => accountsChanged(was, now, chosen ?? ""),
   });
   const [reviewed, setReviewed] = useConfirmed(shown);
   const account = accounts?.find((a) => a.id === chosen);
@@ -105,15 +110,18 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     phase.handoffBlocked ? "Not possible yet. The reason is above."
     : !task.design.publication ? "Approve the design first."
     : !phase.baseCommit ? "Off until it is known which commit this starts at."
-    : !account ? "Choose an account first."
-    : !account.available ? "This account is not available."
+    : !account ? "Choose an agent first."
+    : notReady(account) ? notReady(account)
     : account.budget === "spent" ? "This account’s budget is used up."
     : last && phase.needsReview && !reviewed ? "First confirm that you looked at the last worker’s log."
     : undefined;
 
+  // It waits for the owner only if they can do something about it here.
+  const tone = task.design.publication && !phase.handoffBlocked ? "needs" : "calm";
+
   return (
-    <section className="panel" aria-label={`${verb} ${phase.name}`}>
-      <h4>{last ? "Continue with a new worker" : "Start a worker"}</h4>
+    <section className={cardVariants({ tone })} aria-label={`${verb} ${phase.name}`}>
+      <h4 className="text-lg font-semibold">{verb} <Inert text={phase.name} /></h4>
       {phase.handoffBlocked && <p className="note"><Inert text={phase.handoffBlocked} /></p>}
       {last && (
         <>
@@ -141,44 +149,46 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
         </>
       )}
       <Waiting phase={phase} title="The next worker gets this first" />
-      <fieldset>
-        <legend>Account</legend>
-        {!accounts ? <p className="quiet">The accounts have not loaded.</p> : (
-          <ul className="plain options">
-            {accounts.map((a) => (
-              <li key={a.id}><label>
-                <input type="radio" name={`account ${phase.id}`} checked={a.id === chosen} disabled={!a.available} onChange={() => setChosen(a.id)} />
-                <span><b><Inert text={a.name} /></b><small>{a.available && "Who pays: "}<Inert text={a.available ? a.pays : (a.why ?? "Not available")} /></small></span>
-              </label></li>
-            ))}
-          </ul>
-        )}
-        {accounts?.length === 0 && <p className="quiet">No account found. Look at <a href={href(["accounts"])}>Accounts</a>.</p>}
-      </fieldset>
-      <Facts rows={what(account, task, phase)} />
       {last && phase.needsReview && (
-        <div className="review">
+        <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2 border-y border-border py-3">
           <p>The last worker may have used your own logins, and Orchard cannot see everything it did there. Read its log before you go on.</p>
-          <button type="button" className="btn plain" onClick={() => view.show("log")}>Open its log</button>
-          <label className="tick">
-            <input type="checkbox" checked={reviewed} disabled={!seen || shown.changed.length > 0} onChange={(e) => setReviewed(e.target.checked)} />
-            <span>I looked at what the last worker did</span>
-          </label>
-          {!seen && <p className="hint">Open its log and go to the end first.</p>}
+          <Button variant="outline" onClick={() => view.show("log")}>Open its log</Button>
+          <Tick checked={reviewed} disabled={!seen || shown.changed.length > 0} onTick={setReviewed}>I looked at what the last worker did</Tick>
+          {!seen && <p className="text-sm text-muted-foreground">Open its log and go to the end first.</p>}
         </div>
       )}
+      <fieldset>
+        <legend className="font-semibold">Which agent {last ? "goes on with it" : "does it"}?</legend>
+        {!accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p>
+          : accounts.length === 0 ? <p className="text-muted-foreground">No agent tool was found. Look at <a href={href(["accounts"])}>Accounts</a>.</p> : (
+          <Choices>
+            {accounts.map((a) => (
+              <Choice key={a.id} group={`account ${phase.id}`} checked={a.id === chosen} disabled={notReady(a) !== undefined} onChoose={() => setChosen(a.id)} title={<Inert text={a.name} />}>
+                {a.available && "Who pays: "}<Inert text={a.available ? a.pays : (a.why ?? "Not available")} />
+              </Choice>
+            ))}
+          </Choices>
+        )}
+      </fieldset>
+      {/* Nobody knows yet whether these are ready, so asking can help. One that is signed out needs more than that. */}
+      {accounts?.map((a) => <AskAgain key={a.id} account={a} useful={Boolean(a.asking) && !a.needsRestart} />)}
+      <Facts rows={what(account, task, phase)} />
       <Plan task={task} />
-      <Act look="go" change={change} shown={shown} off={off} onAct={(was) => {
+      {account && <p className="text-muted-foreground">{last ? "A new agent" : "An agent"} starts as soon as you tap. It works until it has a result, needs an answer or you stop it.</p>}
+      {account && <Limit account={account} />}
+      {account && <Kept account={account} />}
+      <Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === chosen);
         if (!was.design || !was.base || !on) return;
         const start = { accountId: on.id, publication: was.design.number, plan: was.plan, generation: was.worker?.generation ?? 0, baseCommit: was.base, earlier: was.earlier.map((r) => r.id), waiting: was.waiting.map((m) => m.id) };
-        const then = { say: `${phase.name} is working on ${on.name}`, shows: paths.read.task(task.id), focus: `phase-${phase.id}` };
+        const then = { say: `${on.name} is working on ${phase.name}`, shows: paths.read.task(task.id), focus: `phase-${phase.id}` };
         if (!was.worker) return void change.send<Task, Start>(paths.phase(phase.id) + "/start", start, then);
         void change.send<Task, Continue>(paths.phase(phase.id) + "/continue", {
           ...start, reviewed, save: was.save?.number ?? 0, ...(was.aside ? { setAside: was.aside.ref } : {}),
         }, then);
       }}>
-        {verb}{account ? <> on <Inert text={account.name} /></> : null}
+        {/* The way will stand behind it: "Start with Claude Code, through T3 Code". */}
+        <span>{account?.limit ? "Try anyway" : verb}{account && <> with <Inert text={account.name} /></>}</span>
       </Act>
     </section>
   );
@@ -190,13 +200,13 @@ export function Stop({ phase, view }: { phase: Phase; view: TaskView }) {
   const run = phase.run!;
   const account = accounts?.find((a) => a.id === run.accountId);
   return (
-    <section className="panel" aria-label={`Worker of ${phase.name}`}>
-      <h4><span className="live">Working</span> on <Inert text={accountName(accounts, run.accountId)} /> since <When at={run.startedAt} /></h4>
+    <section className={cardVariants()} aria-label={`Worker of ${phase.name}`}>
+      <h4 className="text-lg font-semibold"><span className="text-working">Working:</span> <Inert text={accountName(accounts, run.accountId)} />, since <When at={run.startedAt} /></h4>
       <Facts rows={what(account, task).map((row, i) => i === 0 && run.publication !== task.design.publication?.number
         ? ["Works from", `Design r${run.revision}, an earlier approval`] : row)} />
       {asked
         ? <StopNow phase={phase} task={task} cancel={() => { setAsked(false); focusOn(`phase-${phase.id}`); }} />
-        : <button type="button" className="btn plain" onClick={() => { setAsked(true); focusOn(`stop-${phase.id}`); }}>Stop this worker</button>}
+        : <Button variant="outline" className="justify-self-start" onClick={() => { setAsked(true); focusOn(`stop-${phase.id}`); }}>Stop this worker</Button>}
     </section>
   );
 }
@@ -210,7 +220,7 @@ function StopNow({ phase, task, cancel }: { phase: Phase; task: Task; cancel: ()
     { run: "which worker this is", saved: "what is saved" },
   );
   return (
-    <div className="confirm">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border pt-3">
       <p id={`stop-${phase.id}`} tabIndex={-1}>
         Stop it now? {phase.save
           ? "Everything up to its last save is kept. Anything newer is set aside as unfinished."
@@ -220,7 +230,7 @@ function StopNow({ phase, task, cancel }: { phase: Phase; task: Task; cancel: ()
         <Act look="stop" change={change} shown={shown} onAct={(was) => void change.send(paths.phase(phase.id) + "/stop", { generation: was.run.generation }, {
           say: `${phase.name} was stopped`, shows: paths.read.task(task.id), focus: `phase-${phase.id}`,
         })}>Stop now</Act>
-        <button type="button" className="btn plain" onClick={cancel}>Keep working</button>
+        <Button variant="outline" onClick={cancel}>Keep working</Button>
       </div>
     </div>
   );

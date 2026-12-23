@@ -273,6 +273,7 @@ impl Orchard {
         };
         let mut tail = Tail {
             after: run.after.clone(),
+            // After a restart a gap can be said twice. That is harmless.
             gap: Missing::Nothing,
             stored: 0,
             is_full: false,
@@ -337,6 +338,7 @@ impl Orchard {
     ) -> Reply<bool> {
         let end = Instant::now() + LAST_LINES;
         let mut whole = false;
+        let mut rest = vec![];
         while !whole && !tail.is_full && Instant::now() < end {
             let Some(plugin) = self.plugins.get(plugin) else {
                 break;
@@ -369,11 +371,13 @@ impl Orchard {
                 .collect();
             let lines: Vec<_> = lines.iter().map(|(kind, text)| (*kind, &**text)).collect();
             let size = lines.iter().map(|(_, text)| text.len()).sum::<usize>();
+            let gap = tail.is_news(seen.missing);
             if tail.stored + size > MOST_LAST_LINES {
                 tail.is_full = true;
+                // Its lines are refused, but not what it says about others.
+                rest.extend(gap);
                 break;
             }
-            let gap = tail.is_news(seen.missing);
             let place = tail.after.as_deref();
             let stored = self
                 .store
@@ -391,15 +395,15 @@ impl Orchard {
             // The plugin keeps some lines until it is asked for what comes after them.
             whole = seen.last && lines.is_empty();
         }
-        let rest = match whole {
+        rest.extend(match whole {
             true => None,
             false if tail.is_full => {
                 Some("This run left more lines than Orchard stores. The last ones are missing.")
             }
             false => Some("The last lines of this run may be missing."),
-        };
-        let rest = rest.map(|line| (LogKind::Problem, line));
-        self.write_down(worker, rest.as_slice()).await;
+        });
+        let rest: Vec<_> = rest.iter().map(|line| (LogKind::Problem, *line)).collect();
+        self.write_down(worker, &rest).await;
         Ok(true)
     }
 

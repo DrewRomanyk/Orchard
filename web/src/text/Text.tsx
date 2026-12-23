@@ -24,8 +24,8 @@ export function OneLine({ text, className }: { text: string; className?: string 
 export function Said({ by, children }: { by: string; children: ReactNode }) {
   const id = useId();
   return (
-    <div className="framed" role="group" aria-labelledby={id}>
-      <p className="by" id={id}>{by}</p>
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5 border-l-3 border-input py-0.5 pl-3.5 [&_ul]:pl-4.5" role="group" aria-labelledby={id}>
+      <p className="text-sm font-semibold text-muted-foreground" id={id}>{by}</p>
       {children}
     </div>
   );

@@ -141,7 +141,21 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     accounts.extend(all(Budget::ALL, |b| {
         account(codex, b, Starts::Balanced, false)
     }));
+    accounts.push(Account {
+        asking: Some(true),
+        limit: None,
+        why: Some("Orchard is still asking this tool whether it is ready.".into()),
+        ..account(codex, Budget::Left, Starts::Ask, false)
+    });
+    accounts.push(Account {
+        needs_restart: Some(true),
+        limit: None,
+        why: Some("Codex was not found.".into()),
+        ..account(codex, Budget::Left, Starts::Ask, false)
+    });
     add("Account", accounts.iter().map(json).collect());
+    add("ToolAnswer", vec![json(&tool_answer())]);
+    add("KeptAnswer", vec![json(&kept_answer())]);
     add(
         "Pack",
         all(PackFrom::ALL, |from| json(&Pack { from, ..pack() })),
@@ -352,6 +366,7 @@ fn the_host_reads_what_the_client_sends() {
             "AgreeToPlugin" => reads::<AgreeToPlugin>(name, &body, required),
             "ConfirmAccount" => reads::<ConfirmAccount>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),
+            "AskTool" => reads::<AskTool>(name, &body, required),
             "SeenInitiative" => reads::<SeenInitiative>(name, &body, required),
             "SeenTask" => reads::<SeenTask>(name, &body, required),
             "NewInitiative" => reads::<NewInitiative>(name, &body, required),

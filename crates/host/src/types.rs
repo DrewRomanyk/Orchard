@@ -637,8 +637,31 @@ sent! {
         starts: Starts,
         ;
         why: String,
-/// Present if only its usage limit is in the way, so the owner may try anyway.
+        /// True while the tool has not said anything definite yet. Until then nothing is known about it.
+        asking: bool,
+        /// Present if the tool was slow or failed when Orchard asked it again. `available` is then
+        /// from an older answer, and a start asks the tool once more.
+        kept: KeptAnswer,
+        /// Present if only its usage limit is in the way, so the owner may try anyway.
         limit: UsageLimit,
+        /// True if asking the tool again cannot help before Orchard was started again. `why` says
+        /// what to do.
+        needs_restart: bool,
+    }
+
+    /// What came of asking a tool now.
+    struct ToolAnswer {
+        account: Account,
+        at: String,
+        /// If not, the tool is still thinking. Orchard goes on waiting, and `account` is from before.
+        answered: bool,
+    }
+
+    struct KeptAnswer {
+        /// When the tool said last that it can be used.
+        at: String,
+        /// What went wrong since then.
+        why: String,
     }
 
     struct UsageLimit {
@@ -1214,6 +1237,9 @@ received! {
     }
 
     struct Take { request_id: RequestId, version: i64, }
+
+    /// Changes nothing, so there is nothing to compare.
+    struct AskTool { request_id: RequestId, }
 
     struct AskLead {
         request_id: RequestId,

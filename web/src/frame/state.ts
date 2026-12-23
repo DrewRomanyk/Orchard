@@ -1,4 +1,5 @@
 import type { InboxItem, TaskSummary } from "../api/types.ts";
+import { list, phaseWord, stateWord } from "../ui/words.ts";
 
 /** What the owner sees of a task at a glance. The first seven need them. */
 export type State = Exclude<InboxItem["kind"], "lead_answered">;
@@ -30,3 +31,19 @@ export function statesOf(tasks: TaskSummary[], inbox: InboxItem[]): Map<string, 
       : phases.every((phase) => phase.status === "done") ? "done" : "waiting"];
   }));
 }
+
+/** What a task is at, in words, and which phase that is about. `about` is what the inbox says of this task. */
+export function inWords(task: TaskSummary, state: State, about: InboxItem[]): string {
+  if (state === "waiting" && about.some((item) => item.kind === "question")) return "The Lead is looking at a question";
+  const inside = state === "working" ? task.phases.filter((phase) => phase.status === "working")
+    : isQuiet(state) ? [] : task.phases.filter((phase) => about.some((item) => item.section === "needs_you" && item.kind === state && item.phaseId === phase.id));
+  const word = state === "branch" || !inside[0] ? stateWord[state] : phaseWord[inside[0].status];
+  return inside.length ? `${list(inside.map((phase) => phase.name))}: ${word.toLowerCase()}` : word;
+}
+
+/** The phases that the inbox says need the owner. */
+export const needing = (about: InboxItem[]): Set<string | undefined> => new Set(about.filter((item) => item.section === "needs_you").map((item) => item.phaseId));
+
+/** The color of a phase's piece in a row of phases. Whoever uses it also writes the word. */
+export const phaseColor = ({ id, status }: TaskSummary["phases"][number], needs: Set<string | undefined>): string =>
+  (needs.has(id) ? "bg-needs-mark" : status === "done" ? "bg-done" : status === "working" ? "bg-working" : "bg-border");

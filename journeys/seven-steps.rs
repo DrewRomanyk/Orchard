@@ -395,6 +395,226 @@ fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
     assert!(!repo.exists(), "it leaves nothing behind");
 }
 
+/// A made-up `codex` that is signed in, and what changes how it answers.
+fn made_up_codex(place: &Place) -> impl Fn(&str) + use<> {
+    let tools = place.path("tools");
+    std::fs::create_dir(&tools).unwrap();
+    let codex = tools.join("codex");
+    let script = "#!/bin/sh\ntouch \"$(dirname \"$0\")/ran\"\n[ \"$*\" = --version ] && exec echo codex 1.2.3\n\
+                  . \"$(dirname \"$0\")/says\"\n";
+    std::fs::write(&codex, script).unwrap();
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let says = move |line: &str| std::fs::write(tools.join("says"), line).unwrap();
+    says("echo Logged in using ChatGPT");
+    says
+}
+
+/// The commands of some tools may write to temporary folders, so a worker could leave something in
+/// Orchard's own folder there.
+#[test]
+fn no_tool_ever_runs_while_the_data_is_in_a_temporary_folder() {
+    let shared = tempfile::tempdir_in("/tmp").unwrap();
+    for (place, may) in [
+        (Place::new(), false),
+        (Place::at(shared), false),
+        (Place::lasting(), true),
+    ] {
+        let _says = made_up_codex(&place);
+        let orchard = Orchard::start(&place);
+        let began = Instant::now();
+        let account = loop {
+            let accounts = orchard.get("/api/accounts");
+            let mut accounts = accounts.as_array().unwrap().iter();
+            let account = accounts.find(|a| a["id"] == "codex").unwrap().clone();
+            if account["asking"] != true {
+                break account;
+            }
+            assert!(began.elapsed().as_secs() < 60, "{account}");
+            sleep(Duration::from_millis(100));
+        };
+        assert_eq!(account["available"], may, "{account}");
+        let why = account["why"].as_str().unwrap_or_default();
+        assert_eq!(why.contains("temporary folder"), !may, "{why}");
+        assert!(orchard.stop().success());
+        assert_eq!(place.path("tools/ran").exists(), may);
+    }
+}
+
+/// The owner can sign in with a key at any time, which costs money. So whatever starts a worker
+/// asks the tool again if its good answer is not from a moment ago.
+#[test]
+fn nothing_starts_on_an_old_answer_of_a_tool() {
+    let place = Place::lasting();
+    let says = made_up_codex(&place);
+    place.script(
+        "implement",
+        r#"
+call request_help {"kind": "clarification", "goal": "Test it", "situation": "One file.", "ask": "Where do the cases go?", "blocking": true, "safeDefault": "Wait."}
+finish
+"#,
+    );
+    let orchard = Orchard::start_with_old_answers(&place);
+    let switch = || {
+        says("echo Logged in using ChatGPT");
+        let answer = orchard.tap("/api/accounts/codex/ask", &json!({}));
+        assert_eq!(answer["account"]["available"], true, "{answer}");
+        says("echo Logged in using an API key");
+    };
+    let refused = |(path, mut body): (String, Value)| {
+        switch();
+        body["accountId"] = "codex".into();
+        let (status, said) = orchard.refused(&path, &body);
+        assert_eq!(status, 422, "{path}: {said}");
+        assert_eq!(said, "Codex is not signed in with ChatGPT.", "{path}");
+    };
+    let project = orchard.add_project(&place);
+    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    orchard.tap("/api/accounts/codex/budget", &budget);
+    let lead = json!({ "accountId": "codex", "startsItself": true });
+    orchard.tap(&format!("/api/projects/{project}/lead"), &lead);
+    let task = orchard.add_task(&project, "Quiet hours");
+    refused(start(&orchard.task(&task), "Implement"));
+
+    // A Lead that wakes up by itself. The question goes to the owner instead.
+    switch();
+    orchard.start_phase(&task, "Implement");
+    let began = Instant::now();
+    let question = loop {
+        let now = orchard.task(&task);
+        if now["requests"][0]["with"] == "owner" {
+            break now["requests"][0].clone();
+        }
+        assert!(began.elapsed().as_secs() < 60, "{:#}", now["requests"]);
+        sleep(Duration::from_millis(100));
+    };
+    let lead = || orchard.get("/api/projects")[0]["lead"].clone();
+    assert_eq!(lead()["run"], Value::Null);
+
+    let ask = json!({
+        "version": question["version"], "generation": 0, "working": false, "waiting": [],
+        "reviewed": false,
+    });
+    let id = text(&question["id"]);
+    refused((format!("/api/requests/{id}/ask-lead"), ask));
+    assert_eq!(lead()["run"], Value::Null);
+
+    let (path, mut body) = answer(&orchard.task(&task), &question);
+    body.as_object_mut().unwrap().remove("responseId");
+    body["note"] = "Beside the code.".into();
+    orchard.tap(&path, &body);
+    orchard.until_status(&task, "Implement", "continue");
+    refused(resume(&orchard.task(&task), "Implement"));
+    assert_eq!(
+        phase(&orchard.task(&task), "Implement")["run"]["generation"],
+        1
+    );
+    assert!(orchard.stop().success());
+}
+
+/// Antigravity asks its servers for tools before its model says anything. If it did not, the model
+/// would go on for minutes and could save nothing.
+#[test]
+fn an_agent_that_starts_without_our_tools_ends_at_once() {
+    let place = Place::lasting();
+    let (tools, home) = (place.path("tools"), place.path("home"));
+    std::fs::create_dir(&tools).unwrap();
+    std::fs::create_dir(&home).unwrap();
+    let agy = tools.join("agy");
+    let script = r#"#!/bin/sh
+case "$1" in
+--version) echo 1.6.3 ;;
+mcp) echo "No MCP servers configured." ;;
+plugin) echo "[]" ;;
+models) echo "Gemini" ;;
+*)
+    echo '{"event":"init","init":{"tools":["run_command"]}}'
+    echo '{"event":"step_update","step_update":{"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"parameters":{"CommandLine":"ls -la"},"output":"Command exited with code 0."}}}'
+    exec sleep 600 ;;
+esac
+"#;
+    std::fs::write(&agy, script).unwrap();
+    std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // The owner's own Antigravity may be set up in a way that no run may start with.
+    let orchard = Orchard::start_as(&place, Some(("HOME", home.to_str().unwrap())));
+    let began = Instant::now();
+    loop {
+        let accounts = orchard.get("/api/accounts");
+        let mut accounts = accounts.as_array().unwrap().iter();
+        let account = accounts.find(|a| a["id"] == "antigravity").unwrap();
+        if account["available"] == true {
+            break;
+        }
+        assert!(began.elapsed().as_secs() < 60, "{account}");
+        sleep(Duration::from_millis(100));
+    }
+    let project = orchard.add_project(&place);
+    let task = orchard.add_task(&project, "Quiet hours");
+    let (path, mut body) = start(&orchard.task(&task), "Implement");
+    body["accountId"] = "antigravity".into();
+    orchard.tap(&path, &body);
+    let ended = orchard.until(&task, "Implement", |phase| phase["status"] == "stopped");
+    let run = &phase(&ended, "Implement")["run"];
+    let why = "Antigravity started without Orchard's tools. Nothing was changed. Try again.";
+    assert_eq!(
+        (&run["ending"], text(&run["detail"])),
+        (&json!("failed"), why)
+    );
+    assert!(orchard.stop().success());
+}
+
+/// A tool that is only slow or fails once is not gone. But no worker starts on what it said before.
+#[test]
+fn a_tool_that_fails_once_keeps_its_good_answer_and_starts_nothing() {
+    let place = Place::lasting();
+    let says = made_up_codex(&place);
+    let orchard = Orchard::start(&place);
+    let account = || {
+        let accounts = orchard.get("/api/accounts");
+        let mut accounts = accounts.as_array().unwrap().iter();
+        accounts.find(|a| a["id"] == "codex").unwrap().clone()
+    };
+    let until_ready = || {
+        let began = Instant::now();
+        while account()["available"] != true {
+            assert!(began.elapsed().as_secs() < 60, "{}", account());
+            sleep(Duration::from_millis(100));
+        }
+    };
+    let ask = || orchard.tap("/api/accounts/codex/ask", &json!({}))["account"].clone();
+    until_ready();
+    assert_eq!(account()["kept"], Value::Null);
+    let project = orchard.add_project(&place);
+    let task = orchard.add_task(&project, "Quiet hours");
+
+    says("exit 3");
+    let shown = ask();
+    assert_eq!(shown["available"], true, "{shown}");
+    let why = "Codex did not say whether it is signed in.";
+    assert_eq!(shown["kept"]["why"], why);
+    assert!(text(&shown["kept"]["at"]).ends_with('Z'), "{shown}");
+    assert_eq!(account(), shown);
+    let (path, mut body) = start(&orchard.task(&task), "Implement");
+    body["accountId"] = "codex".into();
+    let (status, said) = orchard.refused(&path, &body);
+    assert_eq!(status, 422, "{said}");
+    assert_eq!(said, format!("{why} That can pass, so try again."));
+    assert_eq!(phase(&orchard.task(&task), "Implement")["run"], Value::Null);
+
+    says("echo Not logged in; exit 1");
+    let shown = ask();
+    assert_eq!(shown["available"], false);
+    assert_eq!(shown["why"], "Codex is signed out. Run codex login.");
+    assert_eq!(shown["kept"], Value::Null);
+
+    // Nobody asks from here on, and reading the accounts does so only once a minute.
+    says("exit 3");
+    let shown = ask();
+    assert_eq!(shown["why"], format!("{why} Orchard asks again by itself."));
+    says("echo Logged in using ChatGPT");
+    until_ready();
+    assert!(orchard.stop().success());
+}
+
 /// The other option, the owner's own words, and a result that goes back twice. Each ends in
 /// another way: a closed terminal, a request of the system and Ctrl-C. None leaves anything.
 #[test]

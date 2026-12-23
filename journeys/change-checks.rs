@@ -447,6 +447,28 @@ async fn an_accepted_result_keeps_no_check_running_for_good() -> Result<()> {
     Ok(())
 }
 
+/// The owner did not wait for a check that needs a network, and then took that away from it. The
+/// old command must not start as soon as there is room.
+#[tokio::test]
+async fn a_command_that_nobody_wants_any_more_never_starts() -> Result<()> {
+    let old = [check("slow", "slow"), check("net", "old")];
+    let new = [check("slow", "slow"), check("net", "new")];
+    let desk = Desk::open(&old).await?;
+    let task = desk.approved("Volume").await?;
+    let result = desk.propose(&task, 0, "base", "c1").await?;
+    let slow = desk.on("c1", "slow");
+    let attempt = desk.one.start_check(slow).await?.unwrap();
+    desk.accept(&task, 0, &result, "c1").await?;
+    desk.change(&new, &old).await?;
+    done(desk.one.renew_checks(tap(), &task, &new, &old).await?);
+    desk.one.end_check(slow, attempt, Pass, "slow").await?;
+    assert_eq!(desk.run_all().await?, []);
+    // The review starts on that commit, and there the new command counts.
+    desk.propose(&task, 1, "c1", "c1").await?;
+    assert_eq!(desk.run_all().await?, new[1..]);
+    Ok(())
+}
+
 /// A corrected design brings no other checks with it. The owner takes those with a tap of its own.
 #[tokio::test]
 async fn a_second_approval_keeps_the_checks_of_the_first() -> Result<()> {

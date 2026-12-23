@@ -48,13 +48,25 @@ impl Orchard {
     }
 
     async fn try_wake_lead(&self, project: &str) -> Reply<()> {
-        let _turn = self.owner_turn.lock().await;
-        let Some(lead) = self.project_view(project).await?.lead else {
-            return Ok(());
+        let (lead, ready, _turn) = loop {
+            let Some(asked) = self.project_view(project).await?.lead else {
+                return Ok(());
+            };
+            // If it may not start by itself, the store says no in any case.
+            let ready = !asked.starts_itself || self.ask_before_start(&asked.account).await.is_ok();
+            let turn = self.owner_turn.lock().await;
+            let Some(lead) = self.project_view(project).await?.lead else {
+                return Ok(());
+            };
+            // The owner can choose another account while the tool thinks.
+            if (&lead.account, lead.starts_itself) == (&asked.account, asked.starts_itself) {
+                break (lead, ready, turn);
+            }
         };
         let account = self.account(&lead.account).await?;
         let base = self.empty_notes(project).await?;
-        let (policy, reach) = (self.policy(&account), self.reach(&account));
+        let (mut policy, reach) = (self.policy(&account), self.reach(&account));
+        policy.provider_allowed &= ready && self.why_not_start(&account.id).is_none();
         let started = (self.store).start_lead(SPACE, project, &base, policy, reach);
         if let LeadStarted::New(handed) = started.await? {
             fault::point("lead started");
