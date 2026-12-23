@@ -38,13 +38,37 @@ pub struct Invalid {
 }
 
 impl Invalid {
-    /// The reason can repeat words of the file, which JSON lets hide a control character. It is
-    /// shown in a terminal and on the page, so such characters become visible here.
+    /// It is shown in a terminal and on the page as Orchard's own words. So a reason repeats
+    /// nothing of a file except through `quote`. The rest here is for what slips through.
     fn new(path: &Path, why: &str) -> Self {
+        let why = visible(why);
         Self {
             path: path.into(),
-            why: visible(why),
+            why: match why.char_indices().nth(LONGEST_REASON) {
+                Some((end, _)) => format!("{}…", &why[..end]),
+                None => why,
+            },
         }
+    }
+}
+
+const LONGEST_REASON: usize = 399;
+
+/// A name from a file, for a reason. Whatever could be read as a sentence is not repeated. `also`
+/// are characters that such a name can have beside letters, digits, `_` and `-`.
+fn quote(name: &str, also: &str) -> String {
+    match named(name, also) {
+        quoted if quoted.is_empty() => "a name that is not repeated here".into(),
+        quoted => quoted.trim_start().into(),
+    }
+}
+
+/// The same with a space before it, or nothing at all.
+fn named(name: &str, also: &str) -> String {
+    let fits = |c: char| c.is_ascii_alphanumeric() || "_-".contains(c) || also.contains(c);
+    match !name.is_empty() && name.len() <= 64 && name.chars().all(fits) {
+        true => format!(" '{name}'"),
+        false => String::new(),
     }
 }
 
@@ -81,7 +105,7 @@ fn load_all<T>(
     name: impl Fn(&T) -> &str,
 ) -> Loaded<T> {
     let (mut ready, mut refused) = (Vec::new(), Vec::new());
-    for folder in folders {
+    for folder in &distinct(folders) {
         match load(folder) {
             Err(error) => refused.push(match error.path == *folder {
                 true => unopened(folder, &error.why),
@@ -103,6 +127,13 @@ fn real(folder: &Path) -> PathBuf {
     std::fs::canonicalize(folder).unwrap_or_else(|_| folder.into())
 }
 
+/// Each folder once, whatever way leads to it.
+fn distinct(folders: &[PathBuf]) -> Vec<PathBuf> {
+    let mut seen = BTreeSet::new();
+    let new = folders.iter().filter(|folder| seen.insert(real(folder)));
+    new.cloned().collect()
+}
+
 fn unopened(folder: &Path, why: &str) -> Invalid {
     let why = match why {
         MISSING => "There is no such folder.".into(),
@@ -114,6 +145,13 @@ fn unopened(folder: &Path, why: &str) -> Invalid {
 fn sentence(folder: &Path, error: &Invalid) -> String {
     let path = error.path.strip_prefix(folder);
     let path = path.unwrap_or(&error.path).display().to_string();
+    let plain = |c: char| c.is_ascii_alphanumeric() || "_-./".contains(c);
+    if path.len() > 200 || !path.chars().all(plain) {
+        // Its reason can hold the name too.
+        return "It names a file that is missing or does not fit, by a name that is not repeated \
+                here."
+            .into();
+    }
     match &*error.why {
         MISSING => format!("{path} is missing."),
         why => unfit(&path, why),
@@ -122,15 +160,17 @@ fn sentence(folder: &Path, error: &Invalid) -> String {
 
 /// An unknown field is the one mistake that may be no mistake.
 fn unfit(path: &str, why: &str) -> String {
-    let field = why.strip_prefix("unknown field `");
-    match field.and_then(|rest| rest.split_once('`')) {
-        Some((field, _)) => format!(
-            "{path} has the field '{field}', which this Orchard does not know. It is a mistake, \
-             or it needs a newer Orchard."
-        ),
-        None => format!("{path} does not fit: {}.", why.trim_end_matches('.')),
-    }
+    let has = match why.strip_prefix(UNKNOWN_FIELD) {
+        Some("") => "a field that".into(),
+        Some(name) => format!("the field{name}, which"),
+        None => return format!("{path} does not fit: {}.", why.trim_end_matches('.')),
+    };
+    format!(
+        "{path} has {has} this Orchard does not know. It is a mistake, or it needs a newer Orchard."
+    )
 }
+
+const UNKNOWN_FIELD: &str = "unknown field";
 
 type Checked = Result<(), String>;
 
@@ -141,7 +181,30 @@ fn object<T: DeserializeOwned>(text: &str) -> Result<T, String> {
     if !text.trim_start().starts_with('{') {
         return Err("must be one JSON object".into());
     }
-    serde_json::from_str(text).map_err(|error| error.to_string())
+    serde_json::from_str(text).map_err(|error| misread(&error))
+}
+
+/// What serde says, without the words of the file that it repeats. What it expected comes last and
+/// is always Orchard's.
+fn misread(error: &serde_json::Error) -> String {
+    let said = error.to_string();
+    let expected = said.rfind(", expected ").map_or("", |at| &said[at..]);
+    let starts = |with: &str| said.starts_with(with);
+    if let Some(rest) = said.strip_prefix("unknown field `") {
+        let name = rest.rfind("`, expected ").map_or("", |end| &rest[..end]);
+        return format!("{UNKNOWN_FIELD}{}", named(name, ""));
+    }
+    if starts("unknown variant ") {
+        return format!("a word is not known here{expected}");
+    }
+    if starts("invalid ") && error.is_data() {
+        return format!("a value is not of the right kind{expected}");
+    }
+    match error.is_data() && !starts("missing field ") && !starts("duplicate field ") {
+        true => "it does not have the right form".into(),
+        // These only name a field that Orchard knows, or where the text is not JSON.
+        false => said,
+    }
 }
 
 /// Looks at the format first. Otherwise a newer file would be called broken instead of newer.
@@ -177,7 +240,8 @@ fn check_name(field: &str, name: &str) -> Checked {
     let allowed = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
     let fits = name.len() <= 64 && name.starts_with(|c: char| c.is_ascii_lowercase());
     ensure(fits && name.bytes().all(allowed), || {
-        format!("{field} {name:?} must be 1 to 64 lowercase letters, digits or hyphens")
+        let name = named(name, ".");
+        format!("{field}{name} must be 1 to 64 lowercase letters, digits or hyphens")
     })
 }
 
@@ -189,7 +253,8 @@ fn check_version(version: &str) -> Checked {
     };
     let parts: Vec<_> = version.split('.').collect();
     ensure(parts.len() == 3 && parts.into_iter().all(number), || {
-        format!("version {version:?} must look like 1.2.3")
+        let version = named(version, ".");
+        format!("version{version} must look like 1.2.3")
     })
 }
 
@@ -241,7 +306,7 @@ fn check_list(field: &str, list: &[String], most: usize) -> Checked {
     })?;
     let mut seen = BTreeSet::new();
     match list.iter().find(|entry| !seen.insert(entry.to_lowercase())) {
-        Some(twice) => Err(format!("{field} lists {twice:?} twice")),
+        Some(twice) => Err(format!("{field} lists {} twice", quote(twice, "/"))),
         None => Ok(()),
     }
 }

@@ -9,8 +9,9 @@ use std::{
 };
 
 use crate::{
-    Invalid, is_unsafe,
+    Invalid, is_unsafe, named,
     open::{self, Handle},
+    quote,
 };
 
 /// Large enough for a long skill, small enough to hand to a worker.
@@ -84,7 +85,13 @@ impl Folder {
         for name in found {
             let name = name.to_string_lossy();
             if !name.starts_with('.') && !names.contains(&&*name) {
-                let why = format!("may hold only {}, not {name:?}", names.join(" and "));
+                let why = {
+                    let name = named(&name, ".");
+                    format!(
+                        "may hold only {}, and there is also something else{name}",
+                        names.join(" and ")
+                    )
+                };
                 return Err(self.invalid(inside, why));
             }
         }
@@ -97,7 +104,12 @@ impl Folder {
         inside: &str,
         last: impl Fn(&Handle, &OsStr) -> io::Result<T>,
     ) -> Result<T, Invalid> {
-        let outside = || self.invalid("", format!("{inside:?} must stay inside the folder"));
+        let outside = || {
+            self.invalid(
+                "",
+                format!("{} must stay inside the folder", quote(inside, "./")),
+            )
+        };
         let steps = Path::new(inside).components().map(|step| match step {
             Component::Normal(name) => Ok(name),
             _ => Err(outside()),

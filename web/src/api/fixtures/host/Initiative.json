@@ -1,0 +1,85 @@
+[
+  {
+    "goal": "Nobody is woken.",
+    "id": "i-1",
+    "name": "Quiet nights",
+    "projectId": "pr-1",
+    "reachedWhen": "A week without an alert at night.",
+    "running": [
+      {
+        "generation": 2,
+        "phaseId": "p-1"
+      }
+    ],
+    "state": "under_way",
+    "tasks": [
+      "t-1"
+    ],
+    "version": 1,
+    "warning": {
+      "open": [
+        {
+          "says": "“Quiet hours” is cancelled. Its work so far is kept.",
+          "state": "[3]",
+          "taskId": "t-1"
+        }
+      ],
+      "results": [
+        "r-1"
+      ],
+      "unchecked": [
+        {
+          "says": "“Alarms” was done when Orchard last looked.",
+          "state": "[3]",
+          "taskId": "t-1"
+        }
+      ],
+      "waitedForBy": [
+        "t-3"
+      ]
+    }
+  },
+  {
+    "confirmedAt": "2026-12-21T22:20:00Z",
+    "confirmedBy": "Drew",
+    "goal": "Nobody is woken.",
+    "id": "i-1",
+    "name": "Quiet nights",
+    "projectId": "pr-1",
+    "reachedWhen": "A week without an alert at night.",
+    "running": [
+      {
+        "generation": 2,
+        "phaseId": "p-1"
+      }
+    ],
+    "state": "completed",
+    "tasks": [
+      "t-1"
+    ],
+    "version": 1,
+    "wantedBy": "2027-01-30",
+    "warning": {
+      "open": [
+        {
+          "says": "“Quiet hours” is cancelled. Its work so far is kept.",
+          "state": "[3]",
+          "taskId": "t-1"
+        }
+      ],
+      "results": [
+        "r-1"
+      ],
+      "unchecked": [
+        {
+          "says": "“Alarms” was done when Orchard last looked.",
+          "state": "[3]",
+          "taskId": "t-1"
+        }
+      ],
+      "waitedForBy": [
+        "t-3"
+      ]
+    }
+  }
+]

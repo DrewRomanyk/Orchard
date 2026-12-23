@@ -53,6 +53,13 @@ fn names(host: &Orchard) -> Vec<String> {
 fn work_that_began_with_a_private_workflow_goes_on_without_it() {
     let place = Place::new();
     let bundle = attach(&place);
+    let own = place.path("packs/own");
+    fs::create_dir_all(own.join("skills/look")).unwrap();
+    let pack = json!({ "format": 1, "name": "own", "version": "1.0.0",
+        "description": "Comes with Orchard.", "skills": ["look"], "workflows": [] });
+    fs::write(own.join("pack.json"), pack.to_string()).unwrap();
+    let skill = "---\nname: look\ndescription: \"Use to look.\"\n---\n\nLook.\n";
+    fs::write(own.join("skills/look/SKILL.md"), skill).unwrap();
     let read = "call get_brief {}\ncall save_progress {\"note\": \"Read\"}\n\
                 call finish_phase {\"summary\": \"The certificate ran out.\", \"gaps\": []}\nfinish\n";
     place.script("default", "hang\n");
@@ -91,10 +98,15 @@ fn work_that_began_with_a_private_workflow_goes_on_without_it() {
         [
             ("engineering", "orchard"),
             ("orchard", "orchard"),
+            // It says itself that it comes with Orchard, and only its folder counts.
+            ("own", "folder"),
             ("example-tools-incidents", "bundle"),
         ]
     );
-    let told = text(&packs[2]["skills"][0]["text"]);
+    // The texts can be megabytes, and every new task reads this list.
+    assert!(!packs.to_string().contains("Mark what you concluded"));
+    let told = host.get("/api/packs/example-tools-incidents/skills/write-timeline");
+    let told = text(&told["text"]);
     assert!(told.contains("Mark what you concluded"), "{told}");
 
     let project = host.add_project_with(&place, &json!([]));

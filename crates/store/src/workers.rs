@@ -44,6 +44,9 @@ pub struct Order<'a> {
     pub account: &'a str,
     /// The design approval that was on screen.
     pub publication: i64,
+    /// The version of the task's flag and waits that was on screen, and 0 for a Lead. See
+    /// [`crate::PlanView::version`].
+    pub plan: i64,
     /// The Host's policy for this account. The stored account's own settings apply as well.
     pub policy: RoutePolicy,
     pub reach: Reach,
@@ -148,7 +151,7 @@ impl Store {
         let earlier: BTreeSet<_> = earlier.iter().map(String::as_str).collect();
         let what = json(&(
             ("start", phase, base),
-            (order.account, order.publication),
+            (order.account, order.publication, order.plan),
             (&earlier, &waiting),
         ));
         // RETURNING answers before the commit, so commit here. Otherwise a worker whose commit
@@ -202,7 +205,13 @@ impl Store {
         let waiting: BTreeSet<_> = shown.waiting.iter().copied().collect();
         let earlier: BTreeSet<_> = shown.earlier.iter().map(String::as_str).collect();
         let what = json(&(
-            ("resume", phase, order.account, order.publication),
+            (
+                "resume",
+                phase,
+                order.account,
+                order.publication,
+                order.plan,
+            ),
             (
                 shown.generation,
                 shown.base,
@@ -590,8 +599,13 @@ async fn startable(
     if let Some(why) = Touches::Phase(phase).refused(tx, space).await? {
         return Ok(Err(why));
     }
+    let plan: i64 = sqlx::query_scalar("SELECT version FROM plans WHERE space=? AND task=?")
+        .bind(space)
+        .bind(&facts.task)
+        .fetch_one(tx)
+        .await?;
     Ok(match facts.status {
-        _ if facts.publication != order.publication => Err(Refusal::Outdated),
+        _ if (facts.publication, plan) != (order.publication, order.plan) => Err(Refusal::Outdated),
         Status::Blocked(why) => Err(Refusal::PhaseBlocked(why)),
         Status::Done => Err(Refusal::PhaseDone),
         _ => Ok(facts),

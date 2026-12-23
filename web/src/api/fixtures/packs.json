@@ -8,23 +8,19 @@
     "skills": [
       {
         "name": "design",
-        "description": "Use when a change needs an agreed direction before code.",
-        "text": "# design\n\nRead this first.\n"
+        "description": "Use when a change needs an agreed direction before code."
       },
       {
         "name": "implement",
-        "description": "Use when an approved design is ready to build.",
-        "text": "# implement\n\nRead this first.\n"
+        "description": "Use when an approved design is ready to build."
       },
       {
         "name": "verify",
-        "description": "Use when a result needs proof on the exact commit.",
-        "text": "# verify\n\nRead this first.\n"
+        "description": "Use when a result needs proof on the exact commit."
       },
       {
         "name": "review",
-        "description": "Use when finished work needs an independent critique.",
-        "text": "# review\n\nRead this first.\n"
+        "description": "Use when finished work needs an independent critique."
       }
     ],
     "workflows": [

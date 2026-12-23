@@ -4,7 +4,7 @@ import * as paths from "../api/paths.ts";
 import type { Bundle, BundlePart, Bundles, Pack, Refused, Skill, Workflow } from "../api/types.ts";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/collapsible.tsx";
 import { Inert, Said } from "../text/Text.tsx";
-import { Title, Wait } from "../ui/parts.tsx";
+import { Quote, Title, Wait } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { count, packFrom } from "../ui/words.ts";
@@ -88,7 +88,7 @@ function Attached({ bundles }: { bundles: Bundle[] }) {
       </> : bundles.map((bundle) => (
         <article key={bundle.folder} className="grid gap-1.5">
           <h3 className="font-sans text-base font-semibold"><Inert text={bundle.name} /> <Version of={bundle.version} /></h3>
-          <p><Inert text={bundle.description} /></p>
+          <p><Quote text={bundle.description} /></p>
           <dl className="grid gap-x-4 gap-y-1.5 sm:grid-cols-[7rem_minmax(0,1fr)]">
             <Fact name="Folder"><Folder path={bundle.folder} /></Fact>
             <Fact name="Packs">{bundle.packs.length ? <Inert text={bundle.packs.join(", ")} /> : "None"}</Fact>
@@ -98,7 +98,7 @@ function Attached({ bundles }: { bundles: Bundle[] }) {
                 <ul className="mt-1 grid list-none gap-1">
                   {bundle.later.map((part) => (
                     <li key={`${part.part} ${part.name}`}>
-                      {partWord[part.part]} <b className="font-semibold"><Inert text={part.name} /></b>: <Inert text={part.description} />
+                      {partWord[part.part]} <b className="font-semibold"><Inert text={part.name} /></b>: <Quote text={part.description} />
                     </li>
                   ))}
                 </ul>
@@ -120,25 +120,28 @@ function Fact({ name, children }: { name: string; children: ReactNode }) {
 function PackPart({ pack, bundles, fold }: { pack: Pack; bundles: Bundles; fold: Fold }) {
   const bundle = pack.from === "bundle" ? bundles.attached.find((one) => one.packs.includes(pack.name)) : undefined;
   // A name has only small letters, digits and "-", so it cannot pass for more words of Orchard's.
-  const words = pack.from === "orchard" ? "Orchard’s words" : bundle ? `Words of the bundle ${bundle.name}` : `Words of the pack ${pack.name}`;
+  const words = bundle ? `Words of the bundle ${bundle.name}` : `Words of the pack ${pack.name}`;
+  const all = <>
+    <p><Inert text={pack.description} /></p>
+    {pack.workflows.length > 0 && (
+      <Rows name={count(pack.workflows.length, "workflow")}>
+        {pack.workflows.map((flow) => (
+          <Row key={flow.id} id={flow.id} fold={fold} name={flow.name} about={flow.description}>
+            <Phases flow={flow} />
+          </Row>
+        ))}
+      </Rows>
+    )}
+    {pack.skills.length > 0 && (
+      <Rows name={count(pack.skills.length, "skill")}>
+        {pack.skills.map((skill) => <SkillRow key={skill.name} skill={skill} pack={pack.name} fold={fold} />)}
+      </Rows>
+    )}
+  </>;
   return (
     <Part name={<><Inert text={pack.name} /> <Version of={pack.version} /></>}>
       <p className={QUIET}>{packFrom[pack.from]}{bundle && <> <Inert text={bundle.name} /></>}{pack.from === "folder" && <>: <Folder path={pack.folder} /></>}</p>
-      <p><Inert text={pack.description} /></p>
-      {pack.workflows.length > 0 && (
-        <Rows name={count(pack.workflows.length, "workflow")}>
-          {pack.workflows.map((flow) => (
-            <Row key={flow.id} id={flow.id} fold={fold} name={flow.name} about={flow.description}>
-              <Said by={words}><Phases flow={flow} /></Said>
-            </Row>
-          ))}
-        </Rows>
-      )}
-      {pack.skills.length > 0 && (
-        <Rows name={count(pack.skills.length, "skill")}>
-          {pack.skills.map((skill) => <SkillRow key={skill.name} skill={skill} id={`${pack.name}/skills/${skill.name}`} words={words} fold={fold} />)}
-        </Rows>
-      )}
+      {pack.from === "orchard" ? all : <Said by={words}>{all}</Said>}
     </Part>
   );
 }
@@ -179,11 +182,15 @@ function Phases({ flow }: { flow: Workflow }) {
   );
 }
 
-/** The whole file as it is, not as a document, because this is where one checks what an agent is told. */
-function SkillRow({ skill, id, words, fold }: { skill: Skill; id: string; words: string; fold: Fold }) {
+function SkillRow({ skill, pack, fold }: { skill: Skill; pack: string; fold: Fold }) {
   return (
-    <Row id={id} fold={fold} name={skill.name} about={skill.description}>
-      <Said by={words}><pre className="exact"><Inert text={skill.text} /></pre></Said>
+    <Row id={`${pack}/skills/${skill.name}`} fold={fold} name={skill.name} about={skill.description}>
+      <SkillText pack={pack} name={skill.name} />
     </Row>
   );
+}
+
+/** The whole file as it is, not as a document, because this is where one checks what an agent is told. Read once it is open. */
+function SkillText({ pack, name }: { pack: string; name: string }) {
+  return <Wait of={useRead(paths.read.skill(pack, name))} what="the skill">{({ text }) => <pre className="exact"><Inert text={text} /></pre>}</Wait>;
 }

@@ -8,7 +8,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     await orchard.open("packs?open=example-tools-incidents/look-back+example-tools-incidents/skills/write-timeline");
-    await expect(page.getByRole("group", { name: "Words of the bundle example-tools" })).toHaveCount(2);
+    await expect(page.getByRole("group", { name: "Words of the bundle example-tools" })).toHaveCount(1);
+    await expect(page.locator("pre")).toContainText("name: write-timeline");
     await audit(page);
   });
 }
@@ -41,7 +42,9 @@ test("without a bundle the page says what one is and how to attach it", async ({
 test("the text of a skill is shown word for word, as text, with whose words it is", async ({ page, orchard }) => {
   await orchard.open("packs");
   const words = page.getByRole("group", { name: "Words of the bundle example-tools" });
-  await expect(words).toHaveCount(0);
+  // Nothing of the pack stands outside of the frame, or it could speak as Orchard.
+  await expect(words).toContainText("How the fictional team learns from an incident.");
+  await expect(words.locator("pre")).toHaveCount(0);
   await page.getByRole("button", { name: "write-timeline" }).click();
   await expect(words).toContainText("name: write-timeline");
   await expect(words).toContainText("<b>Name roles</b>, never persons.");
@@ -50,12 +53,21 @@ test("the text of a skill is shown word for word, as text, with whose words it i
 
   // What is open stands in the address.
   await page.getByRole("button", { name: "Build and review" }).click();
-  await expect(page.getByRole("group", { name: "Orchard’s words" })).toContainText("Done when: Every acceptance case has evidence");
+  const own = page.getByRole("region", { name: /^engineering/ });
+  await expect(own).toContainText("Comes with Orchard");
+  await expect(own).toContainText("Done when: Every acceptance case has evidence");
   await page.reload();
-  await expect(words).toBeVisible();
+  await expect(words.locator("pre")).toBeVisible();
   await page.getByRole("button", { name: "write-timeline" }).click();
-  await expect(words).toHaveCount(0);
-  await expect(page.getByRole("group", { name: "Orchard’s words" })).toBeVisible();
+  await expect(words.locator("pre")).toHaveCount(0);
+  await expect(own).toContainText("Done when: Every acceptance case has evidence");
+});
+
+test("a pack from a folder of the owner is never called Orchard's", async ({ page, orchard }) => {
+  await orchard.open("packs");
+  const pack = page.getByRole("region", { name: /^evenings/ });
+  await expect(pack).toContainText("From your folder: /Users/drew/my-packs/evenings");
+  await expect(pack.getByRole("group", { name: "Words of the pack evenings" })).toContainText("Comes with Orchard.");
 });
 
 test("a new task says which pack a workflow is from", async ({ page, orchard }) => {

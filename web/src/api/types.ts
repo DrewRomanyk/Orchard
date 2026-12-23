@@ -27,6 +27,18 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/projects/:id/tasks NewTask → Task
  * GET    /api/tasks                        TaskSummary[]   Those of every project
  * GET    /api/tasks/:id                    Task
+ * GET    /api/initiatives                  InitiativeSummary[], oldest first
+ * GET    /api/initiatives/:id              Initiative  Also what completing it now would mean
+ * POST   /api/projects/:id/initiatives NewInitiative → Initiative
+ * POST   /api/initiatives/:id ChangeInitiative → Initiative
+ * POST   /api/initiatives/:id/complete Complete → Initiative  Drops the open tasks and stops their workers
+ * POST   /api/initiatives/:id/reopen OpenInitiative → Initiative
+ * POST   /api/tasks/:id/initiative MoveTask → Task
+ * POST   /api/tasks/:id/waits SetPlan → Task  The flag and all waits
+ * POST   /api/tasks/:id/points SayPoint → Task  The owner says by hand that it is merged, for example
+ * POST   /api/tasks/:id/drop  DropTask → Task  Stops its workers and keeps its work
+ * POST   /api/tasks/:id/take-up TakeUpTask → Task
+ * GET    /api/news                         NewsLine[]   The newest 100, oldest first. See below.
  * GET    /api/tasks/:id/design/:revision   DesignRevision
  * POST   /api/tasks/:id/design   NewRevision → Task
  * POST   /api/tasks/:id/approve  Approval → Task
@@ -51,6 +63,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/accounts                     Account[]
  * POST   /api/accounts/:id/budget SetBudget → Account
  * GET    /api/packs                        Pack[]      Also those of bundles
+ * GET    /api/packs/:pack/skills/:skill   SkillText
  * GET    /api/bundles                      Bundles     Also packs that were refused
  * GET    /api/events                       Server-sent events: `id` is a cursor, `data` is Changed
  *
@@ -63,7 +76,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * names the messages that the next worker or the Lead gets. A result of a check never refuses a tap.
  *
  * A log answers with at most 500 lines at a time. `?after=n` asks for the ones after line n, and
- * `?before=n` for the ones right before it. Line 1 is the first one.
+ * `?before=n` for the ones right before it. Line 1 is the first one. The news work the same, with at
+ * most 100 at a time.
  *
  * The event stream without a cursor first sends an empty `Changed`, which means load everything.
  * It also sends an event named "ping" every 15 seconds. A client that hears nothing for 40 seconds

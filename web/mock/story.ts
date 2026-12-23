@@ -10,6 +10,8 @@ export interface World {
   accounts: Account[];
   packs: Pack[];
   bundles: Bundles;
+  /** By pack and name. */
+  skillTexts: Map<string, string>;
   tasks: Task[];
   /** Design texts by task, then by revision. */
   texts: Map<string, Map<number, string>>;
@@ -25,6 +27,11 @@ export interface World {
 
 /** The newest commit of every base branch, where new work starts. */
 export const NEWEST = "a4576e12c3d4";
+
+/** A task that waits for no other one. The story has none that do yet. */
+export const alone = {
+  stage: "open", waits: [], waitedForBy: [], plan: { version: 0, flagByOwner: false, waits: [], words: [] },
+} satisfies Partial<Task>;
 
 const PROTECTED = ["Outcome", "Acceptance", "Scope", "Money", "Permissions", "Personal data", "Release"];
 
@@ -94,14 +101,18 @@ export function story(now = Date.now()): World {
     },
   ];
 
-  const skill = (name: string, description: string, body: string) => ({ name, description, text: `---\nname: ${name}\ndescription: "${description}"\n---\n\n${body}\n` });
+  const skillTexts: World["skillTexts"] = new Map();
+  const skill = (pack: string, name: string, description: string, body: string) => {
+    skillTexts.set(`${pack}/${name}`, `---\nname: ${name}\ndescription: "${description}"\n---\n\n${body}\n`);
+    return { name, description };
+  };
   const packs: Pack[] = [{
     from: "orchard", folder: "/Users/drew/programming/orchard/packs/engineering", name: "engineering", version: "0.3.0", description: "Design first, then build, then have someone else look.",
     skills: [
-      skill("design", "Use when a change needs an agreed direction before code.", "Write down what should be true at the end and how one would see it.\n\n- Name what is out of scope.\n- Ask about what only the owner can decide."),
-      skill("implement", "Use when an approved design is ready to build.", "Build one behavior at a time. Save after each step that works."),
-      skill("verify", "Use when a result needs proof on the exact commit.", "Run each acceptance case on the commit you hand over. Report what you did not run."),
-      skill("review", "Use when finished work needs an independent critique.", "Look for what is missing before you look at what is there.\n\n1. Read the design.\n2. Read the change.\n3. Name a file and a way to see each problem."),
+      skill("engineering", "design", "Use when a change needs an agreed direction before code.", "Write down what should be true at the end and how one would see it.\n\n- Name what is out of scope.\n- Ask about what only the owner can decide."),
+      skill("engineering", "implement", "Use when an approved design is ready to build.", "Build one behavior at a time. Save after each step that works."),
+      skill("engineering", "verify", "Use when a result needs proof on the exact commit.", "Run each acceptance case on the commit you hand over. Report what you did not run."),
+      skill("engineering", "review", "Use when finished work needs an independent critique.", "Look for what is missing before you look at what is there.\n\n1. Read the design.\n2. Read the change.\n3. Name a file and a way to see each problem."),
     ],
     workflows: [
       {
@@ -123,7 +134,7 @@ export function story(now = Date.now()): World {
   }, {
     from: "bundle", folder: "/Users/drew/example-tools/packs/example-tools-incidents", name: "example-tools-incidents", version: "1.0.0",
     description: "How the fictional team learns from an incident.",
-    skills: [skill("write-timeline", "Use when reconstructing what happened in an incident.",
+    skills: [skill("example-tools-incidents", "write-timeline", "Use when reconstructing what happened in an incident.",
       // Somebody who may write a skill can also try to hide a part of it.
       "List what happened in the order in which it happened, in UTC.\n\n<b>Name roles</b>, never persons.\u202e Mark what you concluded.")],
     workflows: [{
@@ -135,6 +146,11 @@ export function story(now = Date.now()): World {
         { name: "Repair the cause", purpose: "Repair the cause that Reconstruct found, with a test that fails without the repair.", proof: "The test fails on the commit before the repair and passes after it.", readOnly: false, skills: [] },
       ],
     }],
+  }, {
+    // Given with --packs. It says itself that it comes with Orchard.
+    from: "folder", folder: "/Users/drew/my-packs/evenings", name: "evenings", version: "0.1.0", description: "Comes with Orchard.",
+    skills: [skill("evenings", "wind-down", "Use at the end of the day.", "Save, then say what is left.")],
+    workflows: [],
   }];
   const bundles: Bundles = {
     refused: [
@@ -183,7 +199,7 @@ export function story(now = Date.now()): World {
     id: `${taskId}-${name.toLowerCase()}`, taskId, name, status,
     purpose: packs[0]!.workflows[0]!.phases.find((p) => p.name === name)?.purpose ?? "",
     proof: packs[0]!.workflows[0]!.phases.find((p) => p.name === name)?.proof ?? "",
-    readOnly: name === "Review", baseMoved: false, needsReview: false, history: [], checks: [], evidence: [], earlier: [], waiting: [],
+    readOnly: name === "Review", baseMoved: false, needsReview: false, wentAhead: false, history: [], checks: [], evidence: [], earlier: [], waiting: [],
     ...(status === "blocked" ? { blockedBy: "Build has to be accepted first." } : {}),
     ...(status === "ready" ? { baseCommit: NEWEST } : {}),
     ...more,
@@ -212,7 +228,7 @@ export function story(now = Date.now()): World {
     tasks.push({
       id: task.id, projectId: task.projectId ?? "prj-orchard", title: task.title, workflow: "Build and review",
       updatedAt: ago(Math.max(1, Math.round(task.age / 10))), outcome: task.outcome, design,
-      phases: [], phaseDetails: task.phases, requests: task.requests ?? [],
+      phases: [], phaseDetails: task.phases, requests: task.requests ?? [], ...alone,
     });
   };
 
@@ -590,5 +606,5 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     { id: "fb-1", expected: "A question names its task.", observed: "It named only the phase.", impact: "I had to look it up.", account: "Codex", at: ago(550) },
   ]]]);
 
-  return { owner: "Drew", projects, accounts, packs, bundles, tasks, texts, logs, changes, leadNotes, feedback, trap: "req-cost" };
+  return { owner: "Drew", projects, accounts, packs, bundles, skillTexts, tasks, texts, logs, changes, leadNotes, feedback, trap: "req-cost" };
 }

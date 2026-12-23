@@ -8,10 +8,10 @@ use serde_json::Value;
 
 use crate::{
     Checked, Extension, FORMAT, Invalid, Loaded, Pack, RunnerPlugin, check_format, check_line,
-    check_list, check_name, check_version, ensure,
+    check_list, check_name, check_version, distinct, ensure,
     extension::{check_command, check_kind, command},
     files::{Folder, MISSING},
-    not_null, object, sentence, unfit, unopened,
+    named, not_null, object, quote, sentence, unfit, unopened,
 };
 
 const MANIFEST: &str = "bundle.json";
@@ -166,7 +166,7 @@ struct Token {
 /// two bundles.
 pub fn load_bundles(folders: &[PathBuf], taken: &[Pack]) -> Loaded<Bundle> {
     let (mut ready, mut refused) = (Vec::<Bundle>::new(), Vec::new());
-    for folder in folders {
+    for folder in &distinct(folders) {
         let found = load_bundle(folder).and_then(|new| {
             let refuse = |why| Err(invalid(&new.folder, why));
             if ready.iter().any(|old| old.name == new.name) {
@@ -237,7 +237,8 @@ fn read_bundle(folder: &Folder) -> Result<Bundle, String> {
         let known = |id: &&String| !kind.fields.iter().any(|field| field.id == **id);
         if let Some(missing) = kind.card.iter().find(known) {
             return Err(format!(
-                "{path} puts '{missing}' on the card, which is not one of its fields."
+                "{path} puts {} on the card, which is not one of its fields.",
+                quote(missing, "")
             ));
         }
         later.push(Later {
@@ -311,8 +312,8 @@ fn read_connector(
             ensure(
                 own && bundle.kinds.iter().any(|listed| listed == kind),
                 || {
-                    let kind = &reads.kind;
-                    format!("{path} reads '{kind}', which this bundle does not list.")
+                    let kind = quote(&reads.kind, "/");
+                    format!("{path} reads {kind}, which this bundle does not list.")
                 },
             )?;
         }
@@ -366,7 +367,8 @@ fn manifest<T: DeserializeOwned>(
 
 fn same_as_folder(path: &str, name: &str, folder: &str) -> Checked {
     ensure(name == folder, || {
-        format!("{path} is named '{name}' in a folder named '{folder}'.")
+        let name = quote(name, "");
+        format!("{path} is named {name} in a folder named '{folder}'.")
     })
 }
 
@@ -401,7 +403,7 @@ fn check_described(file: &KindFile) -> Checked {
     check_line("name", &file.name, 40)?;
     check_line("description", &file.description, 1024)?;
     ensure(ICONS.split(' ').any(|icon| icon == file.icon), || {
-        format!("Orchard has no icon '{}'", file.icon)
+        format!("Orchard has no icon{}", named(&file.icon, ""))
     })?;
     if let Some(stages) = &file.stages {
         check_lines("stages", stages, 2..=8, 30)?;
@@ -481,21 +483,21 @@ fn check_connector(file: &ConnectorFile) -> Checked {
     check_size("reads", file.reads.len(), &(1..=16))?;
     for reads in &file.reads {
         // Whether a kind with a slash is there is checked against the bundle.
-        let named = reads.kind.contains('/') || OWN_KINDS.contains(&&*reads.kind);
-        ensure(named, || {
+        let known = reads.kind.contains('/') || OWN_KINDS.contains(&&*reads.kind);
+        ensure(known, || {
             let own = OWN_KINDS.join(", ");
             format!(
-                "kind '{}' is not one of {own} or written bundle/kind",
-                reads.kind
+                "the kind{} must be one of {own} or written bundle/kind",
+                named(&reads.kind, "")
             )
         })?;
         check_lines("links", &reads.links, 1..=8, 200)?;
         for link in &reads.links {
             ensure(is_start_of_links(link), || {
                 // Without the link, which may hold a password.
-                let kind = &reads.kind;
+                let kind = quote(&reads.kind, "/");
                 format!(
-                    "a link of '{kind}' must be https://, a plain host and folders, and end with /"
+                    "a link of {kind} must be https://, a plain host and folders, and end with /"
                 )
             })?;
         }

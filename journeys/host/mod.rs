@@ -163,17 +163,26 @@ impl OwnerDesk for Desk {
         Ok(samples::log())
     }
 
+    async fn news(&self, part: LogPart) -> Reply<Vec<NewsLine>> {
+        self.note(format!("news {part:?}"));
+        Ok(vec![samples::news()])
+    }
+
     samples! {
         show projects() -> Vec<Project> = vec![samples::project(None)];
-        show inbox() -> Inbox = Inbox { items: vec![] };
+        show inbox() -> Inbox = Inbox { items: vec![], initiatives: 0 };
         show tasks() -> Vec<TaskSummary> = vec![samples::summary()];
+        show initiatives() -> Vec<InitiativeSummary> =
+            vec![samples::an_initiative()];
         show accounts() -> Vec<Account> = vec![samples::an_account()];
         show packs() -> Vec<Pack> = vec![samples::pack()];
         show bundles() -> Bundles = samples::bundles();
 
         read repository(folder: &str) -> Repository = samples::repository();
+        read skill_text(pack: &str, skill: &str) -> SkillText = samples::skill_text();
         read project_tasks(project: &str) -> Vec<TaskSummary> = vec![samples::summary()];
         read task(task: &str) -> Task = samples::full_task();
+        read initiative(initiative: &str) -> Initiative = samples::initiative();
         read design_revision(task: &str, revision: i64) -> DesignRevision = samples::revision();
         read changes(phase: &str, of: &str) -> Changes = samples::changes();
         read lead_notes(project: &str) -> Changes = samples::changes();
@@ -194,6 +203,15 @@ impl OwnerDesk for Desk {
         tap answer(orchard_host::types::Answer) -> Task = samples::full_task();
         tap take(Take) -> Task = samples::full_task();
         tap ask_lead(AskLead) -> Task = samples::full_task();
+        tap add_initiative(NewInitiative) -> Initiative = samples::initiative();
+        tap change_initiative(ChangeInitiative) -> Initiative = samples::initiative();
+        tap complete(Complete) -> Initiative = samples::initiative();
+        tap open_initiative(OpenInitiative) -> Initiative = samples::initiative();
+        tap move_task(MoveTask) -> Task = samples::full_task();
+        tap set_plan(SetPlan) -> Task = samples::full_task();
+        tap say_point(SayPoint) -> Task = samples::full_task();
+        tap drop_task(DropTask) -> Task = samples::full_task();
+        tap take_up(TakeUpTask) -> Task = samples::full_task();
     }
 
     async fn add_project(&self, owner: &str, new: NewProject) -> Reply<Project> {

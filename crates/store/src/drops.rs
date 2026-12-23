@@ -81,7 +81,7 @@ impl Store {
         }
         let at = tick(&mut tx).await?;
         let cut_off = cancel(&mut tx, tap, task, at, note, None).await?;
-        settle(&mut tx, space, &[task], New::default()).await?;
+        settle(&mut tx, space, &[task], New::DROPPED).await?;
         let project = project_of(&mut tx, space, task).await?;
         tap.record(&mut tx, &what, task, project.as_deref()).await?;
         tx.commit().await?;

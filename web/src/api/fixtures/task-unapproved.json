@@ -48,7 +48,8 @@
       "evidence": [],
       "earlier": [],
       "waiting": [],
-      "blockedBy": "The design is not approved yet."
+      "blockedBy": "The design is not approved yet.",
+      "wentAhead": false
     },
     {
       "id": "t-guide-review",
@@ -65,8 +66,18 @@
       "evidence": [],
       "earlier": [],
       "waiting": [],
-      "blockedBy": "Build has to be accepted first."
+      "blockedBy": "Build has to be accepted first.",
+      "wentAhead": false
     }
   ],
-  "requests": []
+  "requests": [],
+  "stage": "open",
+  "waits": [],
+  "waitedForBy": [],
+  "plan": {
+    "version": 0,
+    "flagByOwner": false,
+    "waits": [],
+    "words": []
+  }
 }

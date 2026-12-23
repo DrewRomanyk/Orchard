@@ -44,8 +44,258 @@
       }
     ],
     "projectId": "pr-1",
+    "stage": "open",
     "title": "Quiet hours",
     "updatedAt": "2026-12-21T22:20:00Z",
+    "waitedForBy": [
+      "t-3"
+    ],
+    "waits": [
+      {
+        "on": "t-2",
+        "says": "Build waits until “Alarms” is merged."
+      }
+    ],
+    "workflow": "Build a change"
+  },
+  {
+    "id": "t-1",
+    "initiativeId": "i-1",
+    "phases": [
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "blocked"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "ready"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "working"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "asks"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "stopped"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "continue"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "result"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "done"
+      }
+    ],
+    "projectId": "pr-1",
+    "stage": "open",
+    "title": "Quiet hours",
+    "updatedAt": "2026-12-21T22:20:00Z",
+    "waitedForBy": [
+      "t-3"
+    ],
+    "waits": [
+      {
+        "on": "t-2",
+        "says": "Build waits until “Alarms” is merged."
+      }
+    ],
+    "workflow": "Build a change"
+  },
+  {
+    "id": "t-1",
+    "initiativeId": "i-1",
+    "phases": [
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "blocked"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "ready"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "working"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "asks"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "stopped"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "continue"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "result"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "done"
+      }
+    ],
+    "projectId": "pr-1",
+    "stage": "on_its_way",
+    "title": "Quiet hours",
+    "updatedAt": "2026-12-21T22:20:00Z",
+    "waitedForBy": [
+      "t-3"
+    ],
+    "waits": [
+      {
+        "on": "t-2",
+        "says": "Build waits until “Alarms” is merged."
+      }
+    ],
+    "workflow": "Build a change"
+  },
+  {
+    "id": "t-1",
+    "initiativeId": "i-1",
+    "phases": [
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "blocked"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "ready"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "working"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "asks"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "stopped"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "continue"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "result"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "done"
+      }
+    ],
+    "projectId": "pr-1",
+    "stage": "done",
+    "title": "Quiet hours",
+    "updatedAt": "2026-12-21T22:20:00Z",
+    "waitedForBy": [
+      "t-3"
+    ],
+    "waits": [
+      {
+        "on": "t-2",
+        "says": "Build waits until “Alarms” is merged."
+      }
+    ],
+    "workflow": "Build a change"
+  },
+  {
+    "id": "t-1",
+    "initiativeId": "i-1",
+    "phases": [
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "blocked"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "ready"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "working"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "asks"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "stopped"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "continue"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "result"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "done"
+      }
+    ],
+    "projectId": "pr-1",
+    "stage": "dropped",
+    "title": "Quiet hours",
+    "updatedAt": "2026-12-21T22:20:00Z",
+    "waitedForBy": [
+      "t-3"
+    ],
+    "waits": [
+      {
+        "on": "t-2",
+        "says": "Build waits until “Alarms” is merged."
+      }
+    ],
     "workflow": "Build a change"
   }
 ]

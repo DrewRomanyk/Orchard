@@ -73,6 +73,8 @@ export type Approval = {
   newest: number,
   /** The publication number on screen, or 0. */
   publication: number,
+  /** `Task.plan.version` on screen. The flag and the waits are approved with the design. */
+  plan: number,
   closes: Array<SeenRequest>,
   /** The workers this stops, and the undecided results it makes outdated. */
   stops: Array<SeenWorker>,
@@ -122,6 +124,16 @@ export type Bundles = {
   attached: Array<Bundle>,
 };
 
+/** All of it replaces what was there. */
+export type ChangeInitiative = {
+  requestId: string,
+  version: number,
+  name: string,
+  goal: string,
+  reachedWhen: string,
+  wantedBy?: string,
+};
+
 export type Changed = {
   /** Load these again. An empty list means load everything again. */
   tasks: Array<string>,
@@ -158,10 +170,37 @@ export type CheckCommand = {
 
 export type CheckState = "waiting" | "running" | "pass" | "fail" | "cancelled" | "skipped" | "unknown";
 
+/**
+ * The owner says that it is complete. This drops the tasks in `open` and stops their workers.
+ * Everything comes from `Initiative.warning` as it was on screen.
+ */
+export type Complete = {
+  requestId: string,
+  version: number,
+  results: Array<string>,
+  open: Array<SeenTask>,
+  unchecked: Array<SeenTask>,
+  waitedForBy: Array<string>,
+};
+
+/** What completing it now would mean. All of it goes back with the tap. */
+export type CompletionWarning = {
+  /** The accepted result of each task that has one and is not dropped. */
+  results: Array<string>,
+  /** These would be dropped and their workers stopped. */
+  open: Array<WarnedTask>,
+  /** These are done and cannot be checked now. They would stay as they are. */
+  unchecked: Array<WarnedTask>,
+  /** The tasks elsewhere that wait for one of the open ones. */
+  waitedForBy: Array<string>,
+};
+
 export type Continue = {
   requestId: string,
   accountId: string,
   publication: number,
+  /** `Task.plan.version` on screen. */
+  plan: number,
   /** The newest generation on screen, or 0. */
   generation: number,
   /** The commit it would start from, as shown. */
@@ -233,6 +272,26 @@ export type DesignRevision = {
   number: number,
   /** Markdown. Show it as inert text: no HTML, images or remote content. */
   text: string,
+};
+
+/** Nothing of the task can start until it is taken up again. Its work is kept. */
+export type DropTask = {
+  requestId: string,
+  /** The publication number on screen, or 0. */
+  publication: number,
+  /** The accepted result of the last phase, if every phase has one. */
+  resultId?: string,
+  /** The workers this stops. */
+  stops: Array<SeenWorker>,
+  waitedForBy: Array<string>,
+  note?: string,
+};
+
+/** Nothing of it can start until the owner takes it up again. Its work is kept. */
+export type DroppedTask = {
+  at: string,
+  by: string,
+  note?: string,
 };
 
 export type Ending = "finished" | "asked" | "stopped" | "failed" | "lost";
@@ -340,6 +399,11 @@ export type HelpState = "open" | "answered" | "closed";
 
 export type Inbox = {
   items: Array<InboxItem>,
+  /**
+   * How many initiatives ask whether they are complete. They need the owner like the items
+   * under `needs_you`, but belong to no task. `GET /api/initiatives` has them as `asks`.
+   */
+  initiatives: number,
 };
 
 export type InboxItem = {
@@ -356,6 +420,57 @@ export type InboxItem = {
 };
 
 export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch";
+
+export type Initiative = {
+  warning: CompletionWarning,
+  id: string,
+  projectId: string,
+  name: string,
+  goal: string,
+  /** How anybody can see that the goal is reached. */
+  reachedWhen: string,
+  /** Goes up with every change of the lines above, and when it is completed or opened again. */
+  version: number,
+  state: InitiativeState,
+  /** Its tasks, oldest first. */
+  tasks: Array<string>,
+  /** Its workers that are not confirmed stopped. */
+  running: Array<RunningWorker>,
+  /** A day such as 2027-01-30. */
+  wantedBy?: string,
+  /** When the owner said that it is complete, and who that was. */
+  confirmedAt?: string,
+  confirmedBy?: string,
+};
+
+/**
+ * - `empty`: no task, or all of them were dropped.
+ * - `asks`: nothing in it is open. The owner is asked whether it is complete.
+ * - `open_again`: the owner opened it again and nothing got done since, so it does not ask.
+ * - `completing`: confirmed, and a worker in `running` has not stopped yet.
+ */
+export type InitiativeState = "empty" | "under_way" | "asks" | "open_again" | "completing" | "completed";
+
+export type InitiativeSummary = {
+  id: string,
+  projectId: string,
+  name: string,
+  goal: string,
+  /** How anybody can see that the goal is reached. */
+  reachedWhen: string,
+  /** Goes up with every change of the lines above, and when it is completed or opened again. */
+  version: number,
+  state: InitiativeState,
+  /** Its tasks, oldest first. */
+  tasks: Array<string>,
+  /** Its workers that are not confirmed stopped. */
+  running: Array<RunningWorker>,
+  /** A day such as 2027-01-30. */
+  wantedBy?: string,
+  /** When the owner said that it is complete, and who that was. */
+  confirmedAt?: string,
+  confirmedBy?: string,
+};
 
 /** Questions go to the project's Lead first. It cannot decide a design or give permission. */
 export type Lead = {
@@ -403,6 +518,24 @@ export type Message = {
 
 export type MessageKind = "decision" | "interpretation" | "note" | "check" | "design" | "question";
 
+/** Tasks go only into an open initiative, and only out of an open one. */
+export type MoveTask = {
+  requestId: string,
+  /** The initiative on screen. Absent if the task had none. */
+  was?: string,
+  /** Absent for none. */
+  initiativeId?: string,
+};
+
+export type NewInitiative = {
+  requestId: string,
+  name: string,
+  goal: string,
+  reachedWhen: string,
+  /** A day such as 2027-01-30. */
+  wantedBy?: string,
+};
+
 export type NewProject = {
   requestId: string,
   name: string,
@@ -433,6 +566,24 @@ export type NewTask = {
   design: string,
 };
 
+export type NewWait = {
+  on: string,
+  step: StepKind,
+  /** The name of the phase, if `step` is one. */
+  phase?: string,
+  until: Point,
+  why?: string,
+};
+
+/** What became free, waits again or will never come. Told once. */
+export type NewsLine = {
+  n: number,
+  at: string,
+  text: string,
+  /** The tasks that it names. */
+  tasks: Array<string>,
+};
+
 /** Goes to who is shown. Refused if someone else would get the owner's words now. */
 export type Note = {
   requestId: string,
@@ -442,6 +593,11 @@ export type Note = {
   generation: number,
   working: boolean,
   outdates?: string,
+};
+
+export type OpenInitiative = {
+  requestId: string,
+  version: number,
 };
 
 export type Original = {
@@ -485,6 +641,11 @@ export type Phase = {
   baseMoved: boolean,
   /** Continue needs the owner to say they looked at what the last worker did. */
   needsReview: boolean,
+  /**
+   * It began, and now it waits for something in another task. It goes on, and
+   * `Task.plan.says` names what is missing.
+   */
+  wentAhead: boolean,
   /** Earlier runs, newest first. */
   history: Array<Run>,
   /** Required checks on the current save. A check with no result yet has none. */
@@ -534,7 +695,8 @@ export type PhaseResult = {
 
 /**
  * Shown in the Inbox and beside every phase. Worked out by the Host from facts.
- * - `blocked`: its design is not approved, or an earlier phase is not done. See `blockedBy`.
+ * - `blocked`: its design is not approved, an earlier phase is not done, or it waits for
+ * another task. See `blockedBy`.
  * - `ready`: can be started.
  * - `asks`: an open question. See `Task.requests`.
  * - `stopped`: the worker ended without a result or a question.
@@ -542,6 +704,16 @@ export type PhaseResult = {
  * - `result`: a result waits for the owner.
  */
 export type PhaseStatus = "blocked" | "ready" | "working" | "asks" | "stopped" | "continue" | "result" | "done";
+
+/** In the order in which a task reaches them. */
+export type Point = "design_approved" | "accepted" | "merged" | "flag_some" | "flag_everyone" | "done";
+
+/**
+ * - `unknown`: nobody who can be read says so. A step waits for it all the same.
+ * - `dropped`: it will not happen, because that task was dropped.
+ * - `no_flag`: that task has no flag, so it never has this point.
+ */
+export type PointRead = "reached" | "not_yet" | "unknown" | "dropped" | "no_flag";
 
 /** `outdated` means that what was on screen is no longer current. */
 export type Problem = "signed_out" | "forbidden" | "not_found" | "invalid" | "outdated" | "blocked" | "failed";
@@ -596,6 +768,11 @@ export type Reopen = {
   /** Open questions and newest saves of later phases that this discards, as shown. */
   closes: Array<SeenRequest>,
   saves: Array<SeenSave>,
+  /**
+   * The completed initiative that this opens again. Absent if its initiative is open or it
+   * has none.
+   */
+  opens?: SeenInitiative,
   note: string,
 };
 
@@ -653,11 +830,31 @@ export type RunChecks = {
   checks: Array<SeenCheck>,
 };
 
+export type RunningWorker = {
+  phaseId: string,
+  generation: number,
+};
+
+export type SaidBy = "repository" | "connector" | "owner";
+
 export type Save = {
   number: number,
   commit: string,
   note: string,
   at: string,
+};
+
+/** The owner says by hand that a point of a task is reached, or not any more. */
+export type SayPoint = {
+  requestId: string,
+  /** The accepted result of the task's last phase. */
+  resultId: string,
+  flag?: string,
+  /** The highest `Word.number` on screen, or 0. */
+  newest: number,
+  point: Point,
+  reached: boolean,
+  note?: string,
 };
 
 export type Section = "needs_you" | "working" | "waiting" | "settled";
@@ -667,6 +864,12 @@ export type SeenCheck = {
   name: string,
   state: CheckState,
   attempt: number,
+};
+
+/** An initiative exactly as it was on screen. */
+export type SeenInitiative = {
+  id: string,
+  version: number,
 };
 
 /** A question exactly as it was on screen. */
@@ -679,6 +882,12 @@ export type SeenRequest = {
 export type SeenSave = {
   phaseId: string,
   number: number,
+};
+
+/** `WarnedTask.taskId` and its `state`. */
+export type SeenTask = {
+  taskId: string,
+  state: string,
 };
 
 /** A worker exactly as it was on screen. */
@@ -719,6 +928,16 @@ export type SetLead = {
   working?: number,
 };
 
+/** The whole plan beside the design. It replaces what was there. */
+export type SetPlan = {
+  requestId: string,
+  /** `Task.plan.version` on screen. */
+  version: number,
+  /** Absent if the change ships behind no flag. */
+  flag?: string,
+  waits: Array<NewWait>,
+};
+
 /** Not a tap, so it has no `requestId`. */
 export type SignIn = {
   code: string,
@@ -727,6 +946,10 @@ export type SignIn = {
 export type Skill = {
   name: string,
   description: string,
+};
+
+/** Apart from `Pack`, which every new task reads. The texts of a large pack are megabytes. */
+export type SkillText = {
   /** The whole `SKILL.md`, as an agent gets it. */
   text: string,
 };
@@ -735,6 +958,8 @@ export type Start = {
   requestId: string,
   accountId: string,
   publication: number,
+  /** `Task.plan.version` on screen. */
+  plan: number,
   /** The newest generation on screen, or 0. */
   generation: number,
   /** The commit it would start from, as shown. */
@@ -746,6 +971,9 @@ export type Start = {
 
 export type Starts = "ask" | "balanced";
 
+/** What of a task waits. `merging` can wait only in words, because the owner merges. */
+export type StepKind = "designing" | "phase" | "merging";
+
 export type Stop = {
   requestId: string,
   generation: number,
@@ -756,18 +984,59 @@ export type Take = {
   version: number,
 };
 
+export type TakeUpTask = {
+  requestId: string,
+  publication: number,
+  resultId?: string,
+  /** The completed initiative that this opens again, if its initiative is one. */
+  opens?: SeenInitiative,
+};
+
 export type Task = {
   outcome: string,
   design: Design,
   phaseDetails: Array<Phase>,
   requests: Array<HelpRequest>,
+  plan: TaskPlan,
   id: string,
   projectId: string,
   title: string,
   workflow: string,
   updatedAt: string,
   phases: Array<PhaseLine>,
+  stage: TaskStage,
+  /** What still holds it back or will, one line for each point that is not reached. */
+  waits: Array<WaitLine>,
+  /** The tasks that wait for this one and are not finished. */
+  waitedForBy: Array<string>,
+  initiativeId?: string,
 };
+
+/** What the plan says beside the design, and what is known about the task's own points. */
+export type TaskPlan = {
+  /** Goes up with every new flag or list of waits. 0 before the first one. */
+  version: number,
+  /** The Lead cannot rename or take away a flag that is the owner's. */
+  flagByOwner: boolean,
+  waits: Array<Wait>,
+  /** Oldest first, also those about an earlier result or flag, which count for nothing. */
+  words: Array<Word>,
+  /** The feature flag that the change ships behind. */
+  flag?: string,
+  /** What the step that the task is at waits for, all in one. */
+  says?: string,
+  /** Since when it is done. */
+  doneAt?: string,
+  dropped?: DroppedTask,
+};
+
+/**
+ * Where a whole task stands. Only `done` and `dropped` are finished.
+ * - `open`: not every phase is accepted.
+ * - `on_its_way`: accepted, but nobody said that it is merged, or on for everyone if it has a
+ * flag.
+ */
+export type TaskStage = "open" | "on_its_way" | "done" | "dropped";
 
 export type TaskSummary = {
   id: string,
@@ -776,11 +1045,72 @@ export type TaskSummary = {
   workflow: string,
   updatedAt: string,
   phases: Array<PhaseLine>,
+  stage: TaskStage,
+  /** What still holds it back or will, one line for each point that is not reached. */
+  waits: Array<WaitLine>,
+  /** The tasks that wait for this one and are not finished. */
+  waitedForBy: Array<string>,
+  initiativeId?: string,
 };
 
 export type Verdict = "accept" | "send_back";
 
+export type Wait = {
+  on: string,
+  step: StepKind,
+  until: Point,
+  reads: PointRead,
+  /** Why, in the words of whoever set it. Empty if the owner gave no reason. */
+  why: string,
+  /**
+   * It counts as the owner's, so the Lead cannot loosen it. That is also true for a
+   * stricter one that the Lead put in place of one of the owner's.
+   */
+  byOwner: boolean,
+  /** The name of the phase, if `step` is one. */
+  phase?: string,
+  /** Absent once the point is reached or the task is finished. */
+  says?: string,
+};
+
+/** The whole sentence is Orchard's. `on` is the other task, for a link. */
+export type WaitLine = {
+  on: string,
+  says: string,
+};
+
+export type WarnedTask = {
+  taskId: string,
+  /** Stands for everything that was known about the task. Only send it back. */
+  state: string,
+  /** What stays as it is, or when it was last checked. */
+  says: string,
+};
+
 export type With = "lead" | "owner";
+
+/** What somebody said about a point outside Orchard. */
+export type Word = {
+  /** The highest one on screen goes back with what the owner says. */
+  number: number,
+  by: SaidBy,
+  point: Point,
+  reached: boolean,
+  /** The accepted result it is about. */
+  resultId: string,
+  /** When this answer was given first, and when it was last read. */
+  at: string,
+  readAt: string,
+  /** Its source can still be read. A yes counts only then, and always if it is the owner's. */
+  fresh: boolean,
+  /** What it was read from, or the owner's note. */
+  proof: string,
+  /** The connector or the owner. */
+  name?: string,
+  flag?: string,
+  /** How far the flag is on, in the connector's words. */
+  onFor?: string,
+};
 
 export type Workflow = {
   id: string,

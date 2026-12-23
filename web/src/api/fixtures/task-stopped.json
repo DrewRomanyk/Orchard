@@ -88,7 +88,8 @@
         "commit": "c90d2247f1b8",
         "note": "Leave drafts out and name them",
         "at": "2026-12-21T22:01:00.000Z"
-      }
+      },
+      "wentAhead": false
     },
     {
       "id": "t-drafts-review",
@@ -105,8 +106,18 @@
       "evidence": [],
       "earlier": [],
       "waiting": [],
-      "blockedBy": "Build has to be accepted first."
+      "blockedBy": "Build has to be accepted first.",
+      "wentAhead": false
     }
   ],
-  "requests": []
+  "requests": [],
+  "stage": "open",
+  "waits": [],
+  "waitedForBy": [],
+  "plan": {
+    "version": 0,
+    "flagByOwner": false,
+    "waits": [],
+    "words": []
+  }
 }

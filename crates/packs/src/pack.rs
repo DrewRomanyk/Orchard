@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Checked, Invalid, Loaded, check_format, check_line, check_list, check_name, check_version,
-    ensure,
+    distinct, ensure,
     files::{Folder, MISSING},
-    load_all, not_null, object, real, same_name, unopened,
+    load_all, not_null, object, quote, real, same_name, unopened,
 };
 
 /// Every design has these first ones of the protected sections.
@@ -113,8 +113,8 @@ pub fn load_packs(folders: &[PathBuf]) -> Loaded<Pack> {
 /// somebody expects something of it.
 pub fn load_places(places: &[PathBuf]) -> Loaded<Pack> {
     let (mut folders, mut refused) = (Vec::new(), Vec::new());
-    for place in places {
-        match packs_in(place) {
+    for place in distinct(places) {
+        match packs_in(&place) {
             Ok(found) => folders.extend(found),
             Err(invalid) => refused.push(invalid),
         }
@@ -125,7 +125,14 @@ pub fn load_places(places: &[PathBuf]) -> Loaded<Pack> {
 }
 
 fn packs_in(place: &Path) -> Result<Vec<PathBuf>, Invalid> {
-    let is_pack = |folder: &PathBuf| folder.join("pack.json").is_file();
+    // One that cannot be read stays, so that it is refused.
+    let is_pack = |folder: &PathBuf| match fs::symlink_metadata(folder.join("pack.json")) {
+        Err(error) => !matches!(
+            error.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+        ),
+        Ok(_) => true,
+    };
     if is_pack(&place.into()) {
         return Ok(vec![place.into()]);
     }
@@ -133,8 +140,10 @@ fn packs_in(place: &Path) -> Result<Vec<PathBuf>, Invalid> {
         io::ErrorKind::NotFound => unopened(place, MISSING),
         _ => unopened(place, &error.to_string()),
     })?;
-    let inside = inside.flatten().map(|entry| entry.path());
-    let mut inside: Vec<_> = inside.filter(is_pack).collect();
+    let inside = inside.map(|entry| entry.map(|entry| entry.path()));
+    let inside = inside.collect::<Result<Vec<_>, _>>();
+    let mut inside = inside.map_err(|error| unopened(place, &error.to_string()))?;
+    inside.retain(is_pack);
     inside.sort();
     if inside.is_empty() {
         let why = "There is no pack.json in it, nor in a folder inside it. Give a pack, or the \
@@ -160,7 +169,7 @@ impl Pack {
         for id in &file.workflows {
             let new = load_workflow(folder, &file, id)?;
             if workflows.iter().any(|old| same_name(&old.name, &new.name)) {
-                let why = format!("another workflow is already called {:?}", new.name);
+                let why = "another workflow already has the same name";
                 return Err(folder.invalid(&format!("workflows/{id}"), why));
             }
             workflows.push(new);
@@ -213,7 +222,10 @@ fn check_pack(file: &PackFile) -> Checked {
     }
     match &file.lead_skill {
         Some(lead) => ensure(file.skills.contains(lead), || {
-            format!("leadSkill {lead:?} is not one of this pack's skills")
+            format!(
+                "leadSkill is {}, which is not one of this pack's skills",
+                quote(lead, "")
+            )
         }),
         None => Ok(()),
     }
@@ -229,7 +241,7 @@ fn load_skill(folder: &Folder, name: &str) -> Result<Skill, Invalid> {
         invalid(why.into())
     })?;
     ensure(found == name, || {
-        format!("is named {found:?} in a folder named {name:?}")
+        format!("is named {} in a folder named '{name}'", quote(found, ""))
     })
     .and_then(|()| check_line("description", &description, 1024))
     .map_err(invalid)?;
@@ -280,14 +292,15 @@ fn check_workflow(file: &WorkflowFile, skills: &[String]) -> Checked {
     check_list("phases", &names, MOST_PHASES)?;
     for (position, phase) in file.phases.iter().enumerate() {
         check_line("phase name", &phase.name, 60)?;
-        let field = |field| format!("{field} of phase {:?}", phase.name);
+        let field = |field| format!("{field} of phase {}", position + 1);
         check_line(&field("purpose"), &phase.purpose, 2000)?;
         check_line(&field("proof"), &phase.proof, 1000)?;
         check_list(&field("skills"), &phase.skills, MOST_SKILLS)?;
         if let Some(missing) = phase.skills.iter().find(|s| !skills.contains(s)) {
             let field = field("skills");
             return Err(format!(
-                "{field} names {missing:?}, which this pack does not list"
+                "{field} holds {}, which this pack does not list",
+                quote(missing, "")
             ));
         }
         let field = field("earlierResults");
@@ -295,7 +308,8 @@ fn check_workflow(file: &WorkflowFile, skills: &[String]) -> Checked {
         check_list(&field, wanted, MOST_PHASES)?;
         if let Some(missing) = wanted.iter().find(|w| !names[..position].contains(w)) {
             return Err(format!(
-                "{field} names {missing:?}, which is not an earlier phase"
+                "{field} holds {}, which is not an earlier phase",
+                quote(missing, "")
             ));
         }
     }
@@ -310,13 +324,16 @@ fn check_design(text: &str) -> Checked {
     })?;
     let mut seen = Vec::new();
     let mut above = "";
-    for line in text.lines() {
+    for (line, at) in text.lines().zip(1..) {
         ensure(!could_be_title(above) || !is_underline(line), || {
-            format!("{above:?} could be underlined by the next line. Leave an empty line between")
+            let above = at - 1;
+            format!(
+                "line {above} could be underlined by the next line. Leave an empty line between"
+            )
         })?;
         above = line;
         ensure(!has_html(line), || {
-            format!("{line:?} could start HTML or a comment, which could hide a heading")
+            format!("line {at} could start HTML or a comment, which could hide a heading")
         })?;
         let inner = inside(line);
         ensure(
@@ -328,7 +345,7 @@ fn check_design(text: &str) -> Checked {
             continue;
         };
         ensure(line == format!("## {name}"), || {
-            format!("{line:?} must be written \"## {name}\"")
+            format!("line {at} must be written \"## {name}\"")
         })?;
         ensure(!seen.contains(&name), || {
             format!("has the section {name} twice")

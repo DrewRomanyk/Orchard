@@ -58,7 +58,7 @@ async fn the_owner_signs_in_acts_and_signs_out() {
     let inbox = host.ask("GET", "/api/inbox", &signed, "").await;
     assert_eq!(
         (inbox.status, inbox.body.as_str()),
-        (200, r#"{"items":[]}"#)
+        (200, r#"{"items":[],"initiatives":0}"#)
     );
     let log = "/api/phases/p/log?after=7";
     assert_eq!(host.ask("GET", log, &signed, "").await.status, 200);
@@ -477,11 +477,12 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 32] = [
+const DOES: [(&str, &str); 45] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
     ("GET /api/packs", ""),
+    ("GET /api/packs/:pack/skills/:skill", "skill_text x x"),
     ("GET /api/bundles", ""),
     ("GET /api/repository", "repository c1"),
     ("GET /api/projects/:id/tasks", "project_tasks x"),
@@ -494,6 +495,12 @@ const DOES: [(&str, &str); 32] = [
     ("GET /api/tasks", ""),
     ("GET /api/tasks/:id", "task x"),
     ("GET /api/tasks/:id/design/:revision", "design_revision x 1"),
+    ("GET /api/initiatives", ""),
+    ("GET /api/initiatives/:id", "initiative x"),
+    (
+        "GET /api/news",
+        "news LogPart { after: None, before: None }",
+    ),
     (
         "GET /api/phases/:id/log",
         "phase_log x LogPart { after: None, before: None }",
@@ -513,6 +520,21 @@ const DOES: [(&str, &str); 32] = [
     ("POST /api/phases/:id/reopen", "Drew reopen x 1"),
     ("POST /api/phases/:id/branch", "Drew add_branch x 1"),
     ("POST /api/phases/:id/checks", "Drew run_checks x 1"),
+    (
+        "POST /api/projects/:id/initiatives",
+        "Drew add_initiative x 1",
+    ),
+    ("POST /api/initiatives/:id", "Drew change_initiative x 1"),
+    ("POST /api/initiatives/:id/complete", "Drew complete x 1"),
+    (
+        "POST /api/initiatives/:id/reopen",
+        "Drew open_initiative x 1",
+    ),
+    ("POST /api/tasks/:id/initiative", "Drew move_task x 1"),
+    ("POST /api/tasks/:id/waits", "Drew set_plan x 1"),
+    ("POST /api/tasks/:id/points", "Drew say_point x 1"),
+    ("POST /api/tasks/:id/drop", "Drew drop_task x 1"),
+    ("POST /api/tasks/:id/take-up", "Drew take_up x 1"),
     ("POST /api/requests/:id/answer", "Drew answer x 1"),
     ("POST /api/requests/:id/take", "Drew take x 1"),
     ("POST /api/requests/:id/ask-lead", "Drew ask_lead x 1"),
@@ -555,17 +577,21 @@ fn body_of(route: &str, about: &str) -> String {
 
 fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
-        "Inbox" => json!({"items": []}),
+        "Inbox" => json!({"items": [], "initiatives": 0}),
         "Project" => json!(samples::project(None)),
         "Repository" => json!(samples::repository()),
         "TaskSummary" => json!(samples::summary()),
         "Task" => json!(samples::full_task()),
+        "InitiativeSummary" => json!(samples::an_initiative()),
+        "Initiative" => json!(samples::initiative()),
+        "NewsLine" => json!(samples::news()),
         "DesignRevision" => json!(samples::revision()),
         "LogLine" => json!(samples::log()[0]),
         "Changes" => json!(samples::changes()),
         "HelpRequest" => json!(samples::request()),
         "Account" => json!(samples::an_account()),
         "Pack" => json!(samples::pack()),
+        "SkillText" => json!(samples::skill_text()),
         "Bundles" => json!(samples::bundles()),
         "Feedback" => json!(samples::feedback()),
         other => panic!("no sample of {other}"),
@@ -594,6 +620,8 @@ async fn every_route_does_its_own_work_for_the_owner() {
         let (path, about) = (
             path.replace(":id", "x")
                 .replace(":revision", "1")
+                .replace(":pack", "x")
+                .replace(":skill", "x")
                 .replace("=x", "=c1"),
             about,
         );
@@ -636,7 +664,12 @@ fn every_tap_says_what_it_is_compared_with() {
     for tap in taps::table() {
         let route = tap.route;
         assert!(real.remove(&route), "{route} is no tap, or is there twice");
-        assert!(!tap.compared.is_empty(), "{route} is compared with nothing");
+        // Making an initiative rests on nothing that is on screen.
+        let new = route == "POST /api/projects/:id/initiatives";
+        assert!(
+            new || !tap.compared.is_empty(),
+            "{route} is compared with nothing"
+        );
         let named = tap.compared.iter().chain(&tap.own).cloned();
         let named: BTreeSet<_> = named.chain(["requestId".to_owned()]).collect();
         assert_eq!(named, bodies[&route], "{route}");

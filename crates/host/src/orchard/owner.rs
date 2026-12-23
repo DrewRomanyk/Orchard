@@ -8,12 +8,12 @@ use std::collections::BTreeSet;
 use orchard_core::{Budget as Spending, handoff::Blocked, phase::Blocker, question::Refused};
 use orchard_runner::Commit;
 use orchard_store::{
-    self as store, Approve, Choice, Decide, LeadShown, NewPhase, Order, ProjectView, Receiver,
-    Refusal as No, Shown, Tap, Tapped, TaskView, Undoes,
+    self as store, Approve, Choice, Completing, Decide, Dropping, LeadShown, NewPhase, Order, Plan,
+    ProjectView, Receiver, Refusal as No, Says, Shown, TakingUp, Tap, Tapped, TaskView, Undoes,
 };
 
 use super::{
-    Orchard, Reply, SPACE, blocking, brief, bundles, fault, nothing_here, places,
+    Orchard, Reply, SPACE, blocking, brief, bundles, fault, nothing_here, places, plans,
     projects::{check_new, real_folder, repository_of},
     runner,
     runs::Why,
@@ -26,6 +26,8 @@ use crate::{
 
 /// The most lines of a log in one answer. The client asks for the rest.
 const LOG_LINES: i64 = 500;
+/// The most news in one answer.
+const NEWS: i64 = 100;
 
 enum Did<T> {
     Now(T),
@@ -95,10 +97,10 @@ fn refused(why: No) -> Refusal {
             Problem::Blocked,
             "This task was dropped. Take it up again first.",
         ),
-        No::InitiativeComplete => (
-            Problem::Blocked,
-            "This initiative is complete. Open it again first.",
-        ),
+        No::InitiativeComplete(name) => {
+            let words = format!("“{name}” is complete. Open it again first.");
+            return Refusal::new(Problem::Blocked, words);
+        }
     };
     Refusal::new(problem, words)
 }
@@ -145,6 +147,10 @@ fn seen_checks(checks: Vec<SeenCheck>) -> Vec<store::CheckShown> {
 fn messages(shown: &[Id]) -> Reply<Vec<i64>> {
     let why = "The page named a message that Orchard does not know.";
     show::deliveries(shown).ok_or_else(|| Refusal::new(Problem::Invalid, why))
+}
+
+fn opens(shown: &Option<SeenInitiative>) -> Option<(&str, i64)> {
+    shown.as_ref().map(|one| (&*one.id, one.version))
 }
 
 fn needs_words(what: &str, text: &str) -> Reply<()> {
@@ -194,6 +200,13 @@ impl Orchard {
         })
     }
 
+    /// The store has cut these off, because the owner dropped their tasks.
+    fn halt_all(&self, workers: &[store::Worker]) {
+        for worker in workers {
+            self.halt(worker, Why::Dropped);
+        }
+    }
+
     async fn full_task(&self, task: &str) -> Reply<Task> {
         let view = self.task_view(task).await?;
         let project = self.project_view(&view.summary.project).await?;
@@ -240,10 +253,11 @@ impl Orchard {
         }
     }
 
-    fn order<'a>(&self, account: &'a store::AccountView, publication: i64) -> Order<'a> {
+    fn order<'a>(&self, account: &'a store::AccountView, publication: i64, plan: i64) -> Order<'a> {
         Order {
             account: &account.id,
             publication,
+            plan,
             policy: self.tools.policy(account),
             reach: self.tools.reach(account),
         }
@@ -309,8 +323,12 @@ impl Orchard {
 
 impl OwnerDesk for Orchard {
     async fn inbox(&self) -> Reply<Inbox> {
-        let tasks = self.store.tasks(SPACE).await?;
-        Ok(show::inbox(&tasks, &self.around(None).await?))
+        let (tasks, asking) = self.store.inbox(SPACE).await?;
+        let items = show::inbox(&tasks, &self.around(None).await?);
+        Ok(Inbox {
+            items,
+            initiatives: asking,
+        })
     }
 
     async fn projects(&self) -> Reply<Vec<Project>> {
@@ -333,18 +351,37 @@ impl OwnerDesk for Orchard {
 
     async fn project_tasks(&self, project: &str) -> Reply<Vec<TaskSummary>> {
         self.project_view(project).await?;
-        let tasks = self.store.tasks(SPACE).await?;
-        let own = tasks.iter().filter(|task| task.project == project);
-        Ok(own.map(show::summary).collect())
+        let tasks = self.store.task_lines(SPACE, Some(project)).await?;
+        Ok(tasks.iter().map(show::summary).collect())
     }
 
     async fn tasks(&self) -> Reply<Vec<TaskSummary>> {
-        let tasks = self.store.tasks(SPACE).await?;
+        let tasks = self.store.task_lines(SPACE, None).await?;
         Ok(tasks.iter().map(show::summary).collect())
     }
 
     async fn task(&self, task: &str) -> Reply<Task> {
         self.full_task(task).await
+    }
+
+    async fn initiatives(&self) -> Reply<Vec<InitiativeSummary>> {
+        let all = self.store.initiatives(SPACE).await?;
+        Ok(all.iter().map(show::initiative_line).collect())
+    }
+
+    async fn initiative(&self, initiative: &str) -> Reply<Initiative> {
+        let found = self.store.initiative(SPACE, initiative).await?;
+        Ok(show::initiative(
+            &found.ok_or_else(|| nothing_here("initiative"))?,
+        ))
+    }
+
+    async fn news(&self, part: LogPart) -> Reply<Vec<NewsLine>> {
+        let news = match part.after {
+            Some(after) => self.store.news_after(SPACE, after, NEWS).await?,
+            None => self.store.news_before(SPACE, part.before, NEWS).await?,
+        };
+        Ok(news.into_iter().map(show::news).collect())
     }
 
     async fn design_revision(&self, task: &str, revision: i64) -> Reply<DesignRevision> {
@@ -416,6 +453,15 @@ impl OwnerDesk for Orchard {
         Ok(all
             .map(|(pack, from)| show::pack(pack, from, &own))
             .collect())
+    }
+
+    async fn skill_text(&self, pack: &str, skill: &str) -> Reply<SkillText> {
+        let (_, packs) = self.all_packs().await?;
+        let mut packs = packs.into_iter().filter(|one| one.name == pack);
+        let mut skills = packs.next().into_iter().flat_map(|one| one.skills);
+        let found = skills.find(|one| one.name == skill);
+        let found = found.ok_or_else(|| nothing_here("skill"))?;
+        Ok(SkillText { text: found.text })
     }
 
     async fn bundles(&self) -> Reply<Bundles> {
@@ -563,6 +609,7 @@ impl OwnerDesk for Orchard {
             revision: approval.revision,
             newest: approval.newest,
             publication: approval.publication,
+            plan: approval.plan,
             closes: &closes,
             stops: &stops,
             outdates: &approval.outdates,
@@ -601,7 +648,7 @@ impl OwnerDesk for Orchard {
             same_earlier(&view, position, &start.earlier)?;
             account
         };
-        let order = self.order(&account, start.publication);
+        let order = self.order(&account, start.publication, start.plan);
         let waiting = messages(&start.waiting)?;
         let (base, earlier) = (&start.base_commit, &start.earlier);
         let done = (self.store).start(tap, phase, base, earlier, &waiting, order);
@@ -631,7 +678,7 @@ impl OwnerDesk for Orchard {
             earlier: &resume.earlier,
             waiting: &waiting,
         };
-        let order = self.order(&account, resume.publication);
+        let order = self.order(&account, resume.publication, resume.plan);
         if let Did::Now(handed) = did(self.store.resume(tap, phase, shown, order).await?)? {
             self.launch(handed.worker, account.id);
         }
@@ -715,8 +762,7 @@ impl OwnerDesk for Orchard {
             results: &reopen.undoes,
             closes: &seen(reopen.closes),
             saves: &saves.map(|s| (s.phase_id, s.number)).collect::<Vec<_>>(),
-            // The page cannot make an initiative yet.
-            opens: None,
+            opens: opens(&reopen.opens),
         };
         let done = (self.store).reopen(tap, &reopen.result_id, undoes, &reopen.note);
         did(done.await?)?;
@@ -808,7 +854,7 @@ impl OwnerDesk for Orchard {
             reviewed: ask.reviewed,
             waiting: &messages(&ask.waiting)?,
         };
-        let order = self.order(&account, 0);
+        let order = self.order(&account, 0, 0);
         let asked = (self.store).ask_lead(tap, request, ask.version, shown, &base, order);
         let asked = did(asked.await?).map_err(|refusal| {
             // The words for a phase's worker do not fit here.
@@ -839,5 +885,142 @@ impl OwnerDesk for Orchard {
         did(self.store.set_budget(tap, account, budget, was).await?)?;
         self.changed();
         Ok(self.tools.show(&self.account(account).await?))
+    }
+
+    async fn add_initiative(
+        &self,
+        owner: &str,
+        project: &str,
+        new: NewInitiative,
+    ) -> Reply<Initiative> {
+        let aim = plans::aim(&new.name, &new.goal, &new.reached_when, &new.wanted_by)?;
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &new.request_id);
+        let made = self.store.create_initiative(tap, project, aim).await?;
+        let (Did::Now(id) | Did::Before(id)) = did(made)?;
+        self.changed();
+        self.initiative(&id).await
+    }
+
+    async fn change_initiative(
+        &self,
+        owner: &str,
+        id: &str,
+        new: ChangeInitiative,
+    ) -> Reply<Initiative> {
+        let aim = plans::aim(&new.name, &new.goal, &new.reached_when, &new.wanted_by)?;
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &new.request_id);
+        did((self.store.change_initiative(tap, id, new.version, aim)).await?)?;
+        self.changed();
+        self.initiative(id).await
+    }
+
+    async fn complete(&self, owner: &str, id: &str, complete: Complete) -> Reply<Initiative> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &complete.request_id);
+        let shown = Completing {
+            version: complete.version,
+            results: &complete.results,
+            open: &plans::seen(complete.open)?,
+            unchecked: &plans::seen(complete.unchecked)?,
+            waited_for_by: &complete.waited_for_by,
+        };
+        if let Did::Now(cut_off) = did(self.store.complete(tap, id, shown).await?)? {
+            fault::point("complete recorded");
+            self.halt_all(&cut_off);
+        }
+        self.changed();
+        self.initiative(id).await
+    }
+
+    async fn open_initiative(
+        &self,
+        owner: &str,
+        id: &str,
+        open: OpenInitiative,
+    ) -> Reply<Initiative> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &open.request_id);
+        did(self.store.open_initiative(tap, id, open.version).await?)?;
+        self.changed();
+        self.initiative(id).await
+    }
+
+    async fn move_task(&self, owner: &str, task: &str, to: MoveTask) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &to.request_id);
+        let (was, to) = (to.was.as_deref(), to.initiative_id.as_deref());
+        did(self.store.move_task(tap, task, was, to).await?)?;
+        self.changed();
+        self.full_task(task).await
+    }
+
+    async fn set_plan(&self, owner: &str, task: &str, set: SetPlan) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let tasks = self.store.task_lines(SPACE, None).await?;
+        let own = tasks.iter().find(|one| one.id == task);
+        let own = own.ok_or_else(|| nothing_here("task"))?;
+        let plan = Plan {
+            version: set.version,
+            flag: plans::flag(&set.flag)?,
+            waits: &plans::waits(own, &set.waits)?,
+        };
+        let tap = tap(owner, &set.request_id);
+        let set = self.store.set_plan(tap, task, plan).await?;
+        did(set.map_err(|why| plans::impossible(&why, own, &tasks))?)?;
+        self.changed();
+        self.full_task(task).await
+    }
+
+    async fn say_point(&self, owner: &str, task: &str, say: SayPoint) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &say.request_id);
+        let says = Says {
+            result: Some(&say.result_id),
+            flag: say.flag.as_deref(),
+            newest: say.newest,
+            point: plans::point(say.point),
+            reached: say.reached,
+            note: say.note.as_deref().unwrap_or_default(),
+        };
+        let said = self.store.say(tap, task, says).await?;
+        did(said.map_err(plans::not_theirs)?)?;
+        self.changed();
+        self.full_task(task).await
+    }
+
+    async fn drop_task(&self, owner: &str, task: &str, drop: DropTask) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &drop.request_id);
+        let stops = drop.stops.into_iter();
+        let shown = Dropping {
+            publication: drop.publication,
+            result: drop.result_id.as_deref(),
+            stops: &stops
+                .map(|w| (w.phase_id, w.generation))
+                .collect::<Vec<_>>(),
+            waited_for_by: &drop.waited_for_by,
+            note: drop.note.as_deref().unwrap_or_default(),
+        };
+        if let Did::Now(cut_off) = did(self.store.drop_task(tap, task, shown).await?)? {
+            fault::point("drop recorded");
+            self.halt_all(&cut_off);
+        }
+        self.changed();
+        self.full_task(task).await
+    }
+
+    async fn take_up(&self, owner: &str, task: &str, up: TakeUpTask) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &up.request_id);
+        let shown = TakingUp {
+            publication: up.publication,
+            result: up.result_id.as_deref(),
+            opens: opens(&up.opens),
+        };
+        did(self.store.take_up(tap, task, shown).await?)?;
+        self.changed();
+        self.full_task(task).await
     }
 }
