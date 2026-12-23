@@ -51,8 +51,9 @@ const SETTINGS: &[(&str, &str)] = &[
     ("protocol.file.allow", "always"),
 ];
 
-/// Older ones do not know `GIT_ATTR_SOURCE` and say nothing. The files of a project could then
-/// change what is saved. The extensions need this version too.
+/// Before 2.41 git does not know `GIT_ATTR_SOURCE` and says nothing. The files of a project could
+/// then change what is saved. The extension stack-watch needs `show-ref --exists` from 2.43, and
+/// one number is easier to keep than two.
 const OLDEST: (u32, u32) = (2, 43);
 
 /// Refuses a git that is too old, by what `git version` prints.
@@ -117,7 +118,7 @@ impl Git {
         Self { command, settings }
     }
 
-    /// Ask before the first use of a folder.
+    /// Ask before anything is made. The folder does not have to exist.
     pub fn check_version(self) -> Result<()> {
         new_enough(&self.arg("version").word(b"")?)
     }
