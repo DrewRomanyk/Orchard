@@ -115,22 +115,41 @@ fn the_codex_command_line() {
     );
 }
 
-/// npm links `codex` to a script, which starts a program from the package beside it.
+/// The script of npm and pnpm starts a program from the package beside it. npm links to the script,
+/// pnpm writes another one that names it, and keeps each package in a place of its own.
 #[test]
-fn codex_from_npm_can_start_itself_in_its_sandbox() {
+fn codex_from_npm_or_pnpm_can_start_itself_in_its_sandbox() {
+    use std::os::unix::fs::symlink;
     let dir = tempfile::tempdir().unwrap();
-    let packages = dir.path().canonicalize().unwrap().join("node_modules");
-    let script = packages.join("@openai/codex/bin/codex.js");
+    let root = dir.path().canonicalize().unwrap();
+    let beside = root.join("node_modules/@openai");
+    let script = beside.join("codex/bin/codex.js");
     fs::create_dir_all(script.parent().unwrap()).unwrap();
     fs::write(&script, "").unwrap();
-    let link = dir.path().join("codex");
-    std::os::unix::fs::symlink(&script, &link).unwrap();
-    let said = shown(&dir, &Codex { program: link });
-    assert!(
-        said.contains(r#""/R/node_modules/@openai"="read""#),
-        "{said}"
-    );
-    assert!(!said.contains(r#""/R/node_modules"="#), "{said}");
+    fs::create_dir_all(root.join("store/program")).unwrap();
+    symlink(
+        root.join("store/program"),
+        beside.join("codex-this-computer"),
+    )
+    .unwrap();
+    fs::create_dir_all(beside.join("another")).unwrap();
+    let (npm, pnpm) = (root.join("npm-codex"), root.join("pnpm-codex"));
+    symlink(&script, &npm).unwrap();
+    let text = format!("#!/bin/sh\n# cmd-shim-target={}\n", script.display());
+    fs::write(&pnpm, text).unwrap();
+    for program in [npm, pnpm] {
+        let said = shown(&dir, &Codex { program });
+        for open in ["node_modules/@openai/codex", "store/program"] {
+            assert!(said.contains(&format!(r#""/R/{open}"="read""#)), "{said}");
+        }
+        for closed in [
+            "node_modules",
+            "node_modules/@openai",
+            "node_modules/@openai/another",
+        ] {
+            assert!(!said.contains(&format!(r#""/R/{closed}"="#)), "{said}");
+        }
+    }
 }
 
 #[test]
