@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 import { Mock } from "./server.ts";
 
-const DIST = fileURLToPath(new URL("../dist", import.meta.url));
+export const DIST = fileURLToPath(new URL("../dist", import.meta.url));
 const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml" };
 
 /** The policy the built page has to work under. */
@@ -14,21 +14,21 @@ export const POLICY = [
   "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
 ].join("; ");
 
-/** Serves the production build with the strict policy, and the mock under /api. */
-export async function serve(mock: Mock, port = 0): Promise<{ url: string; server: Server }> {
+/** Serves a build with the strict policy, by default the page's, and the mock under /api. */
+export async function serve(mock: Mock, dist = DIST): Promise<{ url: string; server: Server }> {
   const server = createServer((req, res) => {
     const path = new URL(req.url ?? "/", "http://orchard").pathname;
-    const answer = path.startsWith("/api") ? mock.handle(req, res) : file(path).then(([type, body]) => {
+    const answer = path.startsWith("/api") ? mock.handle(req, res) : file(dist, path).then(([type, body]) => {
       res.writeHead(200, { "content-type": type, "content-security-policy": POLICY, "x-content-type-options": "nosniff" }).end(body);
     });
     answer.catch(() => res.headersSent ? res.destroy() : res.writeHead(404).end());
   });
-  await new Promise<void>((done) => server.listen(port, "127.0.0.1", done));
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   // The name the Host uses too, so nothing in the page can rely on another one.
   return { url: `http://orchard.localhost:${(server.address() as AddressInfo).port}/`, server };
 }
 
-async function file(path: string): Promise<[string, Buffer]> {
+async function file(dist: string, path: string): Promise<[string, Buffer]> {
   const name = path === "/" ? "index.html" : normalize(path);
-  return [TYPES[extname(name)] ?? "application/octet-stream", await readFile(join(DIST, name))];
+  return [TYPES[extname(name)] ?? "application/octet-stream", await readFile(join(dist, name))];
 }

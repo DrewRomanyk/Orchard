@@ -97,7 +97,7 @@ Leave for later: Initiative C, slice 1, the engineering pack's reviews, and code
 Each has a permissive license. In the whole dependency tree, every package offers MIT, Apache-2.0, BSD, Zlib or Unicode terms.
 
 - **Rust:** axum, hyper, hyper-util, http-body-util, tokio (MIT). futures-util, getrandom, hmac, serde, serde_json, sha2, sqlx, tempfile, signal-hook, rustix (MIT or Apache-2.0). Only in the Host's tests: ts-rs (MIT), which writes the page's types.
-- **Web:** react, react-dom. For building and testing: vite, @playwright/test, typescript, and the types packages (MIT, except Playwright and TypeScript with Apache-2.0).
+- **Web:** react, react-dom, @base-ui/react, cn (MIT), class-variance-authority (Apache-2.0). For building and testing: vite, tailwindcss, @tailwindcss/oxide, @playwright/test, typescript, and the types packages (MIT, except Playwright and TypeScript with Apache-2.0).
 
 ## Drew's answers on 2026-12-22
 

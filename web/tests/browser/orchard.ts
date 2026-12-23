@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { test as base, expect, type Page } from "@playwright/test";
 import { Mock } from "../../mock/server.ts";
 import { serve } from "../../mock/serve.ts";
@@ -17,28 +18,43 @@ export interface Orchard {
 export const test = base.extend<{ orchard: Orchard }>({
   orchard: async ({ page }, use) => {
     const mock = new Mock();
-    const { url, server } = await serve(mock);
-    const wrong: string[] = [];
-    page.on("pageerror", (error) => wrong.push(error.message));
-    page.on("console", (message) => {
-      if (/Content Security Policy|React|Warning/i.test(message.text())) wrong.push(message.text());
-    });
-    page.on("request", (request) => {
-      if (!request.url().startsWith(url)) wrong.push(`Asked for ${request.url()}`);
-    });
-    await use({
+    await strictly(page, mock, undefined, (url) => use({
       mock, url, sent: () => mock.posts,
       open: async (address = "") => {
         await page.goto(`${url}#code=${mock.code}`);
         await expect(page.getByRole("navigation", { name: "Orchard" })).toBeVisible();
         if (address) await page.goto(`${url}#/${address}`);
       },
-    });
-    server.closeAllConnections();
-    await new Promise((done) => server.close(done));
-    expect(wrong, "errors, blocked content or requests to elsewhere").toEqual([]);
+    }));
   },
 });
+
+/** The page with every component, under the same policy. Opens it before the test. */
+export const testComponents = base.extend<{ url: string }>({
+  url: [async ({ page }, use) => {
+    await strictly(page, new Mock(), fileURLToPath(new URL("../../.components", import.meta.url)), async (url) => {
+      await page.goto(url);
+      await use(url);
+    });
+  }, { auto: true }],
+});
+
+/** Serves a build, and fails if the page had an error, was refused something or asked elsewhere. */
+async function strictly(page: Page, mock: Mock, dist: string | undefined, use: (url: string) => Promise<void>): Promise<void> {
+  const { url, server } = await serve(mock, dist);
+  const wrong: string[] = [];
+  page.on("pageerror", (error) => wrong.push(error.message));
+  page.on("console", (message) => {
+    if (/Content Security Policy|React|Base UI|Warning/i.test(message.text())) wrong.push(message.text());
+  });
+  page.on("request", (request) => {
+    if (!request.url().startsWith(url)) wrong.push(`Asked for ${request.url()}`);
+  });
+  await use(url);
+  server.closeAllConnections();
+  await new Promise((done) => server.close(done));
+  expect(wrong, "errors, blocked content or requests to elsewhere").toEqual([]);
+}
 
 /** Opens the last worker's log and goes to its end, as the owner has to before they say they looked. */
 export async function readWorkerLog(page: Page): Promise<void> {

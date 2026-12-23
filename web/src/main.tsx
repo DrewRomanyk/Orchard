@@ -2,7 +2,7 @@ import { createRoot } from "react-dom/client";
 import { Host } from "./api/host.ts";
 import { App } from "./app.tsx";
 import { follow, takeCode } from "./ui/route.ts";
-import "./styles.css";
+import "./app.css";
 
 const code = takeCode();
 follow();

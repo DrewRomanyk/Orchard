@@ -1,24 +1,39 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig, type UserConfig } from "vite";
+import { tailwind } from "./scripts/tailwind.ts";
 
 // Where the Host says it runs. It answers only to exactly this name, which not every system can
 // look up, so the proxy connects to this computer and speaks as a page of that address.
 const host = new URL(process.env.ORCHARD_HOST ?? "http://orchard.localhost:4777");
+const path = (name: string) => fileURLToPath(new URL(name, import.meta.url));
 
-export default defineConfig(async ({ mode, command }): Promise<UserConfig> => ({
-  // The mock is a development server. It is not part of the page, so no build can include it.
-  plugins: mode === "mock" && command === "serve" ? [(await import("./mock/vite.ts")).mock()] : [],
-  esbuild: { jsx: "automatic" },
-  build: { target: "es2022", modulePreload: false, assetsInlineLimit: 0 },
-  server: {
-    host: "127.0.0.1",
-    proxy: {
-      "/api": {
-        target: `http://127.0.0.1:${host.port || 80}`,
-        headers: { host: host.host },
-        configure: (proxy) => proxy.on("proxyReq", (request) => {
-          if (request.getHeader("origin")) request.setHeader("origin", host.origin);
-        }),
+export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
+  // The page with every component. The development server has it at /components/. A build has it only
+  // in this mode, in a folder of its own, so that tests can look at it under the strict policy.
+  const parts = mode === "components";
+  return {
+    ...(parts ? { root: path("components"), publicDir: path("public") } : {}),
+    plugins: [
+      tailwind([path("src"), ...(parts || command === "serve" ? [path("components")] : [])]),
+      // The mock is a development server. It is not part of the page, so no build can include it.
+      ...(mode === "mock" && command === "serve" ? [(await import("./mock/vite.ts")).mock()] : []),
+    ],
+    esbuild: { jsx: "automatic" },
+    build: {
+      target: "es2022", modulePreload: false, assetsInlineLimit: 0,
+      ...(parts ? { outDir: path(".components"), emptyOutDir: true } : {}),
+    },
+    server: {
+      host: "127.0.0.1",
+      proxy: {
+        "/api": {
+          target: `http://127.0.0.1:${host.port || 80}`,
+          headers: { host: host.host },
+          configure: (proxy) => proxy.on("proxyReq", (request) => {
+            if (request.getHeader("origin")) request.setHeader("origin", host.origin);
+          }),
+        },
       },
     },
-  },
-}));
+  };
+});

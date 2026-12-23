@@ -17,6 +17,18 @@
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
+/* What browsers do by themselves, and theme.css takes away for the components. These screens rely on it. */
+html { tab-size: 8; }
+a { text-decoration: underline; }
+ul { list-style: disc; }
+ol { list-style: decimal; }
+:is(ol, ul) ul { list-style: circle; }
+:is(ol, ul) :is(ol, ul) ul { list-style: square; }
+small { font-size: smaller; }
+option { padding: 0 2px 1px; }
+::placeholder { color: #757575; }
+::before, ::after { box-sizing: content-box; }
+
 * { box-sizing: border-box; }
 html { scroll-padding: 24px; }
 html.covered { overflow: hidden; }
