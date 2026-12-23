@@ -49,8 +49,8 @@ pub const WORKER: &str = "You are an Orchard worker with one phase of one task. 
 pub const LEAD: &str = "You are the Lead of one Orchard project. The MCP server `orchard` offers \
     Orchard's tools. Call get_brief first, and read all of it. If its exact text is gone later, \
     for example after a summary of your conversation, call get_brief again before you go on. \
-    After the brief, call take_messages, which holds the workers' questions. Settle each one with \
-    answer_question or pass_up. This folder holds only your own notes. End with finish, and then \
+    After the brief, call take_messages, which holds the workers' questions and the project's news. \
+    Settle each question with answer_question or pass_up. This folder holds only your own notes. End with finish, and then \
     end your turn.";
 
 /// Why a run ends before the agent ends it.

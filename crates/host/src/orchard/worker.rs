@@ -21,6 +21,9 @@ use crate::{
     types::{HelpKind, HelpState, Id, Problem, Refusal, With},
 };
 
+/// The most news that a Lead gets at once.
+const LEAD_NEWS: i64 = 30;
+
 /// What a save answers beside what the store knows.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -496,9 +499,13 @@ impl WorkerDesk for Orchard {
             return Err(over());
         };
         if worker.role == Role::Lead {
+            let news = self.store.news_for_lead(&holder, LEAD_NEWS).await?;
+            let (news, news_left_out) = news.ok_or_else(over)?;
             return Ok(Digest {
                 messages: vec![],
                 questions: self.questions(&holder).await?,
+                news: news.into_iter().map(show::news).collect(),
+                news_left_out,
             });
         }
         let standing = self.standing(&holder).await?;
@@ -529,6 +536,8 @@ impl WorkerDesk for Orchard {
         Ok(Digest {
             messages,
             questions: vec![],
+            news: vec![],
+            news_left_out: 0,
         })
     }
 
