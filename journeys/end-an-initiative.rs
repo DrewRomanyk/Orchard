@@ -5,17 +5,20 @@
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod desk;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use desk::*;
 use orchard_core::{
+    handoff::Asker,
     initiative::Standing,
     phase::Status,
     point::{Point, Source, Stage},
+    question::Kind,
 };
 use orchard_store::{
-    Aim, Approve, Completing, Dropping, Ending, InitiativeView, NewsView, Refusal, Report, Store,
-    TakingUp, Tap, Tapped, Told, Undoes, Worker,
+    Aim, Answered, Approve, Asked, Asking, Choice, Completing, Dropping, Ending, InitiativeView,
+    LeadShown, LeadStarted, Moved, NewsView, Plan, Planned, Receiver, Refusal, Replaced, Report,
+    Saving, Shown, Store, TakingUp, Tap, Tapped, Told, Undoes, WarningView, Wording, Worker,
 };
 use sqlx::Result;
 
@@ -207,7 +210,7 @@ async fn a_dropped_task_stops_keeps_its_work_and_can_be_taken_up() -> Result<()>
             },
         )
         .await?;
-    assert_eq!(twice, Tapped::Refused(Refusal::Outdated));
+    assert_eq!(twice, Tapped::Refused(Refusal::Dropped));
     assert_eq!(
         desk.news(&mut seen).await?,
         ["“A” was dropped. Choose what Implement of “B” waits for instead."]
@@ -748,4 +751,493 @@ async fn a_crash_while_completing_leaves_all_or_nothing() -> Result<()> {
         }
     }
     panic!("never finished")
+}
+
+/// Only the sentence on screen counts, whatever else is known.
+#[tokio::test]
+async fn the_warning_says_how_far_a_flag_is_on_now() -> Result<()> {
+    let desk = Desk::open().await?;
+    let it = desk.initiative().await?;
+    let task = desk.with(&it, desk.ready("A").await?).await?;
+    done(desk.set(&task, Some("new-charts"), &[]).await?.unwrap());
+    let result = desk.accept_all(&task).await?;
+    let flags = async |name, some, everyone, on_for| -> Result<()> {
+        let report = Report {
+            source: Source::Connector(name),
+            flag: Some("new-charts"),
+            points: &[(Point::FlagSome, some), (Point::FlagEveryone, everyone)],
+            on_for,
+            ..repository(&task, &result, true)
+        };
+        desk.store.report(report).await?;
+        Ok(())
+    };
+    let ends = async |how: &str| -> Result<()> {
+        let says = desk.shows(&it).await?.warning.open[&task].says.clone();
+        assert!(
+            says.ends_with(&format!(" Its flag stays {how}.")),
+            "{says}, not {how}"
+        );
+        Ok(())
+    };
+    // Nobody knows about the merge, so what is known of the flag decides nothing else.
+    let old = Screen::of(&desk.shows(&it).await?);
+    ends("as it is").await?;
+    flags("flags", true, true, None).await?;
+    ends("on for everyone").await?;
+    let late = desk.store.complete(tap(), &it, old.sent()).await?;
+    assert_eq!(
+        late,
+        Tapped::Refused(Refusal::Outdated),
+        "it said something else"
+    );
+
+    flags("flags", true, false, Some("10%")).await?;
+    ends("on for 10%").await?;
+    flags("flags", true, true, Some("100%")).await?;
+    ends("on for everyone").await?;
+    flags("flags", true, false, Some("20%")).await?;
+    flags("flags", false, false, None).await?;
+    ends("as it is").await?;
+    flags("flags", true, false, Some("30%")).await?;
+    ends("on for 30%").await?;
+    done(desk.say(&task, Point::FlagSome, false).await?.unwrap());
+    ends("as it is").await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn clients_hear_when_work_ends() -> Result<()> {
+    let desk = Desk::open().await?;
+    let it = desk.initiative().await?;
+    let cursor = async || -> Result<i64> { Ok(desk.store.changes("home", None).await?.cursor) };
+    let told = async |cursor| -> Result<bool> {
+        let changes = desk.store.changes("home", Some(cursor)).await?;
+        Ok(changes.projects.contains(&desk.project))
+    };
+    let merged = desk.with(&it, desk.ready("A").await?).await?;
+    desk.accept_all(&merged).await?;
+    let before = cursor().await?;
+    desk.merged(&merged, true).await?;
+    assert!(told(before).await?, "it got done");
+    let runs = desk.with(&it, desk.ready("B").await?).await?;
+    let worker = done(desk.start(&runs, 0).await?).worker;
+    let dropped = desk.with(&it, desk.ready("C").await?).await?;
+    let before = cursor().await?;
+    desk.drop(&dropped).await?;
+    assert!(told(before).await?, "it was dropped");
+    let before = cursor().await?;
+    desk.take_up(&dropped).await?;
+    assert!(told(before).await?, "it was taken up");
+    done(desk.complete(&it).await?);
+    assert_eq!(desk.shows(&it).await?.standing, Standing::Completing);
+    let before = cursor().await?;
+    desk.store.confirm_stopped(&worker).await?;
+    assert!(told(before).await?, "it is complete");
+    let view = desk.shows(&it).await?;
+    assert_eq!(view.standing, Standing::Completed);
+    assert_eq!(
+        view.warning,
+        WarningView::default(),
+        "nobody can complete it now"
+    );
+    Ok(())
+}
+
+/// Every row of the database, by table.
+type Rows = BTreeMap<String, Vec<String>>;
+
+impl Desk {
+    async fn rows(&self) -> Result<Rows> {
+        let tables =
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'";
+        let mut rows = Rows::new();
+        for table in sqlx::query_scalar::<_, String>(tables)
+            .fetch_all(&self.raw)
+            .await?
+        {
+            let columns = format!(
+                "SELECT group_concat('\"' || name || '\"') FROM pragma_table_info('{table}')"
+            );
+            let columns: String = sqlx::query_scalar(&columns).fetch_one(&self.raw).await?;
+            let all = format!("SELECT json_array({columns}) FROM \"{table}\" ORDER BY rowid");
+            rows.insert(table, sqlx::query_scalar(&all).fetch_all(&self.raw).await?);
+        }
+        Ok(rows)
+    }
+
+    /// The same without what dropping and taking up write themselves.
+    async fn work(&self) -> Result<Rows> {
+        let mut rows = self.rows().await?;
+        for own in [
+            "changes",
+            "clock",
+            "commands",
+            "drops",
+            "news",
+            "news_tasks",
+        ] {
+            rows.remove(own);
+        }
+        Ok(rows)
+    }
+
+    /// The phase's worker asks. The question goes to the Lead.
+    async fn ask(&self, task: &str) -> Result<String> {
+        let worker = done(self.start(task, 0).await?).worker;
+        let asking = Asking {
+            kind: Kind::Clarification,
+            blocking: true,
+            requested_scope: None,
+            section: None,
+            wording: Wording {
+                ask: "Where?".into(),
+                options: vec![("Here".into(), "One file".into())],
+                ..Wording::default()
+            },
+        };
+        let saving = Saving {
+            after: 0,
+            files: "base",
+            note: "",
+            handled: &[],
+        };
+        let asked = self.store.ask(&worker, saving, &asking, order().policy);
+        let Asked::New(question) = asked.await? else {
+            panic!("no question")
+        };
+        self.store.confirm_stopped(&worker).await?;
+        Ok(question)
+    }
+}
+
+/// What can still happen while a task is dropped, and why.
+const STILL: [(&str, &str); 49] = [
+    ("was_made", "only reads"),
+    ("take_up", "ends it"),
+    ("say", "a word about what is outside"),
+    ("report", "a word about what is outside"),
+    ("cannot_read", "a word about what is outside"),
+    ("stop", "the worker was cut off already"),
+    ("complete", "about an initiative"),
+    ("create_initiative", "about an initiative"),
+    ("change_initiative", "about an initiative"),
+    ("open_initiative", "about an initiative"),
+    ("create_task", "about a project"),
+    ("create_project", "about a project"),
+    ("set_lead", "about a project"),
+    ("set_budget", "about an account"),
+    ("set_balanced", "about an account"),
+    ("save_account", "about an account"),
+    ("know_account", "about an account"),
+    ("choose", "about people"),
+    ("unchoose", "about people"),
+    ("finish_lead", "about the Lead's own run"),
+    ("act", "needs a worker that is not cut off"),
+    ("ask", "needs a worker that is not cut off"),
+    ("attach", "needs a worker that is not cut off"),
+    ("finish", "needs a worker that is not cut off"),
+    ("save", "needs a worker that is not cut off"),
+    ("lease", "needs a worker that is not cut off"),
+    ("admit", "needs a worker that is not cut off"),
+    ("begin_call", "needs a worker that is not cut off"),
+    ("repeat_save", "needs a worker that is not cut off"),
+    ("keep_feedback", "needs a worker that is not cut off"),
+    ("record_process", "needs a worker that is not cut off"),
+    ("settle", "how an action of the last worker ended"),
+    ("end_run", "how the last worker ended"),
+    ("fence", "how the last worker ended"),
+    ("confirm_stopped", "how the last worker ended"),
+    ("confirm_reviewed", "how the last worker ended"),
+    ("set_aside", "how the last worker ended"),
+    ("record_kept", "how the last worker ended"),
+    ("keep_left_running", "how the last worker ended"),
+    ("log", "how the last worker ended"),
+    ("reach", "how the last worker ended"),
+    ("start_check", "a check that began before"),
+    ("end_check", "a check that began before"),
+    ("record_given", "a branch that was on its way"),
+    ("record", "somebody else wrote it, and nobody gets it yet"),
+    (
+        "save_head",
+        "somebody else wrote it, and nobody gets it yet",
+    ),
+    ("watch", "somebody else wrote it, and nobody gets it yet"),
+    ("forget_reads", "about the Host"),
+    ("hand_up_overdue", "leaves out dropped tasks, see below"),
+];
+
+/// The names of the methods that write, read from the store itself.
+fn writers() -> BTreeSet<String> {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+    let mut names = BTreeSet::new();
+    for file in std::fs::read_dir(folder).unwrap() {
+        let text = std::fs::read_to_string(file.unwrap().path()).unwrap_or_default();
+        for method in text.split("\n    pub async fn ").skip(1) {
+            let body = method.split("\n    }\n").next().unwrap();
+            let writes = ["INSERT", "UPDATE", "DELETE", ".commit()"];
+            let locks = body.contains("self.write()") || body.contains(".execute(&self.0)");
+            let taps = body.contains("tap: Tap<'_>");
+            if taps || (locks && writes.iter().any(|word| body.contains(word))) {
+                names.insert(body.split(['(', '<']).next().unwrap().to_owned());
+            }
+        }
+    }
+    names
+}
+
+/// Whoever adds a method that writes has to say here whether a dropped task refuses it.
+#[tokio::test]
+async fn a_dropped_task_stands_still() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    done(store.set_balanced(tap(), "codex", true, false).await?);
+    let lead = store.set_lead(tap(), &desk.project, Some("codex"), true, None, None);
+    done(lead.await?);
+    // A Lead works on a question of another task when these are dropped.
+    desk.ask(&desk.ready("Elsewhere").await?).await?;
+    let order = order();
+    let lead = store.start_lead("home", &desk.project, "base", order.policy, order.reach);
+    let LeadStarted::New(lead) = lead.await? else {
+        panic!("no Lead")
+    };
+    let lead = lead.worker;
+    store.lease(&lead, order.policy).await?;
+
+    let undecided = desk.ready("Undecided").await?;
+    let result = desk
+        .propose(&done(desk.start(&undecided, 0).await?))
+        .await?;
+    let asks = desk.ready("Asks").await?;
+    let question = desk.ask(&asks).await?;
+    let half = desk.ready("Half").await?;
+    let accepted = desk.accept(&half, 0).await?;
+    let run = done(desk.start(&half, 1).await?).worker;
+    store.fence(&run).await?;
+    store.confirm_stopped(&run).await?;
+    let phase = async |task: &str, position: usize| -> Result<String> {
+        Ok(desk.phases(task).await?.remove(position).0)
+    };
+    let (of_undecided, of_asks) = (phase(&undecided, 0).await?, phase(&asks, 0).await?);
+    let of_half = phase(&half, 1).await?;
+    let before = desk.work().await?;
+    for task in [&undecided, &asks, &half] {
+        desk.drop(task).await?;
+    }
+    let still = desk.rows().await?;
+
+    let mut tried = BTreeSet::new();
+    let mut check = async |name: &str, refused: bool| -> Result<()> {
+        assert!(refused, "{name} did something");
+        let now = desk.rows().await?;
+        for (table, rows) in &still {
+            assert_eq!(&now[table], rows, "{name} changed {table}");
+        }
+        tried.insert(name.to_owned());
+        Ok(())
+    };
+    const NO: Refusal = Refusal::Dropped;
+    let none = Receiver {
+        generation: 1,
+        working: false,
+        outdates: Some(&result),
+    };
+    let said = store.note(tap(), &of_undecided, "Softer", 1, none).await?;
+    check("note", said == Tapped::Refused(NO)).await?;
+    let said = desk.decide(store, tap(), &result).await?;
+    check("decide", said == Tapped::Refused(NO)).await?;
+    let said = store.revise(tap(), &undecided, "Another", 1).await?;
+    check("revise", said == Tapped::Refused(NO)).await?;
+    let approve = Approve {
+        revision: 1,
+        newest: 1,
+        publication: 1,
+        closes: &[],
+        stops: &[],
+        outdates: std::slice::from_ref(&result),
+    };
+    let said = store.approve(tap(), &undecided, approve).await?;
+    check("approve", said == Tapped::Refused(NO)).await?;
+    let undoes = Undoes {
+        publication: 1,
+        ..Undoes::default()
+    };
+    let said = store.reopen(tap(), &accepted, undoes, "Again").await?;
+    check("reopen", said == Tapped::Refused(NO)).await?;
+    let said = store.retry_branch(tap(), &accepted, "orchard/x").await?;
+    check("retry_branch", said == Tapped::Refused(NO)).await?;
+    let said = store
+        .rerun_checks(tap(), &of_undecided, "base", &[])
+        .await?;
+    check("rerun_checks", said == Tapped::Refused(NO)).await?;
+    let first = store
+        .start(tap(), &of_half, "base", &[], &[], order)
+        .await?;
+    check("start", first == Tapped::Refused(NO)).await?;
+    let shown = Shown {
+        generation: 1,
+        base: "base",
+        save: 0,
+        set_aside: None,
+        reviewed: false,
+        earlier: &[],
+        waiting: &[],
+    };
+    let said = store.resume(tap(), &of_half, shown, order).await?;
+    check("resume", said == Tapped::Refused(NO)).await?;
+    let said = store.replace(&run, Asker::Host, order).await?;
+    check("replace", said == Replaced::Refused(NO)).await?;
+    let said = store.grant(tap(), &of_half, "push").await?;
+    check("grant", said == Tapped::Refused(NO)).await?;
+    let said = store.revoke(tap(), &of_half, "push").await?;
+    check("revoke", said == Tapped::Refused(NO)).await?;
+    let said = store.move_task(tap(), &half, None, None).await?;
+    check("move_task", said == Tapped::Refused(NO)).await?;
+    let twice = Dropping {
+        publication: 1,
+        ..Dropping::default()
+    };
+    let said = store.drop_task(tap(), &half, twice).await?;
+    check("drop_task", said == Tapped::Refused(NO)).await?;
+    let plan = Plan {
+        version: 0,
+        flag: Some("surprise"),
+        waits: &[],
+    };
+    let said = store.set_plan(tap(), &half, plan).await?;
+    check("set_plan", said == Ok(Tapped::Refused(NO))).await?;
+    let said = store.plan(&lead, &half, plan).await?;
+    check("plan", said == Planned::Refused(NO)).await?;
+    let sent = store
+        .send_shown("home", &of_half, &[1], order.policy)
+        .await?;
+    check("send_shown", sent == 0).await?;
+
+    // The question is with the Lead, and neither it nor the owner can do anything with it.
+    let asked = store.request("home", &question).await?.unwrap();
+    assert!(asked.with_lead);
+    let choice = Choice {
+        request: &question,
+        version: 1,
+        publication: 1,
+        wording: 1,
+        response: Some(&asked.worded.responses[0]),
+        note: "",
+    };
+    let none = Receiver {
+        generation: 1,
+        ..Receiver::default()
+    };
+    let said = store.answer(tap(), choice, none).await?;
+    check("answer", said == Tapped::Refused(NO)).await?;
+    let said = store.take(tap(), &question, 1).await?;
+    check("take", said == Tapped::Refused(NO)).await?;
+    let shown = LeadShown {
+        generation: 1,
+        working: true,
+        ..LeadShown::default()
+    };
+    let said = store
+        .ask_lead(tap(), &question, 1, shown, "base", order)
+        .await?;
+    check("ask_lead", said == Tapped::Refused(NO)).await?;
+    let said = store
+        .interpret(&lead, choice, "The design", order.policy)
+        .await?;
+    check("interpret", said == Answered::Missing).await?;
+    let said = store.pass_up(&lead, &question, 1, "Both fit", None).await?;
+    check("pass_up", said == Moved::Missing).await?;
+    let batch = store.lease(&lead, order.policy).await?.unwrap();
+    check(
+        "lease",
+        !batch
+            .digest
+            .iter()
+            .any(|line| line.key.as_ref() == Some(&question)),
+    )
+    .await?;
+    let said = store.start_lead("home", &desk.project, "base", order.policy, order.reach);
+    check("start_lead", said.await? == LeadStarted::NothingWaits).await?;
+    check(
+        "next_check",
+        store.next_check("home", &desk.project).await?.is_none(),
+    )
+    .await?;
+
+    // It does not move to the owner either, however long that takes.
+    let overdue = "UPDATE requests SET lead_deadline=1 WHERE id=?";
+    let late = sqlx::query("SELECT lead_deadline FROM requests WHERE id=?").bind(&question);
+    let deadline: i64 = sqlx::Row::try_get(&late.fetch_one(&desk.raw).await?, 0)?;
+    sqlx::query(overdue)
+        .bind(&question)
+        .execute(&desk.raw)
+        .await?;
+    store.hand_up_overdue("home").await?;
+    assert!(store.request("home", &question).await?.unwrap().with_lead);
+    let back = "UPDATE requests SET lead_deadline=? WHERE id=?";
+    let back = sqlx::query(back).bind(deadline).bind(&question);
+    back.execute(&desk.raw).await?;
+
+    let still: BTreeSet<_> = STILL.iter().map(|(name, _)| (*name).to_owned()).collect();
+    tried.remove("lease");
+    let both: Vec<_> = tried.intersection(&still).collect();
+    assert!(both.is_empty(), "{both:?}");
+    let known: BTreeSet<_> = tried.union(&still).cloned().collect();
+    // These are about a table of the first trial, before there were tasks.
+    let first = ["advance_design", "approve_implementation", "acknowledge"].map(str::to_owned);
+    let writers: BTreeSet<_> = writers().difference(&first.into()).cloned().collect();
+    assert_eq!(known, writers);
+
+    // Taken up again, everything is what it was.
+    for task in [&undecided, &asks, &half] {
+        desk.take_up(task).await?;
+    }
+    assert_eq!(desk.work().await?, before);
+    let _ = of_asks;
+    done(desk.decide(store, tap(), &result).await?);
+    let answered = store
+        .interpret(&lead, choice, "The design", order.policy)
+        .await?;
+    assert!(matches!(answered, Answered::Recorded(_)), "{answered:?}");
+    Ok(())
+}
+
+/// Not even the Lead, who may otherwise make a plan stricter.
+#[tokio::test]
+async fn nobody_changes_a_finished_task_of_a_complete_initiative() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    done(store.set_balanced(tap(), "codex", true, false).await?);
+    let lead = store.set_lead(tap(), &desk.project, Some("codex"), true, None, None);
+    done(lead.await?);
+    desk.ask(&desk.ready("Elsewhere").await?).await?;
+    let order = order();
+    let lead = store.start_lead("home", &desk.project, "base", order.policy, order.reach);
+    let LeadStarted::New(lead) = lead.await? else {
+        panic!("no Lead")
+    };
+    let it = desk.initiative().await?;
+    let task = desk.with(&it, desk.ready("A").await?).await?;
+    desk.accept_all(&task).await?;
+    desk.merged(&task, true).await?;
+    done(desk.complete(&it).await?);
+    let flag = Plan {
+        version: 0,
+        flag: Some("surprise"),
+        waits: &[],
+    };
+    let closed = Refusal::InitiativeComplete;
+    let planned = store.plan(&lead.worker, &task, flag).await?;
+    assert_eq!(planned, Planned::Refused(closed));
+    let planned = store.set_plan(tap(), &task, flag).await?;
+    assert_eq!(planned, Ok(Tapped::Refused(closed)));
+    let revised = store.revise(tap(), &task, "Another", 1).await?;
+    assert_eq!(revised, Tapped::Refused(closed));
+    assert_eq!(desk.plan(&task).await?.stage, Stage::Done);
+    desk.open_again(&it).await?;
+    assert_eq!(
+        store.plan(&lead.worker, &task, flag).await?,
+        Planned::Set(1)
+    );
+    Ok(())
 }

@@ -8,12 +8,16 @@ use std::{
     fs,
     io::{Read, Write},
     net::TcpStream,
+    process::Command,
     thread::sleep,
     time::{Duration, Instant},
 };
 
-use orchard_core::{point::Point, wait::Step};
-use orchard_store::{Aim, Dropping, NewWait, Plan, Store, Tap, Tapped};
+use orchard_core::{
+    point::{Point, Source},
+    wait::Step,
+};
+use orchard_store::{Aim, Dropping, NewWait, Plan, Report, Store, Taken, Tap, Tapped};
 use program::*;
 use serde_json::{Value, json};
 
@@ -1761,4 +1765,65 @@ fn a_waiting_task_says_what_for_in_every_place() {
     assert!(!offered(&older));
     let open = &orchard.get("/api/projects")[0]["openTasks"];
     assert_eq!(open, 2);
+}
+
+/// What was read before a restart counts again once it is read again. A Host that is older than the
+/// data says so and ends.
+#[test]
+fn a_host_that_starts_trusts_no_old_reading_and_no_newer_data() {
+    let place = Place::new();
+    place.script(
+        "default",
+        "call finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n",
+    );
+    place.script(
+        "implement",
+        "call finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n",
+    );
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Alarms");
+    for name in ["Implement", "Verify", "Review"] {
+        orchard.start_phase(&task, name);
+        orchard.until_status(&task, name, "result");
+        orchard.accept(&task, name, true);
+    }
+    let shown = orchard.task(&task);
+    let result = text(&phase(&shown, "Review")["result"]["id"]).to_owned();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let database = place.data().join("private/orchard.db");
+    let report = async || {
+        let store = Store::open(&database).await.unwrap();
+        let merged = Report {
+            space: "home",
+            task: &task,
+            source: Source::Repository,
+            result: &result,
+            flag: None,
+            points: &[(Point::Merged, true)],
+            on_for: None,
+            proof: "main has it",
+        };
+        assert_eq!(store.report(merged).await.unwrap(), Taken::New);
+        store.close().await;
+    };
+    let fresh = |orchard: &Orchard| orchard.task(&task)["plan"]["words"][0]["fresh"].clone();
+    runtime.block_on(report());
+    assert_eq!(fresh(&orchard), true);
+    orchard.stop();
+    let orchard = Orchard::start(&place);
+    assert_eq!(fresh(&orchard), false);
+    assert_eq!(orchard.task(&task)["stage"], "done", "nobody took it back");
+    runtime.block_on(report());
+    orchard.stop();
+
+    place.rows("PRAGMA user_version = 99");
+    let said = Command::new(env!("CARGO_BIN_EXE_orchard"))
+        .args(["serve", "--port", "0", "--data"])
+        .arg(place.data())
+        .output()
+        .unwrap();
+    assert!(!said.status.success());
+    let why = String::from_utf8_lossy(&said.stderr);
+    assert!(why.contains("Start the newer Orchard instead."), "{why}");
 }

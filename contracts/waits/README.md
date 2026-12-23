@@ -72,7 +72,7 @@ A point **stands** if somebody said yes to it and nobody a no that counts, also 
 
 - It is not done any more, until that is read again with the flag of now.
 - The furthest announced point goes back to at most `merged`. No news says that the old flag was taken back.
-- What was said about a flag of this name before counts for this only if it can be read now.
+- What was said about a flag of this name before counts for this only once it is read again. That stays so also if the task is dropped before that.
 - A step that this frees or holds back is news, also without news about the task itself: “Implement of “Update now” waits again.”
 
 **Dropping a task is news for whoever waits in vain.** If a step of an unfinished task waits for a point that the dropped one will not reach any more, the news names it: “Choose what Implement of “Update now” waits for instead.” That is so also if nothing was announced about the dropped task, or if it is merged and the step waits for more than that.
