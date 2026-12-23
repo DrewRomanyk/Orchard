@@ -133,6 +133,31 @@ test("a select is chosen by typing and skips what is off", async ({ page }) => {
   await expect(effort).toBeFocused();
 });
 
+test("one sees which of a few choices holds, also with forced colors", async ({ page }) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  const group = page.getByRole("radiogroup", { name: "Show" });
+  const looks = () => group.locator("label").evaluateAll((all) => all.map((one) => {
+    const { color, backgroundColor, borderTopColor, forcedColorAdjust } = getComputedStyle(one);
+    return { chosen: one.querySelector("input")!.checked, color, backgroundColor, borderTopColor, forcedColorAdjust };
+  }));
+  // The colors the system itself uses for what is chosen.
+  const [back, text] = await page.evaluate(() => ["SelectedItem", "SelectedItemText"].map((name) => {
+    const probe = document.body.appendChild(document.createElement("i"));
+    probe.style.color = name;
+    const { color } = getComputedStyle(probe);
+    probe.remove();
+    return color;
+  }));
+  for (const name of ["Under way", "Done"]) {
+    await group.getByRole("radio", { name }).check();
+    await expect.poll(async () => (await looks()).filter((one) => one.backgroundColor === back).length).toBe(1);
+    for (const { chosen, ...look } of await looks()) {
+      if (chosen) expect(look).toEqual({ color: text, backgroundColor: back, borderTopColor: back, forcedColorAdjust: "none" });
+      else expect(look.backgroundColor).not.toBe(back);
+    }
+  }
+});
+
 test("the search keeps the focus in its field and picks with Enter", async ({ page }) => {
   await page.getByRole("button", { name: "Search ⌘K" }).focus();
   await page.keyboard.press("Control+k");
