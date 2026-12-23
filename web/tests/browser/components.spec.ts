@@ -64,6 +64,10 @@ for (const media of [{ colorScheme: "light" }, { colorScheme: "dark" }, { forced
       for (const key of ["ArrowDown", "ArrowDown", "ArrowUp"]) {
         await page.keyboard.press(key);
         const { style, width, contrast } = await frame(page);
+        // In the search the focus stays in the field, which has to name the same row.
+        if (name === "search") {
+          await expect(page.getByRole("combobox", { name: "Search" })).toHaveAttribute("aria-activedescendant", (await what.locator("[data-highlighted]").getAttribute("id"))!);
+        }
         expect({ style, width }).toEqual({ style: "solid", width: 2 });
         expect(contrast).toBeGreaterThanOrEqual(3);
       }
@@ -145,6 +149,26 @@ test("the search keeps the focus in its field and picks with Enter", async ({ pa
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByText("Say when a council is worth it")).toBeVisible();
   await expect(page.getByRole("button", { name: "Search ⌘K" })).toBeFocused();
+});
+
+test("the search has a button that closes it, and names its results", async ({ page }) => {
+  const opener = page.getByRole("button", { name: "Search ⌘K" });
+  const dialog = page.getByRole("dialog", { name: "Search" });
+  for (const close of [
+    (button: Locator) => button.click(),
+    async (button: Locator) => {
+      await page.keyboard.press("Tab");
+      await expect(button).toBeFocused();
+      await page.keyboard.press("Enter");
+    },
+  ]) {
+    await opener.click();
+    await expect(page.getByRole("combobox", { name: "Search" })).toBeFocused();
+    await expect(dialog.getByRole("listbox", { name: "Results" }).getByRole("option")).toHaveCount(5);
+    await close(dialog.getByRole("button", { name: "Close search" }));
+    await expect(dialog).toHaveCount(0);
+    await expect(opener).toBeFocused();
+  }
 });
 
 test("a dialog holds the focus and gives it back", async ({ page }) => {

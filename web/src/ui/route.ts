@@ -1,51 +1,50 @@
-import { createBrowserHistory, type AnyRouter, type RouterHistory } from "@tanstack/react-router";
+import { useSyncExternalStore } from "react";
 
-// Addresses live after the "#", so the Host only has to serve one page. The router reads them and
-// draws the page for them (routes.tsx). Here is what it does not know about: the one-time code, addresses
-// typed by hand, and the link by which the owner left a page.
+// Addresses live after the "#", so the Host only has to serve one page. routes.tsx says what each one opens.
 
-declare module "@tanstack/react-router" {
-  interface HistoryState {
-    /** The address before this one. */
-    from?: string;
-    /** A step that Back should undo, such as opening the inspector on a phone. */
-    opened?: boolean;
-  }
+export interface Place {
+  /** As it stands in the address bar. */
+  hash: string;
+  path: string[];
+  query: URLSearchParams;
 }
 
 export type Params = Record<string, string | number | undefined>;
 
-export const readQuery = (query: string): Record<string, string> => Object.fromEntries(new URLSearchParams(query));
-
-export function writeQuery(params: Params): string {
+export function href(path: string[], params: Params = {}): string {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) if (value !== undefined) query.set(key, String(value));
-  const text = query.toString();
-  return text && "?" + text;
-}
-
-export function href(path: string[], params: Params = {}): string {
-  return "#/" + path.map(encodeURIComponent).join("/") + writeQuery(params);
+  const tail = query.toString();
+  return "#/" + path.map(encodeURIComponent).join("/") + (tail && "?" + tail);
 }
 
 export const NEEDS_YOU = href(["needs-you"]);
 
 /** The page of what needs the owner is also at the addresses it had before. */
-const same = (address: string) => (["", "#", "#/", "#/inbox"].includes(address) ? NEEDS_YOU : address);
+const same = (hash: string) => (["", "#/", "#/inbox"].includes(hash) ? NEEDS_YOU : hash);
 
-/** An address as the router can read it. It refuses one with a "%" that stands for nothing. */
-export function mend(hash: string): string {
-  if (hash === "" || hash === "#") return "";
-  const [path = "", ...query] = hash.slice(1).replaceAll("#", "%23").split("?");
+/** Also reads an address typed by hand, in which a "%" may stand for nothing. */
+export function parse(hash: string): Place {
+  const [path = "", ...query] = hash.slice(1).split("?");
   const parts = path.split("/").filter(Boolean).map((part) => {
     try {
-      decodeURIComponent(part);
-      return part;
+      return decodeURIComponent(part);
     } catch {
-      return part.replaceAll("%", "%25");
+      return part;
     }
   });
-  return "#/" + parts.join("/") + (query.length ? "?" + query.join("?") : "");
+  return { hash, path: parts, query: new URLSearchParams(query.join("?")) };
+}
+
+/** What one entry of the browser's history remembers. It also survives loading the page again. */
+interface Entry {
+  key: string;
+  /** How many steps inside Orchard led to it. */
+  at: number;
+  /** The address before this one. */
+  from?: string;
+  /** A step that Back should undo, such as opening the inspector on a phone. */
+  opened?: boolean;
 }
 
 /** Where the owner was on a page, and which link they left it by. */
@@ -56,35 +55,40 @@ interface Spot {
 }
 
 const spots = new Map<string, Spot>();
-let steps: RouterHistory;
-let router: AnyRouter;
+const listeners = new Set<() => void>();
+let place = parse("");
+let entry: Entry = { key: "", at: 0 };
 /** The step that Forward ends at. */
 let last = 0;
 /** After loading the page again only the browser knows whether there is one, if it is new enough to say so. */
 const browser = () => (window as { navigation?: { canGoForward: boolean } }).navigation;
 let link: HTMLAnchorElement | undefined;
 let goal: Spot | undefined;
-let stop = () => {};
 
-const current = () => "#" + steps.location.href;
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+};
+
+/** Where the owner is. It changes with every step, so each step draws the page that belongs to it. */
+export const usePlace = (): Place => useSyncExternalStore(subscribe, () => place);
+
+function arrive(): void {
+  place = parse(location.hash);
+  for (const listener of listeners) listener();
+}
 
 function leave(): void {
-  stop();
-  goal = undefined;
   const to = link?.isConnected ? link.getAttribute("href") : null;
-  spots.set(steps.location.state.__TSR_key!, { y: scrollY, ...(to ? { link: to, top: link!.getBoundingClientRect().top } : {}) });
+  spots.set(entry.key, { y: scrollY, ...(to ? { link: to, top: link!.getBoundingClientRect().top } : {}) });
   link = undefined;
 }
 
-/** Changes the entry the browser is at without a word to the router, which listens to `history.replaceState`. */
-const rewrite = (state: unknown, hash: string) =>
-  History.prototype.replaceState.call(history, state, "", location.pathname + location.search + hash);
-
-/** Puts the address in order before anything else can see it. A one-time code is taken out and handed over. */
-function arrive(state: unknown): string | undefined {
+/** A one-time code in the address is taken out before anything else can see it. */
+function takeCode(): string | undefined {
   const code = /^#code=(.+)$/.exec(location.hash)?.[1];
-  rewrite(state, code === undefined ? mend(location.hash) : "");
   if (code === undefined) return undefined;
+  history.replaceState(entry, "", location.pathname);
   try {
     return decodeURIComponent(code);
   } catch {
@@ -92,77 +96,45 @@ function arrive(state: unknown): string | undefined {
   }
 }
 
-/** Reads the first address. `later` gets a code that is opened while the page is already there. */
-export function openHistory(later: (code: string) => void): { code: string | undefined; history: RouterHistory } {
+/** Reads the first address and answers with the code in it. `later` gets one that is opened while the page is there. */
+export function openAddress(later: (code: string) => void): string | undefined {
   history.scrollRestoration = "manual";
-  const code = arrive(history.state?.__TSR_key ? history.state : null);
+  const known = () => typeof (history.state as Entry | null)?.at === "number" ? history.state as Entry : undefined;
+  entry = known() ?? { key: crypto.randomUUID(), at: 0 };
+  last = browser()?.canGoForward ? Infinity : entry.at;
+  // Orchard has no use for a query before the "#", so nothing can take it for part of the address.
+  history.replaceState(entry, "", location.pathname + location.hash);
+  const first = takeCode();
+  arrive();
   addEventListener("click", (event) => {
     link = (event.target as Element | null)?.closest<HTMLAnchorElement>("a[href]") ?? undefined;
   }, true);
-  // This comes before the router, which starts to listen below.
   addEventListener("popstate", () => {
     leave();
-    const known: string | undefined = history.state?.__TSR_key;
-    const key = known ?? crypto.randomUUID();
-    // A plain link or an address typed by hand makes an entry without the router's marks.
-    const late = arrive(known ? history.state : { key, __TSR_key: key, __TSR_index: steps.location.state.__TSR_index + 1, from: current() });
-    if (known) goal = spots.get(known);
-    if (!known) last = steps.location.state.__TSR_index + 1;
-    else if (browser()?.canGoForward === false) last = history.state.__TSR_index;
-    if (late) later(late);
-  }, true);
-  // The router's own hash history adds a query that stands before the "#" to the address behind it.
-  steps = createBrowserHistory({
-    parseLocation: () => {
-      const href = location.hash.slice(1) || "/";
-      const [pathname = "", ...query] = href.split("?");
-      return { href, pathname, search: query.length ? "?" + query.join("?") : "", hash: "", state: history.state };
-    },
-    createHref: (to) => location.pathname + location.search + "#" + to,
+    const old = known();
+    entry = old ?? { key: crypto.randomUUID(), at: entry.at + 1, from: place.hash };
+    if (!old || browser()?.canGoForward === false) last = entry.at;
+    if (!old) history.replaceState(entry, "");
+    goal = old && spots.get(old.key);
+    const code = takeCode();
+    const { path } = place;
+    // Back to a page that was left before it was loaded again also starts at the top.
+    if (!goal && (!old || parse(location.hash).path.join("/") !== path.join("/"))) scrollTo(0, 0);
+    arrive();
+    if (code) later(code);
   });
-  const { push, replace } = steps;
-  last = browser()?.canGoForward ? Infinity : steps.location.state.__TSR_index;
-  steps.push = (path, state, options) => {
-    leave();
-    last = steps.location.state.__TSR_index + 1;
-    push(path, { ...state, from: current() }, options);
-  };
-  steps.replace = (path, state, options) => {
-    const { from } = steps.location.state;
-    replace(path, { ...state, ...(from === undefined ? {} : { from }) }, options);
-  };
-  return { code, history: steps };
+  return first;
 }
 
-/** Tells when the owner has gone somewhere. */
-export const onStep = (listener: () => void): (() => void) => steps.subscribe(listener);
-
-/** Back and Forward inside Orchard. They never leave it. */
-export const step = {
-  canBack: () => steps.location.state.__TSR_index > 0,
-  canForward: () => steps.location.state.__TSR_index < last,
-  back: () => steps.back(),
-  forward: () => steps.forward(),
-};
-
-/**
- * Follows the router of one session. Gives the owner their place back whenever Back or Forward has drawn a
- * page. The router starts every other page at its top.
- */
-export function follow(theRouter: AnyRouter): void {
-  router = theRouter;
-  router.subscribe("onRendered", returnToSpot);
-}
-
-/** Waits until the page has loaded, and does nothing if the owner is already doing something. */
-function returnToSpot(): void {
+/** After Back, puts the page where it was once it has loaded, unless the owner is already doing something. */
+export function returnToSpot(): (() => void) | undefined {
   const spot = goal;
   goal = undefined;
-  if (!spot) return;
+  if (!spot) return undefined;
   const until = Date.now() + 3000;
   let frame = 0;
   const signs = ["wheel", "pointerdown", "keydown"];
-  stop = () => {
+  const stop = () => {
     cancelAnimationFrame(frame);
     for (const sign of signs) removeEventListener(sign, stop, true);
   };
@@ -180,25 +152,40 @@ function returnToSpot(): void {
   };
   for (const sign of signs) addEventListener(sign, stop, true);
   look();
+  return stop;
 }
 
 /** `opened` marks a step that Back should undo. */
-export function go(to: string, how: { replace?: boolean; opened?: boolean } = {}): void {
-  const opened = how.opened === undefined ? {} : { opened: how.opened };
-  void router.navigate({
-    href: to.slice(1), replace: how.replace ?? false, resetScroll: !how.replace && !how.opened,
-    state: (was) => (how.replace ? { ...was, ...opened } : opened),
-  });
+export function go(to: string, { replace = false, opened }: { replace?: boolean; opened?: boolean } = {}): void {
+  if (replace) {
+    entry = { ...entry, ...(opened === undefined ? {} : { opened }) };
+    history.replaceState(entry, "", to);
+  } else {
+    leave();
+    entry = { key: crypto.randomUUID(), at: entry.at + 1, from: place.hash, ...(opened ? { opened } : {}) };
+    last = entry.at;
+    history.pushState(entry, "", to);
+    if (!opened) scrollTo(0, 0);
+  }
+  arrive();
 }
+
+/** Back and Forward inside Orchard. They never leave it. Whoever shows them also uses `usePlace`. */
+export const step = {
+  canBack: () => entry.at > 0,
+  canForward: () => entry.at < last,
+  back: () => history.back(),
+  forward: () => history.forward(),
+};
 
 /** Undoes an opening step, or goes to `otherwise` if this page was reached by a link. */
 export function back(otherwise: string): void {
-  if (steps.location.state.opened) steps.back();
+  if (entry.opened) history.back();
   else go(otherwise, { replace: true });
 }
 
 /** Goes back if the owner came from there, so that their place is kept. */
 export function returnTo(to: string): void {
-  if (steps.location.state.from !== undefined && same(steps.location.state.from) === same(to)) steps.back();
+  if (entry.from !== undefined && same(entry.from) === same(to)) history.back();
   else go(to);
 }

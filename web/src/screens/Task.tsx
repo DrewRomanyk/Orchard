@@ -2,7 +2,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Note as NoteBody, Phase, Project, Reopen as ReopenBody, Task } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
-import { Act, Facts, Field, More, OldWords, Place, Quote, Title, Wait, When } from "../ui/parts.tsx";
+import { Act, Facts, Field, More, OldWords, Place, Quote, Title, WaitPage, When } from "../ui/parts.tsx";
 import { back, go, href, type Params } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead, useWide, useWords } from "../ui/use.ts";
@@ -28,11 +28,11 @@ export function TaskPage({ id, params }: { id: string; params: URLSearchParams }
   const projects = useRead(paths.read.projects).value;
   const accounts = useRead(paths.read.accounts).value;
   return (
-    <Wait of={loaded} what="the task">
+    <WaitPage of={loaded} name="task">
       {(task) => (
         <Loaded task={task} project={projects?.find((p) => p.id === task.projectId)} accounts={accounts} params={params} />
       )}
-    </Wait>
+    </WaitPage>
   );
 }
 
