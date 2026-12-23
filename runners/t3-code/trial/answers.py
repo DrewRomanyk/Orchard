@@ -3,10 +3,12 @@ ends. No T3 Code is needed. When in doubt it has to leave everything alone and s
 
 mise exec -- uv run --python 3.13.12 --with jsonschema runners/t3-code/trial/answers.py
 """
+import contextlib
 import copy
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -187,7 +189,7 @@ class Answers(unittest.TestCase):
         )):
             with self.subTest(number=number):
                 self.t3 = Fake(self)
-                file = self.t3.home / "userdata/statev2.sqlite"
+                file = self.t3.notes
                 self.t3.prepare()
                 change()
                 self.assertEqual(self.t3.ask("stop")["left"], left)
@@ -200,6 +202,30 @@ class Answers(unittest.TestCase):
                     self.t3.ask("describe")
                 self.assertEqual(len(self.t3.projects), 1 if other_threads or number in (3, 4) else 0)
                 self.assertFalse([one for one in other_threads if one["deleted"]])
+
+    def test_a_backup_that_was_put_back_proves_nothing(self):
+        self.t3.prepare()
+        closing = lambda _, usual: usual() if not self.t3.threads[0]["archived"] else refuse("busy")()  # noqa: E731
+        self.t3.instead["t3_thread_read"] = closing
+        self.assertEqual(self.t3.ask("stop")["left"], "unknown")
+        self.assertTrue(self.t3.threads[0]["archived"], "The copy knows of the closing")
+        copy_of_it = self.t3.notes.with_name("backup")
+        with contextlib.closing(sqlite3.connect(copy_of_it)) as backup:
+            self.t3.kept.backup(backup)
+        del self.t3.instead["t3_thread_read"]
+        self.t3.t3_thread_launch(self.t3.projects[0]["id"])
+        unseen = self.t3.threads[1]
+        self.t3.run(unseen, "completed")
+        unseen["archived"] = True
+        self.t3.save()
+        for end in ("-wal", "-shm"):
+            self.t3.notes.with_name(self.t3.notes.name + end).unlink()
+        copy_of_it.replace(self.t3.notes)
+        self.assertEqual(self.t3.ask("stop")["left"], "unknown")
+        shutil.rmtree(self.t3.files)
+        for _ in range(3):
+            self.t3.ask("describe")
+        self.assertEqual((len(self.t3.projects), unseen["deleted"]), (1, None))
 
     def test_every_page_is_read(self):
         others = [

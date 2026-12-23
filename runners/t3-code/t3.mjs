@@ -1,7 +1,7 @@
 // Finds the T3 Code of this computer and calls the tools it offers over MCP.
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, readlinkSync, statSync } from "node:fs";
 import { Agent, request } from "node:http";
 import { connect } from "node:net";
 import { homedir } from "node:os";
@@ -11,6 +11,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { isKnown, label } from "./clean.mjs";
 
+const DATA = "statev2.sqlite";
 const VERSION = "2025-06-18";
 // A call that hangs may not hold a run's notes for long.
 const PATIENCE = 5000, PATIENCE_IN_ALL = 20_000;
@@ -172,20 +173,47 @@ export function providers() {
     .filter((one) => typeof one?.instanceId === "string" && typeof one.driver === "string");
 }
 
+/** The files that a process has open: their names, each with its device and inode. */
+function filesOf(pid) {
+  if (process.platform === "darwin") {
+    const told = execFileSync("/usr/sbin/lsof", ["-nP", "-a", "-p", String(pid), "-FfDin"], {
+      encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+    });
+    return told.split(/^f/m).map((one) => /^D(.+)\ni(.+)\nn(.+)$/m.exec(one)).filter(Boolean)
+      .map(([, device, inode, name]) => ({ name, is: `${device} ${inode}` }));
+  }
+  return readdirSync(`/proc/${pid}/fd`).flatMap((number) => {
+    try {
+      const file = `/proc/${pid}/fd/${number}`, { dev, ino } = statSync(file, { bigint: true });
+      return [{ name: readlinkSync(file), is: `${dev} ${ino}` }];
+    } catch {
+      return []; // Closed just now.
+    }
+  });
+}
+
+/** True if all that this process has open of the data is also what T3 Code has open. Otherwise it
+ * is another file at the same place, such as a backup that somebody put back. */
+function isLive(pid) {
+  const its = new Set(filesOf(pid).map((file) => file.is));
+  const ours = filesOf(process.pid).filter((file) => file.name.includes(`/${DATA}`));
+  return ours.length > 0 && ours.every((file) => its.has(file.is));
+}
+
 /** What T3 Code itself notes about its threads, archived and deleted ones too. Its tools leave
  * those out, so this is the only source. Null if it cannot be told, also if a time does not look
  * like one of T3 Code's. Only for whoever just heard from T3 Code. */
 function noted(field, value) {
-  server();
+  const { pid } = server();
   let data;
   try {
-    data = new DatabaseSync(join(home(), "userdata/statev2.sqlite"), {
+    data = new DatabaseSync(join(home(), "userdata", DATA), {
       readOnly: true, timeout: 1000,
     });
     const rows = data.prepare("SELECT thread_id AS thread, archived_at AS archived, deleted_at AS "
       + `deleted FROM orchestration_v2_projection_threads WHERE ${field} = ?`).all(value);
     const fits = ({ archived, deleted }) => [archived, deleted].every(isTimeOrNull);
-    return rows.every(fits) ? rows : null;
+    return rows.every(fits) && isLive(pid) ? rows : null;
   } catch {
     return null;
   } finally {
