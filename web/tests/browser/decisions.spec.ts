@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
-import { audit, expect, readWorkerLog, sidebar, test } from "./orchard.ts";
+import { audit, expect, opened, overview, readWorkerLog, sidebar, test } from "./orchard.ts";
 
 // What the owner read is what gets sent. In every case here something changes between reading a
 // decision and finishing the tap.
@@ -78,15 +78,15 @@ const note = (text: string) => ({ id: "m-new", kind: "note" as const, text, at: 
 
 const CASES: Record<string, Case> = {
   start: {
-    at: "tasks/t-logs", ready: pick(/Codex/), button: "Start on Codex",
+    at: "tasks/t-logs", ready: pick(/Codex/), button: "Start with Codex",
     change: (o) => approveAgain(o, "t-logs"), says: /design.*r1.*r2/, sends: { publication: 2, generation: 0 },
   },
   "start, when the price changes": {
-    at: "tasks/t-logs", ready: pick(/Codex/), button: "Start on Codex",
+    at: "tasks/t-logs", ready: pick(/Codex/), button: "Start with Codex",
     change: (o) => (o.mock.world.accounts[0]!.pays = "Your own card. Each run costs money."), says: /Codex/, sends: { accountId: "acc-codex" },
   },
   "start, when it would start from another commit": {
-    at: "tasks/t-logs", ready: pick(/Codex/), button: "Start on Codex",
+    at: "tasks/t-logs", ready: pick(/Codex/), button: "Start with Codex",
     change: (o) => (o.mock.phase("t-logs-build")[0].baseCommit = "bbbbbbb12345"), says: /commit.*a4576e1.*bbbbbbb/, sends: { baseCommit: "bbbbbbb12345" },
   },
   "start, when an earlier result was replaced by one with the same commit": {
@@ -96,7 +96,7 @@ const CASES: Record<string, Case> = {
       phase.status = "ready";
       delete phase.run;
     },
-    ready: pick(/Codex/), button: "Start on Codex",
+    ready: pick(/Codex/), button: "Start with Codex",
     change: (o) => Object.assign(o.mock.phase("t-pays-build")[0].result!, { id: "res-again", summary: "Another finding" }),
     says: /Build has another result/, sends: { earlier: ["res-again"] },
   },
@@ -129,7 +129,7 @@ const CASES: Record<string, Case> = {
     at: "tasks/t-drafts", ready: async (page) => {
       await readWorkerLog(page);
       await page.getByRole("checkbox", { name: /I looked/ }).check();
-    }, button: "Continue on Codex",
+    }, button: "Continue with Codex",
     change: (o) => {
       const [phase] = o.mock.phase("t-drafts-build");
       phase.history.push(structuredClone(phase.run!));
@@ -225,7 +225,7 @@ const CASES: Record<string, Case> = {
     then: { ready: (page) => page.getByRole("button", { name: "Use it here" }).click() }, sends: { resultId: "res-other" },
   },
   "run the checks": {
-    at: "tasks/t-late?show=checks", button: "Run the checks again", change: newResult, within: (page) => page.getByRole("complementary"), says: /save/, sends: {},
+    at: "tasks/t-late?show=checks", button: "Run the checks again", change: newResult, within: (page) => page.getByRole("tabpanel"), says: /save/, sends: {},
   },
   "leave a note": {
     at: "tasks/t-pays?phase=t-pays-review",
@@ -237,12 +237,12 @@ const CASES: Record<string, Case> = {
     then: { ready: (page) => page.getByRole("button", { name: "Use it here" }).click() }, sends: { publication: 2 },
   },
   "start, when a message arrives": {
-    at: "tasks/t-logs", ready: pick(/Codex/), button: "Start on Codex",
+    at: "tasks/t-logs", ready: pick(/Codex/), button: "Start with Codex",
     change: (o) => o.mock.phase("t-logs-build")[0].waiting.push(note("Start with the newest lines.")), says: /what the next worker is told/,
     sends: { waiting: ["m-new"] },
   },
   "continue, when a message arrives": {
-    at: "tasks/t-drafts", before: (o) => (o.mock.phase("t-drafts-build")[0].needsReview = false), button: "Continue on Codex",
+    at: "tasks/t-drafts", before: (o) => (o.mock.phase("t-drafts-build")[0].needsReview = false), button: "Continue with Codex",
     change: (o) => o.mock.phase("t-drafts-build")[0].waiting.push(note("Leave the drafts alone.")), says: /what the next worker is told/,
     sends: { generation: 1, waiting: ["m-new"] },
   },
@@ -395,9 +395,9 @@ test("a check that ends does not stop the owner from continuing", async ({ page,
   orchard.mock.changed();
   const panel = page.getByRole("region", { name: "Continue Build" });
   await expect(panel).toContainText("Repository checks: fail");
-  await page.getByRole("button", { name: "Continue on Codex" }).click();
+  await page.getByRole("button", { name: "Continue with Codex" }).click();
   await expect.poll(() => orchard.sent().length).toBe(1);
-  await expect(page.getByText("is working on Codex")).toBeAttached();
+  await expect(page.getByText("Codex is working on Build")).toBeAttached();
 });
 
 test("what the owner writes names the result that it makes outdated", async ({ page, orchard }) => {
@@ -422,8 +422,55 @@ test("a change that was undone again still has to be read", async ({ page, orcha
     await expect(page.getByText(`Who pays: ${pays}`)).toBeVisible();
   }
   await expect(page.getByRole("group", { name: "What changed" })).toContainText("Codex");
-  await page.getByRole("button", { name: "Start on Codex" }).click({ force: true });
+  await page.getByRole("button", { name: "Start with Codex" }).click({ force: true });
   expect(orchard.sent()).toEqual([]);
+});
+
+for (const [name, { at, button, last }] of Object.entries({
+  "a start": { at: "tasks/t-drafts", button: "Continue with Codex", last: true },
+  "asking the Lead": { at: "tasks/t-council", button: "Ask the Lead", last: false },
+  "a budget": { at: "accounts", button: "Remove “no limit”", last: false },
+  "the choice of a Lead": { at: "projects/prj-pack", button: "Save without a Lead", last: false },
+})) {
+  test(`${name}: the first answer of a tool is not a change, and the next one is`, async ({ page, orchard }) => {
+    const { mock } = orchard;
+    if (last) mock.phase("t-drafts-build")[0].needsReview = false;
+    const before = structuredClone(mock.world.accounts);
+    for (const account of mock.world.accounts) Object.assign(account, { available: false, asking: true, why: "Orchard is still asking this tool whether it is ready." });
+    await orchard.open(at);
+    if (at.startsWith("projects")) {
+      await page.getByRole("button", { name: "Change the Lead" }).click();
+      await page.getByRole("radio", { name: /Nobody/ }).check();
+    }
+    const act = page.getByRole("button", { name: button }).first();
+    await expect(act).toBeVisible();
+    if (last) await expect(act).toHaveAccessibleDescription("Orchard is still asking this tool whether it is ready.");
+
+    Object.assign(mock.world, { accounts: before });
+    mock.changed();
+    await expect(page.getByText("Orchard is still asking this tool")).toHaveCount(0);
+    await expect(act).toHaveAttribute("aria-disabled", "false");
+    await expect(page.getByText("Changed while you were here:")).toHaveCount(0);
+
+    for (const account of mock.world.accounts) Object.assign(account, { available: false, why: "Signed out." });
+    mock.changed();
+    await expect(page.getByText("Changed while you were here:").first()).toBeVisible();
+    await expect(act).toHaveAttribute("aria-disabled", "true");
+  });
+}
+
+test("while Orchard asks a tool, nothing says that its account is not available", async ({ page, orchard }) => {
+  const why = "Orchard is still asking this tool whether it is ready.";
+  for (const account of orchard.mock.world.accounts) Object.assign(account, { available: false, asking: true, why });
+  await orchard.open("tasks/t-council");
+  await expect(page.getByRole("button", { name: "Ask the Lead" })).toHaveAccessibleDescription(why);
+  await page.goto(`${orchard.url}#/projects/prj-pack`);
+  await page.getByRole("button", { name: "Change the Lead" }).click();
+  await expect(page.getByRole("button", { name: /^Save/ })).toHaveAccessibleDescription(why);
+  await expect(page.getByText("This account is not available.")).toHaveCount(0);
+  await page.goto(`${orchard.url}#/accounts`);
+  await expect(page.getByText(why).first()).toBeVisible();
+  await expect(page.getByText("Not available.")).toHaveCount(0);
 });
 
 test("words written for one wording wait as an old draft for the next", async ({ page, orchard }) => {
@@ -605,7 +652,7 @@ test("without the project nobody can tell which checks are missing, so nothing i
 
 test("files are never shown under another commit", async ({ page, orchard }) => {
   await orchard.open("tasks/t-late?show=changes");
-  const inspector = page.getByRole("complementary");
+  const inspector = page.getByRole("tabpanel");
   await expect(inspector).toContainText("crates/store/src/saves.rs");
   await expect(inspector).toContainText("From 3934f32 to a41f09c");
   let release = () => {};
@@ -630,7 +677,7 @@ test("changes named by an address stay the ones it names", async ({ page, orchar
   orchard.mock.world.changes.set("a41f09c2be70", orchard.mock.world.changes.get("t-late-build")!);
   newResult(orchard);
   orchard.mock.changed();
-  const inspector = page.getByRole("complementary");
+  const inspector = opened(page);
   await expect(inspector).toContainText("This is not the newest save");
   await expect(inspector).toContainText("From 3934f32 to a41f09c");
   await inspector.getByRole("button", { name: /^See save 7/ }).click();
@@ -737,18 +784,18 @@ test("a design shows every word an approval covers", async ({ page, orchard }) =
   const source = "# Review\n\n```txt hidden label\nSafe\n``` RELEASE TO PUBLIC\n```\nEnd ##";
   orchard.mock.addRevision(orchard.mock.task("t-logs"), source, "Sam");
   await orchard.open("tasks/t-logs?show=design");
-  await page.getByRole("button", { name: "All of r2" }).click();
-  const inspector = page.getByRole("complementary");
+  await page.getByRole("radio", { name: "All of r2" }).check();
+  const inspector = page.getByRole("tabpanel");
   await expect(inspector.locator(".doc")).toContainText("``` RELEASE TO PUBLIC");
   await expect(inspector.locator(".doc")).toContainText("hidden label");
-  await page.getByRole("button", { name: "Exact text" }).click();
+  await page.getByRole("radio", { name: "Exact text" }).check();
   expect(await inspector.locator("pre.exact").innerText()).toBe(source);
   await expect(page.getByRole("button", { name: "Approve r2" })).toBeVisible();
 });
 
 test("a first design can be read exactly before it is approved", async ({ page, orchard }) => {
   await orchard.open("tasks/t-guide?show=design");
-  await page.getByRole("button", { name: "Exact text" }).click();
+  await page.getByRole("radio", { name: "Exact text" }).check();
   expect(await page.locator("pre.exact").innerText()).toBe(orchard.mock.task("t-guide").design.latest.text);
 });
 
@@ -769,9 +816,9 @@ test("a link to a revision opens it and keeps the unsaved edit", async ({ page, 
   await orchard.open("tasks/t-replay?show=design");
   await page.getByRole("button", { name: "Edit the design" }).click();
   await page.getByRole("textbox", { name: "Design" }).fill("NOT APPROVED");
-  if (!wide()) await page.getByRole("button", { name: "Back to the task" }).click();
+  await overview(page);
   await page.getByRole("article").getByRole("button", { name: "r3", exact: true }).click();
-  const inspector = page.getByRole("complementary");
+  const inspector = opened(page);
   await expect(inspector).toContainText("Approved r3");
   await expect(inspector).toContainText("The journey stops the program at five points");
   await inspector.getByRole("button", { name: "Go on with my edit" }).click();
@@ -818,7 +865,7 @@ test("a new session behind this tab's back drops the old draft and token", async
 test("offline starts when the stream drops and ends after everything is loaded", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
   await page.getByRole("radio", { name: /Codex/ }).check();
-  const start = page.getByRole("button", { name: "Start on Codex" });
+  const start = page.getByRole("button", { name: "Start with Codex" });
   await expect(start).toHaveAttribute("aria-disabled", "false");
   await page.evaluate(() => {
     const seen: string[] = [];
@@ -881,7 +928,18 @@ test("a refusal does not follow the owner to another page's field", async ({ pag
   await page.goto(`${orchard.url}#/projects/new`);
   await page.getByLabel("Name", { exact: true }).focus();
   await expect(page.getByRole("alert")).toContainText("Your answer was not recorded.");
+  await expect(page.getByRole("alert")).toContainText("About the page you left:");
   await expect(page.getByLabel("Name", { exact: true })).toBeFocused();
+});
+
+test("a refusal in another tab of the same task does not speak of a page one left", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-council");
+  await page.getByRole("radio", { name: /Yes, always/ }).check();
+  orchard.mock.slow = 400;
+  await page.getByRole("button", { name: "Record for r1" }).click();
+  await page.getByRole("tab", { name: "Design" }).first().click();
+  await expect(page.getByRole("alert")).toContainText("Your answer was not recorded.");
+  await expect(page.getByRole("alert")).not.toContainText("About the page you left");
 });
 
 test("not now and Back return to the same row and position", async ({ page, orchard }) => {
@@ -935,22 +993,16 @@ test("a question and its record button fit on a laptop screen", async ({ page, o
   await expect(card.getByRole("heading")).toBeInViewport({ ratio: 1 });
 });
 
-test("on a phone the focus stays inside the inspector", async ({ page, orchard }) => {
-  test.skip(wide(), "The inspector covers nothing here.");
-  await orchard.open("tasks/t-aside");
-  await page.getByRole("article").getByRole("button", { name: "r2", exact: true }).click();
-  const bar = page.locator("header", { has: page.getByRole("button", { name: /^Open the sidebar/ }) });
-  await expect(bar).toHaveJSProperty("inert", true);
-  const inside = () => page.evaluate(() => document.activeElement?.closest(".inspector") !== null && document.activeElement !== document.body);
+test("the keyboard never reaches the overview while another tab hides it", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-aside?show=design");
+  await expect(page.getByRole("tabpanel")).toContainText("Approved r2");
+  const hidden = () => page.evaluate(() => document.activeElement?.closest("[hidden], [inert]") !== null);
   for (const key of ["Shift+Tab", "Tab"]) {
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 24; i++) {
       await page.keyboard.press(key);
-      expect(await inside(), `${key} ${i}`).toBe(true);
+      expect(await hidden(), `${key} ${i}`).toBe(false);
     }
   }
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("complementary")).toHaveCount(0);
-  await expect(bar).toHaveJSProperty("inert", false);
 });
 
 test("questions and results come first, and one task stays together", async ({ page, orchard }) => {
@@ -971,12 +1023,12 @@ test("questions and results come first, and one task stays together", async ({ p
 test("a log from another day keeps its columns apart", async ({ page, orchard }) => {
   for (const line of orchard.mock.world.logs.get("t-drafts-build")!) line.at = "2026-11-28T22:44:00Z";
   await orchard.open("tasks/t-drafts?show=log");
-  const row = page.getByRole("complementary").getByRole("listitem").first();
+  const row = page.getByRole("tabpanel").getByRole("listitem").first();
   await expect(row.locator("time")).toContainText("Nov");
   const time = (await row.locator("time").boundingBox())!;
   const kind = (await row.locator("b").boundingBox())!;
   expect(time.x + time.width).toBeLessThan(kind.x);
   if (!wide()) return;
-  const starts = await page.locator(".log .what").evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().x)));
+  const starts = await page.locator("[data-slot=what]").evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().x)));
   expect(new Set(starts).size).toBe(1);
 });

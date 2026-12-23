@@ -22,6 +22,8 @@ export type Account = {
   /** "ask" means this account never starts by itself, not even as a Lead. */
   starts: Starts,
   why?: string,
+  /** True while the tool has not said anything definite yet. Until then nothing is known about it. */
+  asking?: boolean,
   /**
    * Present if the tool was slow or failed when Orchard asked it again. `available` is then
    * from an older answer, and a start asks the tool once more.

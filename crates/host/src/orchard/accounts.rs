@@ -176,6 +176,13 @@ impl Tools {
         known.map(|tool| tool.id).collect()
     }
 
+    /// Whether this tool has said nothing definite yet, so nobody knows whether it can be used.
+    fn asking(&self, id: &str) -> bool {
+        self.find(id).is_some_and(|tool| {
+            !matches!(tool.how, How::Script { .. }) && lock(&tool.answer).definite.is_none()
+        })
+    }
+
     /// Asks one tool about itself. Makes no model call. Returns whether the page has to hear about
     /// the answer. `at` is this moment. Blocks.
     pub fn ask(&self, id: &str, when: Ask, at: &str) -> bool {
@@ -322,6 +329,7 @@ impl Tools {
                 Starts::Ask
             },
             why,
+            asking: self.asking(&account.id).then_some(true),
             kept: tool.and_then(|tool| lock(&tool.answer).kept()),
             limit: limit.map(|limit| UsageLimit {
                 until: limit.until.clone(),
@@ -529,8 +537,10 @@ mod tests {
     fn a_tool_that_is_missing_says_so_once_it_was_asked() {
         let tools = Tools::new("/nowhere", None);
         assert!(tools.why_not("codex").unwrap().contains("still asking"));
+        assert!(tools.asking("codex") && !tools.asking("nobody"));
         assert!(tools.ask("codex", Ask::Often, AT));
         assert!(!tools.ask("codex", Ask::Often, AT), "a moment ago");
+        assert!(!tools.asking("codex"));
         let why = tools.why_not("codex").unwrap();
         assert!(why.contains("looked for `codex` in /nowhere. "), "{why}");
         let why = not_found("Codex", "codex", "/a:/b::/a");
@@ -604,6 +614,7 @@ mod tests {
         assert_eq!(tools.why_not("codex"), None);
         let kept = lock(&tools.known[0].answer).kept().unwrap();
         assert_eq!((&*kept.at, &*kept.why), (AT, "It is slow."));
+        assert!(!tools.asking("codex"), "the good answer still counts");
         let start = tools.why_not_start("codex").unwrap();
         assert_eq!(start, "It is slow. That can pass, so try again.");
         assert!(!tools.ask("codex", Ask::Now, "later"), "the page knows it");
@@ -616,6 +627,7 @@ mod tests {
         assert!(tools.ask("codex", Ask::Now, "later"));
         let why = "It is slow. Orchard asks again by itself.";
         assert_eq!(tools.why_not("codex").unwrap(), why);
+        assert!(tools.asking("codex"), "nothing definite counts now");
         *lock(&tool.says) = None;
         assert!(tools.ask("codex", Ask::Now, "later"));
         assert_eq!(tools.why_not_start("codex"), None);

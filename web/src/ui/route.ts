@@ -43,7 +43,7 @@ interface Entry {
   at: number;
   /** The address before this one. */
   from?: string;
-  /** A step that Back should undo, such as opening the inspector on a phone. */
+  /** A step that Back should undo, such as opening a tab of a task. */
   opened?: boolean;
 }
 
@@ -178,10 +178,10 @@ export const step = {
   forward: () => history.forward(),
 };
 
-/** Undoes an opening step, or goes to `otherwise` if this page was reached by a link. */
-export function back(otherwise: string): void {
-  if (entry.opened) history.back();
-  else go(otherwise, { replace: true });
+/** Goes to an address by undoing the step that opened this one, if it came from there. */
+export function back(to: string): void {
+  if (entry.opened && entry.from === to) history.back();
+  else go(to, { replace: true, opened: false });
 }
 
 /** Goes back if the owner came from there, so that their place is kept. */
