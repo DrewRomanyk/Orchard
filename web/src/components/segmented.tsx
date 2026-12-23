@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import { cn } from "cn";
 
 /**
@@ -8,7 +8,7 @@ import { cn } from "cn";
  */
 export function Segmented<T extends string>({ className, options, value, onValueChange, ...names }: {
   className?: string;
-  options: Record<T, string>;
+  options: Record<T, ReactNode>;
   value: T;
   onValueChange: (value: T) => void;
 } & ({ "aria-label": string } | { "aria-labelledby": string; "aria-describedby"?: string })) {
@@ -18,7 +18,7 @@ export function Segmented<T extends string>({ className, options, value, onValue
       {(Object.keys(options) as T[]).map((key) => (
         <label
           key={key}
-          className="relative inline-flex min-h-7.5 cursor-pointer items-center rounded-sm border border-transparent px-2.75 py-0.5 text-sm font-semibold whitespace-nowrap text-muted-foreground transition-colors duration-100 select-none hover:text-foreground has-checked:border-input has-checked:bg-background has-checked:text-foreground has-focus-visible:outline-2 has-focus-visible:outline-offset-1 has-focus-visible:outline-ring touch:min-h-11"
+          className="relative inline-flex min-h-7.5 cursor-pointer items-center gap-2 rounded-sm border border-transparent px-2.75 py-0.5 text-sm font-semibold whitespace-nowrap text-muted-foreground transition-colors duration-100 select-none hover:text-foreground has-checked:border-input has-checked:bg-background has-checked:text-foreground has-focus-visible:outline-2 has-focus-visible:outline-offset-1 has-focus-visible:outline-ring touch:min-h-11"
         >
           <input type="radio" name={group} value={key} checked={key === value} onChange={() => onValueChange(key)} className="absolute inset-0 m-0 size-full cursor-pointer appearance-none rounded-sm border-0 bg-transparent outline-none before:hidden" />
           {options[key]}

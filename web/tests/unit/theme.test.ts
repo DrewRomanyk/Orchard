@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const css = readFileSync(new URL("../../src/theme.css", import.meta.url), "utf8");
+type Pair = [light: string, dark: string];
+const colors = (text: string) => new Map([...text.matchAll(/--(?:color-)?([\w-]+): light-dark\((#\w{6}), (#\w{6})\)/g)].map(([, name, light, dark]) => [name!, [light!, dark!] as Pair]));
+const block = (start: string) => colors(css.slice(css.indexOf(start), css.indexOf("}", css.indexOf(start))));
+
+const meaning = block("@theme {");
+const own = block(":root, [data-theme] {");
+const THEMES = { orchard: own, lake: block('[data-theme="lake"] {'), stone: block('[data-theme="stone"] {') };
+
+function light(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+}
+function contrast(a: string, b: string): number {
+  const [more, less] = [light(a), light(b)].sort((x, y) => y - x);
+  return (more! + 0.05) / (less! + 0.05);
+}
+
+const SURFACES = ["background", "muted", "popover", "hover"];
+const TEXT = ["foreground", "muted-foreground", "primary", "needs", "working", "done", "destructive"];
+const MARKS = ["input", "needs-mark"];
+
+test("every theme has all colors, and tints every surface and line", () => {
+  assert.equal(own.size, 11);
+  for (const [name, theme] of Object.entries(THEMES)) {
+    assert.deepEqual([...theme.keys()], [...own.keys()], name);
+    if (theme === own) continue;
+    for (const what of ["background", "muted", "hover", "border", "accent", "primary"]) for (const i of [0, 1] as const) assert.notEqual(theme.get(what)![i], own.get(what)![i], `${name} ${what}`);
+  }
+});
+
+test("every theme can be read as well as Orchard's own", () => {
+  for (const [name, theme] of Object.entries(THEMES)) {
+    for (const [i, scheme] of ["light", "dark"].entries()) {
+      const at = (what: string, of = theme) => (of.get(what) ?? meaning.get(what))![i]!;
+      const check = (front: string, back: string, least: number) => {
+        const [here, before] = [contrast(at(front), at(back)), contrast(at(front, own), at(back, own))];
+        assert.ok(here >= least && here >= before * 0.93, `${name}, ${scheme}: ${front} on ${back} has ${here.toFixed(2)}, Orchard's own ${before.toFixed(2)}`);
+      };
+      for (const back of SURFACES) {
+        for (const front of TEXT) check(front, back, 4.5);
+        for (const front of MARKS) check(front, back, 3);
+      }
+      for (const front of ["foreground", "muted-foreground", "primary"]) check(front, "accent", 4.5);
+      check("primary-foreground", "primary", 4.5);
+      check("foreground", "border", 4.5);
+      check("border", "background", 1.3);
+    }
+  }
+});
