@@ -161,7 +161,7 @@ impl Desk {
             revision: 1,
             newest: 1,
             publication: 0,
-            plan: 0,
+            plan: self.plan(task).await?.version,
             closes: &[],
             stops: &[],
             outdates: &[],
@@ -190,9 +190,13 @@ impl Desk {
 
     pub async fn start(&self, task: &str, position: usize) -> Result<Tapped<Handed>> {
         let phases = self.phases(task).await?;
+        let order = Order {
+            plan: self.plan(task).await?.version,
+            ..order()
+        };
         let (phase, _, ran, _) = &phases[position];
         if *ran == 0 {
-            let start = self.store.start(tap(), phase, "base", &[], &[], order());
+            let start = self.store.start(tap(), phase, "base", &[], &[], order);
             return start.await;
         }
         let view = self.store.task("home", task).await?.unwrap();
@@ -207,7 +211,7 @@ impl Desk {
             earlier: &[],
             waiting: &waiting,
         };
-        self.store.resume(tap(), phase, shown, order()).await
+        self.store.resume(tap(), phase, shown, order).await
     }
 
     /// Run the phase and accept what it leaves. Gives the result.
