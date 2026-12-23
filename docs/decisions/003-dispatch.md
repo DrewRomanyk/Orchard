@@ -75,7 +75,7 @@ This is a third thing that may start by itself. It needs all of the following. D
 
 **Part 1 of [issue 8](https://github.com/DrewRomanyk/Orchard/issues/8).** The owner can write to the Lead at any time. That tap is an owner's request, so it may start the Lead on the account chosen for it, also on a Claude subscription. The page shows that account, and the tap carries it.
 
-- **If the Lead is at work,** nothing starts. The message waits until the Lead looks again. If that run ends normally and never got it, it starts the next run without another tap, because the owner already asked for it, on that account.
+- **If the Lead is at work,** nothing starts. The message waits until the Lead looks again. If that run ends normally and never got it, it starts the next run without another tap, because the owner already asked for it, on that account. The tool is asked right before, so another sign-in than then starts nothing.
 - **Each message does that once.** After a usage limit, a failure or a stop, or with another account since, the message stays and the owner taps again. They need not write it again.
 - **The conversation belongs to the project** and outlives every run. The next Lead gets the last 20 messages and every one without an answer.
 - **The Lead writes only when the owner wrote.** It cannot finish while a message that it has is without an answer. Its words approve, answer and start nothing. Neither do the owner's: a message is no approval of a design and no answer to a question.
