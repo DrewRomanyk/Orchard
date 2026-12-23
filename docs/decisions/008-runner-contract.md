@@ -1,6 +1,6 @@
 # 008 · The contract between Orchard and what runs agents
 
-Proposed, not accepted. It fills in the sketch in [decision 006](006-who-runs-agents.md). The contract is in [contracts/runner](../../contracts/runner/README.md). Nothing uses it yet. Tracked in [issue 3](https://github.com/DrewRomanyk/Orchard/issues/3). A different model reviewed it twice. [The last part](#what-the-reviews-changed) says what each addition buys.
+Proposed, not accepted. It fills in the sketch in [decision 006](006-who-runs-agents.md). The contract is in [contracts/runner](../../contracts/runner/README.md). Nothing uses it yet. Tracked in [issue 3](https://github.com/DrewRomanyk/Orchard/issues/3). Different models reviewed it, and then its types in Rust. [The last part](#what-the-reviews-changed) says what each addition buys.
 
 ## What changed from the sketch
 
@@ -98,7 +98,15 @@ Nowhere does this undo what a tool started on another computer.
 - **The built-in runner implements the trait directly.** Its guard has to be the Host's own child, because it takes the end of the Host as its sign to stop everything.
 - **Omnigent and T3 Code are separate programs,** attached the way [extensions](../../contracts/extension/README.md) are: a manifest that names a command, JSON lines, and no inherited environment. A new release of the product then needs a new plugin and no new Orchard, and a crash hits one run. They start agents and need the owner's sign-ins, so they get a kind of manifest and a consent of their own.
 
-Each call has a time limit. When it runs out, that is "no answer" in the table of the contract.
+**Limits and stopping.** The trait blocks and knows no async runtime. Every call gets a `Limit`: a deadline, and a way for another thread to give the call up. The Host calls from a thread of its own.
+
+- When the limit is over, the bridge ends the process of that call. The built-in runner ends its own work or lets it keep the lock.
+- A `look` holds nothing while it waits. So the bridge needs a second process for a `stop` beside a waiting `look`, and never puts the `stop` in a line behind it.
+- A call can end with `NoAnswer`: time up, died, unreadable or a contradiction. That is a fault to show, and never an honest `unknown`. In the table of the contract both lead to the same careful step.
+
+**Answers that overlap.** Because a `stop` gets past other calls, an answer can be older than what Orchard knows by then. The rules compare it with what was known when its request was sent. A `started` that arrives after `nothing` is fine if its `go` was sent before the `stop` was answered. After that it is a contradiction.
+
+**Memory.** The Host forgets a run in the rules once it is settled, and never asks about it again. It ends the calls that are still under way. An answer that comes all the same is passed over, and the run does not come back. Until then no ID is forgotten, because it would be usable again. Instead there is an end to what one run may ask: a million characters.
 
 **What would change my mind.** To the trait alone: both outside plugins end up written in Rust and released together with Orchard. To programs alone: the built-in runner has to run as another user or in a container. To a stream from the plugin: looking once a second is measurably too slow or too costly.
 
@@ -133,11 +141,11 @@ Each step is one small change, and Orchard can stay at any of them. Two things k
 
 | Step | What has to be true | Tests that guard it |
 |---|---|---|
-| 1. Types, trait and [rules](../../scripts/runner_rules.py) in Rust, unused | Rust reads every example and refuses all of `refused.json` and `refused-stories.json` | `check-contracts.py` on the same files |
-| 2. The built-in runner implements the trait, unused by the Host | One process owns a run's notes, which name the run and the installation and are on the disk before each effect. The cases pass with a bench that counts real processes and can end all of them itself. `sent` lines are kept until confirmed, also after a stop. New cases: an agent that hides gets `detached` and never `nothing`, the tools, the folder, links that lead out of a folder, a sandbox that fails to start, and links or hooks in the project that would break a clean setup. | [`process`](../../crates/runner/tests/process.rs), [`adapters`](../../crates/runner/tests/adapters.rs), [`programs`](../../crates/runner/tests/programs.rs) |
+| 1. Types, trait and [rules](../../scripts/runner_rules.py) in Rust, unused. **Done:** [`contract`](../../crates/runner/src/contract/mod.rs) | Rust reads every example and refuses all of the three `refused` files | `check-contracts.py` and [`runner_contract`](../../crates/runner/tests/runner_contract.rs) on the same files |
+| 2. The built-in runner implements the trait, unused by the Host | A call ends when its limit is over, and a `stop` gets past a waiting `look`. One process owns a run's notes, which name the run and the installation and are on the disk before each effect. The cases pass with a bench that counts real processes and can end all of them itself. `sent` lines are kept until confirmed, also after a stop. New cases: an agent that hides gets `detached` and never `nothing`, the tools, the folder, links that lead out of a folder, a sandbox that fails to start, and links or hooks in the project that would break a clean setup. | [`process`](../../crates/runner/tests/process.rs), [`adapters`](../../crates/runner/tests/adapters.rs), [`programs`](../../crates/runner/tests/programs.rs) |
 | 3. The store gets the run's identity, the runner's installation and "`go` was recorded" beside the process columns | The Host makes the folder for the notes itself, checks its real path and gives no other. Every question "had it a process" uses the new record in one change. Old rows count as started if they have a process, and as unknown if they are not settled. | [`answer-once`](../../journeys/answer-once.rs), above all `a_process_is_recorded_stopped_and_its_edits_kept_before_another_follows`, and [`survive-handoff`](../../journeys/survive-handoff.rs) |
 | 4. Stop and repair go through `stop` | A run started the old way first gets notes made from its columns, but only if it has none yet, because newer ones know more. Shown for a Host that dies after that, after half a stop, and once more. A stop is proven only by an answer. Every error after "`go` was recorded" leaves the run to be cleared up, also a line nobody can read and a plugin that died while its agent goes on. `detached` is stored as such, and [question 1](#open) is answered. Edits are kept before anyone follows. | [`killed-host`](../../journeys/killed-host.rs) whole. In `process`: `a_reused_number_is_never_stopped`, `what_an_earlier_try_saw_is_stopped_although_the_group_is_gone` |
-| 5. The Host follows with `look` and has the rule for the end | The same holds for errors here. A finish on its way wins against `over`, also a save that takes minutes. A runner that never says `last` holds nothing up for good. The last lines are confirmed before the folder goes. Limits and the owner's stop work during a flood of lines and while a look hangs. A failed write loses no line. | [`what-is-told`](../../journeys/what-is-told.rs), `a_refused_call_still_reached_orchard`, and in `killed-host` `owner_stops` and both seeds |
+| 5. The Host follows with `look` and has the rule for the end | The same holds for errors here. It takes the moment before it sends a request, forgets a settled run, and shows a fault of the runner as one. A finish on its way wins against `over`, also a save that takes minutes. A runner that never says `last` holds nothing up for good. The last lines are confirmed before the folder goes. Limits and the owner's stop work during a flood of lines and while a look hangs. A failed write loses no line. | [`what-is-told`](../../journeys/what-is-told.rs), `a_refused_call_still_reached_orchard`, and in `killed-host` `owner_stops` and both seeds |
 | 6. The Host starts with `prepare` and `go` | "`go` was recorded" is written only while the run is still active, before `go`. The trial of programs stays private to the built-in runner, in a copy that is thrown away. | In `killed-host`: `copied`, `guard_waits`, `process_recorded`, `agent_runs`. [`seven-steps`](../../journeys/seven-steps.rs) and [`worker-tools`](../../journeys/worker-tools.rs) |
 | 7. Accounts come from `describe` | A new ID has no confirmation, and its budget goes on. The Host checks by itself who may start what, and trusts no answer for it. `unknown` never starts by itself, and a tap lifts no other limit. | The tests in [`accounts.rs`](../../crates/host/src/orchard/accounts.rs), [`contract`](../../crates/host/tests/contract.rs), and routing in `orchard-core` |
 | 8. The old types and columns go | No row and no code needs them. The tests of behavior stay. | The full suite |
@@ -192,5 +200,8 @@ The first version had thirteen cases, and a runner that started two agents and s
 | `calls` | Something new breaks no old plugin |
 | [Rules](../../scripts/runner_rules.py) beside the schemas | Lines that contradict each other are refused |
 | A bench that counts effects, and deaths around each one | A runner cannot pass with the right words |
+| A `look` that holds nothing while it waits | A stop does not wait for news |
+| Rules that know when a request was sent | An honest late answer is not taken for a fault |
+| Strict [lines](../../contracts/runner/refused-lines.json) | Two languages never read one line in two ways |
 
 Removed: the handle, free text to an agent, `queued`, and a refusal for each optional call.

@@ -3,6 +3,7 @@
 
 mod adapter;
 mod attempt;
+pub mod contract;
 mod error;
 mod git;
 mod group;

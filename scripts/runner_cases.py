@@ -18,7 +18,7 @@ import unittest
 import uuid
 from pathlib import Path
 
-from runner_rules import ANSWER, CONTRACT, Talk
+from runner_rules import ANSWER, CONTRACT, Talk, read
 
 FAKE = CONTRACT / "fake/bench.py"
 
@@ -126,7 +126,7 @@ class World:
     def let_go(self):
         """The slow call goes on. What it says may be old, but it may not be false."""
         self.bench.thaw()
-        answer = json.loads(self.line(self.slow[-1]))
+        answer = read(self.line(self.slow[-1]))
         ANSWER.validate(answer)
         return self.is_true(answer) if answer["call"] == "stop" else answer
 
@@ -153,11 +153,14 @@ class World:
         return request
 
     def ask(self, call, run=True, **fields):
-        request = self.send(call, run, **fields)
-        line = self.line()
+        sent = self.talk.now()
+        return self.hear(self.send(call, run, **fields), sent)
+
+    def hear(self, request, sent, runner=None):
+        line = self.line(runner)
         self.told += line.decode()
-        answer = json.loads(line)
-        self.talk.exchange(request, answer)
+        answer = read(line)
+        self.talk.exchange(request, answer, sent)
         return answer
 
     def prepare(self, **other):
@@ -308,6 +311,16 @@ class RunnerCases(unittest.TestCase):
 
     # Ending.
 
+    def test_a_stop_gets_past_a_look_that_waits(self):
+        world = self.world().begin()
+        place, sent = world.look()["next"], world.talk.now()
+        request = world.send("look", after=place, wait=1000)
+        time.sleep(0.2)
+        world.slow.append(world.runner)
+        world.start_runner()
+        world.end()
+        world.hear(request, sent, world.slow[-1])
+
     def test_a_slow_stop_forgets_nothing_that_a_newer_one_found(self):
         world = self.world("leaves").begin()
         world.overtake("stop")
@@ -357,6 +370,7 @@ class RunnerCases(unittest.TestCase):
                 self.assertLessEqual(world.bench.starts(), 1)
                 world.end(left)
                 self.assertEqual(world.ask("go")["is"], "refused")
+                self.assertEqual(world.prepare()["is"], "refused")
             if not deaths:
                 return self.assertGreater(moment, 10, "The bench hardly ever let it die")
         self.fail("It never got to the end")
