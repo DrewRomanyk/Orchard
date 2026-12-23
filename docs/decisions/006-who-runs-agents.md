@@ -43,6 +43,8 @@ Omnigent is also offered as a managed service, and a guide for running it yourse
 
 ## The contract, first sketch
 
+Worked out in [decision 008](008-runner-contract.md), which is proposed and differs in places.
+
 One Orchard run has at most one admitted worker. Only a call to Orchard's own tools changes the state of a task, never what a runner says.
 
 1. **Describe** what the runner can do. A missing required ability is refused before the start.
