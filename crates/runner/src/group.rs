@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rustix::process::{Pid, Signal};
+use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, waitid};
 use serde::{Deserialize, Serialize};
 
 /// Starts one program at a time. macOS cannot make a pipe that is closed to other programs from
@@ -23,6 +23,23 @@ pub(crate) fn spawning(command: &mut Command) -> io::Result<Child> {
 pub(crate) fn runs(pid: u32) -> bool {
     let pid = i32::try_from(pid).ok().and_then(Pid::from_raw);
     pid.is_some_and(|pid| rustix::process::test_kill_process(pid) != Err(rustix::io::Errno::SRCH))
+}
+
+/// Whether this child has ended. It is not collected, so its number, which is also its group's,
+/// cannot become somebody else's yet.
+pub(crate) fn has_ended(child: u32) -> bool {
+    peek(child, WaitIdOptions::EXITED).unwrap_or(true)
+}
+
+/// Whether somebody made this child stand still.
+pub(crate) fn is_stopped(child: u32) -> bool {
+    peek(child, WaitIdOptions::STOPPED).unwrap_or(false)
+}
+
+fn peek(child: u32, what: WaitIdOptions) -> rustix::io::Result<bool> {
+    let child = Pid::from_raw(child.cast_signed()).ok_or(rustix::io::Errno::CHILD)?;
+    let how = what | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+    Ok(waitid(WaitId::Pid(child), how)?.is_some())
 }
 
 const TERM_GRACE: Duration = Duration::from_secs(2);
@@ -67,7 +84,52 @@ pub struct Seen {
     pub started: String,
 }
 
+impl Stopped {
+    /// Everything that is left is known to belong to the worker.
+    pub(crate) fn left(known: Vec<Seen>) -> Self {
+        Self {
+            confirmed: known.is_empty(),
+            left: known.iter().map(|process| process.id).collect(),
+            known,
+        }
+    }
+}
+
+impl Seen {
+    /// Signals this process and never another one that has its number by now. One that is already
+    /// gone is what we want. Whether any is left is always checked separately.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn signal(&self, signal: Signal) {
+        use rustix::process::{PidfdFlags, pidfd_open, pidfd_send_signal};
+        let Some(id) = Pid::from_raw(self.id.cast_signed()) else {
+            return;
+        };
+        // Held first. If it is still the one that we mean after that, the signal can only reach it.
+        if let Ok(held) = pidfd_open(id, PidfdFlags::empty())
+            && read_stat(self.id, boot_of(&self.started)).is_ok_and(|(process, _)| {
+                process.is_some_and(|process| process.started == self.started)
+            })
+        {
+            let _ = pidfd_send_signal(held, signal);
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn signal(&self, signal: Signal) {
+        if let Some(id) = Pid::from_raw(self.id.cast_signed()) {
+            let _ = rustix::process::kill_process(id, signal);
+        }
+    }
+}
+
 impl Recorded {
+    pub(crate) fn guard(&self) -> Seen {
+        Seen {
+            id: self.group,
+            started: self.started.clone(),
+        }
+    }
+
     pub fn state(&self) -> io::Result<State> {
         let table = Table::read()?;
         let members = table.members(self.group);
@@ -119,7 +181,6 @@ impl Table {
     /// process seems to have started at another time, and a worker would no longer be recognized.
     #[cfg(target_os = "linux")]
     pub fn read() -> io::Result<Self> {
-        use std::os::unix::fs::MetadataExt;
         let own = rustix::process::getuid().as_raw();
         let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
         let mut table = HashMap::new();
@@ -129,20 +190,14 @@ impl Table {
             let Some(pid) = name.to_str().and_then(|name| name.parse().ok()) else {
                 continue;
             };
-            let of = format!("/proc/{pid}");
-            let facts = std::fs::read(format!("{of}/stat"));
-            match facts.and_then(|stat| Ok((stat, std::fs::metadata(&of)?.uid()))) {
-                Ok((stat, user)) => {
-                    match parse_stat(&String::from_utf8_lossy(&stat), boot.trim()) {
-                        Some(mut process) => {
-                            if user != own {
-                                process.tasks = 0;
-                            }
-                            table.insert(pid, process);
-                        }
-                        None => ended += u64::from(user == own),
+            match read_stat(pid, boot.trim()) {
+                Ok((Some(mut process), user)) => {
+                    if user != own {
+                        process.tasks = 0;
                     }
+                    table.insert(pid, process);
                 }
+                Ok((None, user)) => ended += u64::from(user == own),
                 // It ended meanwhile, or it belongs to someone else and the system hides it.
                 Err(error)
                     if error.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error())
@@ -227,6 +282,15 @@ impl Table {
         below
     }
 
+    /// Everything below a guard, as long as its number still is the guard's.
+    #[cfg(target_os = "linux")]
+    pub fn below_guard(&self, guard: &Recorded) -> Vec<Seen> {
+        match self.started(guard.group) == Some(&guard.started) {
+            true => self.below(guard.group),
+            false => vec![],
+        }
+    }
+
     /// Whether the computer or the container started again after a process did. Nothing from
     /// before runs then.
     #[cfg(target_os = "linux")]
@@ -295,6 +359,21 @@ impl Table {
 fn ticks(started: &str) -> Option<(u64, &str)> {
     let (ticks, boot) = started.split_once(' ')?;
     Some((ticks.parse().ok()?, boot))
+}
+
+/// The start of the computer in a recorded start.
+#[cfg(target_os = "linux")]
+fn boot_of(started: &str) -> &str {
+    ticks(started).map_or("", |(_, boot)| boot)
+}
+
+/// One process, or `None` if it has ended, and whose it is.
+#[cfg(target_os = "linux")]
+fn read_stat(pid: u32, boot: &str) -> io::Result<(Option<Process>, u32)> {
+    let of = format!("/proc/{pid}");
+    let stat = std::fs::read(format!("{of}/stat"))?;
+    let user = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(&of)?);
+    Ok((parse_stat(&String::from_utf8_lossy(&stat), boot), user))
 }
 
 /// `None` for one that has ended. Its name comes in brackets and can hold anything, also brackets.
@@ -393,21 +472,16 @@ impl Tree {
             .collect()
     }
 
-    /// Asks everything to stop, then forces it after `grace`. `reap` collects ended children,
-    /// which would otherwise count as still there.
-    pub fn stop(&mut self, grace: Duration, reap: &mut dyn FnMut()) -> io::Result<Stopped> {
+    /// Asks everything to stop, then forces it after `grace`. `meanwhile` runs at every look.
+    pub fn stop(&mut self, grace: Duration, meanwhile: &mut dyn FnMut()) -> io::Result<Stopped> {
         self.look()?;
         self.signal(Signal::TERM);
-        let mut left = self.wait(grace, reap)?;
+        let mut left = self.wait(grace, meanwhile)?;
         if !left.is_empty() {
             self.signal(Signal::KILL);
-            left = self.wait(Duration::from_secs(3), reap)?;
+            left = self.wait(Duration::from_secs(3), meanwhile)?;
         }
-        Ok(Stopped {
-            confirmed: left.is_empty(),
-            left: left.iter().map(|p| p.id).collect(),
-            known: left,
-        })
+        Ok(Stopped::left(left))
     }
 
     /// Ends everything but the process that calls this, which leads the group. Not by a signal to
@@ -431,10 +505,8 @@ impl Tree {
                 }
                 for process in left.iter().flatten() {
                     // Once is enough for each, but new ones can appear meanwhile.
-                    if let Some(id) = Pid::from_raw(process.id.cast_signed())
-                        && !told.contains(process)
-                    {
-                        let _ = rustix::process::kill_process(id, signal);
+                    if !told.contains(process) {
+                        process.signal(signal);
                         told.push(process.clone());
                     }
                 }
@@ -457,17 +529,15 @@ impl Tree {
     }
 
     pub fn signal_outside(&self, signal: Signal) {
-        for pid in self.outside.keys() {
-            if let Some(pid) = Pid::from_raw(pid.cast_signed()) {
-                let _ = rustix::process::kill_process(pid, signal);
-            }
+        for process in self.outside() {
+            process.signal(signal);
         }
     }
 
-    fn wait(&mut self, limit: Duration, reap: &mut dyn FnMut()) -> io::Result<Vec<Seen>> {
+    fn wait(&mut self, limit: Duration, meanwhile: &mut dyn FnMut()) -> io::Result<Vec<Seen>> {
         let end = Instant::now() + limit;
         loop {
-            reap();
+            meanwhile();
             let left = self.look()?;
             if left.is_empty() || Instant::now() >= end {
                 return Ok(left);
@@ -508,6 +578,26 @@ mod tests {
         // A container has its own first process, and starts again without the computer.
         assert_eq!(seen.boot(), "4321 one");
         assert!(!Table::read().unwrap().1.is_empty());
+    }
+
+    #[test]
+    fn a_number_that_was_used_again_is_not_signalled() {
+        let mut child = spawning(Command::new("/bin/sleep").arg("60")).unwrap();
+        let table = Table::read().unwrap();
+        let right = Seen {
+            id: child.id(),
+            started: table.started(child.id()).unwrap().into(),
+        };
+        let (_, boot) = ticks(&right.started).unwrap();
+        let earlier = Seen {
+            started: format!("1 {boot}"),
+            ..right.clone()
+        };
+        earlier.signal(Signal::KILL);
+        thread::sleep(Duration::from_millis(200));
+        assert!(child.try_wait().unwrap().is_none());
+        right.signal(Signal::KILL);
+        assert!(!child.wait().unwrap().success());
     }
 
     /// Who started whom: a number, its parent and when it began.

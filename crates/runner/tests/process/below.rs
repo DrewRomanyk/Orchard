@@ -84,14 +84,15 @@ fn a_program_that_is_faster_than_any_look_ends_too() {
         fs::write(stage.path("fast.pl"), format!("use POSIX;\n{script}")).unwrap();
         let fast = format!("perl {} {}", stage.path("fast.pl").display(), at.display());
         let start = format!("setsid -f {fast} >/dev/null 2>&1");
-        let (adapter, launch) = stage.shell(&format!("{start}; sleep 1; {READY}; sleep 60"));
-        // It fills what it is allowed, so it gets little of what the other tests need.
+        let (adapter, launch) = stage.shell(&format!("{start}; {READY}; exec sleep 60"));
+        // The shell starts nothing after it, because no place may be left. It gets little of what the other tests need.
         let _alone = COUNTED.lock();
         let guard = limited_guard(&more_processes(500));
         let waiting = Waiting::start(&guard, &stage.path("guard")).unwrap();
         let (run, events) = waiting.go(&launch, adapter.reader()).unwrap();
         until(&events, "ready");
         let count = || fs::read_to_string(&at).unwrap().parse().unwrap_or(0);
+        wait_for("it starts", || at.exists());
         let first: u64 = count();
         wait_for("it goes on", || count() > first + 1_000);
         let stopped = run.stop(SECOND);
@@ -153,9 +154,9 @@ fn a_killed_guard_is_collected_after_its_group() {
 fn a_run_whose_guard_was_killed_is_not_confirmed() {
     let stage = Stage::new();
     let (hidden, open, away) = (nap(7702), nap(7703), nap(7709));
-    // The Host has time to see the last one while the guard lives.
+    // The Host has time to see the first one while the guard lives, and none to see the others.
     let script = format!(
-        "{}; {open} & setsid {away} >/dev/null 2>&1 & sleep 3; kill -9 $PPID; sleep 60",
+        "setsid {away} >/dev/null 2>&1 & sleep 3; {open} & {}; sleep 0.3; kill -9 $PPID; sleep 60",
         hide(&hidden)
     );
     let (run, events) = stage.start_shell(&script);
