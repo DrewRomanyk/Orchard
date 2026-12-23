@@ -12,7 +12,7 @@ use crate::{
     Store,
     actions::has_unknown_outcome,
     checks::expect_checks,
-    commands::{Refusal, Tap, Tapped},
+    commands::{Refusal, Tap, Tapped, Touches},
     comments::take_chosen,
     events::deliveries,
     leads::{allow_time, may_act, withdraw_refused, withdraw_settled},
@@ -154,7 +154,7 @@ impl Store {
         // RETURNING answers before the commit, so commit here. Otherwise a worker whose commit
         // failed would look real.
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Phase(phase)).await? {
             return Ok(earlier.into());
         }
         let facts = match startable(&mut tx, tap.space, phase, &order).await? {
@@ -213,7 +213,7 @@ impl Store {
             ),
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Phase(phase)).await? {
             return Ok(earlier.into());
         }
         let facts = match startable(&mut tx, tap.space, phase, &order).await? {
@@ -349,7 +349,8 @@ impl Store {
         withdraw_settled(&mut tx, space, phase).await?;
         sqlx::query(
             "UPDATE deliveries SET state='leased', generation=?
-            WHERE space=? AND phase=? AND state='pending'",
+            WHERE space=? AND phase=? AND state='pending'
+            AND seq NOT IN (SELECT seq FROM resting_questions WHERE space=deliveries.space)",
         )
         .bind(generation)
         .bind(space)
@@ -585,6 +586,10 @@ async fn startable(
     let Some(facts) = facts.filter(|facts| facts.task.is_some()) else {
         return Ok(Err(Refusal::Missing));
     };
+    // An owner's tap was asked this before. The Host's replacement was not.
+    if let Some(why) = Touches::Phase(phase).refused(tx, space).await? {
+        return Ok(Err(why));
+    }
     Ok(match facts.status {
         _ if facts.publication != order.publication => Err(Refusal::Outdated),
         Status::Blocked(why) => Err(Refusal::PhaseBlocked(why)),

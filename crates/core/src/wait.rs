@@ -647,6 +647,7 @@ mod tests {
             flag: None,
             at: 1,
             fresh,
+            old: false,
         };
         let (yes, failed, no) = ([word(true, true)], [word(true, false)], [word(false, true)]);
         let waits = [Wait::on(0), Wait::on(1)];
@@ -694,6 +695,7 @@ mod tests {
                 flag: None,
                 at: 1,
                 fresh,
+                old: false,
             }]
         };
         let new = Task::default();
