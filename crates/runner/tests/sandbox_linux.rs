@@ -202,7 +202,11 @@ fn logins_beside_tools_and_the_folders_of_programs_stay_closed() {
         return;
     };
     assert!(!room.sh(&format!("ls '{cargo}'")), "{cargo}");
-    assert!(room.sh(&format!("ls '{cargo}/bin'")), "{cargo}");
+    // Which of its folders there are depends on what was installed and built here.
+    let cargo = fs::canonicalize(cargo).unwrap_or_default();
+    for open in room.room.readable.iter().filter(|p| p.starts_with(&cargo)) {
+        assert!(room.sh(&format!("ls '{}'", open.display())), "{open:?}");
+    }
 }
 
 /// The filter for system calls. Keyrings hold logins, and a check would inherit the owner's.
