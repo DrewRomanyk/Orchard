@@ -1,6 +1,6 @@
 /** What everything that opens above the page has in common, so that all of it moves and looks alike. */
 export const popup =
-  "origin-(--transform-origin) rounded-lg border border-border bg-popover text-base text-foreground shadow-pop transition-[scale,opacity] duration-100 data-starting-style:scale-97 data-starting-style:opacity-0 data-ending-style:scale-97 data-ending-style:opacity-0 data-instant:transition-none";
+  "origin-(--transform-origin) rounded-lg border border-border bg-popover font-sans text-base text-foreground shadow-pop transition-[scale,opacity] duration-100 data-starting-style:scale-97 data-starting-style:opacity-0 data-ending-style:scale-97 data-ending-style:opacity-0 data-instant:transition-none";
 
 /** A row in a menu or a list. The frame shows which one is on: the color behind it is too faint for that alone, and gone with forced colors. */
 export const row =

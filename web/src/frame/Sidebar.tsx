@@ -1,15 +1,15 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { read } from "../api/paths.ts";
 import type { Project, TaskSummary } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
-import { ArrowLeft, ArrowRight, Plus } from "../components/icons.tsx";
-import { plain } from "../text/inert.ts";
-import { Inert } from "../text/Text.tsx";
+import { ArrowLeft, ArrowRight, Plus, Search as SearchIcon } from "../components/icons.tsx";
+import { OneLine } from "../text/Text.tsx";
 import { href, NEEDS_YOU, onStep, step } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { stateWord } from "../ui/words.ts";
 import { cn } from "cn";
 import { Glyph, Logo } from "./Glyph.tsx";
+import { NEW_TASK_KEYS, SEARCH_KEYS } from "./Search.tsx";
 import { isQuiet, QUIET, statesOf, type State } from "./state.ts";
 
 /** Where the owner is, as far as the sidebar knows it. */
@@ -52,7 +52,7 @@ export const newTaskIn = ({ projects, tasks }: ReturnType<typeof useWork>, here:
 
 const ROW = "flex min-h-7.5 w-full items-center gap-2.25 rounded-md border border-transparent px-2 py-0.5 text-foreground no-underline hover:bg-border/50 focus-visible:-outline-offset-2 aria-[current]:border-border aria-[current]:bg-background touch:min-h-11";
 
-export function Sidebar({ here, folds }: { here: Here; folds: Folds }) {
+export function Sidebar({ here, folds, onSearch }: { here: Here; folds: Folds; onSearch: () => void }) {
   const work = useWork();
   const { projects, states, needs, of } = work;
   const target = newTaskIn(work, here);
@@ -87,10 +87,15 @@ export function Sidebar({ here, folds }: { here: Here; folds: Folds }) {
         <a href={NEEDS_YOU} className="mr-auto flex min-h-8 items-center gap-2.25 rounded-sm pr-2 text-[1rem] font-bold tracking-tight text-foreground no-underline touch:min-h-11"><Logo />Orchard</a>
         <Steps />
       </div>
+      <div className="px-2.5 pb-1.5">
+        <Button variant="outline" onClick={onSearch} aria-keyshortcuts="Meta+K Control+K" className="w-full justify-start gap-2 border-border px-2.5 text-base font-normal text-muted-foreground">
+          <SearchIcon />Search<kbd aria-hidden="true" className="ml-auto font-sans text-xs">{SEARCH_KEYS}</kbd>
+        </Button>
+      </div>
       {target !== undefined && (
         <div className="px-2.5 pb-1.5">
           <a href={href(["projects", target, "new"])} aria-keyshortcuts="Alt+N" className={cn(buttonVariants({ variant: "outline" }), "flex min-h-8.5 justify-start gap-2 border-primary px-2.5 text-base text-primary no-underline")}>
-            <Plus />New task
+            <Plus />New task<kbd aria-hidden="true" className="ml-auto font-sans text-xs font-normal text-muted-foreground">{NEW_TASK_KEYS}</kbd>
           </a>
         </div>
       )}
@@ -123,7 +128,7 @@ export function Sidebar({ here, folds }: { here: Here; folds: Folds }) {
 function ProjectRow({ project, current }: { project: Project; current: boolean }) {
   return (
     <a href={href(["projects", project.id])} aria-current={current ? "page" : undefined} className={cn(ROW, "font-bold")}>
-      <Name text={project.name} />
+      <OneLine text={project.name} className="flex-1" />
     </a>
   );
 }
@@ -145,7 +150,7 @@ function Tasks({ of, tasks, states, here, folds: [open, setOpen] }: {
       <li key={task.id}>
         <a href={href(["tasks", task.id])} aria-current={here === task.id ? "page" : undefined} className={cn(ROW, "pl-5")}>
           <Glyph state={state} />
-          <Name text={task.title} /><span className="sr-only">, {stateWord[state].toLowerCase()}</span>
+          <OneLine text={task.title} className="flex-1" /><span className="sr-only">, {stateWord[state].toLowerCase()}</span>
         </a>
       </li>
     );
@@ -175,11 +180,6 @@ function Tasks({ of, tasks, states, here, folds: [open, setOpen] }: {
       ))}
     </>
   );
-}
-
-/** One line of a name somebody else wrote, cut off at its end in the direction it is read. */
-function Name({ text }: { text: string }): ReactNode {
-  return <span title={plain(text)} className="min-w-0 flex-1 [&_.inert]:block [&_.inert]:truncate [&_.inert]:text-left"><Inert text={text} /></span>;
 }
 
 function Steps() {

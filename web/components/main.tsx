@@ -32,6 +32,9 @@ const FOUND: FoundGroup[] = [
   ] },
 ];
 
+const fitting = (query: string) => FOUND.map(({ label, items }) => ({ label, items: items.filter((item) => item.label.toLowerCase().includes(query.toLowerCase())) }))
+  .filter(({ items }) => items.length);
+
 function Part({ name, children }: { name: string; children: ReactNode }) {
   return (
     <section aria-label={name} className="grid gap-3 border-t border-border py-5">
@@ -182,7 +185,7 @@ function Searches() {
       <Button variant="outline" onClick={() => setOpen(true)}><Search />Search<kbd className="font-sans text-xs text-muted-foreground">⌘K</kbd></Button>
       <CommandDialog
         open={open} onOpenChange={setOpen} title="Search" description="Type to find a task or a place. The arrow keys move through what fits."
-        placeholder="Find a task or go somewhere" groups={FOUND} empty="Nothing fits." onPick={(item) => setPicked(item.label)}
+        placeholder="Find a task or go somewhere" groups={fitting} empty="Nothing fits." onPick={(item) => setPicked(item.label)}
       />
       <p role="status" className="self-center text-muted-foreground">{picked}</p>
     </Part>

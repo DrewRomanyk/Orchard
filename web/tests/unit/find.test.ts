@@ -1,0 +1,38 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Project, TaskSummary } from "../../src/api/types.ts";
+import { find } from "../../src/frame/find.ts";
+import type { State } from "../../src/frame/state.ts";
+
+const projects = [{ id: "o", name: "Orchard" }, { id: "k", name: "Café Kalender" }] as Project[];
+const task = (id: string, title: string, projectId = "o") => ({ id, title, projectId }) as TaskSummary;
+const tasks = [
+  task("1", "Index of all logs"), task("2", "Keep long logs readable"), task("3", "Logs for a year"), task("4", "Zeit für später", "k"), task("5", "予定の変更を知らせる", "k"),
+];
+const states = new Map<string, State>([["1", "done"], ["2", "question"], ["3", "working"], ["4", "result"], ["5", "waiting"]]);
+const names = (query: string, target: string | undefined = "o") =>
+  Object.fromEntries(find(query, { projects, tasks, states }, target).map(({ label, hits }) => [label, hits.map((hit) => hit.name)]));
+
+test("without words it shows what needs the owner and what they can start", () => {
+  assert.deepEqual(names(""), { "Needs you": ["Keep long logs readable", "Zeit für später"], Start: ["New task", "New project"] });
+  assert.deepEqual(names("  "), names(""));
+  assert.deepEqual(find("", {}, undefined), [{ label: "Start", hits: [{ to: "#/projects/new", name: "New project", starts: true }] }]);
+});
+
+test("every word has to fit, in any order, by the project too, and accents make no difference", () => {
+  assert.deepEqual(names("logs"), { Tasks: ["Logs for a year", "Keep long logs readable", "Index of all logs"] });
+  assert.deepEqual(names("LOGS long"), { Tasks: ["Keep long logs readable"] });
+  assert.deepEqual(names("cafe"), { Projects: ["Café Kalender"], Tasks: ["Zeit für später", "予定の変更を知らせる"] });
+  assert.deepEqual(names("cafe spater"), { Tasks: ["Zeit für später"] });
+  assert.deepEqual(names("変更"), { Tasks: ["予定の変更を知らせる"] });
+  assert.deepEqual(names("budget"), { Settings: ["Accounts"] });
+  assert.deepEqual(names("new task"), { Start: ["New task"] });
+  assert.deepEqual(names(".*"), {});
+});
+
+test("a long list says how long it is", () => {
+  const all = Array.from({ length: 1200 }, (_, i) => task(`t${i}`, `Task ${i}`));
+  const [found] = find("task", { projects, tasks: all, states }, undefined);
+  assert.equal(found!.label, "Tasks, the first 20 of 1200");
+  assert.equal(found!.hits.length, 20);
+});
