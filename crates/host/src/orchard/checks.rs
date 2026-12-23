@@ -14,7 +14,7 @@ use std::{
 
 use orchard_packs::{Extension, Item, Job, Observation, Request, Why};
 use orchard_runner::{Attempt, CheckRoom, Commit, GuardCommand, Unsandboxed};
-use orchard_store::{CheckOn, CheckState, ProjectCheck};
+use orchard_store::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 use tokio::time::sleep;
 
 use super::{Orchard, Reply, SPACE, blocking, fault, lock};
@@ -35,6 +35,9 @@ const HAS_LOOPBACK: &str = "But this check may use this computer's own network, 
 
 /// Said by a check that nobody needs any more.
 const REPLACED: &str = "Stopped, because there is a newer save or a newer try.";
+
+/// Follows the reason why a check was ended early.
+const PRINTED: &str = "The end of what it printed until then:";
 
 /// The projects whose checks run now. True means that something was added meanwhile.
 #[derive(Default)]
@@ -187,7 +190,7 @@ impl Orchard {
             let gone = end(attempt)?;
             Ok::<_, orchard_runner::Error>((ran?, gone))
         });
-        let (ran, gone) = ran.await??;
+        let ((ran, printed), gone) = ran.await??;
         if !gone && !self.is_closing() {
             let log = match &ran {
                 Ok(seen) => &seen.log,
@@ -204,12 +207,16 @@ impl Orchard {
             Ok(seen) => outcome(&seen),
             Err(problem) if problem.why == Why::Stopped && self.is_closing() => Outcome::LeftOver,
             Err(problem) if problem.why == Why::Stopped => {
-                Outcome::Ended(CheckState::Cancelled, stopped.into())
+                Outcome::Ended(CheckState::Cancelled, ended_early(stopped, "", &printed))
             }
-            Err(problem) => Outcome::Ended(
-                CheckState::Unknown,
-                format!("{}\n{}", problem.why, problem.log),
-            ),
+            Err(problem) => {
+                let printed = match problem.why {
+                    Why::TimeLimit(_) => &*printed,
+                    _ => "",
+                };
+                let said = ended_early(&problem.why.to_string(), &problem.log, printed);
+                Outcome::Ended(CheckState::Unknown, said)
+            }
         })
     }
 }
@@ -223,7 +230,31 @@ pub fn end(attempt: Attempt) -> orchard_runner::Result<bool> {
     Ok(stopped.is_ok_and(|stopped| stopped.confirmed))
 }
 
-type Ran = Result<Observation, orchard_packs::Problem>;
+/// Says why there is no result, with what is known about it. The store keeps only the end of a
+/// long text, so this makes sure that the reason is not what gets lost.
+fn ended_early(why: &str, log: &str, printed: &str) -> String {
+    let last = |text: &str, bytes: usize| {
+        let from = text.ceil_char_boundary(text.len().saturating_sub(bytes));
+        text[from..].to_owned()
+    };
+    let room = OUTPUT_BYTES - 1024;
+    let (log_room, printed_room) = match printed.trim().is_empty() {
+        true => (room, 0),
+        false => (room / 4, room / 4 * 3),
+    };
+    let mut said = why.to_owned();
+    if !log.trim().is_empty() {
+        said = format!("{said}\n{}", last(log, log_room));
+    }
+    if printed_room > 0 {
+        let printed = last(printed, printed_room);
+        said = format!("{}\n{PRINTED}\n{printed}", said.trim_end());
+    }
+    said
+}
+
+/// How it ended, and the last that a check told while it ran.
+type Ran = (Result<Observation, orchard_packs::Problem>, String);
 
 fn in_room(
     room: &CheckRoom,
@@ -249,7 +280,13 @@ fn in_room(
         env: &held.env,
         stop,
     };
-    Ok(extension.run(&job, &mut |_| {}))
+    let mut printed = String::new();
+    let ran = extension.run(&job, &mut |told| {
+        if let Some(output) = &told.output {
+            printed.clone_from(output);
+        }
+    });
+    Ok((ran, printed))
 }
 
 fn outcome(seen: &Observation) -> Outcome {
@@ -264,4 +301,29 @@ fn outcome(seen: &Observation) -> Outcome {
         _ => CheckState::Unknown,
     };
     Outcome::Ended(state, report.output.clone().unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_reason_stays_however_much_there_is_to_say() {
+        let limit = "It ran longer than 1800 seconds.";
+        assert_eq!(ended_early(limit, "", " \n"), limit);
+        assert_eq!(
+            ended_early(limit, "a log\n", ""),
+            format!("{limit}\na log\n")
+        );
+        assert_eq!(
+            ended_early(limit, "a log\n", "waits\n"),
+            format!("{limit}\na log\n{PRINTED}\nwaits\n")
+        );
+        let long = "\u{1f600}".repeat(OUTPUT_BYTES) + "the end";
+        for (log, printed) in [("", &*long), (&*long, ""), (&*long, &*long)] {
+            let said = ended_early(limit, log, printed);
+            assert!(said.len() <= OUTPUT_BYTES, "{}", said.len());
+            assert!(said.starts_with(limit) && said.ends_with("the end"));
+        }
+    }
 }

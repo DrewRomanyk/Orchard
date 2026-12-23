@@ -652,6 +652,8 @@ impl Repo {
         let result = found.run(&job, &mut |r| {
             heard.push(format!("{} {}", r.about, r.value))
         });
+        // A check that prints is told more than once.
+        heard.dedup();
         (heard, result)
     }
 }
@@ -831,6 +833,46 @@ fn run_checks_finds_an_edit_that_git_was_told_to_hide() {
         assert!(problem.log.contains(&expected), "{name}: {}", problem.log);
         assert!(!repo.folder.path().join(".git/filter-ran").exists());
     }
+}
+
+/// It is all that is left of a check that hangs, because a stopped run gives no result.
+#[test]
+fn run_checks_tells_the_end_of_the_output_while_a_check_runs() {
+    let repo = Repo::new();
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    let folder = TempDir::new().unwrap();
+    let own = repository().join("extensions/run-checks");
+    for file in fs::read_dir(own).unwrap().map(Result::unwrap) {
+        fs::copy(file.path(), folder.path().join(file.file_name())).unwrap();
+    }
+    let manifest = folder.path().join("extension.json");
+    let mut short: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    short["timeLimitSeconds"] = json!(4);
+    fs::write(&manifest, short.to_string()).unwrap();
+    let extension = Extension::load(folder.path()).unwrap();
+    let told = |script: &str| {
+        let job = Job {
+            folder: repo.folder.path(),
+            request: &request(&head, &[("hangs", sh(script))]),
+            wrapper: &[],
+            env: &[path()],
+            stop: &AtomicBool::new(false),
+        };
+        let mut told = Vec::new();
+        let result = extension.run(&job, &mut |r| {
+            assert_eq!(r.value, "running");
+            told.extend(r.output.clone());
+        });
+        assert!(matches!(result.unwrap_err().why, Why::TimeLimit(_)));
+        told
+    };
+    let hangs = "printf '\\033[31mfirst\\033[0m\\n'; sleep 0.2; echo last >&2; sleep 300";
+    assert_eq!(told(hangs).last().unwrap(), "first\nlast\n");
+    // Orchard refuses a run that writes too much, so this one is told less often.
+    let much = told("yes");
+    assert!((1..=2).contains(&much.len()), "{}", much.len());
+    assert!(much.iter().all(|output| output.len() <= 8000));
+    assert_eq!(told("sleep 300"), Vec::<String>::new());
 }
 
 #[test]

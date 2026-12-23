@@ -65,6 +65,8 @@ Four of these are compared by the Host and not by the store: `git` and the first
 
 **No check reaches the next one.** Every try gets folders of its own that are removed afterwards, also build output. A check that builds therefore builds from nothing each time, which for Orchard's own Rust tests is about a minute and a half. We chose that because the code in a check comes from an agent, and one that can leave something for the next check can decide its result. If nobody can say that everything a check started has ended, it has no result, whatever it printed.
 
+**A check that is ended early says how far it came.** While it runs, `run-checks` tells the end of its output, at most once a second and less often if there is much. If the owner stops it or it reaches the time limit, that text follows the reason, so the owner can see where a test hung. It can miss the last seconds of a check that prints all the time. It never makes a result.
+
 **A project is one repository, not one folder.** A `.git` file or link can lead to any repository on the computer. The owner sees the real path before connecting it and the tap carries it. Orchard compares it before every read and every branch, and refuses a folder that leads elsewhere now.
 
 **The demo is the real thing with another agent.** `--demo` uses a temporary project and stand-ins that follow [scripts](../../crates/host/demo/scripts). They are shown as a stand-in everywhere. The account exists only with that option.
