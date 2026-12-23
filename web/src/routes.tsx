@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { createRootRoute, createRoute, createRouter, RouterProvider, type RouterHistory } from "@tanstack/react-router";
+import { useEffect, type ReactNode } from "react";
 import { Shell } from "./app.tsx";
 import { AccountsPage } from "./screens/Accounts.tsx";
 import { InboxPage } from "./screens/Inbox.tsx";
@@ -7,79 +6,45 @@ import { NewTaskPage } from "./screens/NewTask.tsx";
 import { PacksPage } from "./screens/Packs.tsx";
 import { NewProjectPage, ProjectPage, ProjectsPage } from "./screens/Projects.tsx";
 import { TaskPage } from "./screens/Task.tsx";
-import { Title } from "./ui/parts.tsx";
-import { follow, NEEDS_YOU, readQuery, writeQuery } from "./ui/route.ts";
+import { Missing } from "./ui/parts.tsx";
+import { returnToSpot, usePlace, type Place } from "./ui/route.ts";
 
-// Every address of the page. An address is a promise: people keep it in notes and in bookmarks. Do not
-// take one away.
+type Names<Path extends string> = Path extends `${infer One}/${infer Rest}` ? Names<One> | Names<Rest> : Path extends `:${infer Name}` ? Name : never;
+type Draw<Name extends string> = (names: Record<Name, string>, query: URLSearchParams) => ReactNode;
 
-const root = createRootRoute({ component: Shell, notFoundComponent: NotFound });
-const getParentRoute = () => root;
+/** A part that starts with ":" stands for any name, and `draw` gets it. */
+const route = <Path extends string>(path: Path, draw: Draw<Names<Path>>) => ({ parts: path.split("/").filter(Boolean), draw: draw as Draw<string> });
 
-const project = createRoute({
-  getParentRoute, path: "/projects/$projectId", component: () => {
-    const { projectId } = project.useParams();
-    return <ProjectPage key={projectId} id={projectId} />;
-  },
-});
-
-const newTask = createRoute({
-  getParentRoute, path: "/projects/$projectId/new", component: () => {
-    const { projectId } = newTask.useParams();
-    return <NewTaskPage key={projectId} projectId={projectId} />;
-  },
-});
-
-const task = createRoute({
-  getParentRoute, path: "/tasks/$taskId", component: () => {
-    const { taskId } = task.useParams();
-    return <TaskPage key={taskId} id={taskId} params={new URLSearchParams(task.useSearch())} />;
-  },
-});
-
-const routes = root.addChildren([
-  createRoute({ getParentRoute, path: "/needs-you", component: InboxPage }),
+// Every address of the page, and the first that fits counts. An address is a promise: people keep it in
+// notes and in bookmarks. Do not take one away.
+const ROUTES = [
+  route("needs-you", () => <InboxPage />),
   // Where it was before it had a name of its own.
-  createRoute({ getParentRoute, path: "/", component: InboxPage }),
-  createRoute({ getParentRoute, path: "/inbox", component: InboxPage }),
-  createRoute({ getParentRoute, path: "/projects", component: ProjectsPage }),
-  createRoute({ getParentRoute, path: "/projects/new", component: NewProjectPage }),
-  project,
-  newTask,
-  task,
-  createRoute({ getParentRoute, path: "/accounts", component: AccountsPage }),
-  createRoute({ getParentRoute, path: "/packs", component: PacksPage }),
-]);
+  route("", () => <InboxPage />),
+  route("inbox", () => <InboxPage />),
+  route("projects", () => <ProjectsPage />),
+  route("projects/new", () => <NewProjectPage />),
+  route("projects/:project", ({ project }) => <ProjectPage key={project} id={project} />),
+  route("projects/:project/new", ({ project }) => <NewTaskPage key={project} projectId={project} />),
+  route("tasks/:task", ({ task }, query) => <TaskPage key={task} id={task} params={query} />),
+  route("accounts", () => <AccountsPage />),
+  route("packs", () => <PacksPage />),
+];
 
-const openRouter = (history: RouterHistory) => createRouter({
-  routeTree: routes, history,
-  // Every value in an address is text. The router would otherwise read `rev=3` as a number and write quotes.
-  parseSearch: readQuery, stringifySearch: writeQuery,
-  // An error while drawing goes to the browser's console, not into the page in the router's words.
-  disableGlobalCatchBoundary: true,
-});
+/** Orchard's own addresses are far shorter. A longer one is not worth asking the Host about. */
+const LONGEST = 1000;
 
-declare module "@tanstack/react-router" {
-  interface Register {
-    router: ReturnType<typeof openRouter>;
-  }
+function draw({ hash, path, query }: Place): ReactNode {
+  const found = hash.length <= LONGEST && ROUTES.find(({ parts }) =>
+    parts.length === path.length && parts.every((part, i) => part.startsWith(":") || part === path[i]));
+  if (!found) return <Missing title="There is nothing at this address" />;
+  return found.draw(Object.fromEntries(found.parts.map((part, i) => [part.slice(1), path[i]!])), query);
 }
 
-/** The pages of one session. A router keeps what it drew last, and none of that may show in the next session. */
-export function Pages({ history }: { history: RouterHistory }) {
-  const [router] = useState(() => {
-    const own = openRouter(history);
-    follow(own);
-    return own;
-  });
-  return <RouterProvider router={router} />;
-}
-
-function NotFound() {
-  return (
-    <div className="page">
-      <Title name="Not found">There is nothing at this address</Title>
-      <p><a href={NEEDS_YOU}>Go to the Inbox</a></p>
-    </div>
-  );
+/** The page that belongs to the address, inside the frame. */
+export function Pages() {
+  const place = usePlace();
+  // Runs after the new page took the focus, so a row the owner comes back to gets it.
+  useEffect(returnToSpot, [place]);
+  return <Shell>{draw(place)}</Shell>;
 }
