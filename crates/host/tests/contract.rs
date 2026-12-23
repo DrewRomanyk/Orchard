@@ -149,6 +149,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     accounts.extend(all(Budget::ALL, |b| {
         account(codex, b, Starts::Balanced, false)
     }));
+    accounts.push(Account {
+        asking: Some(true),
+        limit: None,
+        why: Some("Orchard is still asking this tool whether it is ready.".into()),
+        ..account(codex, Budget::Left, Starts::Ask, false)
+    });
     add("Account", accounts.iter().map(json).collect());
     add("KeptAnswer", vec![json(&kept_answer())]);
     add(

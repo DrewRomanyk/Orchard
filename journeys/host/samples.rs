@@ -536,6 +536,7 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         name: s("Codex"),
         kind,
         available,
+        asking: None,
         reach: s("Its worktree"),
         pays: s("Your plan"),
         budget,
