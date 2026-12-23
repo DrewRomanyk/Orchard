@@ -4,7 +4,7 @@
 //!
 //! Only the kinds of lines that can say why are kept, see [`tool_log_says_why`]. They hold no
 //! prompt and no file's content in the logs seen so far, but nothing promises that. From them go
-//! addresses, what follows words like `token=`, and the owner's home folder. Names of the
+//! addresses, the rest of the line after words like `token=`, and the owner's home folder. Names of the
 //! project's folders and files can remain, and so can a secret that nothing announces.
 
 use std::{
@@ -179,42 +179,28 @@ fn without_addresses(line: &str) -> String {
     clean + &line[done..]
 }
 
-/// Takes out what follows `Bearer`, `token=`, `"api_key": ` and the like. After `Authorization:`
-/// and `Cookie:` nothing of the line stays.
+/// After `Bearer`, `token=`, `"api_key": ` and the like nothing of the line stays. Where a secret
+/// ends depends on who wrote it down, so this does not guess.
 fn without_secrets(line: &str) -> String {
     let in_word = |c: char| c.is_ascii_alphanumeric() || "_-".contains(c);
-    let (mut clean, mut rest) = (String::with_capacity(line.len()), line);
-    while let Some(start) = rest.find(in_word) {
-        let word = &rest[start..];
+    let mut at = 0;
+    while let Some(start) = line[at..].find(in_word) {
+        let word = &line[at + start..];
         let word = &word[..word.find(|c| !in_word(c)).unwrap_or(word.len())];
-        let after = &rest[start + word.len()..];
+        at += start + word.len();
         let lower = word.to_ascii_lowercase();
-        let between = after.trim_start_matches([' ', '"', '\'', '\\', ':', '=']);
-        let between = &after[..after.len() - between.len()];
-        let is_given = between.contains([':', '=']) || (lower == "bearer" && between != "");
-        let upto = start + word.len();
-        if !is_given || !SECRET.iter().any(|end| lower.ends_with(end)) {
-            clean.push_str(&rest[..upto]);
-            rest = after;
+        if !SECRET.iter().any(|end| lower.ends_with(end)) {
             continue;
         }
-        let upto = upto + between.len();
-        clean.push_str(&rest[..upto]);
-        let value = &rest[upto..];
-        let end = if lower.ends_with("authorization") || lower.ends_with("cookie") {
-            value.find('\n')
-        } else if between.ends_with(['"', '\'']) {
-            value.find(['"', '\'', '\\', '\n'])
-        } else {
-            value.find(|c: char| c.is_whitespace() || "\"'\\&,;)}]".contains(c))
-        };
-        let end = end.unwrap_or(value.len());
-        if end > 0 {
-            clean.push_str("[secret]");
+        let after = line[at..].trim_start_matches([' ', '"', '\'', '\\']);
+        let signs = [":", "=", "%3D", "%3d", "%3A", "%3a"];
+        let is_given = signs.iter().any(|sign| after.starts_with(sign));
+        if is_given || (lower == "bearer" && line[at..].starts_with(' ')) {
+            let end = if line.ends_with('\n') { "\n" } else { "" };
+            return format!("{} [secret]{end}", &line[..at]);
         }
-        rest = &value[end..];
     }
-    clean + rest
+    line.into()
 }
 
 /// The logs in there with the phase and the number of their runs. Nothing else is ours to remove.
@@ -319,13 +305,15 @@ mod tests {
             ("kim\\u0040example.com2", "[address]"),
             ("(kim@example.com.)", "([address])"),
             ("openssl@3/x @a.bc go@1.22.3", "openssl@3/x @a.bc go@1.22.3"),
-            ("Bearer ab.c-1/2= x", "Bearer [secret] x"),
-            ("?access_token=ab%20c&x=1", "?access_token=[secret]&x=1"),
+            ("Bearer ab.c-1/2= x\n", "Bearer [secret]\n"),
+            ("a token: Bearer abc", "a token [secret]"),
+            ("?x=1&access_token=ab&y", "?x=1&access_token [secret]"),
+            ("access_token%3Dabc", "access_token [secret]"),
             (
-                r#"{"apiKey": "a b", "x": "\"token\":\"c\""}"#,
-                r#"{"apiKey": "[secret]", "x": "\"token\":\"[secret]\""}"#,
+                r#"{"x": 1, "apiKey": "a \" b"}"#,
+                r#"{"x": 1, "apiKey [secret]"#,
             ),
-            ("Authorization: Basic abc x", "Authorization: [secret]"),
+            (r#"{\"token\":\"c\\\"d\""#, r#"{\"token [secret]"#),
             ("loaded token, expiry=2026", "loaded token, expiry=2026"),
             ("in /Users/kim/x\n  more", "in ~/x\n  more"),
         ] {
@@ -333,7 +321,7 @@ mod tests {
         }
         // One look at each sign, however many there are.
         clean(&"%40".repeat(170_000));
-        clean(&"token=".repeat(80_000));
+        clean(&"token ".repeat(80_000));
     }
 
     #[test]
