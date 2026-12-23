@@ -459,6 +459,20 @@ for (const [name, { at, button, last }] of Object.entries({
   });
 }
 
+test("while Orchard asks a tool, nothing says that its account is not available", async ({ page, orchard }) => {
+  const why = "Orchard is still asking this tool whether it is ready.";
+  for (const account of orchard.mock.world.accounts) Object.assign(account, { available: false, asking: true, why });
+  await orchard.open("tasks/t-council");
+  await expect(page.getByRole("button", { name: "Ask the Lead" })).toHaveAccessibleDescription(why);
+  await page.goto(`${orchard.url}#/projects/prj-pack`);
+  await page.getByRole("button", { name: "Change the Lead" }).click();
+  await expect(page.getByRole("button", { name: /^Save/ })).toHaveAccessibleDescription(why);
+  await expect(page.getByText("This account is not available.")).toHaveCount(0);
+  await page.goto(`${orchard.url}#/accounts`);
+  await expect(page.getByText(why).first()).toBeVisible();
+  await expect(page.getByText("Not available.")).toHaveCount(0);
+});
+
 test("words written for one wording wait as an old draft for the next", async ({ page, orchard }) => {
   const [request] = orchard.mock.request("req-keep");
   request.options = [];
@@ -914,7 +928,18 @@ test("a refusal does not follow the owner to another page's field", async ({ pag
   await page.goto(`${orchard.url}#/projects/new`);
   await page.getByLabel("Name", { exact: true }).focus();
   await expect(page.getByRole("alert")).toContainText("Your answer was not recorded.");
+  await expect(page.getByRole("alert")).toContainText("About the page you left:");
   await expect(page.getByLabel("Name", { exact: true })).toBeFocused();
+});
+
+test("a refusal in another tab of the same task does not speak of a page one left", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-council");
+  await page.getByRole("radio", { name: /Yes, always/ }).check();
+  orchard.mock.slow = 400;
+  await page.getByRole("button", { name: "Record for r1" }).click();
+  await page.getByRole("tab", { name: "Design" }).first().click();
+  await expect(page.getByRole("alert")).toContainText("Your answer was not recorded.");
+  await expect(page.getByRole("alert")).not.toContainText("About the page you left");
 });
 
 test("not now and Back return to the same row and position", async ({ page, orchard }) => {

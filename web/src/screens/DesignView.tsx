@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type RefObject } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Approval, NewRevision, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -23,19 +23,30 @@ type Mode = "changes" | "all" | "exact";
 /** A browser draws this many lines at once without a pause. More of them wait for a tap. */
 const MOST = 2000;
 
-/** `heading` is the ID of the heading above it, which gets the focus after a change. */
-export function DesignView({ task, accounts, revision, show, heading }: {
+/** Which revision the owner has in front of them, and which was the newest when they opened it. */
+export interface Reading {
+  opened: number;
+  revision: number;
+}
+
+/**
+ * `heading` is the ID of the heading above it, which gets the focus after a change. `kept` holds what is
+ * being read while the owner looks at something else, so that no other revision takes its place unseen.
+ */
+export function DesignView({ task, accounts, revision, show, heading, kept }: {
+  kept: RefObject<Reading | undefined>;
   task: Task; accounts: Account[] | undefined; revision: number | undefined; show: TaskView["show"]; heading: string;
 }) {
   const { design } = task;
   const { latest, publication, edit } = design;
   // What is on screen stays on screen. A newer revision is offered, never swapped in under a tap.
-  const [opened] = useState(latest.number);
-  const [reading, setReading] = useState(latest.number);
+  const [at, setAt] = useState<Reading>(() => kept.current ?? { opened: latest.number, revision: latest.number });
+  const { opened } = at;
   const [draft, setDraft] = useDraft<Draft>(`design ${task.id}`);
   const [picked, pick] = useState<Mode>();
   const [full, setFull] = useState(0);
-  const shown = revision ?? reading;
+  const shown = revision ?? at.revision;
+  useEffect(() => { kept.current = { opened, revision: shown }; }, [kept, opened, shown]);
   const isLatest = shown === latest.number;
   const approved = publication?.revision === shown;
   const since = isLatest && edit && publication ? publication.revision : undefined;
@@ -47,12 +58,13 @@ export function DesignView({ task, accounts, revision, show, heading }: {
   const mode = picked === "changes" || !picked ? (since === undefined ? "all" : "changes") : picked;
   const written = design.revisions.find((r) => r.number === shown);
   const read = (n: number) => {
-    setReading(n);
+    setAt({ ...at, revision: n });
     setFull(0);
     show("design", { rev: n });
   };
   const write = () => {
     if (!draft) setDraft({ after: latest.number, text: latest.text });
+    setAt({ ...at, revision: latest.number });
     show("design");
     focusOn(heading);
   };

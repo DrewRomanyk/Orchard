@@ -38,7 +38,7 @@ function Row({ account }: { account: Account }) {
   return (
     <li>
       <h2 id={`account-${account.id}`} tabIndex={-1}><Inert text={account.name} /></h2>
-      {!account.available && <p className="note">Not available. <Inert text={account.why ?? ""} /></p>}
+      {!account.available && <p className="note">{!account.asking && "Not available. "}<Inert text={account.why ?? ""} /></p>}
       <Facts rows={[
         ["Who pays", <Inert text={account.pays} />],
         ["Can reach", <Inert text={account.reach} />],

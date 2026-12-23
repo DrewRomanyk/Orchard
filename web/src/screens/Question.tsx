@@ -11,7 +11,7 @@ import { go, href, NEEDS_YOU, returnTo } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useSeenEnd, useWords } from "../ui/use.ts";
 import { accountName, askedWord, count, howItEnded, requestWord } from "../ui/words.ts";
-import { accountsChanged, instructions, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
+import { accountsChanged, instructions, notReady, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
 import { Log, logOf } from "./Log.tsx";
 import type { TaskView } from "./Task.tsx";
 import { cn } from "cn";
@@ -283,7 +283,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
   });
   const [reviewed, setReviewed] = useConfirmed(shown);
   const off =
-    account && !account.available ? "This account is not available."
+    account && notReady(account) ? notReady(account)
     : lead.needsReview && !reviewed ? "First confirm that you looked at the Lead’s log."
     : undefined;
   return (

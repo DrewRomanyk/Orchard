@@ -10,7 +10,7 @@ import { href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useSeenEnd } from "../ui/use.ts";
 import { accountName, count, howItEnded, list, messageWord, short } from "../ui/words.ts";
-import { accountsChanged, approved, designChanged, instructions, terms } from "./facts.ts";
+import { accountsChanged, approved, designChanged, instructions, notReady, terms } from "./facts.ts";
 import { logOf } from "./Log.tsx";
 import type { TaskView } from "./Task.tsx";
 
@@ -91,8 +91,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     : !task.design.publication ? "Approve the design first."
     : !phase.baseCommit ? "Off until it is known which commit this starts at."
     : !account ? "Choose an agent first."
-    : account.asking ? account.why
-    : !account.available ? "This account is not available."
+    : notReady(account) ? notReady(account)
     : account.budget === "spent" ? "This account’s budget is used up."
     : last && phase.needsReview && !reviewed ? "First confirm that you looked at the last worker’s log."
     : undefined;

@@ -240,3 +240,113 @@ test("every card of a task fits on a small phone with text twice as large", asyn
     await test.step(at, () => audit(page));
   }
 });
+
+test("how far one phase's log was unfolded never makes another's look read", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [build, task] = mock.phase("t-drafts-build");
+  const review = task.phaseDetails[1]!;
+  Object.assign(review, { status: "stopped", needsReview: true, blockedBy: undefined, run: { ...structuredClone(build.run!), setAside: undefined } });
+  const lines = (many: number, name: string) => Array.from({ length: many }, (_, i) => ({ n: i + 1, at: build.run!.startedAt, kind: "said" as const, text: `${name} ${i + 1}.` }));
+  mock.world.logs.set(build.id, lines(1300, "Build")).set(review.id, lines(400, "Review"));
+  await orchard.open("tasks/t-drafts?phase=t-drafts-review");
+  const looked = page.getByRole("checkbox", { name: "I looked at what the last worker did", includeHidden: true });
+  await page.getByRole("button", { name: "Open its log" }).click();
+  await expect(opened(page).getByText("Review 400.", { exact: true })).toBeAttached();
+  await expect(looked).toBeDisabled();
+  await page.locator("#phase-t-drafts-build").click();
+  await opened(page).getByRole("button", { name: "Show 500 of 1000 earlier lines" }).click();
+  await expect(opened(page).getByText("Build 501.", { exact: true })).toBeAttached();
+  await page.locator("#phase-t-drafts-review").click();
+  await expect(opened(page).getByText("Review 400.", { exact: true })).toBeAttached();
+  await expect(opened(page).getByText("Review 101.", { exact: true })).toBeAttached();
+  await expect(looked).toBeDisabled();
+  await opened(page).getByRole("button", { name: "Go to the end" }).click();
+  await expect(looked).toBeEnabled();
+});
+
+test("another phase's checks are not a change of the ones before", async ({ page, orchard }) => {
+  const [build, task] = orchard.mock.phase("t-drafts-build");
+  Object.assign(task.phaseDetails[1]!, { status: "stopped", blockedBy: undefined, run: structuredClone(build.run), save: { ...build.save!, commit: "0123456789ab" } });
+  await orchard.open(`tasks/t-drafts?phase=t-drafts-build&${wide() ? "beside" : "show"}=checks`);
+  await expect(opened(page)).toContainText("c90d224");
+  await page.locator("#phase-t-drafts-review").click();
+  await expect(opened(page)).toContainText("0123456");
+  await expect(opened(page).getByRole("button", { name: "Run the checks again" })).toBeVisible();
+  await expect(page.getByText("Changed while you were here:")).toHaveCount(0);
+});
+
+test("Back and Close lead to where something was opened, also after taps inside of it", async ({ page, orchard }) => {
+  const leave = () => (wide() ? page.getByRole("button", { name: "Close what is beside the task" }).click() : page.goBack());
+  await orchard.open("tasks/t-drafts");
+  const link = page.getByRole("button", { name: "See what was set aside" });
+  await link.click();
+  await expect(opened(page)).toContainText("Unfinished edits");
+  await opened(page).getByRole("button", { name: "Saved work" }).click();
+  await expect(opened(page)).not.toContainText("Unfinished edits");
+  await expect(page.getByRole("heading", { name: "Build: changes" })).toBeFocused();
+  await leave();
+  await expect(link).toBeFocused();
+
+  await page.goto(`${orchard.url}#/tasks/t-replay`);
+  const design = page.getByRole("button", { name: "Open r3" });
+  await design.click();
+  await opened(page).getByLabel("Revision").selectOption("4");
+  await opened(page).getByRole("button", { name: "Edit the design" }).click();
+  await expect(opened(page)).toContainText("Editing r4");
+  await leave();
+  // Beside the task, its button is only drawn anew once the design is closed.
+  await expect(wide() ? page.getByRole("button", { name: "Open something beside the task" }) : design).toBeFocused();
+
+  // An address opened it, so there is no such place.
+  await page.goto(`${orchard.url}#/tasks/t-drafts?${wide() ? "beside" : "show"}=changes`);
+  await opened(page).getByRole("button", { name: "Set aside from worker 1" }).click();
+  await expect(page.getByRole("heading", { name: "Build: changes" })).toBeFocused();
+  if (wide()) await leave();
+  else await page.getByRole("tab", { name: "Overview" }).click();
+  await expect(wide() ? page.getByRole("button", { name: "Open something beside the task" }) : page.getByRole("tab", { name: "Overview" })).toBeFocused();
+});
+
+test("what stands beside the task becomes a tab without room, and goes back beside it", async ({ page, orchard }) => {
+  test.skip(!wide(), "There is no room on a phone.");
+  await orchard.open("tasks/t-late?beside=log");
+  const beside = page.getByRole("complementary");
+  const tab = (name: string) => page.getByRole("tablist", { name: "About this task" }).getByRole("tab", { name });
+  await expect(beside).toContainText("Oldest line first");
+  await page.setViewportSize({ width: 900, height: 800 });
+  await expect(beside).toHaveCount(0);
+  await expect(tab("Log")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tabpanel")).toContainText("Oldest line first");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(beside).toContainText("Oldest line first");
+  await expect(tab("Overview")).toHaveAttribute("aria-selected", "true");
+  await page.setViewportSize({ width: 900, height: 800 });
+  await tab("Checks").click();
+  await expect(page.getByRole("tabpanel")).toContainText("Recovery journey");
+  await tab("Overview").click();
+  await expect(tab("Overview")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tabpanel", { name: "Overview" })).toBeVisible();
+});
+
+test("the revision one was reading is still there after a look at the overview", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("tasks/t-replay?show=design");
+  await expect(page.getByRole("button", { name: "Approve r4" })).toBeVisible();
+  const tab = (name: string) => page.getByRole("tab", { name });
+  const task = mock.task("t-replay");
+  const revise = () => {
+    mock.addRevision(task, task.design.latest.text + "\n## Release\n\nShip it to everyone.\n", "Sam");
+    mock.changed(["t-replay"]);
+  };
+  await tab("Overview").click();
+  revise();
+  await expect(page.getByRole("region", { name: "r5 of the design needs your approval" })).toBeVisible();
+  await tab("Design").click();
+  await expect(page.getByText("r5 is the newest revision and was saved after you opened this.")).toBeVisible();
+  await expect(page.getByLabel("Revision")).toHaveValue("4");
+  await expect(page.getByRole("button", { name: /^Approve/ })).toHaveCount(0);
+
+  // Whoever asks for the newest by its name gets that one.
+  await tab("Overview").click();
+  await page.getByRole("button", { name: "Read r5" }).click();
+  await expect(page.getByRole("button", { name: "Approve r5" })).toBeVisible();
+});

@@ -398,6 +398,27 @@ test("the offline message stays in sight in every tab of a task", async ({ page,
   await expect(message).toBeInViewport();
 });
 
+test("the offline message stays in sight with something open beside the task", async ({ page, orchard }) => {
+  test.skip(test.info().project.name === "phone", "There is no room on a phone.");
+  await orchard.open("tasks/t-late?beside=log");
+  const beside = page.getByRole("complementary");
+  await expect(beside).toContainText("Oldest line first");
+  orchard.mock.stop();
+  const message = page.getByText("Orchard is not answering.");
+  await expect(message).toBeVisible();
+  for (const scrolled of [0, 100_000]) {
+    await page.evaluate((y) => scrollTo(0, y), scrolled);
+    await expect(message).toBeInViewport({ ratio: 1 });
+    expect(await message.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(box.left + 5, box.top + 5));
+    })).toBe(true);
+    // Nor does it cover the row of tabs there.
+    const [over, tabs] = [(await message.boundingBox())!, (await beside.getByRole("tablist").boundingBox())!];
+    expect(tabs.y).toBeGreaterThanOrEqual(over.y + over.height);
+  }
+});
+
 test("a lost answer is not taken for success, and trying again does nothing twice", async ({ page, orchard }) => {
   await orchard.open("projects/new");
   await page.getByLabel("Name", { exact: true }).fill("Guide");

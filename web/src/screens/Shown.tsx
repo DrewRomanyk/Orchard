@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import * as paths from "../api/paths.ts";
 import type { Phase, RunChecks, SeenCheck, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -9,7 +9,7 @@ import { Act, Quote, Summary, Wait, When } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { isRunning, short } from "../ui/words.ts";
-import { DesignView } from "./DesignView.tsx";
+import { DesignView, type Reading } from "./DesignView.tsx";
 import { Files } from "./Files.tsx";
 import { Log } from "./Log.tsx";
 import { CheckLine, NO_PROJECT, checksFor } from "./Result.tsx";
@@ -19,28 +19,32 @@ export type Show = "design" | "changes" | "checks" | "log";
 
 export const SHOWS: Record<Show, string> = { design: "Design", changes: "Changes", checks: "Checks", log: "Log" };
 
-/** One of the four things to look at, in the page or beside it. Its heading gets the focus when a link opened it. */
-export function Shown({ id, view, phase, show, revision, of }: {
-  id: "shown" | "beside"; view: TaskView; phase: Phase | undefined; show: Show; revision: number | undefined; of: string | undefined;
+/**
+ * One of the four things to look at, in the page or beside it. Its heading gets the focus when a link opened
+ * it. All but the design belong to one phase and start anew with another: how far a log was unfolded says
+ * nothing about the log of another phase.
+ */
+export function Shown({ id, view, phase, show, revision, of, reading }: {
+  id: "shown" | "beside"; reading: RefObject<Reading | undefined>; view: TaskView; phase: Phase | undefined; show: Show; revision: number | undefined; of: string | undefined;
 }) {
   return (
     <div className="shown">
       <h2 id={id} tabIndex={-1} className="unseen scroll-mt-16"><Inert text={show === "design" ? "Design" : `${phase?.name ?? "Phase"}: ${SHOWS[show].toLowerCase()}`} /></h2>
-      {show === "design" ? <DesignView task={view.task} accounts={view.accounts} revision={revision} show={view.show} heading={id} />
+      {show === "design" ? <DesignView task={view.task} accounts={view.accounts} revision={revision} show={view.show} heading={id} kept={reading} />
         : !phase?.run ? <p>No worker has started {phase ? <Inert text={phase.name} /> : "this phase"} yet, so there is nothing here.</p>
-        : show === "changes" ? <Changes phase={phase} of={of} show={view.show} />
-        : show === "checks" ? <Checks phase={phase} view={view} />
-        : <PhaseLog phase={phase} />}
+        : show === "changes" ? <Changes key={phase.id} phase={phase} of={of} show={view.show} />
+        : show === "checks" ? <Checks key={phase.id} phase={phase} view={view} />
+        : <PhaseLog key={phase.id} phase={phase} />}
     </div>
   );
 }
 
 /** What stands beside the task on a wide screen, so that the owner can decide with it in sight. It never repeats the tab in the page. */
-export function Beside({ show, without, choose, close, children }: { show: Show; without: Show | undefined; choose: (show: Show) => void; close: () => void; children: ReactNode }) {
+export function Beside({ show, about, without, choose, close, children }: { show: Show; about: string | undefined; without: Show | undefined; choose: (show: Show) => void; close: () => void; children: ReactNode }) {
   const top = useRef<HTMLDivElement>(null);
   useEffect(() => {
     top.current?.scrollTo(0, 0);
-  }, [show]);
+  }, [show, about]);
   return (
     <aside aria-labelledby="beside" className="font-sans sticky top-(--over,0px) flex h-[calc(100dvh-var(--over,0px))] min-w-0 flex-col border-l border-border bg-popover">
       <Tabs value={show} onValueChange={(next: Show) => choose(next)} className="flex min-h-0 flex-1 flex-col">

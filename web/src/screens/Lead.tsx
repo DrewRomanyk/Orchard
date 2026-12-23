@@ -6,7 +6,7 @@ import { Act, Facts, More, Place, When, Wait } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead } from "../ui/use.ts";
 import { accountName, count, runWord } from "../ui/words.ts";
-import { accountsChanged, terms } from "./facts.ts";
+import { accountsChanged, notReady, terms } from "./facts.ts";
 import { Files } from "./Files.tsx";
 import { Log } from "./Log.tsx";
 import { href } from "../ui/route.ts";
@@ -147,7 +147,7 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
         <p className="note"><b>Saving this stops the Lead,</b> which is at work now. Its open questions come to you.</p>
       )}
       <div className="btns">
-        <Act look="go" change={change} shown={shown} off={account && !account.available && "This account is not available."} onAct={(was) => {
+        <Act look="go" change={change} shown={shown} off={account && notReady(account)} onAct={(was) => {
           const next = was.accounts.find((a) => a.id === chosen);
           void change.send<Project, SetLead>(paths.project(project.id) + "/lead", {
             ...(next ? { accountId: next.id } : {}), startsItself, ...(was.lead ? { was: was.lead } : {}),

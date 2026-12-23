@@ -19,7 +19,7 @@ export function Log({ path, run }: { path: Read<LogLine[]>; run: Run | undefined
   const loaded = useRead(path);
   return (
     <Wait of={loaded} what="the log">
-      {(lines) => <Lines path={path} lines={lines} run={run} whole={!loaded.behind} />}
+      {(lines) => <Lines key={run?.generation} path={path} lines={lines} run={run} whole={!loaded.behind} />}
     </Wait>
   );
 }
@@ -31,6 +31,7 @@ function Lines({ path, lines, run, whole }: { path: Read<LogLine[]>; lines: LogL
   const end = useRef<HTMLParagraphElement>(null);
   const shown = from === undefined ? lines.slice(-RECENT) : lines.filter((line) => line.n >= from);
   const first = shown[0]?.n ?? 1;
+  const atEnd = shown.at(-1) === lines.at(-1);
   const back = () => {
     const next = Math.max(1, first - PAGE);
     setFrom(next);
@@ -49,7 +50,7 @@ function Lines({ path, lines, run, whole }: { path: Read<LogLine[]>; lines: LogL
         <ol className="grid list-none grid-cols-[auto_minmax(0,1fr)] gap-x-3.5 @lg:grid-cols-[auto_auto_minmax(0,1fr)]">{shown.map((line) => <Line key={line.n} line={line} />)}</ol>
       </div>
       <p ref={end} tabIndex={-1} className="text-base text-muted-foreground">{run && isOver(run) ? `The log of worker ${run.generation} ends here.` : "More follows while it works."}</p>
-      {run && isOver(run) && whole && <Seen key={logOf(path, run)} run={logOf(path, run)} />}
+      {run && isOver(run) && whole && atEnd && <Seen key={logOf(path, run)} run={logOf(path, run)} />}
     </>
   );
 }

@@ -15,6 +15,7 @@ import { accountName, count, isRunning, list, phaseTone, runWord, short } from "
 import { Begin, Stop, Waiting } from "./Begin.tsx";
 import { approved, designChanged, undecided, worker, workerChanged } from "./facts.ts";
 import { Outdates, Question } from "./Question.tsx";
+import type { Reading } from "./DesignView.tsx";
 import { Beside, Shown, SHOWS, type Show } from "./Shown.tsx";
 import { Head, Phases } from "./TaskHead.tsx";
 import { TaskSide } from "./TaskSide.tsx";
@@ -64,10 +65,12 @@ function Loaded({ task, project, accounts, params }: {
 }) {
   const wide = useWide("(min-width: 67.5rem)");
   const phase = task.phaseDetails.find((p) => p.id === params.get("phase")) ?? likely(task);
-  const tab = named(params.get("show"));
   const second = named(params.get("beside"));
+  // Without room beside the task, what stood there is a tab like the others.
+  const tab = named(params.get("show")) ?? (wide ? undefined : second);
   const beside = wide && second !== tab ? second : undefined;
   const opener = useRef<HTMLElement | null>(null);
+  const reading = useRef<Reading>(undefined);
 
   const address = (next: Params = {}) => {
     const all: Params = { ...Object.fromEntries(params), ...next };
@@ -80,9 +83,13 @@ function Loaded({ task, project, accounts, params }: {
   };
   const fresh = { design: { rev: undefined }, changes: { of: undefined }, checks: {}, log: {} } satisfies Record<Show, Params>;
   // Back from any tab leads to the overview.
-  const open = (what: Show, more: Params = {}) => go(address({ show: what, ...fresh[what], ...more }), tab ? { replace: true } : { opened: true });
+  const moved = wide ? {} : { beside: undefined };
+  const open = (what: Show, more: Params = {}) => go(address({ ...moved, show: what, ...fresh[what], ...more }), tab ? { replace: true } : { opened: true });
   const show: TaskView["show"] = (what, more) => {
-    opener.current = document.activeElement as HTMLElement | null;
+    // A tap inside of what is open leads further, but Back and Close still lead to where it was opened.
+    const at = document.activeElement as HTMLElement | null;
+    const inside = at?.closest(".shown") || ((tab || beside) && at === document.body);
+    if (!inside) opener.current = at?.closest("[role=tabpanel]") ? at : null;
     if (!wide || what === tab) {
       open(what, more);
       return focusOn("shown");
@@ -98,9 +105,13 @@ function Loaded({ task, project, accounts, params }: {
   const last = useRef(tab);
   useEffect(() => {
     // Back returns to the link that opened the tab. Whoever chose the overview in the row stays there.
-    if (last.current && !tab && !document.activeElement?.matches("[role=tab][aria-selected=true]")) opener.current?.focus({ preventScroll: true });
+    // On a window that became wider, the tab only moved beside the task.
+    const lost = document.activeElement === document.body;
+    if (last.current && !tab && !beside && (lost || opener.current) && !document.activeElement?.matches("[role=tab][aria-selected=true]")) {
+      (opener.current?.checkVisibility() ? opener.current : document.getElementById("overview"))?.focus({ preventScroll: true });
+    }
     last.current = tab;
-  }, [tab]);
+  }, [tab, beside]);
 
   const view: TaskView = { task, project, accounts, show };
   const [revision, of] = [Number(params.get("rev")) || undefined, params.get("of") ?? undefined];
@@ -113,7 +124,7 @@ function Loaded({ task, project, accounts, params }: {
         <Head task={task} project={project} accounts={accounts} />
         <Phases task={task} chosen={phase?.id} choose={(id) => go(address({ phase: id, question: undefined, correct: undefined, of: undefined }), { replace: true })} />
         <Tabs value={tab ?? OVERVIEW} onValueChange={(next: Show | typeof OVERVIEW) => {
-          if (next === OVERVIEW) return back(address({ show: undefined }));
+          if (next === OVERVIEW) return back(address({ ...moved, show: undefined }));
           if (!tab) opener.current = null;
           open(next);
         }}>
@@ -131,7 +142,7 @@ function Loaded({ task, project, accounts, params }: {
               <section className={cardVariants({ tone: "needs" })} aria-labelledby="design-waits">
                 <h3 id="design-waits" className="text-lg font-semibold">{publication ? `r${latest.number} of the design needs your approval` : "The design is not approved yet"}</h3>
                 <p>{publication ? `Work continues on r${publication.revision} until you approve it.` : "No work can start until you approve a revision."}</p>
-                <Button className="justify-self-start" onClick={() => { open("design"); focusOn("shown"); }}>Read r{latest.number}</Button>
+                <Button className="justify-self-start" onClick={() => { reading.current = undefined; open("design"); focusOn("shown"); }}>Read r{latest.number}</Button>
               </section>
             )}
             {phase && <Body key={phase.id} phase={phase} view={view} question={params.get("question")} correct={params.has("correct")} />}
@@ -139,19 +150,19 @@ function Loaded({ task, project, accounts, params }: {
               <section className="grid justify-items-start gap-1 border-t border-border pt-4 font-sans text-base" aria-labelledby="design-is">
                 <h3 id="design-is" className="font-semibold">Design</h3>
                 <p>Design approved at r{publication.revision} <span className="text-muted-foreground">by <Inert text={publication.by} />, <When at={publication.at} /></span></p>
-                {beside !== "design" && <Button variant="outline" onClick={() => show("design", edit ? { rev: publication.revision } : {})}>Open r{publication.revision}</Button>}
+                {beside !== "design" && <Button variant="outline" onClick={() => { reading.current = undefined; show("design", edit ? { rev: publication.revision } : {}); }}>Open r{publication.revision}</Button>}
               </section>
             )}
             {project && !project.lead && <p className="text-muted-foreground">This project has no Lead, so questions come straight to you.</p>}
             </div>
             {phase && <TaskSide phase={phase} project={project} />}
           </TabsContent>
-          {tab && <TabsContent key={tab} value={tab}><Shown id="shown" view={view} phase={phase} show={tab} revision={revision} of={of} /></TabsContent>}
+          {tab && <TabsContent key={tab} value={tab}><Shown id="shown" reading={reading} view={view} phase={phase} show={tab} revision={revision} of={of} /></TabsContent>}
         </Tabs>
       </div>
       {beside && (
-        <Beside show={beside} without={tab} choose={(next) => go(address({ beside: next, ...fresh[next] }), { replace: true })} close={close}>
-          <Shown id="beside" view={view} phase={phase} show={beside} revision={revision} of={of} />
+        <Beside show={beside} about={phase?.id} without={tab} choose={(next) => go(address({ beside: next, ...fresh[next] }), { replace: true })} close={close}>
+          <Shown id="beside" reading={reading} view={view} phase={phase} show={beside} revision={revision} of={of} />
         </Beside>
       )}
     </div>
@@ -170,7 +181,7 @@ function TaskTabs({ chosen }: { chosen: Show | undefined }) {
   }, [chosen]);
   return (
     <TabsList ref={row} aria-label="About this task" className="min-w-0 flex-1 border-0">
-      <TabsTrigger value={OVERVIEW}>Overview</TabsTrigger>
+      <TabsTrigger id="overview" value={OVERVIEW}>Overview</TabsTrigger>
       {Object.entries(SHOWS).map(([key, name]) => <TabsTrigger key={key} value={key}>{name}</TabsTrigger>)}
     </TabsList>
   );
