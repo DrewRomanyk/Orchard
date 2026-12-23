@@ -4,7 +4,7 @@ use std::{
         fd::{AsFd, BorrowedFd},
         unix::process::{CommandExt, ExitStatusExt},
     },
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
         Arc, Condvar, Mutex, PoisonError,
@@ -24,6 +24,7 @@ use crate::{
     adapter::{Ending, Exit, Failure, LineKind, LogLine, Reader, Stream},
     error::{Result, failed},
     group::{Recorded, Stopped, Table, Tree, spawning},
+    guard::agent_ended,
     text::plain,
 };
 
@@ -45,6 +46,9 @@ const LOOK: Duration = Duration::from_secs(2);
 const QUIET: Duration = Duration::from_secs(1);
 const DRAIN: Duration = Duration::from_secs(30);
 const LEFTOVER_GRACE: Duration = Duration::from_secs(2);
+/// How long a guard may take to end what an agent left. The run counts as over then, and the Host
+/// says that something still runs.
+const OVERDUE: Duration = Duration::from_secs(10);
 
 /// Everything needed to start one program. The environment is exactly what is listed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,7 +61,7 @@ pub struct Launch {
     pub stdin: Option<PathBuf>,
 }
 
-/// How to run [`crate::guard::main`], such as `orchard guard`.
+/// How to run [`crate::guard::main`], such as `orchard guard`. The path of its record is added.
 #[derive(Debug, Clone)]
 pub struct GuardCommand {
     pub program: PathBuf,
@@ -82,6 +86,7 @@ pub struct Waiting {
     /// `None` once the watcher has them.
     guard: Option<(Child, ChildStdin)>,
     recorded: Recorded,
+    record: PathBuf,
 }
 
 impl Drop for Waiting {
@@ -96,10 +101,13 @@ impl Drop for Waiting {
 }
 
 impl Waiting {
-    pub fn start(guard: &GuardCommand) -> Result<Self> {
+    /// `record` is where the guard writes down that something may still run, such as
+    /// [`crate::RunFolder::guard_record`].
+    pub fn start(guard: &GuardCommand, record: &Path) -> Result<Self> {
         let mut command = Command::new(&guard.program);
         command
             .args(&guard.args)
+            .arg(record)
             .env_clear()
             .current_dir("/")
             .process_group(0)
@@ -113,6 +121,7 @@ impl Waiting {
             (Some(stdin), Ok(Some(started))) => Ok(Self {
                 guard: Some((child, stdin)),
                 recorded: Recorded { group, started },
+                record: record.to_owned(),
             }),
             _ => {
                 let _ = child.kill();
@@ -151,8 +160,10 @@ impl Waiting {
         };
         let watcher = Watcher {
             tree: Tree::new(self.recorded.group),
+            recorded: self.recorded.clone(),
+            record: self.record.clone(),
             child,
-            _stdin: stdin,
+            stdin,
             log: Log::new(reader, events),
             shared,
         };
@@ -218,7 +229,10 @@ fn lock(state: &Mutex<Progress>) -> std::sync::MutexGuard<'_, Progress> {
 struct Watcher {
     child: Child,
     /// Held open: the guard takes its end as the end of the Host.
-    _stdin: ChildStdin,
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
+    stdin: ChildStdin,
+    recorded: Recorded,
+    record: PathBuf,
     tree: Tree,
     log: Log,
     shared: Arc<Shared>,
@@ -231,11 +245,17 @@ impl Watcher {
         let mut looked = Instant::now();
         let mut exit = None;
         let mut asked = None;
-        while exit.is_none() && asked.is_none() && !self.log.overrun {
+        let mut agent: Option<(u8, Instant)> = None;
+        let overdue = |agent: Option<(u8, Instant)>| {
+            agent.is_some_and(|(_, ended): (u8, Instant)| ended.elapsed() >= OVERDUE)
+        };
+        while exit.is_none() && asked.is_none() && !self.log.overrun && !overdue(agent) {
             pump(&mut out, &mut err, &mut self.log);
             if looked.elapsed() >= LOOK {
                 // Missing one look only delays noticing a process that left the group.
                 let _ = self.tree.look();
+                let ended = || agent_ended(&self.record).map(|code| (code, Instant::now()));
+                agent = agent.or_else(ended);
                 looked = Instant::now();
             }
             exit = self.child.try_wait().ok().flatten();
@@ -265,7 +285,10 @@ impl Watcher {
             },
             Some(_) => Ending::Stopped,
             None => self.log.reader.end(Exit {
-                code: exit.and_then(|e| e.code()),
+                code: match exit {
+                    Some(exit) => exit.code(),
+                    None => agent.map(|(code, _)| code.into()),
+                },
                 signal: exit.and_then(|e| e.signal()),
             }),
         };
@@ -288,11 +311,33 @@ impl Watcher {
             if exit.is_none() {
                 *exit = child.try_wait().ok().flatten();
             }
+            exit.is_some()
         };
-        let stopped = self.tree.stop(grace, &mut reap);
+        #[cfg(target_os = "linux")]
+        let stopped = {
+            use crate::below::{after_guard, still_at_it, wait_for_guard};
+            if !reap() {
+                // Fails if the guard has just ended, which shows below.
+                let _ = self
+                    .stdin
+                    .write_all(format!("{}\n", grace.as_millis()).as_bytes());
+            }
+            match wait_for_guard(self.recorded.group, grace, || Ok(reap())) {
+                Ok(true) => after_guard(&self.recorded, &self.record, || {
+                    self.tree.stop(grace, &mut || {
+                        reap();
+                    })
+                }),
+                other => other.map(|_| still_at_it(&self.recorded)),
+            }
+        };
+        #[cfg(not(target_os = "linux"))]
+        let stopped = self.tree.stop(grace, &mut || {
+            reap();
+        });
         stopped.unwrap_or_else(|_| Stopped {
             confirmed: false,
-            left: vec![self.child.id()],
+            left: vec![self.recorded.group],
             known: self.tree.outside(),
         })
     }

@@ -17,7 +17,7 @@ use std::{
 use orchard_runner::{
     Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, LeftOut, LineKind,
     McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Seen, Waiting, park,
-    stop_recorded,
+    stop_guarded,
 };
 use orchard_store::{Ending, LogKind, Process, SetAside, Standing, Worker};
 use tokio::{
@@ -246,8 +246,14 @@ impl Orchard {
             args: vec!["guard".into()],
         };
         let reader = adapter.reader();
-        let (launch, waiting) =
-            runner(move || Ok((adapter.prepare(&assignment)?, Waiting::start(&guard)?))).await?;
+        let record = assignment.run.guard_record();
+        let start = move || {
+            Ok((
+                adapter.prepare(&assignment)?,
+                Waiting::start(&guard, &record)?,
+            ))
+        };
+        let (launch, waiting) = runner(start).await?;
         fault::point("guard waits");
         let recorded = waiting.recorded().clone();
         let process = Process {
@@ -484,7 +490,8 @@ impl Orchard {
     /// Tries until nothing of a run is left. What an earlier try saw counts too, because it may
     /// have left the group.
     async fn make_sure(&self, worker: &Worker, process: Recorded, seen: Vec<Seen>) -> Reply<()> {
-        let mut told = false;
+        let mut told = None;
+        let (runs, name) = (self.places.runs(), places::name(&places::run_name(worker))?);
         self.remember(worker, &seen).await?;
         loop {
             let known = self.store.left_running(worker).await?.into_iter();
@@ -494,19 +501,25 @@ impl Orchard {
                     Some(Seen { id, started })
                 })
                 .collect();
-            let group = process.clone();
-            let work = move || Ok(stop_recorded(&group, &known, GRACE)?);
+            let (group, runs, name) = (process.clone(), runs.clone(), name.clone());
+            let work = move || {
+                let record = RunFolder::open(&runs, &name)?.guard_record();
+                Ok(stop_guarded(&group, &record, &known, GRACE)?)
+            };
+            let mut strange = Vec::new();
             if let Ok(stopped) = runner(work).await {
                 if stopped.confirmed {
                     return Ok(());
                 }
                 self.remember(worker, &stopped.known).await?;
+                if stopped.known.is_empty() {
+                    strange = stopped.left;
+                }
             }
-            if !told {
-                told = true;
-                let line = "Something of this agent is still running. Orchard keeps trying to \
-                            stop it, and no other worker starts here meanwhile.";
-                self.write_down(worker, &[(LogKind::Problem, line)]).await;
+            if told != Some(strange.is_empty()) {
+                told = Some(strange.is_empty());
+                let line = still_running(&strange);
+                self.write_down(worker, &[(LogKind::Problem, &line)]).await;
             }
             if self.is_closing() {
                 return Err(Refusal::new(Problem::Failed, "It is still running."));
@@ -701,6 +714,22 @@ struct Edits {
     aside: Option<SetAside>,
     left_out: Vec<String>,
     unreadable: Option<String>,
+}
+
+/// `strange` is what may belong to a run whose guard is gone. Nobody can tell, so nothing ends it.
+fn still_running(strange: &[u32]) -> String {
+    if strange.is_empty() {
+        return "Something of this agent is still running. Orchard keeps trying to stop it, and no \
+                other worker starts here meanwhile."
+            .into();
+    }
+    let numbers: Vec<String> = strange.iter().map(u32::to_string).collect();
+    format!(
+        "Something ended the process that watches over this agent. These processes may be left of \
+         it, but Orchard cannot tell, so it does not touch them: {}. No other worker starts here \
+         until they have ended. End those that you do not need, or restart your computer.",
+        numbers.join(", ")
+    )
 }
 
 fn files(count: i64) -> String {

@@ -125,6 +125,66 @@ fn a_folder_that_was_moved_away_before_a_crash_is_still_named() {
     assert!(kept.join("only-here.txt").is_file());
 }
 
+/// Something ended the guard, and what that had taken in belongs to somebody else since. Nobody
+/// can tell it from the owner's own programs any more, also not the next Host.
+#[cfg(target_os = "linux")]
+#[test]
+fn what_may_be_left_of_a_run_is_named_and_left_alone() {
+    let place = Place::new();
+    let hide = place.path("hide.sh");
+    let script = "cd /\nsetsid -f sh -c 'echo $$ > \"$0\"; exec sleep 600' \"$0.id\" >/dev/null 2>&1\n\
+        sleep 0.5\nkill -9 $(ps -o ppid= -p $PPID)\nsleep 600\n";
+    fs::write(&hide, script).unwrap();
+    place.script("implement", &format!("run /bin/sh {}\n", hide.display()));
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.start_phase(&task, BUILD);
+
+    let told = |orchard: &Orchard, times: usize| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let view = orchard.task(&task);
+            let log = orchard.log_text(phase(&view, BUILD));
+            if log.matches("Orchard cannot tell").count() == times {
+                return (view, log);
+            }
+            assert!(Instant::now() < deadline, "{log}");
+            sleep(Duration::from_millis(100));
+        }
+    };
+    let (view, log) = told(&orchard, 1);
+    let id = fs::read_to_string(place.path("hide.sh.id")).unwrap();
+    let id = id.trim();
+    let named = log.lines().find(|line| line.contains("cannot tell"));
+    assert!(named.unwrap().contains(id), "{id}: {log}");
+    let runs = || std::path::Path::new("/proc").join(id).join("cwd").exists();
+    assert!(runs(), "It could be the owner's own");
+    let (path, body) = resume(&view, BUILD);
+    let (_, why) = orchard.refused(&path, &body);
+    assert!(why.contains("still"), "{why}");
+
+    // The next Host says the same, and goes on once a person has decided.
+    orchard.signal("-KILL");
+    orchard.died();
+    let orchard = Orchard::start(&place);
+    told(&orchard, 2);
+    assert!(runs());
+    let killed = std::process::Command::new("/bin/kill").arg(id).status();
+    assert!(killed.unwrap().success());
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let (path, body) = resume(&orchard.task(&task), BUILD);
+        let (status, answer) = orchard.try_tap(&path, &body).unwrap();
+        if status == 200 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{answer}");
+        sleep(Duration::from_millis(100));
+    }
+    orchard.stop();
+}
+
 #[test]
 fn a_long_log_opens_at_its_end_and_goes_back_to_its_start() {
     let (_place, orchard, _, task) = a_task(

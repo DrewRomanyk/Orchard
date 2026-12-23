@@ -55,7 +55,7 @@ fn main() -> ExitCode {
         Some("serve") => Serve::from_args(args).and_then(serve),
         Some("mcp") => mcp(args),
         // Orchard starts these itself.
-        Some("guard") => return orchard_runner::guard::main(),
+        Some("guard") => return orchard_runner::guard::main(&args.collect::<Vec<_>>()),
         Some("stand-in") => return orchard_runner::stand_in::main(),
         Some(orchard_runner::limits::LIMITED) => {
             return orchard_runner::limits::main(&args.collect::<Vec<_>>());

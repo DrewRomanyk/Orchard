@@ -52,10 +52,11 @@ pub enum State {
 pub struct Stopped {
     /// No process of the group, or seen below it, is left.
     pub confirmed: bool,
-    /// Process IDs still there.
+    /// Process IDs still there. One that is not in `known` only may belong to the worker, and
+    /// nothing ends it.
     pub left: Vec<u32>,
-    /// Those of them that certainly belong to the worker. Store them, and pass them to
-    /// [`stop_recorded`], because some are no longer in the group and cannot be found again.
+    /// Those of them that certainly belong to the worker. Store them, and pass them to the next
+    /// try, because some are no longer in the group and cannot be found again.
     pub known: Vec<Seen>,
 }
 
@@ -80,8 +81,8 @@ impl Recorded {
     }
 }
 
-/// Stops a worker recorded before a restart, and what an earlier try saw of it and could not
-/// stop. Never signals a process it cannot recognize.
+/// Stops a group recorded before a restart, its leader too, and what an earlier try saw of it and
+/// could not stop. For an agent use [`crate::stop_guarded`]. Never signals a process it cannot recognize.
 pub fn stop_recorded(recorded: &Recorded, known: &[Seen], grace: Duration) -> io::Result<Stopped> {
     let state = recorded.state()?;
     let mut tree = Tree {
@@ -182,6 +183,77 @@ impl Table {
         self.0.values().map(|p| p.tasks).sum()
     }
 
+    /// What stands above a process, nearest first. The first process of all is always one of them,
+    /// also where the system hides it.
+    #[cfg(target_os = "linux")]
+    pub fn above(&self, pid: u32) -> Vec<u32> {
+        let mut above = Vec::new();
+        let mut next = pid;
+        while let Some(process) = self.0.get(&next) {
+            next = process.parent;
+            if next == 0 || above.contains(&next) {
+                break;
+            }
+            above.push(next);
+        }
+        if !above.contains(&1) {
+            above.push(1);
+        }
+        above
+    }
+
+    /// Everything that descends from a process.
+    #[cfg(target_os = "linux")]
+    pub fn below(&self, pid: u32) -> Vec<Seen> {
+        let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+        for (id, process) in &self.0 {
+            children.entry(process.parent).or_default().push(*id);
+        }
+        let mut below = Vec::new();
+        let mut next = vec![pid];
+        while let Some(parent) = next.pop() {
+            for id in children.remove(&parent).unwrap_or_default() {
+                let started = self.0[&id].started.clone();
+                below.push(Seen { id, started });
+                next.push(id);
+            }
+        }
+        below
+    }
+
+    /// Whether the computer or the container started again after a process did. Nothing from
+    /// before runs then.
+    #[cfg(target_os = "linux")]
+    pub fn began_after(&self, started: &str) -> bool {
+        let first = self.started(1).and_then(ticks);
+        ticks(started).is_some_and(|(then, boot)| {
+            boot != self.1 || first.is_some_and(|(first, _)| first > then)
+        })
+    }
+
+    /// The owner's processes that one of `above` may have taken in since. Not `own`, what stands
+    /// above that, or what it started itself.
+    #[cfg(target_os = "linux")]
+    pub fn orphans_since(&self, started: &str, above: &[u32], own: u32) -> Vec<u32> {
+        let since = ticks(started).map(|(then, _)| then);
+        let mut not = self.above(own);
+        not.push(own);
+        let mut orphans: Vec<u32> = self
+            .0
+            .iter()
+            .filter(|(id, p)| {
+                p.tasks > 0
+                    && above.contains(&p.parent)
+                    && p.parent != own
+                    && !not.contains(id)
+                    && ticks(&p.started).map(|(then, _)| then) >= since
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        orphans.sort_unstable();
+        orphans
+    }
+
     pub fn group_of(&self, pid: u32) -> Option<u32> {
         self.0.get(&pid).map(|p| p.group)
     }
@@ -200,6 +272,13 @@ impl Table {
         members.sort_unstable();
         members
     }
+}
+
+/// A start as [`parse_stat`] writes it: when, and in which start of the computer.
+#[cfg(target_os = "linux")]
+fn ticks(started: &str) -> Option<(u64, &str)> {
+    let (ticks, boot) = started.split_once(' ')?;
+    Some((ticks.parse().ok()?, boot))
 }
 
 /// `None` for one that has ended. Its name comes in brackets and can hold anything, also brackets.
@@ -413,6 +492,65 @@ mod tests {
         // A container has its own first process, and starts again without the computer.
         assert_eq!(seen.boot(), "4321 one");
         assert!(!Table::read().unwrap().1.is_empty());
+    }
+
+    /// Who started whom: a number, its parent and when it began.
+    fn family(of: &[(u32, u32, u64)]) -> Table {
+        let of = of.iter().map(|(id, parent, began)| {
+            let process = Process {
+                parent: *parent,
+                group: *id,
+                started: format!("{began} one"),
+                tasks: 1,
+            };
+            (*id, process)
+        });
+        Table(of.collect(), "one".into())
+    }
+
+    #[test]
+    fn a_family_is_followed_up_and_down() {
+        let table = family(&[
+            (1, 0, 1),
+            (5, 1, 2),
+            (6, 5, 3),
+            (7, 6, 4),
+            (8, 6, 4),
+            (9, 1, 5),
+        ]);
+        assert_eq!(table.above(7), [6, 5, 1]);
+        let mut below: Vec<u32> = table.below(5).iter().map(|seen| seen.id).collect();
+        below.sort_unstable();
+        assert_eq!(below, [6, 7, 8]);
+        // The system can hide the first process, which still takes in others.
+        assert_eq!(family(&[(6, 5, 3)]).above(6), [5, 1]);
+    }
+
+    #[test]
+    fn what_may_have_been_taken_in_is_told_from_the_rest() {
+        let mut table = family(&[
+            (1, 0, 1),
+            (2, 1, 2),    // stood there before the guard
+            (3, 1, 90),   // the shell of a Host that started again
+            (4, 3, 95),   // that Host
+            (5, 4, 96),   // what it started
+            (20, 1, 50),  // taken in by the first process
+            (21, 2, 51),  // taken in by one closer to the guard
+            (22, 20, 52), // not taken in, and belongs to 20
+            (23, 1, 53),  // of another account
+        ]);
+        table.0.get_mut(&23).unwrap().tasks = 0;
+        assert_eq!(table.orphans_since("50 one", &[2, 1], 4), [20, 21]);
+        assert_eq!(table.orphans_since("50 one", &[4, 2, 1], 4), [20, 21]);
+    }
+
+    #[test]
+    fn nothing_from_before_a_restart_still_runs() {
+        let table = family(&[(1, 0, 40)]);
+        assert!(!table.began_after("50 one"));
+        assert!(table.began_after("50 two"), "the computer");
+        assert!(table.began_after("30 one"), "the container");
+        assert!(!family(&[]).began_after("50 one"));
     }
 
     #[test]
