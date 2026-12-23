@@ -1,19 +1,15 @@
 import type { ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import type { ChangeProject, CheckCommand, Project, SettingsShown, StopTrial, Trial, TryCheck } from "../api/types.ts";
+import type { ChangeProject, CheckCommand, Project, Check, SettingsShown, StopTrial, Trial, TryCheck } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Tick } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
-import { Act, Field, Missing, Summary, Title, WaitPage } from "../ui/parts.tsx";
+import { Act, Field, Missing, Output, Summary, Title, WaitPage } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
-import { same, useNothingShown, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useDraft, useRead } from "../ui/use.ts";
-import { checkWord, joinCommand, short, splitCommand } from "../ui/words.ts";
-
-/** A check as the owner types it. */
-interface Typed { name: string; line: string; loopback: boolean }
-/** What the owner is writing, and the settings it was written for. */
-interface Draft { was: SettingsShown; name: string; base: string; checks: Typed[] }
+import { useNothingShown, useShown } from "../ui/shown.ts";
+import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
+import { joinCommand, short } from "../ui/words.ts";
+import { agree, alike, broughtTo, commandOf, nextId, runsAlike, settled, typedOf, wantedOf, type Draft, type Typed } from "./projectDraft.ts";
 
 export function ProjectSettingsPage({ id }: { id: string }) {
   return (
@@ -27,15 +23,6 @@ export function ProjectSettingsPage({ id }: { id: string }) {
 }
 
 const shownOf = ({ name, base, checks }: Project): SettingsShown => ({ name, base, checks });
-const typedOf = (saved: SettingsShown): Draft => ({
-  was: saved, name: saved.name, base: saved.base,
-  checks: saved.checks.map((c) => ({ name: c.name, line: joinCommand(c.command), loopback: c.loopback ?? false })),
-});
-const commandOf = ({ name, line, loopback }: Typed): CheckCommand => ({ name: name.trim(), command: splitCommand(line), ...(loopback && { loopback }) });
-/** The same command in the same surroundings, whatever it is called. */
-const runsAlike = (a: CheckCommand, b: CheckCommand) => same(a.command, b.command) && Boolean(a.loopback) === Boolean(b.loopback);
-const alike = (a: CheckCommand[], b: CheckCommand[]) => a.length === b.length && a.every((c, i) => c.name === b[i]!.name && runsAlike(c, b[i]!));
-const agree = (a: SettingsShown, b: SettingsShown) => a.name === b.name && a.base === b.base && alike(a.checks, b.checks);
 
 const PART = "grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border pt-4";
 
@@ -43,14 +30,13 @@ function Form({ project }: { project: Project }) {
   const key = `settings ${project.id}`;
   const saved = shownOf(project);
   const [draft, set] = useDraft<Draft>(key);
-  const now = draft ?? typedOf(saved);
+  const now = draft ? settled(draft, saved) : typedOf(saved);
   const edit = (next: Partial<Draft>) => set({ ...now, ...next });
   const change = useChange();
   const shown = useNothingShown();
   const trials = useRead(paths.read.trials(project.id)).value;
-  const wanted: SettingsShown = {
-    name: now.name.trim(), base: now.base.trim(), checks: now.checks.filter((c) => c.name.trim() || c.line.trim()).map(commandOf),
-  };
+  const host = useHost();
+  const wanted = wantedOf(now);
   const names = wanted.checks.map((c) => c.name);
   const twice = names.find((name, i) => names.indexOf(name) !== i);
   // What was written stays as it is. Only the owner can say whether it still fits.
@@ -60,7 +46,8 @@ function Form({ project }: { project: Project }) {
     : agree(wanted, saved) ? "Nothing is changed."
     : !wanted.name ? "Give the project a name."
     : !wanted.base ? "Enter the branch new work starts from."
-    : wanted.checks.some((c) => !c.name || !c.command.length) ? "Every check needs a name and a command."
+    : wanted.checks.some((c) => !c.name || !c.command.length) ? "Every check needs a name and a command. To take one away, remove it."
+    : wanted.checks.some(hasEmptyWord) ? "No argument of a check can be empty."
     : twice !== undefined ? "Every check needs a name of its own."
     : undefined;
   const running = trials?.find((t) => t.state === "running");
@@ -71,7 +58,7 @@ function Form({ project }: { project: Project }) {
         <p className="text-sm"><a className="text-primary" href={href(["projects", project.id])}><Inert text={project.name} /></a></p>
         <Title name={`Settings of ${project.name}`} className="font-sans text-xl font-bold tracking-normal">Settings of <Inert text={project.name} /></Title>
       </div>
-      {outdated && <Newer saved={saved} keep={() => { set({ ...now, was: saved }); focusOn("save"); }} drop={() => { set(undefined); focusOn("save"); }} />}
+      {outdated && <Newer saved={saved} keep={() => { set(broughtTo(now, saved)); focusOn("save"); }} drop={() => { set(undefined); focusOn("save"); }} />}
       <Field label="Name">
         {(ids) => <input {...ids} value={now.name} autoComplete="off" onChange={(e) => edit({ name: e.target.value })} />}
       </Field>
@@ -84,6 +71,7 @@ function Form({ project }: { project: Project }) {
           Orchard runs these on every saved commit, one after the other. Each one is a single program with its arguments.
           For shell signs such as && and |, write <code>sh -c '…'</code>.
         </p>
+        <p className="text-muted-foreground">You can try a command first. That saves nothing and counts for no task.</p>
         <details>
           <Summary>If a check wants to download something</Summary>
           <p className="pb-1 pl-5.5">
@@ -94,23 +82,24 @@ function Form({ project }: { project: Project }) {
         </details>
         {elsewhere && (
           <div className="grid justify-items-start gap-1.5">
-            <p>This is being tried on <code><Inert text={elsewhere.base} /></code>: <code><Inert text={joinCommand(elsewhere.check.command)} /></code></p>
+            <p>This is being tried on <code><Inert text={elsewhere.base} /></code>, {rights(elsewhere.check)}: <code><Inert text={joinCommand(elsewhere.check.command)} /></code></p>
             <StopTry key={elsewhere.id} project={project.id} trial={elsewhere} focus="checks" />
           </div>
         )}
         {now.checks.length === 0 && <p>None. Results will have no checks to back them up.</p>}
         <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-3">
           {now.checks.map((check, i) => (
-            <li key={i} className="grid grid-cols-[minmax(0,1fr)] gap-3 rounded-md border border-border p-3.5">
+            <li key={check.id} className="grid grid-cols-[minmax(0,1fr)] gap-3 rounded-md border border-border p-3.5">
               <CheckFields n={i + 1} check={check} project={project.id} base={now.base.trim()} trials={trials}
-                edit={(next) => edit({ checks: now.checks.map((c, at) => (at === i ? { ...c, ...next } : c)) })}
-                remove={() => { edit({ checks: now.checks.filter((_, at) => at !== i) }); focusOn("checks"); }} />
+                edit={(next) => edit({ checks: now.checks.map((c) => (c.id === check.id ? { ...c, ...next } : c)) })}
+                remove={() => { edit({ checks: now.checks.filter((c) => c.id !== check.id) }); focusOn("checks"); }} />
             </li>
           ))}
         </ul>
         <Button variant="outline" className="justify-self-start" onClick={() => {
-          edit({ checks: [...now.checks, { name: "", line: "", loopback: false }] });
-          focusOn(`check-${now.checks.length + 1}`);
+          const id = nextId(now.checks);
+          edit({ checks: [...now.checks, { id, name: "", line: "", loopback: false }] });
+          focusOn(`check-${id}`);
         }}>Add a check</Button>
       </section>
       <section aria-labelledby="save" className={PART}>
@@ -118,10 +107,17 @@ function Form({ project }: { project: Project }) {
         {newChecks && (
           <p>The new checks count for every task whose design you approve for the first time from now on. A task that you approved before keeps the checks it has.</p>
         )}
-        <Act look="go" change={change} shown={shown} off={off} onAct={() =>
+        <Act look="go" change={change} shown={shown} off={off} onAct={() => {
+          edit({ sent: { settings: wanted, checks: now.checks } });
           void change.send<Project, ChangeProject>(paths.project(project.id) + "/settings", { ...wanted, was: now.was }, {
             say: "Settings saved", sent: key, focus: "save",
-          })}>Save the settings</Act>
+            done: (answer) => {
+              const since = host.draft<Draft>(key);
+              if (since) host.setDraft(key, settled(since, shownOf(answer)));
+              host.renew(paths.read.projects, (all) => all.map((p) => (p.id === answer.id ? answer : p)));
+            },
+          });
+        }}>Save the settings</Act>
         {draft && !outdated && !agree(wanted, saved) && (
           <Button variant="link" className="justify-self-start px-0" onClick={() => { set(undefined); focusOn("save"); }}>Drop my changes</Button>
         )}
@@ -141,6 +137,7 @@ function Newer({ saved, keep, drop }: { saved: SettingsShown; keep: () => void; 
         {saved.checks.map((c) => <li key={c.name}><CommandLine check={c} /></li>)}
         {saved.checks.length === 0 && <li>No checks</li>}
       </ul>
+      <p>If you go on, what you changed stays, and everything else becomes what is saved now.</p>
       <div className="btns">
         <Button variant="outline" onClick={keep}>Go on with what I wrote</Button>
         <Button variant="outline" onClick={drop}>Take the saved ones</Button>
@@ -154,6 +151,13 @@ export function CommandLine({ check }: { check: CheckCommand }) {
   return <><Inert text={check.name} />: <code><Inert text={joinCommand(check.command)} /></code>{check.loopback && ", with this computer’s own network"}</>;
 }
 
+const rights = ({ loopback }: CheckCommand) => (loopback ? "with this computer’s own network" : "without a network");
+const hasEmptyWord = ({ command }: CheckCommand) => command.some((word) => !word.trim());
+/** How a try ended. Never the words or the colors of a check, because it counts for nothing. */
+const triedWord: Record<Check["state"], string> = {
+  waiting: "it waits", running: "it runs", pass: "it went well", fail: "it failed", cancelled: "it was stopped", skipped: "it was skipped", unknown: "there is no result",
+};
+
 function CheckFields({ n, check, project, base, trials, edit, remove }: {
   n: number; check: Typed; project: string; base: string; trials: Trial[] | undefined; edit: (next: Partial<Typed>) => void; remove: () => void;
 }) {
@@ -163,15 +167,18 @@ function CheckFields({ n, check, project, base, trials, edit, remove }: {
     <>
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
         <div className="field">
-          <label htmlFor={`check-${n}`}>Name of check {n}</label>
-          <input id={`check-${n}`} value={check.name} autoComplete="off" onChange={(e) => edit({ name: e.target.value })} />
+          <label htmlFor={`check-${check.id}`}>Name of check {n}</label>
+          <input id={`check-${check.id}`} value={check.name} autoComplete="off" onChange={(e) => edit({ name: e.target.value })} />
         </div>
         <Field label={`Command of check ${n}`}>
           {(ids) => <input {...ids} value={check.line} spellCheck={false} autoComplete="off" onChange={(e) => edit({ line: e.target.value })} />}
         </Field>
       </div>
-      {command.command.length > 1 && (
+      {command.command.length > 0 && (
         <p className="text-sm text-muted-foreground">Runs {command.command.map((word, i) => <span key={i}><code><Inert text={word || "(empty)"} /></code> </span>)}</p>
+      )}
+      {command.command.length === 1 && /\s/.test(command.command[0]!) && (
+        <p>This looks for one program whose name has spaces in it. For a program with arguments, take the quotes away.</p>
       )}
       <div>
         <Tick checked={check.loopback} onTick={(loopback) => edit({ loopback })}>May use this computer’s own network</Tick>
@@ -182,44 +189,40 @@ function CheckFields({ n, check, project, base, trials, edit, remove }: {
           </p>
         )}
       </div>
-      <Tried n={n} project={project} base={base} command={command} called={called} trials={trials} />
+      <Tried id={`tried-${check.id}`} project={project} base={base} command={command} called={called} trials={trials} />
       <Button variant="link" className="justify-self-start px-0 text-destructive" onClick={remove}><span>Remove {called}</span></Button>
     </>
   );
 }
 
 /** Tries exactly the command that is typed here, on the branch that is typed above, and shows how that one ended. */
-function Tried({ n, project, base, command, called, trials }: { n: number; project: string; base: string; command: CheckCommand; called: ReactNode; trials: Trial[] | undefined }) {
+function Tried({ id, project, base, command, called, trials }: { id: string; project: string; base: string; command: CheckCommand; called: ReactNode; trials: Trial[] | undefined }) {
   const change = useChange();
   const last = trials?.find((t) => runsAlike(t.check, command) && t.base === base);
   const busy = trials?.some((t) => t.state === "running");
   // What is typed goes along as it is. Only what ran last has to be the same as on screen.
   const shown = useShown(trials && { newest: trials[0]?.id }, { newest: () => undefined });
   const off = !command.name || !command.command.length ? "Give it a name and a command first."
+    : hasEmptyWord(command) ? "No argument can be empty."
     : !base ? "Enter the branch first."
     : busy && "One command at a time.";
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2">
-      <div role="status" id={`tried-${n}`} tabIndex={-1} className="empty:hidden">
+      <div role="status" id={id} tabIndex={-1} className="empty:hidden">
         {last && (
           <p>
-            {last.state === "running" ? "Running" : <b className={last.state === "pass" ? "text-done" : last.state === "fail" ? "text-destructive" : ""}>{checkWord[last.state]}</b>} on{" "}
-            <code><Inert text={last.base} />{last.commit && ` ${short(last.commit)}`}</code>
+            {last.state === "running" ? "Being tried" : "Tried"} on <code><Inert text={last.base} />{last.commit && ` ${short(last.commit)}`}</code>, {rights(last.check)}
+            {last.state === "running" ? ". It ends after 30 minutes at the latest." : <>: <b>{triedWord[last.state]}</b></>}
           </p>
         )}
       </div>
-      {last?.output && (
-        <details className="w-full" open={last.state !== "pass"}>
-          <Summary>Output</Summary>
-          <pre><Inert text={last.output} /></pre>
-        </details>
-      )}
+      {last?.output && <Output key={last.id} text={last.output} state={last.state} />}
       {last?.state === "running"
-        ? <StopTry key={last.id} project={project} trial={last} focus={`tried-${n}`} />
+        ? <StopTry key={last.id} project={project} trial={last} focus={id} />
         : (
           <Act change={change} shown={shown} off={off} onAct={({ newest }) =>
             void change.send<Trial[], TryCheck>(paths.project(project) + "/trials", { check: command, base, ...(newest !== undefined && { newest }) }, {
-              say: `Trying ${command.name}`, shows: paths.read.trials(project), focus: `tried-${n}`,
+              say: `Trying ${command.name}`, shows: paths.read.trials(project), focus: id,
             })}><span>Try {called}</span></Act>
         )}
     </div>

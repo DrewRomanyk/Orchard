@@ -1,4 +1,4 @@
-import { STOPPED } from "../../mock/server.ts";
+import { noProgram, STOPPED } from "../../mock/server.ts";
 import { audit, expect, test, type Orchard } from "./orchard.ts";
 import type { Page } from "@playwright/test";
 
@@ -26,7 +26,7 @@ test("the owner changes the settings of a project", async ({ page, orchard }) =>
   await page.getByRole("button", { name: "Add a check" }).click();
   await expect(page.getByLabel("Name of check 2")).toBeFocused();
   await page.getByLabel("Name of check 2").fill("Ports");
-  await expect(saving(page)).toHaveAccessibleDescription("Every check needs a name and a command.");
+  await expect(saving(page)).toHaveAccessibleDescription("Every check needs a name and a command. To take one away, remove it.");
   await page.getByLabel("Command of check 2").fill("dotnet test 'My App'");
   await page.getByRole("checkbox").nth(1).check();
   await expect(page.getByText("It can then reach every program that listens on this computer")).toBeVisible();
@@ -54,39 +54,127 @@ test("a command is tried as it is typed, and its end is never shown under anothe
   await page.getByLabel("Name of check 1").fill("Tests");
   await page.getByLabel("Command of check 1").fill("cargo test --locked");
   await first.getByRole("button", { name: "Try Tests" }).click();
-  await expect(first).toContainText("Running on next a4576e1");
-  await expect(first.getByRole("status").filter({ hasText: "Running on" })).toBeFocused();
+  await expect(first).toContainText("Being tried on next a4576e1, without a network. It ends after 30 minutes at the latest.");
+  await expect(first.getByRole("status").filter({ hasText: "Being tried on" })).toBeFocused();
   await expect(second.getByRole("button", { name: /^Try / })).toHaveAccessibleDescription("One command at a time.");
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/trials", body: { base: "next", check: { name: "Tests", command: ["cargo", "test", "--locked"] } } });
   mock.endTrial("prj-orchard", { state: "fail", output: "could not resolve host" });
-  await expect(first).toContainText("Failed on next a4576e1");
+  await expect(first).toContainText("Tried on next a4576e1, without a network: it failed");
   await expect(first.getByText("could not resolve host")).toBeVisible();
   await audit(page);
 
   // Another command has not been tried, and neither has this one on another branch or with a network.
   await page.getByLabel("Command of check 1").fill("cargo test");
-  await expect(first).not.toContainText("Failed on");
+  await expect(first).not.toContainText("Tried on");
   await page.getByLabel("Command of check 1").fill("cargo test --locked");
-  await expect(first).toContainText("Failed on");
+  await expect(first).toContainText("Tried on");
+  await page.getByLabel("Branch new work starts from").fill("main");
+  await expect(first).not.toContainText("Tried on");
+  await page.getByLabel("Branch new work starts from").fill("next");
+  await expect(first).toContainText("Tried on");
   await page.getByRole("checkbox").first().check();
-  await expect(first).not.toContainText("Failed on");
+  await expect(first).not.toContainText("Tried on");
   await page.getByLabel("Branch new work starts from").fill("main");
   await first.getByRole("button", { name: "Try Tests" }).click();
-  await expect(first).toContainText("Running on main");
+  await expect(first).toContainText("Being tried on main a4576e1, with this computer’s own network");
   expect(orchard.sent().at(-1)!.body).toMatchObject({ base: "main", check: { loopback: true }, newest: orchard.sent()[0]!.body.requestId });
 
   // One that runs can be stopped, also if its command is not on the page any more.
   await page.getByLabel("Command of check 1").fill("true");
-  await expect(page.getByText("This is being tried on main: cargo test --locked")).toBeVisible();
+  await expect(page.getByText("This is being tried on main, with this computer’s own network: cargo test --locked")).toBeVisible();
   await page.getByRole("button", { name: "Stop trying Tests" }).click();
   await expect.poll(() => orchard.sent().at(-1)!.path).toBe("/api/projects/prj-orchard/trials/stop");
   mock.endTrial("prj-orchard", { state: "cancelled", output: STOPPED });
   await expect(page.getByRole("button", { name: "Stop trying Tests" })).toHaveCount(0);
   await page.getByLabel("Command of check 1").fill("cargo test --locked");
-  await expect(first).toContainText("Cancelled on main");
+  await expect(first).toContainText("with this computer’s own network: it was stopped");
   await expect(first.getByText("You stopped it.")).toBeVisible();
   // Trying saves nothing.
   expect(orchard.sent().filter(({ path }) => path.endsWith("/settings"))).toEqual([]);
+});
+
+test("a command that cannot work says why, before the tap or after it", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard/settings");
+  const first = page.getByRole("listitem").filter({ has: page.getByLabel("Name of check 1") });
+  const command = page.getByLabel("Command of check 1");
+  const trying = first.getByRole("button", { name: "Try Repository checks" });
+  await command.fill("crago test");
+  await trying.click();
+  await expect(first).toContainText("Being tried on");
+  orchard.mock.endTrial("prj-orchard", { state: "fail", output: noProgram("crago") });
+  await expect(first).toContainText("without a network: it failed");
+  await expect(first.getByText("Could not run. There is no program with this name: crago")).toBeVisible();
+
+  await command.fill("cargo test ''");
+  await expect(trying).toHaveAccessibleDescription("No argument can be empty.");
+  await expect(saving(page)).toHaveAccessibleDescription("No argument of a check can be empty.");
+  await command.fill("'cargo test --locked'");
+  await expect(first).toContainText("take the quotes away");
+  await command.fill("just");
+  await expect(first).toContainText("Runs just");
+  await expect(first).not.toContainText("take the quotes away");
+
+  // The Host would have to guess which of them is meant.
+  await page.getByLabel("Name of check 2").fill("Repository checks");
+  await expect(saving(page)).toHaveAccessibleDescription("Every check needs a name of its own.");
+  await page.getByLabel("Name of check 2").fill("");
+  await page.getByLabel("Command of check 2").fill("");
+  await expect(saving(page)).toHaveAccessibleDescription("Every check needs a name and a command. To take one away, remove it.");
+  expect(orchard.sent()).toHaveLength(1);
+});
+
+test("a long output opens at its end", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard/settings");
+  const first = page.getByRole("listitem").filter({ has: page.getByLabel("Name of check 1") });
+  await first.getByRole("button", { name: /^Try / }).click();
+  await expect(first).toContainText("Being tried on");
+  const lines = Array.from({ length: 1200 }, (_, n) => `line ${n + 1}`);
+  orchard.mock.endTrial("prj-orchard", { state: "fail", output: [...lines, "the reason"].join("\n").slice(-8000) });
+  await expect(first.getByText("The end of its output")).toBeVisible();
+  const left = () => first.locator("pre").evaluate((pre) => pre.scrollHeight - pre.scrollTop - pre.clientHeight);
+  await expect.poll(left).toBeLessThan(2);
+});
+
+test("the owner's own save is never news, also if they went on writing or the answer was lost", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("projects/prj-orchard/settings");
+  const name = page.getByLabel("Name", { exact: true });
+  const newer = page.getByRole("group", { name: "Changed since you began" });
+  await name.fill("One");
+  mock.slow = 600;
+  await saving(page).click();
+  await name.fill("One two");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of One");
+  await expect(newer).toHaveCount(0);
+  await expect(name).toHaveValue("One two");
+  mock.slow = 0;
+  await saving(page).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of One two");
+  expect(orchard.sent().at(-1)!.body.was).toMatchObject({ name: "One" });
+
+  await name.fill("Three");
+  mock.loseAnswers = true;
+  await saving(page).click();
+  await expect.poll(() => project(orchard).name).toBe("Three");
+  mock.loseAnswers = false;
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of Three", { timeout: 15_000 });
+  await expect(newer).toHaveCount(0);
+  await expect(saving(page)).toHaveAccessibleDescription("Nothing is changed.");
+});
+
+test("an old draft never gives a check the network back that was taken away elsewhere", async ({ page, orchard }) => {
+  project(orchard).checks[0]!.loopback = true;
+  await orchard.open("projects/prj-orchard/settings");
+  await page.getByLabel("Name of check 2").fill("Mine");
+  delete project(orchard).checks[0]!.loopback;
+  orchard.mock.changed([], ["prj-orchard"]);
+  await expect(page.getByText("what you changed stays, and everything else becomes what is saved now")).toBeVisible();
+  await page.getByRole("button", { name: "Go on with what I wrote" }).click();
+  await expect(page.getByRole("checkbox").first()).not.toBeChecked();
+  await saving(page).click();
+  await expect(saving(page)).toHaveAccessibleDescription("Nothing is changed.");
+  expect(orchard.sent()[0]!.body.checks).toMatchObject([{ name: "Repository checks" }, { name: "Mine" }]);
+  expect(project(orchard).checks[0]).not.toHaveProperty("loopback");
 });
 
 test("settings that changed elsewhere are not written over unseen", async ({ page, orchard }) => {
