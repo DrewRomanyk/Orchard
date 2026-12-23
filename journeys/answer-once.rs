@@ -20,10 +20,10 @@ use orchard_core::{
 use orchard_store::{
     Act, Answered, Approve, Asked, Asking, Attached, Begun, Call, CheckOn, CheckState, CheckView,
     Choice, Decide, Ending, Finished, Handed, LeadShown, LeadStarted, LeadStatus, LeadView,
-    LogKind, MOST_EVIDENCE, MessageView, Moved, NewPhase, NewProject, NewTask, Order, PhaseSummary,
-    PhaseView, Process, Progress, ProjectCheck, Published, Reach, Receipt, Receiver, Refusal,
-    Reported, RequestView, Role, Saving, SetAside, Shown, Store, Tap, Tapped, TaskView, Undoes,
-    Verdict, Wording, Worker,
+    LogKind, Loose, MOST_EVIDENCE, MessageView, Moved, NewPhase, NewProject, NewTask, Order,
+    PhaseSummary, PhaseView, PluginRun, Process, Progress, ProjectCheck, Published, Reach, Receipt,
+    Receiver, Refusal, Reported, RequestView, Role, Saving, SetAside, Shown, Store, Tap, Tapped,
+    TaskView, Undoes, Verdict, Wording, Worker,
 };
 use sqlx::Result;
 
@@ -2715,6 +2715,166 @@ async fn a_failed_lead_with_its_own_logins_starts_only_after_a_look() -> Result<
         lead = done(ask(true).await?).unwrap().worker;
         assert_eq!(lead.generation, last + 1);
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_of_a_plugin_is_accounted_for_like_one_of_orchards_own() -> Result<()> {
+    let team = Team::open().await?;
+    let build = &team.phases[0];
+    let worker = team.start(build).await?;
+    let (one, two) = (&team.one, &team.two);
+    assert!(!one.record_go(&worker).await?, "nobody would get it");
+    assert!(one.record_plugin(&worker, "t3", "run-1").await?);
+    assert!(two.record_plugin(&worker, "t3", "run-1").await?, "a repeat");
+    for (plugin, run) in [("t3", "run-2"), ("other", "run-1")] {
+        assert!(!one.record_plugin(&worker, plugin, run).await?);
+    }
+    let process = Process {
+        group: 7,
+        started: "23:01".into(),
+    };
+    assert!(!one.record_process(&worker, &process).await?, "one or both");
+
+    let mut run = PluginRun {
+        plugin: "t3".into(),
+        run: "run-1".into(),
+        after: None,
+    };
+    let loose = async || -> Result<Option<Loose>> {
+        let all = two.repair("home").await?.workers;
+        Ok(all.into_iter().find(|loose| loose.worker == worker))
+    };
+    let found = loose().await?.unwrap();
+    assert_eq!((&found.plugin, &found.process), (&Some(run.clone()), &None));
+
+    // Two calls that overlap bring the same lines, and only one of them counts.
+    let lines = [(LogKind::Said, "One"), (LogKind::Ran, "Two")];
+    assert!(one.log_from_plugin(&worker, None, "2", &lines).await?);
+    assert!(!two.log_from_plugin(&worker, None, "2", &lines).await?);
+    let more = [(LogKind::Said, "Three")];
+    assert!(!two.log_from_plugin(&worker, Some("2"), "2", &more).await?);
+    assert!(two.log_from_plugin(&worker, Some("2"), "2", &[]).await?);
+    assert!(two.log_from_plugin(&worker, Some("2"), "3", &more).await?);
+    let log = one.log_after("home", build, 0, 9).await?;
+    let texts: Vec<_> = log.iter().map(|line| &*line.text).collect();
+    assert_eq!(texts, ["One", "Two", "Three"]);
+    run.after = Some("3".into());
+    assert_eq!(loose().await?.unwrap().plugin, Some(run));
+
+    assert!(one.record_go(&worker).await?);
+    assert!(!two.record_go(&worker).await?, "it is told once");
+    done(one.stop(tap(), build, 1).await?);
+    one.end_run(&worker, Ending::Stopped, "", None).await?;
+    let blocked = |why| refused(Refusal::Handoff(why));
+    let resume = || team.resume_tap(tap(), build);
+    assert_eq!(resume().await?, blocked(Blocked::NotStopped));
+    assert!(one.confirm_stopped(&worker).await?);
+    assert_eq!(resume().await?, blocked(Blocked::EditsNotKept));
+    let view = team.phase(build).await?;
+    assert_eq!(view.blocked, Some(Blocked::EditsNotKept));
+    assert!(loose().await?.is_some(), "a new Host has to look for edits");
+    assert!(one.set_aside(&worker, None).await?);
+    assert_eq!(loose().await?, None);
+
+    let next = done(resume().await?).worker;
+    assert!(!one.record_plugin(&next, "t3", "run-1").await?, "used");
+    assert!(one.record_process(&next, &process).await?);
+    assert!(!one.record_plugin(&next, "t3", "run-2").await?);
+    assert!(!one.log_from_plugin(&next, None, "1", &more).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn lines_of_a_plugin_and_their_place_are_stored_together_or_not_at_all() -> Result<()> {
+    let team = Team::open().await?;
+    let build = &team.phases[0];
+    let worker = team.start(build).await?;
+    assert!(team.one.record_plugin(&worker, "t3", "run-1").await?);
+    let lines = [(LogKind::Said, "One"), (LogKind::Ran, "Two")];
+    let mut cut = 0;
+    loop {
+        let adding = team.one.log_from_plugin(&worker, None, "2", &lines);
+        let finished = cut_short(cut, adding).await;
+        let workers = team.two.repair("home").await?.workers;
+        let after = workers[0].plugin.as_ref().unwrap().after.as_deref();
+        let stored = team.two.log_after("home", build, 0, 9).await?.len();
+        assert!(
+            matches!((after, stored), (None, 0) | (Some("2"), 2)),
+            "cut at {cut}: {after:?} with {stored} lines"
+        );
+        if after.is_some() {
+            break;
+        }
+        assert!(finished.is_none(), "it said so without storing it");
+        cut += 1;
+    }
+    assert!(cut > 2, "it was cut {cut} times");
+    Ok(())
+}
+
+/// The version before knew no plugins.
+#[tokio::test]
+async fn a_run_from_before_plugins_is_one_of_orchards_own() -> Result<()> {
+    let team = Team::open().await?;
+    let build = &team.phases[0];
+    let worker = team.start(build).await?;
+    let process = Process {
+        group: 7,
+        started: "23:01".into(),
+    };
+    assert!(team.one.record_process(&worker, &process).await?);
+    let loose = team.two.repair("home").await?.workers;
+    let made = "SELECT group_concat(sql, char(10) ORDER BY name) FROM sqlite_master";
+    let now: String = sqlx::query_scalar(made).fetch_one(&team.raw).await?;
+    let before = "DROP VIEW ran_on; DROP TABLE plugin_runs; PRAGMA user_version = 4;";
+    sqlx::raw_sql(before).execute(&team.raw).await?;
+
+    let store = Store::open(&team._dir.path().join("orchard.db")).await?;
+    let upgraded: String = sqlx::query_scalar(made).fetch_one(&team.raw).await?;
+    assert_eq!(upgraded, now);
+    assert_eq!(store.repair("home").await?.workers, loose);
+    assert_eq!(loose[0].process.as_ref(), Some(&process));
+    assert_eq!(loose[0].plugin, None);
+    store.end_run(&worker, Ending::Stopped, "", None).await?;
+    store.confirm_stopped(&worker).await?;
+    let view = team.phase(build).await?;
+    assert_eq!(view.blocked, Some(Blocked::EditsNotKept), "it was let go");
+    Ok(())
+}
+
+#[tokio::test]
+async fn no_lead_follows_one_of_a_plugin_before_its_edits_are_kept() -> Result<()> {
+    let team = Team::open().await?;
+    team.set_lead(&team.project, Some("codex")).await?;
+    team_question(&team, "A?").await?;
+    let lead = team.lead().await?;
+    assert!(team.one.record_plugin(&lead, "t3", "run-1").await?);
+    assert!(team.one.record_go(&lead).await?);
+    team_question(&team, "B?").await?;
+    team.one.finish_lead(&lead, saving(0, "notes")).await?;
+    team.one.confirm_stopped(&lead).await?;
+    assert_eq!(team.wake(&team.project).await?, LeadStarted::Busy);
+    team.one.set_aside(&lead, None).await?;
+    let next = team.wake(&team.project).await?;
+    assert!(matches!(next, LeadStarted::New(_)), "{next:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_plugin_that_was_never_told_to_go_ran_nothing() -> Result<()> {
+    let team = Team::open().await?;
+    let build = &team.phases[0];
+    let worker = team.start(build).await?;
+    assert!(team.one.record_plugin(&worker, "t3", "run-1").await?);
+    done(team.one.stop(tap(), build, 1).await?);
+    assert!(!team.one.record_go(&worker).await?, "it was stopped before");
+    let again = team.one.record_plugin(&worker, "t3", "run-1").await?;
+    assert!(!again, "ask it nothing more");
+    team.one.end_run(&worker, Ending::Stopped, "", None).await?;
+    assert!(team.one.confirm_stopped(&worker).await?);
+    assert_eq!(team.two.repair("home").await?.workers, []);
+    done(team.resume_tap(tap(), build).await?);
     Ok(())
 }
 

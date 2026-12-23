@@ -14,7 +14,7 @@ use orchard_core::{
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
-    Store,
+    PluginRun, Store,
     board::{Board, Look, PlanView},
     checks::{CheckState, ProjectCheck},
     initiatives::{asking, members},
@@ -389,7 +389,10 @@ pub struct Loose {
     pub active: bool,
     pub stopped: bool,
     pub ended: bool,
+    /// What Orchard's own guard started.
     pub process: Option<Process>,
+    /// The plugin that has to stop it. Never beside a process.
+    pub plugin: Option<PluginRun>,
     /// The Host looked for edits after its last save.
     pub edits_kept: bool,
 }
@@ -708,10 +711,11 @@ impl Store {
         let mut tx = self.write().await?;
         let rows = sqlx::query(
             "SELECT w.*, r.process_group, r.process_started, r.ending IS NOT NULL AS ended,
-            r.aside_files IS NOT NULL AS edits_kept
+            r.aside_files IS NOT NULL AS edits_kept, o.plugin, o.run, o.after
             FROM workers w JOIN runs r USING(space,phase,generation)
+            JOIN ran_on o USING(space,phase,generation)
             WHERE space=? AND state<>'replaced' AND (state='active' OR stopped=0
-                OR r.ending IS NULL OR (r.process_group IS NOT NULL AND r.aside_files IS NULL))
+                OR r.ending IS NULL OR (o.let_go AND r.aside_files IS NULL))
             ORDER BY phase",
         )
         .bind(space)
@@ -720,6 +724,9 @@ impl Store {
         let workers = rows.iter().map(|row| {
             let group: Option<i64> = row.try_get("process_group")?;
             let started: Option<String> = row.try_get("process_started")?;
+            let plugin: Option<String> = row.try_get("plugin")?;
+            let run: Option<String> = row.try_get("run")?;
+            let after: Option<String> = row.try_get("after")?;
             Ok(Loose {
                 worker: Worker {
                     space: space.into(),
@@ -732,6 +739,9 @@ impl Store {
                 process: group
                     .zip(started)
                     .map(|(group, started)| Process { group, started }),
+                plugin: plugin
+                    .zip(run)
+                    .map(|(plugin, run)| PluginRun { plugin, run, after }),
                 edits_kept: row.try_get("edits_kept")?,
             })
         });
@@ -1331,7 +1341,9 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
     let rows = sqlx::query(
         "SELECT f.*, p.purpose, p.proof, p.read_only, p.skills, s.note AS save_note, s.at AS save_at,
         w.state='fenced' AS fenced, w.own_logins, w.stopped, w.reviewed_by IS NOT NULL AS reviewed,
-        w.automatic, r.process_group IS NOT NULL AS had_process,
+        w.automatic,
+        (SELECT o.let_go FROM ran_on o WHERE o.space=f.space AND o.phase=f.phase
+            AND o.generation=f.generation) AS had_process,
         r.aside_files IS NOT NULL AS edits_kept,
         EXISTS (SELECT 1 FROM actions a WHERE a.space=f.space AND a.phase=f.phase
             AND a.state='sent') AS unknown_outcome

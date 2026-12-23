@@ -78,7 +78,9 @@ On 2026-12-22 and 23 Claude Opus 5.6 tried T3 Code 0.1.17 on a Mac. Restarts, cr
 
 **So a plugin can be built, with limits:** full access is needed at the sign-in and for the agent, and `stop` says `detached` on a Mac. T3 may continue a run that is not over, and the plugin archives the thread before it says `over`. So the owner's setting can stay on. The launcher protects against mix-ups, not against an agent that wants in: with full access it can read files and T3's list of threads. T3 also gives every agent its own tools, which can start more threads.
 
-**Claude through T3 is the owner's question.** T3 [says](https://t3.codes/docs/faq) that it stays within the terms of Claude Code. Anthropic [does not permit](https://code.claude.com/docs/en/legal-and-compliance) third-party developers to route requests through plan credentials on behalf of their users, and does not prevent a user from signing in to the unmodified Claude Code. Its limits assume "ordinary, individual usage". Neither page says whether a program of the owner's own may start such threads.
+**Claude through T3 starts only with a tap of the owner.** Drew decided this on 2026-12-23. Starting a task or a Lead is the approval, so the page says plainly that the tap starts an agent, with which account and which way: "Start with Claude, through T3 Code". In the first version each run through a plugin starts with a tap. Later [003](003-dispatch.md) counts here too: a Lead that the owner started may start workers, also Claude. A message from outside, a restart after a failure or a task that has become ready never does.
+
+Why it was a question: T3 [says](https://t3.codes/docs/faq) that it stays within the terms of Claude Code. Anthropic [does not permit](https://code.claude.com/docs/en/legal-and-compliance) third-party developers to route requests through plan credentials on behalf of their users, and does not prevent a user from signing in to the unmodified Claude Code. Its limits assume "ordinary, individual usage". Neither page says whether a program of the owner's own may start such threads.
 
 ## The contract, first sketch
 

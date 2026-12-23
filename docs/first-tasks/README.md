@@ -47,12 +47,23 @@ Give Orchard's own project these checks.
 
 The browser tests are left out too, because they need a browser and a local port.
 
-So before you merge a branch, run everything yourself in that branch:
+### When to run what
 
-```sh
-mise exec -- pnpm --dir web install --frozen-lockfile
-mise exec -- node scripts/check.mjs
-```
+Install the web packages once with `mise exec -- pnpm --dir web install --frozen-lockfile`. Then, outside Orchard's sandbox:
+
+| When | Who | What |
+|---|---|---|
+| A pull request | Its author | `mise exec -- node scripts/check.mjs --changed`. It compares with `origin/next`, so fetch that first. For a step of a stack, name the branch below it after `--changed`. |
+| A stack | Its author | `mise exec -- node scripts/check.mjs`, once, on its top |
+| `next`, from time to time | The Lead | `mise exec -- node scripts/check.mjs --browser` |
+| The `main` branch | The Lead | Only gets a commit of `next` that passed all of that |
+
+- Nothing runs again only because `next` moved.
+- The author merges after the review.
+- If `next` is broken, that is repaired before anything else merges.
+- If several agents share a computer, only one heavy job runs at a time, and short ones may run beside it. The full check is a heavy job. `--changed` is a short one, unless its first line says otherwise. Then stop it and run it as a heavy one.
+- `--changed` leaves out `killed-host` where that seldom matters, because it takes the longest. It says so and names the command.
+- `--changed` names the browser tests that fit. Add `--browser` to run them too. Which files need what is a table in [`what-to-check.mjs`](../../scripts/what-to-check.mjs). What stands in no row needs everything.
 
 **After a change to the sandbox, to the tests or to the lists above,** commit it and run the table the way Orchard does. Outside the sandbox everything can pass while a check inside it fails. This takes a few minutes. It prepares its own downloads with the commands below, runs each check in the same sandbox with new folders, and prints a result for each.
 

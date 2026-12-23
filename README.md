@@ -67,7 +67,7 @@ Every tool sends what it reads to its provider, and runs with your own sign-in. 
 mise exec -- ./scripts/check
 ```
 
-This runs the locked contract tests, the skill package check, Rust formatting, lint and tests, and the page's types, unit tests and build. It uses temporary folders, no account and no network once the packages are there. Some tests start sandboxes, so it does not run inside another one. The whole of it ran only on macOS so far. The [journey index](journeys/README.md) lists individual commands, and [first tasks](docs/first-tasks/README.md) has the checks for building Orchard in Orchard.
+With `--changed` it runs only what your change needs. [When to run what](docs/first-tasks/README.md#when-to-run-what) says when that is enough. Without it, this runs the locked contract tests, the skill package check, Rust formatting, lint and tests, and the page's types, unit tests and build. It uses temporary folders, no account and no network once the packages are there. Some tests start sandboxes, so it does not run inside another one. The whole of it ran only on macOS so far. The [journey index](journeys/README.md) lists individual commands, and [first tasks](docs/first-tasks/README.md) has the checks for building Orchard in Orchard.
 
 [Language servers](docs/language-servers.md) help an agent find its way in the code. They are optional.
 
