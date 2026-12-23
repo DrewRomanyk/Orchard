@@ -62,7 +62,12 @@ fn a_program_that_hides_ends_with_its_run() {
 
     // The same when the agent ends by itself, and it keeps its own ending.
     let (_run, events) = stage.start_shell(&format!("{hide}; sleep 0.3; {FINISHED}"));
+    let began = Instant::now();
     let (_, ended) = rest(&events);
+    assert!(
+        began.elapsed() < 8 * SECOND,
+        "the guard left it to the Host"
+    );
     assert_eq!(ended.ending, Ending::Finished);
     assert!(ended.stopped.confirmed);
     assert!(!alive(&nap));
@@ -154,9 +159,10 @@ fn a_killed_guard_is_collected_after_its_group() {
 fn a_run_whose_guard_was_killed_is_not_confirmed() {
     let stage = Stage::new();
     let (hidden, open, away) = (nap(7702), nap(7703), nap(7709));
-    // The Host has time to see the first one while the guard lives, and none to see the others.
+    // The Host has time to see the first one while the guard lives, and none to see the last. The
+    // guard is the parent of both by then.
     let script = format!(
-        "setsid {away} >/dev/null 2>&1 & sleep 3; {open} & {}; sleep 0.3; kill -9 $PPID; sleep 60",
+        "(setsid {away} >/dev/null 2>&1 & sleep 1) & sleep 3; {open} & {}; sleep 0.3; kill -9 $PPID; sleep 60",
         hide(&hidden)
     );
     let (run, events) = stage.start_shell(&script);
@@ -202,12 +208,13 @@ fn a_host_that_started_again_waits_for_the_guard() {
     assert!(!record.exists());
 }
 
-/// An agent can stop its guard and end before anybody looks, once or for as long as it can.
+/// An agent can stop its guard and end before anybody looks, once or for as long as it can. The
+/// Host's next look repairs the first, before it would count as the second.
 #[test]
 fn a_guard_that_an_agent_stops_goes_on() {
     let own = "perl -e 'use POSIX; $SIG{TERM} = \"IGNORE\"; $guard = shift; setsid; \
         kill STOP => $guard while 1' $PPID >/dev/null 2>&1 &";
-    for (stop, seconds) in [("kill -STOP $PPID;", 10), (own, 25)] {
+    for (stop, seconds) in [("kill -STOP $PPID;", 5), (own, 25)] {
         let stage = Stage::new();
         let (_run, events) = stage.start_shell(&format!("{stop} sleep 0.2; {FINISHED}"));
         let began = Instant::now();
