@@ -430,6 +430,68 @@ fn antigravity_looks_at_the_owners_setup_again_before_a_start() {
     assert!(hooked.prepare(&assignment).is_err());
 }
 
+/// `agy mcp disable` keeps the entry, so the list is not empty after it.
+#[test]
+fn antigravity_runs_beside_servers_that_the_owner_turned_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let assignment = assignment(&dir);
+    let try_with =
+        |name: &str, servers: &str| antigravity_of(name, servers, "[]", None).prepare(&assignment);
+    // As agy 1.6.2 prints it.
+    let head = "NAME       TYPE   STATUS    COMMAND/URL";
+    let off =
+        "one        stdio  disabled  /usr/bin/true\nweb        http   disabled  https://a.b/c";
+    let on = "two three  stdio  enabled   /usr/bin/true disabled";
+    try_with("off", &format!("{head}\n{off}")).unwrap();
+    let refused = |name: &str, list: &str| try_with(name, list).unwrap_err().to_string();
+    let why = refused(
+        "one-on",
+        &format!("{head}\n{off}\nmail       stdio  enabled   /bin/mail"),
+    );
+    for part in [
+        "on: mail.",
+        "`agy mcp disable mail`",
+        "`agy mcp enable mail`",
+        "your own",
+    ] {
+        assert!(why.contains(part), "{part}: {why}");
+    }
+    assert!(!why.contains("disable one"), "{why}");
+    let why = refused("spaces", &format!("{head}\n{on}"));
+    assert!(
+        why.contains("`agy mcp disable` and the name two three"),
+        "{why}"
+    );
+
+    let understood = |list: &str| format!("{head}\n{off}\n{list}");
+    for (name, list) in [
+        ("nothing", String::new()),
+        ("only-head", head.into()),
+        ("other-head", format!("NAME TYPE COMMAND\n{off}")),
+        ("no-head", off.into()),
+        (
+            "other-state",
+            understood("new        stdio  paused    /usr/bin/true"),
+        ),
+        ("cut-off", understood("new        stdio  disab")),
+        (
+            "moved",
+            understood("a longer name  stdio  disabled  /usr/bin/true"),
+        ),
+        (
+            "no-name",
+            understood("           stdio  disabled  /usr/bin/true"),
+        ),
+        (
+            "none-and-more",
+            format!("No MCP servers configured.\n{off}"),
+        ),
+    ] {
+        let why = refused(name, &list);
+        assert!(why.contains("does not understand"), "{name}: {why}");
+    }
+}
+
 #[test]
 fn any_denied_action_is_a_failure() {
     let mut reader = antigravity().reader();

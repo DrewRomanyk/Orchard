@@ -16,7 +16,7 @@ export function Delivery({ phase }: { phase: Phase }) {
   return <div className="note bad"><NotDelivered phase={phase} /></div>;
 }
 
-/** The reason and every way on, for the phase and for the Inbox. The name may exist, so only the commit is missing. */
+/** The reason and every way on, for the phase and for the page of what needs the owner. The name may exist, so only the commit is missing. */
 export function NotDelivered({ phase }: { phase: Phase }) {
   const { result, delivery } = phase;
   if (!result || !delivery) return null;

@@ -112,28 +112,28 @@ Nowhere does this undo what a tool started on another computer.
 
 ## 4. What each runner has today
 
-**Exists** means tried or tested. **Documented** means only read. The built-in column is from the [code](../../crates/runner/README.md), the Omnigent one from the [trial](006-who-runs-agents.md#what-the-trial-showed) of 0.27.0 on a Mac. T3 Code was only read, on 2026-12-22: [outside agents](https://t3.codes/docs/outside-agents), [MCP servers](https://t3.codes/docs/tools), [permission modes](https://t3.codes/docs/permission-modes), [restarts](https://t3.codes/docs/updating).
+**Exists** means tried or tested. **Documented** means only read. The built-in column is from the [code](../../crates/runner/README.md), the Omnigent one from the [trial](006-who-runs-agents.md#what-the-trial-showed) of 0.27.0 on a Mac. The T3 Code one is from its [trial](006-who-runs-agents.md#what-the-t3-code-trial-showed) of 0.1.17 on a Mac: **S** is a stand-in agent in a second copy, **A** is Antigravity in the owner's copy, **code** means only read in the program. Codex and Claude were not started there.
 
 | | Built-in | Omnigent | T3 Code |
 |---|---|---|---|
-| Orchard's folder | Exists | Exists | Documented for a project's folder. A new one for each run: not confirmed. |
-| Tools for this agent only | Exists | **Missing.** A second session used the same agent and its tool. | Missing in what we read. Servers belong to a computer or a project, not to a thread. |
-| `prepare` | Exists: a waiting guard | **Missing for `codex-native`:** creating the session already starts Codex. So the plugin may only note it down, and creates it at `go`. | To try: its launch tool seems to allow a thread without a first message |
-| One start for each run | The guard exists, the notes are missing | To build with notes. Whether a repeated message is noticed: not confirmed. | Documented by `clientRequestId`, but only within one session, project and computer. A new plugin process may not find it, so that is `unseen`. |
-| `look`, state | Exists | Exists, from the status and the open permissions together. A killed agent and a wrong model look the same. | Documented: `needs input`, failed or stopped |
-| `look`, lines | Exists while the Host lives. Keeping `sent` lines until they are confirmed is missing. | Exists in the stored history. The stream alone has gaps. | Documented: `t3_thread_read` |
-| `seesSent` | Partly, as its notes say for each tool | Not confirmed | Not confirmed |
-| Facts | Missing, all unknown | Exists for model, tokens and context | Missing for one run in what we read |
-| `hint` | Missing. Messages wait in `take_messages`. | A message steered a running answer. It is not bound to a turn, so `hint` is not offered until it can be. | Steered or queued, for an outside program: not confirmed. Not offered. |
-| `decide` | Missing. What needs a permission is refused. | Exists, also for Codex's own with `codex-native`. A late answer gets the same reply as a good one, so the plugin has to look before and after. | Documented in the app only |
-| `answer` | Missing. The agent uses `request_help`. | Exists for questions of `codex-native` that block, told apart from permissions. Others vanish with the turn. Claude Code: not tried. | To try: `needs input` is documented, what it holds is not |
-| An ID for each profile | Partly: the tools say who pays, but not always who is signed in | To try, above all where a gateway sends the data | Not confirmed |
-| `nothing` after `stop` | Missing, see above | **Missing.** Late messages started work after a stop, and a command survived the deleted session. | Documented to stop the helpers of a thread too. Against a late start: not confirmed. |
-| Clean setup | Exists. Codex still reads the owner's `AGENTS.md`, and Antigravity rules and skills. | Partly. A home folder of its own kept the owner's setup out, the project's came in. | Missing in what we read |
-| Sandbox | Exists for Codex and Antigravity. Claude Code's was only read. | Not tried | Depends on the tool: not confirmed |
-| Never starts again by itself | Exists | Went on once after a restart of client or server. After one of the machine's service, the result was lost. | **Against the rule by default.** It continues threads after a restart, so that has to be off. |
+| Orchard's folder | Exists | Exists | Exists, S and A: the folder of a project. A clone or plain folder needs a project for each run, which the plugin makes and deletes. T3 writes checkpoint commits under `refs/t3` into its Git, against section 1. |
+| Tools for this agent only | Exists | **Missing.** A second session used the same agent and its tool. | Missing in T3, S: a second thread of the project got them. **Exists with a launcher** that compares `T3CODE_THREAD_ID`, S and A. In Claude Code a tool server was seen to have the variable. Codex: not tried. |
+| `prepare` | Exists: a waiting guard | **Missing for `codex-native`:** creating the session already starts Codex. So the plugin may only note it down, and creates it at `go`. | Exists, S and A: a thread without a message starts no process |
+| One start for each run | The guard exists, the notes are missing | To build with notes. Whether a repeated message is noticed: not confirmed. | Exists, S: `clientRequestId`, also from a new process and after a restart of T3. The key belongs to the sign-in, and a new one started a second agent. So `prepare` makes the empty thread and notes it, and `go` sends into that thread. The thread then shows whether a run is there. |
+| `look`, state | Exists | Exists, from the status and the open permissions together. A killed agent and a wrong model look the same. | Exists, S and A: running, completed, failed, `interrupted`, and `cancelled` after a restart. Waiting shows only in `pendingRequestCount` and the open item. A crash and an error differ only in their text. |
+| `look`, lines | Exists while the Host lives. Keeping `sent` lines until they are confirmed is missing. | Exists in the stored history. The stream alone has gaps. | Exists, S: read by position, from new processes. The last item grows, so the plugin asks for it again. |
+| `seesSent` | Partly, as its notes say for each tool | Not confirmed | Not tried. Commands and tool calls are in the thread, A. |
+| Facts | Missing, all unknown | Exists for model, tokens and context | Model that answered: exists as `executedModel`, A, and empty for S. Tokens, context and limits: missing in the tools of MCP. |
+| `hint` | Missing. Messages wait in `take_messages`. | A message steered a running answer. It is not bound to a turn, so `hint` is not offered until it can be. | A message steered a running turn, S. It is not bound to a turn and starts one if none runs, so not offered. |
+| `decide` | Missing. What needs a permission is refused. | Exists, also for Codex's own with `codex-native`. A late answer gets the same reply as a good one, so the plugin has to look before and after. | Missing, S and A: the permission is shown, and only the app can decide it |
+| `answer` | Missing. The agent uses `request_help`. | Exists for questions of `codex-native` that block, told apart from permissions. Others vanish with the turn. Claude Code: not tried. | Exists, S: told apart from permissions, once, also after eight hours. An answer outside the options was taken and reached the agent as cancelled, so the plugin checks it first. With a real product: not tried. |
+| An ID for each profile | Partly: the tools say who pays, but not always who is signed in | To try, above all where a gateway sends the data | Partly, S: a provider has an ID in T3. Who is signed in and who pays: missing in what the tools say. |
+| `nothing` after `stop` | Missing, see above | **Missing.** Late messages started work after a stop, and a command survived the deleted session. | **Missing on a Mac,** S and A: a detached command survived stop and archiving, and with S also a forced stop and deleting. The agent and its foreground command ended. Against a late start: exists by archiving. Linux: T3 uses a systemd scope for each agent where there is one, code, not tried. |
+| Clean setup | Exists. Codex still reads the owner's `AGENTS.md`, and Antigravity rules and skills. | Partly. A home folder of its own kept the owner's setup out, the project's came in. | Missing: T3 adds its own instructions and tools to each agent, S. Whether the owner's setup can be left out: not tried. |
+| Sandbox | Exists for Codex and Antigravity. Claude Code's was only read. | Not tried | Not tried. In `full-access` the agent's commands ran without asking, A. |
+| Never starts again by itself | Exists | Went on once after a restart of client or server. After one of the machine's service, the result was lost. | **Against the rule by default,** S: it continued a running thread and one just started, as a second run. Off for the project: exists, S, but only in T3's settings. `autoResumeLimitedThreads` must be off too, code. |
 
-Neither has shown enough for a real task. Omnigent [failed](006-who-runs-agents.md#what-the-second-trial-showed) at exclusive tools and a final stop. T3 Code still needs that trial.
+Neither has shown enough for a real task. Omnigent [failed](006-who-runs-agents.md#what-the-second-trial-showed) at exclusive tools and a final stop. T3 Code did better: with a launcher the tools are exclusive, and an archived thread stays closed. A detached command and the sign-in for the whole computer remain.
 
 ## 5. Moving the built-in runner
 
@@ -166,7 +166,7 @@ The project's Lead answered these after the review. The owner can change them.
 2. **If a runner can never say `nothing`,** the owner may accept the risk with a recorded tap that shows the reason. The record says "accepted" and never `nothing`. No timer and no Lead may do this.
 3. **A hint comes first.** An interruption follows when a real agent ignores one.
 4. **Only this computer** in format 1.
-5. **T3 Code gets a trial before a plugin.**
+5. **T3 Code gets a trial before a plugin.** Done, see [006](006-who-runs-agents.md#what-the-t3-code-trial-showed).
 
 ## Open
 
@@ -178,9 +178,9 @@ The project's Lead answered these after the review. The owner can change them.
    - The Lead still starts by itself only after a confirmed stop, as [003](003-dispatch.md#a-question-may-start-the-project-lead) says. With `detached` the owner starts it. Changing that would be a decision of its own.
 
    Accepting `late` is far more serious, because the agent may not even have started yet. That stays one tap for one run.
-2. **Can a product close a session for good?** Omnigent 0.27.0 cannot. Without it, a lost start in Omnigent or T3 Code stays `unknown` until the owner takes the risk.
+2. **Can a product close a session for good?** Omnigent 0.27.0 cannot, so a lost start there stays `unknown` until the owner takes the risk. T3 Code 0.1.17 can: an archived thread takes no message. That says nothing about commands that detached themselves.
 3. **Are 5 seconds for a call on its way and 30 for the last lines right?** They are guesses. Step 5 can measure them.
-4. **Do questions of Claude Code come through Omnigent, and any through T3 Code,** and can a plugin tell them from permissions? For Codex through Omnigent the answer is yes. Until it is tried, a plugin says `permission` or does not offer `answer`.
+4. **Do questions of Claude Code come through Omnigent, and any through T3 Code,** and can a plugin tell them from permissions? For Codex through Omnigent the answer is yes. T3 Code does it for a stand-in, and Claude Code was not started there. Until it is tried, a plugin says `permission` or does not offer `answer`.
 
 ## What the reviews changed
 

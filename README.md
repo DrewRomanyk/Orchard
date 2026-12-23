@@ -8,7 +8,7 @@ An agent can run on a plan or on an API key. Only plans work so far.
 
 ## Try it
 
-**Only macOS is supported now.** Checks and stand-ins run in a sandbox that comes with macOS, and there is no other one yet. We tried it on macOS 27 with Apple silicon and Chrome.
+**macOS is what we use.** We tried it on macOS 27 with Apple silicon and Chrome. On Linux its tests pass in a virtual machine and in a container, but nobody has worked with it there yet. Checks run in a sandbox that comes with macOS. Linux needs [bubblewrap](crates/runner/README.md#linux) for it.
 
 You need
 
@@ -41,7 +41,7 @@ Open the link it prints. The link works once. A made-up project fills with work 
 4. **Write a task, approve its design and start the first phase.** Nothing starts before you tap, unless you allow a project's Lead to start by itself for a question.
 5. **Accept the result.** The branch `orchard/<task>-<phase>` is then in your repository. Nothing else there changes: not your files, your branches or your settings.
 
-A check runs in a fresh copy of the exact commit, without a network and without your files. Everything it needs has to be installed or [prepared](docs/first-tasks/README.md#prepare-the-downloads-once) before. Each check builds from nothing, so nothing that one leaves behind can reach the next.
+A check runs in a fresh copy of the exact commit, without a network and without your files. Everything it needs has to be installed or [prepared](docs/prepare-downloads.md) before. Each check builds from nothing, so nothing that one leaves behind can reach the next.
 
 ### What to expect from each account
 
@@ -55,7 +55,7 @@ Every tool sends what it reads to its provider, and runs with your own sign-in. 
 
 ### Not built yet
 
-- Linux, Windows and use from a phone or another computer
+- Windows and use from a phone or another computer
 - An installer, updates, and moving the data of an older version. If the format changes, start with a new data folder.
 - GitHub, pull requests, comments and deploys
 - More than one person, or accounts with an API key
@@ -67,7 +67,7 @@ Every tool sends what it reads to its provider, and runs with your own sign-in. 
 mise exec -- ./scripts/check
 ```
 
-This runs the locked contract tests, the skill package check, Rust formatting, lint and tests, and the page's types, unit tests and build. It uses temporary folders, no account and no network once the packages are there. Some tests start sandboxes, so it runs only on macOS and not inside another sandbox. The [journey index](journeys/README.md) lists individual commands, and [first tasks](docs/first-tasks/README.md) has the checks for building Orchard in Orchard.
+This runs the locked contract tests, the skill package check, Rust formatting, lint and tests, and the page's types, unit tests and build. It uses temporary folders, no account and no network once the packages are there. Some tests start sandboxes, so it does not run inside another one. The whole of it ran only on macOS so far. The [journey index](journeys/README.md) lists individual commands, and [first tasks](docs/first-tasks/README.md) has the checks for building Orchard in Orchard.
 
 [Language servers](docs/language-servers.md) help an agent find its way in the code. They are optional.
 
@@ -80,6 +80,7 @@ See the [glossary](docs/glossary.md) for how work, people and execution fit toge
 - The [core](crates/core/src/lib.rs) decides which account may start work and why. It can also order stacked pull requests, which the program does not use yet.
 - [Fourteen engineering skills](packs/engineering/skills) with [isolated Codex acceptance](packs/engineering/reviews/initiative-a/acceptance.md). Build a local ZIP with `mise exec -- uv run --no-project scripts/pack-engineering.py`. No automatic install.
 - [Packs](contracts/pack/README.md) that hand out skills and workflows, and [extensions](contracts/extension/README.md) that report what they see. The [engineering](packs/engineering/pack.json) and [Orchard](packs/orchard/pack.json) packs and [two extensions](extensions/README.md) are for building Orchard itself. The Host hands their skills to workers and runs a project's checks through `run-checks`.
+- A proposal for [private extensions](docs/decisions/010-private-extensions.md), kept outside this repository, with a [table to compare it with your own needs](contracts/bundle/needs.md). Orchard does not load them yet.
 - [Contributor guide](AGENTS.md) and five design decisions covering [boundaries](docs/decisions/001-boundaries.md), [task context](docs/decisions/002-artifacts.md), [execution](docs/decisions/003-dispatch.md), [access to the Host](docs/decisions/004-host-access.md) and [the order of things](docs/decisions/005-join.md).
 
 Hosted storage is planned. The store assumes a trusted caller, which is the Host. It does not authenticate users.

@@ -38,7 +38,7 @@ async function draw(file: string, name: string, props: object, watched: string[]
 
 const common = {
   "/api/session": sample("session"), [paths.read.projects]: sample("projects"), [paths.read.accounts]: sample("accounts"),
-  [paths.read.packs]: sample("packs"), [paths.read.inbox]: sample("inbox"),
+  [paths.read.packs]: sample("packs"), [paths.read.inbox]: sample("inbox"), [paths.read.allTasks]: sample("tasks"),
 };
 
 for (const name of tasks) {
@@ -56,11 +56,11 @@ for (const name of tasks) {
 }
 
 for (const [file, name, path] of [
-  ["Inbox", "InboxPage", paths.read.inbox], ["Projects", "ProjectsPage", paths.read.projects],
-  ["Accounts", "AccountsPage", paths.read.accounts], ["Packs", "PacksPage", paths.read.packs],
+  ["Needs", "NeedsPage", paths.read.inbox], ["Projects", "ProjectsPage", paths.read.projects],
+  ["Accounts", "AccountsPage", paths.read.accounts], ["Packs", "PacksPage", paths.read.packs], ["Work", "WorkPage", paths.read.allTasks],
 ] as const) {
   test(`${name} is drawn`, async () => {
-    const html = await draw(file, name, {}, [path], common);
+    const html = await draw(file, name, { params: new URLSearchParams() }, [path, paths.read.projects, paths.read.inbox], common);
     assert.match(html, /<h1/);
     assert.doesNotMatch(html, /undefined|NaN|\[object|Loading/);
   });
