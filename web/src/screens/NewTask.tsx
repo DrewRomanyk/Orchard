@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { NewTask, Pack, Project, Task } from "../api/types.ts";
+import type { NewTask, Pack, Project, Task, Workflow } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Field, Missing, Title, Unsure, Wait, WaitPage } from "../ui/parts.tsx";
