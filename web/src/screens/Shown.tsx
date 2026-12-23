@@ -6,7 +6,7 @@ import { Close } from "../components/icons.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/tabs.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Quote, Wait, When } from "../ui/parts.tsx";
-import { same, useShown } from "../ui/shown.ts";
+import { useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { isRunning, short } from "../ui/words.ts";
 import { DesignView } from "./DesignView.tsx";
@@ -149,8 +149,7 @@ function RunAgain({ phase, commit, checks, busy }: { phase: Phase; commit: strin
   const change = useChange();
   // The owner waits for these to end, and however they do, running them again is the same.
   const names = checks.map((c) => c.name);
-  const shown = useShown({ commit, names, checks }, { commit: "the newest save", names: "the checks of this project", checks: "how the checks ended" },
-    (was, now) => same({ ...was, checks: [] }, { ...now, checks: [] }));
+  const shown = useShown({ commit, names, checks }, { commit: "the newest save", names: "the checks of this project", checks: () => undefined });
   return (
     <Act change={change} shown={shown} off={busy && "They are running now."} onAct={(was) =>
       void change.send<Task, RunChecks>(paths.phase(phase.id) + "/checks", { commit: was.commit, checks: was.checks }, {

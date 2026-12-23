@@ -7,7 +7,7 @@ import { go, href, NEEDS_YOU, returnTo } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useSeenEnd, useWords } from "../ui/use.ts";
 import { accountName, count, howItEnded, requestWord } from "../ui/words.ts";
-import { instructions, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
+import { accountsChanged, instructions, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
 import { Log, logOf } from "./Log.tsx";
 import type { TaskView } from "./Task.tsx";
 
@@ -278,7 +278,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
     run: run && { generation: run.generation, startedAt: run.startedAt, endedAt: run.endedAt, ending: run.ending, detail: run.detail },
   }, {
     question: questionChanged,
-    lead: (was, now) => (was.id === now.id ? `what ${now.name} costs or may do` : `the Lead’s account, from ${was.name} to ${now.name}`),
+    lead: (was, now) => (was.id === now.id ? accountsChanged([was], [now]) : `the Lead’s account, from ${was.name} to ${now.name}`),
     needsReview: "whether you have to look at the Lead’s log",
     working: "whether the Lead is at work", waiting: "the other questions that the Lead gets",
     run: "the last run of the Lead",

@@ -140,6 +140,14 @@ impl Tools {
         news
     }
 
+    /// Whether this tool has not answered yet, so nobody knows whether it can be used.
+    fn asking(&self, id: &str) -> bool {
+        let answers = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
+        self.find(id)
+            .is_some_and(|tool| !matches!(tool.how, How::Script { .. }))
+            && !answers.contains_key(id)
+    }
+
     /// Why this account cannot be used now, in plain words.
     pub fn why_not(&self, id: &str) -> Option<String> {
         let Some(tool) = self.find(id) else {
@@ -231,6 +239,7 @@ impl Tools {
                 Starts::Ask
             },
             why,
+            asking: self.asking(&account.id).then_some(true),
         }
     }
 }
@@ -286,8 +295,10 @@ mod tests {
     fn a_tool_that_is_missing_says_so_once_it_was_asked() {
         let tools = Tools::new("/nowhere", None);
         assert!(tools.why_not("codex").unwrap().contains("still asking"));
+        assert!(tools.asking("codex") && !tools.asking("nobody"));
         assert!(tools.ask());
         assert!(!tools.ask(), "a moment ago");
         assert!(!tools.why_not("codex").unwrap().contains("still asking"));
+        assert!(!tools.asking("codex"));
     }
 }

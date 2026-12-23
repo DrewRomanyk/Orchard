@@ -426,6 +426,39 @@ test("a change that was undone again still has to be read", async ({ page, orcha
   expect(orchard.sent()).toEqual([]);
 });
 
+for (const [name, { at, button, last }] of Object.entries({
+  "a start": { at: "tasks/t-drafts", button: "Continue on Codex", last: true },
+  "asking the Lead": { at: "tasks/t-council", button: "Ask the Lead", last: false },
+  "a budget": { at: "accounts", button: "Remove “no limit”", last: false },
+  "the choice of a Lead": { at: "projects/prj-pack", button: "Save without a Lead", last: false },
+})) {
+  test(`${name}: the first answer of a tool is not a change, and the next one is`, async ({ page, orchard }) => {
+    const { mock } = orchard;
+    if (last) mock.phase("t-drafts-build")[0].needsReview = false;
+    const before = structuredClone(mock.world.accounts);
+    for (const account of mock.world.accounts) Object.assign(account, { available: false, asking: true, why: "Orchard is still asking this tool whether it is ready." });
+    await orchard.open(at);
+    if (at.startsWith("projects")) {
+      await page.getByRole("button", { name: "Change the Lead" }).click();
+      await page.getByRole("radio", { name: /Nobody/ }).check();
+    }
+    const act = page.getByRole("button", { name: button }).first();
+    await expect(act).toBeVisible();
+    if (last) await expect(act).toHaveAccessibleDescription("Orchard is still asking this tool whether it is ready.");
+
+    Object.assign(mock.world, { accounts: before });
+    mock.changed();
+    await expect(page.getByText("Orchard is still asking this tool")).toHaveCount(0);
+    await expect(act).toHaveAttribute("aria-disabled", "false");
+    await expect(page.getByText("Changed while you were here:")).toHaveCount(0);
+
+    for (const account of mock.world.accounts) Object.assign(account, { available: false, why: "Signed out." });
+    mock.changed();
+    await expect(page.getByText("Changed while you were here:").first()).toBeVisible();
+    await expect(act).toHaveAttribute("aria-disabled", "true");
+  });
+}
+
 test("words written for one wording wait as an old draft for the next", async ({ page, orchard }) => {
   const [request] = orchard.mock.request("req-keep");
   request.options = [];

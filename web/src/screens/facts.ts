@@ -1,4 +1,5 @@
 import type { Account, HelpRequest, Message, Phase, Task } from "../api/types.ts";
+import { same } from "../ui/shown.ts";
 import { list } from "../ui/words.ts";
 
 // Facts that several decisions rest on, and how to say that they changed.
@@ -44,13 +45,20 @@ export const instructions = (waiting: Message[]) =>
   waiting.filter((m) => m.kind !== "check").map(({ id, kind, text }) => ({ id, kind, text }));
 
 /** What an account costs and may do, as shown before a start. */
-export type Terms = Pick<Account, "id" | "name" | "available" | "why" | "pays" | "reach" | "budget" | "starts">;
+export type Terms = Pick<Account, "id" | "name" | "pays" | "reach" | "budget" | "starts"> & {
+  /** Absent while Orchard is still asking its tool. Nobody could rely on anything until then. */
+  ready?: { available: boolean; why: string | undefined };
+};
 
-export const terms = ({ id, name, available, why, pays, reach, budget, starts }: Account): Terms =>
-  ({ id, name, available, pays, reach, budget, starts, ...(why === undefined ? {} : { why }) });
+export const terms = ({ id, name, available, why, pays, reach, budget, starts, asking }: Account): Terms =>
+  ({ id, name, pays, reach, budget, starts, ...(asking ? {} : { ready: { available, why } }) });
 
-export function accountsChanged(was: Terms[], now: Terms[]): string {
+/** Whether anything changed that the owner could rely on. The first answer of a tool is no such change. */
+export const termsChanged = (was: Terms | undefined, now: Terms | undefined) =>
+  !same(was && now && !was.ready ? { ...was, ready: now.ready } : was, now);
+
+export function accountsChanged(was: Terms[], now: Terms[]): string | undefined {
   const all = [...now, ...was.filter((a) => !now.some((b) => b.id === a.id))];
-  const names = all.filter((a) => JSON.stringify(was.find((b) => b.id === a.id)) !== JSON.stringify(now.find((b) => b.id === a.id))).map((a) => a.name);
-  return `what ${list(names)} costs or may do`;
+  const names = all.filter((a) => termsChanged(was.find((b) => b.id === a.id), now.find((b) => b.id === a.id))).map((a) => a.name);
+  return names.length ? `what ${list(names)} costs or may do` : undefined;
 }

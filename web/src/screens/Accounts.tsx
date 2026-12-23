@@ -24,7 +24,7 @@ export function AccountsPage() {
 function Budget({ account, budget, children }: { account: Account; budget: SetBudget["budget"]; children: string }) {
   const change = useChange();
   const shown = useShown(terms(account), {
-    id: "the account", name: "the name", available: "whether it is available", why: "whether it is available", pays: "who pays",
+    id: "the account", name: "the name", ready: (was) => was && "whether it is available", pays: "who pays",
     reach: "what it can reach", budget: "the budget", starts: "how it starts",
   });
   return (

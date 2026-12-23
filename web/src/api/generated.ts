@@ -15,6 +15,8 @@ export type Account = {
   /** "ask" means this account never starts by itself, not even as a Lead. */
   starts: Starts,
   why?: string,
+  /** True while the tool has not answered for the first time. Until then nothing is known about it. */
+  asking?: boolean,
 };
 
 export type AccountKind = "stand_in" | "codex" | "antigravity" | "claude";

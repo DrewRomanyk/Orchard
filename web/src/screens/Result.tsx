@@ -120,8 +120,8 @@ function Decide({ result, phase, task, checks }: { result: PhaseResult; phase: P
     branch: phase.branch,
   }, {
     result: (was, now) => (was.id === now.id ? "the words of the result" : `the result, from commit ${short(was.commit)} to ${short(now.commit)}`),
-    design: designChanged, checks: checksChanged, claims: "the worker’s claims", branch: "the branch",
-  }, (was, now) => same({ ...was, checks: [] }, { ...now, checks: [] }) && onlyPassed(was.checks, now.checks));
+    design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)), claims: "the worker’s claims", branch: "the branch",
+  });
   // Looking at the failed checks counts for exactly these states. A note counts for exactly this result.
   const [despite, setDespite] = useConfirmed(shown);
   const back = returning === result.id;

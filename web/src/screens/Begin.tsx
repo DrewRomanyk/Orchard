@@ -88,6 +88,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     : !task.design.publication ? "Approve the design first."
     : !phase.baseCommit ? "Off until it is known which commit this starts at."
     : !account ? "Choose an account first."
+    : account.asking ? account.why
     : !account.available ? "This account is not available."
     : account.budget === "spent" ? "This account’s budget is used up."
     : last && phase.needsReview && !reviewed ? "First confirm that you looked at the last worker’s log."

@@ -431,6 +431,8 @@ sent! {
         starts: Starts,
         ;
         why: String,
+/// True while the tool has not answered for the first time. Until then nothing is known about it.
+        asking: bool,
     }
 
     struct Pack {
