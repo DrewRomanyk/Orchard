@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     io,
-    process::{Child, Command, Stdio},
+    process::{Child, Command},
     sync::{Mutex, PoisonError},
     thread,
     time::{Duration, Instant},
@@ -33,7 +33,7 @@ const KILL_GRACE: Duration = Duration::from_secs(5);
 pub struct Recorded {
     /// The guard's process ID, which is also the group's.
     pub group: u32,
-    /// When the guard started, to the second, in UTC. A reused ID has another start.
+    /// When the guard started, in the words of this system. A reused ID has another start.
     pub started: String,
 }
 
@@ -104,33 +104,82 @@ struct Process {
     parent: u32,
     group: u32,
     started: String,
+    /// How many this is for the owner's limit. None if it belongs to someone else.
+    tasks: u64,
 }
 
-/// Every process on the computer that has not ended.
-pub(crate) struct Table(HashMap<u32, Process>);
+/// Every process on the computer that has not ended, and what Linux calls this start of it.
+pub(crate) struct Table(HashMap<u32, Process>, String);
 
 impl Table {
+    /// Not from `ps`, which works out the start from the clock. When the clock is set, every
+    /// process seems to have started at another time, and a worker would no longer be recognized.
+    #[cfg(target_os = "linux")]
+    pub fn read() -> io::Result<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let own = rustix::process::getuid().as_raw();
+        let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+        let mut table = HashMap::new();
+        for entry in std::fs::read_dir("/proc")? {
+            let name = entry?.file_name();
+            let Some(pid) = name.to_str().and_then(|name| name.parse().ok()) else {
+                continue;
+            };
+            let of = format!("/proc/{pid}");
+            let facts = std::fs::read(format!("{of}/stat"));
+            match facts.and_then(|stat| Ok((stat, std::fs::metadata(&of)?.uid()))) {
+                Ok((stat, user)) => {
+                    let process = parse_stat(&String::from_utf8_lossy(&stat), boot.trim());
+                    table.extend(process.map(|mut process| {
+                        if user != own {
+                            process.tasks = 0;
+                        }
+                        (pid, process)
+                    }));
+                }
+                // It ended meanwhile, or it belongs to someone else and the system hides it.
+                Err(error)
+                    if error.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error())
+                        || matches!(
+                            error.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+                        ) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(Self(table, boot.trim().into()))
+    }
+
+    #[cfg(not(target_os = "linux"))]
     pub fn read() -> io::Result<Self> {
         let output = spawning(
             Command::new("/bin/ps")
-                .args(["-A", "-o", "pid=,ppid=,pgid=,stat=,lstart="])
+                .args(["-A", "-o", "pid=,ppid=,pgid=,stat=,ruid=,lstart="])
                 .env_clear()
                 .env("LC_ALL", "C")
                 .env("TZ", "UTC")
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null()),
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null()),
         )?
         .wait_with_output()?;
         if !output.status.success() {
             return Err(io::Error::other("ps could not list processes"));
         }
         let text = String::from_utf8_lossy(&output.stdout);
-        Ok(Self(text.lines().filter_map(parse).collect()))
+        let processes = text.lines().filter_map(parse).collect();
+        Ok(Self(processes, String::new()))
     }
 
-    pub fn len(&self) -> usize {
-        self.0.len()
+    /// Tells one start of the computer from the next. The first process starts with it, or with
+    /// the container. A system can hide that process, and then Linux still has a name.
+    pub fn boot(&self) -> &str {
+        self.started(1).unwrap_or(&self.1)
+    }
+
+    /// How many the system counts towards the owner's limit.
+    pub fn tasks(&self) -> u64 {
+        self.0.values().map(|p| p.tasks).sum()
     }
 
     pub fn group_of(&self, pid: u32) -> Option<u32> {
@@ -153,12 +202,31 @@ impl Table {
     }
 }
 
+/// `None` for one that has ended. Its name comes in brackets and can hold anything, also brackets.
+#[cfg(target_os = "linux")]
+fn parse_stat(stat: &str, boot: &str) -> Option<Process> {
+    let (_, facts) = stat.rsplit_once(')')?;
+    let facts: Vec<&str> = facts.split_whitespace().collect();
+    let tasks = facts.get(17)?.parse().ok()?;
+    // The first thread can end before the others. The process looks like a zombie then.
+    let ended = facts[0] == "X" || facts[0] == "Z" && tasks <= 1;
+    (!ended).then_some(Process {
+        parent: facts[1].parse().ok()?,
+        group: facts[2].parse().ok()?,
+        // Counted from the start of the computer, so that needs a name too.
+        started: format!("{} {boot}", facts.get(19)?),
+        tasks,
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
 fn parse(line: &str) -> Option<(u32, Process)> {
     let mut words = line.split_whitespace();
     let pid = words.next()?.parse().ok()?;
     let parent = words.next()?.parse().ok()?;
     let group = words.next()?.parse().ok()?;
     let zombie = words.next()?.starts_with('Z');
+    let own = words.next()?.parse() == Ok(rustix::process::getuid().as_raw());
     let started = words.collect::<Vec<_>>().join(" ");
     (!zombie).then_some((
         pid,
@@ -166,6 +234,7 @@ fn parse(line: &str) -> Option<(u32, Process)> {
             parent,
             group,
             started,
+            tasks: u64::from(own),
         },
     ))
 }
@@ -310,5 +379,69 @@ impl Tree {
             }
             thread::sleep(Duration::from_millis(50));
         }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    /// What the system tells about a process, with a name that a worker chose.
+    fn stat(state: &str, threads: u32) -> String {
+        format!("7 (a) Z 1 1 (b) {state} 5 6 7 0 -1 0 0 0 0 0 0 0 0 0 20 0 {threads} 0 4321 9 9\n")
+    }
+
+    #[test]
+    fn a_process_is_read_whatever_its_name_and_until_its_last_thread_ends() {
+        for (state, threads) in [("S", 1), ("R", 3), ("Z", 2)] {
+            let process = parse_stat(&stat(state, threads), "boot").unwrap();
+            assert_eq!((process.parent, process.group), (5, 6));
+            assert_eq!(process.started, "4321 boot");
+            assert_eq!(process.tasks, u64::from(threads));
+        }
+        for (state, threads) in [("Z", 1), ("X", 1), ("X", 2)] {
+            assert!(parse_stat(&stat(state, threads), "boot").is_none());
+        }
+    }
+
+    #[test]
+    fn a_restart_is_noticed_where_the_first_process_is_hidden() {
+        let hidden = |boot: &str| Table(HashMap::new(), boot.into());
+        assert_ne!(hidden("one").boot(), hidden("two").boot());
+        let first = parse_stat(&stat("S", 1), "one").unwrap();
+        let seen = Table(HashMap::from([(1, first)]), "one".into());
+        // A container has its own first process, and starts again without the computer.
+        assert_eq!(seen.boot(), "4321 one");
+        assert!(!Table::read().unwrap().1.is_empty());
+    }
+
+    #[test]
+    fn every_thread_counts_as_one() {
+        let own = || Table::read().unwrap().0[&std::process::id()].tasks;
+        let before = own();
+        thread::scope(|scope| {
+            let (done, wait) = std::sync::mpsc::channel::<()>();
+            let wait = std::sync::Arc::new(Mutex::new(wait));
+            for _ in 0..50 {
+                let wait = std::sync::Arc::clone(&wait);
+                scope.spawn(move || wait.lock().unwrap().recv());
+            }
+            // Other tests start and end threads meanwhile, but not that many.
+            let during = own();
+            drop(done);
+            assert!(during >= before + 30, "{before}, then {during}");
+        });
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn processes_of_others_do_not_count_for_the_owner() {
+        let table = Table::read().unwrap();
+        assert!(table.tasks() > 0);
+        assert!(table.tasks() < table.0.len() as u64);
     }
 }

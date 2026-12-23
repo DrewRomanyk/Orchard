@@ -121,6 +121,7 @@ impl Project {
         if !dir.is_absolute() {
             return refused("A project folder needs an absolute path");
         }
+        Git::at(dir).check_version()?;
         fs::create_dir_all(dir)?;
         crate::private::only_owner(dir)?;
         let dir = dir.canonicalize()?;
