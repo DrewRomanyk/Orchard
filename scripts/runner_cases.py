@@ -5,11 +5,12 @@ ORCHARD_RUNNER_BENCH to a Python file with a class Bench like the one here. The 
 witness: what really started, ran and was allowed comes from it and never from the runner. What a
 bench does not offer leaves its cases out. They show as skipped, never as passed.
 """
+import contextlib
 import importlib.util
 import json
 import os
-import select
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -57,6 +58,49 @@ class Died(AssertionError):
     pass
 
 
+class Call:
+    """One process for one call, as Orchard's bridge does it: one line in, one line out, code 0.
+    What is left of its group ends with it."""
+
+    def __init__(self, command, request):
+        self.said = tempfile.TemporaryFile()
+        self.runner = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=self.said, process_group=0)
+        try:
+            with self.runner.stdin as pipe:
+                pipe.write(json.dumps(request).encode() + b"\n")
+        except BrokenPipeError:
+            pass  # How it ended says more.
+
+    def ended(self):
+        """Leaves its number taken, so its group is still its own."""
+        look = os.WEXITED | os.WNOHANG | os.WNOWAIT
+        return self.runner.returncode is not None or os.waitid(os.P_PID, self.runner.pid, look)
+
+    def end(self):
+        if self.runner.returncode is None:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(self.runner.pid, signal.SIGKILL)
+            self.runner.kill()
+            self.runner.wait()
+            self.said.seek(0)
+            self.line = self.said.read()
+            self.said.close()
+
+    def answer(self, patience):
+        end = time.monotonic() + patience
+        while not self.ended() and time.monotonic() < end:
+            time.sleep(0.002)
+        in_time = self.ended()
+        self.end()
+        if not in_time:
+            raise AssertionError("The runner does not answer")
+        if self.runner.returncode:
+            raise Died(f"It ended with {self.runner.returncode}")
+        if not self.line.endswith(b"\n") or self.line.count(b"\n") != 1:
+            raise AssertionError(f"One whole line is an answer, not {self.line[:200]}")
+        return self.line
+
+
 class World:
     """One run with a runner, a bench and folders that no other run shares."""
 
@@ -72,10 +116,8 @@ class World:
         self.token, self.token_file = uuid.uuid4().hex, root / "private/token"
         self.token_file.write_text(self.token)
         self.files, self.talk, self.told = root / "private/notes", Talk(), ""
-        self.runner, self.slow = None, []
+        self.slow = None
         self.run = {"run": uuid.uuid4().hex, "files": str(self.files)}
-        self.start_runner()
-        case.addCleanup(self.end_runner)
         accounts = self.ask("describe", run=None)["accounts"]
         (account,) = [one for one in accounts if one["id"] == self.bench.account]
         case.assertEqual((account["ready"], account["can"]["ownTools"]), ({"is": "yes"}, "yes"))
@@ -96,69 +138,34 @@ class World:
             "message": self.bench.agents[agent], **demands,
         }
 
-    def start_runner(self):
-        self.runner = subprocess.Popen(
-            self.bench.command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
-        )
-
-    def end_runner(self):
-        for runner in [self.runner, *self.slow]:
-            runner.kill()
-            runner.wait()
-            runner.stdin.close()
-            runner.stdout.close()
-        self.slow = []
-
-    def restart(self):
-        self.end_runner()
-        self.start_runner()
+    def send(self, call, run=True, **fields):
+        request = {"call": call, **(self.run if run else {}), **fields}
+        process = Call(self.bench.command(), request)
+        self.case.addCleanup(process.end)
+        return request, process
 
     def overtake(self, call):
-        """The runner stands still in the middle of this call, and a new one takes over."""
+        """The runner stands still in the middle of this call, and newer ones overtake it."""
         self.bench.freeze()
-        self.send(call, **(self.demands if call == "prepare" else {}))
+        _, self.slow = self.send(call, **(self.demands if call == "prepare" else {}))
         end = time.monotonic() + self.bench.patience
         while not self.bench.is_frozen():
             self.case.assertLess(time.monotonic(), end, f"{call} has no effect to stop at")
             time.sleep(0.01)
-        self.slow.append(self.runner)
-        self.start_runner()
 
     def let_go(self):
         """The slow call goes on. What it says may be old, but it may not be false."""
         self.bench.thaw()
-        answer = read(self.line(self.slow[-1]))
+        answer = read(self.slow.answer(self.bench.patience))
         ANSWER.validate(answer)
         return self.is_true(answer) if answer["call"] == "stop" else answer
 
-    def line(self, runner=None):
-        """Never waits longer than the bench allows, also for half a line."""
-        runner = runner or self.runner
-        end, line = time.monotonic() + self.bench.patience, b""
-        while not line.endswith(b"\n"):
-            left = max(0, end - time.monotonic())
-            ready, _, _ = select.select([runner.stdout], [], [], left)
-            self.case.assertTrue(ready, "The runner does not answer")
-            more = os.read(runner.stdout.fileno(), 65536)
-            if not more:
-                raise Died
-            line += more
-        return line
-
-    def send(self, call, run=True, **fields):
-        request = {"call": call, **(self.run if run else {}), **fields}
-        try:
-            self.runner.stdin.write(json.dumps(request).encode() + b"\n")
-        except BrokenPipeError:
-            raise Died from None
-        return request
-
     def ask(self, call, run=True, **fields):
         sent = self.talk.now()
-        return self.hear(self.send(call, run, **fields), sent)
+        return self.hear(*self.send(call, run, **fields), sent)
 
-    def hear(self, request, sent, runner=None):
-        line = self.line(runner)
+    def hear(self, request, process, sent):
+        line = process.answer(self.bench.patience)
         self.told += line.decode()
         answer = read(line)
         self.talk.exchange(request, answer, sent)
@@ -233,7 +240,6 @@ class RunnerCases(unittest.TestCase):
     def test_one_run_is_prepared_for_one_thing_and_starts_nothing(self):
         world = self.world()
         self.assertEqual(world.prepare()["is"], "prepared")
-        world.restart()
         self.assertEqual(world.prepare()["is"], "prepared")
         self.assertEqual(world.prepare(message="finishes")["is"], "refused")
         self.assertEqual(world.look()["state"], {"is": "prepared"})
@@ -241,7 +247,6 @@ class RunnerCases(unittest.TestCase):
 
     def test_one_run_starts_once_whatever_is_repeated(self):
         world = self.world().begin()
-        world.restart()
         self.assertEqual(world.ask("go")["is"], "refused")
         world.prepare()
         self.assertEqual(world.ask("go")["is"], "refused")
@@ -292,7 +297,6 @@ class RunnerCases(unittest.TestCase):
             with self.subTest(harm=harm):
                 world = self.world().begin()
                 other = self.world(beside=world).begin()
-                world.end_runner()
                 if harm == "torn":
                     for file in world.files.rglob("*"):
                         file.write_bytes(file.read_bytes()[:-9]) if file.is_file() else None
@@ -304,7 +308,6 @@ class RunnerCases(unittest.TestCase):
                         copy = world.files / file.relative_to(other.files)
                         copy.parent.mkdir(parents=True, exist_ok=True)
                         copy.write_bytes(file.read_bytes()) if file.is_file() else None
-                world.start_runner()
                 self.assertEqual(world.look()["is"], "unseen")
                 self.assertNotEqual(world.ask("go")["is"], "started")
                 self.assertEqual(world.close()["left"], "unknown")
@@ -315,12 +318,10 @@ class RunnerCases(unittest.TestCase):
     def test_a_stop_gets_past_a_look_that_waits(self):
         world = self.world().begin()
         place, sent = world.look()["next"], world.talk.now()
-        request = world.send("look", after=place, wait=1000)
-        time.sleep(0.2)
-        world.slow.append(world.runner)
-        world.start_runner()
+        waits = world.send("look", after=place, wait=1000)
+        time.sleep(0.3)
         world.end()
-        world.hear(request, sent, world.slow[-1])
+        world.hear(*waits, sent)
 
     def test_a_slow_stop_forgets_nothing_that_a_newer_one_found(self):
         world = self.world("leaves").begin()
@@ -331,20 +332,16 @@ class RunnerCases(unittest.TestCase):
         self.assertGreater(world.bench.running(), 0)
 
     def test_a_start_that_comes_late_cannot_follow_a_stop(self):
-        for restarts in (False, True):
-            with self.subTest(restarts=restarts):
-                world = self.world()
-                world.bench.hold()
-                world.prepare()
-                self.assertNotEqual(world.ask("go")["is"], "refused")
-                self.assertNotEqual(world.look().get("state"), {"is": "prepared"})
-                if restarts:
-                    world.restart()
-                clean = world.seems_clean(world.close())
-                world.bench.release()
-                if clean:
-                    self.assertEqual((world.bench.starts(), world.bench.running()), (0, 0))
-                self.assertEqual(world.ask("go")["is"], "refused")
+        world = self.world()
+        world.bench.hold()
+        world.prepare()
+        self.assertNotEqual(world.ask("go")["is"], "refused")
+        self.assertNotEqual(world.look().get("state"), {"is": "prepared"})
+        clean = world.seems_clean(world.close())
+        world.bench.release()
+        if clean:
+            self.assertEqual((world.bench.starts(), world.bench.running()), (0, 0))
+        self.assertEqual(world.ask("go")["is"], "refused")
 
     def test_it_may_die_before_and_after_every_effect(self):
         """Every call is asked again. Orchard never repeats go, but even then only one may win."""
@@ -366,7 +363,6 @@ class RunnerCases(unittest.TestCase):
                         break
                     except Died:
                         deaths += 1
-                        world.restart()
             with self.subTest(moment=moment):
                 self.assertLessEqual(world.bench.starts(), 1)
                 world.end(left)
@@ -381,7 +377,6 @@ class RunnerCases(unittest.TestCase):
         self.assertIn(world.close()["left"], ("something", "unknown"))
         self.assertGreater(world.bench.running(), 0)
         world.bench.relent()
-        world.restart()
         world.end()
 
     def test_lost_contact_is_not_the_end(self):
@@ -452,8 +447,7 @@ class RunnerCases(unittest.TestCase):
         world.until("over")
         world.look()
         self.assertEqual(world.bench.confirmed(), [], "Orchard has stored nothing yet")
-        world.close()  # A stop takes no line away.
-        world.restart()  # The answer was lost, so Orchard asks from the same place again.
+        world.close()  # A stop takes no line away, and Orchard asks from the same place again.
         place, texts, sent, gap = None, [], [], False
         while True:
             now = world.look(after=place)
@@ -474,7 +468,6 @@ class RunnerCases(unittest.TestCase):
         world = self.world("floods").begin()
         now = world.until("over")
         self.assertEqual(now["missing"], "sent")
-        world.restart()
         self.assertEqual(world.look(after=now["next"])["missing"], "sent")
         self.assertEqual(world.bench.running(), 0)
 

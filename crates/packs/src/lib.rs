@@ -75,6 +75,18 @@ fn object<T: DeserializeOwned>(text: &str) -> Result<T, String> {
     serde_json::from_str(text).map_err(|error| error.to_string())
 }
 
+/// Looks at the format first. Otherwise a newer file would be called broken instead of newer.
+fn object_of_this_format<T: DeserializeOwned>(text: &str) -> Result<T, String> {
+    #[derive(Deserialize)]
+    struct Newer {
+        format: u32,
+    }
+    if let Ok(file) = object::<Newer>(text) {
+        check_format(file.format)?;
+    }
+    object(text)
+}
+
 /// An optional field is left out or has a value. serde would also take an explicit null.
 fn not_null<'de, D, T>(field: D) -> Result<Option<T>, D::Error>
 where

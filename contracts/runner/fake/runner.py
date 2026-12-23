@@ -258,9 +258,9 @@ class Runner:
 
 
 def serve(runner):
-    for line in sys.stdin:
-        ask = json.loads(line)
-        print(json.dumps({"call": ask["call"], **runner.reply(ask)}), flush=True)
+    """One process for each call, so nothing stays in its head."""
+    ask = json.loads(sys.stdin.readline())
+    print(json.dumps({"call": ask["call"], **runner.reply(ask)}), flush=True)
 
 
 if __name__ == "__main__":
