@@ -441,7 +441,8 @@ impl Orchard {
         let id = task["id"].as_str().unwrap();
         assert_eq!(task["phaseDetails"][0]["status"], "blocked");
         let approval = json!({
-            "revision": 1, "newest": 1, "publication": 0, "closes": [], "stops": [], "outdates": [],
+            "revision": 1, "newest": 1, "publication": 0, "plan": 0, "closes": [], "stops": [],
+            "outdates": [],
         });
         let task = self.tap(&format!("/api/tasks/{id}/approve"), &approval);
         assert_eq!(task["phaseDetails"][0]["status"], "ready");
@@ -521,6 +522,20 @@ impl Orchard {
         self.tap(&path, &body)
     }
 
+    /// Runs and accepts each phase that is left. The scripts have to finish.
+    pub fn accept_all(&self, task: &str) -> Value {
+        let phases = self.task(task)["phases"].clone();
+        for phase in phases.as_array().unwrap() {
+            if phase["status"] != "done" {
+                let name = text(&phase["name"]);
+                self.start_phase(task, name);
+                self.until_status(task, name, "result");
+                self.accept(task, name, true);
+            }
+        }
+        self.task(task)
+    }
+
     pub fn signal(&self, signal: &str) {
         let id = self.id().to_string();
         let sent = Command::new("/bin/kill").args([signal, &id]).status();
@@ -594,12 +609,48 @@ pub fn start(task: &Value, name: &str) -> (String, Value) {
     let body = json!({
         "accountId": STAND_IN,
         "publication": task["design"]["publication"]["number"],
+        "plan": task["plan"]["version"],
         "generation": phase["run"]["generation"].as_i64().unwrap_or(0),
         "baseCommit": phase["baseCommit"],
         "earlier": phase["earlier"],
         "waiting": waiting(phase),
     });
     (format!("/api/phases/{}/start", text(&phase["id"])), body)
+}
+
+/// Dropping a task, with everything on screen that it ends.
+pub fn dropping(task: &Value) -> Value {
+    let approval = approval(task);
+    let mut body = json!({
+        "publication": approval["publication"], "stops": approval["stops"],
+        "waitedForBy": task["waitedForBy"],
+    });
+    if let Some(result) = accepted(task) {
+        body["resultId"] = result.into();
+    }
+    body
+}
+
+/// The accepted result of the last phase.
+pub fn accepted(task: &Value) -> Option<&str> {
+    let last = task["phaseDetails"].as_array()?.last()?;
+    let done = last["status"] == "done";
+    last["result"]["id"].as_str().filter(|_| done)
+}
+
+/// Completing an initiative, with the warning that is on screen.
+pub fn completing(initiative: &Value) -> Value {
+    let warning = &initiative["warning"];
+    let states = |list: &Value| {
+        let tasks = list.as_array().unwrap().iter();
+        let seen = |task: &Value| json!({ "taskId": task["taskId"], "state": task["state"] });
+        tasks.map(seen).collect::<Vec<_>>()
+    };
+    json!({
+        "version": initiative["version"], "results": warning["results"],
+        "open": states(&warning["open"]), "unchecked": states(&warning["unchecked"]),
+        "waitedForBy": warning["waitedForBy"],
+    })
 }
 
 /// The messages on screen that the next worker gets.
@@ -619,6 +670,7 @@ pub fn approval(task: &Value) -> Value {
         "revision": task["design"]["latest"]["number"],
         "newest": task["design"]["latest"]["number"],
         "publication": task["design"]["publication"]["number"].as_i64().unwrap_or(0),
+        "plan": task["plan"]["version"],
         "closes": open.map(|r| json!({ "id": r["id"], "version": r["version"] }))
             .collect::<Vec<_>>(),
         "stops": working

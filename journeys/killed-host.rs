@@ -776,3 +776,58 @@ fn a_branch_name_that_the_owner_chose_outlives_its_host() {
         assert_eq!(now, ours);
     }
 }
+
+/// The confirmation is stored before anything is stopped. So the next Host stops what is left, and
+/// only then the initiative is complete.
+#[test]
+fn what_the_owner_ended_is_ended_by_the_next_host() {
+    for (point, whole) in [("complete recorded", true), ("drop recorded", false)] {
+        let place = Place::new();
+        place.script(
+            "implement",
+            "call save_progress {\"note\": \"Half\"}\nhang\n",
+        );
+        let host = Orchard::start_and_die_at(&place, Some(point));
+        let project = host.add_project_with(&place, &json!([]));
+        let new = json!({ "name": "Nights", "goal": "Quiet.", "reachedWhen": "Nothing rings." });
+        let made = host.tap(&format!("/api/projects/{project}/initiatives"), &new);
+        let it = format!("/api/initiatives/{}", text(&made["id"]));
+        let task = host.add_task(&project, "Alarms");
+        let to = json!({ "initiativeId": made["id"] });
+        host.tap(&format!("/api/tasks/{task}/initiative"), &to);
+        host.start_phase(&task, "Implement");
+        let shown = host.until(&task, "Implement", |phase| phase["save"].is_object());
+        let (path, mut body) = if whole {
+            (format!("{it}/complete"), completing(&host.get(&it)))
+        } else {
+            (format!("/api/tasks/{task}/drop"), dropping(&shown))
+        };
+        body["requestId"] = new_id().into();
+        assert!(host.try_tap(&path, &body).is_none(), "it died at {point}");
+        host.died();
+
+        let host = Orchard::start(&place);
+        let ended = host.until(&task, "Implement", |phase| {
+            phase["run"]["endedAt"].is_string()
+        });
+        assert_eq!(ended["stage"], "dropped", "{point}");
+        assert_eq!(phase(&ended, "Implement")["run"]["ending"], "stopped");
+        let deadline = Instant::now() + LONG;
+        while !host.get(&it)["running"].as_array().unwrap().is_empty() {
+            assert!(Instant::now() < deadline, "{point}");
+            sleep(SOON);
+        }
+        // The owner taps again, because the answer never came. Nothing happens twice.
+        let again = host.tap(&path, &body);
+        let state = host.get(&it)["state"].clone();
+        assert_eq!(state, if whole { "completed" } else { "empty" }, "{again}");
+        let own = host.id().to_string();
+        let agents = place.processes(&[]);
+        let agents = agents
+            .iter()
+            .filter(|line| line.contains("stand-in") && pid(line) != own);
+        assert_eq!(agents.count(), 0, "{point}");
+        let drops = place.rows("SELECT task FROM drops");
+        assert_eq!(drops, [&*task], "{point}");
+    }
+}

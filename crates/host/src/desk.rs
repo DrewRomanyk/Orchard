@@ -83,6 +83,17 @@ desk! {
         take(owner: &str, request: &str, take: Take) -> Task;
         ask_lead(owner: &str, request: &str, ask: AskLead) -> Task;
         set_budget(owner: &str, account: &str, set: SetBudget) -> Account;
+
+        add_initiative(owner: &str, project: &str, new: NewInitiative) -> Initiative;
+        change_initiative(owner: &str, initiative: &str, change: ChangeInitiative) -> Initiative;
+        /// Drops the tasks that are open and stops their workers.
+        complete(owner: &str, initiative: &str, complete: Complete) -> Initiative;
+        open_initiative(owner: &str, initiative: &str, open: OpenInitiative) -> Initiative;
+        move_task(owner: &str, task: &str, to: MoveTask) -> Task;
+        set_plan(owner: &str, task: &str, plan: SetPlan) -> Task;
+        say_point(owner: &str, task: &str, say: SayPoint) -> Task;
+        drop_task(owner: &str, task: &str, drop: DropTask) -> Task;
+        take_up(owner: &str, task: &str, up: TakeUpTask) -> Task;
     }
 }
 

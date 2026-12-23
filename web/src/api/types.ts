@@ -29,6 +29,15 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/tasks/:id                    Task
  * GET    /api/initiatives                  InitiativeSummary[], oldest first
  * GET    /api/initiatives/:id              Initiative  Also what completing it now would mean
+ * POST   /api/projects/:id/initiatives NewInitiative → Initiative
+ * POST   /api/initiatives/:id ChangeInitiative → Initiative
+ * POST   /api/initiatives/:id/complete Complete → Initiative  Drops the open tasks and stops their workers
+ * POST   /api/initiatives/:id/reopen OpenInitiative → Initiative
+ * POST   /api/tasks/:id/initiative MoveTask → Task
+ * POST   /api/tasks/:id/waits SetPlan → Task  The flag and all waits
+ * POST   /api/tasks/:id/points SayPoint → Task  The owner says by hand that it is merged, for example
+ * POST   /api/tasks/:id/drop  DropTask → Task  Stops its workers and keeps its work
+ * POST   /api/tasks/:id/take-up TakeUpTask → Task
  * GET    /api/news                         NewsLine[]   The newest 100, oldest first. See below.
  * GET    /api/tasks/:id/design/:revision   DesignRevision
  * POST   /api/tasks/:id/design   NewRevision → Task

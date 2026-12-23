@@ -15,7 +15,7 @@ use orchard_core::{
 };
 use orchard_store::{
     Aim, Approve, Completing, Dropping, Ending, InitiativeView, NewsView, Refusal, Report, Store,
-    TakingUp, Tap, Tapped, Told, Undoes, Worker,
+    TakingUp, Tap, Tapped, Told, Undoes, WarningView, Worker,
 };
 use sqlx::Result;
 
@@ -37,6 +37,7 @@ struct Screen {
 
 impl Screen {
     fn of(view: &InitiativeView) -> Self {
+        let warning = warning(view);
         let states = |told: &BTreeMap<String, Told>| {
             let told = told.iter();
             told.map(|(task, told)| (task.clone(), told.state.clone()))
@@ -44,10 +45,10 @@ impl Screen {
         };
         Self {
             version: view.version,
-            results: view.warning.results.clone(),
-            open: states(&view.warning.open),
-            unchecked: states(&view.warning.unchecked),
-            waited_for_by: view.warning.waited_for_by.clone(),
+            results: warning.results.clone(),
+            open: states(&warning.open),
+            unchecked: states(&warning.unchecked),
+            waited_for_by: warning.waited_for_by.clone(),
         }
     }
 
@@ -60,6 +61,10 @@ impl Screen {
             waited_for_by: &self.waited_for_by,
         }
     }
+}
+
+fn warning(view: &InitiativeView) -> &WarningView {
+    view.warning.as_ref().unwrap()
 }
 
 impl Desk {
@@ -75,8 +80,19 @@ impl Desk {
     }
 
     async fn shows(&self, initiative: &str) -> Result<InitiativeView> {
+        let one = self.store.initiative("home", initiative).await?.unwrap();
+        // The list says the same, without the warning.
         let all = self.store.initiatives("home").await?;
-        Ok(all.into_iter().find(|one| one.id == initiative).unwrap())
+        let listed = all.into_iter().find(|listed| listed.id == initiative);
+        let warning = one.warning.clone();
+        assert_eq!(
+            InitiativeView {
+                warning,
+                ..listed.unwrap()
+            },
+            one
+        );
+        Ok(one)
     }
 
     async fn complete(&self, initiative: &str) -> Result<Tapped<Vec<Worker>>> {
@@ -245,6 +261,7 @@ async fn a_dropped_task_stops_keeps_its_work_and_can_be_taken_up() -> Result<()>
         revision: 1,
         newest: 1,
         publication: 1,
+        plan: 0,
         closes: &[],
         stops: &[],
         outdates: &[],
@@ -317,7 +334,7 @@ async fn it_asks_once_nothing_is_open_and_not_twice() -> Result<()> {
     assert_eq!(stands().await?, Standing::Asks);
 
     let view = desk.shows(&it).await?;
-    let says = &view.warning.unchecked[&task].says;
+    let says = &warning(&view).unchecked[&task].says;
     assert!(
         says.starts_with("“A” was done when Orchard last looked, on 20"),
         "{says}"
@@ -415,7 +432,7 @@ async fn completing_drops_what_was_shown_and_ends_when_all_has_stopped() -> Resu
     let view = all.desk.shows(&all.it).await?;
     assert_eq!(view.standing, Standing::UnderWay);
     assert_eq!(view.running, [all.worker.clone()]);
-    let warning = &view.warning;
+    let warning = warning(&view);
     let open = [&all.rolling, &all.runs].map(|task| &*warning.open[task].says);
     let expected = [
         "“Rolling” is merged and stays merged. Its flag stays on for 10%.",
@@ -439,7 +456,7 @@ async fn completing_drops_what_was_shown_and_ends_when_all_has_stopped() -> Resu
     all.desk.accept_all(&gone).await?;
     all.desk.drop(&gone).await?;
     let now = all.desk.shows(&all.it).await?;
-    assert_eq!((&now.warning, now.tasks.len()), (warning, 4));
+    assert_eq!((self::warning(&now), now.tasks.len()), (warning, 4));
 
     // With another flag nobody knows how far that is on.
     let desk = &all.desk;
@@ -448,7 +465,8 @@ async fn completing_drops_what_was_shown_and_ends_when_all_has_stopped() -> Resu
             .await?
             .unwrap(),
     );
-    let says = &desk.shows(&all.it).await?.warning.open[&all.rolling].says;
+    let now = desk.shows(&all.it).await?;
+    let says = &self::warning(&now).open[&all.rolling].says;
     let unknown = "“Rolling” is merged and stays merged. Its flag stays as it is.";
     assert_eq!(says, unknown);
     done(
@@ -629,7 +647,7 @@ async fn a_done_task_that_nobody_can_check_says_when_it_was_last_read() -> Resul
     };
     desk.store.report(on).await?;
     let last = async || -> Result<Option<i64>> {
-        let warning = desk.shows(&it).await?.warning;
+        let warning = desk.shows(&it).await?.warning.unwrap();
         let told = warning.unchecked.get(&task);
         Ok(told.map(|told| told.state.parse().unwrap()))
     };
@@ -728,8 +746,8 @@ async fn a_crash_while_completing_leaves_all_or_nothing() -> Result<()> {
         let finished = first.await.transpose()?;
         // The write that was cut short can still be on its way, and this waits for it.
         other.holder("home", &worker.phase).await?;
-        let view = other.initiatives("home").await?.remove(0);
-        let dropped = view.warning.open.is_empty();
+        let view = other.initiative("home", &it).await?.unwrap();
+        let dropped = warning(&view).open.is_empty();
         let news = desk.news(&mut seen).await?.len();
         let expected = match view.standing {
             Standing::UnderWay => (false, 0, 1),

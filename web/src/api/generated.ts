@@ -73,6 +73,8 @@ export type Approval = {
   newest: number,
   /** The publication number on screen, or 0. */
   publication: number,
+  /** `Task.plan.version` on screen. The flag and the waits are approved with the design. */
+  plan: number,
   closes: Array<SeenRequest>,
   /** The workers this stops, and the undecided results it makes outdated. */
   stops: Array<SeenWorker>,
@@ -96,6 +98,16 @@ export type Budget = "not_set" | "no_limit" | "left" | "spent";
 
 /** The two amounts an owner can choose in the MVP. */
 export type BudgetChoice = "not_set" | "no_limit";
+
+/** All of it replaces what was there. */
+export type ChangeInitiative = {
+  requestId: string,
+  version: number,
+  name: string,
+  goal: string,
+  reachedWhen: string,
+  wantedBy?: string,
+};
 
 export type Changed = {
   /** Load these again. An empty list means load everything again. */
@@ -133,6 +145,19 @@ export type CheckCommand = {
 
 export type CheckState = "waiting" | "running" | "pass" | "fail" | "cancelled" | "skipped" | "unknown";
 
+/**
+ * The owner says that it is complete. This drops the tasks in `open` and stops their workers.
+ * Everything comes from `Initiative.warning` as it was on screen.
+ */
+export type Complete = {
+  requestId: string,
+  version: number,
+  results: Array<string>,
+  open: Array<SeenTask>,
+  unchecked: Array<SeenTask>,
+  waitedForBy: Array<string>,
+};
+
 /** What completing it now would mean. All of it goes back with the tap. */
 export type CompletionWarning = {
   /** The accepted result of each task that has one and is not dropped. */
@@ -149,6 +174,8 @@ export type Continue = {
   requestId: string,
   accountId: string,
   publication: number,
+  /** `Task.plan.version` on screen. */
+  plan: number,
   /** The newest generation on screen, or 0. */
   generation: number,
   /** The commit it would start from, as shown. */
@@ -220,6 +247,19 @@ export type DesignRevision = {
   number: number,
   /** Markdown. Show it as inert text: no HTML, images or remote content. */
   text: string,
+};
+
+/** Nothing of the task can start until it is taken up again. Its work is kept. */
+export type DropTask = {
+  requestId: string,
+  /** The publication number on screen, or 0. */
+  publication: number,
+  /** The accepted result of the last phase, if every phase has one. */
+  resultId?: string,
+  /** The workers this stops. */
+  stops: Array<SeenWorker>,
+  waitedForBy: Array<string>,
+  note?: string,
 };
 
 /** Nothing of it can start until the owner takes it up again. Its work is kept. */
@@ -446,6 +486,24 @@ export type Message = {
 
 export type MessageKind = "decision" | "interpretation" | "note" | "check" | "design" | "question";
 
+/** Tasks go only into an open initiative, and only out of an open one. */
+export type MoveTask = {
+  requestId: string,
+  /** The initiative on screen. Absent if the task had none. */
+  was?: string,
+  /** Absent for none. */
+  initiativeId?: string,
+};
+
+export type NewInitiative = {
+  requestId: string,
+  name: string,
+  goal: string,
+  reachedWhen: string,
+  /** A day such as 2027-01-30. */
+  wantedBy?: string,
+};
+
 export type NewProject = {
   requestId: string,
   name: string,
@@ -476,6 +534,15 @@ export type NewTask = {
   design: string,
 };
 
+export type NewWait = {
+  on: string,
+  step: StepKind,
+  /** The name of the phase, if `step` is one. */
+  phase?: string,
+  until: Point,
+  why?: string,
+};
+
 /** What became free, waits again or will never come. Told once. */
 export type NewsLine = {
   n: number,
@@ -494,6 +561,11 @@ export type Note = {
   generation: number,
   working: boolean,
   outdates?: string,
+};
+
+export type OpenInitiative = {
+  requestId: string,
+  version: number,
 };
 
 export type Original = {
@@ -648,6 +720,11 @@ export type Reopen = {
   /** Open questions and newest saves of later phases that this discards, as shown. */
   closes: Array<SeenRequest>,
   saves: Array<SeenSave>,
+  /**
+   * The completed initiative that this opens again. Absent if its initiative is open or it
+   * has none.
+   */
+  opens?: SeenInitiative,
   note: string,
 };
 
@@ -719,6 +796,19 @@ export type Save = {
   at: string,
 };
 
+/** The owner says by hand that a point of a task is reached, or not any more. */
+export type SayPoint = {
+  requestId: string,
+  /** The accepted result of the task's last phase. */
+  resultId: string,
+  flag?: string,
+  /** The highest `Word.number` on screen, or 0. */
+  newest: number,
+  point: Point,
+  reached: boolean,
+  note?: string,
+};
+
 export type Section = "needs_you" | "working" | "waiting" | "settled";
 
 /** A check of the project as it was on screen. One that did not run yet waits, with attempt 0. */
@@ -726,6 +816,12 @@ export type SeenCheck = {
   name: string,
   state: CheckState,
   attempt: number,
+};
+
+/** An initiative exactly as it was on screen. */
+export type SeenInitiative = {
+  id: string,
+  version: number,
 };
 
 /** A question exactly as it was on screen. */
@@ -738,6 +834,12 @@ export type SeenRequest = {
 export type SeenSave = {
   phaseId: string,
   number: number,
+};
+
+/** `WarnedTask.taskId` and its `state`. */
+export type SeenTask = {
+  taskId: string,
+  state: string,
 };
 
 /** A worker exactly as it was on screen. */
@@ -778,6 +880,16 @@ export type SetLead = {
   working?: number,
 };
 
+/** The whole plan beside the design. It replaces what was there. */
+export type SetPlan = {
+  requestId: string,
+  /** `Task.plan.version` on screen. */
+  version: number,
+  /** Absent if the change ships behind no flag. */
+  flag?: string,
+  waits: Array<NewWait>,
+};
+
 /** Not a tap, so it has no `requestId`. */
 export type SignIn = {
   code: string,
@@ -792,6 +904,8 @@ export type Start = {
   requestId: string,
   accountId: string,
   publication: number,
+  /** `Task.plan.version` on screen. */
+  plan: number,
   /** The newest generation on screen, or 0. */
   generation: number,
   /** The commit it would start from, as shown. */
@@ -814,6 +928,14 @@ export type Stop = {
 export type Take = {
   requestId: string,
   version: number,
+};
+
+export type TakeUpTask = {
+  requestId: string,
+  publication: number,
+  resultId?: string,
+  /** The completed initiative that this opens again, if its initiative is one. */
+  opens?: SeenInitiative,
 };
 
 export type Task = {

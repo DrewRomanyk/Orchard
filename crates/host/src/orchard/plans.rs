@@ -1,0 +1,240 @@
+//! What the owner may send about initiatives and waits, and why some of it is not possible.
+
+use std::collections::BTreeMap;
+
+use orchard_core::{
+    point::{NotTheirs, Point as Reached, Reading},
+    wait::{Refused, Step, Wait, sentence},
+};
+use orchard_store::{Aim, Impossible, NewWait as Listed, TaskLine};
+
+use crate::{desk::Reply, types::*};
+
+/// As in `contracts/initiative/plan.schema.json` and `contracts/waits/plan.schema.json`.
+const NAME: usize = 80;
+const TEXT: usize = 1200;
+const WHY: usize = 300;
+const WAITS: usize = 20;
+const FLAG: usize = 128;
+
+fn invalid(message: impl Into<String>) -> Refusal {
+    Refusal::new(Problem::Invalid, message)
+}
+
+fn words<'a>(what: &str, text: &'a str, most: usize) -> Reply<&'a str> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(invalid(format!("{what} is empty.")));
+    }
+    at_most(what, text, most)
+}
+
+fn at_most<'a>(what: &str, text: &'a str, most: usize) -> Reply<&'a str> {
+    match text.chars().count() > most {
+        true => Err(invalid(format!("{what} is longer than {most} characters."))),
+        false => Ok(text),
+    }
+}
+
+pub fn aim<'a>(
+    name: &'a str,
+    goal: &'a str,
+    reached_when: &'a str,
+    wanted_by: &'a Option<String>,
+) -> Reply<Aim<'a>> {
+    let wanted_by = wanted_by.as_deref();
+    if wanted_by.is_some_and(|day| !is_day(day)) {
+        return Err(invalid("This day does not exist."));
+    }
+    Ok(Aim {
+        name: words("The name", name, NAME)?,
+        goal: words("The goal", goal, TEXT)?,
+        reached_when: words("How one sees that the goal is reached", reached_when, TEXT)?,
+        wanted_by,
+    })
+}
+
+/// Such as 2027-01-30.
+fn is_day(day: &str) -> bool {
+    let digits = day.bytes().enumerate().all(|(place, byte)| match place {
+        4 | 7 => byte == b'-',
+        _ => byte.is_ascii_digit(),
+    });
+    if day.len() != 10 || !digits {
+        return false;
+    }
+    let number = |from, to| day[from..to].parse::<u32>().unwrap_or(0);
+    let (year, month, day) = (number(0, 4), number(5, 7), number(8, 10));
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => 0,
+    };
+    (1..=days).contains(&day)
+}
+
+/// The tasks of a warning, each with the state that was on screen.
+pub fn seen(tasks: Vec<SeenTask>) -> Reply<BTreeMap<String, String>> {
+    let count = tasks.len();
+    let tasks = tasks.into_iter().map(|seen| (seen.task_id, seen.state));
+    let tasks: BTreeMap<_, _> = tasks.collect();
+    match tasks.len() == count {
+        true => Ok(tasks),
+        false => Err(invalid("A task is listed twice.")),
+    }
+}
+
+pub fn flag(flag: &Option<String>) -> Reply<Option<&str>> {
+    let good = |flag: &str| {
+        let sign = |b: u8| b.is_ascii_alphanumeric() || b"._/-".contains(&b);
+        flag.len() <= FLAG
+            && flag.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && flag.bytes().all(sign)
+    };
+    match flag.as_deref() {
+        Some(name) if !good(name) => Err(invalid(
+            "The name of a flag has letters, digits, dots, slashes, hyphens and underscores.",
+        )),
+        flag => Ok(flag),
+    }
+}
+
+/// `task` is the one that waits.
+pub fn waits<'a>(task: &TaskLine, waits: &'a [NewWait]) -> Reply<Vec<Listed<'a>>> {
+    if waits.len() > WAITS {
+        return Err(invalid(format!("A task has at most {WAITS} waits.")));
+    }
+    let listed = waits.iter().map(|wait| {
+        let step = match (wait.step, &wait.phase) {
+            (StepKind::Designing, None) => Step::Designing,
+            (StepKind::Merging, None) => Step::Merging,
+            (StepKind::Phase, Some(name)) => {
+                let place = task.phases.iter().position(|phase| phase.name == *name);
+                let place = place.and_then(|place| u32::try_from(place + 1).ok());
+                Step::Phase(place.ok_or_else(|| {
+                    invalid(format!("This task has no phase with the name {name}."))
+                })?)
+            }
+            _ => return Err(invalid("Name the phase that waits, and only for a phase.")),
+        };
+        let why = wait.why.as_deref().unwrap_or_default().trim();
+        Ok(Listed {
+            step,
+            on: &wait.on,
+            until: point(wait.until),
+            why: at_most("The reason", why, WHY)?,
+        })
+    });
+    listed.collect()
+}
+
+pub fn point(point: Point) -> Reached {
+    match point {
+        Point::DesignApproved => Reached::DesignApproved,
+        Point::Accepted => Reached::Accepted,
+        Point::Merged => Reached::Merged,
+        Point::FlagSome => Reached::FlagSome,
+        Point::FlagEveryone => Reached::FlagEveryone,
+        Point::Done => Reached::Done,
+    }
+}
+
+/// Why a plan cannot be set. `own` is the task that it is for, and `tasks` are all of them.
+pub fn impossible(why: &Impossible, own: &TaskLine, tasks: &[TaskLine]) -> Refusal {
+    let find = |id: &str| tasks.iter().find(|task| task.id == id);
+    let title = |id: &String| find(id).map_or("", |task| &*task.title);
+    // Such as: Implement of “A” waits until “B” is merged.
+    let says = |task: &TaskLine, wait: &Wait<String>| {
+        let step = match wait.step {
+            Step::Designing => "Designing",
+            Step::Merging => "Merging",
+            Step::Phase(place) => {
+                (task.phases.get(place as usize - 1)).map_or("A phase", |phase| &phase.name)
+            }
+        };
+        let step = format!("{step} of “{}”", task.title);
+        sentence(&step, &[(wait, Reading::NotYet)], title).unwrap_or_default()
+    };
+    let message = match why {
+        Impossible::Wait(Refused::Itself) => "A task cannot wait for itself.".into(),
+        Impossible::Wait(Refused::NoSuchTask(_)) => {
+            return Refusal::new(Problem::NotFound, "Orchard has no such task to wait for.");
+        }
+        Impossible::Wait(Refused::NoSuchPhase(_)) => "This task has no such phase.".into(),
+        Impossible::Wait(Refused::NoFlag(id)) => format!(
+            "“{}” ships behind no flag, so nothing can wait for one.",
+            title(id)
+        ),
+        Impossible::Wait(Refused::Repeated(wait)) => format!(
+            "Another wait in the list holds this back for as long already: {}",
+            says(own, wait)
+        ),
+        Impossible::Wait(Refused::Circle(circle)) => {
+            let each = circle
+                .iter()
+                .filter_map(|(id, wait)| Some(says(find(id)?, wait)));
+            let each = each.collect::<Vec<_>>().join(" ");
+            format!("None of these could ever start. {each}")
+        }
+        Impossible::FlagNeeded(ids) => {
+            let titles = ids.iter().map(|id| format!("“{}”", title(id)));
+            let titles = titles.collect::<Vec<_>>().join(", ");
+            format!("The flag has to stay, because these tasks wait for it: {titles}.")
+        }
+    };
+    Refusal::new(Problem::Blocked, message)
+}
+
+pub fn not_theirs(why: NotTheirs) -> Refusal {
+    let words = match why {
+        NotTheirs::OrchardKnows => {
+            "Orchard knows this itself. Approve the design or accept the result instead."
+        }
+        NotTheirs::NotAccepted => "There is no accepted result yet that this could be about.",
+        NotTheirs::NoFlag => "This task ships behind no flag.",
+    };
+    Refusal::new(Problem::Blocked, words)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_real_day_is_one() {
+        for day in ["2027-01-30", "2028-02-29", "2000-02-29", "2027-12-31"] {
+            assert!(is_day(day), "{day}");
+        }
+        for day in [
+            "2027-02-29",
+            "2100-02-29",
+            "2027-04-31",
+            "2027-13-01",
+            "2027-00-10",
+            "2027-01-00",
+            "2027-1-30",
+            "27-01-30",
+            "2027/01/30",
+            "2027-01-3x",
+            "2027-01-30 ",
+            "tomorrow",
+            "",
+        ] {
+            assert!(!is_day(day), "{day}");
+        }
+    }
+
+    #[test]
+    fn a_flag_has_a_plain_name() {
+        for name in ["new-charts", "team/New_charts.2"] {
+            assert_eq!(flag(&Some(name.into())).unwrap(), Some(name));
+        }
+        assert_eq!(flag(&None).unwrap(), None);
+        for name in ["", "-x", "new charts", "“x”", &"x".repeat(129)] {
+            assert!(flag(&Some(name.into())).is_err(), "{name}");
+        }
+    }
+}

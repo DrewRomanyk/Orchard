@@ -46,8 +46,8 @@ pub struct InitiativeView {
     pub tasks: Vec<String>,
     /// Those that are not confirmed stopped.
     pub running: Vec<Worker>,
-    /// What completing it now would mean.
-    pub warning: WarningView,
+    /// What completing it now would mean. Only [`Store::initiative`] works it out.
+    pub warning: Option<WarningView>,
 }
 
 /// What the owner sees before completing. [`Completing`] sends all of it back.
@@ -322,17 +322,30 @@ impl Store {
 
     /// Every initiative of the space, oldest first.
     pub async fn initiatives(&self, space: &str) -> Result<Vec<InitiativeView>> {
+        self.views(space, None).await
+    }
+
+    /// One of them, with what completing it now would mean.
+    pub async fn initiative(&self, space: &str, id: &str) -> Result<Option<InitiativeView>> {
+        Ok(self.views(space, Some(id)).await?.pop())
+    }
+
+    async fn views(&self, space: &str, one: Option<&str>) -> Result<Vec<InitiativeView>> {
         let mut tx = self.0.begin().await?;
-        let rows = sqlx::query("SELECT * FROM initiatives WHERE space=? ORDER BY rowid")
-            .bind(space)
-            .fetch_all(&mut *tx)
-            .await?;
+        let rows = sqlx::query(
+            "SELECT * FROM initiatives WHERE space=?1 AND (?2 IS NULL OR id=?2) ORDER BY rowid",
+        )
+        .bind(space)
+        .bind(one)
+        .fetch_all(&mut *tx)
+        .await?;
         if rows.is_empty() {
             return Ok(Vec::new());
         }
         let board = Board::read(&mut tx, space).await?;
+        let words = board.words();
+        let look = board.look(&words);
         let members = members(&mut tx, space).await?;
-        let states = states(&mut tx, space, &board).await?;
         let mut views = Vec::new();
         for row in &rows {
             let id: String = row.try_get("id")?;
@@ -340,17 +353,13 @@ impl Store {
             let by: Option<String> = row.try_get("confirmed_by")?;
             let running = running(&mut tx, space, &id).await?;
             let tasks: Vec<_> = of(&board, &members, &id).collect();
-            let words = board.words();
-            let look = board.look(&words);
             let known = tasks.iter().map(|known| match look.stage(known) {
                 Stage::Open | Stage::OnItsWay => Task::Open,
                 Stage::Done => Task::Done {
                     at: known.done().expect("a done task has a time"),
                 },
                 Stage::Dropped => Task::Dropped {
-                    at: known
-                        .dropped
-                        .as_ref()
+                    at: (known.dropped.as_ref())
                         .expect("a dropped task has a time")
                         .at,
                 },
@@ -361,6 +370,13 @@ impl Store {
                 opened_again: row.try_get("opened_again")?,
                 tasks: &known.collect::<Vec<_>>(),
             });
+            let warning = match one {
+                Some(_) => {
+                    let states = states(&mut tx, space, &board).await?;
+                    Some(warning(&mut tx, &board, &members, &states, &id).await?)
+                }
+                None => None,
+            };
             views.push(InitiativeView {
                 project: row.try_get("project")?,
                 name: row.try_get("name")?,
@@ -372,7 +388,7 @@ impl Store {
                 confirmed: confirmed.zip(by),
                 tasks: tasks.iter().map(|known| known.id.clone()).collect(),
                 running,
-                warning: warning(&mut tx, &board, &members, &states, &id).await?,
+                warning,
                 id,
             });
         }

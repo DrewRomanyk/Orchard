@@ -61,6 +61,7 @@ pub enum Why {
     Owner,
     NewDesign,
     LeadChanged,
+    Dropped,
     TooLate,
     Closing,
 }
@@ -73,6 +74,7 @@ impl Why {
             Self::Owner => "You stopped it.",
             Self::NewDesign => "Stopped because a new design was approved.",
             Self::LeadChanged => "Stopped because you turned the Lead off or changed its account.",
+            Self::Dropped => "Stopped because you dropped its task.",
             Self::TooLate => "Stopped because a question was with it for 15 minutes.",
             Self::Closing => "Stopped because Orchard was closed.",
         }

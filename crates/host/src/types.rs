@@ -778,6 +778,8 @@ received! {
         newest: i64,
         /// The publication number on screen, or 0.
         publication: i64,
+        /// `Task.plan.version` on screen. The flag and the waits are approved with the design.
+        plan: i64,
         closes: Vec<SeenRequest>,
         /// The workers this stops, and the undecided results it makes outdated.
         stops: Vec<SeenWorker>,
@@ -797,6 +799,8 @@ received! {
         request_id: RequestId,
         account_id: Id,
         publication: i64,
+        /// `Task.plan.version` on screen.
+        plan: i64,
         /// The newest generation on screen, or 0.
         generation: i64,
         /// The commit it would start from, as shown.
@@ -810,6 +814,8 @@ received! {
         request_id: RequestId,
         account_id: Id,
         publication: i64,
+        /// `Task.plan.version` on screen.
+        plan: i64,
         /// The newest generation on screen, or 0.
         generation: i64,
         /// The commit it would start from, as shown.
@@ -864,7 +870,110 @@ received! {
         /// Open questions and newest saves of later phases that this discards, as shown.
         closes: Vec<SeenRequest>,
         saves: Vec<SeenSave>,
+        /// The completed initiative that this opens again. Absent if its initiative is open or it
+        /// has none.
+        opens: Option<SeenInitiative>,
         note: String,
+    }
+
+    /// An initiative exactly as it was on screen.
+    struct SeenInitiative { id: Id, version: i64, }
+
+    struct NewInitiative {
+        request_id: RequestId,
+        name: String,
+        goal: String,
+        reached_when: String,
+        /// A day such as 2027-01-30.
+        wanted_by: Option<String>,
+    }
+
+    /// All of it replaces what was there.
+    struct ChangeInitiative {
+        request_id: RequestId,
+        version: i64,
+        name: String,
+        goal: String,
+        reached_when: String,
+        wanted_by: Option<String>,
+    }
+
+    /// The owner says that it is complete. This drops the tasks in `open` and stops their workers.
+    /// Everything comes from `Initiative.warning` as it was on screen.
+    struct Complete {
+        request_id: RequestId,
+        version: i64,
+        results: Vec<Id>,
+        open: Vec<SeenTask>,
+        unchecked: Vec<SeenTask>,
+        waited_for_by: Vec<Id>,
+    }
+
+    /// `WarnedTask.taskId` and its `state`.
+    struct SeenTask { task_id: Id, state: String, }
+
+    struct OpenInitiative { request_id: RequestId, version: i64, }
+
+    /// Tasks go only into an open initiative, and only out of an open one.
+    struct MoveTask {
+        request_id: RequestId,
+        /// The initiative on screen. Absent if the task had none.
+        was: Option<Id>,
+        /// Absent for none.
+        initiative_id: Option<Id>,
+    }
+
+    /// The whole plan beside the design. It replaces what was there.
+    struct SetPlan {
+        request_id: RequestId,
+        /// `Task.plan.version` on screen.
+        version: i64,
+        /// Absent if the change ships behind no flag.
+        flag: Option<String>,
+        waits: Vec<NewWait>,
+    }
+
+    struct NewWait {
+        on: Id,
+        step: StepKind,
+        /// The name of the phase, if `step` is one.
+        phase: Option<String>,
+        until: Point,
+        why: Option<String>,
+    }
+
+    /// The owner says by hand that a point of a task is reached, or not any more.
+    struct SayPoint {
+        request_id: RequestId,
+        /// The accepted result of the task's last phase.
+        result_id: Id,
+        flag: Option<String>,
+        /// The highest `Word.number` on screen, or 0.
+        newest: i64,
+        point: Point,
+        reached: bool,
+        note: Option<String>,
+    }
+
+    /// Nothing of the task can start until it is taken up again. Its work is kept.
+    struct DropTask {
+        request_id: RequestId,
+        /// The publication number on screen, or 0.
+        publication: i64,
+        /// The accepted result of the last phase, if every phase has one.
+        result_id: Option<Id>,
+        /// The workers this stops.
+        stops: Vec<SeenWorker>,
+        waited_for_by: Vec<Id>,
+        note: Option<String>,
+    }
+
+    struct TakeUpTask {
+        request_id: RequestId,
+        publication: i64,
+        result_id: Option<Id>,
+        /// The completed initiative that this opens again, if its initiative is one.
+        opens: Option<SeenInitiative>,
     }
 
     /// Adds one accepted result to the owner's repository.

@@ -477,7 +477,7 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 34] = [
+const DOES: [(&str, &str); 43] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
@@ -518,6 +518,21 @@ const DOES: [(&str, &str); 34] = [
     ("POST /api/phases/:id/reopen", "Drew reopen x 1"),
     ("POST /api/phases/:id/branch", "Drew add_branch x 1"),
     ("POST /api/phases/:id/checks", "Drew run_checks x 1"),
+    (
+        "POST /api/projects/:id/initiatives",
+        "Drew add_initiative x 1",
+    ),
+    ("POST /api/initiatives/:id", "Drew change_initiative x 1"),
+    ("POST /api/initiatives/:id/complete", "Drew complete x 1"),
+    (
+        "POST /api/initiatives/:id/reopen",
+        "Drew open_initiative x 1",
+    ),
+    ("POST /api/tasks/:id/initiative", "Drew move_task x 1"),
+    ("POST /api/tasks/:id/waits", "Drew set_plan x 1"),
+    ("POST /api/tasks/:id/points", "Drew say_point x 1"),
+    ("POST /api/tasks/:id/drop", "Drew drop_task x 1"),
+    ("POST /api/tasks/:id/take-up", "Drew take_up x 1"),
     ("POST /api/requests/:id/answer", "Drew answer x 1"),
     ("POST /api/requests/:id/take", "Drew take x 1"),
     ("POST /api/requests/:id/ask-lead", "Drew ask_lead x 1"),
@@ -643,7 +658,12 @@ fn every_tap_says_what_it_is_compared_with() {
     for tap in taps::table() {
         let route = tap.route;
         assert!(real.remove(&route), "{route} is no tap, or is there twice");
-        assert!(!tap.compared.is_empty(), "{route} is compared with nothing");
+        // Making an initiative rests on nothing that is on screen.
+        let new = route == "POST /api/projects/:id/initiatives";
+        assert!(
+            new || !tap.compared.is_empty(),
+            "{route} is compared with nothing"
+        );
         let named = tap.compared.iter().chain(&tap.own).cloned();
         let named: BTreeSet<_> = named.chain(["requestId".to_owned()]).collect();
         assert_eq!(named, bodies[&route], "{route}");

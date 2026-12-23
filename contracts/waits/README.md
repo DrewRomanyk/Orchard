@@ -1,6 +1,6 @@
 # What a task waits for, format 1
 
-Proposal. The reasons are in [decision 009](../../docs/decisions/009-waiting.md). The [store](../../crates/store/src/waits.rs) keeps it. The Host shows it with each task, and the news at `GET /api/news`. Nobody can set it there yet.
+Proposal. The reasons are in [decision 009](../../docs/decisions/009-waiting.md). The [store](../../crates/store/src/waits.rs) keeps it. The Host shows it with each task, and the news at `GET /api/news`. The owner sets it with the taps below. The Lead has no tool for it yet.
 
 **One step of a task waits for one point of another task.** Never a task for a task. The two can be in different projects and need no initiative.
 
@@ -91,20 +91,20 @@ Each carries what was on screen, as in [decision 005](../../docs/decisions/005-j
 | `POST /api/initiatives/:id/reopen` | `version` | |
 | `POST /api/tasks/:id/initiative` | `was` | `initiativeId` |
 | `POST /api/tasks/:id/waits` | `version` | `flag` `waits` |
-| `POST /api/tasks/:id/waits/looser` | `version` `proposal` | `decision` |
-| `POST /api/tasks/:id/points` | `resultId` `flag` `words` | `point` `reached` `note` |
-| `POST /api/tasks/:id/read-again` | `revision` `designs` | `note` |
+| `POST /api/tasks/:id/waits/looser`, not there yet | `version` `proposal` | `decision` |
+| `POST /api/tasks/:id/points` | `resultId` `flag` `newest` | `point` `reached` `note` |
+| `POST /api/tasks/:id/read-again`, not there yet | `revision` `designs` | `note` |
 | `POST /api/tasks/:id/drop` | `publication` `resultId` `stops` `waitedForBy` | `note` |
 | `POST /api/tasks/:id/take-up` | `publication` `resultId` `opens` | |
 
-`open` lists each open task with everything its state consists of: approval, result, the status of each phase, the worker that runs, and what is known about its merge and flag, with how far the flag is on. So the page asks again if 10% became 50%. `unchecked` lists each task that is done and cannot be read now, with when it was last read. `stops` are the workers that the tap stops, and `opens` is a completed initiative that it opens again.
+`open` lists each open task with everything its state consists of: approval, result, the status of each phase, the worker that runs, and what is known about its merge and flag, with how far the flag is on. So the page asks again if 10% became 50%. `unchecked` lists each task that is done and cannot be read now, with when it was last read. `newest` is the highest number of a word on screen, because another answer always gets a higher one. `stops` are the workers that the tap stops, and `opens` is a completed initiative that it opens again.
 
 Four taps that exist compare more:
 
 | Tap | Also compared |
 |---|---|
-| Approve a design | `waits` `flag`, because the owner approves the whole plan |
-| Start, Continue | `waits`. What the step waits for is read again right before it starts. |
+| Approve a design | `plan`, the version of the flag and the waits, because the owner approves the whole plan |
+| Start, Continue | `plan`. What the step waits for is read again right before it starts. |
 | Reopen a phase | `opens` |
 
 When the owner agrees to a looser list, all the checks above run again, also the one for circles. Another task can have got a wait since the Lead asked.

@@ -233,14 +233,15 @@ pub fn initiative(view: &store::InitiativeView) -> Initiative {
         })
         .collect()
     };
-    let warning = &view.warning;
+    let warning = view.warning.clone();
+    let warning = warning.expect("the store works it out for a single one");
     Initiative {
         summary: initiative_line(view),
         warning: CompletionWarning {
-            results: warning.results.clone(),
+            results: warning.results,
             open: told(&warning.open),
             unchecked: told(&warning.unchecked),
-            waited_for_by: warning.waited_for_by.clone(),
+            waited_for_by: warning.waited_for_by,
         },
     }
 }
