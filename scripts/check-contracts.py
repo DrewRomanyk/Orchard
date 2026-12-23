@@ -391,6 +391,42 @@ class ContractTests(unittest.TestCase):
                     self.assertEqual(why, case.get("says", why))
                 self.assertEqual(schema.is_valid(changed), case.get("rule", False), "only a rule can refuse it")
 
+    def test_files_of_a_bundle_that_nobody_can_read(self):
+        for text, says in {"{": "cannot be read", "[]": "must be one JSON object"}.items():
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as folder:
+                (Path(folder) / "bundle.json").write_text(text)
+                self.assertIn(says, bundle_rules.problem(folder))
+
+    def test_the_values_of_a_kind(self):
+        for of, good, bad in [
+            ("text", ["a", "a" * 500], ["", " a", "a" * 501, 1]),
+            ("markdown", ["a\n\n\tb", "a" * 20_000], ["", "\n", "a" * 20_001, "a\u200b"]),
+            ("number", [0, -1.5], [float("nan"), float("inf"), "1"]),
+            ("link", ["https://a.test", "https://a.test:80/b?c=d#e"], ["https://", "https://a.test/b c"]),
+            ("image", [{"file": "a.png", "says": "A"}], [
+                {"file": "a.svg", "says": "A"}, {"file": "../a.png", "says": "A"}, {"file": "a.png"},
+                {"file": "a.png", "says": ""}, "a.png",
+            ]),
+        ]:
+            for value in good:
+                bundle_rules.check_value({"id": "x", "type": of}, value)
+            for value in bad:
+                with self.subTest(type=of, value=str(value)[:40]), self.assertRaises(bundle_rules.Misfit):
+                    bundle_rules.check_value({"id": "x", "type": of}, value)
+
+    def test_a_token_with_quotes_is_noticed_too(self):
+        example = CONTRACTS / "bundle/example"
+        desk = example / "connectors/incident-desk"
+        lines = json.loads((desk / "seen.json").read_text(encoding="utf-8"))
+        kinds = bundle_rules.load(example)[1]
+        request = json.loads((desk / "request.json").read_text(encoding="utf-8"))
+        request["token"] = token = 'made"up\\token'
+        bundle_rules.READ.validate(request)
+        bundle_rules.check_seen(request, lines, kinds)
+        for fields in ({"summary": f"It is {token}."}, {"timeline": [{"what": token}]}):
+            with self.assertRaisesRegex(bundle_rules.Misfit, "token"):
+                bundle_rules.check_seen(request, [{**lines[0], "fields": fields}, *lines[1:]], kinds)
+
     def test_what_a_connector_leaves_out(self):
         example = CONTRACTS / "bundle/example"
         desk = example / "connectors/incident-desk"
@@ -400,6 +436,7 @@ class ContractTests(unittest.TestCase):
         for name, some in {
             "one item": [*lines[1:]], "done": lines[:-1], "all": [], "nothing, but one twice": [lines[0], *lines],
             "nothing, but goes on after done": [*lines, lines[0]],
+            "done, with a line too many instead": [*lines[:-1], lines[0]],
         }.items():
             with self.subTest(left_out=name), self.assertRaises(bundle_rules.Misfit):
                 bundle_rules.check_seen(request, some, kinds)

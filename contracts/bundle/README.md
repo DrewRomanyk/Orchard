@@ -30,12 +30,12 @@ example/
 
 | Type | Value | Shown as |
 |---|---|---|
-| `text` | One text, up to 500 characters | Text |
+| `text` | One line, up to 500 characters | Text |
 | `number`, with an optional `unit` | A number | Number and unit |
 | `yes_no` | `true` or `false` | Yes or No |
 | `time` | `2026-03-02T09:14:00Z`, always in UTC | In the owner's time zone and clock |
 | `choice`, with `options` | One of the options | A small label |
-| `link` | An `https` address | A link that shows its host |
+| `link` | An `https` address, without a name before the host | A link that shows its host |
 | `markdown` | Up to 20,000 characters | Formatted text. Links and images in it stay text, as in a design. |
 | `table`, with `columns` | Up to 200 rows. A column is a text, number, yes_no, time or link. | A table |
 | `image` | `{"file": "chart.png", "says": "Errors since Monday"}`, a PNG, JPEG or WebP that the connector wrote into its working folder | The picture, served by Orchard, with these words for those who cannot see it |

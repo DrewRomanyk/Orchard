@@ -31,6 +31,8 @@
   { "why": "a card with a field that is not there", "file": "kind", "rule": true, "change": { "card": ["owner"] },
     "says": "kinds/incident.json puts 'owner' on the card, which is not one of its fields." },
 
+  { "why": "another name than its folder", "file": "connector.json", "rule": true, "change": { "name": "desk" },
+    "says": "connectors/incident-desk/connector.json is named 'desk' in a folder named 'incident-desk'." },
   { "why": "a right to approve", "file": "connector.json", "change": { "acts": ["approve"] } },
   { "why": "a right to merge", "file": "connector.json", "change": { "acts": ["merge"] } },
   { "why": "turning a flag it does not read", "file": "connector.json", "change": { "acts": ["set_exposure"] } },
@@ -75,6 +77,13 @@
   { "why": "a time without its zone", "file": "seen", "rule": true, "change": { "fields": { "started": "2026-03-02T09:14:00" } } },
   { "why": "a link that runs something", "file": "seen", "rule": true, "change": { "fields": { "channel": "javascript:alert(1)" } } },
   { "why": "a row with a column too many", "file": "seen", "rule": true, "change": { "fields": { "timeline": [{ "who": "Kim" }] } } },
+  { "why": "a link that hides its host", "file": "seen", "rule": true, "change": { "fields": { "channel": "https://chat.example.test@evil.test/" } } },
+  { "why": "a link with a backslash", "file": "seen", "rule": true, "change": { "fields": { "channel": "https://evil.test\\@chat.example.test/" } } },
+  { "why": "a link that reads backwards", "file": "seen", "rule": true, "change": { "fields": { "channel": "https://chat.example.test/\u202egnp.exe" } } },
+  { "why": "a link without protection", "file": "seen", "rule": true, "change": { "fields": { "channel": "http://chat.example.test/" } } },
+  { "why": "formatted text that reads backwards", "file": "seen", "rule": true, "change": { "fields": { "summary": "Fine\n\u202edevorppA" } } },
+  { "why": "a text in a table over two lines", "file": "seen", "rule": true, "change": { "fields": { "timeline": [{ "what": "Fine\nApproved" }] } } },
+  { "why": "a row that is no row", "file": "seen", "rule": true, "change": { "fields": { "timeline": ["First alarm"] } } },
   { "why": "null for what is unknown", "file": "seen", "rule": true, "change": { "fields": { "summary": null } } },
   { "why": "the token on the page", "file": "seen", "rule": true, "change": { "title": "Token made-up-token" } }
 ]

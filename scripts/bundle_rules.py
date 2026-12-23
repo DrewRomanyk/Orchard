@@ -10,6 +10,7 @@ bundles, a private setup can check itself with this:
     mise exec -- uv run --python 3.13.12 scripts/bundle_rules.py <folder>
 """
 import json
+import math
 import re
 import sys
 from datetime import datetime
@@ -20,6 +21,11 @@ from jsonschema import Draft202012Validator
 CONTRACTS = Path(__file__).resolve().parents[1] / "contracts"
 FORMAT = 1
 CELLS = {"text": str, "markdown": str, "choice": str, "link": str, "time": str, "yes_no": bool}
+
+
+# An address whose host is plain to see: no name before an @, no backslash, nothing hidden.
+LINK = re.compile(r"https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?([/?#][!-\[\]-~]*)?")
+PICTURE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}\.(png|jpg|webp)")
 
 
 class Misfit(Exception):
@@ -35,6 +41,7 @@ BUNDLE, KIND, CONNECTOR, READ, SEEN = (
 )
 PACK, WORKFLOW = schema("pack/pack.schema.json"), schema("pack/workflow.schema.json")
 EXTENSION = schema("extension/extension.schema.json")
+ONE_LINE = re.compile(SEEN.schema["$defs"]["text"]["pattern"])
 
 
 def manifest(folder, path, fits):
@@ -129,6 +136,18 @@ def problem(folder):
     return None
 
 
+def is_line(text, most):
+    return isinstance(text, str) and len(text) <= most and bool(ONE_LINE.search(text))
+
+
+def is_markdown(text):
+    """The same characters as in one line, and line breaks and tabs."""
+    lines = re.split(r"[\n\t]", text)
+    return bool(text.strip()) and len(text) <= 20_000 and all(
+        ONE_LINE.search(f"|{line}|") for line in lines
+    )
+
+
 def is_time(text):
     if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", text, re.ASCII):
         return False
@@ -142,26 +161,28 @@ def check_value(field, value):
     """One value against the type its field has."""
     of, place = field["type"], field["id"]
     if of == "number":
-        fits = isinstance(value, (int, float)) and not isinstance(value, bool)
+        fits = type(value) in (int, float) and math.isfinite(value)
     elif of == "table":
         fits = isinstance(value, list) and len(value) <= 200
         columns = {column["id"]: column for column in field["columns"]}
         for row in value if fits else []:
             check_fields(columns, row)
     elif of == "image":
-        fits = isinstance(value, dict) and value.keys() == {"file", "says"} and all(
-            isinstance(part, str) and part for part in value.values()
-        ) and "/" not in value["file"] and value["file"].endswith((".png", ".jpg", ".webp"))
+        fits = isinstance(value, dict) and value.keys() == {"file", "says"} and (
+            is_line(value["file"], 105) and bool(PICTURE.fullmatch(value["file"]))
+        ) and is_line(value["says"], 300)
     else:
         fits = type(value) is CELLS[of]
     if fits and of == "choice":
         fits = value in field["options"]
     if fits and of == "link":
-        fits = value.startswith("https://") and len(value) <= 2000
+        fits = bool(LINK.fullmatch(value)) and len(value) <= 2000
     if fits and of == "time":
         fits = is_time(value)
-    if fits and of in ("text", "markdown"):
-        fits = 0 < len(value) <= (500 if of == "text" else 20_000)
+    if fits and of == "text":
+        fits = is_line(value, 500)
+    if fits and of == "markdown":
+        fits = is_markdown(value)
     if not fits:
         raise Misfit(f"{place!r} is no {of}.")
 
@@ -175,13 +196,22 @@ def check_fields(known, found):
         check_value(known[name], value)
 
 
+def holds(found, token):
+    """Looks at the texts themselves. Written as JSON, a quote in the token would look different."""
+    if isinstance(found, dict):
+        return any(holds(part, token) for pair in found.items() for part in pair)
+    if isinstance(found, list):
+        return any(holds(part, token) for part in found)
+    return isinstance(found, str) and token in found
+
+
 def check_seen(request, lines, kinds):
     """What a connector printed for one request. It gives all its answers or none."""
     kind_of = {item["name"]: kinds[item["kind"]] for item in request["items"]}
     if not lines or lines[-1] != {"done": True}:
         raise Misfit("It did not say that it is done.")
     for line in lines[:-1]:
-        if request.get("token") and request["token"] in json.dumps(line, ensure_ascii=False):
+        if "token" in request and holds(line, request["token"]):
             raise Misfit("A line holds the token.")
         if not SEEN.is_valid(line) or "done" in line:
             raise Misfit("A line does not fit.")

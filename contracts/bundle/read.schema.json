@@ -11,6 +11,7 @@
       "description": "What the token command printed. There only if the connector names one.",
       "type": "string",
       "minLength": 8,
+      "pattern": "^[!-~]+$",
       "maxLength": 16384
     },
     "items": {
