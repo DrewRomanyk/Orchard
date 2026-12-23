@@ -45,6 +45,8 @@ Open the link it prints. The link works once. A made-up project fills with work 
 
 Chrome offers to install the page at the right end of the address bar. Orchard then has an icon and a window of its own, without tabs, and the icon counts what needs you. Orchard itself still has to run. To be rid of the app, choose Uninstall in its window's menu.
 
+Turn on notifications in Settings if you want to hear of new things that need you while you do something else. They come only as long as a window or tab with Orchard is open. If the first one does not show up, your computer holds them back: on a Mac, look for Chrome and Orchard under Notifications in System Settings.
+
 If Orchard runs on another computer, forward its port and open the link that the terminal there prints:
 
 ```sh
