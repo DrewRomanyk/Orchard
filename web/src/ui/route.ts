@@ -1,10 +1,12 @@
 import { useSyncExternalStore } from "react";
 
-// Addresses live after the "#", so the Host only has to serve one page.
+// Addresses live after the "#", so the Host only has to serve one page. routes.tsx says what each one opens.
 
-export interface Route {
+export interface Place {
+  /** As it stands in the address bar. */
+  hash: string;
   path: string[];
-  params: URLSearchParams;
+  query: URLSearchParams;
 }
 
 export type Params = Record<string, string | number | undefined>;
@@ -13,11 +15,17 @@ export function href(path: string[], params: Params = {}): string {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) if (value !== undefined) query.set(key, String(value));
   const tail = query.toString();
-  return "#/" + path.map(encodeURIComponent).join("/") + (tail ? "?" + tail : "");
+  return "#/" + path.map(encodeURIComponent).join("/") + (tail && "?" + tail);
 }
 
-export function parse(hash: string): Route {
-  const [path = "", query = ""] = hash.replace(/^#\/?/, "").split("?", 2);
+export const NEEDS_YOU = href(["needs-you"]);
+
+/** The page of what needs the owner is also at the addresses it had before. */
+const same = (hash: string) => (["", "#/", "#/inbox"].includes(hash) ? NEEDS_YOU : hash);
+
+/** Also reads an address typed by hand, in which a "%" may stand for nothing. */
+export function parse(hash: string): Place {
+  const [path = "", ...query] = hash.slice(1).split("?");
   const parts = path.split("/").filter(Boolean).map((part) => {
     try {
       return decodeURIComponent(part);
@@ -25,35 +33,14 @@ export function parse(hash: string): Route {
       return part;
     }
   });
-  return { path: parts, params: new URLSearchParams(query) };
+  return { hash, path: parts, query: new URLSearchParams(query.join("?")) };
 }
 
-const listeners = new Set<() => void>();
-let current = { hash: "", route: parse("") };
-
-function snapshot(): Route {
-  if (current.hash !== location.hash) current = { hash: location.hash, route: parse(location.hash) };
-  return current.route;
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  addEventListener("popstate", listener);
-  addEventListener("hashchange", listener);
-  return () => {
-    listeners.delete(listener);
-    removeEventListener("popstate", listener);
-    removeEventListener("hashchange", listener);
-  };
-}
-
-export const useRoute = () => useSyncExternalStore(subscribe, snapshot);
-
-/** What one step in the browser's history remembers. */
-interface Step {
+/** What one entry of the browser's history remembers. It also survives loading the page again. */
+interface Entry {
   key: string;
   /** The address before this one. */
-  from: string;
+  from?: string;
   /** A step that Back should undo, such as opening the inspector on a phone. */
   opened?: boolean;
 }
@@ -66,42 +53,69 @@ interface Spot {
 }
 
 const spots = new Map<string, Spot>();
-let step: Step | undefined;
+const listeners = new Set<() => void>();
+let place = parse("");
+let entry: Entry = { key: "" };
 let link: HTMLAnchorElement | undefined;
 let goal: Spot | undefined;
 
-const clean = (hash: string) => (hash === "" ? "#/" : hash);
-const newStep = (more: Partial<Step> = {}): Step => ({ key: crypto.randomUUID(), from: clean(current.hash), ...more });
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+};
+
+/** Where the owner is. It changes with every step, so each step draws the page that belongs to it. */
+export const usePlace = (): Place => useSyncExternalStore(subscribe, () => place);
+
+function arrive(): void {
+  place = parse(location.hash);
+  for (const listener of listeners) listener();
+}
 
 function leave(): void {
-  if (!step) return;
-  const href = link?.isConnected ? link.getAttribute("href") : null;
-  spots.set(step.key, { y: scrollY, ...(href ? { link: href, top: link!.getBoundingClientRect().top } : {}) });
+  const to = link?.isConnected ? link.getAttribute("href") : null;
+  spots.set(entry.key, { y: scrollY, ...(to ? { link: to, top: link!.getBoundingClientRect().top } : {}) });
   link = undefined;
 }
 
-/** Remembers places in lists. Call it once, before the page is drawn. */
-export function follow(): void {
+/** A one-time code in the address is taken out before anything else can see it. */
+function takeCode(): string | undefined {
+  const code = /^#code=(.+)$/.exec(location.hash)?.[1];
+  if (code === undefined) return undefined;
+  history.replaceState(entry, "", location.pathname);
+  try {
+    return decodeURIComponent(code);
+  } catch {
+    return code;
+  }
+}
+
+/** Reads the first address and answers with the code in it. `later` gets one that is opened while the page is there. */
+export function openAddress(later: (code: string) => void): string | undefined {
   history.scrollRestoration = "manual";
-  snapshot();
-  step = (history.state as Step | null) ?? newStep();
-  history.replaceState(step, "");
+  const known = () => (history.state as Entry | null)?.key ? history.state as Entry : undefined;
+  entry = known() ?? { key: crypto.randomUUID() };
+  // Orchard has no use for a query before the "#", so nothing can take it for part of the address.
+  history.replaceState(entry, "", location.pathname + location.hash);
+  const first = takeCode();
+  arrive();
   addEventListener("click", (event) => {
     link = (event.target as Element | null)?.closest<HTMLAnchorElement>("a[href]") ?? undefined;
   }, true);
   addEventListener("popstate", () => {
     leave();
-    const known = history.state as Step | null;
-    if (known?.key) {
-      step = known;
-      goal = spots.get(known.key);
-    } else {
-      step = newStep();
-      history.replaceState(step, "");
-      goal = undefined;
-      scrollTo(0, 0);
-    }
+    const old = known();
+    entry = old ?? { key: crypto.randomUUID(), from: place.hash };
+    if (!old) history.replaceState(entry, "");
+    goal = old && spots.get(old.key);
+    const code = takeCode();
+    const { path } = place;
+    // Back to a page that was left before it was loaded again also starts at the top.
+    if (!goal && (!old || parse(location.hash).path.join("/") !== path.join("/"))) scrollTo(0, 0);
+    arrive();
+    if (code) later(code);
   });
+  return first;
 }
 
 /** After Back, puts the page where it was once it has loaded, unless the owner is already doing something. */
@@ -111,9 +125,10 @@ export function returnToSpot(): (() => void) | undefined {
   if (!spot) return undefined;
   const until = Date.now() + 3000;
   let frame = 0;
+  const signs = ["wheel", "pointerdown", "keydown"];
   const stop = () => {
     cancelAnimationFrame(frame);
-    for (const what of ["wheel", "pointerdown", "keydown"]) removeEventListener(what, stop, true);
+    for (const sign of signs) removeEventListener(sign, stop, true);
   };
   const look = () => {
     if (document.querySelector("#main [aria-busy=true]") && Date.now() < until) {
@@ -127,45 +142,33 @@ export function returnToSpot(): (() => void) | undefined {
     scrollBy(0, row.getBoundingClientRect().top - spot.top!);
     row.focus({ preventScroll: true });
   };
-  for (const what of ["wheel", "pointerdown", "keydown"]) addEventListener(what, stop, true);
-  frame = requestAnimationFrame(look);
+  for (const sign of signs) addEventListener(sign, stop, true);
+  look();
   return stop;
 }
 
 /** `opened` marks a step that Back should undo. */
-export function go(to: string, how: { replace?: boolean; opened?: boolean } = {}): void {
-  if (how.replace) {
-    step = { ...(step ?? newStep()), ...(how.opened === undefined ? {} : { opened: how.opened }) };
-    history.replaceState(step, "", to);
+export function go(to: string, { replace = false, opened }: { replace?: boolean; opened?: boolean } = {}): void {
+  if (replace) {
+    entry = { ...entry, ...(opened === undefined ? {} : { opened }) };
+    history.replaceState(entry, "", to);
   } else {
     leave();
-    step = newStep(how.opened ? { opened: true } : {});
-    history.pushState(step, "", to);
-    if (!how.opened) scrollTo(0, 0);
+    entry = { key: crypto.randomUUID(), from: place.hash, ...(opened ? { opened } : {}) };
+    history.pushState(entry, "", to);
+    if (!opened) scrollTo(0, 0);
   }
-  for (const listener of listeners) listener();
+  arrive();
 }
 
 /** Undoes an opening step, or goes to `otherwise` if this page was reached by a link. */
 export function back(otherwise: string): void {
-  if (step?.opened) history.back();
+  if (entry.opened) history.back();
   else go(otherwise, { replace: true });
 }
 
 /** Goes back if the owner came from there, so that their place is kept. */
 export function returnTo(to: string): void {
-  if (step?.from === clean(to)) history.back();
+  if (entry.from !== undefined && same(entry.from) === same(to)) history.back();
   else go(to);
-}
-
-/** A one-time code in the address is taken out before anything else can see it. */
-export function takeCode(): string | undefined {
-  const code = /^#code=(.+)$/.exec(location.hash)?.[1];
-  if (code === undefined) return undefined;
-  history.replaceState(null, "", location.pathname + location.search);
-  try {
-    return decodeURIComponent(code);
-  } catch {
-    return code;
-  }
 }

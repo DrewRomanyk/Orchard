@@ -1,10 +1,17 @@
+#[cfg(test)]
+mod cases;
 pub mod delivery;
 pub mod document;
 pub mod handoff;
+pub mod initiative;
 pub mod lead;
 pub mod phase;
+pub mod point;
 pub mod question;
+#[cfg(test)]
+mod random;
 pub mod stack;
+pub mod wait;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Subscription {

@@ -1,0 +1,6 @@
+{
+  "name": "Export times",
+  "goal": "Times can leave Tide and be used elsewhere.",
+  "reachedWhen": "Somebody opens a month in a spreadsheet and prints it on one page.",
+  "wantedBy": "2027-01-30"
+}
