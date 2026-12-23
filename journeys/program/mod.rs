@@ -266,15 +266,21 @@ impl Orchard {
         if packs.is_dir() {
             own.extend(["--packs".as_ref(), packs.as_os_str()]);
         }
-        Self::serve(&own, point)
+        Self::serve(
+            &own,
+            point,
+            Some(place.path("tools")).filter(|own| own.is_dir()),
+        )
     }
 
     /// A made-up project in a folder of its own, for a first look.
     pub fn demo() -> Self {
-        Self::serve(&["--demo".as_ref()], None)
+        Self::serve(&["--demo".as_ref()], None, None)
     }
 
-    fn serve(more: &[&OsStr], point: Option<&str>) -> Self {
+    /// `tools` is a folder with made-up agent tools, if a case wrote any.
+    fn serve(more: &[&OsStr], point: Option<&str>, tools: Option<PathBuf>) -> Self {
+        let tools = tools.map_or(String::new(), |own| format!("{}:", own.display()));
         let mut command = Command::new(env!("CARGO_BIN_EXE_orchard"));
         command
             .args(["serve", "--port", "0", "--print-link", "--web", "/nowhere"])
@@ -286,7 +292,7 @@ impl Orchard {
                     .iter()
                     .filter_map(|name| Some((name, env::var_os(name)?))),
             )
-            .env("PATH", path())
+            .env("PATH", tools + &path())
             .env("USER", "Drew")
             .stdin(Stdio::null())
             .stdout(Stdio::piped());

@@ -43,7 +43,7 @@ use crate::{
     desk::Reply,
     types::{Changed, Problem, Refusal},
 };
-use accounts::Tools;
+use accounts::{Ask, Tools};
 use places::Places;
 
 /// One Host works for one owner, who has one space.
@@ -52,6 +52,10 @@ const SPACE: &str = "home";
 /// How often to look for questions a Lead had too long and branches the owner's repository does
 /// not have.
 const TICK: Duration = Duration::from_secs(5);
+
+/// How long an owner waits for a tool to say whether it is ready. The page gives up after 40
+/// seconds without an answer.
+const PATIENCE: Duration = Duration::from_secs(30);
 
 pub struct Options {
     /// Orchard's data folder, as a real path that this process holds alone.
@@ -210,7 +214,7 @@ impl Orchard {
         let cursor = self.store.changes(SPACE, None).await?.cursor;
         self.spawn(|orchard| orchard.tell(cursor));
         self.spawn(Self::look_after);
-        self.spawn(|orchard| async move { orchard.ask_tools().await });
+        self.ask_tools(Ask::Often);
         for project in self.store.projects(SPACE).await? {
             self.check(&project.id);
         }
@@ -298,6 +302,7 @@ impl Orchard {
         let mut giving: Option<JoinHandle<()>> = None;
         loop {
             self.stop_overdue_leads().await;
+            self.ask_tools(Ask::Due);
             if round.is_multiple_of(12) {
                 if giving.as_ref().is_none_or(JoinHandle::is_finished) {
                     let give = |orchard: Self| async move { orchard.give_all_accepted().await };
@@ -318,12 +323,39 @@ impl Orchard {
         }
     }
 
-    async fn ask_tools(&self) {
-        let orchard = self.clone();
+    /// Pages hear about new answers.
+    fn ask_tools(&self, when: Ask) {
+        for id in self.tools.to_ask(when) {
+            self.spawn(|orchard| async move {
+                if let Err(refusal) = orchard.ask_tool_now(id, when).await {
+                    eprintln!("{id} could not be asked: {}", refusal.message);
+                }
+            });
+        }
+    }
+
+    async fn ask_tool_now(&self, id: &str, when: Ask) -> Reply<()> {
+        let (orchard, id, at) = (self.clone(), id.to_owned(), self.store.now().await?);
         // Whether an account can be used is not in the store.
-        if blocking(move || orchard.tools.ask()).await.unwrap_or(false) {
+        if blocking(move || orchard.tools.ask(&id, when, &at)).await? {
             self.everything_changed();
         }
+        Ok(())
+    }
+
+    /// Before a worker starts on an older good answer, the tool has to say it again. This can take
+    /// long, so call it before any lock.
+    async fn ask_if_unsure(&self, id: &str) -> Reply<()> {
+        if self.tools.is_unsure(id) {
+            self.ask_in_time(id).await?;
+        }
+        Ok(())
+    }
+
+    /// Waits for the answer, but not longer than a page does. A later one still counts.
+    async fn ask_in_time(&self, id: &str) -> Reply<()> {
+        let ask = self.ask_tool_now(id, Ask::Now);
+        tokio::time::timeout(PATIENCE, ask).await.unwrap_or(Ok(()))
     }
 
     async fn account(&self, id: &str) -> Reply<AccountView> {

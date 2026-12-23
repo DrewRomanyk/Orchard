@@ -477,7 +477,7 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 31] = [
+const DOES: [(&str, &str); 32] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
@@ -515,6 +515,7 @@ const DOES: [(&str, &str); 31] = [
     ("POST /api/requests/:id/answer", "Drew answer x 1"),
     ("POST /api/requests/:id/take", "Drew take x 1"),
     ("POST /api/requests/:id/ask-lead", "Drew ask_lead x 1"),
+    ("POST /api/accounts/:id/ask", "Drew ask_tool x 1"),
 ];
 
 /// Each route of the contract, its whole address and what it says about it.
@@ -634,7 +635,9 @@ fn every_tap_says_what_it_is_compared_with() {
     for tap in taps::table() {
         let route = tap.route;
         assert!(real.remove(&route), "{route} is no tap, or is there twice");
-        assert!(!tap.compared.is_empty(), "{route} is compared with nothing");
+        // Asking a tool whether it is ready changes nothing.
+        let changes = route != "POST /api/accounts/:id/ask";
+        assert_eq!(!tap.compared.is_empty(), changes, "{route}");
         let named = tap.compared.iter().chain(&tap.own).cloned();
         let named: BTreeSet<_> = named.chain(["requestId".to_owned()]).collect();
         assert_eq!(named, bodies[&route], "{route}");

@@ -1,29 +1,68 @@
 //! The tools Orchard can run work with, and what the owner is told about each.
 
 use std::{
-    collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError},
     time::{Duration, Instant},
 };
 
 use orchard_core::{AccountKind as Plan, Budget as Spending, RoutePolicy};
-use orchard_runner::{Adapter, Antigravity, Claude, Codex, StandIn};
+use orchard_runner::{Adapter, Antigravity, Claude, Codex, StandIn, WhyNot};
 use orchard_store::{AccountView, Reach};
 
-use super::show;
-use crate::types::{Account, AccountKind, Starts};
+use super::{sentence, show};
+use crate::types::{Account, AccountKind, KeptAnswer, Starts};
 
 /// Tools change rarely, and asking one takes up to half a minute.
 const FRESH: Duration = Duration::from_secs(60);
+
+/// How long Orchard waits before it asks a tool again that said nothing definite: after the first
+/// time, the second and so on. The last one stays.
+const AGAIN: [Duration; 4] = [
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+    Duration::from_secs(300),
+];
 
 pub const STAND_IN: &str = "stand-in";
 
 pub struct Tools {
     known: Vec<Tool>,
-    /// Why a tool cannot be used. `None` if it can. A tool that is missing was not asked yet.
-    answers: Mutex<HashMap<&'static str, Option<String>>>,
-    asked: Mutex<Option<Instant>>,
+}
+
+/// When a tool is asked about itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    /// Unless it was asked a moment ago.
+    Often,
+    /// If it said nothing definite the last time, and it is time to ask again.
+    Due,
+    /// In any case. If somebody else is asking it already, that answer will do.
+    Now,
+}
+
+/// What a tool said about itself.
+#[derive(Clone, Default)]
+struct Known {
+    /// A bad one goes as soon as the tool says nothing definite. A good one stays.
+    definite: Option<Definite>,
+    /// The tool was asked again since then, and was only slow or failed.
+    miss: Option<Miss>,
+    asked: Option<Instant>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct Definite {
+    /// `None` if it can be used.
+    why_not: Option<String>,
+    at: String,
+}
+
+#[derive(Clone)]
+struct Miss {
+    why: String,
+    in_a_row: usize,
 }
 
 struct Tool {
@@ -33,6 +72,9 @@ struct Tool {
     reach: &'static str,
     pays: &'static str,
     how: How,
+    /// Held while the tool is asked, so that never happens twice at a time.
+    asking: Mutex<()>,
+    answer: Mutex<Known>,
 }
 
 enum How {
@@ -76,6 +118,8 @@ impl Tools {
                 reach: CODEX,
                 pays: "Your ChatGPT plan, within its limits.",
                 how: installed("codex", Arc::new(Codex::installed(path))),
+                asking: Mutex::default(),
+                answer: Mutex::default(),
             },
             Tool {
                 id: "antigravity",
@@ -84,6 +128,8 @@ impl Tools {
                 reach: ANTIGRAVITY,
                 pays: "Your Google plan, within its limits. Extra credits stay off.",
                 how: installed("agy", Arc::new(Antigravity::installed(path))),
+                asking: Mutex::default(),
+                answer: Mutex::default(),
             },
             Tool {
                 id: "claude",
@@ -92,6 +138,8 @@ impl Tools {
                 reach: CLAUDE,
                 pays: "Your Claude plan, within its limits. It never starts by itself.",
                 how: installed("claude", Arc::new(Claude::installed(path))),
+                asking: Mutex::default(),
+                answer: Mutex::default(),
             },
         ];
         known.extend(stand_in.map(|(program, scripts)| Tool::stand_in(program, scripts)));
@@ -99,11 +147,7 @@ impl Tools {
     }
 
     fn with(known: Vec<Tool>) -> Self {
-        Self {
-            known,
-            answers: Mutex::default(),
-            asked: Mutex::default(),
-        }
+        Self { known }
     }
 
     /// Every tool to register: ID, name, plan and whether it may start by itself at first.
@@ -114,45 +158,53 @@ impl Tools {
         known.map(|tool| (tool.id, tool.name, tool.kind, tool.kind != Plan::Claude))
     }
 
-    /// Asks every tool about itself, unless that was done a moment ago. Makes no model call.
-    /// Returns whether an answer changed. Blocks.
-    pub fn ask(&self) -> bool {
-        {
-            let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
-            if asked.is_some_and(|at| at.elapsed() < FRESH) {
-                return false;
-            }
-            *asked = Some(Instant::now());
-        }
-        let answers: Vec<_> = std::thread::scope(|scope| {
-            let asking: Vec<_> = (self.known.iter())
-                .map(|tool| scope.spawn(|| (tool.id, tool.why_not())))
-                .collect();
-            let answers = asking.into_iter().filter_map(|asking| asking.join().ok());
-            answers.collect()
-        });
-        let mut known = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut news = false;
-        for (id, answer) in answers {
-            news |= known.get(id) != Some(&answer);
-            known.insert(id, answer);
-        }
-        news
+    /// The tools that have to be asked now. Asking one can take long and says nothing about the
+    /// others, so each is asked for itself.
+    pub fn to_ask(&self, when: Ask) -> Vec<&'static str> {
+        let known = self.known.iter().filter(|tool| tool.is_asked(when, None));
+        known.map(|tool| tool.id).collect()
     }
 
-    /// Why this account cannot be used now, in plain words.
+    /// Asks one tool about itself. Makes no model call. Returns whether the page has to hear about
+    /// the answer. `at` is this moment. Blocks.
+    pub fn ask(&self, id: &str, when: Ask, at: &str) -> bool {
+        self.find(id).is_some_and(|tool| tool.ask(when, at))
+    }
+
+    /// Why this account cannot be used now, in plain words. A good answer counts until there is
+    /// another definite one, because a tool can be slow for a moment.
     pub fn why_not(&self, id: &str) -> Option<String> {
-        let Some(tool) = self.find(id) else {
-            return Some("This Orchard was started without it.".into());
-        };
-        // It is part of this program, so there is nothing to ask.
-        if matches!(tool.how, How::Script { .. }) {
-            return None;
-        }
-        let answers = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
-        match answers.get(id) {
-            Some(answer) => answer.clone(),
-            None => Some("Orchard is still asking this tool whether it is ready.".into()),
+        self.known(id, |known| match (&known.definite, &known.miss) {
+            (Some(definite), _) => definite.why_not.clone(),
+            (None, Some(miss)) => Some(format!("{}. Orchard asks again by itself.", miss.why)),
+            (None, None) => Some("Orchard is still asking this tool whether it is ready.".into()),
+        })
+    }
+
+    /// Why no worker can start on this account now. An older good answer is not enough for that.
+    pub fn why_not_start(&self, id: &str) -> Option<String> {
+        let missed = self.known(id, |known| {
+            let why = &known.miss.as_ref()?.why;
+            Some(format!("{why}. That can pass, so try again."))
+        });
+        missed.or_else(|| self.why_not(id))
+    }
+
+    /// Whether the tool said nothing definite the last time.
+    pub fn is_unsure(&self, id: &str) -> bool {
+        self.find(id)
+            .is_some_and(|tool| lock(&tool.answer).miss.is_some())
+    }
+
+    fn known(&self, id: &str, why: impl FnOnce(&Known) -> Option<String>) -> Option<String> {
+        match self.find(id) {
+            None => Some("This Orchard was started without it.".into()),
+            // It is part of this program, so there is nothing to ask.
+            Some(Tool {
+                how: How::Script { .. },
+                ..
+            }) => None,
+            Some(tool) => why(&lock(&tool.answer)),
         }
     }
 
@@ -231,7 +283,53 @@ impl Tools {
                 Starts::Ask
             },
             why,
+            kept: tool.and_then(|tool| lock(&tool.answer).kept()),
         }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Known {
+    fn after(self, found: Option<WhyNot>, at: &str) -> Self {
+        let asked = Some(Instant::now());
+        match found {
+            Some(why) if why.passing => Self {
+                definite: self.definite.filter(|known| known.why_not.is_none()),
+                miss: Some(Miss {
+                    why: why.text,
+                    in_a_row: self.miss.map_or(1, |miss| miss.in_a_row + 1),
+                }),
+                asked,
+            },
+            why_not => Self {
+                definite: Some(Definite {
+                    why_not: why_not.map(|why| sentence(&why.text)),
+                    at: at.into(),
+                }),
+                miss: None,
+                asked,
+            },
+        }
+    }
+
+    fn kept(&self) -> Option<KeptAnswer> {
+        let (definite, miss) = (self.definite.as_ref()?, self.miss.as_ref()?);
+        Some(KeptAnswer {
+            at: definite.at.clone(),
+            why: sentence(&miss.why),
+        })
+    }
+
+    /// What the page shows of it. The time of an answer that still holds is not news.
+    fn shown(&self) -> impl PartialEq + use<> {
+        let definite = self.definite.as_ref();
+        (
+            definite.map(|known| known.why_not.clone()),
+            self.miss.as_ref().map(|miss| miss.why.clone()),
+        )
     }
 }
 
@@ -247,21 +345,64 @@ impl Tool {
                 program: program.into(),
                 scripts: scripts.into(),
             },
+            asking: Mutex::default(),
+            answer: Mutex::default(),
         }
     }
 
-    fn why_not(&self) -> Option<String> {
-        match &self.how {
-            How::Installed(adapter) => adapter.available().why_not,
-            How::Missing => Some(format!("{} is not installed.", self.name)),
-            How::Script { .. } => None,
+    /// `called` is when somebody wanted to know it now.
+    fn is_asked(&self, when: Ask, called: Option<Instant>) -> bool {
+        if matches!(self.how, How::Script { .. }) {
+            return false;
         }
+        let known = lock(&self.answer);
+        let Some(asked) = known.asked else {
+            return true;
+        };
+        match when {
+            Ask::Often => asked.elapsed() >= FRESH,
+            Ask::Due => known.miss.as_ref().is_some_and(|miss| {
+                let wait = AGAIN[miss.in_a_row.min(AGAIN.len()) - 1];
+                asked.elapsed() >= wait
+            }),
+            Ask::Now => called.is_none_or(|called| asked < called),
+        }
+    }
+
+    fn ask(&self, when: Ask, at: &str) -> bool {
+        let called = Instant::now();
+        let _asking = if when == Ask::Now {
+            lock(&self.asking)
+        } else {
+            match self.asking.try_lock() {
+                Ok(asking) => asking,
+                Err(TryLockError::Poisoned(asking)) => asking.into_inner(),
+                Err(TryLockError::WouldBlock) => return false,
+            }
+        };
+        if !self.is_asked(when, Some(called)) {
+            return false;
+        }
+        let found = match &self.how {
+            How::Installed(adapter) => adapter.available().why_not,
+            How::Missing => Some(WhyNot {
+                text: format!("{} is not installed", self.name),
+                passing: false,
+            }),
+            How::Script { .. } => None,
+        };
+        let mut known = lock(&self.answer);
+        let was = known.shown();
+        *known = std::mem::take(&mut *known).after(found, at);
+        known.shown() != was
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const AT: &str = "2026-12-23T10:03:00.000Z";
 
     #[test]
     fn the_stand_in_exists_only_when_asked_for() {
@@ -286,8 +427,131 @@ mod tests {
     fn a_tool_that_is_missing_says_so_once_it_was_asked() {
         let tools = Tools::new("/nowhere", None);
         assert!(tools.why_not("codex").unwrap().contains("still asking"));
-        assert!(tools.ask());
-        assert!(!tools.ask(), "a moment ago");
+        assert!(tools.ask("codex", Ask::Often, AT));
+        assert!(!tools.ask("codex", Ask::Often, AT), "a moment ago");
         assert!(!tools.why_not("codex").unwrap().contains("still asking"));
+    }
+
+    /// Says what it is told to, and counts how many ask at a time.
+    #[derive(Default)]
+    struct Told {
+        says: Mutex<Option<WhyNot>>,
+        asked: Mutex<(usize, usize)>,
+    }
+
+    impl Adapter for Told {
+        fn kind(&self) -> orchard_runner::Kind {
+            orchard_runner::Kind::Codex
+        }
+        fn available(&self) -> orchard_runner::Availability {
+            lock(&self.asked).0 += 1;
+            let alone = lock(&self.asked).1 == 0;
+            assert!(alone, "two asked it at a time");
+            lock(&self.asked).1 += 1;
+            std::thread::sleep(Duration::from_millis(50));
+            lock(&self.asked).1 -= 1;
+            orchard_runner::Availability {
+                version: None,
+                why_not: lock(&self.says).clone(),
+            }
+        }
+        fn prepare(
+            &self,
+            _: &orchard_runner::Assignment,
+        ) -> orchard_runner::Result<orchard_runner::Launch> {
+            unreachable!()
+        }
+        fn reader(&self) -> Box<dyn orchard_runner::Reader> {
+            unreachable!()
+        }
+    }
+
+    fn told() -> (Tools, Arc<Told>) {
+        let told = Arc::new(Told::default());
+        let mut tools = Tools::new("/nowhere", None);
+        tools.known.truncate(1);
+        tools.known[0].how = How::Installed(told.clone());
+        (tools, told)
+    }
+
+    fn says(told: &Told, text: &str, passing: bool) {
+        *lock(&told.says) = Some(WhyNot {
+            text: text.into(),
+            passing,
+        });
+    }
+
+    /// As if the last answer was this long ago.
+    fn wait(tools: &Tools, time: Duration) {
+        let mut known = lock(&tools.known[0].answer);
+        known.asked = known.asked.map(|at| at.checked_sub(time).unwrap());
+    }
+
+    #[test]
+    fn a_good_answer_stays_until_the_tool_says_another_definite_one() {
+        let (tools, tool) = told();
+        assert!(tools.ask("codex", Ask::Now, AT));
+        says(&tool, "It is slow", true);
+        assert!(tools.ask("codex", Ask::Now, "later"));
+        assert_eq!(tools.why_not("codex"), None);
+        let kept = lock(&tools.known[0].answer).kept().unwrap();
+        assert_eq!((&*kept.at, &*kept.why), (AT, "It is slow."));
+        let start = tools.why_not_start("codex").unwrap();
+        assert_eq!(start, "It is slow. That can pass, so try again.");
+        assert!(!tools.ask("codex", Ask::Now, "later"), "the page knows it");
+
+        says(&tool, "It is signed out", false);
+        assert!(tools.ask("codex", Ask::Now, "later"));
+        assert_eq!(tools.why_not("codex").unwrap(), "It is signed out.");
+        assert_eq!(tools.why_not_start("codex").unwrap(), "It is signed out.");
+        says(&tool, "It is slow", true);
+        assert!(tools.ask("codex", Ask::Now, "later"));
+        let why = "It is slow. Orchard asks again by itself.";
+        assert_eq!(tools.why_not("codex").unwrap(), why);
+        *lock(&tool.says) = None;
+        assert!(tools.ask("codex", Ask::Now, "later"));
+        assert_eq!(tools.why_not_start("codex"), None);
+        assert_eq!(lock(&tools.known[0].answer).kept(), None);
+    }
+
+    #[test]
+    fn a_tool_that_said_nothing_definite_is_asked_again_soon_and_then_less_often() {
+        let (tools, tool) = told();
+        says(&tool, "It is slow", true);
+        let mut last = Duration::ZERO;
+        tools.ask("codex", Ask::Often, AT);
+        for time in [10, 30, 60, 300, 300].map(Duration::from_secs) {
+            assert!(time >= last);
+            last = time;
+            wait(&tools, time - Duration::from_secs(5));
+            assert!(tools.to_ask(Ask::Due).is_empty(), "{time:?}");
+            wait(&tools, Duration::from_secs(5));
+            assert_eq!(tools.to_ask(Ask::Due), ["codex"], "{time:?}");
+            tools.ask("codex", Ask::Due, AT);
+        }
+        for (why, passing) in [(None, false), (Some("It is signed out"), true)] {
+            *lock(&tool.says) = why.map(|why: &str| WhyNot {
+                text: why.into(),
+                passing: !passing,
+            });
+            tools.ask("codex", Ask::Now, AT);
+            wait(&tools, Duration::from_secs(3000));
+            assert!(tools.to_ask(Ask::Due).is_empty(), "{why:?} is definite");
+        }
+    }
+
+    #[test]
+    fn nobody_asks_a_tool_twice_at_a_time() {
+        let (tools, tool) = told();
+        std::thread::scope(|scope| {
+            for when in [Ask::Now, Ask::Often, Ask::Now, Ask::Due, Ask::Now] {
+                let tools = &tools;
+                scope.spawn(move || tools.ask("codex", when, AT));
+            }
+        });
+        // All of them came before the first answer, so that one did for everybody.
+        assert_eq!(lock(&tool.asked).0, 1);
+        tools.ask("codex", Ask::Now, AT);
+        assert_eq!(lock(&tool.asked).0, 2);
     }
 }

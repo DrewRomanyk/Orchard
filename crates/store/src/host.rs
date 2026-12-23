@@ -214,6 +214,13 @@ impl Store {
         .await
     }
 
+    /// This moment, as everything here writes it down.
+    pub async fn now(&self) -> Result<String> {
+        sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')")
+            .fetch_one(&self.0)
+            .await
+    }
+
     /// Name a call before doing its work. Whatever the run then makes is written down as made by
     /// this call, in the same transaction. A call that failed can be made again.
     pub async fn begin_call(&self, worker: &Worker, call: Call<'_>, extra: &str) -> Result<Begun> {

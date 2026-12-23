@@ -390,6 +390,67 @@ fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
     assert!(!repo.exists(), "it leaves nothing behind");
 }
 
+/// A tool that is only slow or fails once is not gone. But no worker starts on what it said before.
+#[test]
+fn a_tool_that_fails_once_keeps_its_good_answer_and_starts_nothing() {
+    let place = Place::new();
+    let tools = place.path("tools");
+    std::fs::create_dir(&tools).unwrap();
+    let codex = tools.join("codex");
+    let script = "#!/bin/sh\n[ \"$*\" = --version ] && exec echo codex 1.2.3\n\
+                  . \"$(dirname \"$0\")/says\"\n";
+    std::fs::write(&codex, script).unwrap();
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let says = |line: &str| std::fs::write(tools.join("says"), line).unwrap();
+    says("echo Logged in using ChatGPT");
+    let orchard = Orchard::start(&place);
+    let account = || {
+        let accounts = orchard.get("/api/accounts");
+        let mut accounts = accounts.as_array().unwrap().iter();
+        accounts.find(|a| a["id"] == "codex").unwrap().clone()
+    };
+    let until_ready = || {
+        let began = Instant::now();
+        while account()["available"] != true {
+            assert!(began.elapsed().as_secs() < 60, "{}", account());
+            sleep(Duration::from_millis(100));
+        }
+    };
+    let ask = || orchard.tap("/api/accounts/codex/ask", &json!({}));
+    until_ready();
+    assert_eq!(account()["kept"], Value::Null);
+    let project = orchard.add_project(&place);
+    let task = orchard.add_task(&project, "Quiet hours");
+
+    says("exit 3");
+    let shown = ask();
+    assert_eq!(shown["available"], true, "{shown}");
+    let why = "Codex did not say whether it is signed in.";
+    assert_eq!(shown["kept"]["why"], why);
+    assert!(text(&shown["kept"]["at"]).ends_with('Z'), "{shown}");
+    assert_eq!(account(), shown);
+    let (path, mut body) = start(&orchard.task(&task), "Implement");
+    body["accountId"] = "codex".into();
+    let (status, said) = orchard.refused(&path, &body);
+    assert_eq!(status, 422, "{said}");
+    assert_eq!(said, format!("{why} That can pass, so try again."));
+    assert_eq!(phase(&orchard.task(&task), "Implement")["run"], Value::Null);
+
+    says("echo Not logged in; exit 1");
+    let shown = ask();
+    assert_eq!(shown["available"], false);
+    assert_eq!(shown["why"], "Codex is signed out. Run codex login.");
+    assert_eq!(shown["kept"], Value::Null);
+
+    // Nobody asks from here on, and reading the accounts does so only once a minute.
+    says("exit 3");
+    let shown = ask();
+    assert_eq!(shown["why"], format!("{why} Orchard asks again by itself."));
+    says("echo Logged in using ChatGPT");
+    until_ready();
+    assert!(orchard.stop().success());
+}
+
 /// The other option, the owner's own words, and a result that goes back twice. Each ends in
 /// another way: a closed terminal, a request of the system and Ctrl-C. None leaves anything.
 #[test]

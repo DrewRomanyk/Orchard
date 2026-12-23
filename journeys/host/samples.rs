@@ -330,6 +330,13 @@ pub fn inbox_item(section: Section, kind: InboxKind, full: bool) -> InboxItem {
     }
 }
 
+pub fn kept_answer() -> KeptAnswer {
+    KeptAnswer {
+        at: s(AT),
+        why: s("It is too slow."),
+    }
+}
+
 pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: bool) -> Account {
     Account {
         id: s("codex"),
@@ -341,6 +348,7 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         budget,
         starts,
         why: (!available).then(|| s("It is signed out.")),
+        kept: available.then(kept_answer),
     }
 }
 
@@ -378,6 +386,7 @@ pub fn all<T: Copy, U>(words: &[T], make: impl Fn(T) -> U) -> Vec<U> {
 /// One example of every body, with all of its fields.
 pub fn bodies() -> BTreeMap<&'static str, Value> {
     BTreeMap::from([
+        ("AskTool", json!({"requestId": "1"})),
         (
             "SetBudget",
             json!({"requestId": "1", "budget": "no_limit", "was": "left"}),

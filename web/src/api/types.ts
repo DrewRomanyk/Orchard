@@ -50,6 +50,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/projects/:id/feedback        Feedback[], newest first
  * GET    /api/accounts                     Account[]
  * POST   /api/accounts/:id/budget SetBudget → Account
+ * POST   /api/accounts/:id/ask   AskTool → Account   Asks the tool now. Takes up to half a minute.
  * GET    /api/packs                        Pack[]
  * GET    /api/events                       Server-sent events: `id` is a cursor, `data` is Changed
  *

@@ -80,6 +80,8 @@ desk! {
         take(owner: &str, request: &str, take: Take) -> Task;
         ask_lead(owner: &str, request: &str, ask: AskLead) -> Task;
         set_budget(owner: &str, account: &str, set: SetBudget) -> Account;
+        /// Asks its tool now whether it is ready.
+        ask_tool(owner: &str, account: &str, ask: AskTool) -> Account;
     }
 }
 
