@@ -2,15 +2,16 @@ import { useEffect, useRef, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Note as NoteBody, Phase, Project, Reopen as ReopenBody, Task } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
-import { Act, Facts, Field, More, OldWords, Place, Quote, Title, WaitPage, When } from "../ui/parts.tsx";
+import { Act, Facts, Field, More, OldWords, Place, Quote, WaitPage, When } from "../ui/parts.tsx";
 import { back, go, href, type Params } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead, useWide, useWords } from "../ui/use.ts";
-import { accountName, count, isRunning, list, phaseTone, phaseWord, runWord, short } from "../ui/words.ts";
+import { accountName, count, isRunning, list, phaseTone, runWord, short } from "../ui/words.ts";
 import { Begin, Stop, Waiting } from "./Begin.tsx";
 import { approved, designChanged, undecided, worker, workerChanged } from "./facts.ts";
 import { Inspector, type Show } from "./Inspector.tsx";
 import { Outdates, Question } from "./Question.tsx";
+import { Head, Phases } from "./TaskHead.tsx";
 import { Result } from "./Result.tsx";
 
 export interface TaskView {
@@ -87,9 +88,7 @@ function Loaded({ task, project, accounts, params }: {
   return (
     <div className="task">
       <div className="page" inert={covered}>
-        <p className="crumb"><a href={href(["projects", task.projectId])}>{project ? <Inert text={project.name} /> : "Project"}</a></p>
-        <Title name={task.title}><Inert text={task.title} /></Title>
-        <p className="lede"><Inert text={task.outcome} /></p>
+        <Head task={task} project={project} accounts={accounts} />
         <div className={!publication || edit ? "design-line needs" : "design-line"}>
           <p>
             {publication ? <><b>Design approved at r{publication.revision}</b> <span className="quiet">by <Inert text={publication.by} />, <When at={publication.at} /></span></> : <b>The design is not approved yet</b>}
@@ -102,25 +101,8 @@ function Loaded({ task, project, accounts, params }: {
             </button>
           )}
         </div>
-        <h2 className="unseen">Phases</h2>
-        <ol className="phases">
-          {task.phaseDetails.map((p) => {
-            const open = p.id === phase?.id;
-            const status = statusOf(p, task);
-            return (
-              <li key={p.id} className={`is-${status.tone}${open ? " open" : ""}`}>
-                <h3>
-                  <button type="button" id={`phase-${p.id}`} aria-expanded={open}
-                    onClick={() => go(href(["tasks", task.id], { phase: p.id, show: wide ? undefined : asked }), { replace: true })}>
-                    <span className="phase-name"><Inert text={p.name} /></span>
-                    <span className="status">{status.word}</span>
-                  </button>
-                </h3>
-                {open && <Body phase={p} view={view} question={params.get("question")} correct={params.has("correct")} />}
-              </li>
-            );
-          })}
-        </ol>
+        <Phases task={task} chosen={phase?.id} choose={(id) => go(href(["tasks", task.id], { phase: id, show: wide ? undefined : asked }), { replace: true })} />
+        {phase && <Body key={phase.id} phase={phase} view={view} question={params.get("question")} correct={params.has("correct")} />}
         {project && !project.lead && <p className="quiet">This project has no Lead, so questions come straight to you.</p>}
       </div>
       {showing && (
@@ -129,13 +111,6 @@ function Loaded({ task, project, accounts, params }: {
       )}
     </div>
   );
-}
-
-function statusOf(phase: Phase, task: Task): { word: string; tone: string } {
-  const tone = phaseTone[phase.status];
-  if (phase.status !== "asks") return { word: phaseWord[phase.status], tone };
-  const open = task.requests.filter((r) => r.phaseId === phase.id && r.state === "open");
-  return open.length && open.every((r) => r.with === "lead") ? { word: "Asking the Lead", tone: "live" } : { word: "Asks you", tone };
 }
 
 function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView; question: string | null; correct: boolean }) {
@@ -147,7 +122,8 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
   const begins = ["ready", "stopped", "continue"].includes(phase.status);
   const runs = phase.run ? [phase.run, ...phase.history] : phase.history;
   return (
-    <div className="body">
+    <div className="body" id="phase">
+      <h3 className="sr-only"><Inert text={phase.name} /></h3>
       <Place id={`phase ${phase.id}`} />
       {phase.status === "blocked" && <p className="note">{phase.blockedBy ? <Inert text={phase.blockedBy} /> : "Something before it is not finished."}</p>}
 

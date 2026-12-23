@@ -175,30 +175,13 @@ details > summary { cursor: pointer; padding: 10px 0; min-height: 44px; font-wei
 .steps { padding-left: 20px; display: grid; gap: 8px; }
 .terms > div { padding: 8px 0; }
 
-/* A task: its phases grow along one stem, and the inspector stands beside them. */
+/* A task, and the inspector beside it. */
 .task { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); }
 .task > .page { max-width: 760px; width: 100%; justify-self: end; }
 .design-line { display: flex; gap: 14px; justify-content: space-between; align-items: center; padding: 12px 0; border-block: 1px solid var(--line); }
 .design-line .btn { flex: none; }
 .design-line.needs { background: var(--sand); border: 0; border-radius: 14px; padding: 12px 16px; }
 .design-line.needs .btn { background: var(--ochre); border-color: var(--ochre); }
-.phases { list-style: none; }
-.phases > li { position: relative; padding: 0 0 8px 30px; }
-.phases > li::before { content: ""; position: absolute; left: 8px; top: 0; bottom: 0; width: 2px; background: var(--line); }
-.phases > li:first-child::before { top: 22px; }
-.phases > li:last-child:not(.open)::before { bottom: auto; height: 22px; }
-.phases > li:only-child:not(.open)::before { display: none; }
-.phases > li.is-done::before { background: var(--good); }
-.phases > li::after { content: ""; position: absolute; left: 2px; top: 15px; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--edge); background: var(--ground); }
-.phases > li.is-done::after { background: var(--good); border-color: var(--good); }
-.phases > li.is-act::after { background: var(--ochre); border-color: var(--ochre); }
-.phases > li.is-live::after { border-color: var(--good); box-shadow: 0 0 0 3px var(--good-wash); }
-.phases h3 button { width: calc(100% + 20px); min-height: 44px; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 9px 10px; margin-left: -10px; border: 0; border-radius: 10px; background: none; text-align: left; cursor: pointer; }
-.phases h3 button:hover { background: var(--wash); }
-.phase-name { font-size: 17px; }
-.status { font-size: 14px; font-weight: 600; color: var(--sub); white-space: nowrap; }
-.is-act > h3 .status { color: var(--ochre); }
-.is-live > h3 .status, .is-done > h3 .status { color: var(--good); }
 .body { display: grid; gap: 14px; padding: 2px 0 20px; grid-template-columns: minmax(0, 1fr); }
 
 .card, .panel { display: grid; gap: 12px; padding: 16px; border-radius: 14px; background: var(--sand); grid-template-columns: minmax(0, 1fr); }
@@ -302,7 +285,6 @@ ins, del { text-decoration: none; }
   .warning { top: auto; bottom: 14px; }
   /* Room to scroll the last button out from under the warning. */
   body:has(.warning .note) :is(.page, .inspector-body) { padding-bottom: 280px; }
-  .phases > li { padding-left: 24px; }
   .design-line { flex-wrap: wrap; }
   .design-head { flex-direction: column; gap: 10px; }
   .facts > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
@@ -316,10 +298,6 @@ ins, del { text-decoration: none; }
   .compared > * { grid-template-columns: minmax(0, 1fr); }
   .compared .tag:empty { display: none; }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .phases > li.is-live::after { animation: breathe 2.4s ease-in-out infinite; }
-  @keyframes breathe { 50% { box-shadow: 0 0 0 6px var(--good-wash); } }
-}
 @media (forced-colors: active) {
-  .phases > li::after, .trail li::before { forced-color-adjust: none; }
+  .trail li::before { forced-color-adjust: none; }
 }
