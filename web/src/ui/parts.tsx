@@ -4,11 +4,11 @@ import type { Check } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { ChevronRight } from "../components/icons.tsx";
 import { Inert } from "../text/Text.tsx";
-import { plain } from "../text/inert.ts";
 import { NEEDS_YOU } from "./route.ts";
 import { useClock } from "./settings.ts";
 import type { Shown } from "./shown.ts";
 import { VoiceContext, useHost, useStatus, type Change, type Words } from "./use.ts";
+import { nameWindow } from "./window.ts";
 import { list } from "./words.ts";
 import { cn } from "cn";
 
@@ -153,10 +153,7 @@ export function Title({ children, name, focus = true, className }: { children: R
   useEffect(() => {
     if (focus) heading.current?.focus({ preventScroll: true });
   }, [focus]);
-  useEffect(() => {
-    document.title = `${plain(name)} · Orchard`;
-    return () => void (document.title = "Orchard");
-  }, [name]);
+  useEffect(() => nameWindow(name), [name]);
   return <h1 ref={heading} tabIndex={-1} className={className}>{children}</h1>;
 }
 

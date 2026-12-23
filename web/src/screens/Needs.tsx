@@ -68,7 +68,7 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
   return (
     <div className="grid max-w-7xl grid-cols-[minmax(0,1fr)] content-start gap-3 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
       <div className="grid gap-1">
-        <Title name={n ? `(${n}) Needs you` : "Needs you"} className="font-sans text-xl font-bold tracking-normal">
+        <Title name="Needs you" className="font-sans text-xl font-bold tracking-normal">
           {n === undefined ? "Needs you" : n === 0 ? "Nothing needs you" : n === 1 ? "One thing needs you" : `${n} things need you`}
         </Title>
         {n ? (
