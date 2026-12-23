@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { Button } from "../src/components/button.tsx";
+import { cardVariants } from "../src/components/card.tsx";
+import { Choice, Choices, Tick } from "../src/components/choice.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../src/components/collapsible.tsx";
 import { CommandDialog, type FoundGroup } from "../src/components/command.tsx";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "../src/components/dialog.tsx";
@@ -52,7 +54,7 @@ function Colors() {
       <Swatch className="bg-accent text-primary" name="accent">The row one is on</Swatch>
       <Swatch className="bg-needs-soft text-needs" name="needs">Only: this needs you</Swatch>
       <Swatch className="bg-working-soft text-working" name="working">Is being worked on</Swatch>
-      <Swatch className="text-done" name="done">Is done</Swatch>
+      <Swatch className="bg-done-soft text-done" name="done">Is done, or was added</Swatch>
       <Swatch className="bg-destructive-soft text-destructive" name="destructive">Failed, or takes something away</Swatch>
       <Swatch className="bg-muted text-muted-foreground" name="muted">Beside the point</Swatch>
       <Swatch className="bg-hover" name="hover">Under the pointer</Swatch>
@@ -184,6 +186,34 @@ function Tooltips() {
   );
 }
 
+function Cards() {
+  return (
+    <Part name="Card">
+      <section className={`${cardVariants({ tone: "needs" })} min-w-60 flex-1`}><h3 className="text-lg font-semibold">It waits for you</h3><p>Its edge says so.</p></section>
+      <section className={`${cardVariants()} min-w-60 flex-1`}><h3 className="text-lg font-semibold">It waits for nobody</h3><p>Everything else.</p></section>
+    </Part>
+  );
+}
+
+function ChoiceParts() {
+  const [one, choose] = useState("a");
+  const [yes, tick] = useState(false);
+  return (
+    <Part name="Choice and Tick">
+      <fieldset className="w-full max-w-lg">
+        <legend className="font-semibold">Which agent does it?</legend>
+        <Choices>
+          <Choice group="agent" checked={one === "a"} onChoose={() => choose("a")} title="Codex">Who pays: Your ChatGPT plan.</Choice>
+          <Choice group="agent" checked={one === "b"} onChoose={() => choose("b")} title="Claude Code">Who pays: Your Claude plan.</Choice>
+          <Choice group="agent" checked={false} disabled onChoose={() => {}} title="Antigravity">Signed out. Open Antigravity and sign in.</Choice>
+        </Choices>
+        <Tick checked={yes} onTick={tick}>I looked at what the last worker did</Tick>
+        <Tick checked={false} disabled onTick={() => {}}>This cannot be confirmed yet</Tick>
+      </fieldset>
+    </Part>
+  );
+}
+
 function TabParts() {
   return (
     <Part name="Tabs">
@@ -256,6 +286,8 @@ function Page() {
         <Searches />
         <Dialogs />
         <Tooltips />
+        <Cards />
+        <ChoiceParts />
         <TabParts />
         <Segments />
         <Folds />

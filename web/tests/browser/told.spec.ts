@@ -1,4 +1,4 @@
-import { expect, readWorkerLog, test } from "./orchard.ts";
+import { expect, opened, overview, readWorkerLog, test } from "./orchard.ts";
 
 // What the page says is what happened, also when it went wrong.
 
@@ -50,8 +50,7 @@ test("something in the way of the branch can stay, and the commit gets another n
   await card.getByRole("button", { name: "Add it under this name" }).click();
   await expect(card).toContainText(`Orchard added it to your repository as the branch ${otherName}`);
   // The phase says where its work is now, and not the name that belongs to somebody else.
-  const branch = page.locator("dt", { hasText: /^Branch$/ }).locator("xpath=following-sibling::dd[1]");
-  await expect(branch).toHaveText(otherName!);
+  await expect(page.getByRole("region", { name: "Where Build is kept" }).locator("code").first()).toHaveText(otherName!);
   expect(orchard.sent().at(-1)!.body).toMatchObject({ resultId: phase.result!.id, branch: otherName });
 });
 
@@ -89,8 +88,8 @@ test("the owner's receipt says what the chosen option means", async ({ page, orc
   const card = page.getByRole("article", { name: r.ask });
   await card.getByRole("radio").nth(1).check();
   await card.getByRole("button", { name: /^Record for/ }).click();
-  await expect(card.locator(".answered")).toContainText("On the phone.");
-  await expect(card.locator(".answered")).not.toContainText("At home.");
+  await expect(card.locator("#a-req-cut")).toContainText("On the phone.");
+  await expect(card.locator("#a-req-cut")).not.toContainText("At home.");
 });
 
 test("an answer without an option shows its words, on the question and beside what needs you", async ({ page, orchard }) => {
@@ -108,10 +107,11 @@ test("a long log opens at its end, goes back on request, and counts as read only
   orchard.mock.world.logs.set("t-drafts-build", Array.from({ length: 1301 }, (_, i) => ({ n: i + 1, at, kind: "said" as const, text: `Line ${i + 1}.` })));
   await orchard.open("tasks/t-drafts");
   const next = page.getByRole("region", { name: "Continue Build" });
-  const looked = next.getByRole("checkbox", { name: "I looked at what the last worker did" });
+  // On a phone it is behind the log meanwhile.
+  const looked = page.getByRole("checkbox", { name: "I looked at what the last worker did", includeHidden: true });
   await expect(looked).toBeDisabled();
   await next.getByRole("button", { name: "Open its log" }).click();
-  const log = page.getByRole("complementary");
+  const log = opened(page);
   await expect(log.getByText("Line 1301.", { exact: true })).toBeAttached();
   await expect(looked).toBeDisabled();
   await log.getByRole("button", { name: "Show 500 of 1001 earlier lines" }).click();
@@ -123,7 +123,7 @@ test("a long log opens at its end, goes back on request, and counts as read only
   await expect(looked).toBeDisabled();
   await log.getByRole("button", { name: "Go to the end" }).click();
   await expect(log.getByText("The log of worker 1 ends here.")).toBeInViewport();
-  if (!wide()) await page.getByRole("button", { name: "Back to the task" }).click();
+  await overview(page);
   await looked.check();
 });
 

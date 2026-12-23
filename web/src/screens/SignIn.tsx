@@ -3,7 +3,7 @@ import { Inert } from "../text/Text.tsx";
 import { Title } from "../ui/parts.tsx";
 import { useHost } from "../ui/use.ts";
 
-export function SignIn({ ended }: { ended: boolean }) {
+export function SignIn({ ended }: { ended?: "itself" | "elsewhere" | undefined }) {
   const host = useHost();
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -12,7 +12,7 @@ export function SignIn({ ended }: { ended: boolean }) {
     <main className="alone">
       <p className="brand">Orchard</p>
       <Title name="Sign in" focus={false}>Sign in with your one-time code</Title>
-      {ended && <p role="status" className="note">Your session ended. Orchard cleared this page. Unsaved text is gone.</p>}
+      {ended && <p role="status" className="note">Your session ended. Orchard cleared this page. {ended === "elsewhere" ? "Unsaved text is gone." : host.hasDrafts() && "What you were writing is still here, and comes back when you sign in."}</p>}
       <p>The terminal that runs Orchard shows a code and a link. The code works once.</p>
       <form
         onSubmit={async (event) => {

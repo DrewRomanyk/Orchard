@@ -37,6 +37,10 @@ export class Mock {
   code = "orchard-demo";
   /** False makes every connection drop, as if the Host had stopped. */
   up = true;
+  /** True takes every connection and never answers, like a forwarded port whose other end is asleep. */
+  silent = false;
+  /** What a later build changes in the page. */
+  build = (html: string) => html;
   /** Drops every connection after its change was made, so the answer never arrives. */
   loseAnswers = false;
   /** Folders that belong to a repository somewhere else. */
@@ -549,7 +553,7 @@ export class Mock {
         if (phase.needsReview && !b.reviewed) throw new Refused("blocked", "Look at what the last worker did first.");
       }
       const account = this.#account(b.accountId);
-      if (!account.available) throw new Refused("blocked", account.why ?? "This account is not available.");
+      if (!account.available && !account.limit) throw new Refused("blocked", account.why ?? "This account is not available.");
       if (phase.run) phase.history.unshift(phase.run);
       if (phase.result?.decision?.kind !== "accepted") delete phase.result;
       phase.run = { generation: b.generation + 1, accountId: account.id, startedAt: iso(), publication, revision: task.design.publication!.revision };

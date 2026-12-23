@@ -1533,6 +1533,8 @@ finish
     let budget = json!({ "budget": "no_limit", "was": "not_set" });
     let path = "/api/accounts/stand-in/budget";
     taps.tap("POST /api/accounts/:id/budget", path, &budget);
+    let path = "/api/accounts/stand-in/ask";
+    taps.tap("POST /api/accounts/:id/ask", path, &json!({}));
     let lead = json!({ "accountId": STAND_IN, "startsItself": false });
     let set_lead = "POST /api/projects/:id/lead";
     let path = format!("{project}/lead");
@@ -1682,6 +1684,59 @@ finish
     until("it ends", &|lead| lead["run"]["endedAt"].is_string());
     assert_eq!(lead()["status"], "stopped");
     assert_eq!(open_question(&orchard.task(&task))["with"], "owner");
+}
+
+/// The Lead hears what became of the project's tasks beside the question that started it.
+#[test]
+fn a_lead_gets_the_news_with_the_question_that_started_it() {
+    let place = Place::new();
+    place.script(
+        "implement",
+        r#"
+call request_help {"kind": "clarification", "goal": "Test it", "situation": "One file.", "ask": "Where do the cases go?", "blocking": true, "safeDefault": "Wait."}
+finish
+"#,
+    );
+    place.script("lead", "hang\n");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.add_lead(&project);
+    let [alarms, bells, asks] =
+        ["Alarms", "Bells", "Quiet hours"].map(|title| orchard.add_task(&project, title));
+    let wait = json!({ "on": alarms, "step": "phase", "phase": BUILD, "until": "merged" });
+    let version = orchard.task(&bells)["plan"]["version"].clone();
+    let plan = json!({ "version": version, "waits": [wait] });
+    orchard.tap(&format!("/api/tasks/{bells}/waits"), &plan);
+    let drop = dropping(&orchard.task(&alarms));
+    orchard.tap(&format!("/api/tasks/{alarms}/drop"), &drop);
+    let news = orchard.get("/api/news");
+    let last = news.as_array().unwrap().last().unwrap();
+    assert_eq!(
+        last["text"],
+        "“Alarms” was dropped. Choose what Implement of “Bells” waits for instead."
+    );
+    assert!(orchard.get("/api/projects")[0]["lead"]["run"].is_null());
+
+    let task = orchard.start_phase(&asks, BUILD);
+    let own = format!("{}-1", text(&phase(&task, BUILD)["id"]));
+    let began = Instant::now();
+    let lead = loop {
+        let runs = std::fs::read_dir(place.data().join("private/runs"));
+        let names = runs
+            .into_iter()
+            .flatten()
+            .map(|run| run.unwrap().file_name().into_string().unwrap());
+        if let Some(name) = names.into_iter().find(|name| *name != own) {
+            break name.strip_suffix("-1").unwrap().to_owned();
+        }
+        assert!(began.elapsed().as_secs() < 20, "no Lead");
+        sleep(Duration::from_millis(40));
+    };
+    let lead = json!({ "id": lead, "run": { "generation": 1 } });
+    let told = call(&place, &lead, "take_messages", &json!({})).unwrap();
+    assert_eq!(told["questions"][0]["ask"], "Where do the cases go?");
+    assert_eq!(told["news"], news);
+    assert!(told.get("newsLeftOut").is_none(), "{told:#}");
 }
 
 /// Orchard's reason for giving a question to the owner is not something the Lead said. The owner can

@@ -18,6 +18,9 @@ export function App({ host, pages }: { host: Host; pages: ReactNode }) {
 
 function Gate({ pages }: { pages: ReactNode }) {
   const { phase } = useStatus();
+  const out = phase.kind === "signed_out";
+  // The icon can still show the number of a session that ended while no page was there.
+  useEffect(() => { if (out) countOnWindow(undefined); }, [out]);
   if (phase.kind === "opening") return <p className="alone quiet">Opening Orchard…</p>;
   if (phase.kind === "unreachable") {
     return (
@@ -29,7 +32,7 @@ function Gate({ pages }: { pages: ReactNode }) {
       </main>
     );
   }
-  if (phase.kind === "signed_out") return <SignIn ended={phase.ended} />;
+  if (out) return <SignIn ended={phase.ended} />;
   return <Fragment key={phase.session}>{pages}</Fragment>;
 }
 
@@ -63,6 +66,7 @@ export function Shell({ children }: { children: ReactNode }) {
           : <TopBar place={place} searching={searching} needs={work.needs} target={target} onSearch={search}>{sidebar}</TopBar>}
         <div className="stage col-start-2">
           <Offline />
+          <Old />
           <Demo />
           <main id="main" tabIndex={-1}>{children}</main>
         </div>
@@ -90,7 +94,6 @@ function useNewTaskKey(project: string | undefined): void {
     if (project === undefined) return undefined;
     const press = (event: KeyboardEvent) => {
       if (event.code !== "KeyN" || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.repeat) return;
-      if (document.documentElement.classList.contains("covered")) return; // Something lies over the whole page.
       if ((event.target as Element).closest("input:not([type=radio], [type=checkbox]), textarea, select, [role=dialog]")) return;
       event.preventDefault();
       go(href(["projects", project, "new"]));
@@ -128,6 +131,17 @@ function Offline() {
       )}
     </div>
   );
+}
+
+/** The owner decides when, because what they are writing goes with this page. */
+function Old() {
+  const { old, online } = useStatus();
+  return old && online ? (
+    <div role="status" className="offline">
+      <b>Orchard was started again and this page is from before.</b> Send what you are writing or copy it, then{" "}
+      <button type="button" className="link" onClick={() => location.reload()}>load the page again</button>.
+    </div>
+  ) : null;
 }
 
 function Demo() {

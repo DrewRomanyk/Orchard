@@ -1,6 +1,9 @@
 import { useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Check, Phase, PhaseResult, Project, ResultDecision, SeenCheck, Task } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
+import { cardVariants } from "../components/card.tsx";
+import { Textarea } from "../components/textarea.tsx";
 import { Inert, Said } from "../text/Text.tsx";
 import { Act, Field, OldWords, Quote, When } from "../ui/parts.tsx";
 import { same, useConfirmed, useShown } from "../ui/shown.ts";
@@ -24,6 +27,18 @@ export function checksFor(commit: string, phase: Phase, project: Project | undef
 /** How a check ended. One that ran more than once on this commit says so. */
 export const ended = ({ state, attempt }: Pick<Check, "state" | "attempt">) => checkWord[state] + (attempt > 1 ? `, run ${attempt}` : "");
 
+const LOOKS: Partial<Record<Check["state"], string>> = { pass: "text-done", fail: "text-destructive", running: "text-working" };
+
+/** A check and how it ended. The word says it, and the color only helps. */
+export function CheckLine({ check }: { check: Check }) {
+  return (
+    <p className="flex justify-between gap-3">
+      <span className="min-w-0"><Inert text={check.name} /></span>{" "}
+      <b className={`shrink-0 font-semibold ${LOOKS[check.state] ?? "text-muted-foreground"}`}>{ended(check)}</b>
+    </p>
+  );
+}
+
 function doubt(checks: Check[]): string | undefined {
   const named = (states: Check["state"][]) => checks.filter((c) => states.includes(c.state)).map((c) => c.name);
   const parts = [
@@ -44,28 +59,32 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
   const old = phase.evidence.filter((e) => !e.current).length;
   const open = !result.decision;
   return (
-    <article className={open && current && !overtaken ? "card" : "card calm"} aria-labelledby={`r-${phase.id}`}>
-      <p className="src">
-        <span>Commit <code>{short(result.commit)}</code></span>
-        <span>For design r{result.revision}{current ? "" : ", an earlier approval"}</span>
-        <When at={result.at} />
-      </p>
-      <h4 id={`r-${phase.id}`} tabIndex={-1}>Result of <Inert text={phase.name} /></h4>
+    <article className={cardVariants({ tone: open && current && !overtaken ? "needs" : "calm" })} aria-labelledby={`r-${phase.id}`}>
+      <div className="grid gap-0.5">
+        <h4 id={`r-${phase.id}`} tabIndex={-1} className="text-lg font-semibold">Result of <Inert text={phase.name} /></h4>
+        <p className="flex flex-wrap gap-x-3.5 text-sm text-muted-foreground">
+          <span>Commit <code>{short(result.commit)}</code></span>
+          <span>For design r{result.revision}{current ? "" : ", an earlier approval"}</span>
+          <When at={result.at} />
+        </p>
+      </div>
       <Said by="The worker’s summary"><p><Inert text={result.summary} /></p></Said>
       {result.gaps.length
         ? <Said by="Gaps the worker names"><ul>{result.gaps.map((gap, i) => <li key={i}><Inert text={gap} /></li>)}</ul></Said>
-        : <p className="quiet">The worker names no gaps.</p>}
-      <p><b>Checks Orchard ran on this commit</b></p>
-      {!checks ? <p className="note">{NO_PROJECT}</p> : checks.length ? (
-        <ul className="plain checks">
-          {checks.map((c) => <li key={c.name} className={c.state}><Inert text={c.name} /> <b>{ended(c)}</b></li>)}
-        </ul>
-      ) : <p className="quiet">This project has no checks, so nothing but the worker’s word supports this result.</p>}
-      <p className="links">
-        <button type="button" className="link" onClick={() => view.show("changes", { of: result.commit })}>See changed files</button>
-        <button type="button" className="link" onClick={() => view.show("checks")}>
+        : <p className="text-muted-foreground">The worker names no gaps.</p>}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
+        <p className="font-semibold">Checks Orchard ran on this commit</p>
+        {!checks ? <p className="note">{NO_PROJECT}</p> : checks.length ? (
+          <ul className="list-none divide-y divide-border border-y border-border">
+            {checks.map((c) => <li key={c.name} className="py-1.75"><CheckLine check={c} /></li>)}
+          </ul>
+        ) : <p className="text-muted-foreground">This project has no checks, so nothing but the worker’s word supports this result.</p>}
+      </div>
+      <p className="flex flex-wrap gap-2">
+        <Button variant="outline" onClick={() => view.show("changes", { of: result.commit })}>See changed files</Button>
+        <Button variant="outline" onClick={() => view.show("checks")}>
           Check output and {count(claims, "claim")}{old ? `, ${old} outdated` : ""}
-        </button>
+        </Button>
       </p>
       {result.decision ? <Decided result={result} phase={phase} />
         : current && overtaken ? <p className="note"><b>Outdated.</b> The next worker first handles what you wrote after this was made. Then it proposes a result again.</p>
@@ -78,8 +97,8 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
 function Decided({ result, phase }: { result: PhaseResult; phase: Phase }) {
   const d = result.decision!;
   return (
-    <div className="answered">
-      <p><b>{d.kind === "accepted" ? "Accepted" : "Sent back"}</b> <span className="quiet">by <Inert text={d.by} />, <When at={d.at} /></span></p>
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-1 border-t border-border pt-3">
+      <p><b>{d.kind === "accepted" ? "Accepted" : "Sent back"}</b> <span className="text-muted-foreground">by <Inert text={d.by} />, <When at={d.at} /></span></p>
       {d.note && <p>With the note <Quote text={d.note} /></p>}
       {d.kind === "accepted" && phase.delivery && <Delivery phase={phase} />}
     </div>
@@ -107,6 +126,8 @@ function onlyPassed(was: States, now: States): boolean {
   });
 }
 
+const DECIDE = "grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border pt-3";
+
 function Decide({ result, phase, task, checks }: { result: PhaseResult; phase: Phase; task: Task; checks: Check[] | undefined }) {
   const key = `back ${phase.id}`;
   const [words, set] = useWords(key, result.id);
@@ -120,8 +141,8 @@ function Decide({ result, phase, task, checks }: { result: PhaseResult; phase: P
     branch: phase.branch,
   }, {
     result: (was, now) => (was.id === now.id ? "the words of the result" : `the result, from commit ${short(was.commit)} to ${short(now.commit)}`),
-    design: designChanged, checks: checksChanged, claims: "the worker’s claims", branch: "the branch",
-  }, (was, now) => same({ ...was, checks: [] }, { ...now, checks: [] }) && onlyPassed(was.checks, now.checks));
+    design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)), claims: "the worker’s claims", branch: "the branch",
+  });
   // Looking at the failed checks counts for exactly these states. A note counts for exactly this result.
   const [despite, setDespite] = useConfirmed(shown);
   const back = returning === result.id;
@@ -139,23 +160,23 @@ function Decide({ result, phase, task, checks }: { result: PhaseResult; phase: P
   };
   if (back) {
     return (
-      <div className="confirm">
+      <div className={DECIDE}>
         <p id={`d-${phase.id}`} tabIndex={-1}><b>Send it back with a note.</b> The next worker gets the note. Nothing starts until you continue.</p>
         <OldWords words={words} set={set} />
         <Field label="What should change?">
-          {(ids) => <textarea {...ids} rows={4} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
+          {(ids) => <Textarea {...ids} rows={4} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
         </Field>
         <div className="btns">
           <Act look="go" change={change} shown={shown} off={off || (!words.text.trim() && "Write the note first.")}
             onAct={(was) => send(was, { decision: "send_back", note: words.text.trim() }, "Sent back. Nothing has started.")}>Send back</Act>
-          <button type="button" className="btn plain" onClick={leave}>Go back</button>
+          <Button variant="outline" onClick={leave}>Go back</Button>
         </div>
       </div>
     );
   }
   if (despite && problem) {
     return (
-      <div className="confirm">
+      <div className={DECIDE}>
         <p id={`d-${phase.id}`} tabIndex={-1}>
           <b>The checks do not support this commit.</b> <Inert text={problem} />. If you accept it anyway, the phase is done with that on record.
         </p>
@@ -163,13 +184,13 @@ function Decide({ result, phase, task, checks }: { result: PhaseResult; phase: P
           <Act look="stop" change={change} shown={shown} onAct={(was) => send(was, { decision: "accept", despiteChecks: true }, `Accepted commit ${short(was.result.commit)}. Nothing has started.`)}>
             Accept {commit} despite the checks
           </Act>
-          <button type="button" className="btn plain" onClick={leave}>Go back</button>
+          <Button variant="outline" onClick={leave}>Go back</Button>
         </div>
       </div>
     );
   }
   return (
-    <div className="decide">
+    <div className={DECIDE}>
       <div className="btns">
         <Act look="go" change={change} shown={shown} off={off} onAct={(was) => {
           if (was.checks.every((c) => c.state === "pass")) return send(was, { decision: "accept" }, `Accepted commit ${short(was.result.commit)}. Nothing has started.`);
@@ -178,9 +199,9 @@ function Decide({ result, phase, task, checks }: { result: PhaseResult; phase: P
         }}>
           Accept commit {commit}{problem ? "…" : ""}
         </Act>
-        <button type="button" className="btn plain" onClick={() => { setReturning(result.id); focusOn(`d-${phase.id}`); }}>Send back…</button>
+        <Button variant="outline" onClick={() => { setReturning(result.id); focusOn(`d-${phase.id}`); }}>Send back…</Button>
       </div>
-      <p className="quiet">
+      <p className="text-sm text-muted-foreground">
         {phase.readOnly ? "Accepting finishes this phase." : <>Accepting adds the branch <code><Inert text={phase.branch ?? "for this phase"} /></code> to your repository.</>}{" "}
         It merges nothing and starts nothing.
       </p>

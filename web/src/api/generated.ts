@@ -22,6 +22,13 @@ export type Account = {
   /** "ask" means this account never starts by itself, not even as a Lead. */
   starts: Starts,
   why?: string,
+  /** True while the tool has not said anything definite yet. Until then nothing is known about it. */
+  asking?: boolean,
+  /**
+   * Present if the tool was slow or failed when Orchard asked it again. `available` is then
+   * from an older answer, and a start asks the tool once more.
+   */
+  kept?: KeptAnswer,
   /** Present if only its usage limit is in the way, so the owner may try anyway. */
   limit?: UsageLimit,
 };
@@ -101,6 +108,11 @@ export type AskLead = {
   waiting: Array<string>,
   /** The owner looked at what the Lead's last run did. */
   reviewed: boolean,
+};
+
+/** Changes nothing, so there is nothing to compare. */
+export type AskTool = {
+  requestId: string,
 };
 
 export type Budget = "not_set" | "no_limit" | "left" | "spent";
@@ -496,6 +508,13 @@ export type InitiativeSummary = {
   /** When the owner said that it is complete, and who that was. */
   confirmedAt?: string,
   confirmedBy?: string,
+};
+
+export type KeptAnswer = {
+  /** When the tool said last that it can be used. */
+  at: string,
+  /** What went wrong since then. */
+  why: string,
 };
 
 /** Questions go to the project's Lead first. It cannot decide a design or give permission. */

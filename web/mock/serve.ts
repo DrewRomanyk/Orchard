@@ -18,8 +18,10 @@ export const POLICY = [
 export async function serve(mock: Mock, dist = DIST): Promise<{ url: string; server: Server }> {
   const server = createServer((req, res) => {
     if (!mock.up) return void req.socket.destroy();
+    if (mock.silent) return;
     const path = new URL(req.url ?? "/", "http://orchard").pathname;
     const answer = path.startsWith("/api") ? mock.handle(req, res) : file(dist, path).then(([type, body]) => {
+      if (type.startsWith("text/html")) body = Buffer.from(mock.build(body.toString()));
       res.writeHead(200, { "content-type": type, "content-security-policy": POLICY, "x-content-type-options": "nosniff" }).end(body);
     });
     answer.catch(() => res.headersSent ? res.destroy() : res.writeHead(404).end());
