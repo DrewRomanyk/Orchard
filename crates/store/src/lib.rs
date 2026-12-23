@@ -8,6 +8,7 @@ mod events;
 mod host;
 mod initiatives;
 mod leads;
+mod plugins;
 mod projects;
 mod read;
 mod requests;
@@ -33,6 +34,7 @@ pub use host::{
 };
 pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
+pub use plugins::PluginRun;
 pub use projects::{NewProject, Settings};
 pub use read::*;
 pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
@@ -58,7 +60,7 @@ pub struct Store(SqlitePool);
 
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`Store::upgrade`].
-const VERSION: i64 = 4;
+const VERSION: i64 = 5;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
