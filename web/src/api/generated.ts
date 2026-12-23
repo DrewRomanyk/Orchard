@@ -880,8 +880,11 @@ export type Run = {
   publication: number,
   revision: number,
   /**
-   * When the newest line of its log came, while it runs. Absent before the first one. If it
-   * is minutes ago, the tool may hang: nothing else tells that from hard work.
+   * When the tool last wrote anything, while a phase's worker runs. That can be more than the
+   * log shows. Absent before the first time, and for a Lead. An open page hears of it once a
+   * minute at least. A long command gives no sign, and a tool that tries again after an
+   * error of its provider gives one. So minutes of silence are no proof that it hangs, and
+   * a sign is none that it gets on.
    */
   lastSign?: string,
   endedAt?: string,

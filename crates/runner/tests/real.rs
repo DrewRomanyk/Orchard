@@ -116,6 +116,7 @@ fn a_real_tool_keeps_to_its_folder() {
                 println!("{:?}: {}", line.kind, line.text);
                 log.push_str(&line.text);
             }
+            Ok(Event::Sign) => {}
             Ok(Event::Ended(ended)) => break ended,
             Err(_) => panic!("It took too long: {:?}", run.stop(Duration::from_secs(5))),
         }

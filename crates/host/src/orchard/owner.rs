@@ -219,6 +219,7 @@ impl Orchard {
                 .into_iter()
                 .collect(),
             kept: self.kept_folders().await?,
+            last_signs: self.live.last_signs(),
         })
     }
 
