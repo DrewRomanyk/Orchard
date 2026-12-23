@@ -1,130 +1,124 @@
 # 013 · Workers on machines that can vanish
 
-Proposed on 2026-12-23 for the first part of [issue 21](https://github.com/DrewRomanyk/Orchard/issues/21). Drew decided: Orchard stays on one lasting machine first. This is a design without a contract. Nothing of it is built or tried.
+Proposed on 2026-12-23 for the first part of [issue 21](https://github.com/DrewRomanyk/Orchard/issues/21), and made smaller after its first review. Drew decided: Orchard stays on one lasting machine first. This is a design without a contract. Nothing of it is built or tried.
 
 ## The case
 
-Orchard runs on a computer that stays, a laptop or a server. The agents run on others, for example Linux boxes that lose everything when they stop. The connection has gaps: a laptop sleeps, a network goes away, a box is taken back.
+Orchard runs on a computer that stays. The agents run on others, for example Linux boxes that lose everything when they stop. A box can be taken back, and the connection can break.
 
 **What should be true:**
 
-1. A gap changes nothing. The agent goes on, and each save arrives once.
-2. If a box vanishes, little is lost, and another one goes on from there.
-3. Whoever was replaced can change nothing any more, also if it comes back.
+1. If a box vanishes, little is lost, and another one goes on from there.
+2. Whoever was replaced can change nothing in Orchard any more, also if it comes back.
+3. Later, and only if it is needed: a gap in the connection changes nothing, and the agent goes on.
 
-**What helps already.** Each call of a worker has an ID, so a repeat is recognized. A replaced run is refused. The tools recognize the real Orchard by a proof in each answer. The [runner contract](../../contracts/runner/README.md) follows a log from a known place, and it knows that "I cannot see it" is not "it ended".
-
-**What does not fit today,** found by reading the code:
-
-| Today | Why that breaks |
-|---|---|
-| A tool of the agent waits [5 seconds](../../crates/host/src/bridge/link.rs) for Orchard, then says that it cannot be reached | Every longer gap looks like an error to the agent |
-| An Orchard that starts [cuts off every earlier run](004-host-access.md) | After a restart, all agents on other machines would have worked for nothing |
-| The reason for that: a call carries the token of its run, and another program could take the port while Orchard is away | So the rule cannot simply go. Calls have to be signed with the token and not carry it. |
-| The Host makes each save from a folder on its own disk | The folder is somewhere else |
-| A worker has no time limit | An agent that nobody can reach would go on for good |
-
-## Two questions, not one
-
-**Who starts and watches the agent,** and **how the agent's tools and its code reach Orchard.** The runner contract answers only the first. Omnigent can start a session on a box, but Orchard's tools on that box still need a way back, and so do the files. So the second question comes first, and it is the same for every runner.
+**Why in this order.** In its first real use, Orchard stands on a server that is always on, so gaps are rare there. A run that ends with its connection costs a few minutes then. Carrying it through a long gap costs far more to build.
 
 ## Three ways
 
+An agent on another machine needs three things: somebody who starts and watches it, a way for its tools to reach Orchard, and a way for its code. The [runner contract](../../contracts/runner/README.md) covers only the first, whoever does it.
+
 | | 1. Orchard reaches out over SSH | 2. A helper on the box calls in | 3. Omnigent in between |
 |---|---|---|---|
-| How | Orchard opens one SSH connection to the box. It starts the built-in runner there, and the same connection leads the tools back to Orchard and carries Git. | A small Orchard program on the box connects to Orchard and asks for work | A plugin asks Omnigent for a session on the box, as in [decision 006](006-who-runs-agents.md) |
-| Who answers? | SSH checks both sides by their keys | A new door with a certificate, and a key for each box | Omnigent checks its own two sides. The tools and the code still need way 1 or 2. |
-| Doors of Orchard | None new. It still listens only on its own computer. | One that the network can reach. It needs its own rules and a review. | None for the start, and one of the others for the tools |
-| How sure is "it ended"? | As sure as the built-in runner is on Linux | The same | Not sure. In [the trial](006-who-runs-agents.md#what-the-second-trial-showed) a command ran on after its session was deleted. |
+| How | One SSH connection from Orchard to the box. It starts the built-in runner there, leads the tools back and carries Git. | A small Orchard program on the box connects to Orchard and asks for work | A plugin asks Omnigent for a session on the box, as in [decision 006](006-who-runs-agents.md). The tools and the code still need way 1 or 2. |
+| Doors of Orchard | None in the network | One that the network can reach. It needs its own rules and a review. | None for the start |
 | Does not work if | Orchard's computer may not reach the box by SSH | The box may not reach Orchard | There is no Omnigent, or only a shared one with tools that others see |
-| Size | **Medium** | **Large** | **Medium,** after 1 or 2 |
 
-**Pick: way 1 first,** behind the runner contract as a second place for the built-in runner. It opens no door, and it answers who is there with something that everybody knows. The parts below are the same for all three ways. So Omnigent can later start the agent, and a helper can later replace SSH, without building them again.
+**Pick: way 1,** as a second place for the built-in runner. If the boxes in question allow no SSH from Orchard's computer, way 2 comes first.
 
-**What would change this:** if the boxes in question allow no SSH from Orchard's computer, way 2 comes first. That is a question for whoever has such boxes, before anything is built.
+## Step 1: the run ends with the connection
 
-## The parts that every way needs
+### One socket, not a port
 
-### Tools through a gap
+Orchard's port also serves the sign-in and the owner's page, and a program on the box has no business there. So the tools get their own: **a Unix socket in Orchard's private folder that answers only `/worker`.** SSH leads a socket on the box to it, in the private folder of the run, which the agent's sandbox closes. The bridge learns to use a socket where it now uses a port.
 
-- **The tool waits as long as the gap,** and tells the agent every minute that Orchard is away and that its work is kept. Not every agent product lets a tool wait that long. For these, the tool answers "kept here, not yet at Orchard", and the message is sent later under the same ID.
-- **Only a save can be answered like that.** A question or a finished phase ends the run, so it counts only when Orchard has it.
-- **Calls are signed,** with a number that goes up. Then nobody on the way learns the token, and an Orchard that starts again can let far runs go on. Runs on its own computer are cut off as today.
+- **Nobody else can take its place.** Another program could take a port while Orchard is away, and would then see the token of a run. That is why an Orchard that starts [cuts off every earlier run](004-host-access.md). With a socket in a closed folder this cannot happen, so no signed calls are needed.
+- **SSH gets settings of its own.** A key only for this, no part of the owner's settings, no forwarding of the owner's keys, and only this one socket.
+- **Who answers on a box** is known by its host key. The key comes from whoever makes the box, or it is signed by a key that the owner named. Orchard never accepts an unknown one. A box that loses everything has a new key after each start.
+
+### The run
+
+- The guard on the box gets a sign from Orchard every few seconds. After one minute without one it ends the agent, as it does today when Orchard dies.
+- Orchard notices the lost connection in the same time. The page says "connection lost at 14:02" and how old the last copy is.
+- If Orchard starts again, its far runs have ended too, as on its own computer.
 
 ### Code there and back
 
 - **Git over the same connection.** The box gets the commit to start from, and no sign-in to the project's repository.
-- **A save counts when Orchard has its commit.** The box makes the commit, Orchard fetches and checks it, then the save is stored, then the agent hears yes. If the box vanishes in between, there is no save, and nobody was told that there is.
-- **Copies in between.** Every 5 minutes, if something changed, the box makes a commit that Orchard fetches. This is no save and no result. It is what Orchard calls edits set aside, which the owner can already look at and continue with.
-- **What comes from a box is not trusted.** Orchard fetches one named commit, with a limit on its size, and runs nothing from it. Checks run on Orchard's computer in a clean copy, as today.
+- **Orchard makes every commit itself.** From a commit of the box it takes only the files, by the same [rules as for a save from a folder](../../crates/runner/src/git/files.rs): what is left out, how large it may be, which names and links are refused. It writes its own commit on the last save.
+- **A save counts when Orchard has stored it.** Only then the agent hears yes.
+- **Copies in between.** Every 5 minutes, if something changed. This is no save and no result. Orchard keeps it like edits set aside, which the owner can look at and continue with.
+- **Only checks run code from a box,** on Orchard's computer and in their sandbox, as today.
 
-### The machine is gone
+### May another one follow?
 
-Orchard never concludes this from silence alone.
+Orchard refuses whatever a replaced run sends, and its folder is on the other box. But the old agent may still use up a plan, or change something outside if it has a sign-in for it. So silence is never enough, as [decision 008](008-runner-contract.md#settled-for-now) says.
 
 | What Orchard knows | What it does |
 |---|---|
-| No contact for a minute | Says "away since 14:02, its work may go on". Changes nothing. |
-| The box is back and knows the run | Goes on, reads the log from the known place, fetches the newest copy |
-| The box started again since, by the ID that Linux gives each start, or whoever runs the boxes says that this one was deleted | Nothing of the run can be left. The run is settled as lost, and the phase can go on from the last copy. |
-| The run's time alone is over | The same, but shown as "probably ended", because nobody saw it |
-| The owner taps "Go on elsewhere" | The same at once, with a line that says what may still be running |
+| The box answers again, and its guard says that everything has ended | The run is settled, and the phase can go on from the last copy |
+| The box answers with the same host key and is no container, and Linux names another start than before | The same. Nothing outlives a restart. |
+| Whoever runs the boxes says that this one was deleted | The same |
+| Anything else: silence, another host key, a container that started again, or a box that answers and does not know the run | Only the owner's tap. The page says beside it since when there is no contact, and that the guard should have ended the agent after one minute. |
 
-**Time alone.** Each far run gets a longest time without contact, one hour unless the owner chose another one for that machine. A laptop that sleeps at night needs more. The small program that guards the agent on the box ends it when that time is over. Orchard waits five minutes longer and starts counting later, so the agent should be gone by then. A box that was frozen and thawed can break this, so it is a probability and no proof.
-
-**Why that is enough here.** On one computer nobody may follow while something may be left, because two agents could write into one folder. On another box the folder is another one, and whatever the old agent still sends to Orchard is refused. Two things remain: it may use up a plan, and with sign-ins of its own it may change something outside. So a far run gets no such sign-ins and a sandbox without them, and otherwise only the owner's tap replaces it.
+A new start alone is no proof. The address can belong to another box by now, and two containers in a row name the same start, because it belongs to the kernel below them. And a box that was frozen goes on where it was.
 
 **Who goes on is not decided here.** That is still [decision 003](003-dispatch.md): the owner taps, or an approval beforehand covers it.
 
 ### Signing in the agent
 
-Orchard never copies a sign-in to a box. A box that loses its disk also loses the sign-in to Claude or Codex. So each box needs a place of its own for it that lasts, or it uses a key or a gateway that its own setup provides. This decides which boxes can be used at all, and Orchard only shows what the runner reports.
+Orchard never copies a sign-in to a box. A box that loses its disk also loses the sign-in to Claude or Codex. So each box needs a place of its own for it that lasts, or it uses a key or a gateway that its own setup provides. This decides which boxes can be used at all.
+
+## Step 2: through a gap, only if step 1 shows the need
+
+It is needed if runs end often because of the connection, or if Orchard moves back to a laptop that sleeps.
+
+- **A longer time alone.** The guard ends the agent after a time that the owner is asked for when a machine is added. Proposed: a night if Orchard is on a laptop, an hour if it is on a server. It never lets another agent follow by itself.
+- **The tools wait.** Today the bridge gives up after 5 seconds if nothing takes the connection, and after 5 minutes if something takes it and does not answer. Only a save could be answered with "kept here, not yet at Orchard". A question or a finished phase ends the run, so it counts only when Orchard has it.
+- **One ID for one call, also after the bridge gave up.** Today a new try of the agent gets a new ID. A save is then recognized only because its files are the same, and other calls have rules of their own.
+- **Far runs outlive a restart of Orchard.** The socket makes that possible without giving a token away.
 
 ## The smallest first trial
 
-**No agent, no change to Orchard and no box in the cloud.** A Linux container on this computer with SSH stands for the box, and a stand-in for the agent. Orchard's own bridge runs in it, with its port led back through SSH, so it finds Orchard where it expects it. A script plays the part of the box that is not written yet: it makes commits, and fetches them on the other side.
+**No agent, no change to Orchard and no box in the cloud.** A Linux container on this computer with SSH stands for the box, and a stand-in for the agent. A script plays the parts that are not written yet: the socket that passes on only `/worker`, the copies, and the minute without a sign.
 
 | Do this | It passes if |
 |---|---|
-| Cut the network for ten minutes in the middle of a save. The stand-in asks again until it hears something, because the bridge gives up after 5 seconds. | There is exactly one save, with exactly these files |
-| Kill the container while the agent writes | A new one goes on from the last copy, and at most 5 minutes are lost |
+| Ask through the socket for the sign-in, the page and `/api` | There is no answer. Only `/worker` has one. |
+| Kill the container while the agent writes | A new one goes on from the last copy. At most 5 minutes are lost. |
+| Cut the network for ten minutes | The agent on the box has ended after about a minute. Afterwards the box says so, and nobody has to clean up. |
 | Freeze the container, replace the run, thaw it | Whatever the old one sends is refused and changes nothing |
-| Let another program take Orchard's port while Orchard is away | The bridge believes nothing that it says |
-| Stop Orchard and start it again during the gap | **Fails today,** as the table above says. The trial shows what the change has to do. |
-| Lose the SSH connection fifty times | It comes back by itself, and nobody has to clean up |
+| Lose the SSH connection fifty times | The way back is there again each time. SSH leaves its old socket behind and then refuses to make a new one, so this needs an answer. |
+| Give the box another host key | Orchard's side refuses to connect |
 
-**The way fails, and not only its first version, if** one of these is true:
+**The trial cannot show** a real restart, because a container has none of its own, and not how Orchard takes the files of a hostile commit. That is tested where it is built: another author, no parent, a folder `.GIT`, an unknown submodule and too large a file.
 
-- A save is there twice, in part, or the agent heard yes for one that is missing.
-- A replaced run could change something in Orchard.
-- Orchard has to listen on more than its own computer.
-- An agent product gives up when a tool waits, and also gives up on "kept here". Then agents cannot work through gaps at all, whoever carries the connection. This one needs a short run with a real agent at the end, started by a tap.
+**The way itself fails** if a save is there in part, if the agent heard yes for one that is missing, if a replaced run can change something, or if Orchard has to listen in the network.
 
-## Steps
+## What gets built, in this order
 
-1. The trial, and the question which boxes allow SSH and where agents sign in there.
-2. Signed calls, longer waiting and runs that outlive a restart of Orchard. Useful on one computer too.
-3. A save from a commit instead of a folder, and copies in between.
+1. The trial, and the answers to the questions below.
+2. The socket for `/worker`, and a bridge that uses it. Useful on one computer too, because a program that takes the port then sees no token.
+3. The files of a commit instead of a folder, by the same rules, and copies in between.
 4. The built-in runner on another machine, with the rules for "gone". The contract gets a word for a folder that is not on Orchard's disk.
-5. A plugin for Omnigent on such a box, if step 1 says that it is needed.
 
 **Done when** a box disappears during a run and another one goes on from the last copy, while the first one can change nothing any more.
 
 ## Not now
 
-Orchard itself without a lasting disk is the second part of the issue: an external database as a second kind of store. The page apart from Orchard belongs there too.
+Orchard itself without a lasting disk is the second part of the issue: an external database as a second kind of store. A plugin for Omnigent on such a box comes only if somebody needs it.
 
 ## Not chosen
 
 | Instead of this | Why not |
 |---|---|
-| A second Orchard on the box that catches up later | Two would decide about one task. [Decision 001](001-boundaries.md) allows one. |
-| A shared folder over the network | It hangs in a gap, and nobody knows what was written |
+| A second Orchard on the box | Two would decide about one task. [Decision 001](001-boundaries.md) allows one. |
+| A shared folder over the network | It hangs when the connection breaks, and nobody knows what was written |
 | Saves through GitHub | Every box would need a sign-in to the repository. As a place for copies it can come later. |
-| Replacing a silent box after a few minutes | A sleeping laptop would throw away each night's work |
+| Orchard's port led back through SSH | Every program on the box could reach the sign-in and the owner's page |
+| Another agent after some time without contact | Time is no proof, and decision 008 leaves this to the owner |
 
 ## Open, for Drew
 
-1. **May Orchard's computer reach the boxes by SSH?** Proposed: assume yes, and ask before step 4.
-2. **How long may an agent go on alone?** Proposed: one hour, and more for each machine where the owner says so.
-3. **May a lost run go on elsewhere by itself?** Proposed: only as far as decision 003 allows a restart today, so never by itself on a Claude subscription.
+1. **May Orchard's computer reach the boxes by SSH, and where does the host key of a new box come from?** Proposed until answered: yes, and whoever makes the box names its key or signs it.
+2. **How long may an agent go on alone?** Only for step 2. Proposed until answered: asked when a machine is added, with a night for a laptop and an hour for a server as the suggestion.
