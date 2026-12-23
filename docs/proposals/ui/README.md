@@ -26,11 +26,11 @@ For Drew to try. Nothing here is built, and nobody has reviewed this version yet
 ## Decide before building
 
 - **How small is small?** One tap may accept plan and design together. Somebody has to say when the Lead may offer that. The mock does it for one task that changes no other.
-- **What makes a proposal old?** The mock compares the state and initiative of each task in the list. A changed design, a new wait or new code could matter too. The Lead may have to read again and write a new version.
+- **What makes a proposal old.** The Lead of this project proposes: the state, initiative, waits or design of a listed task changed. New code alone does not count. The mock compares state and initiative only.
 - **Part of a list.** The mock accepts all or nothing. Leaving out one row needs a change in words, because the other rows may depend on it.
-- **A dropped task that others wait for.** The mock says so on the waiting task, and the owner chooses what it waits for instead. The Lead could propose that.
+- **A dropped task that others wait for.** The Lead should propose in the same list what they wait for instead. The mock only says it on the waiting task.
 - **Asking at once when all places are taken.** An interrupted worker then asks right away, because another task needs its place. That may feel too quick.
-- **A dropped task whose code is merged.** Its code stays, and so does its flag at 10%. Somebody has to finish or remove it.
+- **A dropped task whose code is merged.** Its code stays, and so does its flag at 10%. The Lead should propose a task that finishes or removes it.
 - **A design that the owner writes.** New task no longer has a form for it. The owner can paste a design as the prompt, and the Lead has to keep its words.
 - **A terminal belongs to one run, not to a task.** A task can have runs on several machines, so the terminal names its machine and lets you switch. When the run's machine is gone, the terminal is gone too.
 - **A terminal lets the owner change the worker's copy.** What the owner did there has to show up as theirs in the changes.
