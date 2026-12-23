@@ -26,6 +26,8 @@ Orchard approves designs and accepts results, so it knows these two. It does not
 
 **Git can prove a merge but not its absence.** A squash or a rebase makes another commit. So a missing commit means unknown, and the owner confirms by hand. A reverted merge still contains the commit, so only the owner can say that it was taken back.
 
+**The Host looks once a minute, and again right before each Start and Continue.** It fetches the base branch into Orchard's copy, which has every accepted commit, and asks git whether the branch contains them. If the repository cannot be read, that is written down and holds a start. The same goes for a commit that is not found while the history is cut off, as in a shallow clone. Each project is read by itself. A start asks only the repositories that its task waits for, for ten seconds at most. After that it is refused with the name of the one that did not answer, and the look goes on. The first look at a project from an older Orchard finds everything that was merged before. That is one line of news and not one for each task, and what it frees is news as usual.
+
 **Every word is about one accepted result.** If a merged result is taken back and another is accepted, the old merge says nothing about the new one. This is why the points are a chain: merged needs accepted, and done needs merged.
 
 **Unknown never starts anything.** It holds a step back like "not reached", but says that Orchard cannot see it and that the owner can. After a restart, everything outside is unknown until somebody looked again. That is no news: nothing is reported as taken back, and nothing as freed when the same answer comes again.
@@ -83,7 +85,7 @@ Each revision of a design remembers, for every task it waits for, which revision
 ## What this costs
 
 - A squash merge needs a tap until a connector for pull requests exists.
-- **A merge confirmed by hand may not be in the local base branch yet.** Then a worker would start without that code. Start has to say so when the repository does not show the merge.
+- **A merge confirmed by hand may not be in the local base branch yet.** Then a worker would start without that code. So `notInBase` marks a wait whose merge the repository does not show, and the page says it beside Start.
 - A result that is taken back after its merge holds up the next steps of every task that waited for the merge, until the new result is merged.
 - Four small things are stored for each task: what was announced last, the step it was at then, whether that was called free, and since when it is done.
 - Each change reads what is known about every task of the space. That keeps one place with the rules, and the queries stay the same few however many tasks there are.

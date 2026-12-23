@@ -1,4 +1,4 @@
-import type { Account, Check, HelpRequest, InboxItem, LogLine, Message, Phase, PhaseStatus, Run } from "../api/types.ts";
+import type { Account, Check, HelpRequest, InboxItem, LogLine, Message, Pack, Phase, PhaseStatus, Run } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 
 // Everything Orchard says about a state, in one place, so it uses the same words everywhere.
@@ -49,6 +49,13 @@ export const checkWord: Record<Check["state"], string> = {
   cancelled: "Cancelled",
   skipped: "Skipped",
   unknown: "Result unknown",
+};
+
+/** Whose words a pack is made of. */
+export const packFrom: Record<Pack["from"], string> = {
+  orchard: "Comes with Orchard",
+  bundle: "From the bundle",
+  folder: "From your folder",
 };
 
 export const logWord: Record<LogLine["kind"], string> = {

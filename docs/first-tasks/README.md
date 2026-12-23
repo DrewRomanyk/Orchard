@@ -19,7 +19,7 @@ Give Orchard's own project these checks.
 | Skill pack | `uv run --python 3.13.12 --no-project scripts/pack-engineering.py --check` |
 | Format | `cargo fmt --all -- --check` |
 | Lint | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -F unsafe-code` |
-| Rust tests, 16 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test packs --test recover-approval --test survive-handoff --test keep-pr-moving --test answer-once --test told-once --test wait-for-others --test end-an-initiative` |
+| Rust tests, 18 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test packs --test recover-approval --test survive-handoff --test keep-pr-moving --test answer-once --test told-once --test change-checks --test wait-for-others --test end-an-initiative` |
 | Web, without a browser | `node web/scripts/check.mjs` |
 
 **A pass here is not the whole suite.** A check runs in a sandbox without a network. These files cannot pass there, so the command above does not start them. None of them is skipped in silence: started there, each one fails.
@@ -38,19 +38,32 @@ Give Orchard's own project these checks.
 | `what-is-told` | The same |
 | `killed-host` | The same, and `ps` |
 | `held-checks` | The same, and `ps` |
+| `project-settings` | The same |
 | `right-repository` | The same |
+| `build-on-others` | The same |
 | `private-tools` | The same |
 | `real` | A real agent tool. Only started by hand. |
 | `self_check` | The network, and to start a sandbox. Only started by hand. |
 
 The browser tests are left out too, because they need a browser and a local port.
 
-So before you merge a branch, run everything yourself in that branch:
+### When to run what
 
-```sh
-mise exec -- pnpm --dir web install --frozen-lockfile
-mise exec -- node scripts/check.mjs
-```
+Install the web packages once with `mise exec -- pnpm --dir web install --frozen-lockfile`. Then, outside Orchard's sandbox:
+
+| When | Who | What |
+|---|---|---|
+| A pull request | Its author | `mise exec -- node scripts/check.mjs --changed`. It compares with `origin/next`, so fetch that first. For a step of a stack, name the branch below it after `--changed`. |
+| A stack | Its author | `mise exec -- node scripts/check.mjs`, once, on its top |
+| `next`, from time to time | The Lead | `mise exec -- node scripts/check.mjs --browser` |
+| The `main` branch | The Lead | Only gets a commit of `next` that passed all of that |
+
+- Nothing runs again only because `next` moved.
+- The author merges after the review.
+- If `next` is broken, that is repaired before anything else merges.
+- If several agents share a computer, only one heavy job runs at a time, and short ones may run beside it. The full check is a heavy job. `--changed` is a short one, unless its first line says otherwise. Then stop it and run it as a heavy one.
+- `--changed` leaves out `killed-host` where that seldom matters, because it takes the longest. It says so and names the command.
+- `--changed` names the browser tests that fit. Add `--browser` to run them too. Which files need what is a table in [`what-to-check.mjs`](../../scripts/what-to-check.mjs). What stands in no row needs everything.
 
 **After a change to the sandbox, to the tests or to the lists above,** commit it and run the table the way Orchard does. Outside the sandbox everything can pass while a check inside it fails. This takes a few minutes. It prepares its own downloads with the commands below, runs each check in the same sandbox with new folders, and prints a result for each.
 

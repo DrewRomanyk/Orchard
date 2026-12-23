@@ -1,30 +1,202 @@
-import { execFileSync } from "node:child_process";
+// Runs the checks side by side and ends with a list of all of them.
+//
+//   node scripts/check.mjs                    everything that needs no browser
+//   node scripts/check.mjs --changed [base]   only what the changes since `base` need
+//   --browser                                 also the browser tests that belong to it
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { whatToCheck } from "./what-to-check.mjs";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
-const python = ["uv", "run", "--python", "3.13.12"];
-const steps = [
-  [process.execPath, "scripts/check-repo.mjs"],
-  [...python, "--locked", "scripts/check-contracts.py"],
-  [...python, "--no-project", "scripts/pack-engineering.py", "--check"],
-  ["cargo", "fmt", "--all", "--", "--check"],
-  ["cargo", "clippy", "--locked", "--workspace", "--all-targets", "--all-features", "--", "-D", "warnings", "-F", "unsafe-code"],
-  ["cargo", "test", "--locked", "--workspace", "--all-features"],
-  [process.execPath, "web/scripts/check.mjs"],
-];
+const ask = (command, ...args) => execFileSync(command, args, { cwd, encoding: "utf8", maxBuffer: 1 << 28 });
 
-const lock = "web/node_modules/.modules.yaml";
-if (!existsSync(new URL("../" + lock, import.meta.url))) {
+const { values: flags, positionals } = parseArgs({
+  allowPositionals: true,
+  options: { changed: { type: "boolean" }, browser: { type: "boolean" } },
+});
+if (positionals.length > (flags.changed ? 1 : 0)) {
+  console.error("Usage: node scripts/check.mjs [--changed [base]] [--browser]");
+  process.exit(2);
+}
+
+let compared;
+const { packages } = JSON.parse(ask("cargo", "metadata", "--format-version=1", "--locked", "--no-deps"));
+const uses = Object.fromEntries(packages.map(p => [p.name, p.dependencies.filter(d => d.path).map(d => d.name)]));
+const need = whatToCheck(flags.changed ? changedFiles(positionals[0]) : ["everything"], uses);
+const long = need.killed || need.rust.length === packages.length;
+if (flags.changed) {
+  const { unknown } = need;
+  if (long) {
+    const why = unknown.length > 0 ? `Everything runs, because nobody said what these need: ${unknown.slice(0, 5).join(", ")}`
+      : need.killed ? "This runs killed-host, which takes minutes" : "This runs the tests of every crate";
+    console.log(`${why}. It is no short job, so it belongs behind the lock for heavy ones, see AGENTS.md.`);
+  }
+  console.log(compared);
+}
+
+function changedFiles(given) {
+  const refuse = (why) => {
+    console.error(why);
+    process.exit(2);
+  };
+  const known = (name) => {
+    try {
+      return ask("git", "rev-parse", "--verify", "--quiet", name + "^{commit}").trim();
+    } catch {
+      return undefined;
+    }
+  };
+  const base = given ?? ["origin/next", "next"].find(known);
+  if (!base || !known(base)) refuse(`There is no commit ${base ?? "origin/next or next"} to compare with. Name one after --changed.`);
+  let since;
+  try {
+    since = ask("git", "merge-base", base, "HEAD").trim();
+  } catch {
+    refuse(`This copy knows no commit that it shares with ${base}. Fetch more of its history, or name another one after --changed.`);
+  }
+  const files = [
+    // Without renames, a file that moved counts at both places.
+    ask("git", "diff", "--name-only", "--no-renames", "-z", since),
+    ask("git", "ls-files", "--others", "--exclude-standard", "-z"),
+  ].flatMap(list => list.split("\0").filter(Boolean));
+  if (files.length === 0) refuse(`Nothing differs from ${base}, so there is nothing to check. Name what to compare with after --changed.`);
+  compared = `${files.length} files differ from ${since.slice(0, 7)}, where this left ${base}.`;
+  return files;
+}
+
+const leftOut = [];
+const steps = [];
+/** `after` names steps that have to pass first. `alone` waits until nothing else runs. */
+const step = (name, command, more = {}) => steps.push({ name, command, after: [], ...more });
+const python = ["uv", "run", "--python", "3.13.12"];
+
+step("Repository", [process.execPath, "scripts/check-repo.mjs"]);
+step("Format", ["cargo", "fmt", "--all", "--", "--check"]);
+
+if (need.contracts) step("Contracts", [...python, "--locked", "scripts/check-contracts.py"]);
+else leftOut.push("Contracts");
+if (need.pack) step("Skill pack", [...python, "--no-project", "scripts/pack-engineering.py", "--check"]);
+else leftOut.push("Skill pack");
+
+if (need.rust.length > 0) {
+  // The slowest first, so that none of them is still running when the others are done.
+  const slowest = ["killed-host", "seven-steps", "what-is-told", "answer-once", "held-checks"];
+  const rank = (name) => (slowest.indexOf(name) + 1) || slowest.length + 1;
+  const chosen = need.rust.length === packages.length ? ["--workspace"] : need.rust.flatMap(name => ["-p", name]);
+  const cargo = (what, ...args) => ["cargo", what, "--locked", ...chosen, "--all-features", ...args];
+  step("Rust: build the tests", cargo("test", "--no-run"));
+  const after = ["Rust: build the tests"];
+  const targets = packages.filter(p => need.rust.includes(p.name)).flatMap(p => p.targets);
+  const tests = targets.filter(t => t.kind.includes("test")).map(t => t.name)
+    .filter(name => name !== "killed-host" || need.killed);
+  for (const name of tests.sort((a, b) => rank(a) - rank(b))) {
+    step(`Rust: ${name}`, cargo("test", "--test", name), { after });
+  }
+  step("Rust: inside the crates", cargo("test", "--lib", "--bins"), { after });
+  step("Rust: in the documentation", cargo("test", "--doc"), { after });
+  step("Rust: lint", cargo("clippy", "--all-targets", "--", "-D", "warnings", "-F", "unsafe-code"), { after });
+}
+if (need.rust.includes("orchard-host") && !need.killed) {
+  leftOut.push("A Host that dies at any moment. If the change can matter there:",
+    "  mise exec -- cargo test --locked -p orchard-host --test killed-host");
+}
+const quiet = packages.map(p => p.name).filter(name => !need.rust.includes(name));
+if (quiet.length > 0) leftOut.push(`Rust lint and tests of ${quiet.join(", ")}`);
+
+if (need.web) step("Web", [process.execPath, "web/scripts/check.mjs"]);
+else leftOut.push("Web");
+
+const specs = need.browser.filter(name => name !== "host");
+const browser = [
+  ...(specs.length > 0 ? [`pnpm --dir web test:browser ${specs.join(" ")}`] : []),
+  ...(need.browser.includes("host") ? ["pnpm --dir web test:host"] : []),
+];
+if (flags.browser) {
+  for (const line of browser) step(line.replace("pnpm --dir web ", "Browser: "), line.split(" "), { alone: true });
+} else {
+  leftOut.push("Browser tests" + (browser.length > 0 ? ". These fit, or add --browser:" : ""));
+  leftOut.push(...browser.map(line => `  mise exec -- ${line}`));
+}
+
+if ((need.web || flags.browser) && !existsSync(cwd + "web/node_modules/.modules.yaml")) {
   console.error("The web packages are not installed. Run this once, then check again:\n\n  mise exec -- pnpm --dir web install --frozen-lockfile\n");
   process.exit(1);
 }
 
-for (const [command, ...args] of steps) {
-  try {
-    execFileSync(command, args, { cwd, stdio: "inherit" });
-  } catch (error) {
-    console.error(error.message);
-    process.exit(error.status ?? 1);
+const MOST = 3;
+// Many tests start whole programs. With ten threads for each file, some of them came too late.
+// A short job leaves room for others on the same computer, because it does not wait for them.
+const env = { ...(!long && { CARGO_BUILD_JOBS: "3" }), RUST_TEST_THREADS: long ? "5" : "3", ...process.env };
+const seconds = (from) => ((performance.now() - from) / 1000).toFixed(1).padStart(6) + " s";
+const started = performance.now();
+const running = new Set();
+
+function run(one) {
+  running.add(one);
+  one.is = "running";
+  const from = performance.now();
+  const [command, ...args] = one.command;
+  // In a group of its own, so that stopping it also reaches what it started.
+  const child = one.child = spawn(command, args, { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  const output = [];
+  child.stdout.on("data", part => output.push(part));
+  child.stderr.on("data", part => output.push(part));
+  child.on("error", error => output.push(Buffer.from(error.message + "\n")));
+  const ended = (code) => {
+    if (!running.delete(one)) return;
+    one.is = code === 0 ? "pass" : "FAIL";
+    one.took = seconds(from);
+    if (code !== 0) console.log(`\n== ${one.name}: ${one.command.join(" ")}\n${Buffer.concat(output)}`);
+    console.log(`${one.is} ${one.took}  ${one.name}`);
+    next();
+  };
+  child.on("close", ended);
+  // Something it left behind can hold its output open for good.
+  child.on("exit", code => setTimeout(() => {
+    child.stdout.destroy();
+    child.stderr.destroy();
+    ended(code);
+  }, 5000).unref());
+}
+
+let stopped = false;
+function signal(name) {
+  for (const { child } of running) {
+    try {
+      process.kill(-child.pid, name);
+    } catch (error) {
+      if (error.code !== "ESRCH" && error.code !== "EPERM") throw error;
+    }
   }
 }
+for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  process.on(name, () => {
+    stopped = true;
+    signal(name);
+    setTimeout(() => signal("SIGKILL"), 10_000).unref();
+  });
+}
+
+function next() {
+  const is = (name) => steps.find(one => one.name === name).is;
+  for (const one of steps.filter(one => !one.is)) {
+    if (stopped || one.after.some(name => ["FAIL", "not run"].includes(is(name)))) {
+      one.is = "not run";
+      continue;
+    }
+    if (one.alone ? running.size > 0 : running.size >= MOST || [...running].some(other => other.alone)) continue;
+    if (one.after.every(name => is(name) === "pass")) run(one);
+  }
+  if (running.size === 0) end();
+}
+
+function end() {
+  console.log(`\nAll of it, ${seconds(started).trim()}:`);
+  for (const one of steps) console.log(`${one.is.padEnd(7)} ${one.took ?? " ".repeat(8)}  ${one.name}`);
+  if (leftOut.length > 0) console.log(`\nLeft out, so this is not the whole suite:\n${leftOut.map(what => "  " + what).join("\n")}`);
+  process.exitCode = steps.every(one => one.is === "pass") ? 0 : 1;
+}
+
+next();

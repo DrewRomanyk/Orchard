@@ -34,7 +34,7 @@ Call `request_help` when a missing answer changes the outcome, when you need acc
 
 Skip this part anywhere else, and follow what that repository says instead.
 
-- The full scripts/check.mjs is the owner's, also where AGENTS.md asks for it. It starts sandboxes and opens ports, which yours refuses. Run these on the final state:
+- Leave scripts/check.mjs to the owner, with and without --changed, also where AGENTS.md asks for it. It starts sandboxes and opens ports, which yours refuses. Run what your change needs of these, once, on the final state. The first and the fourth always count. Rust code, SQL, contracts, packs and extensions need the two after it, and web needs the last. Rust also reads web/src/api, web/src/text and docs/decisions/005-join.md, so a change there needs its tests too. Contracts, packs, extensions and the Python scripts need the second and the third. If you are not sure, run it.
 
   ```sh
   node scripts/check-repo.mjs
@@ -42,7 +42,7 @@ Skip this part anywhere else, and follow what that repository says instead.
   uv run --python 3.13.12 --no-project scripts/pack-engineering.py --check
   cargo fmt --all -- --check
   cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -F unsafe-code
-  cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test packs --test recover-approval --test survive-handoff --test keep-pr-moving --test answer-once --test told-once --test wait-for-others --test end-an-initiative
+  cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test packs --test recover-approval --test survive-handoff --test keep-pr-moving --test answer-once --test told-once --test change-checks --test wait-for-others --test end-an-initiative
   node web/scripts/check.mjs
   ```
 

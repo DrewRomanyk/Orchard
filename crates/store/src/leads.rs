@@ -16,6 +16,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     projects::dispatch,
+    read::limits,
     requests::{Answered, Choice, Found, Said, Wording, word, wording},
     runs::{Ending, close_run},
     values::{PhaseFacts, json},
@@ -562,7 +563,14 @@ impl Lead {
         let trigger = Trigger::LeadQuestion;
         let answer = dispatch(tx, &self.space, &self.account, policy, trigger).await?;
         let answer = answer.unwrap_or(Disposition::Block);
-        Ok(may_take(self.allowed, answer, questions, self.last))
+        let at_limit = limits(tx, &self.space).await?.contains_key(&self.account);
+        Ok(may_take(
+            self.allowed,
+            answer,
+            questions,
+            self.last,
+            at_limit,
+        ))
     }
 
     /// The questions its next run would get, by the delivery that brings each.

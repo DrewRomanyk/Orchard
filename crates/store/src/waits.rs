@@ -211,7 +211,7 @@ async fn set(
     let new = New {
         flag: new_flag,
         waits: true,
-        dropped: false,
+        ..New::default()
     };
     settle(tx, space, &[task], new).await?;
     Ok(Planned::Set(plan.version + 1))

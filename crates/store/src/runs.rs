@@ -9,6 +9,9 @@ use crate::{
     workers::Worker,
 };
 
+/// For a run that ended at a usage limit when nobody said when that resets.
+pub const NO_RESET: i64 = 0;
+
 /// A log line longer than this is cut. The runner hands over at most 4,000 characters at a time,
 /// and what a search or a helper agent was given has to arrive whole in any script.
 const LOG_BYTES: usize = 16_000;
@@ -147,7 +150,7 @@ impl Store {
     /// so false means there was one. This does not say that its process is gone. A run that the
     /// owner stopped ends as stopped, and one that was fenced did not end normally.
     ///
-    /// `limited_until` is when a usage limit resets, in Unix seconds. A Lead that ended in any
+    /// `limited_until` is when a usage limit resets, in Unix seconds, or [`NO_RESET`]. A Lead that ended in any
     /// way but normally gives its open questions to the owner.
     pub async fn end_run(
         &self,

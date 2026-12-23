@@ -1,0 +1,105 @@
+[
+  {
+    "base": "main",
+    "check": {
+      "command": [
+        "npm",
+        "test"
+      ],
+      "loopback": true,
+      "name": "test"
+    },
+    "commit": "c1",
+    "id": "1",
+    "output": "Done.",
+    "state": "waiting"
+  },
+  {
+    "base": "main",
+    "check": {
+      "command": [
+        "npm",
+        "test"
+      ],
+      "loopback": true,
+      "name": "test"
+    },
+    "id": "1",
+    "state": "running"
+  },
+  {
+    "base": "main",
+    "check": {
+      "command": [
+        "npm",
+        "test"
+      ],
+      "loopback": true,
+      "name": "test"
+    },
+    "commit": "c1",
+    "id": "1",
+    "output": "Done.",
+    "state": "pass"
+  },
+  {
+    "base": "main",
+    "check": {
+      "command": [
+        "npm",
+        "test"
+      ],
+      "loopback": true,
+      "name": "test"
+    },
+    "commit": "c1",
+    "id": "1",
+    "output": "Done.",
+    "state": "fail"
+  },
+  {
+    "base": "main",
+    "check": {
+      "command": [
+        "npm",
+        "test"
+      ],
+      "loopback": true,
+      "name": "test"
+    },
+    "commit": "c1",
+    "id": "1",
+    "output": "Done.",
+    "state": "cancelled"
+  },
+  {
+    "base": "main",
+    "check": {
+      "command": [
+        "npm",
+        "test"
+      ],
+      "loopback": true,
+      "name": "test"
+    },
+    "commit": "c1",
+    "id": "1",
+    "output": "Done.",
+    "state": "skipped"
+  },
+  {
+    "base": "main",
+    "check": {
+      "command": [
+        "npm",
+        "test"
+      ],
+      "loopback": true,
+      "name": "test"
+    },
+    "commit": "c1",
+    "id": "1",
+    "output": "Done.",
+    "state": "unknown"
+  }
+]
