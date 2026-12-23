@@ -6,17 +6,18 @@ import type { AddressInfo } from "node:net";
 import { Mock } from "./server.ts";
 
 export const DIST = fileURLToPath(new URL("../dist", import.meta.url));
-const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml" };
+const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json" };
 
 /** The policy the built page has to work under. */
 export const POLICY = [
-  "default-src 'none'", "script-src 'self'", "style-src 'self'", "img-src 'self'", "connect-src 'self'",
+  "default-src 'none'", "script-src 'self'", "style-src 'self'", "img-src 'self'", "connect-src 'self'", "manifest-src 'self'",
   "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
 ].join("; ");
 
 /** Serves a build with the strict policy, by default the page's, and the mock under /api. */
 export async function serve(mock: Mock, dist = DIST): Promise<{ url: string; server: Server }> {
   const server = createServer((req, res) => {
+    if (!mock.up) return void req.socket.destroy();
     const path = new URL(req.url ?? "/", "http://orchard").pathname;
     const answer = path.startsWith("/api") ? mock.handle(req, res) : file(dist, path).then(([type, body]) => {
       res.writeHead(200, { "content-type": type, "content-security-policy": POLICY, "x-content-type-options": "nosniff" }).end(body);

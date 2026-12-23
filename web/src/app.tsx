@@ -9,6 +9,7 @@ import { go, href, usePlace } from "./ui/route.ts";
 import { useClock } from "./ui/settings.ts";
 import { FRAME, Troubles } from "./ui/trouble.ts";
 import { HostContext, VoiceContext, useDemo, useStatus, useWide, type Voice } from "./ui/use.ts";
+import { countOnWindow } from "./ui/window.ts";
 
 /** `pages` is drawn anew for each session. */
 export function App({ host, pages }: { host: Host; pages: ReactNode }) {
@@ -102,6 +103,8 @@ function useNewTaskKey(project: string | undefined): void {
 /** Says when something new needs the owner, without moving anything on the page. */
 function Needs({ count, say }: { count: number | undefined; say: (text: string) => void }): ReactNode {
   const [last, setLast] = useState(count);
+  useEffect(() => countOnWindow(count), [count]);
+  useEffect(() => () => countOnWindow(undefined), []);
   useEffect(() => {
     if (count === last) return;
     setLast(count);
