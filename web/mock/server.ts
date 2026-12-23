@@ -549,7 +549,7 @@ export class Mock {
         if (phase.needsReview && !b.reviewed) throw new Refused("blocked", "Look at what the last worker did first.");
       }
       const account = this.#account(b.accountId);
-      if (!account.available) throw new Refused("blocked", account.why ?? "This account is not available.");
+      if (!account.available && !account.limit) throw new Refused("blocked", account.why ?? "This account is not available.");
       if (phase.run) phase.history.unshift(phase.run);
       if (phase.result?.decision?.kind !== "accepted") delete phase.result;
       phase.run = { generation: b.generation + 1, accountId: account.id, startedAt: iso(), publication, revision: task.design.publication!.revision };
