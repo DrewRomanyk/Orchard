@@ -436,12 +436,15 @@ fn only_so_many_last_lines_are_stored_and_the_rest_is_said() {
         let floods = "    def look(self, ask):\n        \
              line = {'kind': 'said', 'text': '🪴' * 4000, 'sent': False}\n        \
              over = {'is': 'over', 'turn': None, 'end': {'is': 'unknown'}}\n        \
-             return self.seen(over, [line] * 200, str(int(ask['after'] or 0) + 200))";
+             lost = 'sent' if ask['after'] else 'nothing'\n        \
+             return self.seen(over, [line] * 200, str(int(ask['after'] or 0) + 200), lost)";
         let host = story.next_host(&differs(&story.place, floods)).await;
         story.is_settled(host).await;
         let size: usize = story.log().iter().map(String::len).sum();
         assert!((3_000_000..4_010_000).contains(&size), "{size}");
         assert_eq!(story.says("more lines than Orchard stores"), 1);
+        // It says so only with the lines that are too many.
+        assert_eq!(story.says("lost lines about something"), 1);
     });
 }
 

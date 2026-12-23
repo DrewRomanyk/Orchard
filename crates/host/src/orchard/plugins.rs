@@ -280,6 +280,7 @@ impl Orchard {
         };
         let mut tail = Tail {
             after: run.after.clone(),
+            // After a restart a gap can be said twice. That is harmless.
             ..Tail::default()
         };
         let mut reasons = Reasons::default();
@@ -425,11 +426,14 @@ impl Orchard {
             .collect();
         let lines: Vec<_> = lines.iter().map(|(kind, text)| (*kind, &**text)).collect();
         let size = lines.iter().map(|(_, text)| text.len()).sum::<usize>();
+        let gap = tail.is_news(seen.missing);
         if tail.stored + size > most {
             tail.is_full = true;
+            // These lines are refused, but not what it says about others.
+            let gap = gap.map(|line| (LogKind::Problem, line));
+            self.write_down(worker, gap.as_slice()).await;
             return Ok(());
         }
-        let gap = tail.is_news(seen.missing);
         let place = tail.after.as_deref();
         let stored = (self.store).log_from_plugin(worker, place, &seen.next, gap, &lines);
         if !stored.await? {
