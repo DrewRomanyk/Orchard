@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { cut, endOf, permission, question, take } from "../log.mjs";
+import { cut } from "../clean.mjs";
+import { endOf, permission, question, take } from "../log.mjs";
 
 const item = (position, type, text, more) => ({
   position, type, text, title: null, status: "completed", runId: "run-1", itemId: `i-${position}`,

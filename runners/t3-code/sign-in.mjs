@@ -2,12 +2,12 @@
 //
 // It asks the T3 Code of this computer to let Orchard in. T3 Code shows its own page, and the
 // owner approves there. What comes back is kept in that folder and never printed.
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { once } from "node:events";
 
 import { isPrivate, Lasting } from "./notes.mjs";
-import { installation, server } from "./t3.mjs";
+import { Declined, installation, server, T3 } from "./t3.mjs";
 
 const lasting = new Lasting();
 if (!lasting.folder || !isPrivate(lasting.folder)) {
@@ -16,6 +16,7 @@ if (!lasting.folder || !isPrivate(lasting.folder)) {
 
 const { origin } = server(), here = installation(), resource = `${origin}/mcp`;
 const secret = () => randomBytes(32).toString("base64url");
+if (!here) throw new Error("T3 Code does not say which installation this is.");
 
 async function post(path, headers, body) {
   const answer = await fetch(origin + path, { method: "POST", headers, body, redirect: "error" });
@@ -38,7 +39,25 @@ page.search = new URLSearchParams({
 });
 console.log(`Open this page, choose "Full access" and approve:\n\n${page}\n`);
 
-const code = await new Promise((done, fail) => {
+/** Asks for changes to a thread and a project that do not exist. T3 Code looks first at what the
+ * sign-in may do, so its answer tells that, and nothing changes. */
+async function mayWork(token) {
+  const t3 = new T3(token), nobody = randomUUID();
+  for (const [tool, wanted] of [
+    ["t3_thread_organize", { threadId: nobody, action: "archive" }],
+    ["t3_mcp_server_update", { projectId: nobody, name: "orchard", server: null }],
+  ]) {
+    try {
+      await t3.call(tool, wanted);
+    } catch (error) {
+      if (!(error instanceof Declined)) throw error;
+      if (error.code === "capability_denied") return false;
+    }
+  }
+  return true;
+}
+
+const [code, tell] = await new Promise((done, fail) => {
   setTimeout(() => fail(new Error("Nobody approved it within ten minutes.")), 600_000).unref();
   listener.on("request", (request, response) => {
     const { pathname, searchParams: said } = new URL(request.url, redirect_uri);
@@ -46,15 +65,28 @@ const code = await new Promise((done, fail) => {
     if (pathname !== "/signed-in" || said.get("state") !== state) {
       return response.writeHead(404).end();
     }
-    const given = said.get("code");
-    response.end(given ? "Orchard is signed in. You can close this page." : "Not approved.");
-    return given ? done(given) : fail(new Error("It was not approved."));
+    // The page waits for the answer until it is known.
+    return done([said.get("code"), (words) => new Promise((sent) => response.end(words, sent))]);
   });
 });
-const told = await post("/oauth/mcp/token", {}, new URLSearchParams({
-  grant_type: "authorization_code", code, redirect_uri, client_id, code_verifier, resource,
-}));
-lasting.allow({ token: told.access_token, installation: here });
-const days = Math.round(told.expires_in / 86400);
-console.log(`Orchard is signed in for ${days} days.`);
-process.exit();
+try {
+  if (!code) throw new Error("It was not approved.");
+  const { access_token: token, expires_in: seconds } = await post(
+    "/oauth/mcp/token", {}, new URLSearchParams({
+      grant_type: "authorization_code", code, redirect_uri, client_id, code_verifier, resource,
+    }),
+  );
+  if (typeof token !== "string" || !token) throw new Error("T3 Code gave no sign-in.");
+  if (!await mayWork(token)) {
+    throw new Error('This sign-in may only read. Run this again and choose "Full access".');
+  }
+  lasting.allow({ token, installation: here });
+  await tell("Orchard is signed in. You can close this page.");
+  const days = Math.round(seconds / 86400);
+  console.log(`Orchard is signed in${days ? ` for ${days} days` : ""}.`);
+  process.exit();
+} catch (error) {
+  await tell(`Orchard is not signed in. ${error.message}`);
+  console.error(`Orchard is not signed in. ${error.message}`);
+  process.exit(1);
+}

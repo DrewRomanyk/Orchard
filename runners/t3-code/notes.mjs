@@ -17,7 +17,8 @@ export const hash = (...parts) =>
 /** It is on the disk before the next step, also if the power fails. */
 export function save(file, value) {
   const fresh = file + ".new";
-  const open = openSync(fresh, "w", 0o600);
+  rmSync(fresh, { force: true }); // One that is there keeps its own rights.
+  const open = openSync(fresh, "wx", 0o600);
   writeSync(open, JSON.stringify(value));
   fsyncSync(open);
   closeSync(open);
@@ -88,11 +89,9 @@ export class Lasting {
     if (!isPrivate(this.folder) || !isPrivate(file)) {
       return { why: "Others on this computer can read the sign-in to T3 Code." };
     }
-    try {
-      return JSON.parse(readFileSync(file, "utf8"));
-    } catch {
-      return { why: "The sign-in to T3 Code cannot be read." };
-    }
+    const said = parse(file), isText = (value) => typeof value === "string" && value !== "";
+    if (isText(said?.token) && isText(said.installation)) return said;
+    return { why: "The sign-in to T3 Code cannot be read." };
   }
 
   allow(signIn) {
@@ -110,20 +109,32 @@ export class Lasting {
 
   project(run) {
     const file = this.#file(run);
-    return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
+    if (!existsSync(file)) return null;
+    const made = parse(file);
+    if (made?.run !== run) throw new Unfit("The note about this run's project cannot be read.");
+    return made;
   }
 
   forget(run) {
     rmSync(this.#file(run), { force: true });
   }
 
-  /** The projects whose run is settled, because Orchard threw its notes away. */
+  /** The projects whose run is settled, because Orchard threw its notes away. A file that cannot
+   * be read says nothing, so its project stays. */
   orphans() {
     const folder = this.folder && join(this.folder, "projects");
     if (!folder || !existsSync(folder)) return [];
     return readdirSync(folder).filter((name) => name.endsWith(".json"))
-      .map((name) => JSON.parse(readFileSync(join(folder, name), "utf8")))
-      .filter(({ files, parent }) => isGone(files, parent));
+      .map((name) => parse(join(folder, name)))
+      .filter((made) => typeof made?.files === "string" && isGone(made.files, made.parent));
+  }
+}
+
+function parse(file) {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return null;
   }
 }
 

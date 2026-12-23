@@ -7,11 +7,14 @@ import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
+import { cut, label } from "./clean.mjs";
 import { end } from "./leftovers.mjs";
-import { cut, endOf, isOpen, MOST_READ, permission, question, take } from "./log.mjs";
+import { endOf, isOpen, MOST_READ, permission, question, take } from "./log.mjs";
 import { alone, Busy, hash, identity, Lasting, Notes, Unfit } from "./notes.mjs";
 import manifest from "./runner.json" with { type: "json" };
-import { Away, Declined, installation, providers, server, SignedOut, T3 } from "./t3.mjs";
+import {
+  Away, Declined, installation, providers, server, SignedOut, Strange, T3,
+} from "./t3.mjs";
 
 // How long a call waits for another one of the same run. A stop waits until a look has closed
 // the thread.
@@ -26,7 +29,7 @@ const EFFORT = { codex: "reasoningEffort", antigravity: "thought_level" };
 const ALLOWED = ["codex", "antigravity"], NOT_YET = ["claudeAgent"];
 const PAYS = { chatgpt: "chatgpt_plan", "oauth-personal": "google_plan", apiKey: "api_key" };
 // Only the thread of this run gets Orchard's tools. A project's tools go to all of its threads.
-const LAUNCHER = '[ "$T3CODE_THREAD_ID" = "$0" ] && exec "$@"; '
+const LAUNCHER = '[ -n "$0" ] && [ "$T3CODE_THREAD_ID" = "$0" ] && exec "$@"; '
   + 'echo "These tools belong to another thread." >&2; exit 78';
 const ABOUT = "It runs in your T3 Code, with your own setup and full access: it is not in a "
   + "sandbox, asks for nothing, and can use your files, your logins and this network. It also "
@@ -55,7 +58,8 @@ class Runner {
 
   unsure(call, error) {
     const starts = ["prepare", "go"].includes(call);
-    const because = error instanceof Away ? "unreachable" : "other";
+    const isAway = error instanceof Away && !(error instanceof Strange);
+    const because = isAway ? "unreachable" : "other";
     let why = error.message;
     if (error instanceof Busy) why = "Another call for this run is still at work.";
     else if (error instanceof Declined) why = `T3 Code refused: ${cut(why, 900) ?? "no reason"}`;
@@ -70,7 +74,9 @@ class Runner {
   t3(expected) {
     const { token, installation: signedIn, why } = this.lasting.signIn();
     if (why) throw new SignedOut(why);
-    if (signedIn !== installation() || (expected && expected !== signedIn)) {
+    const here = installation();
+    if (!here) throw new SignedOut("T3 Code does not say which installation this is.");
+    if (signedIn !== here || (expected && expected !== signedIn)) {
       throw new SignedOut("This is another T3 Code than the one that Orchard is signed in to.");
     }
     this.connection ??= new T3(token);
@@ -89,7 +95,7 @@ class Runner {
       if (!(error instanceof Away || error instanceof Declined)) throw error;
       trouble = { is: error instanceof SignedOut ? "no" : "unknown", why: error.message };
     }
-    const accounts = this.accounts().map(({ provider, ...account }) => ({
+    const accounts = this.accounts().slice(0, 50).map(({ provider, ...account }) => ({
       ...account, ready: this.ready(provider, offers, trouble),
     }));
     return { format: 1, name: "T3 Code", version: manifest.version, accounts };
@@ -98,13 +104,13 @@ class Runner {
   accounts() {
     return providers().filter(({ driver }) => [...this.allowed, ...NOT_YET].includes(driver))
       .map((provider) => {
-        const { instanceId, driver, displayName, version, auth = {} } = provider;
+        const { instanceId, driver, displayName, version } = provider, auth = provider.auth ?? {};
         // Whoever is signed in, and who pays, is part of the ID, so a change is a new account.
         const who = [auth.type, auth.email, auth.workspaceId].map((part) => part ?? null);
         return {
           provider, id: `t3-${hash(installation(), instanceId, driver, ...who)}`,
-          name: `${cut(displayName, 100)?.trim() ?? driver} in T3 Code`,
-          version: cut(version, 100)?.trim() ?? null,
+          name: `${label(displayName, 100) ?? driver} in T3 Code`,
+          version: label(version, 100),
           pays: PAYS[auth.type] ?? "unknown", reach: "own_logins",
           about: ABOUT + (GOES_TO[driver] ?? "nobody that T3 Code names."),
           can: {
@@ -148,6 +154,7 @@ class Runner {
     const ready = this.ready(account.provider, offers, null);
     if (ready.is !== "yes") throw new Unfit(ready.why);
     const { models } = offers.find((one) => one.providerInstanceId === instanceId);
+    if (!models?.length) throw new Unfit("T3 Code names no model for this account.");
     const model = ask.model ? models.find((one) => one.id === ask.model) : models[0];
     if (!model) throw new Unfit("T3 Code does not offer this model.");
     const efforts = model.options?.find((option) => option.id === EFFORT[driver])?.values;
@@ -201,8 +208,7 @@ class Runner {
 
   /** T3 Code takes each folder only once, so an earlier try can only be found again. */
   async project(t3, { folder, title }) {
-    const { projects } = await t3.call("t3_project_list");
-    const known = projects.find((one) => one.workspaceRoot === folder);
+    const known = (await t3.projects()).find((one) => one.workspaceRoot === folder);
     if (known && known.title !== title) {
       throw new Unfit("This folder already belongs to another project in T3 Code.");
     }
@@ -212,7 +218,7 @@ class Runner {
 
   async go(ask, file) {
     const notes = file.read();
-    if (notes.went || notes.closed || !notes.ready) {
+    if ((notes.went && !notes.refused) || notes.closed || !notes.ready) {
       throw new Unfit("It cannot start, or not again.");
     }
     const t3 = this.t3(notes.installation);
@@ -221,7 +227,7 @@ class Runner {
     if (!now || now.archived || now.last) {
       throw new Unfit("Somebody used or closed its thread in T3 Code before the start.");
     }
-    file.add(notes, { went: true });
+    file.add(notes, { went: true, refused: false });
     try {
       await t3.call("t3_thread_send", {
         threadId: notes.thread, message: notes.demands.message,
@@ -229,7 +235,11 @@ class Runner {
       });
     } catch (error) {
       if (error instanceof SignedOut) throw error;
-      if (error instanceof Declined && await this.neverRan(t3, notes)) throw error;
+      if (error instanceof Declined && await this.neverRan(t3, notes)) {
+        // It could go again. A stop still promises less than for one that nobody ever tried.
+        file.add(notes, { refused: true });
+        throw error;
+      }
       throw new Away(`The start got no clear answer. ${cut(error.message, 900) ?? ""}`);
     }
     return { is: "started" };
@@ -254,7 +264,8 @@ class Runner {
       const now = await alone(ask.files, PATIENCE, () => this.look(ask, new Notes(ask)));
       const news = JSON.stringify(now);
       first ??= news;
-      if (news !== first || now.is !== "seen" || now.lines.length || Date.now() >= until) {
+      const isNews = news !== first || now.is !== "seen" || now.lines.length || now.last;
+      if (isNews || Date.now() >= until) {
         return now;
       }
       await sleep(Math.min(LOOK_AGAIN, Math.max(1, until - Date.now())));
@@ -263,26 +274,47 @@ class Runner {
 
   async look(ask, file) {
     const notes = file.read();
-    if (!notes.went && !notes.closed) return this.seen(notes, { is: "prepared" });
+    if ((!notes.went || notes.refused) && !notes.closed) {
+      return this.seen(notes, { is: "prepared" });
+    }
     if (notes.nothing || !notes.thread) return this.over(notes, { is: "interrupted" });
     const t3 = this.t3(notes.installation);
     let now = await this.see(t3, notes);
+    // T3 Code shows the newest runs only, and the first one is the turn for good.
+    const turn = now?.runs.find((one) => one.ordinal === 1)?.runId;
+    if (turn && !notes.turn) file.add(notes, { turn });
     if (!notes.over) {
-      if (now && !notes.closed) {
+      if (notes.closed) {
+        await this.finish(t3, file, notes, now);
+        now = await this.see(t3, notes);
+      } else if (now) {
         if (!now.last) throw new Away("The start can still be on its way.");
         if (this.mayGoOn(now)) throw new Away("T3 Code was cut off and may still go on with it.");
-        const wishes = await this.wishes(t3, now);
-        if (wishes.length) return this.log(t3, ask, notes, now, { is: "waiting", on: wishes });
-        if (this.isBusy(now) && !now.archived) {
-          return this.log(t3, ask, notes, now, { is: "working" });
+        let state = now.archived ? null : await this.going(t3, now);
+        if (!state) {
+          if (!now.archived) this.remember(file, notes, now);
+          const refused = now.archived ? null : await this.archive(t3, notes.thread);
+          now = await this.ended(t3, notes);
+          // It refuses while a helper works, because it wakes the agent after that. Any other
+          // refusal does not mean that something works.
+          state = now && !now.archived ? await this.going(t3, now) : null;
+          if (now && !now.archived && !state) {
+            throw refused ?? new Away("T3 Code did not close the thread.");
+          }
         }
+        if (state) return this.log(t3, ask, notes, now, state);
       }
-      now = await this.shut(t3, file, notes, now);
-      if (now && !now.archived) return this.log(t3, ask, notes, now, { is: "working" });
-      const end = this.end(notes, now);
-      file.add(notes, { over: { end, until: now?.items.at(-1)?.position ?? -1 } });
+      const last = this.end(notes, now);
+      file.add(notes, { over: { end: last, until: now?.items.at(-1)?.position ?? -1 } });
     }
     return now ? this.log(t3, ask, notes, now) : this.over(notes, notes.over.end);
+  }
+
+  /** Null if it neither works nor waits. */
+  async going(t3, now) {
+    const wishes = await this.wishes(t3, now);
+    if (wishes.length) return { is: "waiting", on: wishes };
+    return this.isBusy(now) ? { is: "working" } : null;
   }
 
   /** The thread as it is now, with its newest items. Null if somebody deleted it. */
@@ -295,6 +327,9 @@ class Runner {
     } catch (error) {
       if (error.code === "thread_not_found") return null;
       throw error;
+    }
+    if (told.thread.threadId !== threadId) {
+      throw new Strange("T3 Code showed another thread than the one that was asked for.");
     }
     const runs = told.recentRuns.toSorted((one, other) => one.ordinal - other.ordinal);
     const items = told.items.toSorted((one, other) => one.position - other.position);
@@ -314,8 +349,9 @@ class Runner {
     return Date.now() - Math.max(server().since, cutOff) < GOES_ON_WITHIN;
   }
 
-  async wishes(t3, { threadId, items, pendingRequestCount, pendingQuestionRequestIds: ids }) {
+  async wishes(t3, { threadId, items, pendingRequestCount, pendingQuestionRequestIds }) {
     if (!pendingRequestCount) return [];
+    const ids = pendingQuestionRequestIds?.slice(0, 50);
     const asked = items.filter((item) => item.status === "waiting");
     const wishes = asked.filter((item) => item.type === "approval_request").map(permission);
     for (const { wish } of await this.questions(t3, threadId, ids)) wishes.push(wish);
@@ -324,42 +360,70 @@ class Runner {
     return [{ id: hash(asked[0]?.itemId ?? null), for: "permission", text }];
   }
 
-  async questions(t3, threadId, ids = []) {
+  async questions(t3, threadId, ids) {
     const found = [];
-    for (const requestId of ids) {
+    for (const requestId of ids ?? []) {
       const request = { action: "read", threadId, requestId };
       found.push({ requestId, ...question(await t3.call("t3_pending_request", request)) });
     }
     return found;
   }
 
-  /** After this T3 Code can never go on with the thread. Returns how it is from then on.
+  /** Archiving ends an agent that still runs, and T3 Code then calls that a failure. So how it
+   * was before is noted. */
+  remember(file, notes, now) {
+    const { last } = now, known = last && !isOpen(last) && last.status !== "cancelled";
+    const end = this.isBusy(now) ? { is: "interrupted" } : known && endOf(last, now.items);
+    file.add(notes, { before: known ? { run: last.runId, end } : null });
+  }
+
+  /** Closes every thread of the run, after which T3 Code can never go on with one. Returns them.
    *
-   * It refuses while a helper of the agent still works, because it wakes the agent after that. A
-   * run that Orchard did not stop is then not over. In one that it did stop, the helpers end. */
-  async shut(t3, file, notes, now) {
-    if (now && !now.archived) {
-      // Archiving ends an agent that still runs, and T3 Code then calls that a failure.
-      const { last } = now, known = last && !this.isBusy(now) && last.status !== "cancelled";
-      file.add(notes, { before: known ? { run: last.runId, end: endOf(last, now.items) } : null });
-      for (const until = Date.now() + ENDS_WITHIN; ;) {
-        const refused = await this.archive(t3, notes.thread);
-        now = await this.see(t3, notes);
-        if (!now || now.archived || !notes.closed) break;
-        if (Date.now() > until) throw refused ?? new Away("T3 Code did not close the thread.");
-        await t3.call("t3_thread_interrupt", { threadId: notes.thread, stop: true });
-        await sleep(100);
+   * Helpers go first. T3 Code closes no thread while a helper of it works, and wakes its agent
+   * when that one is done, so all of them are looked at again until none is open. */
+  async finish(t3, file, notes, now) {
+    if (now && !now.archived) this.remember(file, notes, now);
+    const threads = new Set(notes.helpers);
+    for (const until = Date.now() + ENDS_WITHIN; ;) {
+      const all = notes.project ? await t3.threads(notes.project) : [];
+      const open = all.map((one) => one.threadId).filter((one) => one !== notes.thread);
+      if (open.some((one) => !threads.has(one))) {
+        for (const threadId of open) threads.add(threadId);
+        file.add(notes, { helpers: [...threads] });
       }
-      if (now && !now.archived) return now;
+      const own = notes.thread && await this.see(t3, notes);
+      if (own && !own.archived) open.push(notes.thread);
+      if (!open.length) break;
+      let refused = null;
+      for (const threadId of open) refused = await this.shut(t3, threadId) ?? refused;
+      // An agent could start new ones faster than they end.
+      if (Date.now() > until) throw refused ?? new Away("The agent's own threads do not end.");
+      if (refused) await sleep(100);
     }
-    const until = Date.now() + ENDS_WITHIN;
-    const ends = () => now?.last && isOpen(now.last);
-    while (ends() && Date.now() < until) {
-      await sleep(50);
-      now = await this.see(t3, notes);
+    if (notes.thread) threads.add(notes.thread);
+    for (const thread of threads) await this.ended(t3, { thread });
+    return [...threads];
+  }
+
+  /** An archived thread still needs a moment to end its agent. */
+  async ended(t3, { thread }) {
+    for (const until = Date.now() + ENDS_WITHIN; ; await sleep(50)) {
+      const now = await this.see(t3, { thread });
+      if (!now?.archived || !now.last || !isOpen(now.last)) return now;
+      if (Date.now() > until) throw new Away("T3 Code is still ending the agent.");
     }
-    if (ends()) throw new Away("T3 Code is still ending the agent.");
-    return now;
+  }
+
+  /** Null if it is closed. If T3 Code refuses, what works in it has to end first. */
+  async shut(t3, threadId) {
+    const refused = await this.archive(t3, threadId);
+    if (!refused) return null;
+    try {
+      await t3.call("t3_thread_interrupt", { threadId, stop: true });
+    } catch (error) {
+      if (!(error instanceof Declined)) throw error;
+    }
+    return refused;
   }
 
   /** Somebody else may have been faster, so a refusal means nothing by itself. */
@@ -373,9 +437,11 @@ class Runner {
     }
   }
 
-  end({ before }, now) {
+  end({ before, closed }, now) {
     if (!now) return { is: "unknown" };
     if (before && before.run === now.last?.runId) return before.end;
+    // Somebody closed it in T3 Code, which also calls that a failure.
+    if (before === undefined && !closed && now.last?.status === "failed") return { is: "unknown" };
     return { is: now.last?.status === "completed" ? "completed" : "interrupted" };
   }
 
@@ -387,7 +453,7 @@ class Runner {
       threadId: notes.thread, view: "activity", afterPosition: known ? place : -1, limit: 100,
       maxCharsPerItem: MOST_READ,
     });
-    const first = now.runs[0]?.runId;
+    const first = notes.turn;
     const news = items.filter((item) => item.position <= (over?.until ?? Infinity));
     const taken = take(news, first, Boolean(over));
     const told = {
@@ -405,7 +471,7 @@ class Runner {
   over(notes, end) {
     const until = String(notes.over?.until ?? -1);
     const told = { missing: until === "-1" ? "nothing" : "lines", next: until, last: true };
-    return this.seen(notes, { is: "over", turn: null, end }, told);
+    return this.seen(notes, { is: "over", turn: notes.turn ?? null, end }, told);
   }
 
   seen(notes, state, told, now) {
@@ -417,7 +483,7 @@ class Runner {
     };
     return {
       is: "seen", thread: notes.thread ?? null, state,
-      facts: { model: now?.last?.executedModel ?? null, ...facts },
+      facts: { model: label(now?.last?.executedModel), ...facts },
       lines: [], missing: "nothing", next: "-1", last: false, ...told,
     };
   }
@@ -425,7 +491,7 @@ class Runner {
   async answer(ask, file) {
     const notes = file.read(), t3 = this.t3(notes.installation);
     const now = notes.closed || notes.over ? null : await this.see(t3, notes);
-    if (now?.pendingRequestCount && now.runs[0]?.runId === ask.turn) {
+    if (now?.pendingRequestCount && notes.turn && notes.turn === ask.turn) {
       const open = await this.questions(t3, notes.thread, now.pendingQuestionRequestIds);
       const asked = open.find(({ wish }) => wish.id === ask.question && wish.text === ask.text);
       // T3 Code also takes what a question does not offer, and the agent then hears nothing.
@@ -456,9 +522,9 @@ class Runner {
       file.add(notes, { nothing: true });
       return { left: "nothing" };
     }
-    if (notes.thread) await this.shut(t3, file, notes, await this.see(t3, notes));
-    const threads = await this.helpers(t3, file, notes);
-    const left = await end([notes.thread, ...threads].filter(Boolean));
+    const now = notes.thread ? await this.see(t3, notes) : null;
+    const threads = await this.finish(t3, file, notes, now);
+    const left = await end(threads, server().pid);
     if (left.length) {
       const names = left.map(({ pid, program }) => `${program} (${pid})`).join(", ");
       return { left: "something", why: cut(`Still running: ${names}`, 1000) };
@@ -475,6 +541,7 @@ class Runner {
   async undo(t3, file, notes) {
     const made = this.lasting.project(notes.run);
     const project = made && await this.find(t3, made);
+    if (project) await t3.threads(project.id); // Nothing is touched if that cannot be trusted.
     if (notes.undoing && !project) return true;
     if (notes.project && !project) return false;
     if (notes.thread) {
@@ -486,40 +553,10 @@ class Runner {
       if (!now?.archived || now.last) return false;
     }
     if (!project) return true;
-    if ((await this.open(t3, project.id)).some((one) => one.latestRunId)) return false;
+    if ((await t3.threads(project.id)).some((one) => one.latestRunId)) return false;
     file.add(notes, { undoing: true });
     await t3.call("t3_project_delete", { projectId: project.id, force: true });
     return !await this.find(t3, made);
-  }
-
-  /** An agent can start threads of its own next to its own one. They belong to the run. */
-  async helpers(t3, file, notes) {
-    const threads = new Set(notes.helpers);
-    if (!notes.project) return [];
-    for (const until = Date.now() + ENDS_WITHIN; ;) {
-      const open = (await this.open(t3, notes.project)).map((one) => one.threadId);
-      if (!open.length) return [...threads];
-      for (const threadId of open) threads.add(threadId);
-      file.add(notes, { helpers: [...threads] });
-      let refused;
-      for (const threadId of open) refused = await this.archive(t3, threadId) ?? refused;
-      // An agent could start new ones faster than they end.
-      if (Date.now() > until) throw refused ?? new Away("The agent's own threads do not end.");
-      if (refused) await sleep(100);
-    }
-  }
-
-  /** The threads of a project that are not archived. */
-  async open(t3, projectId) {
-    try {
-      const which = { projectId, includeSubagents: true, limit: 100 };
-      return (await t3.call("t3_thread_list", which)).threads;
-    } catch (error) {
-      // Only a project that is gone has none. Any other refusal says nothing about them.
-      const { projects } = await t3.call("t3_project_list");
-      if (error instanceof Declined && !projects.some((one) => one.id === projectId)) return [];
-      throw error;
-    }
   }
 
   // Tidying up.
@@ -532,8 +569,8 @@ class Runner {
       try {
         await this.tidy(t3, made);
       } catch (error) {
-        // One that T3 Code refuses keeps no account from being offered.
-        if (!(error instanceof Declined)) throw error;
+        // One that T3 Code refuses, or shows in a new way, keeps no account from being offered.
+        if (!(error instanceof Declined || error instanceof Strange)) throw error;
       }
     }
   }
@@ -542,12 +579,8 @@ class Runner {
   async tidy(t3, made) {
     const project = await this.find(t3, made);
     if (project) {
-      const open = await this.open(t3, project.id);
-      for (const { threadId } of open) {
-        if (await this.archive(t3, threadId)) {
-          await t3.call("t3_thread_interrupt", { threadId, stop: true });
-        }
-      }
+      const open = await t3.threads(project.id);
+      for (const { threadId } of open) await this.shut(t3, threadId);
       const now = made.thread && !open.length ? await this.see(t3, made) : null;
       if (open.length || (now && (!now.archived || (now.last && isOpen(now.last))))) return;
       await t3.call("t3_project_delete", { projectId: project.id, force: true });
@@ -557,9 +590,12 @@ class Runner {
 
   /** Only what this plugin made. If its ID was not noted in time, the title tells. */
   async find(t3, { folder, title, id }) {
-    const { projects } = await t3.call("t3_project_list");
-    return projects.find((one) => one.workspaceRoot === folder
-      && (id ? one.id === id : one.title === title));
+    if (!id) {
+      const all = await t3.projects();
+      return all.find((one) => one.workspaceRoot === folder && one.title === title) ?? null;
+    }
+    const project = await t3.project(id);
+    return project?.workspaceRoot === folder ? project : null;
   }
 }
 

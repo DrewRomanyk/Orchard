@@ -4,9 +4,12 @@ import { readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { isKnown, label } from "./clean.mjs";
+
 const VERSION = "2025-06-18";
 // A call that hangs may not hold a run's notes for long.
 const PATIENCE = 5000;
+const MOST_BYTES = 64 * 1024 * 1024;
 
 /** T3 Code does not answer, or not to us. This says nothing about an agent. */
 export class Away extends Error {}
@@ -14,13 +17,16 @@ export class Away extends Error {}
 /** Nothing was done, and nothing will be until the owner signed in again. */
 export class SignedOut extends Away {}
 
+/** It answered something that this plugin does not know. So nothing may be done because of it. */
+export class Strange extends Away {}
+
 /** It started again meanwhile and does not know this conversation. So it did nothing. */
 class Forgotten extends Away {}
 
 /** T3 Code answered that it does not do this. */
 export class Declined extends Error {
   constructor({ code, message }) {
-    super(message);
+    super(typeof message === "string" ? message : "");
     this.code = code;
   }
 }
@@ -44,7 +50,7 @@ function json(text) {
 }
 
 /** The name of this installation's data. A thread and a sign-in belong to one of them. */
-export const installation = () => read("userdata", "environment-id")?.trim() || null;
+export const installation = () => label(read("userdata", "environment-id"));
 
 // A clock that was set moves the start of a process, by which ps tells it.
 const CLOCK = 60_000;
@@ -73,7 +79,7 @@ export function server() {
   const { origin, startedAt, pid } = json(read("userdata", "server-runtime.json")) ?? {};
   const here = ["127.0.0.1", "localhost", "[::1]"].includes(URL.parse(origin)?.hostname);
   if (!here || !runs(pid, startedAt)) throw new Away("T3 Code does not run on this computer now.");
-  return { origin, since: Date.parse(startedAt) || 0 };
+  return { origin, pid, since: Date.parse(startedAt) || 0 };
 }
 
 /** What it noted about each agent tool: who is signed in, how, and its version. The tools of MCP
@@ -85,6 +91,17 @@ export function providers() {
   } catch {}
   return names.map((name) => json(name.endsWith(".json") ? read("caches", name) : null))
     .filter((one) => typeof one?.instanceId === "string" && typeof one.driver === "string");
+}
+
+async function whole(answer) {
+  const parts = [];
+  let size = 0;
+  for await (const part of answer.body ?? []) {
+    size += part.length;
+    if (size > MOST_BYTES) throw new Strange("T3 Code answered more than this plugin takes.");
+    parts.push(part);
+  }
+  return Buffer.concat(parts).toString("utf8");
 }
 
 export class T3 {
@@ -109,10 +126,69 @@ export class T3 {
     }
     const { result, error } = told;
     if (error) throw new Declined(error);
-    const text = result.content?.map((one) => one.text ?? "").join("\n");
-    const said = result.structuredContent ?? json(text) ?? { message: text };
-    if (result.isError) throw new Declined(said);
+    const parts = Array.isArray(result?.content) ? result.content : [];
+    const text = parts.map((one) => one?.text ?? "").join("\n");
+    const said = result?.structuredContent ?? json(text) ?? { message: text };
+    if (result?.isError) throw new Declined(said);
+    if (!result || !isKnown(name, said)) {
+      throw new Strange(`T3 Code answered ${name} in a form that this plugin does not know.`);
+    }
     return said;
+  }
+
+  /** Every page of a list. They shift if somebody adds or deletes something meanwhile, so more
+   * than one page counts only if two rounds agree. */
+  async all(name, key, args = {}) {
+    for (let round = 0, before; round < 5; round++) {
+      const found = [];
+      let cursor = 0, pages = 0;
+      while (cursor !== null) {
+        const told = await this.call(name, { ...args, limit: 100, cursor });
+        const next = told.nextCursor;
+        if (next !== null && next <= cursor) throw new Strange("T3 Code repeats its pages.");
+        found.push(...told[key]);
+        cursor = next;
+        pages++;
+      }
+      const now = JSON.stringify(found.map((one) => one.threadId ?? one.id));
+      if (pages === 1 || now === before) return found;
+      before = now;
+    }
+    throw new Away("The list in T3 Code changes faster than it can be read.");
+  }
+
+  projects() {
+    return this.all("t3_project_list", "projects");
+  }
+
+  /** The threads of a project that are not archived. */
+  async threads(projectId) {
+    let threads;
+    try {
+      threads = await this.all("t3_thread_list", "threads", { projectId, includeSubagents: true });
+    } catch (error) {
+      // Only a project that is gone has none. Any other refusal says nothing about them.
+      if (error instanceof Declined && !await this.project(projectId)) return [];
+      throw error;
+    }
+    // The owner's own threads live here too, and whatever is in this list gets closed.
+    if (threads.some((one) => one.projectId !== projectId)) {
+      throw new Strange("T3 Code named threads of another project, so nothing was touched.");
+    }
+    return threads;
+  }
+
+  /** Null if it is gone. */
+  async project(projectId) {
+    try {
+      const told = await this.call("t3_project_read", { projectId });
+      if (told.id === projectId) return told;
+    } catch (error) {
+      if (!(error instanceof Declined)) throw error;
+      if (!(await this.projects()).some((one) => one.id === projectId)) return null;
+      throw error;
+    }
+    throw new Strange("T3 Code showed another project than the one that was asked for.");
   }
 
   async #hello() {
@@ -145,8 +221,9 @@ export class T3 {
         method: "POST", headers, redirect: "error", signal: AbortSignal.timeout(PATIENCE),
         body: JSON.stringify({ jsonrpc: "2.0", ...message }),
       });
-      text = await answer.text();
-    } catch {
+      text = await whole(answer);
+    } catch (error) {
+      if (error instanceof Strange) throw error;
       throw new Away("T3 Code does not answer. It may be closed.");
     }
     if (answer.status === 401) {

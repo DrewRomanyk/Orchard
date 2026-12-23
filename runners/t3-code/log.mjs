@@ -1,10 +1,12 @@
 // Turns what T3 Code shows of a thread into lines, wishes and ends of the contract.
+import { cut, isBlank, letters, LONGEST } from "./clean.mjs";
 import { hash } from "./notes.mjs";
 
 export const MOST_READ = 20000;
-const MOST_LINES = 200, LONGEST = 4000, MOST_PARTS = 7;
+const MOST_LINES = 200, MOST_PARTS = MOST_READ / LONGEST + 1;
+// All that a run asks has to stay readable, and one answer has to fit into one line.
+const MOST_ASKED = 20000;
 const OPEN = ["preparing", "queued", "starting", "running", "waiting"];
-const NOT_BLANK = /[^\u0000-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
 
 const json = (text) => {
   try {
@@ -15,12 +17,6 @@ const json = (text) => {
 };
 
 export const isOpen = (run) => OPEN.includes(run.status);
-
-/** At most so many characters, never half of one, and null if nothing can be seen. */
-export function cut(text, most = LONGEST) {
-  const short = [...(text ?? "").toWellFormed()].slice(0, most).join("");
-  return NOT_BLANK.test(short) ? short : null;
-}
 
 /** What it says and which kind that is, or nothing if it is no news for Orchard. */
 function meaning(item, first) {
@@ -36,7 +32,7 @@ function meaning(item, first) {
     case "user_message":
       return item.position === 0 ? [] : ["said", `Somebody wrote in T3 Code: ${item.text}`];
     case "dynamic_tool": {
-      const tool = json(item.text)?.toolName ?? text;
+      const tool = String(json(item.text)?.toolName ?? text);
       return [tool.startsWith("orchard.") ? "orchard" : "ran", item.text || text];
     }
     // T3 Code wakes the agent when this one is done, so the log names what it waits for.
@@ -51,12 +47,14 @@ function meaning(item, first) {
 function lines(item, first) {
   const [kind, text] = meaning(item, first);
   if (!kind) return [];
-  const whole = [...(text ?? "").toWellFormed()], parts = [];
+  const all = letters(text), whole = all.slice(0, MOST_READ), parts = [];
   for (let at = 0; at < whole.length; at += LONGEST) {
     parts.push(whole.slice(at, at + LONGEST).join(""));
   }
-  if (item.textTruncated) parts.push("The rest of this is only in T3 Code.");
-  return parts.filter((part) => NOT_BLANK.test(part))
+  if (item.textTruncated || all.length > MOST_READ) {
+    parts.push("The rest of this is only in T3 Code.");
+  }
+  return parts.filter((part) => !isBlank(part))
     .map((part) => ({ kind, text: part, sent: false }));
 }
 
@@ -84,8 +82,8 @@ export function permission(item) {
 }
 
 /** A question as Orchard shows it, with what T3 Code wants to hear for each answer. */
-export function question({ requestId, questions }) {
-  const [one] = questions, id = hash(requestId);
+export function question({ requestId, questions: told }) {
+  const questions = told ?? [], [one] = questions, id = hash(requestId);
   const text = cut(questions.map((each) => each.question).join("\n"));
   const options = (one?.options ?? []).map(({ label, description, value }) => ({
     value: value ?? label,
@@ -94,7 +92,8 @@ export function question({ requestId, questions }) {
   const shown = options.map((option) => option.shown);
   const free = one?.allowCustomAnswer === true || !options.length;
   const fits = questions.length === 1 && !one.multiSelect && text && shown.every(Boolean)
-    && shown.length <= 20 && new Set(shown).size === shown.length;
+    && shown.length <= 20 && new Set(shown).size === shown.length
+    && [text, ...shown].join("").length <= MOST_ASKED;
   if (!fits) {
     // The contract answers one question with one text. Only the app can answer these.
     const only = cut(`Answer this in T3 Code: ${text ?? ""}`);
