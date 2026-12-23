@@ -66,13 +66,16 @@ fn died(why: &str, log: &[u8]) -> NoAnswer {
 /// The program of one call, with everything it started in its group. Dropping it ends all of that.
 struct Call {
     child: Child,
+    /// Its status was collected, so its number can belong to somebody else by now.
+    collected: bool,
     log: Vec<u8>,
 }
 
 impl Drop for Call {
     fn drop(&mut self) {
-        self.end_group();
-        let _ = self.child.wait();
+        if !self.collected {
+            let _ = self.end();
+        }
     }
 }
 
@@ -93,7 +96,11 @@ impl Call {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped()),
         )?;
-        Ok(Self { child, log: vec![] })
+        Ok(Self {
+            child,
+            collected: false,
+            log: vec![],
+        })
     }
 
     /// Everything it wrote until it ended, and how that was.
@@ -133,7 +140,7 @@ impl Call {
                 }
             }
             if ended && !news {
-                return Ok((said, self.child.wait()));
+                return Ok((said, self.end()));
             }
             if !news {
                 let writes = input.as_ref().map(|pipe| (pipe.as_fd(), PollFlags::OUT));
@@ -149,6 +156,13 @@ impl Call {
         let look = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
         let found = waitid(WaitId::Pid(Pid::from_child(&self.child)), look);
         !matches!(found, Ok(None))
+    }
+
+    /// Ends all of it for good. Nothing may signal its group after this.
+    fn end(&mut self) -> io::Result<ExitStatus> {
+        self.end_group();
+        self.collected = true;
+        self.child.wait()
     }
 
     /// Only before its status is collected. Fails if nothing but the ended program is left.
