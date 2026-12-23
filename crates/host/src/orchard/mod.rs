@@ -15,6 +15,7 @@ mod merges;
 mod owner;
 mod places;
 mod plans;
+mod plugins;
 mod programs;
 mod projects;
 mod repair;
@@ -24,7 +25,7 @@ mod trials;
 mod worker;
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     io,
     ops::Deref,
     path::PathBuf,
@@ -32,7 +33,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use orchard_store::{AccountView, ProjectView, Store};
+use orchard_store::{AccountView, ProjectView, Store, Worker};
 use tokio::{
     sync::{Notify, watch},
     task::JoinHandle,
@@ -92,10 +93,13 @@ pub struct Parts {
     options: Options,
     tools: Tools,
     programs: programs::Programs,
+    plugins: plugins::Plugins,
     /// One change of the owner at a time, so what the Host compared still holds when the store
     /// makes the change.
     owner_turn: tokio::sync::Mutex<()>,
     live: runs::Live,
+    /// Why a run could not be finished, as its log says already.
+    not_finished: Mutex<HashSet<(Worker, String)>>,
     checks: checks::Checks,
     trials: trials::Trials,
     heads: Mutex<HashMap<String, projects::Head>>,
@@ -203,8 +207,10 @@ impl Orchard {
             options,
             tools,
             programs: programs::Programs::default(),
+            plugins: plugins::Plugins::default(),
             owner_turn: tokio::sync::Mutex::default(),
             live: runs::Live::default(),
+            not_finished: Mutex::default(),
             checks: checks::Checks::default(),
             trials: trials::Trials::default(),
             heads: Mutex::default(),

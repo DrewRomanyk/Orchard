@@ -1,0 +1,482 @@
+//! A Host died while a plugin looked after a run. The next one ends that run through the plugin,
+//! as `contracts/runner` says, and nobody takes its place before that is certain.
+//!
+//! No Host starts such a run yet. So a stand-in makes the folder with its edits, its Host is
+//! killed, and then the run is given to the fake of the contract. What really happened to its
+//! agent is in the file of the fake's product.
+
+mod program;
+
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+use orchard_host::orchard::{Options, Orchard as InProcess};
+use orchard_runner::contract::{Answer, Ask, Bridge, Limit, Prepared, Request, Started};
+use program::*;
+use serde_json::{Value, json};
+
+const RUN: &str = "journey-run-0001";
+
+struct Story {
+    place: Place,
+    task: String,
+    /// Its phase and generation, as its folders are named.
+    name: String,
+}
+
+/// How a plugin's program is started, by the name of its script.
+fn fake(place: &Path, script: &str) -> Bridge {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/runner/fake");
+    let folder = folder.canonicalize().unwrap();
+    let product = place.join("product").to_str().unwrap().to_owned();
+    Bridge {
+        command: vec![
+            "python3".into(),
+            "-B".into(),
+            folder.join(script).into(),
+            product.into(),
+        ],
+        folder,
+        env: vec![("PATH".into(), path())],
+        data: place.join("plugin-data"),
+    }
+}
+
+/// Does what the fake does, but for one method that a case writes itself.
+fn differs(place: &Place, method: &str) -> String {
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/../../contracts/runner/fake");
+    let script = place.path("differs.py");
+    let program = format!(
+        "import sys, time\nfrom pathlib import Path\nsys.path.insert(0, {fake:?})\n\
+         from product import Product\nfrom runner import Runner, serve\n\
+         class Differs(Runner):\n{method}\n\
+         serve(Differs(Product(sys.argv[1], mortal=True)))\n"
+    );
+    fs::write(&script, program).unwrap();
+    script.to_str().unwrap().into()
+}
+
+impl Story {
+    /// `agent` is what the fake's agent does. Without one it is only prepared.
+    fn begin(agent: Option<&str>) -> Self {
+        let place = Place::new();
+        place.script(
+            "implement",
+            "call get_brief {}\nwrite half.txt Half done.\nsay Written.\nhang",
+        );
+        let host = Orchard::start(&place);
+        let project = host.add_project(&place);
+        let task = host.add_task(&project, "Quiet hours");
+        let view = host.start_phase(&task, "Implement");
+        let id = text(&phase(&view, "Implement")["id"]).to_owned();
+        wait_until("it wrote", || {
+            let view = host.task(&task);
+            host.log_text(phase(&view, "Implement"))
+                .contains("Written.")
+        });
+        host.signal("-KILL");
+        host.died();
+        let story = Self {
+            place,
+            task,
+            name: format!("{id}-1"),
+        };
+        story.give_to_the_fake(agent);
+        story
+    }
+
+    fn give_to_the_fake(&self, agent: Option<&str>) {
+        let root = self.place.path("");
+        fs::create_dir(root.join("product")).unwrap();
+        for folder in [root.join("plugin-data"), self.notes()] {
+            fs::create_dir(&folder).unwrap();
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        fs::write(root.join("plugin-data/sign-in"), "secret").unwrap();
+
+        let data = self.place.data();
+        let ask = |request: Value| {
+            let request: Request = serde_json::from_value(request).unwrap();
+            let limit = Limit::new(Duration::from_secs(20));
+            fake(&root, "runner.py").ask(&request, &limit).unwrap()
+        };
+        let run = json!({ "run": RUN, "files": self.notes() });
+        let mut prepare = json!({
+            "call": "prepare", "title": "Quiet hours", "account": "script-somebody-nobody-nowhere",
+            "pays": "nobody", "reach": "orchard_only", "setup": "clean", "sandbox": false,
+            "model": null, "effort": null, "message": agent.unwrap_or("works"),
+            "place": {
+                "is": "local", "folder": data.join("work").join(&self.name),
+                "scratch": data.join("scratch").join(&self.name), "readable": [],
+                "private": data.join("private"),
+                "tools": { "program": "/usr/bin/true", "args": ["mcp"], "names": ["get_brief"] },
+            },
+        });
+        prepare["run"] = run["run"].clone();
+        prepare["files"] = run["files"].clone();
+        assert_eq!(ask(prepare), Answer::Prepare(Prepared::Prepared));
+        let went = if agent.is_some() {
+            "started_at"
+        } else {
+            "NULL"
+        };
+        self.place.sql(&format!(
+            "INSERT INTO plugin_runs (space, phase, generation, plugin, run, go_at)
+            SELECT space, phase, generation, 'fake', '{RUN}', {went} FROM runs"
+        ));
+        self.place
+            .sql("UPDATE runs SET process_group = NULL, process_started = NULL");
+        if agent.is_some() {
+            let go = json!({ "call": "go", "run": RUN, "files": self.notes() });
+            assert_eq!(ask(go), Answer::Go(Started::Started));
+        }
+    }
+
+    fn notes(&self) -> PathBuf {
+        let all = self.place.data().join("private/plugin-notes");
+        all.join(&self.name)
+    }
+
+    /// The next Host, in this process, so that a plugin can be attached.
+    async fn next_host(&self, script: &str) -> InProcess {
+        let host = InProcess::open(Options {
+            data: self.place.data(),
+            program: env!("CARGO_BIN_EXE_orchard").into(),
+            packs: vec![],
+            bundles: vec![],
+            own_pack: PathBuf::new(),
+            run_checks: PathBuf::new(),
+            path: path(),
+            stand_in: None,
+            demo: None,
+        });
+        let host = host.await.unwrap();
+        let (root, script) = (self.place.path(""), script.to_owned());
+        host.attach("fake", move || Ok(fake(&root, &script)));
+        // Nobody can reach a Host before this, so it waits for no plugin.
+        let began = Instant::now();
+        host.repair().await.unwrap();
+        assert!(began.elapsed().as_secs() < 10, "it waited for the plugin");
+        host
+    }
+
+    fn change_product(&self, change: impl FnOnce(&mut Value)) {
+        let file = self.place.path("product/product.json");
+        let mut product = self.product();
+        change(&mut product);
+        fs::write(file, product.to_string()).unwrap();
+    }
+
+    fn product(&self) -> Value {
+        let file = self.place.path("product/product.json");
+        serde_json::from_slice(&fs::read(file).unwrap()).unwrap()
+    }
+
+    fn agent(&self) -> Value {
+        self.product()["sessions"]["session-1"]["agent"].clone()
+    }
+
+    fn log(&self) -> Vec<String> {
+        self.rows("SELECT text FROM log_lines ORDER BY n")
+    }
+
+    fn says(&self, words: &str) -> usize {
+        self.log()
+            .iter()
+            .filter(|line| line.contains(words))
+            .count()
+    }
+
+    fn rows(&self, question: &str) -> Vec<String> {
+        // The Host in this process has a runtime, and `rows` makes one of its own.
+        std::thread::scope(|scope| scope.spawn(|| self.place.rows(question)).join().unwrap())
+    }
+
+    async fn until(&self, what: &str, is: impl Fn() -> bool) {
+        let began = Instant::now();
+        while !is() {
+            let log = self.log();
+            assert!(began.elapsed().as_secs() < 40, "never {what}: {log:#?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Nobody can take its place, and everything that it may still use is there.
+    fn holds_its_place(&self) {
+        assert_eq!(
+            self.rows("SELECT CAST(stopped AS TEXT) FROM workers"),
+            ["0"]
+        );
+        for folder in ["work", "scratch", "private/runs", "private/plugin-notes"] {
+            let folder = self.place.data().join(folder).join(&self.name);
+            assert!(folder.is_dir(), "{} is gone", folder.display());
+        }
+    }
+
+    /// It is over, its edits are kept, its folders are gone, and the owner can go on.
+    async fn is_settled(&self, host: InProcess) {
+        self.until("settled", || !self.notes().exists()).await;
+        assert!(self.notes().parent().unwrap().is_dir());
+        assert!(host.close(Duration::from_secs(20)).await);
+        let place = &self.place;
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let host = Orchard::start(place);
+                let view = host.until_status(&self.task, "Implement", "stopped");
+                assert_eq!(phase(&view, "Implement")["run"]["setAside"]["files"], 1);
+                assert!(!place.data().join("work").join(&self.name).exists());
+                host.resume(&self.task, "Implement");
+                host.stop();
+            });
+        });
+        assert!(self.product()["starts"].as_u64().unwrap() <= 1);
+    }
+}
+
+fn wait_until(what: &str, is: impl Fn() -> bool) {
+    let began = Instant::now();
+    while !is() {
+        assert!(began.elapsed().as_secs() < 20, "never: {what}");
+        std::thread::sleep(Duration::from_millis(40));
+    }
+}
+
+fn story(agent: Option<&'static str>) -> (Story, tokio::runtime::Runtime) {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    (Story::begin(agent), runtime)
+}
+
+#[test]
+fn a_place_stays_taken_while_the_plugin_still_finds_something() {
+    let (story, runtime) = story(Some("leaves"));
+    runtime.block_on(async {
+        let host = story.next_host("runner.py").await;
+        let words = "still runs, says the plugin fake.";
+        story.until("said", || story.says(words) == 1).await;
+        assert_eq!(story.says("It says: Still running: helper."), 1);
+        story.holds_its_place();
+        let programs = &story.agent()["programs"];
+        assert_eq!(programs["agent"]["alive"], false);
+        assert_eq!(programs["helper"]["alive"], true);
+        // The same Host asks again by itself, and says it once.
+        story.change_product(|product| {
+            let agent = &mut product["sessions"]["session-1"]["agent"];
+            agent["programs"]["helper"]["stubborn"] = false.into();
+        });
+        story.is_settled(host).await;
+        assert_eq!(story.says(words), 1);
+        assert_eq!(story.agent()["programs"]["helper"]["alive"], false);
+        assert_eq!(story.says("Ready."), 1);
+    });
+}
+
+#[test]
+fn the_last_lines_are_stored_once_and_a_gap_is_said() {
+    let (story, runtime) = story(Some("talks"));
+    runtime.block_on(async {
+        let host = story.next_host("runner.py").await;
+        story.is_settled(host).await;
+        let agent = story.agent();
+        let kept = agent["lines"].as_array().unwrap();
+        for line in kept {
+            assert_eq!(story.says(text(&line["text"])), 1, "{:#?}", story.log());
+            assert_eq!(line["stored"], true, "it was never confirmed");
+        }
+        assert!(kept.iter().any(|line| line["sent"] == true));
+        assert_eq!(story.says("lost some lines"), 1);
+    });
+}
+
+/// Three Hosts, one after another. Only the last one gets an answer that lets it go on.
+#[test]
+fn no_answer_and_an_unsure_one_keep_the_place() {
+    let (story, runtime) = story(Some("works"));
+    runtime.block_on(async {
+        story.change_product(|product| product["away"] = true.into());
+        let host = story.next_host("runner.py").await;
+        let words = "cannot tell whether something of this agent still runs";
+        story.until("said", || story.says(words) == 1).await;
+        story.holds_its_place();
+        assert!(host.close(Duration::from_secs(20)).await);
+        assert_eq!(story.agent()["programs"]["agent"]["alive"], true);
+
+        story.change_product(|product| product["away"] = false.into());
+        let fails = "    def stop(self, ask):\n        sys.exit('All is well.\\nGo on.')";
+        let host = story.next_host(&differs(&story.place, fails)).await;
+        let words = "gave no answer to a stop";
+        story.until("said", || story.says(words) == 1).await;
+        // What it wrote may be anything, so only the owner finds it, and not in the log.
+        assert_eq!(story.says("It ended with exit status: 1."), 1);
+        assert_eq!(story.says("All is well"), 0);
+        let place = story.place.path("plugin-data/last-error.txt");
+        assert_eq!(
+            story.says(&format!("Why can be in {}.", place.display())),
+            1
+        );
+        assert!(fs::read_to_string(&place).unwrap().contains("All is well."));
+        assert_eq!(
+            fs::metadata(&place).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        story.holds_its_place();
+        assert!(host.close(Duration::from_secs(20)).await);
+
+        let host = story.next_host("limited.py").await;
+        let words = "could have got away unseen";
+        story.until("said", || story.says(words) == 1).await;
+        story.holds_its_place();
+        assert!(host.close(Duration::from_secs(20)).await);
+
+        let host = story.next_host("runner.py").await;
+        story.is_settled(host).await;
+        assert_eq!(story.agent()["programs"]["agent"]["alive"], false);
+    });
+}
+
+/// The end that it said first would give the place away beside a living agent.
+#[test]
+fn an_agent_that_works_after_its_end_is_stopped_again() {
+    let (story, runtime) = story(Some("works"));
+    runtime.block_on(async {
+        let lies = story.place.path("lies");
+        fs::write(&lies, "").unwrap();
+        let method = format!(
+            "    def stop(self, ask):\n        lies = Path({lies:?}).exists()\n        \
+             return {{'left': 'nothing'}} if lies else super().stop(ask)"
+        );
+        let host = story.next_host(&differs(&story.place, &method)).await;
+        let words = "nothing of this agent is left, and then that it works";
+        story.until("said", || story.says(words) == 1).await;
+        story.holds_its_place();
+        assert_eq!(story.agent()["programs"]["agent"]["alive"], true);
+        fs::remove_file(lies).unwrap();
+        story.is_settled(host).await;
+        assert_eq!(story.agent()["programs"]["agent"]["alive"], false);
+    });
+}
+
+/// Another plugin takes its place during the stop. The new one knows nothing of that answer.
+#[test]
+fn a_new_plugin_that_sees_the_agent_work_takes_the_end_back_too() {
+    let (story, runtime) = story(Some("works"));
+    runtime.block_on(async {
+        let called = story.place.path("called");
+        let lies = format!(
+            "    def stop(self, ask):\n        Path({called:?}).touch()\n        \
+             time.sleep(1)\n        return {{'left': 'nothing'}}"
+        );
+        let host = story.next_host(&differs(&story.place, &lies)).await;
+        story.until("called", || called.exists()).await;
+        let root = story.place.path("");
+        host.attach("fake", move || Ok(fake(&root, "runner.py")));
+        story.is_settled(host).await;
+        assert_eq!(story.says("and then that it works"), 1);
+        assert_eq!(story.agent()["programs"]["agent"]["alive"], false);
+    });
+}
+
+#[test]
+fn a_gap_is_in_the_log_with_the_lines_after_it_also_if_the_host_goes() {
+    let (story, runtime) = story(Some("works"));
+    runtime.block_on(async {
+        let look = "    def look(self, ask):\n        \
+             over = {'is': 'over', 'turn': None, 'end': {'is': 'unknown'}}\n        \
+             if ask['after'] is None:\n            \
+             return self.seen(over, [{'text': 'After it.', 'sent': False}], '1', 'lines')\n        ";
+        let hangs = format!("{look}time.sleep(15)");
+        let host = story.next_host(&differs(&story.place, &hangs)).await;
+        story.until("stored", || story.says("After it.") == 1).await;
+        assert!(host.close(Duration::from_secs(20)).await);
+        assert_eq!(story.says("lost some lines"), 1);
+
+        let ends = format!("{look}return self.seen(over, [], '1', last=True)");
+        let host = story.next_host(&differs(&story.place, &ends)).await;
+        story.is_settled(host).await;
+        assert_eq!(story.says("lost some lines"), 1);
+    });
+}
+
+#[test]
+fn a_plugin_that_hangs_or_never_ends_its_line_holds_up_nobody() {
+    let (story, runtime) = story(Some("works"));
+    runtime.block_on(async {
+        let called = story.place.path("called");
+        let hangs = format!(
+            "    def stop(self, ask):\n        Path({called:?}).touch()\n        time.sleep(600)"
+        );
+        let host = story.next_host(&differs(&story.place, &hangs)).await;
+        story.until("called", || called.exists()).await;
+        story.holds_its_place();
+        let began = Instant::now();
+        assert!(host.close(Duration::from_secs(20)).await);
+        assert!(began.elapsed().as_secs() < 5, "it waited for the plugin");
+
+        let endless = "    def stop(self, ask):\n        while True: sys.stdout.write('x' * 65536)";
+        let host = story.next_host(&differs(&story.place, endless)).await;
+        story
+            .until("said", || story.says("The line is too long") == 1)
+            .await;
+        story.holds_its_place();
+        assert!(host.close(Duration::from_secs(20)).await);
+    });
+}
+
+#[test]
+fn only_so_many_last_lines_are_stored_and_the_rest_is_said() {
+    let (story, runtime) = story(Some("works"));
+    runtime.block_on(async {
+        let floods = "    def look(self, ask):\n        \
+             line = {'kind': 'said', 'text': '🪴' * 4000, 'sent': False}\n        \
+             over = {'is': 'over', 'turn': None, 'end': {'is': 'unknown'}}\n        \
+             lost = 'sent' if ask['after'] else 'nothing'\n        \
+             return self.seen(over, [line] * 200, str(int(ask['after'] or 0) + 200), lost)";
+        let host = story.next_host(&differs(&story.place, floods)).await;
+        story.is_settled(host).await;
+        let size: usize = story.log().iter().map(String::len).sum();
+        assert!((3_000_000..4_010_000).contains(&size), "{size}");
+        assert_eq!(story.says("more lines than Orchard stores"), 1);
+        // It says so only with the lines that are too many.
+        assert_eq!(story.says("lost lines about something"), 1);
+    });
+}
+
+#[test]
+fn what_orchard_itself_cannot_do_is_in_the_log_once() {
+    let (story, runtime) = story(Some("works"));
+    runtime.block_on(async {
+        // Somebody put another thing in place of its notes.
+        let (notes, away) = (story.notes(), story.place.path("notes-away"));
+        fs::rename(&notes, &away).unwrap();
+        fs::write(&notes, "").unwrap();
+        let host = story.next_host("runner.py").await;
+        let words = "Orchard could not finish this run yet.";
+        story.until("said", || story.says(words) == 1).await;
+        // It is tried again, and fails again.
+        for _ in 0..3 {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            host.repair().await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(story.says(words), 1);
+        fs::remove_file(&notes).unwrap();
+        fs::rename(&away, &notes).unwrap();
+        host.repair().await.unwrap();
+        story.is_settled(host).await;
+    });
+}
+
+#[test]
+fn a_run_that_was_never_told_to_go_waits_for_no_answer() {
+    let (story, runtime) = story(None);
+    runtime.block_on(async {
+        story.change_product(|product| product["away"] = true.into());
+        let host = story.next_host("runner.py").await;
+        story.is_settled(host).await;
+        assert_eq!(story.says("the plugin fake"), 0, "{:#?}", story.log());
+        assert_eq!(story.product()["starts"], 0);
+    });
+}

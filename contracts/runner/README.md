@@ -1,12 +1,12 @@
 # Runner, format 1
 
-A runner starts agents for Orchard and says what it sees of them. Omnigent, T3 Code and Orchard's own built-in runner each get a plugin that speaks this contract. Proposed. The Host does not use it yet, but Orchard can already [talk to such a program](#a-runner-as-a-program). [Decision 008](../../docs/decisions/008-runner-contract.md) has the reasons and the steps to get there.
+A runner starts agents for Orchard and says what it sees of them. Omnigent, T3 Code and Orchard's own built-in runner each get a plugin that speaks this contract. Proposed. Orchard can [talk to such a program](#a-runner-as-a-program) and end its runs, but starts none yet. [Decision 008](../../docs/decisions/008-runner-contract.md) has the reasons and the steps to get there.
 
 **The idea.** What a runner says is a report. Only a call to [Orchard's own tools](../worker-tools/README.md), with the token of that run, changes a task. So a runner may lose lines, be away or be wrong about the end, and no work is lost or accepted by mistake. Two things must never go wrong: a run starts at most one agent, and nobody takes its place while something of it may still run.
 
 ## The calls
 
-[Requests](request.schema.json) and [answers](answer.schema.json) are JSON, one line each. Every call about a run carries `run`, an identity that Orchard never gives out twice, and `files`, a folder on Orchard's disk for the runner's own notes. A runner can die at any time, and a new one goes on from these two alone.
+[Requests](request.schema.json) and [answers](answer.schema.json) are JSON, one line each. Every call about a run carries `run`, an identity that Orchard never gives out twice, and `files`, a folder on Orchard's disk for the runner's own notes. It goes when the run is settled, and the folder around it stays the same one for good. A runner can die at any time, and a new one goes on from these two alone.
 
 | Call | Does | Answers | No answer means |
 |---|---|---|---|
@@ -67,7 +67,7 @@ A folder with a [runner.json](plugin.schema.json) names the program. [The fake's
 - **Nothing is inherited.** It gets `PATH`, `ORCHARD_PLUGIN_DATA` and the variables that `environment` names. The owner sees these names before it runs for the first time. Names that start with `ORCHARD_` cannot be asked for. It works in its own folder, not in the project's.
 - **It has one folder for good.** `ORCHARD_PLUGIN_DATA` is its full path. It is there before the first call, only the owner's account can open it, and an update of the plugin keeps it. Here belong a sign-in and a list of what the plugin made in its product. The plugin's own sign-in program gets it the same way. Nothing from a sign-in may appear in an answer, a log or the notes of a run. `files` stay what they are, and go when the run is settled.
 - **No worker may write to the folder with the plugin's program,** because whoever can change the program acts as the owner. Orchard looks before each start that its files are there and are no links. That is no protection against somebody who can write there.
-- **Standard error is for people.** Orchard shows the end of it when a call fails. Write no secrets there.
+- **Standard error is for people.** When a call fails, Orchard writes the end of it to `last-error.txt` in the plugin's own folder, over the one before. No log and no page shows it, because it can hold more than the plugin meant to say. They show the exit code and that place. What the owner should read goes into a `why` or a line of the log.
 
 ## Examples and cases
 
