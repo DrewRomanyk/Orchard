@@ -102,7 +102,8 @@ class Answers(unittest.TestCase):
                 thread = self.t3.begin() if went else (self.t3.prepare(), self.t3.threads[0])[1]
                 thread["projectId"], before = "the-owners-project", self.t3.acts()
                 told = self.t3.ask("stop")
-                self.assertEqual((told["left"], told["because"]), ("unknown", "detached"))
+                # detached would say that all of it has ended.
+                self.assertEqual((told["left"], told["because"]), ("unknown", "other"))
                 self.assertIn("another project", told["why"])
                 self.assertEqual(self.t3.look()["is"], "unseen")
                 self.assertEqual(self.t3.ask("go")["is"], "refused")
@@ -367,9 +368,12 @@ class Answers(unittest.TestCase):
     def test_a_program_that_took_the_address_of_t3_gets_no_sign_in(self):
         note = "t3/userdata/server-runtime.json"
         said = json.loads((self.t3.folder / note).read_text())
-        self.t3.write(note, {**said, "pid": self.sleeper().pid})
-        why = self.t3.ask("describe")["accounts"][0]["ready"]["why"]
-        self.assertIn("cannot be reached for sure", why)
+        for change in (
+            {"pid": self.sleeper().pid}, {"origin": said["origin"].replace("127.0.0.1", "localhost")},
+        ):
+            self.t3.write(note, {**said, **change})
+            why = self.t3.ask("describe")["accounts"][0]["ready"]["why"]
+            self.assertIn("cannot be reached for sure", why)
         self.assertEqual(self.t3.called, [])
 
     def test_a_broken_file_stops_only_what_it_is_about(self):

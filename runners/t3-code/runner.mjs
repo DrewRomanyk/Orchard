@@ -78,9 +78,7 @@ class Runner {
     if (error instanceof Busy) why = "Another call for this run is still at work.";
     else if (error instanceof Declined) why = `T3 Code refused: ${cut(why, 900) ?? "no reason"}`;
     else if (!(error instanceof Away || error instanceof Unfit)) throw error;
-    if (call === "stop") {
-      return { left: "unknown", because: error instanceof Foreign ? "detached" : because, why };
-    }
+    if (call === "stop") return { left: "unknown", because, why };
     const didNothing = [Unfit, Declined, SignedOut, Foreign].some((kind) => error instanceof kind);
     if (starts && didNothing) return { is: "refused", why };
     return { is: call === "look" ? "unseen" : "unknown", why };

@@ -119,7 +119,8 @@ export function server() {
     if (!here || !runs(pid, startedAt)) {
       throw new Away("T3 Code does not run on this computer now.");
     }
-    if (!listensAlone(pid, Number(place.port))) {
+    // This name can lead to two addresses, and so to two programs.
+    if (place.hostname === "localhost" || !listensAlone(pid, Number(place.port))) {
       throw new Away("T3 Code cannot be reached for sure. Another program may have its address.");
     }
     known = { what, at: Date.now() };

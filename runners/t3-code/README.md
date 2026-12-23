@@ -19,7 +19,7 @@ It is Node 22.13 or newer without packages, like the [extensions](../../extensio
 
 - **One project for each run,** because T3 Code works only in a project's own folder and gives tools to a whole project. It goes when the folder with the run's notes was deleted.
 - **A folder that is only out of sight costs nothing.** The plugin acts only if the folder's parent is still the same one and can be read. So Orchard has to leave the parent in place when it deletes the notes. A thread that is still open is closed first, and its project goes at a later `describe`.
-- **The run's project belongs to the run.** A thread that you start there yourself ends with it. If you move the run's own thread to another project, it is yours: the plugin leaves it alone and says `detached`.
+- **The run's project belongs to the run.** A thread that you start there yourself ends with it. If you move the run's own thread to another project, it is yours: the plugin leaves it alone. A `stop` then says `unknown`, because its agent may still run.
 - **Lost notes start nothing.** If the plugin still knows a project of the run, `prepare` is refused.
 - **Archived and deleted threads** are missing from what T3 Code's tools list. The plugin reads them from T3 Code's own database, `userdata/statev2.sqlite`, and never writes there. Without that proof no thread counts as deleted, and no run as one that never started.
 - **Only this run's thread gets the tools.** A line of shell compares `T3CODE_THREAD_ID` before it starts them. T3 Code's settings hold the path of the token's file, never the token.
@@ -32,6 +32,7 @@ It is Node 22.13 or newer without packages, like the [extensions](../../extensio
 ## What it does not protect against
 
 - **Forged notes.** Whoever can write into the run's notes or the plugin's folder already acts as the owner, and the plugin believes what stands there.
+- **Another user of this Mac.** `lsof` shows only the owner's programs, so a listener of somebody else at the same port would not be seen. Linux shows all.
 - **The moment before a program is ended.** The plugin looks right before the signal if a process number still belongs to the same program, but the system could give the number away in the instant between.
 
 ## Before the first real run
