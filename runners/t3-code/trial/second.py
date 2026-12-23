@@ -84,8 +84,10 @@ class Second:
     def answers(self):
         try:
             with urllib.request.urlopen(f"{self.origin}/api/auth/session", timeout=2):
-                return True
-        except OSError:
+                # It answers a moment before it writes down that it is there.
+                note = json.loads((self.home / "userdata/server-runtime.json").read_text())
+                return note["pid"] == self.server.pid
+        except (OSError, ValueError):
             return False
 
     def end(self, how=signal.SIGKILL):

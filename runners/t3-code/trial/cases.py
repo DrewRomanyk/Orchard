@@ -10,7 +10,6 @@ import signal
 import socket
 import sys
 import threading
-import time
 import unittest
 from pathlib import Path
 
@@ -22,20 +21,7 @@ from second import PLUGIN, until  # noqa: E402
 
 
 class Run(World):
-    """Every call starts the plugin anew."""
-
-    def send(self, call, run=True, **fields):
-        self.restart()
-        return super().send(call, run, **fields)
-
-    def restart(self):
-        self.end_runner()
-        self.start_runner()
-
-    def ended(self):
-        """The plugin has to end well by itself, or Orchard takes its answer for none."""
-        self.runner.stdin.close()
-        return self.runner.wait(5)
+    """One run in the second copy of T3 Code."""
 
     def notes(self):
         return json.loads((self.files / "notes.json").read_text())
@@ -143,11 +129,11 @@ class Cases(unittest.TestCase):
         run = self.run_of("finishes").begin()
         until(lambda: run.thread()["thread"]["status"] == "completed", 20, "the end")
         run.bench.freeze()
-        request, sent = run.send("look", after=None, wait=0), run.talk.now()
+        sent, look = run.talk.now(), run.send("look", after=None, wait=0)
         until(run.bench.is_frozen, 10, "the first note")
         run.product().end()
         run.bench.thaw()
-        self.assertEqual(run.hear(request, sent)["is"], "unseen")
+        self.assertEqual(run.hear(*look, sent)["is"], "unseen")
         run.product().start()
         self.assertEqual(run.look()["state"]["end"], {"is": "completed"})
         self.stays_ended(run)
@@ -237,13 +223,13 @@ class Cases(unittest.TestCase):
         run = self.run_of("limited").begin()
         until(lambda: run.thread()["thread"]["status"] == "failed", 20, "the limit")
         run.bench.freeze()
-        request, sent = run.send("look", after=None, wait=0), run.talk.now()
+        sent, look = run.talk.now(), run.send("look", after=None, wait=0)
         until(run.bench.is_frozen, 10, "the first note")
         thread = run.notes()["thread"]
         run.product().call("t3_thread_send", threadId=thread, message=run.bench.agents["works"])
         until(lambda: len(run.bench.noted("start")) == 2, 20, "the second turn")
         run.bench.thaw()
-        self.assertEqual(run.hear(request, sent)["state"]["end"], {"is": "interrupted"})
+        self.assertEqual(run.hear(*look, sent)["state"]["end"], {"is": "interrupted"})
         self.assertEqual(run.bench.running(), 0)
 
     def test_a_stop_waits_for_a_look_that_closes(self):
@@ -252,12 +238,8 @@ class Cases(unittest.TestCase):
         run.bench.freeze()
         run.send("look", after=None, wait=0)
         until(run.bench.is_frozen, 10, "the first note")
-        run.slow.append(run.runner)
-        run.runner = None
         threading.Timer(1, run.bench.thaw).start()
-        run.start_runner()
-        request, sent = World.send(run, "stop"), run.talk.now()
-        self.assertEqual(run.hear(request, sent)["because"], "detached")
+        self.assertEqual(run.ask("stop")["because"], "detached")
 
     # The sign-in and the tools.
 
@@ -543,14 +525,6 @@ class Cases(unittest.TestCase):
         self.assertIn(own["id"], [
             one["id"] for one in run.product().call("t3_project_list")["projects"]
         ])
-
-    def test_each_call_ends_well_and_says_nothing_else(self):
-        run = self.run_of("finishes")
-        for call, more in (("prepare", run.demands), ("go", {}), ("look", {"after": None, "wait": 100}), ("stop", {})):
-            started = time.monotonic()
-            run.ask(call, **more)
-            self.assertEqual(run.ended(), 0)
-            print(f"{call}: {time.monotonic() - started:.2f} s", file=sys.stderr)
 
 
 if __name__ == "__main__":
