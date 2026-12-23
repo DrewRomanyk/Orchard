@@ -73,6 +73,19 @@ fn comment(docs: &str) -> Vec<String> {
     }
 }
 
+/// A `0` or an empty value means no to whoever sets it, so the check must not write then.
+fn may_write(asked: Option<&str>) -> bool {
+    asked == Some("1")
+}
+
+#[test]
+fn only_a_1_writes_the_types() {
+    assert!(may_write(Some("1")));
+    for asked in [None, Some(""), Some("0"), Some("true"), Some("11")] {
+        assert!(!may_write(asked), "{asked:?}");
+    }
+}
+
 #[test]
 fn the_page_has_the_types_of_the_host() {
     // All numbers here are counts and small, so none loses digits in the page.
@@ -82,7 +95,7 @@ fn the_page_has_the_types_of_the_host() {
     all.sort();
     let all: Vec<_> = all.into_iter().map(|(_, text)| text).collect();
     let text = format!("{TOP}\n{}", all.join("\n"));
-    if env::var_os("ORCHARD_WRITE_TYPES").is_some() {
+    if may_write(env::var("ORCHARD_WRITE_TYPES").ok().as_deref()) {
         fs::write(FILE, &text).unwrap();
     }
     assert!(
