@@ -12,7 +12,7 @@ use crate::{
     Door, HostKey,
     link::{self, Links},
 };
-pub(crate) use private::{open_file, replace, replace_by};
+pub(crate) use private::{open_file, open_lock, replace};
 
 /// A program that a Host was just starting when it died is still a copy of it for a moment, and
 /// holds the lock too. That is not another Orchard.
@@ -52,8 +52,7 @@ impl DataFolder {
         outside_repositories(&path)?;
         let path = path.canonicalize()?;
         let lock = private::open_lock(&path.join("host.lock"))?;
-        private::check(&path, &fs::metadata(&path)?)?;
-        private::check(&path.join("host.lock"), &lock.metadata()?)?;
+        only_ours(&path, &lock)?;
         let patience = Instant::now() + LEFT_BEHIND;
         while let Err(error) = lock.try_lock() {
             match error {
@@ -92,10 +91,15 @@ impl DataFolder {
         Ok(key)
     }
 
-    /// Lets links in from other terminals of the same person. See [`crate::link`].
-    pub fn accept_links(&self, door: &Door, port: u16) -> io::Result<()> {
+    /// Lets links in from other terminals of the same person, and says whether it does. See
+    /// [`crate::link`]. Not in a temporary folder, where the worker of another Orchard could leave
+    /// a code of its own.
+    pub fn accept_links(&self, door: &Door, port: u16) -> io::Result<bool> {
+        if in_temporary(&self.path) {
+            return Ok(false);
+        }
         door.also_accept(Links::announce(&self.path.join("private"), port)?);
-        Ok(())
+        Ok(true)
     }
 
     /// Before the Host has its port and before it gives the port up. Only after
@@ -129,6 +133,13 @@ fn outside_repositories(path: &Path) -> io::Result<()> {
             repository.display()
         ))),
     }
+}
+
+/// What a Host demands of its folder and lock when it starts, and `orchard link` of both before it
+/// leaves a code there.
+pub(crate) fn only_ours(path: &Path, lock: &File) -> io::Result<()> {
+    private::check(path, &fs::metadata(path)?)?;
+    private::check(&path.join("host.lock"), &lock.metadata()?)
 }
 
 pub(crate) fn refused(why: String) -> io::Error {
@@ -191,20 +202,19 @@ mod private {
     }
 
     /// In one step, so a Host that dies here leaves the old file or the new one. Only for a file
-    /// that one process writes.
+    /// that one process writes at a time.
     pub fn replace(path: &Path, text: &str) -> io::Result<()> {
         let new = path.with_extension("new");
         match fs::remove_file(&new) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }
-        replace_by(&new, path, text)
-    }
-
-    /// The same by way of a file that nobody else uses.
-    pub fn replace_by(new: &Path, path: &Path, text: &str) -> io::Result<()> {
         let mut options = OpenOptions::new();
-        let mut file = options.write(true).create_new(true).mode(0o600).open(new)?;
+        let mut file = options
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&new)?;
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
         fs::rename(new, path)
@@ -253,10 +263,6 @@ mod private {
     }
 
     pub fn replace(_: &Path, _: &str) -> io::Result<()> {
-        make_folder(Path::new(""))
-    }
-
-    pub fn replace_by(_: &Path, _: &Path, _: &str) -> io::Result<()> {
         make_folder(Path::new(""))
     }
 

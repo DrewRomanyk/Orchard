@@ -258,18 +258,27 @@ async fn host(
         }
         None => println!("It keeps its data in {}", data.path().display()),
     }
-    data.accept_links(&host.door(), host.port())?;
+    let by_command = data.accept_links(&host.door(), host.port())?;
     orchard.tell_attached();
     if serve.print_link || io::stdout().is_terminal() {
         offer_links(host.door(), host.port());
     } else {
         let own = Some(data.path()) != DataFolder::standard().as_deref();
-        let own = own.then(|| format!(" --data '{}'", data.path().display()));
+        let own = own.then(|| format!(" --data {}", quoted(data.path())));
+        let how = if by_command {
+            format!(
+                "For a link, run this in a terminal: {} link{}",
+                quoted(&env::current_exe()?),
+                own.unwrap_or_default()
+            )
+        } else {
+            "Its data is in a temporary folder, so `orchard link` gives none either. Start it in a \
+             terminal, or with --print-link if only you can read this."
+                .into()
+        };
         eprintln!(
             "The sign-in link is not shown, because this output is not a terminal and others may \
-             read it. For a link, run this in a terminal: '{}' link{}",
-            env::current_exe()?.display(),
-            own.unwrap_or_default()
+             read it. {how}"
         );
     }
     let answered = host
@@ -285,6 +294,11 @@ async fn host(
         );
     }
     Ok(())
+}
+
+/// For a shell, as one word.
+fn quoted(path: &Path) -> String {
+    format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
 }
 
 /// Ready when someone presses Ctrl-C or closes the terminal, or the system asks Orchard to end.

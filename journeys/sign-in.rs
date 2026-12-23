@@ -7,12 +7,12 @@ mod taps;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
+    env, fs,
     os::unix::fs::PermissionsExt,
     path::Path,
     process::Stdio,
     sync::Arc,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use host::{Desk, LEAD, Running, WORKER, read_answer, samples, with};
@@ -21,6 +21,7 @@ use orchard_host::{
     types::{Budget, Changed, LeadStatus},
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines},
     net::{TcpListener, TcpStream},
@@ -1156,7 +1157,7 @@ async fn the_program_shows_links_only_where_it_may_and_keeps_no_code() {
     let mut stderr = BufReader::new(quiet.child.stderr.take().unwrap()).lines();
     let why = timeout(Duration::from_secs(5), stderr.next_line()).await;
     let why = why.expect("it does not explain itself").unwrap().unwrap();
-    assert!(why.contains("' link --data '"), "{why}");
+    assert!(why.contains("--print-link"), "{why}");
     quiet
         .child
         .stdin
@@ -1169,10 +1170,45 @@ async fn the_program_shows_links_only_where_it_may_and_keeps_no_code() {
     assert!(more.is_err(), "{more:?}");
 }
 
+/// The sandbox of a worker of another Orchard can leave temporary folders open.
+#[tokio::test]
+async fn a_code_that_somebody_leaves_in_a_temporary_folder_lets_nobody_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("orchard");
+    let mut serve = Serve::start(&data, &[]);
+    let line = serve.line_with("Orchard runs at").await;
+    let port = line.rsplit_once(':').unwrap().1.parse().unwrap();
+    let mut stderr = BufReader::new(serve.child.stderr.take().unwrap()).lines();
+    let why = stderr.next_line().await.unwrap().unwrap();
+    assert!(why.contains("temporary folder"), "{why}");
+    let private = data.join("private");
+    assert!(!private.join("serving").exists());
+    // As `orchard link` would leave it, with a value of its own for the Host.
+    let end = SystemTime::now() + Duration::from_secs(300);
+    let end = end.duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let hash = Sha256::digest(b"planted code");
+    let hash: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+    let id = serve.child.id().unwrap();
+    for (name, word) in [
+        ("serving", format!("{id} {port} planted\n")),
+        ("link", format!("{hash} {end}\n")),
+    ] {
+        fs::write(private.join(name), word).unwrap();
+        fs::set_permissions(private.join(name), fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    assert_eq!(sign_in_at(port, "code").await, 401);
+}
+
 /// As for a service, which has no terminal.
 #[tokio::test]
 async fn another_terminal_gets_a_link_to_the_orchard_that_runs() {
-    let dir = tempfile::tempdir().unwrap();
+    // Not a temporary folder, because there it gives no links. The name needs quotes.
+    let place = env::home_dir().unwrap().join(".cache/orchard-tests");
+    fs::create_dir_all(&place).unwrap();
+    let dir = tempfile::Builder::new()
+        .prefix("it's ")
+        .tempdir_in(place)
+        .unwrap();
     let data = dir.path().join("orchard");
     let link = |more: &[&str]| {
         let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_orchard"));
@@ -1194,7 +1230,12 @@ async fn another_terminal_gets_a_link_to_the_orchard_that_runs() {
     let port = line.rsplit_once(':').unwrap().1.parse().unwrap();
     serve.line_with("It keeps its data in").await;
     let mut stderr = BufReader::new(serve.child.stderr.take().unwrap()).lines();
-    stderr.next_line().await.unwrap();
+    let how = stderr.next_line().await.unwrap().unwrap();
+    let how = how.split_once("in a terminal: ").unwrap().1;
+    let mut shell = std::process::Command::new("/bin/sh");
+    let ended = shell.args(["-c", &format!("{how} --print-link")]).output();
+    let ended = ended.unwrap();
+    assert!(ended.status.success(), "{ended:?}");
 
     let why = link(&[]).unwrap_err();
     assert!(why.contains("not a terminal"), "{why}");

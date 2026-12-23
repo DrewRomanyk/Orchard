@@ -19,7 +19,7 @@ use std::{
 
 use crate::{
     Limits,
-    data::{open_file, read_private, refused, replace, replace_by},
+    data::{in_temporary, only_ours, open_file, open_lock, read_private, refused, replace},
     secret::{hash, random},
 };
 
@@ -29,6 +29,11 @@ fn serving(private: &Path) -> PathBuf {
 
 fn waiting(private: &Path) -> PathBuf {
     private.join("link")
+}
+
+/// Held while a code is left or taken, so nobody removes one that is newer than the one it read.
+fn turn(private: &Path) -> io::Result<File> {
+    open_lock(&private.join("link-lock"))
 }
 
 /// What a running Host knows about links from here.
@@ -51,6 +56,20 @@ impl Links {
     /// Whether this code is the one that waits there. It is gone afterwards, or it does not count.
     /// The caller asks one at a time.
     pub fn use_up(&self, code: &str, life: Duration) -> bool {
+        let Ok(turn) = turn(&self.private) else {
+            return false;
+        };
+        // Whoever has it leaves a newer code just now, so this one does not count any more.
+        if turn.try_lock().is_err() {
+            return false;
+        }
+        let right = self.take(code, life);
+        // Closing it is not enough. A program that this Host just starts has a copy for a moment.
+        let _ = turn.unlock();
+        right
+    }
+
+    fn take(&self, code: &str, life: Duration) -> bool {
         let path = waiting(&self.private);
         let word = read_private(&path).unwrap_or_default();
         let Some((kept, until)) = word.trim_end().split_once(' ') else {
@@ -72,54 +91,110 @@ fn for_host(host: &str, code: &str) -> String {
 /// Takes back what a Host left here, so nobody gets a link to a port that it does not hold. Also
 /// what a command left that was killed.
 pub(crate) fn forget(private: &Path) {
-    let _ = fs::remove_file(serving(private));
-    for entry in fs::read_dir(private).into_iter().flatten().flatten() {
-        let name = entry.file_name();
-        if name == "link" || name.to_string_lossy().starts_with("link.") {
-            let _ = fs::remove_file(entry.path());
-        }
+    for file in [serving(private), waiting(private)] {
+        let _ = fs::remove_file(file.with_extension("new"));
+        let _ = fs::remove_file(file);
     }
 }
 
 /// A new code for the Host that runs with this data folder, and its port. The code before stops
 /// working. Every error is one sentence that says what to do.
+///
+/// Print it at once: that the Host still has its port is only known for this moment.
 pub fn ask(data: &Path) -> io::Result<(u16, String)> {
-    let place = data.display();
-    let not_there = || {
-        io::Error::other(format!(
-            "No Orchard runs with {place}. Start it first, or name its folder with --data."
-        ))
-    };
-    let lock = match open_file(&data.join("host.lock")) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(not_there()),
-        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-            return Err(refused(format!(
-                "You may not open {place}. Only the person who runs Orchard gets a link."
-            )));
-        }
-        lock => lock?,
-    };
-    if !is_held(&lock)? {
-        return Err(not_there());
+    if in_temporary(data) {
+        return Err(refused(format!(
+            "{} is in a temporary folder, where the worker of another Orchard may write, so only \
+             the terminal of this Orchard shows links.",
+            data.display()
+        )));
     }
-    let private = data.join("private");
-    let word = match read_private(&serving(&private)) {
+    Running::find(data)?.new_code()
+}
+
+/// The Host that has a data folder now.
+struct Running {
+    data: PathBuf,
+    lock: File,
+    port: u16,
+    host: String,
+}
+
+impl Running {
+    fn find(data: &Path) -> io::Result<Self> {
+        let explained = |error: io::Error| match error.kind() {
+            io::ErrorKind::NotFound => nothing_runs(data),
+            io::ErrorKind::PermissionDenied => refused(format!(
+                "You may not open {}. Only the person who runs Orchard gets a link.",
+                data.display()
+            )),
+            _ => error,
+        };
+        let data = data.canonicalize().map_err(explained)?;
+        let lock = open_file(&data.join("host.lock")).map_err(explained)?;
+        let (port, host) = announced(&data, &lock)?;
+        Ok(Self {
+            data,
+            lock,
+            port,
+            host,
+        })
+    }
+
+    fn new_code(&self) -> io::Result<(u16, String)> {
+        let code = self.leave_code()?;
+        self.confirm()?;
+        Ok((self.port, code))
+    }
+
+    fn leave_code(&self) -> io::Result<String> {
+        let private = self.data.join("private");
+        let code = random::<16>();
+        let until = now() + Limits::default().code_life;
+        let word = format!("{} {}\n", for_host(&self.host, &code), until.as_secs());
+        let turn = turn(&private)?;
+        turn.lock()?;
+        let left = replace(&waiting(&private), &word);
+        let _ = turn.unlock();
+        left.map(|()| code)
+    }
+
+    /// Another program can have the port as soon as the Host is gone, and would get the code.
+    fn confirm(&self) -> io::Result<()> {
+        let (port, host) = announced(&self.data, &self.lock)?;
+        if (port, &host) == (self.port, &self.host) {
+            return Ok(());
+        }
+        Err(io::Error::other(
+            "Orchard was just started again. Ask once more.",
+        ))
+    }
+}
+
+fn nothing_runs(data: &Path) -> io::Error {
+    io::Error::other(format!(
+        "No Orchard runs with {}. Start it first, or name its folder with --data.",
+        data.display()
+    ))
+}
+
+/// The port and the value of the Host that has this folder at this moment.
+fn announced(data: &Path, lock: &File) -> io::Result<(u16, String)> {
+    only_ours(data, lock)?;
+    if !is_held(lock)? {
+        return Err(nothing_runs(data));
+    }
+    let word = match read_private(&serving(&data.join("private"))) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         word => from_word(&word?),
     };
-    let (port, host) = word.ok_or_else(|| {
+    word.ok_or_else(|| {
         io::Error::other(format!(
-            "The Orchard that runs with {place} is just starting or stopping, or too old to give a \
-             link here. Try again in a moment, or stop it and start this one."
+            "The Orchard that runs with {} is just starting or stopping, or too old to give a link \
+             here. Try again in a moment, or stop it and start this one.",
+            data.display()
         ))
-    })?;
-    let code = random::<16>();
-    let until = now() + Limits::default().code_life;
-    let word = format!("{} {}\n", for_host(&host, &code), until.as_secs());
-    // Two can ask at once. Both get a link, and the newer one works.
-    let new = private.join(format!("link.{}", random::<8>()));
-    replace_by(&new, &waiting(&private), &word)?;
-    Ok((port, code))
+    })
 }
 
 /// Whether a Host has this folder now.
@@ -169,17 +244,22 @@ mod tests {
         (data, place.join("private"))
     }
 
+    /// `ask` itself refuses here, because tests use temporary folders.
+    fn asked(place: &Path) -> io::Result<(u16, String)> {
+        Running::find(place)?.new_code()
+    }
+
     #[test]
     fn a_link_from_another_terminal_works_once_and_only_the_newest() {
         let dir = tempfile::tempdir().unwrap();
         let place = dir.path().join("orchard");
         let (_data, private) = opened(&place);
         let links = Links::announce(&private, 4801).unwrap();
-        let (port, first) = ask(&place).unwrap();
+        let (port, first) = asked(&place).unwrap();
         assert_eq!(port, 4801);
         let kept = fs::read_to_string(waiting(&private)).unwrap();
         assert!(!kept.contains(&first), "only its hash");
-        let (_, second) = ask(&place).unwrap();
+        let (_, second) = asked(&place).unwrap();
         assert!(!links.use_up(&first, LIFE));
         assert!(!links.use_up("", LIFE));
         assert!(links.use_up(&second, LIFE));
@@ -193,15 +273,16 @@ mod tests {
         let place = dir.path().join("orchard");
         let (_data, private) = opened(&place);
         Links::announce(&private, 4801).unwrap();
-        let (_, code) = ask(&place).unwrap();
+        let (_, code) = asked(&place).unwrap();
         let next = Links::announce(&private, 4801).unwrap();
         assert!(waiting(&private).exists());
         assert!(!next.use_up(&code, LIFE));
-        fs::write(private.join("link.killed"), "").unwrap();
+        fs::write(private.join("link.new"), "").unwrap();
         forget(&private);
         let left = fs::read_dir(&private).unwrap();
-        let left: Vec<_> = left.map(|entry| entry.unwrap().file_name()).collect();
-        assert_eq!(left, ["host.key"]);
+        let mut left: Vec<_> = left.map(|entry| entry.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left, ["host.key", "link-lock"]);
     }
 
     #[test]
@@ -211,12 +292,72 @@ mod tests {
         let (_data, private) = opened(&place);
         let links = Links::announce(&private, 4801).unwrap();
         for _ in 0..20 {
-            let asked: Vec<_> = std::thread::scope(|scope| {
-                let asking: Vec<_> = (0..4).map(|_| scope.spawn(|| ask(&place))).collect();
+            let all: Vec<_> = std::thread::scope(|scope| {
+                let asking: Vec<_> = (0..4).map(|_| scope.spawn(|| asked(&place))).collect();
                 asking.into_iter().map(|a| a.join().unwrap()).collect()
             });
-            let codes = asked.into_iter().map(|asked| asked.unwrap().1);
+            let codes = all.into_iter().map(|one| one.unwrap().1);
             assert_eq!(codes.filter(|code| links.use_up(code, LIFE)).count(), 1);
+        }
+    }
+
+    #[test]
+    fn using_an_old_link_never_costs_a_newer_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = dir.path().join("orchard");
+        let (_data, private) = opened(&place);
+        let links = Links::announce(&private, 4801).unwrap();
+        for _ in 0..200 {
+            let (_, old) = asked(&place).unwrap();
+            let new = std::thread::scope(|scope| {
+                let new = scope.spawn(|| asked(&place));
+                while !new.is_finished() && !links.use_up(&old, LIFE) {}
+                new.join().unwrap().unwrap().1
+            });
+            assert!(links.use_up(&new, LIFE));
+        }
+    }
+
+    /// Another program can have the port by then.
+    #[test]
+    fn nobody_is_shown_a_link_to_a_host_that_ended_meanwhile() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = dir.path().join("orchard");
+        let (data, private) = opened(&place);
+        Links::announce(&private, 4801).unwrap();
+        let running = Running::find(&place).unwrap();
+        running.leave_code().unwrap();
+        running.confirm().unwrap();
+        // The next one, even at the same port.
+        Links::announce(&private, 4801).unwrap();
+        assert!(running.confirm().is_err());
+        let running = Running::find(&place).unwrap();
+        // Killed, so its file is still there.
+        drop(data);
+        let why = running.confirm().unwrap_err().to_string();
+        assert!(why.contains("No Orchard runs with"), "{why}");
+    }
+
+    #[test]
+    fn a_folder_that_others_can_open_or_write_gives_no_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let place = dir.path().join("orchard");
+        let (_data, private) = opened(&place);
+        Links::announce(&private, 4801).unwrap();
+        let why = ask(&place).unwrap_err().to_string();
+        assert!(why.contains("temporary folder"), "{why}");
+        for (path, open, closed) in [
+            (&place, 0o755, 0o700),
+            (&place.join("host.lock"), 0o644, 0o600),
+            (&private, 0o755, 0o700),
+        ] {
+            let mode = |mode| fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+            mode(open);
+            let why = asked(&place).unwrap_err().to_string();
+            assert!(why.contains("Other people"), "{why}");
+            mode(closed);
+            asked(&place).unwrap();
         }
     }
 
@@ -240,7 +381,7 @@ mod tests {
     fn whoever_cannot_get_a_link_is_told_why() {
         let dir = tempfile::tempdir().unwrap();
         let place = dir.path().join("orchard");
-        let why = || ask(&place).unwrap_err().to_string();
+        let why = || asked(&place).unwrap_err().to_string();
         assert!(why().contains("No Orchard runs with"), "{}", why());
         let (data, private) = opened(&place);
         assert!(why().contains("too old"), "{}", why());
