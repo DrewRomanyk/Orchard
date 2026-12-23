@@ -180,7 +180,19 @@ mod tests {
 
     #[test]
     fn every_call_gets_its_own_answer() {
-        for call in KEYRINGS.into_iter().chain(RISKY) {
+        // Named once more, so that none can go missing. Around a container there is often another
+        // filter that gives the same answer, and then no attack can tell.
+        for call in [
+            libc::SYS_keyctl,
+            libc::SYS_add_key,
+            libc::SYS_request_key,
+            libc::SYS_bpf,
+            libc::SYS_perf_event_open,
+            libc::SYS_userfaultfd,
+            libc::SYS_io_uring_setup,
+            libc::SYS_io_uring_enter,
+            libc::SYS_io_uring_register,
+        ] {
             assert_eq!(asked(call, [0; 3]), REFUSED, "{call}");
         }
         for call in [libc::SYS_clone, libc::SYS_unshare] {

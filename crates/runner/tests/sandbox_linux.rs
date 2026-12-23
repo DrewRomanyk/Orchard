@@ -211,6 +211,7 @@ fn logins_beside_tools_and_the_folders_of_programs_stay_closed() {
 ///
 /// Many kernels refuse some of these anyway. So each asks in a way that gives another error, or
 /// works, where only the filter is missing. `mount` is the exception: there the rights are missing.
+/// In a container its own filter can hide that. The unit test of ours cannot be misled.
 #[test]
 fn keyrings_and_new_rights_are_out_of_reach() {
     let room = Room::new();
