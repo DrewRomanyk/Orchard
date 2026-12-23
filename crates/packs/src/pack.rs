@@ -104,16 +104,19 @@ pub fn load_packs(folders: &[PathBuf]) -> Loaded<Pack> {
 
 impl Pack {
     pub fn load(folder: &Path) -> Result<Self, Invalid> {
-        let folder = Folder::open(folder)?;
+        Self::read(&Folder::open(folder)?)
+    }
+
+    pub(crate) fn read(folder: &Folder) -> Result<Self, Invalid> {
         let text = folder.text("pack.json")?;
         let file: PackFile = object(&text)
             .and_then(|file| check_pack(&file).map(|()| file))
             .map_err(|why| folder.invalid("pack.json", why))?;
-        let skills = file.skills.iter().map(|name| load_skill(&folder, name));
+        let skills = file.skills.iter().map(|name| load_skill(folder, name));
         let skills = skills.collect::<Result<Vec<_>, _>>()?;
         let mut workflows: Vec<Workflow> = Vec::new();
         for id in &file.workflows {
-            let new = load_workflow(&folder, &file, id)?;
+            let new = load_workflow(folder, &file, id)?;
             if workflows.iter().any(|old| same_name(&old.name, &new.name)) {
                 let why = format!("another workflow is already called {:?}", new.name);
                 return Err(folder.invalid(&format!("workflows/{id}"), why));

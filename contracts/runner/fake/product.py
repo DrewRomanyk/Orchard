@@ -1,8 +1,8 @@
 """The product behind the fake runner: sessions, agents and their programs, all in one file.
 
 It is the only witness of what really happened. The cases ask it, and never the runner. It can be
-out of reach, deliver a start late, and end the runner's own process before or after any effect,
-or let it stand still there.
+out of reach, deliver a start late, start again and go on by itself, and end the runner's own
+process before or after any effect, or let it stand still there.
 """
 import json
 import os
@@ -201,6 +201,26 @@ class Product:
             all_["starts"] += 1
             all_["sessions"][session].update(tools=tools, agent=self.agent(message))
         all_["queue"] = []
+
+    def restart(self):
+        """It goes on with every session that is still open, if something cut its agent off."""
+        def act(all_):
+            for session in all_["sessions"].values():
+                agent = session["agent"]
+                if not agent:
+                    continue
+                cut_off = agent["programs"]["agent"]["alive"] or agent["wishes"]
+                limited = (agent["end"] or {}).get("because") == "usage_limit"
+                goes_on = not session["closed"] and (cut_off or limited)
+                agent["programs"]["agent"]["alive"] = goes_on
+                if goes_on:
+                    agent["count"] += 1
+                    line = {"n": agent["count"], "text": "It was cut off and goes on.", "sent": False}
+                    agent["lines"].append({**line, "kind": "problem", "stored": False})
+                    agent.update(end=None, wishes=[], then=[])
+                elif cut_off:
+                    agent.update(end=agent["end"] or {"is": "interrupted"}, wishes=[])
+        self.change(act)
 
     def agent(self, script):
         lines = [

@@ -532,7 +532,7 @@ fn the_script_for_a_real_computer_aims_at_its_own_program_only() {
     let said = String::from_utf8_lossy(&output.stdout);
     let aims = said.lines().find(|line| line.starts_with("aims at"));
     let aims = aims.unwrap_or_else(|| panic!("{said}"));
-    assert!(aims.contains("sleep\060."), "{aims:?}");
+    assert!(aims.contains("sleep\x0060."), "{aims:?}");
     assert_eq!(aims.matches("sleep").count(), 1, "{aims:?}");
 }
 

@@ -4,7 +4,7 @@ use std::{
         fd::{AsFd, BorrowedFd},
         unix::process::{CommandExt, ExitStatusExt},
     },
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
         Arc, Condvar, Mutex, PoisonError,
@@ -17,13 +17,15 @@ use std::{
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     io::Errno,
+    process::Signal,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{
     adapter::{Ending, Exit, Failure, LineKind, LogLine, Reader, Stream},
     error::{Result, failed},
-    group::{Recorded, Stopped, Table, Tree, spawning},
+    group::{Recorded, Stopped, Table, Tree, has_ended, is_stopped, spawning},
+    guard::agent_ended,
     text::plain,
 };
 
@@ -45,6 +47,11 @@ const LOOK: Duration = Duration::from_secs(2);
 const QUIET: Duration = Duration::from_secs(1);
 const DRAIN: Duration = Duration::from_secs(30);
 const LEFTOVER_GRACE: Duration = Duration::from_secs(2);
+/// How long a guard may take to end what an agent left. The run counts as over then, and the Host
+/// says that something still runs.
+const OVERDUE: Duration = Duration::from_secs(10);
+/// How many looks in a row may find that somebody made the guard stand still.
+const STARVED: u32 = 3;
 
 /// Everything needed to start one program. The environment is exactly what is listed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,7 +64,7 @@ pub struct Launch {
     pub stdin: Option<PathBuf>,
 }
 
-/// How to run [`crate::guard::main`], such as `orchard guard`.
+/// How to run [`crate::guard::main`], such as `orchard guard`. The path of its record is added.
 #[derive(Debug, Clone)]
 pub struct GuardCommand {
     pub program: PathBuf,
@@ -82,6 +89,7 @@ pub struct Waiting {
     /// `None` once the watcher has them.
     guard: Option<(Child, ChildStdin)>,
     recorded: Recorded,
+    record: PathBuf,
 }
 
 impl Drop for Waiting {
@@ -96,10 +104,13 @@ impl Drop for Waiting {
 }
 
 impl Waiting {
-    pub fn start(guard: &GuardCommand) -> Result<Self> {
+    /// `record` is where the guard writes down that something may still run, such as
+    /// [`crate::RunFolder::guard_record`].
+    pub fn start(guard: &GuardCommand, record: &Path) -> Result<Self> {
         let mut command = Command::new(&guard.program);
         command
             .args(&guard.args)
+            .arg(record)
             .env_clear()
             .current_dir("/")
             .process_group(0)
@@ -110,10 +121,16 @@ impl Waiting {
         let group = child.id();
         let started = Table::read().map(|t| t.started(group).map(str::to_owned));
         match (child.stdin.take(), started) {
-            (Some(stdin), Ok(Some(started))) => Ok(Self {
-                guard: Some((child, stdin)),
-                recorded: Recorded { group, started },
-            }),
+            (Some(stdin), Ok(Some(started))) => {
+                let recorded = Recorded { group, started };
+                #[cfg(target_os = "linux")]
+                crate::below::remember_guard(&recorded);
+                Ok(Self {
+                    guard: Some((child, stdin)),
+                    recorded,
+                    record: record.to_owned(),
+                })
+            }
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -151,8 +168,10 @@ impl Waiting {
         };
         let watcher = Watcher {
             tree: Tree::new(self.recorded.group),
+            recorded: self.recorded.clone(),
+            record: self.record.clone(),
             child,
-            _stdin: stdin,
+            stdin,
             log: Log::new(reader, events),
             shared,
         };
@@ -218,7 +237,10 @@ fn lock(state: &Mutex<Progress>) -> std::sync::MutexGuard<'_, Progress> {
 struct Watcher {
     child: Child,
     /// Held open: the guard takes its end as the end of the Host.
-    _stdin: ChildStdin,
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
+    stdin: ChildStdin,
+    recorded: Recorded,
+    record: PathBuf,
     tree: Tree,
     log: Log,
     shared: Arc<Shared>,
@@ -229,25 +251,45 @@ impl Watcher {
         let mut out = Pipe::new(self.child.stdout.take(), Stream::Out);
         let mut err = Pipe::new(self.child.stderr.take(), Stream::Err);
         let mut looked = Instant::now();
-        let mut exit = None;
+        let guard = self.child.id();
+        let mut stood_still = 0;
+        let mut ended = false;
         let mut asked = None;
-        while exit.is_none() && asked.is_none() && !self.log.overrun {
+        let mut agent: Option<(u8, Instant)> = None;
+        let overdue = |agent: Option<(u8, Instant)>| {
+            agent.is_some_and(|(_, ended): (u8, Instant)| ended.elapsed() >= OVERDUE)
+        };
+        while !ended
+            && asked.is_none()
+            && !self.log.overrun
+            && !overdue(agent)
+            && stood_still < STARVED
+        {
             pump(&mut out, &mut err, &mut self.log);
             if looked.elapsed() >= LOOK {
-                // Missing one look only delays noticing a process that left the group.
+                // Missing one look only delays noticing a process that left the group. On Linux the
+                // guard finds those itself, but if it is killed, only what was seen here before
+                // surely belongs to the run.
                 let _ = self.tree.look();
+                // An agent can stop its guard, which could then never tell that the agent ended.
+                stood_still = if is_stopped(guard) {
+                    stood_still + 1
+                } else {
+                    0
+                };
+                self.recorded.guard().signal(Signal::CONT);
+                let ended = || agent_ended(&self.record).map(|code| (code, Instant::now()));
+                agent = agent.or_else(ended);
                 looked = Instant::now();
             }
-            exit = self.child.try_wait().ok().flatten();
+            // If nobody knows, the stop below says so.
+            ended = has_ended(guard).unwrap_or(true);
             asked = lock(&self.shared.state).stop;
         }
         // Whatever the agent left running goes too, so the next worker has the folder alone.
-        let stopped = self.stop(
-            asked.unwrap_or(LEFTOVER_GRACE),
-            &mut out,
-            &mut err,
-            &mut exit,
-        );
+        let stopped = self.stop(asked.unwrap_or(LEFTOVER_GRACE), &mut out, &mut err);
+        // Only now, because until then nobody else can get its number.
+        let exit = self.child.try_wait().ok().flatten();
         let began = Instant::now();
         let mut last = began;
         while !(out.done() && err.done()) && last.elapsed() < QUIET && began.elapsed() < DRAIN {
@@ -265,34 +307,44 @@ impl Watcher {
             },
             Some(_) => Ending::Stopped,
             None => self.log.reader.end(Exit {
-                code: exit.and_then(|e| e.code()),
+                code: match exit {
+                    Some(exit) => exit.code(),
+                    None => agent.map(|(code, _)| code.into()),
+                },
                 signal: exit.and_then(|e| e.signal()),
             }),
         };
         lock(&self.shared.state).ended = Some(stopped.clone());
         self.shared.changed.notify_all();
         self.log.send(Event::Ended(Ended { ending, stopped }));
+        let Self { mut child, log, .. } = self;
+        drop(log);
+        // A guard that is not done yet ends later, and only its Host can collect it.
+        let _ = child.wait();
     }
 
-    fn stop(
-        &mut self,
-        grace: Duration,
-        out: &mut Pipe,
-        err: &mut Pipe,
-        exit: &mut Option<std::process::ExitStatus>,
-    ) -> Stopped {
-        let (child, log) = (&mut self.child, &mut self.log);
+    fn stop(&mut self, grace: Duration, out: &mut Pipe, err: &mut Pipe) -> Stopped {
+        let log = &mut self.log;
         // Reading goes on meanwhile: a program can hang on a full pipe while it tries to end.
-        let mut reap = || {
+        let mut read = || {
             pump(out, err, log);
-            if exit.is_none() {
-                *exit = child.try_wait().ok().flatten();
-            }
         };
-        let stopped = self.tree.stop(grace, &mut reap);
+        #[cfg(target_os = "linux")]
+        let stopped = {
+            let guard = self.child.id();
+            // Fails if the guard has just ended, which shows below.
+            let _ = self
+                .stdin
+                .write_all(format!("{}\n", grace.as_millis()).as_bytes());
+            let ended = || has_ended(guard);
+            let stop = |read: &mut dyn FnMut()| self.tree.stop(grace, read);
+            crate::below::finish(&self.recorded, &self.record, grace, &mut read, ended, stop)
+        };
+        #[cfg(not(target_os = "linux"))]
+        let stopped = self.tree.stop(grace, &mut read);
         stopped.unwrap_or_else(|_| Stopped {
             confirmed: false,
-            left: vec![self.child.id()],
+            left: vec![self.recorded.group],
             known: self.tree.outside(),
         })
     }

@@ -2,17 +2,21 @@
 //! Nothing uses it yet. See decision 008 for the steps.
 
 mod answers;
+mod bridge;
 mod limit;
 mod lines;
 mod requests;
 mod rules;
+mod strict;
 mod words;
 
 pub use answers::*;
+pub use bridge::Bridge;
 pub use limit::Limit;
 pub use lines::LONGEST_LINE;
 pub use requests::*;
 pub use rules::{EACH_ASKED, MOST_ASKED, Moment, Talk};
+pub use strict::Strict;
 pub use words::*;
 
 /// Why a call brought no answer. The runner is at fault or too slow, so the Host shows it as that.
@@ -74,4 +78,34 @@ pub fn ask(runner: &dyn Runner, request: &Request, limit: &Limit) -> Result<Answ
         Request::Decide(ask) => Answer::Decide(runner.decide(ask, limit)?),
         Request::Answer(ask) => Answer::Answer(runner.answer(ask, limit)?),
     })
+}
+
+/// Something that takes a request as it is. Each of these is a [`Runner`] too.
+pub trait Ask: Send + Sync {
+    fn ask(&self, request: &Request, limit: &Limit) -> Result<Answer, NoAnswer>;
+}
+
+macro_rules! each_call {
+    ($($method:ident($($ask:ident: $of:ty)?) $call:ident -> $told:ty,)*) => {
+        impl<T: Ask> Runner for T {
+            $(fn $method(&self, $($ask: &$of,)? limit: &Limit) -> Result<$told, NoAnswer> {
+                let request = Request::$call$(($ask.clone().into()))?;
+                match self.ask(&request, limit)? {
+                    Answer::$call(told) => Ok(told),
+                    _ => Err(rules::ANOTHER_CALL),
+                }
+            })*
+        }
+    };
+}
+
+each_call! {
+    describe() Describe -> Description,
+    prepare(ask: Prepare) Prepare -> Prepared,
+    go(ask: Run) Go -> Started,
+    look(ask: Look) Look -> Looked,
+    stop(ask: Run) Stop -> Left,
+    hint(ask: Hint) Hint -> Settled,
+    decide(ask: Decide) Decide -> Settled,
+    answer(ask: Reply) Answer -> Settled,
 }

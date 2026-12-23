@@ -6,8 +6,6 @@ mod taps;
 
 use std::{
     fs,
-    io::{Read, Write},
-    net::TcpStream,
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -124,6 +122,82 @@ fn a_folder_that_was_moved_away_before_a_crash_is_still_named() {
         orchard.stop();
     }
     assert!(kept.join("only-here.txt").is_file());
+}
+
+/// Something ended the guard, and what that had taken in belongs to somebody else since. Nobody
+/// can tell it from the owner's own programs any more, also not the next Host.
+#[cfg(target_os = "linux")]
+#[test]
+fn what_may_be_left_of_a_run_is_named_and_left_alone() {
+    let place = Place::new();
+    let hide = place.path("hide.sh");
+    let script = "cd /\nsetsid -f sh -c 'sleep 600 & echo $! > \"$0.child\"; echo $$ > \"$0\"; wait' \"$0.id\" >/dev/null 2>&1\n\
+        sleep 0.5\nkill -9 $(ps -o ppid= -p $PPID)\nsleep 600\n";
+    fs::write(&hide, script).unwrap();
+    place.script("implement", &format!("run /bin/sh {}\n", hide.display()));
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.start_phase(&task, BUILD);
+
+    // Waits until a line after the first `old` ones names a process.
+    let names = |orchard: &Orchard, old: usize, id: &str| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let view = orchard.task(&task);
+            let log = orchard.log_text(phase(&view, BUILD));
+            let lines: Vec<_> = log.lines().filter(|l| l.contains("cannot tell")).collect();
+            let named = |line: &&str| line.split([' ', ',', '.']).any(|word| word == id);
+            if lines.iter().skip(old).any(named) {
+                return (view, lines.len());
+            }
+            assert!(Instant::now() < deadline, "{id} is not named: {log}");
+            sleep(Duration::from_millis(100));
+        }
+    };
+    let id = |file: &str| {
+        let path = place.path(file);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !path.exists() && Instant::now() < deadline {
+            sleep(Duration::from_millis(50));
+        }
+        fs::read_to_string(path).unwrap().trim().to_owned()
+    };
+    let (id, child) = (id("hide.sh.id"), id("hide.sh.id.child"));
+    let runs = |id: &str| std::path::Path::new("/proc").join(id).join("cwd").exists();
+    let end = |id: &str| {
+        let killed = std::process::Command::new("/bin/kill").arg(id).status();
+        assert!(killed.unwrap().success());
+    };
+    let (view, old) = names(&orchard, 0, &id);
+    assert!(runs(&id), "It could be the owner's own");
+    let (path, body) = resume(&view, BUILD);
+    let (_, why) = orchard.refused(&path, &body);
+    assert!(why.contains("not confirmed"), "{why}");
+
+    // The next Host says the same.
+    orchard.signal("-KILL");
+    orchard.died();
+    let orchard = Orchard::start(&place);
+    let (_, old) = names(&orchard, old, &id);
+    assert!(runs(&id) && runs(&child));
+
+    // Without its parent the other one is taken in too, and nobody knew of it before.
+    end(&id);
+    names(&orchard, old, &child);
+    assert!(runs(&child));
+    end(&child);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let (path, body) = resume(&orchard.task(&task), BUILD);
+        let (status, answer) = orchard.try_tap(&path, &body).unwrap();
+        if status == 200 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{answer}");
+        sleep(Duration::from_millis(100));
+    }
+    orchard.stop();
 }
 
 #[test]
@@ -809,38 +883,6 @@ hang
         told,
         [format!("{passed}\n\nThe end of its output:\n{output}")]
     );
-}
-
-/// Calls a tool as the agent of a phase's newest worker would. The agent itself hangs.
-fn call(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<Value, String> {
-    let (id, generation) = (text(&phase["id"]), &phase["run"]["generation"]);
-    let run = format!("private/runs/{id}-{generation}/secret/token");
-    let path = place.data().join(run);
-    let began = Instant::now();
-    while !path.is_file() {
-        assert!(began.elapsed().as_secs() < 20, "no run");
-        sleep(Duration::from_millis(30));
-    }
-    let run = orchard_host::RunFile::read(&path).unwrap();
-    let (host, token, body) = (run.host, &run.token, given.to_string());
-    let request = format!(
-        "POST /worker/tools/{tool} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n\
-         X-Orchard-Call: {}\r\nX-Orchard-Nonce: 0123456789abcdef\r\n\
-         Content-Type: application/json\r\nConnection: close\r\n\
-         Content-Length: {}\r\n\r\n{body}",
-        new_id(),
-        body.len()
-    );
-    let mut stream = TcpStream::connect(host).unwrap();
-    stream.write_all(request.as_bytes()).unwrap();
-    let mut answer = String::new();
-    stream.read_to_string(&mut answer).unwrap();
-    let (_, answer) = answer.split_once("\r\n\r\n").unwrap();
-    let answer: Value = serde_json::from_str(answer).unwrap();
-    match answer["text"].as_str() {
-        Some(told) => Ok(serde_json::from_str(told.rsplit_once("\n\n").unwrap().0).unwrap()),
-        None => Err(text(&answer["message"]).into()),
-    }
 }
 
 /// The second reviewer must not read the first review. Whoever resolves the two has to know who

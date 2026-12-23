@@ -56,7 +56,7 @@
         "can": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["ownTools", "cleanSetup", "ownerSetup", "sandbox", "model", "effort", "seesSent", "confirmStop"],
+          "required": ["ownTools", "cleanSetup", "ownerSetup", "sandbox", "model", "effort", "seesSent", "confirmStop", "goesOn"],
           "properties": {
             "ownTools": { "description": "Give Orchard's tools to this run's agent and to nobody else. Without yes, nothing starts here.", "enum": ["yes", "no", "unknown"] },
             "cleanSetup": { "enum": ["yes", "no", "unknown"] },
@@ -65,7 +65,8 @@
             "model": { "enum": ["yes", "no", "unknown"] },
             "effort": { "enum": ["yes", "no", "unknown"] },
             "seesSent": { "description": "Report each action of a tool that sends something out of this computer.", "enum": ["yes", "no", "unknown"] },
-            "confirmStop": { "description": "Answer a stop with nothing.", "enum": ["yes", "no", "unknown"] }
+            "confirmStop": { "description": "Answer a stop with nothing.", "enum": ["yes", "no", "unknown"] },
+            "goesOn": { "description": "After an interruption, such as a restart of its own, the product may go on with a run that is not over. The owner sees yes and unknown before the first run.", "enum": ["yes", "no", "unknown"] }
           }
         },
         "calls": {
