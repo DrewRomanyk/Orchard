@@ -53,7 +53,7 @@ function Form({ projectId, projects, packs, onPick }: { projectId: string; proje
   const host = useHost();
   const change = useChange(undefined, true);
   const unsure = useUnsure(path);
-  const workflows = packs.flatMap((pack) => pack.workflows.map((flow) => ({ ...flow, pack })));
+  const workflows = packs.flatMap((pack) => pack.workflows);
   const chosen = workflows.find((w) => w.id === draft.workflow) ?? (workflows.length === 1 ? workflows[0] : undefined);
   const design = draft.design ?? chosen?.designTemplate ?? "";
   const missing =
@@ -106,7 +106,7 @@ function Form({ projectId, projects, packs, onPick }: { projectId: string; proje
       <fieldset>
         <legend>Workflow</legend>
         <ul className="plain options">
-          {workflows.map((flow) => (
+          {packs.flatMap((pack) => pack.workflows.map((flow) => (
             <li key={flow.id}>
               <label>
                 <input type="radio" name="workflow" checked={chosen?.id === flow.id} onChange={() => set({ ...draft, workflow: flow.id })} />
@@ -114,11 +114,11 @@ function Form({ projectId, projects, packs, onPick }: { projectId: string; proje
                   <b><Inert text={flow.name} /></b>
                   <small><Inert text={flow.description} /></small>
                   <small>Phases: <Inert text={flow.phases.map((p) => p.name).join(", then ")} /></small>
-                  <small>Pack: <Inert text={flow.pack.name} />{flow.pack.from !== "orchard" && ", not Orchard’s own"}</small>
+                  <small>Pack: <Inert text={pack.name} />{pack.from !== "orchard" && ", not Orchard’s own"}</small>
                 </span>
               </label>
             </li>
-          ))}
+          )))}
         </ul>
       </fieldset>
       {chosen && (
