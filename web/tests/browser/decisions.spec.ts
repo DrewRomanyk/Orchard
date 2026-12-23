@@ -965,6 +965,7 @@ test("questions and results come first, and one task stays together", async ({ p
   expect(links[design]).toBe("Read and approve the design");
   const holdsUp = links.filter((_, at) => at !== design).map((text) => /^(Question:|Review the result)/.test(text));
   expect(holdsUp).toEqual([true, true, true, true, false, false, false]);
+  await expect(page.getByText("3 questions and 1 result hold up work, so they come first.")).toBeVisible();
 });
 
 test("a log from another day keeps its columns apart", async ({ page, orchard }) => {
