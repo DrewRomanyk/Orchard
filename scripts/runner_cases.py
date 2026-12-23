@@ -486,16 +486,14 @@ class RunnerCases(unittest.TestCase):
         for moment in range(1, 100):
             world = self.world("limited").begin()
             world.bench.die_after(moment)
+            try:
+                world.until("over")
+                return self.assertGreater(moment, 1, "The bench never let it die")
+            except Died:
+                pass
             with self.subTest(moment=moment):
-                try:
-                    world.look()
-                    died = False
-                except Died:
-                    died = True
                 world.until("over")
                 self.stays_ended(world)
-            if not died:
-                return
         self.fail("It never got to the end")
 
     def stays_ended(self, world):
