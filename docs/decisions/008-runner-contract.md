@@ -1,106 +1,146 @@
 # 008 · The contract between Orchard and what runs agents
 
-Proposed, not accepted. It fills in the sketch in [decision 006](006-who-runs-agents.md). The contract is in [contracts/runner](../../contracts/runner/README.md). Nothing uses it yet. Tracked in [issue 3](https://github.com/DrewRomanyk/Orchard/issues/3).
+Proposed, not accepted. It fills in the sketch in [decision 006](006-who-runs-agents.md). The contract is in [contracts/runner](../../contracts/runner/README.md). Nothing uses it yet. Tracked in [issue 3](https://github.com/DrewRomanyk/Orchard/issues/3). A different model reviewed the first version. This is the second, and [the last part](#what-the-review-changed) says what each addition buys.
 
 ## What changed from the sketch
 
-- **A start has two steps,** `prepare` and `go`, instead of a search by Orchard's number. The built-in runner needs it, because the Host records the guard before the agent runs. Omnigent has it too: a session does nothing before its first message.
-- **There are no events to follow.** Each look gives the whole state, and only log lines can be missed. A plugin may listen to a stream inside, and the Host never depends on one.
-- **Left out until something needs them:** an interruption without a stop, the lists of inner agents and commands with ways to open and stop them, cost, and changing the model during a run.
+- **A start has two steps,** `prepare` and `go`. In between, Orchard stores that it is about to call `go`, once for each run.
+- **There is no handle.** Orchard makes up the identity of a run before anything else happens, and gives the runner a folder for its notes. So no answer can be lost that Orchard would need later, and nothing has to be replaced.
+- **There are no events to follow.** Each look gives the whole state, and only log lines can be missed.
+- **`hint` replaces a free message.** It says that a message waits in Orchard, and cannot be taken for an answer.
 
 ## 1. Where the line runs
 
 | | Orchard | Runner |
 |---|---|---|
 | Folder | Makes one for each run, writes the saves from it, keeps unsaved edits, removes it | Works in it. Makes no copy, worktree, branch or commit. |
+| Notes | Gives a private folder for them and keeps it until the run is settled | Writes down what it needs to find the run again |
 | Orchard's tools | Writes the token's file, gives the command, ends the token with the run | Offers that command to this one agent |
-| The owner's tools and settings | Asks for `clean` or `owner`, as the project says | Does it or refuses. Says in `reach` what comes through anyway. |
+| The owner's setup | Asks for `clean` or `owner`, as the project says | Does it or refuses |
 | Sandbox | Asks for one or not. Checks have their own, outside this contract. | Puts it around the agent's commands, or refuses |
 | Model and effort | Asks | Passes it on or refuses. Says which one answered, or that it does not know. |
-| Accounts | Who may start what, budgets, and that a Claude plan needs a tap ([003](003-dispatch.md)) | Signs in and pays. Says whose plan it believes it uses. The owner confirms that. |
-| Limits | Decides when to go on after one | Reports it with the reset, if known. Never starts again by itself. |
-| Processes | Decides when to stop, and lets nobody take the place before `nothing` is left | Ends them and says what is left |
-| Programs for commands | Names those of the project's checks and puts the answer into the brief | Finds them and tries them |
+| Accounts | Who may start what, budgets, and which account needs a tap ([003](003-dispatch.md)) | Signs in and pays. Says who pays and what it reaches. The owner confirms both. |
+| Limits | Decides when to go on after one | Reports it with the reset, if known |
+| Processes | Decides when to stop, and lets nobody take the place before then | Ends them and says what is left |
 
-**The folder is on a disk that both see.** Orchard and the agent's machine are therefore the same computer in format 1.
-
-**What stays outside:** git, saves, checks with their sandbox and leash, budgets, the Lead's rules and its deadlines, and the 30 seconds an agent may talk on after it handed in. A Lead is a run like any other, with its notes as the folder and the project as `readable`. Which script a stand-in plays is a choice of the demo. The Host passes it as the stand-in's `model`.
+**What stays outside:** git, saves, checks with their sandbox and leash, budgets and the Lead's rules. A Lead is a run like any other, with its notes as the folder and the project as `readable`. The path, environment and program discovery stay inside the built-in runner. The stand-in of the demo learns its script from the Host by the run's identity, not through the contract.
 
 ### When the Host dies
 
-| It dies | The next one has | What it does |
+| It dies | The next one knows | What it does |
 |---|---|---|
-| Before `prepare` | No handle | Nothing ran. It settles the run as lost. |
-| After `prepare`, before the handle is stored | No handle | The same. What was prepared never starts: the built-in guard ends itself, and an Omnigent session stays empty. |
-| Around `go`, or while the agent works | The handle | It looks and stops. The built-in runner's agent died with the Host, so its look says `over` and `unknown`. |
-| While it stops something | The newest handle, which names what was left | It calls `stop` until nothing is left |
+| Before it stored that it calls `go` | That no agent can have started | It calls `stop` to clear up, and settles the run as lost without waiting for `nothing` |
+| Around `go`, or while the agent works | The run, and its notes in `files` | It looks for the last lines, then stops |
+| While it stops | The same, with what the runner found so far | It calls `stop` until the answer lets it go on |
 | After that | The store's own record | Edits and folder, as today |
 
-Today's Host ends every run it finds. An agent that outlives the Host could go on instead. That is [question 1](#left-open).
+The notes are beside the Host, so they survive an agent's machine that loses its data. Notes that are missing or name another installation of the product lead to `unseen` and `unknown`, never to a guess.
 
-## 2. How a plugin is attached
+### When a result races with the end
 
-**Recommended: one Rust trait in the Host, and behind it a bridge to separate programs.** The trait has the seven calls, and its types are the JSON of the contract.
+A runner can say `over` while the agent's last call to `finish_phase` is still on its way. This is a rule for the Host, not for runners:
 
-- **The built-in runner implements the trait directly.** Its guard has to be the Host's own child, because it takes the end of the Host as its sign to stop everything. A program in between adds one more thing that can die and protects nothing.
-- **Omnigent and T3 Code are separate programs,** attached the way [extensions](../../contracts/extension/README.md) are: a folder with a manifest that names a command, JSON lines, and no inherited environment. A new release of the product then needs a new plugin and no new Orchard, a crash hits one run, and the plugin can be written in the language of the product's own client.
+1. `over` ends nothing by itself. The Host looks until `last`, so all lines are stored first. If it cannot store lines, it does not move `after` on.
+2. It then lets the calls of this run that already arrived finish, and waits about 5 seconds for one on its way. All of it takes 30 seconds at most. The token stays valid until then.
+3. It records the end in one transaction. The first lasting end counts: a result, a request for help, a stop by the owner, or the runner's word. Whatever comes later is refused and logged.
 
-It is not simply an extension. An extension looks once and reports, with a clean environment and a time limit. A runner acts, starts agents and needs the owner's sign-ins. So it gets its own kind of manifest and its own consent. Packs stay data and can hold no plugin. Like an extension, a plugin runs as the owner, so only a trusted one may be connected.
+A stop by the owner does not wait. The same rule holds for the answer of a Lead.
 
-**What would change my mind**
+## 2. What the built-in runner can promise
 
-- To the trait alone: if both outside plugins end up written in Rust and released together with Orchard, or if the owner would never install one separately.
-- To programs alone: if the built-in runner has to run as another user or in a container of its own.
-- To a stream from the plugin: if looking once a second is measurably too slow or too costly with many runs.
+`nothing` is a promise about every process, and today's guard cannot give it. It looks every two seconds and once more at the stop. A process that detaches itself in between is not found. Today's code calls that `confirmed`. In this contract it is `unknown`, because `detached`: all that was ever seen has ended, no start can follow, and something could have got away.
 
-## 3. What each runner has today
+For `nothing` it needs a fence that no process can leave: a cgroup or a container for each run on Linux, a container on a Mac. That is work of its own.
+
+**Until then** work has to go on, as it does today. Recommended: the owner accepts this one reason, `detached`, once for the built-in runner on the Accounts page. Each run then records "accepted: detached" and never `nothing`. Every other reason needs a tap for that run. If the owner does not accept it, each run of the built-in runner ends with such a tap. This is [open](#open).
+
+## 3. How a plugin is attached
+
+**One Rust trait in the Host, and behind it a bridge to separate programs.** The types of the trait are the JSON of the contract.
+
+- **The built-in runner implements the trait directly.** Its guard has to be the Host's own child, because it takes the end of the Host as its sign to stop everything.
+- **Omnigent and T3 Code are separate programs,** attached the way [extensions](../../contracts/extension/README.md) are: a manifest that names a command, JSON lines, and no inherited environment. A new release of the product then needs a new plugin and no new Orchard, and a crash hits one run. They start agents and need the owner's sign-ins, so they get a kind of manifest and a consent of their own.
+
+Each call has a time limit. When it runs out, that is "no answer" in the table of the contract.
+
+**What would change my mind.** To the trait alone: both outside plugins end up written in Rust and released together with Orchard. To programs alone: the built-in runner has to run as another user or in a container. To a stream from the plugin: looking once a second is measurably too slow or too costly.
+
+## 4. What each runner has today
 
 **Exists** means tried or tested. **Documented** means only read. The built-in column is from the [code](../../crates/runner/README.md), the Omnigent one from the [trial](006-who-runs-agents.md#what-the-trial-showed) of 0.27.0 on a Mac. T3 Code was only read, on 2026-12-22: [outside agents](https://t3.codes/docs/outside-agents), [MCP servers](https://t3.codes/docs/tools), [permission modes](https://t3.codes/docs/permission-modes), [restarts](https://t3.codes/docs/updating).
 
 | | Built-in | Omnigent | T3 Code |
 |---|---|---|---|
-| `describe` | Exists: `available` | Exists for the machine. Whether an account is ready: not confirmed. | Documented for providers and models. Whether one is ready: not confirmed. |
-| Orchard's folder | Exists | Exists | Documented for a project's folder. A new folder for each run needs a project of its own: not confirmed. |
-| Orchard's tools for one run | Exists | Exists with stand-in tools. The real ones: not tried. | Documented for all threads or one project, missing for one thread. A project for each run might do: not confirmed. |
-| `prepare` | Exists: a waiting guard | Exists: a session without a message | Missing. A thread starts with its prompt, so the handle is a request ID chosen before. |
-| `go` | Exists | Exists, on a route that is not documented | Documented: `t3_thread_launch` |
-| After a lost `go` | Exists: the agent dies with the Host | Not confirmed: look for the message in the stored history | Documented: list by `clientRequestId`. An empty list can mean that it is still on its way, so that is `unseen`. |
-| `look`, state | Exists. It never waits. | Exists, from the status and the open permissions together. A killed agent and a wrong model look the same, so both are `failed` for an `unknown` reason. | Documented: `needs input`, failed or stopped. Telling a permission from a question: not confirmed. |
-| `look`, log | Exists. Gone after a restart of the Host. | Exists in the stored history. The stream alone has gaps. | Documented: `t3_thread_read`. A place to go on from: not confirmed. |
-| Facts | Missing, all unknown | Exists for model, tokens and context. The effort is only the one asked for. No list proves that no command runs. | Missing for one run in what we read |
-| `send` | Missing. Messages wait in `take_messages`. | Exists, steers. Not documented. | Documented. Steered or queued, for an outside program: not confirmed. |
-| `decide` | Missing. A tool that needs a permission is refused and the run fails. | Exists for Omnigent's own permissions. Codex's own: not tried. | Documented in the app. For an outside program: not confirmed. |
-| `stop` | Exists, and it can tell what is left | Exists as an interruption. That nothing is left: not confirmed. | Documented. That nothing is left: not confirmed. |
-| Clean setup | Exists. Codex still reads the owner's `AGENTS.md`, and Antigravity rules and skills. | Missing. Three switches did nothing. | Missing in what we read. Its servers come on top of the owner's. |
-| The owner's setup | Missing | Exists, the default | Documented, the default |
+| Orchard's folder | Exists | Exists | Documented for a project's folder. A new one for each run: not confirmed. |
+| Tools for this agent only | Exists | A session got its own, with stand-in tools. That no other session can use the same agent and its tools: not confirmed. | Missing in what we read. Servers belong to a computer or a project, not to a thread. |
+| `prepare` | Exists: a waiting guard | Exists: a session without a message | To try: its launch tool seems to allow a thread without a first message |
+| One start for each run | The guard exists, the notes are missing | To build with notes. Whether a repeated message is noticed: not confirmed. | Documented by `clientRequestId`, but only within one session, project and computer. A new plugin process may not find it, so that is `unseen`. |
+| `look`, state | Exists | Exists, from the status and the open permissions together. A killed agent and a wrong model look the same. | Documented: `needs input`, failed or stopped |
+| `look`, lines | Exists while the Host lives. Keeping `sent` lines until they are confirmed is missing. | Exists in the stored history. The stream alone has gaps. | Documented: `t3_thread_read` |
+| `seesSent` | Partly, as its notes say for each tool | Not confirmed | Not confirmed |
+| Facts | Missing, all unknown | Exists for model, tokens and context | Missing for one run in what we read |
+| `hint` | Missing. Messages wait in `take_messages`. | A message steered a running answer. It is not bound to a turn, so `hint` is not offered until it can be. | Steered or queued, for an outside program: not confirmed. Not offered. |
+| `decide` | Missing. What needs a permission is refused. | Exists for its own permissions. Codex's: not tried. | Documented in the app only |
+| `nothing` after `stop` | Missing, see above | An interruption exists. Closing a session against a late message: not confirmed. | Documented to stop the helpers of a thread too. Against a late start: not confirmed. |
+| Clean setup | Exists. Codex still reads the owner's `AGENTS.md`, and Antigravity rules and skills. | Missing. Three switches did nothing. | Missing in what we read |
 | Sandbox | Exists for Codex and Antigravity. Claude Code's was only read. | Not tried | Depends on the tool: not confirmed |
-| Never starts again by itself | Exists | Not tried during work | **Against the rule by default.** It continues threads after a restart, so that setting has to be off. |
+| Never starts again by itself | Exists | Not tried during work | **Against the rule by default.** It continues threads after a restart, so that has to be off. |
 
-So the first use of Omnigent and T3 Code can only be with the owner's setup. A project with a clean one, and work that comes from outside content, stays with the built-in runner.
+Neither Omnigent nor T3 Code has shown enough for a real task yet. Both need a trial of exclusive tools, one start and a final stop first.
 
-## 4. Moving the built-in runner
+## 5. Moving the built-in runner
 
-Each step is one small change without a change in what anyone sees. It begins at the end of a run, because `stop` needs only what is stored, and works back to the start. The existing tests keep their text. If a step has to change one, it is no longer only a move.
+Each step is one small change, and Orchard can stay at any of them. Two things keep that safe. The old columns are written until the last step, so an older record is never misread. And a step switches every place that asks one question at the same time, so two answers never exist side by side.
 
-| Step | Its own proof | Tests that guard it |
+| Step | What has to be true | Tests that guard it |
 |---|---|---|
-| 1. The types and the trait in `crates/runner`, unused | Rust reads every example and refuses every entry of `refused.json`, as [extensions](../../crates/packs/tests/extensions.rs) do | `check-contracts.py` on the same files |
-| 2. The built-in runner implements the trait, unused by the Host. A small test program speaks JSON lines for it. | The cases pass with stand-in agents. New cases show that the agent reaches the tools and its folder. | [`process`](../../crates/runner/tests/process.rs), [`adapters`](../../crates/runner/tests/adapters.rs), [`programs`](../../crates/runner/tests/programs.rs) |
-| 3. The store keeps a runner's name and a handle, in place of the process group and what was left running | A handle written before a restart is read after it, and a newer one replaces it | [`answer-once`](../../journeys/answer-once.rs), above all `a_process_is_recorded_stopped_and_its_edits_kept_before_another_follows`, and [`survive-handoff`](../../journeys/survive-handoff.rs) |
-| 4. Repair and `make_sure` use `stop` | A run whose program ignores signals is stopped after a restart through the handle alone | [`killed-host`](../../journeys/killed-host.rs) whole. In `process`: `a_reused_number_is_never_stopped`, `what_an_earlier_try_saw_is_stopped_although_the_group_is_gone` |
-| 5. The Host follows and ends a run with `look` and `stop`. The runner takes over one that the Host started the old way. | A flood of lines arrives once and in order, and the end after the last of them | [`what-is-told`](../../journeys/what-is-told.rs), `a_refused_call_still_reached_orchard`, and in `killed-host` `owner_stops` and both seeds |
-| 6. The Host starts with `prepare` and `go`. Trying programs moves into `prepare`, after the token is made. The stand-in's script becomes its model. | Killed after `prepare` and before the handle is stored, nothing ran | In `killed-host`: `copied`, `guard_waits`, `process_recorded`, `agent_runs`. [`seven-steps`](../../journeys/seven-steps.rs), above all `the_demo_does_what_the_owner_answered`, and [`worker-tools`](../../journeys/worker-tools.rs) |
-| 7. The Accounts page uses `describe` | A runner that says `unknown` for who pays starts only on a tap | The tests in [`accounts.rs`](../../crates/host/src/orchard/accounts.rs), [`contract`](../../crates/host/tests/contract.rs), and routing in `orchard-core` |
-| 8. What the Host no longer calls is private to the runner | The Host builds without `Waiting`, `Run`, `Adapter` and `Recorded` | The full suite |
+| 1. Types, trait and [rules](../../scripts/runner_rules.py) in Rust, unused | Rust reads every example and refuses all of `refused.json`, also by rule | `check-contracts.py` on the same files |
+| 2. The built-in runner implements the trait, unused by the Host | Notes are in the run's folder before each effect. The cases pass with a bench that counts real processes. `sent` lines are kept until confirmed. New cases show the tools, the folder, a sandbox that fails to start, and links or hooks in the project that would break a clean setup. | [`process`](../../crates/runner/tests/process.rs), [`adapters`](../../crates/runner/tests/adapters.rs), [`programs`](../../crates/runner/tests/programs.rs) |
+| 3. The store gets the run's identity and "`go` was recorded" beside the process columns | Every question "had it a process" uses the new record in one change. Old rows count as started if they have a process, and as unknown if they are not settled. | [`answer-once`](../../journeys/answer-once.rs), above all `a_process_is_recorded_stopped_and_its_edits_kept_before_another_follows`, and [`survive-handoff`](../../journeys/survive-handoff.rs) |
+| 4. Stop and repair go through `stop` | A run started the old way first gets notes made from its columns. A Host that dies in between makes them again. `detached` and its acceptance are stored as such. Edits are kept before anyone follows. | [`killed-host`](../../journeys/killed-host.rs) whole. In `process`: `a_reused_number_is_never_stopped`, `what_an_earlier_try_saw_is_stopped_although_the_group_is_gone` |
+| 5. The Host follows with `look` and has the rule for the end | A finish on its way wins against `over`. Limits and the owner's stop work during a flood of lines and while a look hangs. A failed write loses no line. | [`what-is-told`](../../journeys/what-is-told.rs), `a_refused_call_still_reached_orchard`, and in `killed-host` `owner_stops` and both seeds |
+| 6. The Host starts with `prepare` and `go` | "`go` was recorded" is written only while the run is still active, before `go`. The built-in's trial of programs becomes its optional call `programs`, in a copy that is thrown away. | In `killed-host`: `copied`, `guard_waits`, `process_recorded`, `agent_runs`. [`seven-steps`](../../journeys/seven-steps.rs) and [`worker-tools`](../../journeys/worker-tools.rs) |
+| 7. Accounts come from `describe` | Another payer, reach or sign-in takes the owner's confirmation away. `unknown` never starts by itself, and a tap lifts no other limit. | The tests in [`accounts.rs`](../../crates/host/src/orchard/accounts.rs), [`contract`](../../crates/host/tests/contract.rs), and routing in `orchard-core` |
+| 8. The old types and columns go | No row and no code needs them. The tests of behavior stay. | The full suite |
 
-Step 3 changes the data format. The [README](../../README.md#not-built-yet) already tells people to start with a new data folder then.
+Step 6 comes after 4 and 5 on purpose: what can start a run the new way must already be able to follow and stop it. After step 8 comes the bridge, with the fake as its first plugin. Then a trial of Omnigent.
 
-After step 8 comes the bridge to separate programs, with the fake as its first plugin and time limits for each call. Then Omnigent. A different model reviews the contract before step 1.
+## Room for later
 
-## Left open
+- **Another computer.** `place` says what kind it is, and only `local` exists. A new kind describes how the folder and the tools get there. The notes already stay with Orchard.
+- **More calls.** Interrupting, changing model or effort, and listing or stopping inner agents and commands become optional calls. An old plugin does not list them and stays valid.
+- **Several turns.** The run, the product's `thread` and the present `turn` have names of their own. Today a run has one turn.
 
-1. **May a run go on while Orchard is away?** Recommended: not in the first version. The Host stops what it finds, as today. Later yes, for a runner that keeps it, because the bridge to Orchard's tools already finds a Host that started again.
-2. **What if a runner can never say that nothing is left?** Then the phase stays blocked. Recommended: the owner may say "I looked, it is gone" with a tap that shows the reason. The old token is dead by then and the next worker gets its own folder, so the risk is a program that goes on using the computer or the owner's logins. No timer and no Lead may do this.
-3. **Is a steered message enough for a new design ([issue 5](https://github.com/DrewRomanyk/Orchard/issues/5)), or is an interruption needed?** Recommended: try the message first. It changed the course of a running answer in the trial. Add `interrupt` when a real agent ignores one.
-4. **May a runner be on another computer than Orchard?** Recommended: no in format 1. It needs a way to move the folder and the tools, which is a design of its own.
-5. **Does T3 Code fit at all?** Tools for one run and a stop that is certain are both unproven. Recommended: a trial with these two questions, before anyone writes the plugin.
+## Settled for now
+
+The project's Lead answered these after the review. The owner can change them.
+
+1. **No run goes on while Orchard is away.** The Host stops what it finds.
+2. **If a runner can never say `nothing`,** the owner may accept the risk with a recorded tap that shows the reason. The record says "accepted" and never `nothing`. No timer and no Lead may do this.
+3. **A hint comes first.** An interruption follows when a real agent ignores one.
+4. **Only this computer** in format 1.
+5. **T3 Code gets a trial before a plugin.**
+
+## Open
+
+1. **May the owner accept `detached` once for the built-in runner,** instead of after each run? Recommended: yes, until it has a fence. Needed before step 4.
+2. **Can a product close a session for good?** Without it, a lost start in Omnigent or T3 Code stays `unknown` until the owner takes the risk.
+3. **Are 5 and 30 seconds right for a finish on its way?** They are guesses. Step 5 can measure them.
+
+## What the review changed
+
+The first version had thirteen cases, and a runner that started two agents and stopped one passed them all.
+
+| Addition | What it guarantees |
+|---|---|
+| `run` and `files` in every call, no handle | A lost answer loses nothing. One start wins, whoever asks. |
+| `because` at an `unknown` stop | The owner sees which risk a tap accepts |
+| `pays` and `reach` as demands | Nothing starts on another bill or with more reach than was confirmed |
+| `turn` in `hint`, and turn and text in `decide` | No message answers a question, and a late yes allows nothing else |
+| `sent`, and `missing: sent` that stays | What left the computer is shown, or that it was lost |
+| `last` | The Host knows when to begin the wait for a finish on its way |
+| `calls` | Something new breaks no old plugin |
+| [Rules](../../scripts/runner_rules.py) beside the schemas | Lines that contradict each other are refused |
+| A bench that counts effects, and deaths around each one | A runner cannot pass with the right words |
+
+Removed: the handle, free text to an agent, `queued`, and a refusal for each optional call.
