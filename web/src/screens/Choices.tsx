@@ -1,20 +1,46 @@
-/** Narrows a list to one of several things, or to none. It is the browser's own list, which phones show well. */
+import type { ReactNode } from "react";
+import { Button } from "../components/button.tsx";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
+import { ChevronDown } from "../components/icons.tsx";
+
+/** One thing a list can be narrowed to. */
+export interface Option<T extends string> {
+  value: T;
+  name: string;
+  icon?: ReactNode;
+}
+
+/**
+ * Narrows a list to one of several things, or to none. The browser's own list cannot show an icon. Orchard's
+ * select can, but it leaves a hidden field with a style of its own on the page, and no page here has one.
+ */
 export function Choice<T extends string>({ label, all, options, value, onChange }: {
   label: string;
   /** What it says while nothing is chosen. */
   all: string;
-  options: [value: T, name: string][];
+  options: Option<T>[];
   value: T | undefined;
   onChange: (value: T | undefined) => void;
 }) {
+  const now = options.find((one) => one.value === value);
   return (
-    <select aria-label={label} value={value ?? ""} onChange={(event) => onChange(options.find(([one]) => one === event.target.value)?.[0])}
-      className="min-h-8.5 w-auto max-w-full min-w-0 cursor-pointer rounded-md border border-input bg-background px-2.5 py-1 font-sans text-base font-semibold text-foreground sm:max-w-64 touch:min-h-11">
-      <option value="">{all}</option>
-      {options.map(([one, name]) => <option key={one} value={one}>{name}</option>)}
-    </select>
+    <DropdownMenu>
+      <DropdownMenuTrigger aria-label={`${label}: ${now?.name ?? all}`} render={<Button variant="outline" className="max-w-full min-w-0 gap-2 px-3 text-base sm:max-w-64" />}>
+        <Shown icon={now?.icon} name={now?.name ?? all} /><ChevronDown className="text-muted-foreground" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent className="max-w-[min(24rem,calc(100vw-1rem))]">
+        <DropdownMenuRadioGroup value={value ?? null} onValueChange={(next: T | null) => onChange(next ?? undefined)}>
+          <DropdownMenuRadioItem value={null}>{all}</DropdownMenuRadioItem>
+          {options.map((one) => <DropdownMenuRadioItem key={one.value} value={one.value}><Shown {...one} /></DropdownMenuRadioItem>)}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
+
+const Shown = ({ icon, name }: { icon?: ReactNode; name: string }) => (
+  <span className="flex min-w-0 items-center gap-2">{icon}<span className="truncate">{name}</span></span>
+);
 
 /** A word from the address, if it is one that `options` knows. */
 export const known = <T extends string>(options: Record<T, unknown>, word: string | null): T | undefined =>
