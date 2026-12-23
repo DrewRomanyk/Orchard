@@ -343,7 +343,17 @@ impl Orchard {
         });
         // What it said on standard error is among the output of the tests.
         let link = link.unwrap_or_else(|| {
-            let ended = program.wait().unwrap();
+            let end = Instant::now() + Duration::from_secs(5);
+            let ended = loop {
+                match program.try_wait().unwrap() {
+                    Some(ended) => break ended.to_string(),
+                    None if Instant::now() < end => sleep(Duration::from_millis(50)),
+                    None => {
+                        program.kill().unwrap();
+                        break "not by itself, it only said nothing more".into();
+                    }
+                }
+            };
             panic!("Orchard ended without a link: {ended}. It had said: {before:?}")
         });
         let (name, code) = link.split_once("/#code=").unwrap();
