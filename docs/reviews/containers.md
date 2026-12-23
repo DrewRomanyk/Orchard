@@ -26,13 +26,45 @@ Podman stays a separate program that Orchard calls and does not ship, so its GPL
 
 ## Orchard on Linux
 
-It builds there unchanged. Of 472 tests, 379 passed and 93 failed, the same tests in all three. Most failures have two causes:
+**Agents start and are stopped there. Checks do not run yet,** because they need the Mac's `sandbox-exec`.
 
-1. **Agents do not start.** [limits.rs](../../crates/runner/src/limits.rs) uses `ulimit -u`, which the `/bin/sh` of Debian and Ubuntu does not know. With bash in its place, 407 passed and 65 failed.
-2. **Checks do not run,** because they need the Mac's `sandbox-exec`. That explains at least 42 of those 65.
+Counted in Podman without a network, each test file in a container of its own:
 
-The rest are single cases, such as leftover processes that are not found. Tests that only exist for the Mac, among them those of the sandbox, were not built at all. So passing these 472 would not yet prove that checks are safe on Linux. See [issue 18](https://github.com/DrewRomanyk/Orchard/issues/18).
+| | Image | Passed | Failed |
+|---|---|---|---|
+| Before | Debian 12, git 2.39 | 373 | 99 |
+| Now | Debian 13, git 2.47 | 426 | 52 |
+
+The comparison above had counted 379 and 93 before. Six tests are new. The parts without checks also pass on Ubuntu 24.04 with git 2.43.
+
+**The 52 that still fail all need a check to run.** Orchard says that this system has no sandbox for checks, and then there is no result to accept.
+
+| File | Failed | Of |
+|---|---|---|
+| `killed-host` | 38 | 39 |
+| `what-is-told` | 6 | 23 |
+| `held-checks` | 3 | 3 |
+| `seven-steps` | 3 | 4 |
+| `right-repository` | 2 | 2 |
+
+Each stops at its first check, so something else may still show behind it.
+
+**What was wrong, besides the sandbox**
+
+| Seen | Cause | Now |
+|---|---|---|
+| No agent started | `dash` calls the limit for processes `-p`, not `-u` | A step of `orchard` sets the limits, without a shell |
+| Leftover processes | They were found and ended. Nothing collected them, because the first program of a container often does not. | `run-checks` and its tests ask what still runs |
+| Other bytes in a copy | Git 2.39 does not know a setting that Orchard relies on, and says nothing | Orchard needs git 2.43 and refuses an older one |
+| A locked folder could not be removed or moved | Before version 6.6, Linux cannot change rights without following a link | It holds the folder first |
+| A name that a Mac takes for `.git` was saved | Git only looks for it on a Mac | It always looks |
+| Antigravity's hook refused everything | `jq` was missing | It is in the image, and Orchard says so |
+| Demo and sign-in | The tests expected `TMPDIR` and a git checkout | They need neither |
+
+Two more were found by reading. The limit for processes counted no threads, which Linux does. And a worker was recognized by the time of the clock, which changes when the clock is set.
+
+Tests that only exist for the Mac, among them those of the sandbox, are not built on Linux. So passing all others would not yet prove that checks are safe there. See [issue 18](https://github.com/DrewRomanyk/Orchard/issues/18).
 
 ## Not tried
 
-A real Linux machine, Intel processors, the web client's browser tests, Orchard starting a container by itself, and long use.
+A real Linux machine, one whose clock is set while a worker runs, Intel processors, the web client's browser tests, Orchard starting a container by itself, and long use.

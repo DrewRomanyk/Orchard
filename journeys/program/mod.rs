@@ -280,7 +280,12 @@ impl Orchard {
             .args(["serve", "--port", "0", "--print-link", "--web", "/nowhere"])
             .args(more)
             .env_clear()
-            .envs(["HOME", "TMPDIR"].map(|name| (name, env::var(name).unwrap_or_default())))
+            // Linux usually has no `TMPDIR`, and an empty one names no folder.
+            .envs(
+                ["HOME", "TMPDIR"]
+                    .iter()
+                    .filter_map(|name| Some((name, env::var_os(name)?))),
+            )
             .env("PATH", path())
             .env("USER", "Drew")
             .stdin(Stdio::null())

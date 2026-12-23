@@ -261,9 +261,8 @@ fn around(file: &Path, program: &str, args: &[String], swept: bool) -> io::Resul
     Ok(code(status.filter(|_| ended)))
 }
 
-/// The first process starts with the computer.
 pub(crate) fn boot(table: &Table) -> String {
-    table.started(1).unwrap_or_default().to_owned()
+    table.boot().to_owned()
 }
 
 /// Lets the inner one sweep, which reaches more than any look from outside.
