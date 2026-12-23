@@ -1,0 +1,245 @@
+import type { Page } from "@playwright/test";
+import { many } from "../../mock/many.ts";
+import { audit, expect, sidebar, test } from "./orchard.ts";
+
+const phone = () => test.info().project.name === "phone";
+const title = (page: Page) => page.getByRole("heading", { level: 1 });
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`the sidebar can be read, named and touched, ${colorScheme}`, async ({ page, orchard }) => {
+    await page.emulateMedia({ colorScheme });
+    await orchard.open("tasks/t-index");
+    const nav = await sidebar(page);
+    await expect(nav.getByRole("link", { name: "List every journey in one index" })).toBeVisible();
+    await audit(page);
+  });
+}
+
+test("what needs you is listed, and everything quiet is folded under its state", async ({ page, orchard }) => {
+  await orchard.open();
+  const nav = await sidebar(page);
+  await expect(nav.getByRole("link", { name: "Needs you" })).toHaveText("Needs you8");
+  const project = nav.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Orchard", exact: true }) });
+  await expect(project.getByRole("link")).toHaveText([
+    "Orchard", "Write the first-run guide, design to approve", "Keep long logs readable, ready to start",
+    "Replay an approval after a restart, question", "Keep unfinished edits when a worker stops, question",
+    "Refuse late saves from a stopped worker, result ready", "Package skills without their drafts, stopped",
+  ]);
+  for (const name of ["Working, 1", "Waiting, 1", "Done, 1"]) await expect(project.getByRole("button", { name })).toHaveAttribute("aria-expanded", "false");
+});
+
+test("a fold opens by keyboard and stays as it is while things change", async ({ page, orchard }) => {
+  await orchard.open();
+  const nav = await sidebar(page);
+  const working = nav.getByRole("button", { name: "Working, 1" });
+  const task = nav.getByRole("link", { name: /, working$/ });
+  await expect(working).toHaveAttribute("aria-expanded", "false");
+  await expect(task).toHaveCount(0);
+  await working.focus();
+  await page.keyboard.press("Enter");
+  await expect(nav.getByRole("list", { name: "Working" }).getByRole("link")).toHaveCount(1);
+  orchard.mock.world.projects.find((p) => p.id === "prj-orchard")!.name = "Orchard two";
+  orchard.mock.changed();
+  await expect(nav.getByRole("link", { name: "Orchard two" })).toBeVisible();
+  await expect(task).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(task).toHaveCount(0);
+});
+
+test("what opens is unfolded under its state, marked and in sight, from any page", async ({ page, orchard }) => {
+  many(orchard.mock);
+  const open = async (address: string) => {
+    await page.goto(`${orchard.url}#/${address}`);
+    const nav = await sidebar(page);
+    const row = nav.locator("[aria-current]");
+    await expect(row).toHaveCount(1);
+    await expect(row).toHaveAttribute("href", `#/${address}`);
+    await expect(row).toBeInViewport({ ratio: 1 });
+    // The bar below the list does not hide it either.
+    expect(await row.evaluate((el) => { const box = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(box.left + 30, box.top + box.height / 2)); })).toBe(true);
+    if (phone()) await page.keyboard.press("Escape");
+    return nav;
+  };
+  await orchard.open();
+  await open("tasks/p29-39");
+  await open("projects/p0");
+  await open("tasks/p14-20");
+  await open("tasks/p3-3");
+  await page.goBack();
+  await expect(title(page)).toContainText("15.21");
+  await expect((await sidebar(page)).locator("[aria-current]")).toHaveAttribute("href", "#/tasks/p14-20");
+  await expect((await sidebar(page)).locator("[aria-current]")).toBeInViewport();
+});
+
+test("a task that is open moves with its state, and can be folded away", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-pays");
+  const nav = await sidebar(page);
+  const row = nav.locator("a[aria-current]");
+  await expect(row).toHaveAccessibleName(/, working$/);
+  await nav.getByRole("button", { name: "Working, 1" }).click();
+  await expect(row).toHaveCount(0);
+  await expect(nav.getByRole("button", { name: "Working, 1" })).toHaveAttribute("aria-current", "true");
+  orchard.mock.changed();
+  await expect(row).toHaveCount(0);
+  for (const phase of orchard.mock.task("t-pays").phaseDetails) phase.status = "done";
+  orchard.mock.changed();
+  await expect(row).toHaveAccessibleName(/, done$/);
+  await expect(nav.getByRole("list", { name: "Done" }).getByRole("link")).toHaveCount(2);
+});
+
+test("thirty projects with forty tasks each stay usable, with long names and in other scripts", async ({ page, orchard }) => {
+  many(orchard.mock);
+  await orchard.open("tasks/p2-20");
+  const nav = await sidebar(page);
+  await expect(nav.getByRole("button", { name: /^Done, 33/ })).toHaveCount(30);
+  await expect(nav.getByRole("list", { name: "Done" }).getByRole("link")).toHaveCount(33);
+  // Every row is one line inside the sidebar.
+  const wrong = await nav.evaluate((el) => {
+    const { right } = el.getBoundingClientRect();
+    return [...el.querySelectorAll("a, button")].filter((row) => row.getBoundingClientRect().right > right || row.getBoundingClientRect().height > 46).map((row) => row.textContent);
+  });
+  expect(wrong).toEqual([]);
+  // A name from right to left is cut off at its own end.
+  const arabic = nav.getByRole("link", { name: /^تطبيق/ }).locator(".inert");
+  await expect(arabic).toHaveCSS("direction", "rtl");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("back and forward go through Orchard and never out of it", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-late");
+  await expect(title(page)).toHaveText("Refuse late saves from a stopped worker");
+  const button = async (name: string) => (await sidebar(page)).getByRole("button", { name, exact: true });
+  await page.goto(`${orchard.url}#/settings`);
+  await expect(await button("Forward")).toHaveAttribute("aria-disabled", "true");
+  await (await button("Back")).click();
+  await expect(title(page)).toHaveText("Refuse late saves from a stopped worker");
+  await page.reload();
+  await expect(await button("Forward")).not.toHaveAttribute("aria-disabled", "true");
+  await (await button("Forward")).click();
+  await expect(title(page)).toHaveText("Settings");
+  await expect(await button("Forward")).toHaveAttribute("aria-disabled", "true");
+  for (let i = 0; i < 9 && await (await button("Back")).getAttribute("aria-disabled") !== "true"; i++) {
+    const before = page.url();
+    await (await button("Back")).click();
+    await expect.poll(() => page.url()).not.toBe(before);
+  }
+  if (phone()) await page.keyboard.press("Escape");
+  await expect(title(page)).toHaveText("8 things need you");
+  expect(page.url()).toBe(orchard.url);
+});
+
+test("a new task goes to the project one is in, and what is written can go to another one", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-council");
+  await expect(title(page)).toHaveText("Say when a council is worth it");
+  await expect((await sidebar(page)).getByRole("link", { name: "New task" })).toHaveAttribute("href", "#/projects/prj-pack/new");
+  if (phone()) await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.keyboard.press("Alt+KeyN");
+  await expect(title(page)).toHaveText("Write a task");
+  const project = page.getByLabel("Project");
+  await expect(project).toHaveValue("prj-pack");
+  await page.getByLabel("Title").fill("Quiet hours");
+  await page.getByLabel("Title").press("Alt+KeyN");
+  await expect(project).toHaveValue("prj-pack");
+  await project.focus();
+  await project.selectOption({ label: "Orchard" });
+  await expect(page).toHaveURL(/#\/projects\/prj-orchard\/new$/);
+  await expect(page.getByLabel("Title")).toHaveValue("Quiet hours");
+  await expect(project).toBeFocused();
+
+  // Words that are already there are not lost.
+  await page.goto(`${orchard.url}#/projects/prj-pack/new`);
+  await expect(page.getByLabel("Title")).toHaveValue("");
+  await page.getByLabel("Title").fill("Another one");
+  await project.selectOption({ label: "Orchard" });
+  await expect(page.getByLabel("Title")).toHaveValue("Quiet hours");
+  await project.selectOption({ label: "Engineering pack" });
+  await expect(page.getByLabel("Title")).toHaveValue("Another one");
+  // Words that were deleted again are none.
+  await page.getByLabel("Title").fill("");
+  await project.selectOption({ label: "Orchard" });
+  await project.selectOption({ label: "Engineering pack" });
+  await expect(page.getByLabel("Title")).toHaveValue("Quiet hours");
+  // A link leads to a new page, also to the project that was picked before.
+  await page.goto(`${orchard.url}#/projects/prj-orchard/new`);
+  await expect(title(page)).toBeFocused();
+  await page.goto(`${orchard.url}#/projects/prj-pack/new`);
+  await expect(title(page)).toBeFocused();
+  expect(orchard.sent()).toEqual([]);
+});
+
+test("the way to a new project comes into sight below many others", async ({ page, orchard }) => {
+  test.skip(phone(), "The drawer is closed while one is there.");
+  many(orchard.mock);
+  await orchard.open();
+  const link = (await sidebar(page)).getByRole("link", { name: "New project" });
+  await expect(link).not.toBeInViewport();
+  await page.goto(`${orchard.url}#/projects/new`);
+  await expect(link).toBeInViewport({ ratio: 1 });
+  // Also when one comes back to it from a page that has no row there.
+  await page.goto(`${orchard.url}#/settings`);
+  await page.locator("[data-slot=projects]").evaluate((list) => (list.scrollTop = 0));
+  await expect(link).not.toBeInViewport();
+  await page.goto(`${orchard.url}#/projects/new`);
+  await expect(link).toBeInViewport({ ratio: 1 });
+});
+
+test("the key for a new task does nothing behind something that covers the page", async ({ page, orchard }) => {
+  test.skip(!phone(), "Nothing covers the page here.");
+  await orchard.open("tasks/t-late?show=design");
+  await expect(page.locator("html")).toHaveClass(/covered/);
+  await page.keyboard.press("Alt+KeyN");
+  await page.getByRole("button", { name: "Back to the task" }).click();
+  await expect(title(page)).toHaveText("Refuse late saves from a stopped worker");
+  await page.keyboard.press("Alt+KeyN");
+  await expect(title(page)).toHaveText("Write a task");
+});
+
+test("without a project there is no button for a task", async ({ page, orchard }) => {
+  Object.assign(orchard.mock.world, { projects: [], tasks: [] });
+  await orchard.open();
+  const nav = await sidebar(page);
+  await expect(nav.getByRole("link", { name: "New project" })).toBeVisible();
+  await expect(nav.getByRole("link")).toHaveText(["Orchard", "Needs you", "All work", "New project", "Settings"]);
+  await expect(page.getByRole("link", { name: "New task" })).toHaveCount(0);
+});
+
+test("on a phone the sidebar is a drawer", async ({ page, orchard }) => {
+  test.skip(!phone(), "It stands beside the page here.");
+  await orchard.open("settings");
+  const button = page.getByRole("button", { name: "Open the sidebar, needs you: 8" });
+  await button.click();
+  const drawer = page.getByRole("dialog", { name: "Orchard" });
+  for (let i = 0; i < 20; i++) {
+    await page.keyboard.press("Tab");
+    expect(await drawer.evaluate((el) => el.contains(document.activeElement)), `after ${i + 1} tabs`).toBe(true);
+  }
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+  await expect(button).toBeFocused();
+
+  await button.click();
+  await drawer.getByRole("link", { name: /^Refuse late saves/ }).click();
+  await expect(drawer).toHaveCount(0);
+  await expect(title(page)).toHaveText("Refuse late saves from a stopped worker");
+  await expect(title(page)).toBeFocused();
+
+  // The phone's own Back closes it too.
+  await button.click();
+  await page.goBack();
+  await expect(drawer).toHaveCount(0);
+  await expect(title(page)).toHaveText("Settings");
+  await page.goForward();
+  await expect(title(page)).toHaveText("Refuse late saves from a stopped worker");
+
+  // Also if it is the page that is open already.
+  await button.click();
+  await drawer.locator("a[aria-current]").click();
+  await expect(drawer).toHaveCount(0);
+  await expect(title(page)).toBeFocused();
+  // Nothing of it stays, and the page can be scrolled.
+  await page.mouse.move(150, 400);
+  await page.mouse.wheel(0, 200);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0);
+  await expect(button).toBeInViewport();
+});

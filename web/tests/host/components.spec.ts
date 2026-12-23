@@ -8,7 +8,7 @@ test.use({ web: fileURLToPath(new URL("../../.components", import.meta.url)) });
 test("every component opens under the policy of the real Host", async ({ page, real }) => {
   await page.goto(real.url);
   for (const [role, name, opened] of [
-    ["button", "Task", "menu"], ["combobox", "Project", "listbox"], ["button", "Search ⌘K", "dialog"], ["button", "Send it back", "dialog"],
+    ["button", "Task", "menu"], ["button", "Search ⌘K", "dialog"], ["button", "Send it back", "dialog"],
   ] as const) {
     await page.getByRole(role, { name, exact: true }).click();
     await expect(page.getByRole(opened)).toBeVisible();

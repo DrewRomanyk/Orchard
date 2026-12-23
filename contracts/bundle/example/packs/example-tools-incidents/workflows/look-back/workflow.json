@@ -1,0 +1,28 @@
+{
+  "version": "1.0.0",
+  "name": "Look back at an incident",
+  "description": "Find out why an incident happened and repair its cause.",
+  "phases": [
+    {
+      "name": "Reconstruct",
+      "purpose": "Read the incident that the design links to, and the changes and logs in the repository from that time. Write down what happened and what allowed it. Repair nothing. If the design does not hold the facts of the incident, ask for them.",
+      "readOnly": true,
+      "skills": ["write-timeline"],
+      "proof": "A timeline in which each entry names its source, and the cause with what speaks for it and against it."
+    },
+    {
+      "name": "Repair the cause",
+      "purpose": "Repair the cause that Reconstruct found, with a test that fails without the repair. Leave everything else as it is.",
+      "readOnly": false,
+      "skills": [],
+      "proof": "The test fails on the commit before the repair and passes after it."
+    },
+    {
+      "name": "Update the runbook",
+      "purpose": "Change only RUNBOOK.md of the service, so that somebody on call at night would find this cause within minutes.",
+      "readOnly": false,
+      "skills": [],
+      "proof": "The steps, followed from the first alarm, lead to this cause."
+    }
+  ]
+}

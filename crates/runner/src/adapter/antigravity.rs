@@ -10,6 +10,7 @@ use super::{
 use crate::{
     error::{Result, refused},
     run::Launch,
+    text::one_line,
 };
 
 /// Google's Antigravity CLI. Checked with agy 1.6.1.
@@ -91,18 +92,37 @@ impl Antigravity {
 
 impl Antigravity {
     /// What keeps any run from working or from being safe, asked again before each one.
-    fn in_the_way(&self) -> Option<&'static str> {
-        hook_is_blind(&HOOK_READERS).or_else(|| self.own_setup())
+    fn in_the_way(&self) -> Option<String> {
+        hook_is_blind(&HOOK_READERS)
+            .map(Into::into)
+            .or_else(|| self.own_servers())
+            .or_else(|| self.own_setup().map(Into::into))
     }
 
-    /// The owner's own servers, plugins and hooks load in every run and cannot be turned off for
-    /// one. Their own rules may allow more than ours, and nothing says which of them win.
+    /// The owner's own MCP servers start with every run, outside the sandbox, and no flag or
+    /// setting of one run stops them. One that the owner turned off does not start.
+    fn own_servers(&self) -> Option<String> {
+        let list = probe::ask(
+            &self.program,
+            &["mcp", "list"],
+            &[],
+            Duration::from_secs(10),
+        );
+        let on = list.filter(|a| a.success).and_then(|a| turned_on(&a.out));
+        let Some(on) = on else {
+            return Some(
+                "Orchard cannot tell whether Antigravity has MCP servers of its own, because it \
+                 does not understand what `agy mcp list` says"
+                    .into(),
+            );
+        };
+        (!on.is_empty()).then(|| servers_in_the_way(&on))
+    }
+
+    /// The owner's own plugins and hooks load in every run and cannot be turned off for one. Their
+    /// own rules may allow more than ours, and nothing says which of them win.
     fn own_setup(&self) -> Option<&'static str> {
         let limit = Duration::from_secs(10);
-        let servers = probe::ask(&self.program, &["mcp", "list"], &[], limit);
-        if !servers.is_some_and(|a| a.success && a.out.contains("No MCP servers configured")) {
-            return Some("Antigravity has MCP servers of its own, which one run cannot turn off");
-        }
         let plugins = probe::ask(&self.program, &["plugin", "list", "--json"], &[], limit);
         if !plugins.is_some_and(|a| a.success && a.out.trim() == "[]") {
             return Some("Antigravity has plugins, which one run cannot turn off");
@@ -153,8 +173,7 @@ impl Adapter for Antigravity {
             version: Some(version),
             why_not: self
                 .in_the_way()
-                .or_else(|| signed_out(&self.program))
-                .map(Into::into),
+                .or_else(|| signed_out(&self.program).map(Into::into)),
         }
     }
 
@@ -237,6 +256,79 @@ impl Adapter for Antigravity {
     fn reader(&self) -> Box<dyn Reader> {
         Box::new(AntigravityReader::default())
     }
+}
+
+/// The names of the servers that would start, from what `agy mcp list` prints. `None` if any line
+/// is not as expected, because a server that is overlooked would run without a sandbox.
+///
+/// ```text
+/// NAME   TYPE   STATUS    COMMAND/URL
+/// mcpls  stdio  disabled  /usr/local/bin/mcpls
+/// ```
+fn turned_on(list: &str) -> Option<Vec<String>> {
+    let mut lines = list.lines().filter(|line| !line.trim().is_empty());
+    let head = lines.next()?;
+    if head.trim() == "No MCP servers configured." {
+        return lines.next().is_none().then(Vec::new);
+    }
+    if head
+        .split_whitespace()
+        .ne(["NAME", "TYPE", "STATUS", "COMMAND/URL"])
+    {
+        return None;
+    }
+    // Names and commands can hold spaces, so only the place of a column says what is in it. The
+    // head is plain ASCII, and the columns are aligned by characters.
+    let (kind, status, command) = (
+        head.find("TYPE")?,
+        head.find("STATUS")?,
+        head.find("COMMAND")?,
+    );
+    let mut servers = lines.peekable();
+    servers.peek()?;
+    let mut on = Vec::new();
+    for line in servers {
+        let line: Vec<char> = line.chars().collect();
+        let column = |from: usize, to: usize| {
+            let text: String = line.get(from..to)?.iter().collect();
+            // Two spaces end each column, so nothing of one reaches into the next.
+            text.ends_with("  ").then(|| text.trim().to_owned())
+        };
+        let name = column(0, kind)?;
+        match &*column(status, command)? {
+            _ if name.is_empty() => return None,
+            "disabled" => {}
+            "enabled" => on.push(name),
+            _ => return None,
+        }
+    }
+    Some(on)
+}
+
+fn servers_in_the_way(names: &[String]) -> String {
+    let named: Vec<_> = names.iter().map(|name| one_line(name, 60)).collect();
+    let plain = |name: &String| {
+        !name.starts_with('-')
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    };
+    let all = |word: &str| {
+        let commands = named.iter().map(|name| match plain(name) {
+            true => format!("`agy mcp {word} {name}`"),
+            false => format!("`agy mcp {word}` and the name {name}"),
+        });
+        commands.collect::<Vec<_>>().join(", ")
+    };
+    format!(
+        "Antigravity has MCP servers of its own that are turned on: {}. They would start with \
+         every worker, outside the sandbox, and Orchard cannot turn them off for one run. You can \
+         turn them off with {}, and on again with {}. This also counts for your own Antigravity \
+         sessions",
+        named.join(", "),
+        all("disable"),
+        all("enable"),
+    )
 }
 
 /// Without one of them the hook refuses every tool, so a run would only waste the plan.
