@@ -28,11 +28,13 @@ Orchard approves designs and accepts results, so it knows these two. It does not
 
 **Every word is about one accepted result.** If a merged result is taken back and another is accepted, the old merge says nothing about the new one. This is why the points are a chain: merged needs accepted, and done needs merged.
 
-**Unknown never starts anything.** It holds a step back like "not reached", but says that Orchard cannot see it and that the owner can. After a restart, everything outside is unread until somebody looked again. That starts nothing either, but it is no news: nothing is reported as taken back, and nothing as freed when the same answer comes again.
+**Unknown never starts anything.** It holds a step back like "not reached", but says that Orchard cannot see it and that the owner can. After a restart, everything outside is unknown until somebody looked again. That is no news: nothing is reported as taken back, and nothing as freed when the same answer comes again.
 
 **A no is stronger than a yes.** The owner can overrule a no that was there when they spoke, and none that came later. What comes later is a changed answer and not another look at the same one. If the order cannot be told, the no holds. A source that cannot be read any more loses its yes and keeps its no. Otherwise a flag that was turned off would count as on again as soon as its connector fails.
 
 **One tap of the owner is enough.** Their yes to a point is a yes to every point before it, also over a no. The page shows all of that before the tap. The alternative is one tap for each point, which asks the owner three times about a thing that they know.
+
+**What was said is stored and not guessed.** A first version worked out news from the state before and after. That cannot work: “it was reached and its source failed” and “its source failed and then the rest was reached” look the same afterwards. The first is no news, and the second still has to be said once the source is back. So the last announcement is kept, and what is done has a time of its own.
 
 ## One rule for starting, two for undoing
 
@@ -60,7 +62,7 @@ There is no way to drop a task yet, so this adds one. Only the owner drops a tas
 
 **Completing an initiative drops what is open in it.** Drew decided on 2026-12-22 that it cannot be completed while something is open, and that accepted work counts as open until it is merged and on for everyone. A warning names each open task and what stays as it is. One confirmation, for exactly what was shown, cancels them and stops their workers. The initiative is complete only once every worker is confirmed stopped, and "being completed" until then, also through a restart. [The contract](../../contracts/initiative/README.md#completing-with-open-tasks) has the steps.
 
-A dropped task frees nothing. Its approved design and accepted result no longer count, because nothing will come of them. What was merged stays merged, also while the repository cannot be read. It is unread then, and never “will not happen”. Whoever waits for the rest is told that it will not happen, and the Lead proposes another wait or none. That is looser, so the owner decides.
+A dropped task frees nothing. Its approved design and accepted result no longer count, because nothing will come of them. What was merged stays merged, also while the repository cannot be read. It is unknown then, and never “will not happen”. Whoever waits for the rest is told that it will not happen, and the Lead proposes another wait or none. That is looser, so the owner decides.
 
 ## When a design has to be read again
 
@@ -71,7 +73,7 @@ Each revision of a design remembers, for every task it waits for, which revision
 - A squash merge needs a tap until a connector for pull requests exists.
 - **A merge confirmed by hand may not be in the local base branch yet.** Then a worker would start without that code. Start has to say so when the repository does not show the merge.
 - A result that is taken back after its merge holds up the next steps of every task that waited for the merge, until the new result is merged.
-- If two waits hold a step back and one of them cannot be read while the other is reached, nobody hears later that the step is free. The page shows it.
+- Three small things are stored for each task that waits or is waited for: what was announced last, whether its step was last called free, and since when it is done.
 - The rules in core write these sentences themselves, because the contract tests their exact words. Moving them to the Host would need a type for each part and a second set of tests.
 - If the plan names no flag, Orchard takes it that there is none, and done means merged.
 - A circle is refused even if one of its waits is already reached, because a reached point can be undone.

@@ -39,7 +39,8 @@ Each word about a point outside Orchard is kept with its source, its number, the
 1. Only the newest word of each source counts.
 2. A no holds, unless the owner said yes after it. If both have the same number, the no holds.
 3. A yes counts only while its source can still be read. An old no goes on counting.
-4. If nobody says yes, the point is **unknown**. If somebody did, but cannot be read now, it is **unread**. A step waits for both just as for a point that is not reached.
+4. If nobody who can be read says yes, the point is **unknown**. A step waits for it just as for a point that is not reached.
+5. A point needs every point before it. If one of them has a no, that counts before one that is unknown. So a flag that is off is off, also if nobody knows about the merge.
 
 **The number says when the answer changed, not when it was read.** It is the place of the word in the order in which everything was said. A source that gives the same answer again keeps its number, also after a time in which it could not be read. When it was last read is kept beside it and decides nothing. Otherwise the next look at an unchanged no would undo what the owner said about it. Only the owner's words get a new number each time, because the owner speaks about what is on screen now.
 
@@ -55,7 +56,17 @@ A step that waits says in one sentence what for, and only then what the owner ca
 
 > “Open older data” is merged. That frees Implement of “Update now”.
 
-News is about the step that a task is at, which is the first one that is not finished. A task that is merged or dropped is at none. A source that cannot be read makes no news, and neither does one that answers again as before. The step waits and says that Orchard cannot see it.
+News is about the step that a task is at, which is the first one that is not finished. A task that is merged or dropped is at none. If one change reaches several points, the news names the last of them. If it undoes several, the news names the first.
+
+**News needs a memory of what was said.** From the present state alone nobody can tell whether a point was reached before its source failed. So three things are stored for each task:
+
+| Stored | Begins | Ends |
+|---|---|---|
+| The furthest point that was announced | When it is read as reached | When a point up to there does not stand any more. Then the one before it is stored. |
+| Whether its step was last called free | When nothing holds it back. A step or a list that is new begins with what is true then, without news. | When something it waits for does not stand any more |
+| Since when it is done | When it is read as done | When that does not stand any more |
+
+A point **stands** if somebody said yes to it and nobody a no that counts, also while they cannot be read. So a source that fails says nothing and changes nothing here, and neither does a restart. If it comes back with the same answer, only what was not said yet is news. If it was all that held a step back, the news is “Nothing holds Implement of “Update now” back any more.”
 
 ## The taps that a page needs
 
@@ -65,7 +76,7 @@ Each carries what was on screen, as in [decision 005](../../docs/decisions/005-j
 |---|---|---|
 | `POST /api/projects/:id/initiatives` | | `name` `goal` `reachedWhen` `wantedBy` |
 | `POST /api/initiatives/:id` | `version` | `name` `goal` `reachedWhen` `wantedBy` |
-| `POST /api/initiatives/:id/complete` | `version` `results` `open` `waitedForBy` | |
+| `POST /api/initiatives/:id/complete` | `version` `results` `open` `unchecked` `waitedForBy` | |
 | `POST /api/initiatives/:id/reopen` | `version` | |
 | `POST /api/tasks/:id/initiative` | `was` | `initiativeId` |
 | `POST /api/tasks/:id/waits` | `version` | `flag` `waits` |
@@ -75,7 +86,7 @@ Each carries what was on screen, as in [decision 005](../../docs/decisions/005-j
 | `POST /api/tasks/:id/drop` | `publication` `resultId` `stops` `waitedForBy` | `note` |
 | `POST /api/tasks/:id/take-up` | `publication` `resultId` `opens` | |
 
-`open` lists each open task with everything its state consists of: approval, result, the status of each phase, the worker that runs, and what is known about its merge and flag, with how far the flag is on. So the page asks again if 10% became 50%. `stops` are the workers that the tap stops, and `opens` is a completed initiative that it opens again.
+`open` lists each open task with everything its state consists of: approval, result, the status of each phase, the worker that runs, and what is known about its merge and flag, with how far the flag is on. So the page asks again if 10% became 50%. `unchecked` lists each task that is done and cannot be read now, with when it was last read. `stops` are the workers that the tap stops, and `opens` is a completed initiative that it opens again.
 
 Four taps that exist compare more:
 

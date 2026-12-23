@@ -195,9 +195,17 @@ class ContractTests(unittest.TestCase):
                 plan.validate({"taskId": "t1", "version": 0, "flag": None, "waits": waits})
                 self.assertLessEqual({wait["on"] for wait in waits}, set(cases["titles"]))
         for case in cases["said"] + cases["taps"] + cases["numbers"]:
-            named = {word["point"] for word in case["words"]} | set(case.get("reads", {})) | set(case.get("sets", []))
+            said = case["words"] + ([case["says"]] if "says" in case else [])
+            named = {word["point"] for word in said} | set(case.get("reads", {})) | set(case.get("sets", []))
             with self.subTest(case=case["name"]):
-                self.assertLessEqual(named, set(points))
+                self.assertLessEqual(named | {case.get("point", "done")}, set(points))
+        for case in cases["news"]:
+            said = [word for event in case["events"] for words in event.get("words", {}).values() for word in words]
+            with self.subTest(case=case["name"]):
+                self.assertLessEqual({word["point"] for word in said} | set(case["announced"].values()), set(points))
+        for case in cases["waiting"]:
+            with self.subTest(case=case["name"]):
+                self.assertLessEqual({point for reads in case["reads"].values() for point in reads}, set(points))
         self.assert_names_are_distinct(cases)
 
     def test_initiatives(self):

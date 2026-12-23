@@ -24,7 +24,15 @@
     { "name": "A task was finished meanwhile", "open": {}, "named": { "t1": "accepted, not merged" }, "answer": "ask_again" },
     { "name": "A task changed its state meanwhile", "open": { "t1": "Implement has a result" }, "named": { "t1": "Implement works, worker 3" }, "answer": "ask_again" },
     { "name": "Its flag went on for more people meanwhile", "open": { "t1": "merged, flag on for 50%" }, "named": { "t1": "merged, flag on for 10%" }, "answer": "ask_again" },
+    { "name": "A done task cannot be read now, and the warning said so", "open": { "t1": "not started" }, "unchecked": { "t2": 7 }, "named": { "t1": "not started" }, "namedUnchecked": { "t2": 7 }, "answer": "confirmed", "drops": ["t1"] },
+    { "name": "Nobody was told that a done task cannot be read", "open": {}, "unchecked": { "t2": 7 }, "named": {}, "answer": "ask_again" },
     { "name": "It was confirmed already", "confirmed": true, "open": {}, "named": {}, "answer": "already" }
+  ],
+  "unchecked": [
+    {
+      "name": "It was done when somebody last looked", "lastRead": "20 December, 14:05",
+      "says": "“Draw with the new engine” was done when Orchard last looked, on 20 December, 14:05. Orchard could not check it since."
+    }
   ],
   "stays": [
     {
@@ -51,6 +59,27 @@
         { "by": "flags", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 2 }
       ],
       "says": "“Draw with the new engine” is merged and stays merged. Its flag stays on for 10%."
+    },
+    {
+      "name": "A connector knows how far its flag is, and nobody said whether it is merged",
+      "task": { "approved": true, "result": "r1", "flag": "new-charts" }, "flagIsOnFor": "10%",
+      "words": [{ "by": "flags", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 1 }],
+      "says": "“Draw with the new engine” is accepted. Its result is kept. Orchard cannot see whether it is merged. If it is, it stays merged. Its flag stays on for 10%."
+    },
+    {
+      "name": "The same with a connector that knows only on or off, while the repository cannot be read",
+      "task": { "approved": true, "result": "r1", "flag": "new-charts" },
+      "words": [
+        { "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1, "fresh": false },
+        { "by": "flags", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 2 }
+      ],
+      "says": "“Draw with the new engine” is accepted. Its result is kept. Orchard cannot see whether it is merged. If it is, it stays merged. Its flag stays on for some people."
+    },
+    {
+      "name": "Its result was taken back while its flag is on",
+      "task": { "approved": true, "result": null, "flag": "new-charts" }, "flagIsOnFor": "10%",
+      "words": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }],
+      "says": "“Draw with the new engine” is cancelled. Its work so far is kept. What an earlier result merged stays merged. Its flag stays on for 10%."
     },
     {
       "name": "It is merged, and only the owner said something about the flag",
