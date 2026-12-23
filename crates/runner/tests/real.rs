@@ -148,7 +148,7 @@ fn run_a_real_tool(task: impl Fn(&Path) -> String, script: impl Fn(&Path) -> Str
         run,
         generation: 1,
         readable: vec![readable],
-        tools: Vec::new(),
+        files: Vec::new(),
         task: task(&root),
         mcp: McpCommand {
             program: node,

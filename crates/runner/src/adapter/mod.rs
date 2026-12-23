@@ -112,10 +112,11 @@ pub struct Assignment {
     pub run: RunFolder,
     /// Goes up with every worker of the phase. Only the stand-in looks at it.
     pub generation: u64,
-    /// Also readable, such as the project for a Lead. All of it must be there.
+    /// Also readable: the folders of a [`crate::Toolbox`], or the project for a Lead. All of them
+    /// must be there.
     pub readable: Vec<PathBuf>,
-    /// The `readable` of a [`crate::Toolbox`]. What is gone by now is left out.
-    pub tools: Vec<PathBuf>,
+    /// The `files` of a [`crate::Toolbox`]. One that is gone by now is left out.
+    pub files: Vec<PathBuf>,
     /// The whole task, never a single model prompt.
     pub task: String,
     pub mcp: McpCommand,
@@ -381,11 +382,11 @@ fn for_commands(assignment: &Assignment) -> impl Iterator<Item = (String, String
 /// settings and arguments as text, so an unusual one is refused up front.
 fn check(assignment: &Assignment) -> Result<Assignment> {
     let mut assignment = assignment.clone();
-    let tools = std::mem::take(&mut assignment.tools);
+    let files = std::mem::take(&mut assignment.files);
     let paths = [&assignment.folder, &assignment.scratch].into_iter();
     let paths = paths.chain(&assignment.readable);
     let paths = paths.chain([&assignment.private, &assignment.mcp.program]);
-    for path in paths.clone().chain(&tools) {
+    for path in paths.clone().chain(&files) {
         let plain = path.to_str().is_some_and(|p| !p.chars().any(unusual));
         if !plain || !path.is_absolute() {
             return refused("A path for a worker must be absolute and hold no special characters");
@@ -395,7 +396,7 @@ fn check(assignment: &Assignment) -> Result<Assignment> {
         real(path)?;
     }
     // Looked at only once, because one can go at any moment.
-    assignment.readable.extend(still_there(&tools)?);
+    assignment.readable.extend(still_there(&files)?);
     let own = [&assignment.folder, &assignment.scratch];
     let private = &assignment.private;
     let overlaps = |p: &&PathBuf| p.starts_with(private) || private.starts_with(p);

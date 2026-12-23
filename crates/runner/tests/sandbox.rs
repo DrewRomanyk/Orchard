@@ -413,7 +413,7 @@ fn reads_what_rust_needs() {
     let toolbox = Toolbox::new(&std::env::var("PATH").unwrap(), Path::new(&home));
     let mut room = Room::new();
     room.room.env = toolbox.env;
-    room.room.tools = toolbox.readable;
+    room.room.readable = toolbox.readable;
     assert!(room.sh("cat \"$CARGO_HOME/registry/package\" \"$RUSTUP_HOME/toolchain\""));
 }
 
@@ -448,10 +448,18 @@ fn a_file_of_a_tool_that_is_gone_is_left_out() {
     let (kept, gone) = (room.desk.root().join("kept"), room.desk.root().join("gone"));
     for path in [&kept, &gone] {
         fs::write(path, "tool").unwrap();
-        room.room.tools.push(path.clone());
+        room.room.files.push(path.clone());
     }
     fs::remove_file(&gone).unwrap();
     assert!(room.sh(&format!("cat '{}'", kept.display())));
+    let launch = wrapped(&room.room, "/bin/ls", &[]).unwrap();
+    let names = |path: &Path| {
+        launch
+            .args
+            .iter()
+            .any(|a| a.contains(path.to_str().unwrap()))
+    };
+    assert!(names(&kept) && !names(&gone), "{:?}", launch.args);
     // One that leads elsewhere is refused as before, also if it leads nowhere.
     for to in [room.outside(), room.desk.root().join("nowhere")] {
         symlink(to, &gone).unwrap();
@@ -459,7 +467,7 @@ fn a_file_of_a_tool_that_is_gone_is_left_out() {
         assert!(why.contains("gone is missing or leads elsewhere"), "{why}");
         fs::remove_file(&gone).unwrap();
     }
-    // What is not a tool's to remove must be there.
+    // What is no file of a tool must be there. Without a whole tool, checks would only seem to fail.
     room.room.readable.push(gone);
     let why = wrapped(&room.room, "/bin/ls", &[]).unwrap_err().to_string();
     assert!(why.contains("gone is missing or leads elsewhere"), "{why}");

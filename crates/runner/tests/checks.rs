@@ -41,13 +41,15 @@ impl Bench {
         let extension = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions/run-checks");
         let home = env::home_dir().unwrap();
         let toolbox = Toolbox::new(&env::var("PATH").unwrap(), &home);
+        let mut readable = toolbox.readable;
+        readable.push(extension.canonicalize().unwrap());
         CheckRoom {
             copy: attempt.copy(),
             scratch: attempt.scratch(),
             output: attempt.output(),
             sandbox: Sandbox::try_out(&self.desk.root().join("private")).unwrap(),
-            readable: vec![extension.canonicalize().unwrap()],
-            tools: toolbox.readable,
+            readable,
+            files: toolbox.files,
             loopback: false,
             path: toolbox.path,
             env: toolbox.env,
@@ -305,7 +307,7 @@ fn a_check_runs_when_a_file_of_a_tool_is_gone() {
     let gone = bench.desk.root().join("index.db-shm");
     fs::write(&gone, "").unwrap();
     let mut room = bench.room(&attempt);
-    room.tools.push(gone.clone());
+    room.files.push(gone.clone());
     fs::remove_file(&gone).unwrap();
     let launch = leashed(&room, &attempt, "/bin/cat", &["a.txt"]);
     let output = start(&launch).output().unwrap();

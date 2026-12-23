@@ -126,15 +126,16 @@ impl Bench {
         self.project.copy(&self.commit, &attempt.copy()).unwrap();
         let home = env::home_dir().unwrap();
         let tools = Toolbox::new(&env::var("PATH").unwrap(), &home);
-        let tools = tools.for_project(&attempt.copy(), &home);
+        let mut tools = tools.for_project(&attempt.copy(), &home);
         assert_eq!(tools.missing, [""; 0], "Pinned and not installed");
+        tools.readable.push(self.extension.clone());
         let room = CheckRoom {
             copy: attempt.copy(),
             scratch: attempt.scratch(),
             output: attempt.output(),
             sandbox: Sandbox::try_out(&self.private).unwrap(),
-            readable: vec![self.extension.clone()],
-            tools: tools.readable,
+            readable: tools.readable,
+            files: tools.files,
             loopback: false,
             path: tools.path,
             env: tools.env,
@@ -276,8 +277,8 @@ fn as_a_worker() {
         private: bench.private.clone(),
         run,
         generation: 1,
-        readable: Vec::new(),
-        tools: tools.readable,
+        readable: tools.readable,
+        files: tools.files,
         task: String::new(),
         mcp: McpCommand {
             program: "/usr/bin/true".into(),

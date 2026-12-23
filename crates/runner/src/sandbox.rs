@@ -69,11 +69,11 @@ pub struct CheckRoom {
     /// Build output and caches. Only for this check: an earlier one could have put anything here.
     pub output: PathBuf,
     pub sandbox: Sandbox,
-    /// What a check may read in the owner's home besides `tools`, such as its extension. All of it
-    /// must be there.
+    /// The only readable folders in the owner's home, such as those of a [`crate::Toolbox`]. All of
+    /// them must be there.
     pub readable: Vec<PathBuf>,
-    /// The `readable` of a [`crate::Toolbox`]. What is gone by now is left out.
-    pub tools: Vec<PathBuf>,
+    /// The `files` of a [`crate::Toolbox`]. One that is gone by now is left out.
+    pub files: Vec<PathBuf>,
     /// Lets a check talk to servers on this computer, which tests of a server need. It can then
     /// also reach other local services, so ask the owner. macOS cannot tell a server on this
     /// computer's own address from one on all addresses, so other computers in the same network
@@ -107,8 +107,8 @@ impl CheckRoom {
         }
         real(&self.sandbox.private)?;
         let mut room = self.clone();
-        room.readable.extend(still_there(&self.tools)?);
-        room.tools.clear();
+        room.readable.extend(still_there(&self.files)?);
+        room.files.clear();
         Ok(room)
     }
 
@@ -246,11 +246,12 @@ pub(crate) fn real(path: &Path) -> Result<()> {
     }
 }
 
-/// Tools delete files of their own at any time, such as those that a database has only while it is
-/// open. What is gone shows nothing to anyone. A link is never gone, wherever it leads.
-pub(crate) fn still_there(tools: &[PathBuf]) -> Result<Vec<PathBuf>> {
+/// Tools delete single files of their caches at any time, such as those that a database has only
+/// while it is open. What is gone shows nothing to anyone. A link in its place is not gone, wherever
+/// it leads. Never for a folder: without a whole tool, a check would seem to fail by itself.
+pub(crate) fn still_there(files: &[PathBuf]) -> Result<Vec<PathBuf>> {
     let mut there = Vec::new();
-    for path in tools {
+    for path in files {
         match (real(path), fs::symlink_metadata(path)) {
             (Ok(()), _) => there.push(path.clone()),
             (Err(_), Err(why)) if why.kind() == ErrorKind::NotFound => {}

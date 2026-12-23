@@ -31,8 +31,8 @@ fn assignment(desk: &Desk) -> Assignment {
         private,
         folder,
         generation: 1,
-        readable: Vec::new(),
-        tools: tools.readable,
+        readable: tools.readable,
+        files: tools.files,
         task: String::new(),
         mcp: McpCommand {
             program: "/usr/bin/true".into(),

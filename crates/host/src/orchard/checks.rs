@@ -262,14 +262,15 @@ impl Orchard {
             let attempt = Attempt::make(&checks)?;
             let run = || {
                 copy.copy(&at, &attempt.copy())?;
-                let tools = orchard.programs.of(&orchard.options.path, &attempt.copy());
+                let mut tools = orchard.programs.of(&orchard.options.path, &attempt.copy());
+                tools.readable.push(extension.folder().canonicalize()?);
                 let room = CheckRoom {
                     copy: attempt.copy(),
                     scratch: attempt.scratch(),
                     output: attempt.output(),
                     sandbox,
-                    readable: vec![extension.folder().canonicalize()?],
-                    tools: tools.readable,
+                    readable: tools.readable,
+                    files: tools.files,
                     loopback,
                     path: tools.path,
                     env: tools.env,

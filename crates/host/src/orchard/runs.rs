@@ -332,7 +332,7 @@ impl Orchard {
             fs::create_dir_all(&scratch)?;
             fs::set_permissions(&scratch, fs::Permissions::from_mode(0o700))?;
             let tools = orchard.programs.of(&orchard.options.path, &folder);
-            let mut read = Vec::new();
+            let mut read = tools.readable;
             if let Some((project, head)) = project {
                 project.copy(&head, &readable)?;
                 read.push(readable);
@@ -344,7 +344,7 @@ impl Orchard {
                 run: RunFolder::open(&runs, &name)?,
                 generation,
                 readable: read,
-                tools: tools.readable,
+                files: tools.files,
                 task: if lead { LEAD } else { WORKER }.into(),
                 mcp,
                 model: None,
