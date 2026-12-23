@@ -162,7 +162,7 @@ fn what_may_be_left_of_a_run_is_named_and_left_alone() {
     assert!(runs(), "It could be the owner's own");
     let (path, body) = resume(&view, BUILD);
     let (_, why) = orchard.refused(&path, &body);
-    assert!(why.contains("still"), "{why}");
+    assert!(why.contains("not confirmed"), "{why}");
 
     // The next Host says the same, and goes on once a person has decided.
     orchard.signal("-KILL");

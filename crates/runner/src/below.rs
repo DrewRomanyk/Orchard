@@ -22,7 +22,10 @@ use std::{
 
 use rustix::{
     io::Errno,
-    process::{Pid, Signal, WaitOptions, WaitStatus, getpid, kill_process, set_child_subreaper},
+    process::{
+        Pid, Signal, WaitOptions, WaitStatus, child_subreaper, getpid, kill_process,
+        set_child_subreaper,
+    },
 };
 use serde::{Deserialize, Serialize};
 
@@ -38,7 +41,10 @@ const LEFTOVER_GRACE: Duration = Duration::from_secs(2);
 /// that, so the Host can ask again.
 pub(crate) const PATIENCE: Duration = Duration::from_secs(10);
 const TICK: Duration = Duration::from_millis(50);
-const LONGEST_PAUSE: Duration = Duration::from_secs(2);
+/// How often the Host has to see nothing after a guard was killed.
+const LOOKS: usize = 3;
+/// Between two tries to end something by force.
+const QUICK: Duration = Duration::from_millis(10);
 
 /// Written before the agent starts, and removed when nothing is left below the guard. Removing
 /// needs no space on a full disk.
@@ -137,37 +143,23 @@ fn code(status: WaitStatus) -> u8 {
     u8::try_from(status.exit_status().unwrap_or_else(signal)).unwrap_or(1)
 }
 
-/// Ends everything below, however long it takes.
-///
-/// A program can start the next one and end before anybody sees it, over and over. But one that
-/// has ended keeps its place in the limit for processes until it is collected. So once force is
-/// used, this collects less and less often, until no place is left for the next one.
+/// Ends everything below, however long it takes. A program that starts the next one and ends can be
+/// faster than a look, so this goes on until the system says that there is none.
 fn clear(stop: &Mutex<Option<Instant>>) {
     let gentle = Instant::now() + LEFTOVER_GRACE;
     let mut told: Vec<Seen> = Vec::new();
-    let mut pause = Duration::from_millis(10);
-    loop {
+    while !nothing_is_left() {
         let end = *stop.lock().unwrap_or_else(PoisonError::into_inner);
         let force = Instant::now() >= end.unwrap_or(gentle);
-        let found = below();
-        for process in &found {
+        for process in below() {
             if force {
                 signal(process.id, Signal::KILL);
-            } else if !told.contains(process) {
+            } else if !told.contains(&process) {
                 signal(process.id, Signal::TERM);
-                told.push(process.clone());
+                told.push(process);
             }
         }
-        // Not seeing any proves nothing. Only the system knows.
-        if (!force || found.is_empty()) && nothing_is_left() {
-            return;
-        }
-        if force {
-            thread::sleep(pause);
-            pause = (pause * 2).min(LONGEST_PAUSE);
-        } else {
-            thread::sleep(TICK);
-        }
+        thread::sleep(if force { QUICK } else { TICK });
     }
 }
 
@@ -238,17 +230,50 @@ pub(crate) fn after_guard(
 ) -> io::Result<Stopped> {
     let record = Record::read(path)?;
     let mut stopped = stop()?;
-    let table = Table::read()?;
-    if let Some(record) = record
-        && !table.began_after(&recorded.started)
-    {
-        let may = table.orphans_since(&recorded.started, &record.above, std::process::id());
+    let Some(record) = record else {
+        return Ok(stopped);
+    };
+    // The list is not read in one moment, so a program that goes on in another one can be missed.
+    for look in 0..LOOKS {
+        if look > 0 {
+            thread::sleep(TICK);
+        }
+        let table = Table::read()?;
+        if table.began_after(&recorded.started) {
+            break;
+        }
+        let may = strangers(&table, &recorded.started, &record.above);
         let new = may.into_iter().filter(|id| !stopped.left.contains(id));
         let new: Vec<u32> = new.collect();
         stopped.left.extend(new);
         stopped.confirmed = stopped.left.is_empty();
+        if !stopped.confirmed {
+            break;
+        }
     }
     Ok(stopped)
+}
+
+/// The guards that this Host started, to tell them from what it took in.
+static GUARDS: Mutex<Vec<Seen>> = Mutex::new(Vec::new());
+
+pub(crate) fn remember_guard(guard: &Recorded) {
+    let mut guards = GUARDS.lock().unwrap_or_else(PoisonError::into_inner);
+    guards.push(Seen {
+        id: guard.group,
+        started: guard.started.clone(),
+    });
+}
+
+/// What may be left of a run, as far as the system tells.
+fn strangers(table: &Table, started: &str, above: &[u32]) -> Vec<u32> {
+    let own = std::process::id();
+    // In a container the Host can be the first process. Then this comes to the Host itself. Its
+    // other children, such as git, count as strangers for the moment that they run.
+    let takes_in = own == 1 || !matches!(child_subreaper(), Ok(None));
+    let mut guards = GUARDS.lock().unwrap_or_else(PoisonError::into_inner);
+    guards.retain(|guard| table.started(guard.id) == Some(&guard.started));
+    table.orphans_since(started, above, own, takes_in.then_some(&guards[..]))
 }
 
 /// See [`crate::stop_guarded`].

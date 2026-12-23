@@ -68,18 +68,19 @@ fn a_program_that_hides_ends_with_its_run() {
     assert!(!alive(&nap));
 }
 
-/// Each one starts the next and ends, faster than anybody can look. Now and then one starts
-/// over, because the shell would run out of memory.
+/// Each one starts two more and ends, faster than anybody can look, until no place is left.
 #[test]
 fn a_program_that_is_faster_than_any_look_ends_too() {
     let stage = Stage::new();
-    let fast = stage.path("fast.sh");
-    let script = "trap '' TERM\n\
-        next() { [ $1 = 0 ] && exec /bin/sh \"$0\"; next $(($1 - 1)) & }\n\
-        date +%s%N > \"$0.at\"\nnext 200\n";
-    fs::write(&fast, script).unwrap();
-    let at = stage.path("fast.sh.at");
-    let start = format!("setsid -f /bin/sh {} >/dev/null 2>&1", fast.display());
+    let at = stage.path("at");
+    let script = r#"$SIG{TERM} = "IGNORE"; $n = 0;
+        while (1) {
+            if (++$n % 200 == 0) { open(F, ">", $ARGV[0]); print F $n; close F }
+            fork and fork and POSIX::_exit(0);
+        }"#;
+    fs::write(stage.path("fast.pl"), format!("use POSIX;\n{script}")).unwrap();
+    let fast = format!("perl {} {}", stage.path("fast.pl").display(), at.display());
+    let start = format!("setsid -f {fast} >/dev/null 2>&1");
     let (adapter, launch) = stage.shell(&format!("{start}; sleep 1; {READY}; sleep 60"));
     // It fills what it is allowed, so it gets little of what the other tests need.
     let _alone = COUNTED.lock();
@@ -87,13 +88,14 @@ fn a_program_that_is_faster_than_any_look_ends_too() {
     let waiting = Waiting::start(&guard, &stage.path("guard")).unwrap();
     let (run, events) = waiting.go(&launch, adapter.reader()).unwrap();
     until(&events, "ready");
-    let first = fs::read_to_string(&at).unwrap();
-    wait_for("it goes on", || fs::read_to_string(&at).unwrap() != first);
+    let count = || fs::read_to_string(&at).unwrap().parse().unwrap_or(0);
+    let first: u64 = count();
+    wait_for("it goes on", || count() > first + 1_000);
     let stopped = run.stop(SECOND);
     assert!(stopped.confirmed, "{stopped:?}");
-    let last = fs::read_to_string(&at).unwrap();
+    let last = count();
     sleep(SECOND);
-    assert_eq!(fs::read_to_string(&at).unwrap(), last, "It still runs");
+    assert_eq!(count(), last, "It still runs");
 }
 
 /// What the guard had taken in goes to somebody else then, so nobody can tell any more.

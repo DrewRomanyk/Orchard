@@ -118,11 +118,16 @@ impl Waiting {
         let group = child.id();
         let started = Table::read().map(|t| t.started(group).map(str::to_owned));
         match (child.stdin.take(), started) {
-            (Some(stdin), Ok(Some(started))) => Ok(Self {
-                guard: Some((child, stdin)),
-                recorded: Recorded { group, started },
-                record: record.to_owned(),
-            }),
+            (Some(stdin), Ok(Some(started))) => {
+                let recorded = Recorded { group, started };
+                #[cfg(target_os = "linux")]
+                crate::below::remember_guard(&recorded);
+                Ok(Self {
+                    guard: Some((child, stdin)),
+                    recorded,
+                    record: record.to_owned(),
+                })
+            }
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();

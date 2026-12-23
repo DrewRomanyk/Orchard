@@ -231,10 +231,17 @@ impl Table {
         })
     }
 
-    /// The owner's processes that one of `above` may have taken in since. Not `own`, what stands
-    /// above that, or what it started itself.
+    /// The owner's processes that one of `above` may have taken in since. Not `own` or what stands
+    /// above that. `own` may take in others too, as the first process of a container does. It
+    /// knows its `children` then, and any other below it is a stranger.
     #[cfg(target_os = "linux")]
-    pub fn orphans_since(&self, started: &str, above: &[u32], own: u32) -> Vec<u32> {
+    pub fn orphans_since(
+        &self,
+        started: &str,
+        above: &[u32],
+        own: u32,
+        children: Option<&[Seen]>,
+    ) -> Vec<u32> {
         let since = ticks(started).map(|(then, _)| then);
         let mut not = self.above(own);
         not.push(own);
@@ -244,7 +251,10 @@ impl Table {
             .filter(|(id, p)| {
                 p.tasks > 0
                     && above.contains(&p.parent)
-                    && p.parent != own
+                    && (p.parent != own
+                        || children.is_some_and(|known| {
+                            !known.iter().any(|c| c.id == **id && c.started == p.started)
+                        }))
                     && !not.contains(id)
                     && ticks(&p.started).map(|(then, _)| then) >= since
             })
@@ -540,8 +550,18 @@ mod tests {
             (23, 1, 53),  // of another account
         ]);
         table.0.get_mut(&23).unwrap().tasks = 0;
-        assert_eq!(table.orphans_since("50 one", &[2, 1], 4), [20, 21]);
-        assert_eq!(table.orphans_since("50 one", &[4, 2, 1], 4), [20, 21]);
+        assert_eq!(table.orphans_since("50 one", &[2, 1], 4, None), [20, 21]);
+        // The Host of the run itself, which started 5 and takes in nothing.
+        assert_eq!(table.orphans_since("50 one", &[4, 2, 1], 4, None), [20, 21]);
+        // As the first process it does take in others, and only knows what it started.
+        let started = |id| Seen {
+            id,
+            started: "50 one".into(),
+        };
+        let of = |children: &[Seen]| table.orphans_since("50 one", &[1], 1, Some(children));
+        assert_eq!(of(&[]), [3, 20]);
+        assert_eq!(of(&[started(20)]), [3]);
+        assert_eq!(of(&[started(3)]), [3, 20], "the number was used again");
     }
 
     #[test]

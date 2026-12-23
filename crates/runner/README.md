@@ -31,9 +31,20 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 
 ## Processes
 
-`Waiting::start` starts a guard as the leader of a new process group. Record `Waiting::recorded`, then call `go`. The guard starts nothing without it. When the Host dies, the guard stops the whole group. When the agent ends, the guard first stops what it left running, so a group never outlasts its guard. After a restart, `stop_recorded` stops a group only if its guard still has the recorded start time, and the processes named in `known`, which an earlier stop returned.
+`Waiting::start` starts a guard as the leader of a new process group. Record `Waiting::recorded`, then call `go`. The guard starts nothing without it. When the Host dies, the guard stops everything. When the agent ends, the guard first stops what it left running, so nothing outlasts its guard. After a restart, `stop_guarded` stops a run only if its guard still has the recorded start time, and the processes named in `known`, which an earlier try returned.
 
-`confirmed` means that nothing of the group is left, nor any process seen below it that moved to a group of its own. The second part is a best effort, checked every two seconds and at the stop. A process that detaches itself in between is not found.
+`Stopped::confirmed` means that nothing of the run is left. How sure that is depends on the system.
+
+**On Linux** the guard becomes the new parent of whatever detaches below it, before the agent starts (`set_child_subreaper`). It ends only when the system says that it has no child left, so a process that hides is not missed.
+
+- **The Host never ends a guard by force.** It asks, waits ten seconds longer than the agent may take, wakes a guard that stands still, and then says that something is left. The guard goes on trying, and the Host asks again.
+- **Faster than any look:** a program can start the next one and end, over and over. The guard does not trust what it sees and goes on until the system says that there is none. One that started two more each time, up to the limit for processes, was gone within two seconds. Other agents of the same account can fail to start a program while it runs.
+- **A guard that somebody killed:** what it had taken in goes to the next process above that does the same, usually the first one, where the owner's own programs also are. A file, `RunFolder::guard_record`, exists for as long as something may run below the guard, so the Host knows that the guard did not finish. It ends what it surely knows. Processes of this account that began after the guard, and now have a parent that stood above it, are named in `left` but not in `known`. Nothing ends them, and the stop is not confirmed until they are gone or the computer started again. On a desktop these can be the owner's own programs. In a container the Host may be the first process itself. It then remembers which guards it started, and names any other child.
+- **Not covered:** programs that a run asks another service to start, such as `systemd-run`, a container service or `cron`. They were never below the guard. A program of another account, such as one started with `sudo`, cannot be ended. With a living guard the stop then stays unconfirmed. After a killed guard it is not seen. An agent that can write to Orchard's private folder could remove the file. The tools' sandboxes keep its commands out.
+
+**On a Mac** there is nothing like it. `confirmed` covers the group and any process seen below it that moved to a group of its own, checked every two seconds and at the stop. A process that detaches itself in between is not found.
+
+The process around a check does not do this yet.
 
 Nothing an agent or a check starts may write a file over 8 GB, and at most 1,000 more processes than now may run. The system counts all processes of the owner together, so this is a brake and not a wall. Linux counts every thread as one, so there it is 1,000 more threads. A container does not see what the same account runs outside it, although Linux counts that too.
 
@@ -43,7 +54,7 @@ A small step of the `orchard` program sets both limits for itself and then becom
 
 On Linux, processes are read from `/proc`. `ps` works out the start of a process from the clock, so after the clock was set, the guard would no longer be recognized and its group would count as gone.
 
-The `orchard` program needs four subcommands: `limited` calls `orchard_runner::limits::main` with the rest of its arguments, `guard` calls `orchard_runner::guard::main`, `leash` calls `orchard_runner::leash::main` with the rest of its arguments, and `stand-in` calls `orchard_runner::stand_in::main`. The [scripts](scripts) for the stand-in cover finish, ask, crash and hang.
+The `orchard` program needs four subcommands: `limited` calls `orchard_runner::limits::main` with the rest of its arguments, `guard` calls `orchard_runner::guard::main` and `leash` calls `orchard_runner::leash::main`, both with the rest of their arguments, and `stand-in` calls `orchard_runner::stand_in::main`. The [scripts](scripts) for the stand-in cover finish, ask, crash and hang.
 
 ## The runner contract
 
