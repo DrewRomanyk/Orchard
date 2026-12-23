@@ -1,0 +1,56 @@
+import type { ComponentProps } from "react";
+import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
+import { cn } from "cn";
+import { Button } from "./button.tsx";
+import { Close } from "./icons.tsx";
+
+type Styled<T> = Omit<T, "className"> & { className?: string };
+
+export const Dialog = DialogPrimitive.Root;
+export const DialogTrigger = DialogPrimitive.Trigger;
+export const DialogClose = DialogPrimitive.Close;
+
+/** Every dialog needs a `DialogTitle`, which is its name for a screen reader. */
+export function DialogContent({
+  className, children, showCloseButton = true, ...props
+}: Styled<DialogPrimitive.Popup.Props> & { showCloseButton?: boolean }) {
+  return (
+    <DialogPrimitive.Portal>
+      <DialogPrimitive.Backdrop
+        data-slot="dialog-overlay"
+        className="fixed inset-0 isolate z-50 bg-shade transition-opacity duration-150 data-starting-style:opacity-0 data-ending-style:opacity-0"
+      />
+      <DialogPrimitive.Popup
+        data-slot="dialog-content"
+        className={cn(
+          "fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md -translate-1/2 gap-4 overflow-y-auto rounded-lg border border-border bg-popover p-5 text-base text-foreground shadow-pop transition-[scale,opacity] duration-150 outline-none data-starting-style:scale-97 data-starting-style:opacity-0 data-ending-style:scale-97 data-ending-style:opacity-0",
+          className,
+        )}
+        {...props}
+      >
+        {children}
+        {showCloseButton && (
+          <DialogPrimitive.Close render={<Button variant="ghost" size="icon" className="absolute top-3 right-3" aria-label="Close" />}>
+            <Close />
+          </DialogPrimitive.Close>
+        )}
+      </DialogPrimitive.Popup>
+    </DialogPrimitive.Portal>
+  );
+}
+
+export function DialogHeader({ className, ...props }: ComponentProps<"div">) {
+  return <div data-slot="dialog-header" className={cn("grid gap-1.5 pr-9", className)} {...props} />;
+}
+
+export function DialogFooter({ className, ...props }: ComponentProps<"div">) {
+  return <div data-slot="dialog-footer" className={cn("flex flex-wrap justify-end gap-2.5", className)} {...props} />;
+}
+
+export function DialogTitle({ className, ...props }: Styled<DialogPrimitive.Title.Props>) {
+  return <DialogPrimitive.Title data-slot="dialog-title" className={cn("text-lg font-semibold text-balance", className)} {...props} />;
+}
+
+export function DialogDescription({ className, ...props }: Styled<DialogPrimitive.Description.Props>) {
+  return <DialogPrimitive.Description data-slot="dialog-description" className={cn("text-muted-foreground", className)} {...props} />;
+}

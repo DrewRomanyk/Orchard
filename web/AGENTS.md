@@ -13,10 +13,10 @@ Run these in `web`, each after `mise exec --`.
 | Command | Does |
 |---|---|
 | `pnpm install --frozen-lockfile` | Installs the pinned packages |
-| `pnpm dev:mock` | Opens the page on a made-up story, without a Host. The terminal shows the code. |
+| `pnpm dev:mock` | Opens the page on a made-up story, without a Host. The terminal shows the code. Every component in every state is at `/components/`. |
 | `pnpm dev` | Opens the page and sends `/api` to the Host at `ORCHARD_HOST`, by default `http://orchard.localhost:4777` |
 | `node scripts/check.mjs` | The types, the unit tests and the build. `pnpm typecheck`, `pnpm test` and `pnpm build` do one each. |
-| `pnpm test:browser` | Builds, then runs every journey at desktop and phone size against the mock |
+| `pnpm test:browser` | Builds, then runs every journey and every component at desktop and phone size against the mock |
 | `pnpm test:host` | Builds everything, then walks the main path against the real Host with a stand-in agent |
 
 ## Rules
@@ -30,7 +30,10 @@ Run these in `web`, each after `mise exec --`.
 - Ask for changes by one exact commit or set-aside ref, and check that the answer names the same one.
 - Words for states live in [`words.ts`](src/ui/words.ts). People do not know "generation" or "publication". Say worker, approval and revision.
 - The Host serves the page with a strict content policy. No inline styles or scripts, no `style` props, and nothing from another address.
+- New parts of the page use [`components`](src/components), copied from shadcn/ui on Base UI and fitted to Orchard. Add one only when something uses it, and show it with all its states in [`components/main.tsx`](components/main.tsx). A build never contains that page. Leave out `lucide-react`, `cmdk` and `tw-animate-css`, which shadcn/ui would add: we have our own icons, `CommandDialog` and transitions.
+- Colors, type, corners and shadows come from [`theme.css`](src/theme.css), and nothing else exists as a class. Green is Orchard and what one can do, amber only means that something needs the owner, blue is being worked on. Each color holds its light and its dark value, so no component needs `dark:`. `data-scheme` on `<html>` chooses one. `touch:` is for fingers and small screens.
+- [`styles.css`](src/styles.css) is the look of the present screens. It lies in a layer below the classes of the components, so both can stand on one page. Delete its rules together with the screens they are for.
 - [`mock`](mock) runs in a server, never in the page. [`fixtures`](src/api/fixtures) are sample answers that only tests and the type check read. Name each after its type, such as `task-stopped.json`. The Host's contract test writes the ones in `fixtures/host`; never edit those.
-- Packages need a permissive license. A test checks every package that is installed. This is why Vite stays on 7 (Vite 8 brings in `lightningcss`, MPL-2.0) and why the accessibility check in [`orchard.ts`](tests/browser/orchard.ts) is our own.
+- Packages need a permissive license. A test checks every package that is installed. This is why Vite stays on 7 (Vite 8 brings in `lightningcss`, MPL-2.0), why [`tailwind.ts`](scripts/tailwind.ts) stands in for Tailwind's own plugin, which brings it in too, and why the accessibility check in [`orchard.ts`](tests/browser/orchard.ts) is our own.
 - A package may run a script during the installation only if [`pnpm-workspace.yaml`](pnpm-workspace.yaml) allows it. None does now. The installation fails on a new one until somebody decides.
 - [`offline.mjs`](scripts/offline.mjs) installs in a sandbox, for workers and checks. Try it there after an update of pnpm: `ORCHARD_CHECK="node web/scripts/check.mjs"` with the [self check](../docs/first-tasks/README.md#orchards-own-checks-inside-orchard).
