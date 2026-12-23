@@ -359,7 +359,7 @@ pub fn bundle() -> Bundle {
     }
 }
 
-pub fn refused(what: Attached) -> Refused {
+pub fn refused(what: FolderKind) -> Refused {
     Refused {
         what,
         folder: s("/Users/drew/unfinished"),
@@ -369,7 +369,7 @@ pub fn refused(what: Attached) -> Refused {
 
 pub fn bundles() -> Bundles {
     Bundles {
-        refused: all(Attached::ALL, refused),
+        refused: all(FolderKind::ALL, refused),
         attached: vec![bundle()],
     }
 }

@@ -6,7 +6,7 @@ use std::path::Path;
 use orchard_packs::{Bundle, Invalid, Loaded, Pack, Part, load_bundles, load_places, visible};
 
 use super::Orchard;
-use crate::types::{self, Attached, BundlePart, Bundles, PartKind, Refused};
+use crate::types::{self, BundlePart, Bundles, FolderKind, PartKind, Refused};
 
 impl Orchard {
     /// The packs that no bundle brings, which keep their names, and the bundles. Read again every
@@ -66,7 +66,7 @@ pub fn shown(packs: Vec<Invalid>, bundles: Loaded<Bundle>) -> Bundles {
             why: refused.why,
         }
     };
-    let packs = packs.into_iter().map(refused(Attached::Pack));
+    let packs = packs.into_iter().map(refused(FolderKind::Pack));
     let attached = bundles.ready.into_iter().map(|bundle| types::Bundle {
         folder: bundle.folder.display().to_string(),
         packs: bundle.packs.into_iter().map(|pack| pack.name).collect(),
@@ -87,7 +87,7 @@ pub fn shown(packs: Vec<Invalid>, bundles: Loaded<Bundle>) -> Bundles {
         description: bundle.description,
     });
     Bundles {
-        refused: (bundles.refused.into_iter().map(refused(Attached::Bundle)))
+        refused: (bundles.refused.into_iter().map(refused(FolderKind::Bundle)))
             .chain(packs)
             .collect(),
         attached: attached.collect(),

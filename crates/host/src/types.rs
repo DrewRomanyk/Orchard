@@ -85,7 +85,7 @@ words! {
     enum PhaseStatus { Blocked, Ready, Working, Asks, Stopped, Continue, Result, Done, }
     /// Whose words a pack is made of. `folder` is one that the owner gave with `--packs`.
     enum PackFrom { Orchard, Bundle, Folder, }
-    enum Attached { Bundle, Pack, }
+    enum FolderKind { Bundle, Pack, }
     enum PartKind { Extension, Kind, Connector, Runner, }
     enum LeadStatus { Idle, Working, Stopped, }
     enum Ending { Finished, Asked, Stopped, Failed, Lost, }
@@ -463,7 +463,7 @@ sent! {
 
     /// A folder that the owner gave, of which nothing counts.
     struct Refused {
-        what: Attached,
+        what: FolderKind,
         folder: String,
         /// One sentence or two that say what to do.
         why: String,

@@ -221,8 +221,8 @@ fn check_pack(file: &PackFile) -> Checked {
 
 fn load_skill(folder: &Folder, name: &str) -> Result<Skill, Invalid> {
     let path = format!("skills/{name}/SKILL.md");
-    folder.holds_only(&format!("skills/{name}"), &["SKILL.md"])?;
     let text = folder.text(&path)?;
+    folder.holds_only(&format!("skills/{name}"), &["SKILL.md"])?;
     let invalid = |why: String| folder.invalid(&path, why);
     let (found, description) = front_matter(&text).ok_or_else(|| {
         let why = "needs a name, a quoted one-line description and instructions";

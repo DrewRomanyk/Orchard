@@ -108,8 +108,12 @@ impl Folder {
         let mut path = self.path.clone();
         for folder in folders {
             path.push(folder);
-            let next = open::folder(&parent, folder);
-            parent = Arc::new(next.map_err(|error| invalid(&path, told(&error)))?);
+            let next = open::folder(&parent, folder).map_err(|error| match error.kind() {
+                // What was wanted helps more than the name of a folder above it.
+                io::ErrorKind::NotFound => self.invalid(inside, MISSING),
+                _ => invalid(&path, told(&error)),
+            });
+            parent = Arc::new(next?);
         }
         path.push(name);
         last(&parent, name).map_err(|error| invalid(&path, told(&error)))

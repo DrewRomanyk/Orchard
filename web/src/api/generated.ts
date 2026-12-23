@@ -92,8 +92,6 @@ export type AskLead = {
   reviewed: boolean,
 };
 
-export type Attached = "bundle" | "pack";
-
 export type Budget = "not_set" | "no_limit" | "left" | "spent";
 
 /** The two amounts an owner can choose in the MVP. */
@@ -276,6 +274,8 @@ export type FileChange = {
   /** Unified diff. Absent when the file is binary or too large. */
   patch?: string,
 };
+
+export type FolderKind = "bundle" | "pack";
 
 export type HelpKind = "clarification" | "decision" | "permission" | "dependency" | "environment" | "failure";
 
@@ -579,7 +579,7 @@ export type Refusal = {
 
 /** A folder that the owner gave, of which nothing counts. */
 export type Refused = {
-  what: Attached,
+  what: FolderKind,
   folder: string,
   /** One sentence or two that say what to do. */
   why: string,
