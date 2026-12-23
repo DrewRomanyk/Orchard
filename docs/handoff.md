@@ -130,7 +130,9 @@ Built so far: pnpm, and the reminder to read the brief again after a summary.
 - **An initiative asks by itself whether it is complete only once nothing is open.** It belongs to one project. Its tasks may wait for tasks elsewhere.
 - **A new task is a prompt to the Lead.** The Lead asks, then proposes a plan with what it changes for other tasks. The task exists after Drew accepts.
 - **The Lead may propose one change to many tasks,** also dropping some. One tap accepts exactly the list shown. There is no standing permission.
-- **From the phone Drew talks and asks what waits.** Decisions stay on the computer at first ([issue 47](https://github.com/DrewRomanyk/Orchard/issues/47)).
+- **From the phone Drew talks, asks what waits, and may decide** in a thread that Orchard did not start, over a connection of its own. Leads and workers can never decide ([issue 47](https://github.com/DrewRomanyk/Orchard/issues/47)).
+- **Good defaults, and everything about the way of working can be changed.** Workflows, documents and phases come from packs. The safety rules do not.
+- **One document for a task** holds the design, the build steps and the rollout ([issue 10](https://github.com/DrewRomanyk/Orchard/issues/10)). What the Lead suggests for the list of tasks is a "proposal", not a "plan".
 - **An interrupted worker keeps its place** and asks after 30 minutes, or sooner if another task needs the place.
 - **Allowing something once covers exactly the command shown.**
 - **Questions that a tool asks by itself go to the Lead first too,** where the runner can carry them. Permissions stay with the owner.
