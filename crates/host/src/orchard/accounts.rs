@@ -241,7 +241,9 @@ impl Tools {
     pub fn answered_since(&self, id: &str, called: Instant) -> bool {
         self.find(id).is_none_or(|tool| {
             matches!(tool.how, How::Script { .. })
-                || lock(&tool.answer).asked.is_some_and(|asked| asked >= called)
+                || lock(&tool.answer)
+                    .asked
+                    .is_some_and(|asked| asked >= called)
         })
     }
 
@@ -570,7 +572,10 @@ mod tests {
         let missing = shown(&tools, "codex");
         assert!(missing.why.unwrap().contains("was not found"));
         assert_eq!(missing.limit, None);
-        assert_eq!((missing.needs_restart, limited.needs_restart), (Some(true), None));
+        assert_eq!(
+            (missing.needs_restart, limited.needs_restart),
+            (Some(true), None)
+        );
     }
 
     #[test]
