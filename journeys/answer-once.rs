@@ -2906,7 +2906,7 @@ async fn a_run_from_before_plugins_is_one_of_orchards_own() -> Result<()> {
     let loose = team.two.repair("home").await?.workers;
     let made = "SELECT group_concat(sql, char(10) ORDER BY name) FROM sqlite_master";
     let now: String = sqlx::query_scalar(made).fetch_one(&team.raw).await?;
-    let before = "DROP VIEW ran_on; DROP TABLE plugin_runs; DROP TABLE plugin_accounts; DROP TABLE plugins; PRAGMA user_version = 4;";
+    let before = "DROP VIEW ran_on; DROP TABLE accepted_risks; DROP TABLE unproven_ends; DROP TABLE plugin_runs; DROP TABLE plugin_accounts; DROP TABLE plugins; PRAGMA user_version = 4;";
     sqlx::raw_sql(before).execute(&team.raw).await?;
 
     let store = Store::open(&team._dir.path().join("orchard.db")).await?;

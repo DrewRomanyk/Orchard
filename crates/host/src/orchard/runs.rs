@@ -36,7 +36,7 @@ use crate::{
 /// How long an agent may take to end after it was asked to.
 const GRACE: Duration = Duration::from_secs(5);
 /// How long an agent may go on talking after its run ended with a question or a result.
-const LAST_WORDS: Duration = Duration::from_secs(30);
+pub(super) const LAST_WORDS: Duration = Duration::from_secs(30);
 
 pub const WORKER: &str = "You are an Orchard worker with one phase of one task. The MCP server \
     `orchard` offers Orchard's tools. Call get_brief first, and read all of it, because it holds \
@@ -67,7 +67,7 @@ pub enum Why {
 }
 
 impl Why {
-    fn words(self) -> &'static str {
+    pub fn words(self) -> &'static str {
         match self {
             // The store has the real ending already.
             Self::SaidAll => "",
@@ -92,7 +92,32 @@ pub enum Remains {
 
 /// The runs this process looks after, each with the way to end it.
 #[derive(Default)]
-pub struct Live(Mutex<HashMap<Key, watch::Sender<Option<Why>>>>);
+pub struct Live(Mutex<HashMap<Key, Watched>>);
+
+struct Watched {
+    tell: watch::Sender<Option<Why>>,
+    calls: watch::Sender<Calls>,
+}
+
+/// What its agent asks Orchard to do.
+#[derive(Clone, Copy, Default)]
+struct Calls {
+    /// So many have arrived and are not answered yet.
+    open: usize,
+    /// The agent has ended, so there will be no other one.
+    are_last: bool,
+}
+
+/// One call that arrived. Dropping it says that it was answered.
+pub struct Underway(Option<watch::Sender<Calls>>);
+
+impl Drop for Underway {
+    fn drop(&mut self) {
+        if let Some(calls) = &self.0 {
+            calls.send_modify(|calls| calls.open -= 1);
+        }
+    }
+}
 
 pub fn key(worker: &Worker) -> Key {
     (worker.phase.clone(), worker.generation)
@@ -101,18 +126,42 @@ pub fn key(worker: &Worker) -> Key {
 impl Live {
     pub fn add(&self, worker: &Worker) -> watch::Receiver<Option<Why>> {
         let (tell, told) = watch::channel(None);
-        lock(&self.0).insert(key(worker), tell);
+        let calls = watch::Sender::default();
+        lock(&self.0).insert(key(worker), Watched { tell, calls });
         told
+    }
+
+    /// Something that its agent hands in. `None` if the run takes no more, because its agent ended.
+    pub fn arrives(&self, worker: &Worker) -> Option<Underway> {
+        let live = lock(&self.0);
+        let Some(run) = live.get(&key(worker)) else {
+            // Then the store decides.
+            return Some(Underway(None));
+        };
+        let taken = run.calls.send_if_modified(|calls| {
+            calls.open += usize::from(!calls.are_last);
+            !calls.are_last
+        });
+        taken.then(|| Underway(Some(run.calls.clone())))
+    }
+
+    /// Takes no new call of this run and waits for the ones that arrived.
+    pub async fn last_calls(&self, worker: &Worker) {
+        let calls = lock(&self.0).get(&key(worker)).map(|run| run.calls.clone());
+        if let Some(calls) = calls {
+            calls.send_modify(|calls| calls.are_last = true);
+            let _ = calls.subscribe().wait_for(|calls| calls.open == 0).await;
+        }
     }
 
     /// The first real reason holds. A run that is not here has ended and is being cleaned up, or
     /// that is done too.
     pub fn end(&self, worker: &Worker, why: Why) {
         let live = lock(&self.0);
-        let Some(tell) = live.get(&key(worker)) else {
+        let Some(run) = live.get(&key(worker)) else {
             return;
         };
-        tell.send_if_modified(|told| {
+        run.tell.send_if_modified(|told| {
             let news = matches!(told, None | Some(Why::SaidAll)) && *told != Some(why);
             if news {
                 *told = Some(why);
@@ -187,19 +236,9 @@ impl Orchard {
         account: String,
         mut told: watch::Receiver<Option<Why>>,
     ) {
-        let ended = self.run(&worker, &account, &mut told).await;
-        let why = *told.borrow();
-        let (end, remains) = match ended {
-            Ok(None) => (End::new(Ending::Stopped, why.map_or("", Why::words)), None),
-            Ok(Some((ended, process))) => {
-                let left = (!ended.stopped.confirmed)
-                    .then_some(Remains::Process(process, ended.stopped.known));
-                (self.meaning(&worker, ended.ending, why).await, left)
-            }
-            Err(refusal) => {
-                let detail = format!("It could not start. {}", refusal.message);
-                (End::new(Ending::Failed, detail), None)
-            }
+        let (end, remains) = match self.of_plugin(&account) {
+            Some(known) => self.run_through_plugin(&worker, &known, &mut told).await,
+            None => self.run_itself(&worker, &account, &mut told).await,
         };
         if let Err(refusal) = self.settle(&worker, end, remains).await {
             self.not_finished(&worker, &refusal).await;
@@ -208,6 +247,28 @@ impl Orchard {
         self.programs.forget(&worker);
         self.changed();
         self.after_run(&worker).await;
+    }
+
+    async fn run_itself(
+        &self,
+        worker: &Worker,
+        account: &str,
+        told: &mut watch::Receiver<Option<Why>>,
+    ) -> (End, Option<Remains>) {
+        let ended = self.run(worker, account, told).await;
+        let why = *told.borrow();
+        match ended {
+            Ok(None) => (End::new(Ending::Stopped, why.map_or("", Why::words)), None),
+            Ok(Some((ended, process))) => {
+                let left = (!ended.stopped.confirmed)
+                    .then_some(Remains::Process(process, ended.stopped.known));
+                (self.meaning(worker, ended.ending, why).await, left)
+            }
+            Err(refusal) => {
+                let detail = format!("It could not start. {}", refusal.message);
+                (End::new(Ending::Failed, detail), None)
+            }
+        }
     }
 
     /// `None` if it was stopped before the agent started.
@@ -278,7 +339,11 @@ impl Orchard {
 
     /// Everything a worker gets: its folder with the last save, a scratch folder, and where
     /// Orchard's tools are.
-    async fn assignment(&self, worker: &Worker, standing: &Standing) -> Reply<Assignment> {
+    pub(super) async fn assignment(
+        &self,
+        worker: &Worker,
+        standing: &Standing,
+    ) -> Reply<Assignment> {
         let copy = self.copy_for(standing).await?;
         let lead = standing.task.is_none();
         let commit = Commit::parse(&standing.files)?;
@@ -422,7 +487,7 @@ impl Orchard {
     }
 
     /// What the end of a process says about the run.
-    async fn meaning(&self, worker: &Worker, exit: Exit, why: Option<Why>) -> End {
+    pub(super) async fn meaning(&self, worker: &Worker, exit: Exit, why: Option<Why>) -> End {
         if let Some(why) = why {
             return End::new(Ending::Stopped, why.words());
         }
@@ -707,7 +772,7 @@ impl Orchard {
 
     /// The task's title, the phase's name or "lead", and the option that the owner chose last in
     /// this phase. An answer without an option is "own words". The Lead's do not count.
-    async fn names(
+    pub(super) async fn names(
         &self,
         standing: &Standing,
         worker: &Worker,

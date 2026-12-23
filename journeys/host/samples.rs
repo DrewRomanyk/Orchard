@@ -537,6 +537,13 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
             until: s("2026-12-27T09:30:00Z"),
             guessed: false,
         }),
+        risk: available.then(|| Risk {
+            says: s(
+                "T3 Code closes the agent's thread, but can't prove that every program it \
+                     started has ended.",
+            ),
+            accepted_at: Some(s("2026-07-28T09:12:00Z")),
+        }),
     }
 }
 
@@ -659,6 +666,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "ConfirmAccount",
             json!({"requestId": "1", "theirs": "codex-abc", "shown": "f1"}),
         ),
+        ("AcceptRisk", json!({"requestId": "1", "accept": true})),
         (
             "SetBudget",
             json!({"requestId": "1", "budget": "no_limit", "was": "left"}),

@@ -190,6 +190,7 @@ impl OwnerDesk for Desk {
         read trials(project: &str) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
 
+        tap accept_risk(AcceptRisk) -> Account = samples::an_account();
         tap agree_to_plugin(AgreeToPlugin) -> Plugin = samples::plugin();
         tap confirm_account(ConfirmAccount) -> Plugin = samples::plugin();
         tap stop_lead(Stop) -> Project = samples::project(None);

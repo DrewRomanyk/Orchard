@@ -43,6 +43,7 @@ A start of the Host finishes these for the last one and starts no agent. It list
 | `POST /api/requests/:id/take` | `version` | |
 | `POST /api/requests/:id/ask-lead` | `version` `accountId` `generation` `working` `waiting` | `reviewed` |
 | `POST /api/accounts/:id/budget` | `was` | `budget` |
+| `POST /api/accounts/:id/risk` | `accept` | |
 | `POST /api/plugins/:id/agree` | `needs` | |
 | `POST /api/plugins/:id/accounts` | `theirs` `shown` | |
 | `POST /api/projects/:id/initiatives` | | `name` `goal` `reachedWhen` `wantedBy` |

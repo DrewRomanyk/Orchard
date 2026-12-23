@@ -12,19 +12,24 @@ use std::{
 use orchard_runner::{
     contract::{
         Answer, Ask, Because, Bridge, FullPath, Id, Left, Limit, Look, Looked, Missing, NoAnswer,
-        Request, Run, Runner, State, Strict,
+        Request, Run, Runner, Seen, State, Strict,
     },
     plain,
 };
 use orchard_store::{LogKind, PluginRun, Worker};
-use tokio::time::{Instant, sleep};
+use tokio::{
+    sync::watch,
+    time::{Instant, sleep},
+};
 
 use super::{Orchard, Reply, blocking, lock, places, runs::log_kind};
 use crate::types::{Problem, Refusal};
 
 /// How long one call may take.
 const STOP: Duration = Duration::from_secs(30);
-const LOOK: Duration = Duration::from_secs(10);
+pub(super) const LOOK: Duration = Duration::from_secs(10);
+/// One try is all when Orchard closes. The next start asks until the answer is certain.
+const STOP_AT_THE_END: Duration = Duration::from_secs(10);
 /// How long the last lines of a run are waited for once nothing of it is left.
 const LAST_LINES: Duration = Duration::from_secs(30);
 /// How much of them is stored, in bytes. The page shows far less, and a plugin can write a lot.
@@ -44,11 +49,20 @@ impl Ask for Plugin {
 
 /// Each by the ID under which it is attached. The store has the same one with each run.
 #[derive(Default)]
-pub(super) struct Plugins(Mutex<HashMap<String, Arc<Strict<Plugin>>>>);
+pub(super) struct Plugins {
+    all: Mutex<HashMap<String, Arc<Strict<Plugin>>>>,
+    /// The owner changed which risks they accept.
+    risks: watch::Sender<()>,
+}
 
 impl Plugins {
     pub(super) fn get(&self, id: &str) -> Option<Arc<Strict<Plugin>>> {
-        lock(&self.0).get(id).cloned()
+        lock(&self.all).get(id).cloned()
+    }
+
+    /// Whoever waits for a place looks again.
+    pub(super) fn risks_changed(&self) {
+        self.risks.send_replace(());
     }
 }
 
@@ -130,14 +144,18 @@ impl NotYet {
             ),
             Self::Left(Left::Nothing) => return String::new(),
         };
+        let way_out = match self.kind() {
+            "detached" => " You can accept that once for its account, on the Accounts page.",
+            _ => "",
+        };
         let all = format!(
-            "{what} Orchard keeps asking, and no other worker starts here meanwhile. {why}"
+            "{what} Orchard keeps asking, and no other worker starts here meanwhile.{way_out} {why}"
         );
         all.trim_end().into()
     }
 }
 
-fn its_words(why: &str) -> String {
+pub(super) fn its_words(why: &str) -> String {
     format!("It says: {}", said(why))
 }
 
@@ -162,10 +180,11 @@ impl Reasons {
 }
 
 /// What is known of a run's last lines.
-struct Tail {
-    after: Option<String>,
+#[derive(Default)]
+pub(super) struct Tail {
+    pub after: Option<String>,
     /// The worst that the log says already.
-    gap: Missing,
+    gap: Option<Missing>,
     stored: usize,
     /// There is more than that.
     is_full: bool,
@@ -175,13 +194,13 @@ impl Tail {
     /// What the log has to say about lines that are missing here, once for each kind.
     fn is_news(&mut self, missing: Missing) -> Option<&'static str> {
         let news = match (self.gap, missing) {
-            (Missing::Nothing | Missing::Lines, Missing::Sent) => {
+            (None | Some(Missing::Lines), Missing::Sent) => {
                 "The plugin lost lines about something that this agent sent out."
             }
-            (Missing::Nothing, Missing::Lines) => "The plugin lost some lines of this run.",
+            (None, Missing::Lines) => "The plugin lost some lines of this run.",
             _ => return None,
         };
-        self.gap = missing;
+        self.gap = Some(missing);
         Some(news)
     }
 }
@@ -198,13 +217,13 @@ pub(super) fn fault_in_words(fault: &NoAnswer) -> String {
 }
 
 /// In one line, so that no part of it looks like Orchard's own words.
-fn said(why: &str) -> String {
+pub(super) fn said(why: &str) -> String {
     let why = plain(why.as_bytes(), 1000);
     let words: Vec<_> = why.split_whitespace().collect();
     super::sentence(&words.join(" "))
 }
 
-fn own<T: TryFrom<String, Error: Display>>(text: impl Into<String>) -> Reply<T> {
+pub(super) fn own<T: TryFrom<String, Error: Display>>(text: impl Into<String>) -> Reply<T> {
     let made = T::try_from(text.into());
     made.map_err(|why| Refusal::new(Problem::Failed, format!("Orchard wrote it wrongly: {why}")))
 }
@@ -217,7 +236,7 @@ impl Orchard {
         start: impl Fn() -> Result<Bridge, String> + Send + Sync + 'static,
     ) {
         let plugin = Arc::new(Strict::new(Plugin(Box::new(start))));
-        lock(&self.plugins.0).insert(id.into(), plugin);
+        lock(&self.plugins.all).insert(id.into(), plugin);
     }
 
     /// Closes a run until the plugin says that nothing of it is left, and then fetches its last
@@ -232,13 +251,19 @@ impl Orchard {
         };
         let mut tail = Tail {
             after: run.after.clone(),
-            gap: Missing::Nothing,
-            stored: 0,
-            is_full: false,
+            ..Tail::default()
         };
         let mut reasons = Reasons::default();
         let mut pause = FIRST_PAUSE;
         let mut closing = self.closing.subscribe();
+        let mut risks = self.plugins.risks.subscribe();
+        if self.is_closing() {
+            if let Some(plugin) = self.plugins.get(&run.plugin) {
+                let stop = move || plugin.stop(&ask, &Limit::new(STOP_AT_THE_END));
+                let _ = blocking(stop).await?;
+            }
+            return Err(closed());
+        }
         loop {
             let mut left = match self.plugins.get(&run.plugin) {
                 None => NotYet::NotAttached,
@@ -251,16 +276,36 @@ impl Orchard {
                     }
                 }
             };
-            let nothing = matches!(left, NotYet::Left(Left::Nothing));
-            if nothing
-                && run.let_go
-                && !self
-                    .fetch_last_lines(worker, &run.plugin, &ask, &mut tail)
-                    .await?
-            {
-                left = NotYet::TakenBack;
+            let accepted = match &left {
+                NotYet::Left(Left::Unknown {
+                    because: Because::Detached,
+                    why,
+                }) => {
+                    let at = self.store.accepted_risk(worker).await?;
+                    at.map(|at| (at, said(why)))
+                }
+                _ => None,
+            };
+            let mut is_over = matches!(left, NotYet::Left(Left::Nothing)) || accepted.is_some();
+            if is_over && run.let_go {
+                let lines = self.fetch_last_lines(worker, &run.plugin, &ask, &mut tail);
+                if !lines.await? {
+                    left = NotYet::TakenBack;
+                    is_over = false;
+                }
             }
-            if matches!(left, NotYet::Left(Left::Nothing)) || !run.let_go {
+            if is_over || !run.let_go {
+                if let Some((at, why)) = accepted.filter(|_| is_over && run.let_go) {
+                    self.store.record_unproven_end(worker, &at, &why).await?;
+                    let line = format!(
+                        "All that the plugin {} saw of this agent has ended, but something could \
+                         have got away unseen. You accepted that for this account on {}, so the \
+                         next worker may start. It says: {why}",
+                        run.plugin,
+                        at.get(..10).unwrap_or(&at),
+                    );
+                    self.write_down(worker, &[(LogKind::Orchard, &line)]).await;
+                }
                 if let Some(plugin) = self.plugins.get(&run.plugin) {
                     plugin.forget(&ask.run);
                 }
@@ -272,6 +317,7 @@ impl Orchard {
             }
             tokio::select! {
                 () = sleep(pause) => {}
+                _ = risks.changed() => continue,
                 _ = closing.wait_for(|closing| *closing) => return Err(closed()),
             }
             pause = (pause * 2).min(LONGEST_PAUSE);
@@ -315,33 +361,10 @@ impl Orchard {
             if matches!(seen.state, State::Working { .. } | State::Waiting { .. }) {
                 return Ok(false);
             }
-            let lines = seen.lines.iter();
-            let lines: Vec<_> = lines
-                .map(|line| (log_kind(line.kind), plain(line.text.as_bytes(), 4000)))
-                .collect();
-            let lines: Vec<_> = lines.iter().map(|(kind, text)| (*kind, &**text)).collect();
-            let size = lines.iter().map(|(_, text)| text.len()).sum::<usize>();
-            if tail.stored + size > MOST_LAST_LINES {
-                tail.is_full = true;
-                break;
-            }
-            let gap = tail.is_news(seen.missing);
-            let place = tail.after.as_deref();
-            let stored = self
-                .store
-                .log_from_plugin(worker, place, &seen.next, gap, &lines)
+            self.store_lines(worker, tail, &seen, MOST_LAST_LINES)
                 .await?;
-            if !stored {
-                return Err(Refusal::new(
-                    Problem::Failed,
-                    "Something else stores its log.",
-                ));
-            }
-            self.changed();
-            tail.stored += size;
-            tail.after = Some(seen.next.to_string());
             // The plugin keeps some lines until it is asked for what comes after them.
-            whole = seen.last && lines.is_empty();
+            whole = seen.last && seen.lines.is_empty();
         }
         let rest = match whole {
             true => None,
@@ -353,6 +376,39 @@ impl Orchard {
         let rest = rest.map(|line| (LogKind::Problem, line));
         self.write_down(worker, rest.as_slice()).await;
         Ok(true)
+    }
+
+    /// Stores what one look brought, unless it would be more than `most` in all.
+    pub(super) async fn store_lines(
+        &self,
+        worker: &Worker,
+        tail: &mut Tail,
+        seen: &Seen,
+        most: usize,
+    ) -> Reply<()> {
+        let lines = seen.lines.iter();
+        let lines: Vec<_> = lines
+            .map(|line| (log_kind(line.kind), plain(line.text.as_bytes(), 4000)))
+            .collect();
+        let lines: Vec<_> = lines.iter().map(|(kind, text)| (*kind, &**text)).collect();
+        let size = lines.iter().map(|(_, text)| text.len()).sum::<usize>();
+        if tail.stored + size > most {
+            tail.is_full = true;
+            return Ok(());
+        }
+        let gap = tail.is_news(seen.missing);
+        let place = tail.after.as_deref();
+        let stored = (self.store).log_from_plugin(worker, place, &seen.next, gap, &lines);
+        if !stored.await? {
+            let what = "Something else stores its log.";
+            return Err(Refusal::new(Problem::Failed, what));
+        }
+        if gap.is_some() || !lines.is_empty() {
+            self.changed();
+        }
+        tail.stored += size;
+        tail.after = Some(seen.next.to_string());
+        Ok(())
     }
 
     /// One call on a thread of its own. It ends with whoever waits for it, and when Orchard closes.

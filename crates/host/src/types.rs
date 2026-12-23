@@ -639,6 +639,16 @@ sent! {
         why: String,
 /// Present if only its usage limit is in the way, so the owner may try anyway.
         limit: UsageLimit,
+        /// Present if a run on it can end without a proof that all of it has ended.
+        risk: Risk,
+    }
+
+    /// Without a yes to this, a run like that keeps its place and no other worker starts there.
+    struct Risk {
+        says: String,
+        ;
+        /// Since when the owner accepts it for this account. They can take it back.
+        accepted_at: String,
     }
 
     struct UsageLimit {
@@ -1230,6 +1240,12 @@ received! {
         theirs: Id,
         /// From the account on screen, so nothing else is confirmed.
         shown: String,
+    }
+
+    struct AcceptRisk {
+        request_id: RequestId,
+        /// False takes it back. It still counts for the runs that began before.
+        accept: bool,
     }
 
     struct SetBudget {

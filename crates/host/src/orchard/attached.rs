@@ -379,9 +379,23 @@ impl Orchard {
     }
 
     /// `None` if Orchard starts this account's tool itself.
-    fn of_plugin(&self, account: &str) -> Option<PluginAccount> {
+    pub(super) fn of_plugin(&self, account: &str) -> Option<PluginAccount> {
         let known = lock(&self.confirmed);
         known.iter().find(|one| one.account == account).cloned()
+    }
+
+    /// The name of the product behind a confirmed account, and the account as it is offered now.
+    pub(super) fn offers_now(&self, known: &PluginAccount) -> Reply<(String, contract::Account)> {
+        let blocked = |why| types::Refusal::new(types::Problem::Blocked, why);
+        if let Some(why) = self.why_no_plugin(known) {
+            return Err(blocked(why));
+        }
+        let told = self.plugin_called(&known.plugin)?.description();
+        let told = told.map_err(blocked)?;
+        let mut accounts = told.accounts.iter();
+        let account = accounts.find(|account| *account.id == *known.theirs);
+        let account = account.ok_or_else(|| nothing_here("account"))?;
+        Ok((said(&told.name), account.clone()))
     }
 
     /// Why this account cannot be used now, in plain words.
@@ -418,8 +432,6 @@ impl Orchard {
         changed
             .or_else(|| unfit(account))
             .or_else(|| not_ready(id, account))
-            // Until the Host has the steps of a start through a plugin.
-            .or_else(|| Some("Orchard cannot start work through a plugin yet.".into()))
     }
 
     /// What the Host itself allows. An account of a plugin never starts by itself.
@@ -443,6 +455,28 @@ impl Orchard {
         }
     }
 
+    /// What nobody can prove about the end of a run on this account.
+    fn risk(&self, known: &PluginAccount) -> Option<types::Risk> {
+        let told = self.plugin_called(&known.plugin).ok();
+        let told = told.and_then(|one| one.description().ok());
+        let account = told.as_ref().and_then(|told| {
+            let mut accounts = told.accounts.iter();
+            accounts.find(|account| *account.id == *known.theirs)
+        });
+        let proves = account.is_none_or(|account| account.can.confirm_stop == Ability::Yes);
+        if proves && known.risk_accepted_at.is_none() {
+            return None;
+        }
+        let product = told.map_or_else(|| known.plugin.clone(), |told| said(&told.name));
+        Some(types::Risk {
+            says: format!(
+                "{product} closes the agent's thread, but can't prove that every program it \
+                 started has ended."
+            ),
+            accepted_at: known.risk_accepted_at.clone(),
+        })
+    }
+
     pub(super) fn show_account(&self, account: &AccountView) -> Account {
         let Some(known) = self.of_plugin(&account.id) else {
             return self.tools.show(account);
@@ -457,6 +491,7 @@ impl Orchard {
             .map_or("", pays)
             .into();
         shown.starts = Starts::Ask;
+        shown.risk = self.risk(&known);
         let broken = self.why_no_plugin(&known);
         // Waiting does not help against anything else.
         let limit = account.limit.as_ref().filter(|_| broken.is_none());

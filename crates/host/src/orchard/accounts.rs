@@ -248,6 +248,7 @@ impl Tools {
                 until: limit.until.clone(),
                 guessed: limit.guessed,
             }),
+            risk: None,
         }
     }
 }

@@ -350,6 +350,7 @@ fn the_host_reads_what_the_client_sends() {
             "AskLead" => reads::<AskLead>(name, &body, required),
             "AgreeToPlugin" => reads::<AgreeToPlugin>(name, &body, required),
             "ConfirmAccount" => reads::<ConfirmAccount>(name, &body, required),
+            "AcceptRisk" => reads::<AcceptRisk>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),
             "SeenInitiative" => reads::<SeenInitiative>(name, &body, required),
             "SeenTask" => reads::<SeenTask>(name, &body, required),

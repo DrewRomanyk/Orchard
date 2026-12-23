@@ -22,6 +22,7 @@ mod projects;
 mod repair;
 mod runs;
 mod show;
+mod through;
 mod trials;
 mod worker;
 

@@ -1,0 +1,451 @@
+//! A run through a plugin, from its start until its agent ended. How it is closed for good is in
+//! [`super::plugins`]. The store knows each step before the plugin hears of it, so the next Host
+//! finds the run at any moment.
+
+use std::{collections::HashSet, path::Path, pin::pin, time::Duration};
+
+use orchard_runner::{
+    Assignment, Ending as Exit, Failure, Reset,
+    contract::{
+        self, Ability, FullPath, Limit, Local, Look, Looked, Place, Prepare, Prepared, Runner,
+        Setup, Started, State, Tools, Wish,
+    },
+};
+use orchard_store::{Ending, LogKind, PluginAccount, PluginRun, Worker};
+use tokio::{
+    sync::watch,
+    time::{Instant, sleep, sleep_until},
+};
+
+use super::{
+    Orchard, Reply, fault, places,
+    plugins::{LOOK, Tail, fault_in_words, its_words, own, said},
+    runs::{End, LAST_WORDS, LEAD, Remains, WORKER, Why},
+};
+use crate::{
+    RunFile, hash, secret,
+    types::{Problem, Refusal},
+};
+
+const PREPARE: Duration = Duration::from_secs(60);
+const GO: Duration = Duration::from_secs(60);
+/// How often a run is prepared if the plugin does not know whether it did. Twice is fine.
+const TRIES: u32 = 3;
+const PAUSE: Duration = Duration::from_secs(1);
+/// How long a start that nobody confirmed may stay without any sign of the agent.
+const NO_SIGN: Duration = Duration::from_secs(120);
+/// How long a call to Orchard may still be on its way once the agent has ended.
+const LAST_CALLS: Duration = Duration::from_secs(5);
+/// How long the ones that arrived may take, as long as the bridge waits for an answer.
+const LONGEST_CALL: Duration = Duration::from_secs(300);
+/// So many looks without a picture are told.
+const BLIND: u32 = 3;
+
+/// Waits for things as long as nobody ends the run.
+struct Patience<'a> {
+    told: &'a mut watch::Receiver<Option<Why>>,
+    /// It handed its work in, and this is when its last words have to be over.
+    until: Option<Instant>,
+}
+
+impl Patience<'_> {
+    /// `None` if the run has to end now.
+    async fn wait<T>(&mut self, work: impl Future<Output = T>) -> Option<T> {
+        let mut work = pin!(work);
+        loop {
+            let until = self.until;
+            let late = async {
+                match until {
+                    Some(end) => sleep_until(end).await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                biased;
+                changed = self.told.changed() => {
+                    let why = *self.told.borrow_and_update();
+                    if changed.is_err() || why != Some(Why::SaidAll) {
+                        return None;
+                    }
+                    self.until.get_or_insert(Instant::now() + LAST_WORDS);
+                }
+                () = late => return None,
+                done = &mut work => return Some(done),
+            }
+        }
+    }
+}
+
+/// What following a run needs to know about it.
+struct Followed<'a> {
+    worker: &'a Worker,
+    plugin: &'a str,
+    /// What the agent runs in, such as T3 Code.
+    product: String,
+    title: String,
+    look: Look,
+    /// The plugin said that the agent started, or there was a sign of it.
+    is_sure: bool,
+}
+
+impl Orchard {
+    /// How the run ended, and what of it is still to be closed.
+    pub(super) async fn run_through_plugin(
+        &self,
+        worker: &Worker,
+        known: &PluginAccount,
+        told: &mut watch::Receiver<Option<Why>>,
+    ) -> (End, Option<Remains>) {
+        let mut run = None;
+        let ended = self.start_and_follow(worker, known, told, &mut run).await;
+        let closing = self.is_closing().then_some(Why::Closing);
+        let why = told.borrow().or(closing);
+        let end = match ended {
+            Ok(Some(exit)) => self.meaning(worker, exit, why).await,
+            Err(refusal) if why.is_none() => {
+                let went = run.as_ref().is_some_and(|run| run.let_go);
+                let what = match went {
+                    true => "Orchard could not go on with it.",
+                    false => "It could not start.",
+                };
+                End::new(Ending::Failed, format!("{what} {}", refusal.message))
+            }
+            _ => End::new(Ending::Stopped, why.map_or("", Why::words)),
+        };
+        (end, run.map(Remains::Plugin))
+    }
+
+    /// `None` if it had to end before its agent did. `run` is what the plugin may know of it.
+    async fn start_and_follow(
+        &self,
+        worker: &Worker,
+        known: &PluginAccount,
+        told: &mut watch::Receiver<Option<Why>>,
+        run: &mut Option<PluginRun>,
+    ) -> Reply<Option<Exit>> {
+        let id = &*known.plugin;
+        let (product, account) = self.offers_now(known)?;
+        let plugin = self.plugins.get(id);
+        let plugin = plugin.ok_or_else(|| super::nothing_here("plugin"))?;
+        let mut patience = Patience { told, until: None };
+
+        let standing = self.standing(worker).await?;
+        let (task, phase, _) = self.names(&standing, worker).await?;
+        let title = match &standing.task {
+            Some(_) => format!("{task}: {phase}"),
+            None => format!(
+                "Lead of {}",
+                self.project_view(&standing.project).await?.name
+            ),
+        };
+        let mut assignment = self.assignment(worker, &standing).await?;
+        fault::point("copied");
+        let token = secret::random::<32>();
+        if patience.told.borrow().is_some() || !self.store.admit(worker, &hash(&token)).await? {
+            return Ok(None);
+        }
+        let outside = self.outside.get().ok_or_else(|| {
+            Refusal::new(Problem::Failed, "Orchard does not listen for workers yet.")
+        })?;
+        let file = RunFile::new(outside.port, token, &outside.key).to_json();
+        let path = assignment.run.write_token(&file)?;
+        assignment.mcp.args.push(path.to_string_lossy().into());
+
+        let notes = self.places.plugin_notes().join(places::run_name(worker));
+        crate::data::private_folder(&notes)?;
+        let name = format!("orchard-{}", secret::random::<16>());
+        let ask = contract::Run {
+            run: own(&*name)?,
+            files: full(&notes)?,
+        };
+        let title = said(&title).chars().take(200).collect::<String>();
+        let role = if standing.task.is_some() {
+            WORKER
+        } else {
+            LEAD
+        };
+        let readable = self.places.readable(worker);
+        let demands = Prepare {
+            run: ask.run.clone(),
+            files: ask.files.clone(),
+            title: own(title.trim())?,
+            account: account.id.clone(),
+            pays: account.pays,
+            reach: account.reach,
+            // The owner confirmed it with full access, so the stricter one is only for more order.
+            setup: match account.can.clean_setup {
+                Ability::Yes => Setup::Clean,
+                _ => Setup::Owner,
+            },
+            sandbox: account.can.sandbox == Ability::Yes,
+            model: None,
+            effort: None,
+            place: Place::Local(local(&assignment, &readable)?),
+            message: own(role)?,
+        };
+
+        let begun = run.insert(PluginRun {
+            plugin: id.into(),
+            run: name.clone(),
+            let_go: false,
+            after: None,
+        });
+        if !self.store.record_plugin(worker, id, &name).await? {
+            return Ok(None);
+        }
+        fault::point("plugin recorded");
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let (plugin, demands) = (plugin.clone(), demands.clone());
+            let prepare = move |limit: &Limit| plugin.prepare(&demands, limit);
+            let Some(answer) = patience.wait(self.call(PREPARE, prepare)).await else {
+                return Ok(None);
+            };
+            let why = match answer? {
+                Ok(Prepared::Prepared) => break,
+                Ok(Prepared::Refused { why }) => {
+                    let what = format!("The plugin {id} refused it. {}", its_words(&why));
+                    return Err(Refusal::new(Problem::Blocked, what));
+                }
+                Ok(Prepared::Unknown { why }) => its_words(&why),
+                Err(fault) => fault_in_words(&fault),
+            };
+            if tries == TRIES {
+                let what = format!("The plugin {id} could not get it ready. {why}");
+                return Err(Refusal::new(Problem::Failed, what));
+            }
+            if patience.wait(sleep(PAUSE)).await.is_none() {
+                return Ok(None);
+            }
+        }
+        fault::point("prepared");
+
+        // It counts as let go even if nobody knows whether the store has that.
+        begun.let_go = true;
+        if !self.store.record_go(worker).await? {
+            begun.let_go = false;
+            return Ok(None);
+        }
+        fault::point("go recorded");
+        // Nobody cuts this short, because then a start could be on its way that no one knows of.
+        let asked = ask.clone();
+        let went = self.call(GO, move |limit| plugin.go(&asked, limit)).await?;
+        fault::point("agent runs");
+        let unsure = match went {
+            Ok(Started::Started) => None,
+            Ok(Started::Refused { why }) => {
+                let what = format!("The plugin {id} did not start it. {}", its_words(&why));
+                return Err(Refusal::new(Problem::Blocked, what));
+            }
+            Ok(Started::Unknown { why }) => Some(its_words(&why)),
+            Err(fault) => Some(fault_in_words(&fault)),
+        };
+        if let Some(why) = &unsure {
+            let line = format!(
+                "The plugin {id} gave no clear answer to the start. Orchard does not start it a \
+                 second time and looks whether it runs. {why}"
+            );
+            self.write_down(worker, &[(LogKind::Problem, &line)]).await;
+        }
+        let followed = Followed {
+            worker,
+            plugin: id,
+            product,
+            title,
+            look: Look {
+                run: ask.run,
+                files: ask.files,
+                after: None,
+                wait: 1000.try_into().unwrap_or_else(|_| unreachable!()),
+            },
+            is_sure: unsure.is_none(),
+        };
+        self.follow(followed, &mut patience, begun).await
+    }
+
+    /// Looks again and again, and stores what the agent said, until it ended or has to.
+    async fn follow(
+        &self,
+        mut followed: Followed<'_>,
+        patience: &mut Patience<'_>,
+        run: &mut PluginRun,
+    ) -> Reply<Option<Exit>> {
+        let (worker, id, began) = (followed.worker, followed.plugin, Instant::now());
+        let mut tail = Tail::default();
+        let mut blind = 0;
+        let mut told = HashSet::new();
+        let mut asked = HashSet::new();
+        loop {
+            let next = Instant::now() + PAUSE;
+            let look = followed.look.clone();
+            // It may be another one since, after the owner attached it again.
+            let looked = match self.plugins.get(id) {
+                Some(plugin) => {
+                    let look = self.call(LOOK, move |limit| plugin.look(&look, limit));
+                    match patience.wait(look).await {
+                        Some(looked) => looked?,
+                        None => return Ok(None),
+                    }
+                }
+                None => return Err(super::nothing_here("plugin")),
+            };
+            let trouble = match looked {
+                Ok(Looked::Seen(seen)) => {
+                    blind = 0;
+                    // Never cut short, so that `after` is always what the store has.
+                    self.store_lines(worker, &mut tail, &seen, usize::MAX)
+                        .await?;
+                    run.after.clone_from(&tail.after);
+                    followed.look.after = Some(seen.next.clone());
+                    match &seen.state {
+                        State::Prepared => {}
+                        State::Working { .. } => followed.is_sure = true,
+                        State::Waiting { on, .. } => {
+                            followed.is_sure = true;
+                            let new = on.iter().filter(|wish| asked.insert(wish_id(wish)));
+                            let thread = seen.thread.as_deref();
+                            let new: Vec<_> =
+                                new.map(|wish| followed.waits_for(wish, thread)).collect();
+                            let new: Vec<_> =
+                                new.iter().map(|line| (LogKind::Problem, &**line)).collect();
+                            self.write_down(worker, &new).await;
+                        }
+                        State::Over { end, .. } => {
+                            return Ok(match self.last_calls(worker, patience).await {
+                                true => Some(exit(id, end)),
+                                false => None,
+                            });
+                        }
+                    }
+                    None
+                }
+                Ok(Looked::Unseen { why }) => Some(("cannot see this agent now", its_words(&why))),
+                Err(fault) => Some(("does not say how this agent is", fault_in_words(&fault))),
+            };
+            if let Some((what, why)) = trouble {
+                blind += 1;
+                if blind == BLIND && told.insert(what) {
+                    let line = format!(
+                        "The plugin {id} {what}. That does not end it, and what it hands in \
+                         counts. Stop it if this stays so. {why}"
+                    );
+                    self.write_down(worker, &[(LogKind::Problem, &line)]).await;
+                }
+            }
+            if !followed.is_sure {
+                followed.is_sure = self.store.has_reached(worker).await.unwrap_or(false);
+                if !followed.is_sure && began.elapsed() > NO_SIGN {
+                    let what = "Nobody confirmed that it started, and there was no sign of it.";
+                    return Err(Refusal::new(Problem::Failed, what));
+                }
+            }
+            if patience.wait(sleep_until(next)).await.is_none() {
+                return Ok(None);
+            }
+        }
+    }
+
+    /// The agent ended, and what it handed in at last can still be on its way. False if something
+    /// else ended the run meanwhile, such as that.
+    async fn last_calls(&self, worker: &Worker, patience: &mut Patience<'_>) -> bool {
+        if patience.wait(sleep(LAST_CALLS)).await.is_none() {
+            return false;
+        }
+        let arrived = tokio::time::timeout(LONGEST_CALL, self.live.last_calls(worker));
+        patience.wait(arrived).await.is_some() && patience.until.is_none()
+    }
+}
+
+impl Followed<'_> {
+    /// For the owner. What the agent's product says comes last, so nobody takes it for Orchard's.
+    fn waits_for(&self, wish: &Wish, thread: Option<&str>) -> String {
+        let (what, text) = match wish {
+            Wish::Permission { text, .. } => ("for your permission", text),
+            Wish::Question(question) => ("for an answer", &question.text),
+        };
+        let (product, title) = (&self.product, &self.title);
+        let thread = thread.map(|thread| format!(" ({})", said(thread)));
+        format!(
+            "It waits {what}. Orchard cannot pass that on yet, so settle it in {product}, in the \
+             conversation \"{title}\"{}. It asks: {}",
+            thread.unwrap_or_default(),
+            said(text)
+        )
+    }
+}
+
+fn wish_id(wish: &Wish) -> String {
+    match wish {
+        Wish::Permission { id, .. } => id.to_string(),
+        Wish::Question(question) => question.id.to_string(),
+    }
+}
+
+fn full(path: &Path) -> Reply<FullPath> {
+    own(path.to_string_lossy())
+}
+
+/// Where the agent works. The programs that Orchard found for its own sandboxes are not in it.
+fn local(assignment: &Assignment, readable: &Path) -> Reply<Local> {
+    let wrong = |why: String| {
+        let what = format!("Orchard cannot hand this over: {why}");
+        Refusal::new(Problem::Failed, what)
+    };
+    let own_ones = assignment.readable.iter().filter(|one| **one == readable);
+    let own_ones: Vec<_> = own_ones.map(|one| full(one)).collect::<Reply<_>>()?;
+    let args = assignment.mcp.args.iter().map(|arg| own(&**arg));
+    let names = assignment.mcp.tools.iter().map(|name| own(&**name));
+    Ok(Local {
+        folder: full(&assignment.folder)?,
+        scratch: full(&assignment.scratch)?,
+        readable: own_ones.try_into().map_err(wrong)?,
+        private: full(&assignment.private)?,
+        tools: Tools {
+            program: full(&assignment.mcp.program)?,
+            args: args.collect::<Reply<Vec<_>>>()?.try_into().map_err(wrong)?,
+            names: names
+                .collect::<Reply<Vec<_>>>()?
+                .try_into()
+                .map_err(wrong)?,
+        },
+    })
+}
+
+/// The same as for a tool that Orchard starts itself, so that it means the same.
+fn exit(plugin: &str, end: &contract::End) -> Exit {
+    let failed = |failure, detail: &str| Exit::Failed {
+        failure,
+        detail: format!("The plugin {plugin} says: {}", said(detail)),
+    };
+    let unknown = |detail: String| Exit::Failed {
+        failure: Failure::Unknown,
+        detail,
+    };
+    use contract::Failed;
+    match end {
+        contract::End::Completed => Exit::Finished,
+        contract::End::Interrupted => {
+            unknown("Something other than Orchard interrupted it.".into())
+        }
+        contract::End::Unknown => unknown(format!(
+            "It ended, and the plugin {plugin} does not know how."
+        )),
+        contract::End::Failed(why) => match why {
+            Failed::UsageLimit { detail, resets } => {
+                let resets = resets.as_ref().map(|resets| match resets {
+                    contract::Resets::At(at) => {
+                        Reset::At(i64::try_from(u64::from(*at)).unwrap_or(i64::MAX))
+                    }
+                    contract::Resets::Said(when) => Reset::Said(said(when)),
+                });
+                failed(Failure::UsageLimit { resets }, detail)
+            }
+            Failed::SignedOut { detail } => failed(Failure::SignedOut, detail),
+            Failed::PermissionDenied { detail } => failed(Failure::PermissionDenied, detail),
+            Failed::Refusal { detail } => failed(Failure::Refusal, detail),
+            Failed::Connection { detail } => failed(Failure::Connection, detail),
+            Failed::Unknown { detail } => failed(Failure::Unknown, detail),
+        },
+    }
+}
