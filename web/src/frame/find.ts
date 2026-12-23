@@ -1,6 +1,6 @@
 import type { Project, TaskSummary } from "../api/types.ts";
 import { href } from "../ui/route.ts";
-import { isQuiet, type State } from "./state.ts";
+import { byUrgency, isQuiet, type State } from "./state.ts";
 
 export interface Hit {
   /** Where it leads. */
@@ -57,8 +57,9 @@ export function find(query: string, { projects = [], tasks = [], states }: {
   ];
   const words = fold(query).split(/\s+/).filter(Boolean);
   if (!words.length) {
-    const needs = tasks.filter((task) => { const state = states?.get(task.id); return state && !isQuiet(state); });
-    return [...group("Needs you", needs.map(hit)), ...group("Start", start.map(([one]) => one))];
+    const needs = tasks.flatMap((task) => { const state = states?.get(task.id); return state && !isQuiet(state) ? [{ task, state }] : []; })
+      .sort((a, b) => byUrgency(a.state, b.state));
+    return [...group("Needs you", needs.map(({ task }) => hit(task))), ...group("Start", start.map(([one]) => one))];
   }
 
   /** 0 fits best: the name starts with what was typed. Undefined does not fit. */

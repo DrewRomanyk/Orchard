@@ -6,6 +6,9 @@ export type State = Exclude<InboxItem["kind"], "lead_answered">;
 /** What holds up work comes first, so a task that needs several things shows the most urgent one. */
 const NEEDS: State[] = ["question", "result", "stopped", "branch", "approve_design", "continue", "start"];
 
+/** The most urgent first. */
+export const byUrgency = (a: State, b: State) => NEEDS.indexOf(a) - NEEDS.indexOf(b);
+
 /** The states that need nothing from the owner, in the order they are listed. */
 export const QUIET = ["working", "waiting", "done"] as const satisfies State[];
 export type Quiet = (typeof QUIET)[number];
