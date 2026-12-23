@@ -142,6 +142,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         account(codex, b, Starts::Balanced, false)
     }));
     add("Account", accounts.iter().map(json).collect());
+    add("KeptAnswer", vec![json(&kept_answer())]);
     add(
         "Pack",
         all(PackFrom::ALL, |from| json(&Pack { from, ..pack() })),
@@ -331,6 +332,7 @@ fn the_host_reads_what_the_client_sends() {
             "SeenCheck" => reads::<SeenCheck>(name, &body, required),
             "AskLead" => reads::<AskLead>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),
+            "AskTool" => reads::<AskTool>(name, &body, required),
             "SeenInitiative" => reads::<SeenInitiative>(name, &body, required),
             "SeenTask" => reads::<SeenTask>(name, &body, required),
             "NewInitiative" => reads::<NewInitiative>(name, &body, required),

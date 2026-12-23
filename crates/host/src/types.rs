@@ -637,8 +637,18 @@ sent! {
         starts: Starts,
         ;
         why: String,
-/// Present if only its usage limit is in the way, so the owner may try anyway.
+        /// Present if the tool was slow or failed when Orchard asked it again. `available` is then
+        /// from an older answer, and a start asks the tool once more.
+        kept: KeptAnswer,
+        /// Present if only its usage limit is in the way, so the owner may try anyway.
         limit: UsageLimit,
+    }
+
+    struct KeptAnswer {
+        /// When the tool said last that it can be used.
+        at: String,
+        /// What went wrong since then.
+        why: String,
     }
 
     struct UsageLimit {
@@ -1145,6 +1155,9 @@ received! {
     }
 
     struct Take { request_id: RequestId, version: i64, }
+
+    /// Changes nothing, so there is nothing to compare.
+    struct AskTool { request_id: RequestId, }
 
     struct AskLead {
         request_id: RequestId,

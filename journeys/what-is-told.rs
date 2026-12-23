@@ -1533,6 +1533,8 @@ finish
     let budget = json!({ "budget": "no_limit", "was": "not_set" });
     let path = "/api/accounts/stand-in/budget";
     taps.tap("POST /api/accounts/:id/budget", path, &budget);
+    let path = "/api/accounts/stand-in/ask";
+    taps.tap("POST /api/accounts/:id/ask", path, &json!({}));
     let lead = json!({ "accountId": STAND_IN, "startsItself": false });
     let set_lead = "POST /api/projects/:id/lead";
     let path = format!("{project}/lead");

@@ -4,8 +4,8 @@ use serde_json::{Map, Value, json};
 
 use super::{
     Adapter, Assignment, Availability, Ending, Exit, Failure, Kind, LineKind, LogLine, Reader,
-    Stream, Trouble, at, check, environment, failure, folded, installed, instructions_stay_inside,
-    probe, ran, reached_out, spellings, text,
+    Stream, Trouble, WhyNot, at, check, environment, failure, folded, installed,
+    instructions_stay_inside, probe, ran, reached_out, spellings, text,
 };
 use crate::{
     error::{Result, refused},
@@ -92,41 +92,62 @@ impl Antigravity {
 
 impl Antigravity {
     /// What keeps any run from working or from being safe, asked again before each one.
-    fn in_the_way(&self) -> Option<String> {
+    fn in_the_way(&self) -> Option<WhyNot> {
         hook_is_blind(&HOOK_READERS)
-            .map(Into::into)
+            .map(WhyNot::definite)
             .or_else(|| self.own_servers())
-            .or_else(|| self.own_setup().map(Into::into))
+            .or_else(|| self.own_setup())
     }
 
     /// The owner's own MCP servers start with every run, outside the sandbox, and no flag or
     /// setting of one run stops them. One that the owner turned off does not start.
-    fn own_servers(&self) -> Option<String> {
+    fn own_servers(&self) -> Option<WhyNot> {
         let list = probe::ask(
             &self.program,
             &["mcp", "list"],
             &[],
             Duration::from_secs(10),
         );
-        let on = list.filter(|a| a.success).and_then(|a| turned_on(&a.out));
-        let Some(on) = on else {
-            return Some(
-                "Orchard cannot tell whether Antigravity has MCP servers of its own, because it \
-                 does not understand what `agy mcp list` says"
-                    .into(),
-            );
+        let list = match list {
+            None => return Some(WhyNot::slow("Antigravity")),
+            Some(a) if !a.success => {
+                return Some(WhyNot::passing(
+                    "Antigravity could not list its MCP servers",
+                ));
+            }
+            Some(a) => a.out,
         };
-        (!on.is_empty()).then(|| servers_in_the_way(&on))
+        let Some(on) = turned_on(&list) else {
+            return Some(WhyNot::definite(
+                "Orchard cannot tell whether Antigravity has MCP servers of its own, because it \
+                 does not understand what `agy mcp list` says",
+            ));
+        };
+        (!on.is_empty()).then(|| WhyNot::definite(servers_in_the_way(&on)))
     }
 
     /// The owner's own plugins and hooks load in every run and cannot be turned off for one. Their
     /// own rules may allow more than ours, and nothing says which of them win.
-    fn own_setup(&self) -> Option<&'static str> {
+    fn own_setup(&self) -> Option<WhyNot> {
         let limit = Duration::from_secs(10);
         let plugins = probe::ask(&self.program, &["plugin", "list", "--json"], &[], limit);
-        if !plugins.is_some_and(|a| a.success && a.out.trim() == "[]") {
-            return Some("Antigravity has plugins, which one run cannot turn off");
+        match plugins {
+            None => return Some(WhyNot::slow("Antigravity")),
+            Some(a) if !a.success => {
+                return Some(WhyNot::passing("Antigravity could not list its plugins"));
+            }
+            Some(a) if a.out.trim() != "[]" => {
+                return Some(WhyNot::definite(
+                    "Antigravity has plugins, which one run cannot turn off",
+                ));
+            }
+            Some(_) => {}
         }
+        self.own_files().map(WhyNot::definite)
+    }
+
+    /// What its files say about hooks and rules.
+    fn own_files(&self) -> Option<&'static str> {
         if fs::symlink_metadata(self.home.join(".gemini/config/hooks.json")).is_ok() {
             return Some("Antigravity has hooks, which one run cannot turn off");
         }
@@ -167,13 +188,14 @@ impl Adapter for Antigravity {
 
     fn available(&self) -> Availability {
         let Some(version) = probe::version(&self.program) else {
-            return Availability::no(None, "Antigravity is not installed");
+            return Availability {
+                version: None,
+                why_not: Some(WhyNot::no_version(&self.program, "Antigravity")),
+            };
         };
         Availability {
             version: Some(version),
-            why_not: self
-                .in_the_way()
-                .or_else(|| signed_out(&self.program).map(Into::into)),
+            why_not: self.in_the_way().or_else(|| signed_out(&self.program)),
         }
     }
 
@@ -181,7 +203,11 @@ impl Adapter for Antigravity {
         check(assignment)?;
         // Something may have been added or removed since `available`.
         if let Some(why) = self.in_the_way() {
-            return refused(why);
+            return refused(if why.passing {
+                format!("{}. That can pass, so try again", why.text)
+            } else {
+                why.text
+            });
         }
         customized(&assignment.folder)?;
         let run = &assignment.run;
@@ -334,18 +360,19 @@ fn servers_in_the_way(names: &[String]) -> String {
 /// Without one of them the hook refuses every tool, so a run would only waste the plan.
 fn hook_is_blind(readers: &[&str]) -> Option<&'static str> {
     let found = readers.iter().any(|reader| Path::new(reader).is_file());
-    (!found).then_some("Antigravity needs jq in /usr/bin. Install the package jq.")
+    (!found).then_some("Antigravity needs jq in /usr/bin. Install the package jq")
 }
 
 /// It has no command that only says whether it is signed in. Listing models needs a sign-in and
 /// asks no model anything.
-fn signed_out(program: &Path) -> Option<&'static str> {
+fn signed_out(program: &Path) -> Option<WhyNot> {
     match probe::ask(program, &["models"], &[], Duration::from_secs(20)) {
-        None => Some("Antigravity did not answer in time"),
+        // Google's service sometimes takes a minute to answer this.
+        None => Some(WhyNot::slow("Antigravity")),
         Some(a) if (a.out.clone() + &a.err).contains("sign in") => {
-            Some("Antigravity is signed out. Run agy login.")
+            Some(WhyNot::definite("Antigravity is signed out. Run agy login"))
         }
-        Some(a) if !a.success => Some("Antigravity could not list its models"),
+        Some(a) if !a.success => Some(WhyNot::passing("Antigravity could not list its models")),
         Some(_) => None,
     }
 }
