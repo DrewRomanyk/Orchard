@@ -135,6 +135,11 @@ pub fn fingerprint(dir: &Path) -> Vec<(PathBuf, u32, Vec<u8>)> {
 /// Words for a shell: enough processes for the guard or the leash itself, and far too few for what
 /// it should start.
 pub fn few_processes() -> String {
+    more_processes(150)
+}
+
+/// Words for a shell that allow this many more processes than now.
+pub fn more_processes(more: usize) -> String {
     let id = String::from_utf8(Command::new("id").arg("-u").output().unwrap().stdout).unwrap();
     // Linux counts every thread.
     let all = if cfg!(target_os = "linux") {
@@ -145,6 +150,6 @@ pub fn few_processes() -> String {
     let list = Command::new("/bin/ps").args([all, "-o", "ruid="]).output();
     let list = String::from_utf8(list.unwrap().stdout).unwrap();
     let running = list.lines().filter(|user| user.trim() == id.trim()).count();
-    let most = running + 150;
+    let most = running + more;
     format!("{{ ulimit -S -u {most} 2>/dev/null || ulimit -S -p {most}; }}")
 }
