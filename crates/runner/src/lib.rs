@@ -23,7 +23,7 @@ mod toolbox;
 
 pub use adapter::{
     Adapter, Antigravity, Assignment, Availability, Claude, Codex, Effort, Ending, Exit, Failure,
-    Kind, LineKind, LogLine, McpCommand, Reader, Reset, StandIn, Stream, WhyNot,
+    Kind, LineKind, LogLine, McpCommand, Reader, Reset, StandIn, Stream, WhyNot, tool_log_says_why,
 };
 pub use attempt::Attempt;
 pub use error::{Error, Result};

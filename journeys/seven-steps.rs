@@ -528,7 +528,7 @@ plugin) echo "[]" ;;
 models) echo "Gemini" ;;
 *)
     while [ "$1" != --log-file ]; do shift; done
-    echo "no tools for kim@example.com" > "$2"
+    echo "E1223 13:09:27.030751  1 mcp.go:4] no tools for kim@example.com" > "$2"
     echo '{"event":"init","init":{"tools":["run_command"]}}'
     echo '{"event":"step_update","step_update":{"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"parameters":{"CommandLine":"ls -la"},"output":"Command exited with code 0."}}}'
     exec sleep 600 ;;
@@ -565,7 +565,8 @@ esac
     // Why it had none may be in the tool's own log, which the owner alone can read.
     let logs = std::fs::read_dir(place.data().join("private/tool-logs")).unwrap();
     let logs = logs.map(|log| std::fs::read_to_string(log.unwrap().path()).unwrap());
-    assert_eq!(logs.collect::<Vec<_>>(), ["no tools for [address]\n"]);
+    let kept = "E1223 13:09:27.030751  1 mcp.go:4] no tools for [address]\n";
+    assert_eq!(logs.collect::<Vec<_>>(), [kept]);
 }
 
 /// A tool that is only slow or fails once is not gone. But no worker starts on what it said before.
