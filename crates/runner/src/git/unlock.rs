@@ -9,7 +9,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, chmodat, fstat, openat, statat};
+use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, fstat, openat, statat};
 
 use crate::group::spawning;
 
@@ -56,7 +56,7 @@ pub(super) fn unlock_top(path: &Path) -> io::Result<()> {
 }
 
 fn below(parent: BorrowedFd<'_>, name: &OsStr, lock: Lock) -> io::Result<()> {
-    chmodat(parent, name, Mode::RWXU, AtFlags::SYMLINK_NOFOLLOW)?;
+    open_up(parent, name)?;
     let folder = open(parent, name)?;
     let entries = entries(&folder)?;
     if lock == Lock::Any {
@@ -66,6 +66,24 @@ fn below(parent: BorrowedFd<'_>, name: &OsStr, lock: Lock) -> io::Result<()> {
     let tried = folders.map(|entry| below(folder.as_fd(), &entry.name, lock));
     // One that stays closed is no reason to skip the others.
     tried.fold(Ok(()), Result::and)
+}
+
+/// Gives the owner every right to a folder, and never to what a link in its place leads to.
+#[cfg(not(target_os = "linux"))]
+fn open_up(parent: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
+    let flags = rustix::fs::AtFlags::SYMLINK_NOFOLLOW;
+    Ok(rustix::fs::chmodat(parent, name, Mode::RWXU, flags)?)
+}
+
+/// Linux before 6.6 has no way to change rights that stops at a link. But it can hold a folder
+/// without a right to it, and what is held can be named.
+#[cfg(target_os = "linux")]
+fn open_up(parent: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let held = openat(parent, name, flags, Mode::empty())?;
+    let path = format!("/proc/self/fd/{}", held.as_raw_fd());
+    Ok(rustix::fs::chmod(path, Mode::RWXU)?)
 }
 
 fn open(parent: BorrowedFd<'_>, name: &OsStr) -> io::Result<OwnedFd> {
