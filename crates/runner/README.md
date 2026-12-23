@@ -23,6 +23,7 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 - `Repository::of` says which repository a folder really belongs to. If that is not inside the folder, as with a worktree or a `.git` file that somebody made, `fetch_base` and `accept` refuse. After the owner saw that path, pass it as `Chosen::confirmed`. Both check it again each time.
 - A repository is refused if it borrows objects (`alternates`), keeps its branches as a reftable, or has links anywhere among its branches, objects and worktrees. Looking for them ends at a million files, with the advice to run `git gc`. Each of these could show or change another repository.
 - A save may add 200 MB and 20,000 files to what the project had, and there may be 200 saves in an hour. Reading a base ends after 10 minutes. A folder over the limits can still be moved away with `park`.
+- **Git 2.43 or newer.** `Project::open` refuses an older one. Git before 2.41 does not know `GIT_ATTR_SOURCE` and says nothing, and then a project's `.gitattributes` changed the bytes of a save. Debian 12 and Ubuntu 22.04 come with an older git, Debian 13 and Ubuntu 24.04 do not.
 - `Project::changes` shows at most 500 files and leaves out long patches. A file over 2 MB counts as binary.
 - `.gitattributes` has no effect. LFS files stay pointers, and line endings stay as they are stored.
 
@@ -34,7 +35,11 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 
 `confirmed` means that nothing of the group is left, nor any process seen below it that moved to a group of its own. The second part is a best effort, checked every two seconds and at the stop. A process that detaches itself in between is not found.
 
-Nothing an agent or a check starts may write a file over 8 GB, and at most 1,000 more processes than now may run. The system counts all processes of the owner together, so this is a brake and not a wall.
+Nothing an agent or a check starts may write a file over 8 GB, and at most 1,000 more processes than now may run. The system counts all processes of the owner together, so this is a brake and not a wall. Linux counts every thread as one, so there it is 1,000 more threads.
+
+A small shell script sets both limits and then becomes the program. `/bin/sh` is `bash` on macOS, which calls the second limit `-u`, and `dash` on Debian and Ubuntu, which calls it `-p`. If neither works, nothing starts. Linux could also limit a program that already runs, but it may have started others by then.
+
+On Linux, processes are read from `/proc`. `ps` works out the start of a process from the clock, so after the clock was set, the guard would no longer be recognized and its group would count as gone.
 
 The `orchard` program needs three subcommands: `guard` calls `orchard_runner::guard::main`, `leash` calls `orchard_runner::leash::main` with the rest of its arguments, and `stand-in` calls `orchard_runner::stand_in::main`. The [scripts](scripts) for the stand-in cover finish, ask, crash and hang.
 
@@ -66,7 +71,7 @@ The Codex rows were tested with `codex sandbox` and the exact profile from this 
 - The tool itself runs as the owner, outside its own sandbox, with its own sign-in. So does `orchard mcp`. The sandbox covers what the agent asks the tool to do.
 - Anthropic says that its Bash sandbox ["isn't a security boundary"](https://code.claude.com/docs/en/sandboxing).
 - **Codex** still reads the owner's `~/.codex/AGENTS.md`. `codex debug prompt-input` shows it, and we found no switch for one run.
-- **Antigravity** still reads the owner's personal rules and skills, and keeps each conversation under `~/.gemini`. A hook of ours names the tools it may use and refuses every other, so also `swarm`, web search, helper agents, the browser and what a later version adds. The same hook refuses to write into `.agents`, `.agent`, `_agents`, `_agent` or `.gemini` at any depth. In a real run with agy 1.6.2 it refused a web search, a helper agent and a write to `deep/.agents`, and the run went on to its end. What stays open: Antigravity takes a hook that cannot start, or takes over two minutes, for a yes. The hook sees only the tool's own ways to write, not a shell command that writes such a folder. It follows links, but a command could still change one between its look and the write. The next Antigravity run refuses a copy that holds one with more than rules and skills. On Linux the hook needs `/usr/bin/jq`. Without it, it refuses everything.
+- **Antigravity** still reads the owner's personal rules and skills, and keeps each conversation under `~/.gemini`. A hook of ours names the tools it may use and refuses every other, so also `swarm`, web search, helper agents, the browser and what a later version adds. The same hook refuses to write into `.agents`, `.agent`, `_agents`, `_agent` or `.gemini` at any depth. In a real run with agy 1.6.2 it refused a web search, a helper agent and a write to `deep/.agents`, and the run went on to its end. What stays open: Antigravity takes a hook that cannot start, or takes over two minutes, for a yes. The hook sees only the tool's own ways to write, not a shell command that writes such a folder. It follows links, but a command could still change one between its look and the write. The next Antigravity run refuses a copy that holds one with more than rules and skills. On Linux the hook needs `/usr/bin/jq`. Without it, it would refuse everything, so the adapter says that jq is missing.
 - **Claude Code** always applies settings that an organization manages. The adapter turns off loading of all `CLAUDE.md` files, because Claude Code reads them outside its sandbox and follows links and imports there. A sentence in the system prompt asks it to read the project's instructions with its own file tool instead.
 
 So the Host should keep treating all three as able to use the owner's logins. Keep Orchard's folders out of `/tmp`, which one of these sandboxes leaves open. Every path in an `Assignment` or a `CheckRoom` must be a real one, because a sandbox does not match a link.
@@ -193,4 +198,4 @@ They bring in `bitflags`, `errno`, `itoa`, `libc`, `memchr`, `proc-macro2`, `quo
 
 ## Tests
 
-`cargo test -p orchard-runner` needs Git and Node, and no network or agent tool. [Samples](tests/samples/README.md) of tool output say whether they were recorded or written from documentation. [`tests/real.rs`](tests/real.rs) starts a real tool and [`tests/self_check.rs`](tests/self_check.rs) runs Orchard's own checks in the sandbox. Both only run by hand. So does the one test in [`tests/programs.rs`](tests/programs.rs) that needs Codex, which asks no model.
+`cargo test -p orchard-runner` needs Git and Node, on Linux also `jq` and `ps`, and no network or agent tool. [Samples](tests/samples/README.md) of tool output say whether they were recorded or written from documentation. [`tests/real.rs`](tests/real.rs) starts a real tool and [`tests/self_check.rs`](tests/self_check.rs) runs Orchard's own checks in the sandbox. Both only run by hand. So does the one test in [`tests/programs.rs`](tests/programs.rs) that needs Codex, which asks no model.
