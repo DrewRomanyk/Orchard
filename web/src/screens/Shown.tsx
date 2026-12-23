@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import * as paths from "../api/paths.ts";
 import type { Check as Checked, Phase, RunChecks, SeenCheck, StopCheck as Stop, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -115,12 +115,12 @@ function Checks({ phase }: { phase: Phase }) {
         <h3 id="checks" tabIndex={-1} className="text-lg font-semibold">Checks {commit && <span className="text-base font-normal text-muted-foreground">on <code>{short(commit)}</code></span>}</h3>
         <p className="text-muted-foreground">Orchard ran these itself, on a clean copy of the last save.</p>
         {checks.length === 0 && <p>{commit ? "This task has no checks." : "Nothing is saved yet, so there is nothing to check."}</p>}
+        {checks.some((c) => ["running", "waiting"].includes(c.state)) && <Running phase={phase} checks={checks} />}
         {checks.length > 0 && (
           <ul className="list-none divide-y divide-border border-y border-border">
             {checks.map((c) => (
               <li key={c.name} className="py-1.75">
                 <CheckLine check={c} />
-                {c.startedAt && <StopCheck phase={phase} check={c} since={c.startedAt} />}
                 {c.output && (
                   <details open={["fail", "cancelled", "unknown"].includes(c.state)}>
                     <Summary>Output</Summary>
@@ -153,20 +153,35 @@ function Checks({ phase }: { phase: Phase }) {
   );
 }
 
-/** Only the check of this task that runs now has a start. The others wait, or run for another task. */
-function StopCheck({ phase, check: { name, commit, attempt }, since }: { phase: Phase; check: Checked; since: string }) {
+/**
+ * The check that runs, and a way to stop it. It keeps its place from one check to the next, so a tap
+ * that comes as one ends never stops the next one unseen. Only the check of this task that runs now
+ * has a start: the others wait, or run for another task.
+ */
+function Running({ phase, checks }: { phase: Phase; checks: Checked[] }) {
   const change = useChange();
-  const shown = useShown({ name, commit, attempt }, { name: "which check this is", commit: "the newest save", attempt: "which run of the check this is" });
-  return (
-    <div className="grid justify-items-start gap-1.5 pt-1.5">
-      <p className="text-muted-foreground">It started at <When at={since} />. The project’s other checks wait until it ends.</p>
-      <Act change={change} shown={shown} onAct={(was) =>
-        void change.send<Task, Stop>(paths.phase(phase.id) + "/checks/stop", was, {
-          say: `Stopping ${was.name}`, shows: paths.read.task(phase.taskId), focus: "checks",
-        })}>Stop <Inert text={name} /></Act>
+  const [stopping, setStopping] = useState<string>();
+  const now = checks.find((c) => c.startedAt);
+  const facts = now && { name: now.name, commit: now.commit, attempt: now.attempt };
+  const shown = useShown(facts && { check: facts }, {
+    check: (was, is) => (was.name === is.name ? `${is.name} runs once more` : `${was.name} is not running any more, and ${is.name} is`),
+  });
+  return now?.startedAt && (
+    <div className="grid justify-items-start gap-1.5">
+      <p><Inert text={now.name} /> started at <When at={now.startedAt} />. <span className="text-muted-foreground">The project’s other checks wait until it ends.</span></p>
+      <Act change={change} shown={shown} off={stopping === key(now) && "Stopping…"} onAct={({ check }) =>
+        void change.send<Task, Stop>(paths.phase(phase.id) + "/checks/stop", check, {
+          say: (task) => {
+            const is = task.phaseDetails.find((p) => p.id === phase.id)?.checks.find((c) => key(c) === key(check));
+            return is?.state === "running" ? `Stopping ${check.name}` : is?.state === "cancelled" ? `Stopped ${check.name}` : `${check.name} had already ended`;
+          },
+          done: () => setStopping(key(check)), shows: paths.read.task(phase.taskId), focus: "checks",
+        })}>Stop <Inert text={now.name} /></Act>
     </div>
   );
 }
+
+const key = ({ name, commit, attempt }: Pick<Checked, "name" | "commit" | "attempt">) => `${commit} ${attempt} ${name}`;
 
 function RunAgain({ phase, commit, checks, busy }: { phase: Phase; commit: string; checks: SeenCheck[]; busy: boolean }) {
   const change = useChange();

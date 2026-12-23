@@ -113,12 +113,12 @@ function checksChanged(was: States, now: States): string {
   })) || "the order of the checks";
 }
 
-/** Whether checks only went on or passed. Any other end is news, and so is a check that ran again. */
+/** Whether checks only went on or passed. One that still waits, now with its number, went on. Any other end is news, and so is a check that ran again. */
 function onlyPassed(was: States, now: States): boolean {
   return was.length === now.length && was.every((a, n) => {
     const b = now[n]!;
     const goesOn = a.state === "waiting" ? b.attempt - a.attempt <= 1 : a.state === "running" && b.attempt === a.attempt;
-    return same(a, b) || (a.name === b.name && goesOn && (b.state === "running" || b.state === "pass"));
+    return same(a, b) || (a.name === b.name && goesOn && (b.state === "running" || b.state === "pass" || b.state === a.state));
   });
 }
 

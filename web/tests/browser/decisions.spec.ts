@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
+import { STOPPED } from "../../mock/server.ts";
 import { audit, expect, opened, overview, readWorkerLog, sidebar, test } from "./orchard.ts";
 
 // What the owner read is what gets sent. In every case here something changes between reading a
@@ -738,23 +739,53 @@ test("one check that hangs can be stopped, and the others go on", async ({ page,
   Object.assign(second!, { state: "waiting", attempt: 2, output: undefined });
   await orchard.open("tasks/t-late?show=checks");
   const list = page.getByRole("tabpanel");
-  await expect(list).toContainText("It started at");
+  await expect(list).toContainText("Repository checks started at");
   await expect(list.getByRole("button", { name: /^Stop/ })).toHaveCount(1);
   await audit(page);
+  // The Host answers while the check is still ending.
   await list.getByRole("button", { name: "Stop Repository checks" }).click();
-  await expect(list).toContainText("Repository checks Cancelled, run 2");
-  await expect(list.getByText("You stopped it.")).toBeVisible();
+  await expect(list.getByRole("button", { name: "Stop Repository checks" })).toHaveAccessibleDescription("Stopping…");
   await expect(page.getByRole("heading", { name: /^Checks/ })).toBeFocused();
-  await expect(list.getByRole("button", { name: "Stop Recovery journey" })).toBeVisible();
   expect(orchard.sent()).toHaveLength(1);
   expect(orchard.sent()[0]).toMatchObject({ path: "/api/phases/t-late-build/checks/stop", body: { name: "Repository checks", commit: "a41f09c2be70", attempt: 2 } });
+  mock.endCheck(phase, first!, { state: "cancelled", output: STOPPED });
+  await expect(list).toContainText("Repository checks Cancelled, run 2");
+  await expect(list.getByText("You stopped it.")).toBeVisible();
 
-  // A newer run of the same check is another one, and the owner has not seen it yet.
-  second!.attempt = 3;
-  mock.changed();
-  const stop = list.getByRole("button", { name: "Stop Recovery journey" });
-  await expect(stop).toHaveAttribute("aria-disabled", "true");
-  await expect(list.getByText("which run of the check this is")).toBeVisible();
+  // The next one runs in the same place, so a late tap may not stop it.
+  const next = list.getByRole("button", { name: "Stop Recovery journey" });
+  await expect(next).toHaveAttribute("aria-disabled", "true");
+  await expect(list.getByText("Repository checks is not running any more, and Recovery journey is")).toBeVisible();
+  await next.click({ force: true });
+  expect(orchard.sent()).toHaveLength(1);
+  await list.getByRole("button", { name: "I read what changed" }).click();
+
+  // It ends just before the tap arrives. Nobody stopped it then.
+  await page.route("**/checks/stop", async (route) => {
+    mock.endCheck(phase, second!, { state: "pass", output: "" });
+    await route.continue();
+  });
+  await next.click();
+  await expect(page.getByText("Recovery journey had already ended")).toBeAttached();
+  await expect(list.getByRole("button", { name: /^Stop/ })).toHaveCount(0);
+});
+
+test("checks that never ran can run, and the owner's own tap is no change to read about", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase] = mock.phase("t-late-build");
+  phase.checks = [];
+  await orchard.open("tasks/t-late?show=checks");
+  const list = page.getByRole("tabpanel");
+  await expect(list).toContainText("Repository checks Not run yet");
+  for (const attempt of [1, 2]) {
+    await list.getByRole("button", { name: "Run the checks again" }).click();
+    await expect(list).toContainText("Repository checks started at");
+    await expect(list.getByText("Changed while you were here:")).toHaveCount(0);
+    // They had shown nothing before, so the result behind this tab has no news either.
+    if (attempt === 1) await expect(page.getByText("Changed while you were here:")).toHaveCount(0);
+    for (const check of phase.checks) mock.endCheck(phase, check, { state: "pass", output: "" });
+    await expect(list).toContainText(attempt === 1 ? "Recovery journey Passed" : "Recovery journey Passed, run 2");
+  }
 });
 
 test("files are never shown under another commit", async ({ page, orchard }) => {

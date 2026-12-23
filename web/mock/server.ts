@@ -52,6 +52,8 @@ export class Mock {
   readonly cursors: (string | undefined)[] = [];
 
   readonly #live: boolean;
+  /** How each check ends the next time it runs. */
+  readonly #ends = new Map<string, Pick<Check, "state" | "output">>();
   #sessions = new Map<string, string>();
   /** Every change made, with the ID of what it created. */
   #seen = new Map<string, string>();
@@ -586,13 +588,12 @@ export class Mock {
       const { commit, checks } = body as RunChecks;
       if (commit !== phase.save?.commit) throw outdated("There is a newer save than the one on your screen.");
       if (seenAs(checks) !== seenAs(this.#required(phase, task, commit))) throw outdated("The checks changed after this was shown.");
-      const before = phase.checks;
-      // One at a time, and only the one that runs says since when.
-      phase.checks = before.map(({ name, attempt }, i) => ({ name, commit, attempt: attempt + 1, ...(i ? { state: "waiting" } : { state: "running", startedAt: iso() }) }));
-      this.#later(5, () => {
-        phase.checks = before.map((check) => ({ ...check, attempt: check.attempt + 1 }));
-        this.changed([task.id]);
+      phase.checks = this.#required(phase, task, commit).map(({ name, state, output, attempt }) => {
+        // Each ends as it did before.
+        this.#ends.set(`${phase.id} ${name}`, state === "waiting" || state === "running" ? { state: "pass" } : { state, ...(output && { output }) });
+        return { name, commit, state: "waiting", attempt: attempt + 1 };
       });
+      this.#nextCheck(phase);
       return;
     }
     if (what === "reopen") {
@@ -641,10 +642,26 @@ export class Mock {
     if (!now || phase.save?.commit !== commit) throw outdated("This check runs for another save or a newer try now.");
     if (now.state === "waiting") throw outdated("This check does not run at this moment. Look at it again.");
     if (now.state !== "running") return;
-    delete now.startedAt;
-    Object.assign(now, { state: "cancelled", output: "You stopped it.\nThe end of what it printed until then:\nrunning 11 tests" });
+    // Like the Host, this answers while the check is still ending.
+    this.#later(2, () => this.endCheck(phase, now, { state: "cancelled", output: STOPPED }));
+  }
+
+  /** One at a time, and only the one that runs says since when. */
+  #nextCheck(phase: Phase): void {
     const next = phase.checks.find((c) => c.state === "waiting");
-    if (next) Object.assign(next, { state: "running", startedAt: iso() });
+    if (!next) return;
+    Object.assign(next, { state: "running", startedAt: iso() });
+    this.#later(5, () => this.endCheck(phase, next, this.#ends.get(`${phase.id} ${next.name}`) ?? { state: "pass" }));
+  }
+
+  /** Ends exactly this run of a check, if it did not end before. Then the next one starts. */
+  endCheck(phase: Phase, { name, attempt }: Pick<Check, "name" | "attempt">, how: Pick<Check, "state" | "output">): void {
+    const now = phase.checks.find((c) => c.name === name && c.attempt === attempt && c.state === "running");
+    if (!now) return;
+    delete now.startedAt;
+    Object.assign(now, how);
+    this.#nextCheck(phase);
+    this.changed([phase.taskId]);
   }
 
   #full(task: Task): Task {
@@ -716,6 +733,8 @@ function sameReceiver(phase: Phase, shown: Receiver): void {
   const waits = phase.status === "result" ? phase.result?.id : undefined;
   if (waits !== shown.outdates) throw outdated("Another result waits for you than the page showed.");
 }
+
+export const STOPPED = "You stopped it.\nThe end of what it printed until then:\nrunning 11 tests";
 
 const seenAs = (checks: SeenCheck[]) => checks.map((c) => `${c.name}\n${c.state}\n${c.attempt}`).sort().join("\n");
 
