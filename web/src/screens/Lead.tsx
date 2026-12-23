@@ -8,6 +8,7 @@ import { focusOn, useChange, useRead } from "../ui/use.ts";
 import { accountName, count, runWord } from "../ui/words.ts";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { Files } from "./Files.tsx";
+import { Limit } from "./Limit.tsx";
 import { Log } from "./Log.tsx";
 import { href } from "../ui/route.ts";
 
@@ -112,7 +113,7 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
           </label></li>
           {accounts.map((a) => (
             <li key={a.id}><label>
-              <input type="radio" name="lead" checked={chosen === a.id} disabled={!a.available} onChange={() => setChosen(a.id)} />
+              <input type="radio" name="lead" checked={chosen === a.id} disabled={notReady(a) !== undefined} onChange={() => setChosen(a.id)} />
               <span>
                 <b><Inert text={a.name} /></b>
                 <small>{a.available && "Who pays: "}<Inert text={a.available ? a.pays : (a.why ?? "Not available")} /></small>
@@ -121,6 +122,8 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
           ))}
         </ul>
       </fieldset>
+      {account && <Limit account={account} />}
+      {account?.limit && !never && <p className="quiet">Until then the Lead does not start by itself, and questions come to you. You can still ask it.</p>}
       {account && never && (
         <p className="note">
           {account.kind === "claude" ? "On a Claude plan the Lead never starts by itself." : "On this account the Lead never starts by itself."}

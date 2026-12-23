@@ -12,6 +12,7 @@ import { useConfirmed, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useSeenEnd, useWords } from "../ui/use.ts";
 import { accountName, askedWord, count, howItEnded, requestWord } from "../ui/words.ts";
 import { accountsChanged, instructions, notReady, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
+import { Limit } from "./Limit.tsx";
 import { Log, logOf } from "./Log.tsx";
 import type { TaskView } from "./Task.tsx";
 import { cn } from "cn";
@@ -269,6 +270,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
   const change = useChange(`question ${r.id}`);
   const account = view.accounts?.find((a) => a.id === lead.accountId);
   const { run } = lead;
+  const starts = lead.status !== "working";
   const log = paths.read.leadLog(view.task.projectId);
   const seen = useSeenEnd(run && logOf(log, run));
   const shown = useShown(account && {
@@ -289,9 +291,9 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 border-t border-border pt-3">
       <p className="text-muted-foreground">
-        Or ask the project’s Lead{!lead.startsItself && ", which waits for your tap"}. {lead.status === "working"
-          ? "It is at work now and gets this question too. Nothing else starts."
-          : <>Asking starts it with <Inert text={account?.name ?? lead.accountId} />.</>} {account && <>Who pays: <Inert text={account.pays} /></>}
+        Or ask the project’s Lead{!lead.startsItself && ", which waits for your tap"}. {starts
+          ? <>Asking starts it with <Inert text={account?.name ?? lead.accountId} />.</>
+          : "It is at work now and gets this question too. Nothing else starts."} {account && <>Who pays: <Inert text={account.pays} /></>}
       </p>
       {lead.waiting.length > 0 && (
         <>
@@ -310,13 +312,14 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
           {!seen && <p className="text-sm text-muted-foreground">Open its log and go to the end first.</p>}
         </>
       )}
+      {starts && account && <Limit account={account} />}
       <Act change={change} shown={shown} off={off} onAct={(was) =>
         void change.send<Task, Ask>(paths.request(r.id) + "/ask-lead", {
           version: was.question.version, accountId: was.lead.id, generation: was.run?.generation ?? 0,
           working: was.working, waiting: was.waiting.map((m) => m.id), reviewed,
         }, {
           say: "The Lead is looking at it", shows: paths.read.task(view.task.id), focus: `phase-${r.phaseId}`,
-        })}>Ask the Lead</Act>
+        })}>{starts && account?.limit ? "Try anyway" : "Ask the Lead"}</Act>
     </div>
   );
 }

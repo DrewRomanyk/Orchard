@@ -473,6 +473,60 @@ test("while Orchard asks a tool, nothing says that its account is not available"
   await expect(page.getByText("Not available.")).toHaveCount(0);
 });
 
+const at = "2026-12-23T23:40:00Z";
+const limited = (account: object, guessed = false) =>
+  Object.assign(account, { available: false, why: "Usage limit reached.", limit: { until: at, guessed } });
+
+test("a start on an account at its usage limit is there under its own name, and is the same start", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [codex] = mock.world.accounts;
+  await orchard.open("tasks/t-logs");
+  const card = page.getByRole("region", { name: "Start Build" });
+  await card.getByRole("radio", { name: /Codex/ }).check();
+  await expect(card.getByRole("button", { name: "Start with Codex" })).toHaveAttribute("aria-disabled", "false");
+
+  // The limit comes while the owner looks, so they first read about it.
+  limited(codex!, true);
+  mock.changed();
+  const anyway = card.getByRole("button", { name: "Try anyway with Codex" });
+  await expect(anyway).toHaveAttribute("aria-disabled", "true");
+  await expect(card.getByText("Codex is at its usage limit, probably until")).toContainText("It named no time, so this is a guess.");
+  await expect(card.getByText("Changed while you were here:")).toBeVisible();
+  await audit(page);
+  await card.getByRole("button", { name: "I read what changed" }).click();
+  await anyway.click();
+  await expect(page.getByText("Codex is working on Build")).toBeAttached();
+  expect(orchard.sent()).toHaveLength(1);
+  expect(orchard.sent()[0]).toMatchObject({ path: "/api/phases/t-logs-build/start", body: { accountId: "acc-codex", generation: 0 } });
+});
+
+test("nothing can be tried on an account that is off for another reason", async ({ page, orchard }) => {
+  const [codex] = orchard.mock.world.accounts;
+  Object.assign(codex!, { available: false, why: "Signed out." });
+  await orchard.open("tasks/t-drafts");
+  const card = page.getByRole("region", { name: "Continue Build" });
+  await expect(card.getByRole("radio", { name: /Codex/ })).toBeDisabled();
+  await expect(card.getByRole("button", { name: "Continue with Codex" })).toHaveAccessibleDescription("This account is not available.");
+  await expect(page.getByRole("button", { name: /Try anyway/ })).toHaveCount(0);
+});
+
+test("a Lead at its usage limit can be asked anyway, chosen, and is no missing tool", async ({ page, orchard }) => {
+  const claude = orchard.mock.world.accounts[1]!;
+  limited(claude);
+  await orchard.open("tasks/t-council");
+  await expect(page.getByText("Claude Code is at its usage limit, probably until")).not.toContainText("guess");
+  await page.getByRole("button", { name: "Try anyway" }).click();
+  await expect(page.getByText("The Lead is looking at it").first()).toBeAttached();
+  expect(orchard.sent()[0]).toMatchObject({ body: { accountId: "acc-claude" } });
+
+  await page.goto(`${orchard.url}#/projects/prj-pack`);
+  await page.getByRole("button", { name: "Change the Lead" }).click();
+  await expect(page.getByRole("radio", { name: /Claude Code/ })).toBeEnabled();
+  await page.goto(`${orchard.url}#/accounts`);
+  await expect(page.getByText("Claude Code is at its usage limit, probably until")).toBeVisible();
+  await audit(page);
+});
+
 test("words written for one wording wait as an old draft for the next", async ({ page, orchard }) => {
   const [request] = orchard.mock.request("req-keep");
   request.options = [];
