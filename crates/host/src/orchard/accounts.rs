@@ -398,7 +398,9 @@ mod tests {
         std::fs::write(open.path().join("agy"), "").unwrap();
         let path = open.path().to_str().unwrap();
         let script = Some((Path::new("/orchard"), Path::new("/scripts")));
-        let tools = Tools::new(path, &open.path().join("orchard/private"), script);
+        let private = open.path().join("orchard/private");
+        std::fs::create_dir_all(&private).unwrap();
+        let tools = Tools::new(path, &private, script);
         tools.ask();
         let why = tools.why_not("antigravity").unwrap();
         assert!(why.contains("without --data"), "{why}");
