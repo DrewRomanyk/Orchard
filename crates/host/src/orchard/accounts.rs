@@ -351,7 +351,7 @@ mod tests {
         let tools = Tools::new("/nowhere", None);
         assert!(tools.ask());
         let missing = shown(&tools, "codex");
-        assert!(missing.why.unwrap().contains("not installed"));
+        assert!(missing.why.unwrap().contains("was not found"));
         assert_eq!(missing.limit, None);
     }
 
