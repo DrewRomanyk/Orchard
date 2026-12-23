@@ -109,6 +109,16 @@ impl DataFolder {
     }
 }
 
+/// Some tools leave these folders open to the commands of their workers, whichever Orchard started
+/// them.
+pub(crate) fn in_temporary(place: &Path) -> bool {
+    let place = place.canonicalize().unwrap_or_else(|_| place.into());
+    let own = env::temp_dir();
+    let all = [Path::new("/tmp"), Path::new("/var/tmp"), &own];
+    let mut all = all.iter().filter_map(|folder| folder.canonicalize().ok());
+    all.any(|folder| place.starts_with(folder))
+}
+
 fn outside_repositories(path: &Path) -> io::Result<()> {
     let path = path.canonicalize()?;
     match path.ancestors().find(|p| p.join(".git").exists()) {
