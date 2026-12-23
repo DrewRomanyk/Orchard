@@ -1,0 +1,535 @@
+//! Bubblewrap, a separate program that builds a place from nothing: only what is named here exists
+//! in it. It needs no rights, but the system must let it make namespaces.
+
+use std::{
+    collections::BTreeSet,
+    env,
+    ffi::OsStr,
+    fs,
+    os::{
+        fd::AsRawFd,
+        unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    },
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+use super::{CheckRoom, Sandbox, filter::filter, leads_elsewhere};
+use crate::{
+    error::{Result, refused},
+    group::spawning,
+};
+
+const SHELL: &str = "/bin/sh";
+
+/// Bubblewrap reads the filter from an open file. The shell opens it and becomes bubblewrap.
+const OPEN_FILTER: &str = r#"filter=$1; shift; exec "$@" 9<"$filter""#;
+/// The same for the leash. When its whole group is asked to stop, bubblewrap must stay until the
+/// inner half has ended by itself. That one listens again.
+const OPEN_FILTER_AND_STAY: &str =
+    r#"trap '' TERM INT HUP; filter=$1; shift; exec "$@" 9<"$filter""#;
+
+/// Programs and libraries. Often links into the first.
+const SYSTEM: [&str; 7] = [
+    "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32",
+];
+/// What programs need to start, of a folder that can also hold keys, logins and other settings.
+const SETTINGS: [&str; 21] = [
+    "/etc/alternatives",
+    "/etc/ca-certificates",
+    "/etc/crypto-policies",
+    "/etc/debian_version",
+    "/etc/group",
+    "/etc/ld.so.cache",
+    "/etc/ld.so.conf",
+    "/etc/ld.so.conf.d",
+    "/etc/localtime",
+    "/etc/mime.types",
+    "/etc/nsswitch.conf",
+    "/etc/os-release",
+    "/etc/passwd",
+    "/etc/pki/ca-trust/extracted",
+    "/etc/pki/tls/certs",
+    "/etc/pki/tls/openssl.cnf",
+    "/etc/protocols",
+    "/etc/services",
+    "/etc/ssl/certs",
+    "/etc/ssl/openssl.cnf",
+    "/etc/timezone",
+];
+/// Settings and data of servers that the owner installed by hand.
+const SERVERS: [&str; 2] = ["/usr/local/etc", "/usr/local/var"];
+const DEVICES: [&str; 5] = [
+    "/dev/null",
+    "/dev/zero",
+    "/dev/full",
+    "/dev/random",
+    "/dev/urandom",
+];
+
+/// What this system allows. Every promise but the one in [`OTHERS_SHOW`] holds in all of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Way {
+    /// As on a real computer.
+    Whole,
+    /// Many containers refuse a process list of its own, so the check sees the container's.
+    TheirList,
+    /// Some also refuse to make the places in memory read-only that hold the folders together, so
+    /// a check could open them again. What it writes there nobody else sees, and it is gone with it.
+    TheirListAndOpenMemory,
+}
+
+const OTHERS_SHOW: &str = "This container does not let a check have a process list of its own. So \
+    this check could read the names and the command lines of all programs in the container, with \
+    any password in them. It could also list the container's network connections, sockets and \
+    mounted folders. It could not stop the programs, connect to them or read their memory, \
+    variables or files. To close this, start the container with --security-opt unmask=ALL, and \
+    where that is not enough also with --security-opt label=disable.";
+
+/// How the room was built that worked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct How {
+    way: Way,
+    written: Written,
+}
+
+/// Builds an empty room with each bubblewrap and starts a program in it, because no setting and no
+/// file says whether that works.
+pub(super) fn try_out(private: &Path) -> Result<Sandbox> {
+    let written = Written::to(private)?;
+    let path = env::var_os("PATH").unwrap_or_default();
+    let all = candidates(&path, private);
+    let Some(first) = all.first() else {
+        return refused(NO_BWRAP);
+    };
+    let mut said = None;
+    for way in [Way::Whole, Way::TheirList, Way::TheirListAndOpenMemory] {
+        for bwrap in &all {
+            let mut command = Command::new(SHELL);
+            command
+                .args(["-c", OPEN_FILTER, "sh"])
+                .args([&written.filter, bwrap])
+                .args(flags())
+                .args(system(way, &written.hosts))
+                .args(ending(way))
+                .args(["--", "/usr/bin/true"])
+                .env_clear()
+                .current_dir("/")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped());
+            let output = spawning(&mut command)?.wait_with_output()?;
+            if output.status.success() {
+                return Ok(Sandbox {
+                    program: bwrap.clone(),
+                    notice: (way != Way::Whole).then_some(OTHERS_SHOW),
+                    private: private.into(),
+                    how: How { way, written },
+                });
+            }
+            said.get_or_insert(output.stderr);
+        }
+    }
+    let said = String::from_utf8_lossy(&said.unwrap_or_default()).into_owned();
+    refused(why(first, &said, &|name| {
+        fs::read_to_string(Path::new("/proc/sys").join(name)).ok()
+    }))
+}
+
+/// The bubblewrap of the system, and every other one on the owner's path that is not in danger.
+fn candidates(path: &OsStr, private: &Path) -> Vec<PathBuf> {
+    let folders = env::split_paths(path).filter(|folder| folder.is_absolute());
+    let mut all: Vec<PathBuf> = Vec::new();
+    for folder in ["/usr/bin".into()].into_iter().chain(folders) {
+        if let Ok(program) = fs::canonicalize(folder.join("bwrap"))
+            && program.is_file()
+            && !all.contains(&program)
+            && !dangers(&program, private).contains(&true)
+        {
+            all.push(program);
+        }
+    }
+    all
+}
+
+/// Whether a worker or a check could have put a program there: into Orchard's own folders, into a
+/// repository, or where anyone may write.
+fn dangers(program: &Path, private: &Path) -> [bool; 3] {
+    let home = env::home_dir().and_then(|home| fs::canonicalize(home).ok());
+    let ours = private.parent().unwrap_or(private);
+    // The home folder itself may be a repository of the owner's settings.
+    let mut above = program.ancestors().skip(1);
+    let project = above.any(|folder| {
+        Some(folder) != home.as_deref() && fs::symlink_metadata(folder.join(".git")).is_ok()
+    });
+    let anyone = program.ancestors().any(|path| {
+        fs::metadata(path).map_or(true, |facts| facts.permissions().mode() & 0o002 != 0)
+    });
+    [program.starts_with(ours), project, anyone]
+}
+
+const NO_BWRAP: &str = "Checks cannot run: Orchard found no bubblewrap, which keeps them away from \
+    your files and the network. Ask an administrator to install it. On Ubuntu and Debian: sudo \
+    apt install bubblewrap. On Fedora: sudo dnf install bubblewrap.";
+
+const NO_PROFILE: &str = "An administrator has to switch on its profile once, which is for \
+    /usr/bin/bwrap only: sudo apt install bubblewrap apparmor-profiles && sudo install -m 644 \
+    /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/ && sudo \
+    apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict";
+
+/// One reason and the next step, for something that was tried and failed. `setting` reads one of
+/// the kernel's.
+fn why(bwrap: &Path, said: &str, setting: &dyn Fn(&str) -> Option<String>) -> String {
+    let is = |name: &str, value: &str| setting(name).is_some_and(|text| text.trim() == value);
+    for (name, value, better) in [
+        ("user/max_user_namespaces", "0", "10000"),
+        ("kernel/unprivileged_userns_clone", "0", "1"),
+    ] {
+        if is(name, value) {
+            let name = name.replace('/', ".");
+            return format!(
+                "Checks cannot run: user namespaces are switched off on this computer, and \
+                 bubblewrap needs them. An administrator can switch them on: echo \
+                 {name}={better} | sudo tee /etc/sysctl.d/60-orchard.conf && sudo sysctl --system"
+            );
+        }
+    }
+    if is("kernel/apparmor_restrict_unprivileged_userns", "1") {
+        return format!(
+            "Checks cannot run: AppArmor does not let {} build a sandbox. {NO_PROFILE}",
+            bwrap.display()
+        );
+    }
+    let said = said.lines().next().unwrap_or("nothing").trim();
+    format!(
+        "Checks cannot run: this system does not let {} build a sandbox. In a container, whoever \
+         starts it has to allow user namespaces. For Docker that is --security-opt \
+         seccomp=unconfined --security-opt apparmor=unconfined. Bubblewrap said: {said}",
+        bwrap.display()
+    )
+}
+
+/// The program that builds the sandbox, and its arguments. With a leash, the program is the first
+/// process of the room, and the kernel ends all others with it.
+pub(super) fn command(
+    room: &CheckRoom,
+    program: &Path,
+    args: &[String],
+    leashed: bool,
+) -> Result<(PathBuf, Vec<String>)> {
+    let Sandbox {
+        program: bwrap,
+        how,
+        ..
+    } = &room.sandbox;
+    let How { way, written } = how;
+    let script = if leashed {
+        OPEN_FILTER_AND_STAY
+    } else {
+        OPEN_FILTER
+    };
+    let mut all: Vec<PathBuf> = ["-c", script, "sh"].map(Into::into).into();
+    all.extend([written.filter.clone(), bwrap.clone()]);
+    all.extend(flags().map(Into::into));
+    if leashed {
+        all.push("--as-pid-1".into());
+    }
+    all.extend(system(*way, &written.hosts));
+    all.extend(room.folders(*way));
+    all.extend(ending(*way).map(Into::into));
+    all.extend(["--chdir".into(), room.copy.clone()]);
+    all.extend(["--".into(), program.into()]);
+    let text = |path: PathBuf| path.into_os_string().into_string();
+    let Ok(mut all) = all
+        .into_iter()
+        .map(text)
+        .collect::<std::result::Result<Vec<_>, _>>()
+    else {
+        return refused("Every path must be plain text");
+    };
+    all.extend_from_slice(args);
+    Ok((SHELL.into(), all))
+}
+
+fn flags() -> impl Iterator<Item = &'static str> {
+    // The first is also part of the second, but there it is skipped where it does not work.
+    "--unshare-user --unshare-all --cap-drop ALL --die-with-parent --new-session --seccomp 9"
+        .split(' ')
+}
+
+/// What is the same for every check.
+fn system(way: Way, hosts: &Path) -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = Vec::new();
+    for folder in SYSTEM {
+        all.extend(match fs::read_link(folder) {
+            Ok(to) => ["--symlink".into(), to, folder.into()],
+            Err(_) => ["--ro-bind-try", folder, folder].map(Into::into),
+        });
+    }
+    all.extend(["--ro-bind".into(), hosts.into(), "/etc/hosts".into()]);
+    let mut add = |words: &[&str]| all.extend(words.iter().map(PathBuf::from));
+    for path in SETTINGS {
+        add(&["--ro-bind-try", path, path]);
+    }
+    match way {
+        Way::Whole => add(&["--proc", "/proc", "--remount-ro", "/proc"]),
+        _ => add(&["--ro-bind", "/proc", "/proc"]),
+    }
+    // No terminals: one of them may be where the owner types a password.
+    add(&["--tmpfs", "/dev"]);
+    for device in DEVICES {
+        add(&["--dev-bind", device, device]);
+    }
+    for (name, to) in [
+        ("fd", ""),
+        ("stdin", "/0"),
+        ("stdout", "/1"),
+        ("stderr", "/2"),
+    ] {
+        let to = format!("/proc/self/fd{to}");
+        add(&["--symlink", &to, &format!("/dev/{name}")]);
+    }
+    add(closed(way));
+    add(&["/dev"]);
+    all
+}
+
+/// How to close a folder in memory once it is filled.
+fn closed(way: Way) -> &'static [&'static str] {
+    match way {
+        Way::TheirListAndOpenMemory => &["--chmod", "0555"],
+        _ => &["--remount-ro"],
+    }
+}
+
+/// Comes last, when everything has its place.
+fn ending(way: Way) -> impl Iterator<Item = &'static str> {
+    closed(way).iter().copied().chain(["/"])
+}
+
+/// Which files and folders the room was made of. The inner half looks again once they are in place,
+/// because something could have put a link there in between.
+pub(super) fn facts(room: &CheckRoom) -> Result<Vec<String>> {
+    let shown = room.shown().into_iter();
+    let ids: Result<Vec<_>> = shown.map(|(_, path)| Ok((path, at(path)?))).collect();
+    let text = serde_json::to_string(&ids?);
+    text.map(|text| vec![text])
+        .or_else(|_| refused("Every path must be plain text"))
+}
+
+/// What is really at this path, with no link on the way. Holds it while it asks for its place, so
+/// that both answers are about the same thing.
+fn at(path: &Path) -> Result<Id> {
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH)
+        .open(path)?;
+    let place = fs::read_link(format!("/proc/self/fd/{}", held.as_raw_fd()))?;
+    if place != path {
+        return leads_elsewhere(path);
+    }
+    Ok(id(&held.metadata()?))
+}
+
+/// The disk and the number on it.
+pub(crate) type Id = (u64, u64);
+
+pub(crate) fn id(facts: &fs::Metadata) -> Id {
+    (facts.dev(), facts.ino())
+}
+
+/// What a room is made of besides the system's own files. They lie beside Orchard's, where no check
+/// can change them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Written {
+    filter: PathBuf,
+    /// The owner's own list can name servers of a company.
+    hosts: PathBuf,
+}
+
+const HOSTS: &str = "127.0.0.1 localhost\n::1 localhost\n";
+
+impl Written {
+    fn to(private: &Path) -> Result<Self> {
+        let Some(filter) = filter() else {
+            return refused("Checks cannot run: Orchard does not know this kind of processor yet.");
+        };
+        let write = |name: &str, content: &[u8]| -> Result<PathBuf> {
+            let path = private.join(name);
+            if fs::read(&path).ok().as_deref() != Some(content) {
+                let new = path.with_extension(crate::git::unique());
+                fs::write(&new, content)?;
+                fs::rename(new, &path)?;
+            }
+            Ok(path)
+        };
+        Ok(Self {
+            filter: write("check-filter", &filter)?,
+            hosts: write("check-hosts", HOSTS.as_bytes())?,
+        })
+    }
+}
+
+impl CheckRoom {
+    /// The files and folders of this room, from the outside in, so that none covers one inside it.
+    /// The check's own come after what it may read.
+    fn shown(&self) -> Vec<(&'static str, &Path)> {
+        let own: BTreeSet<&Path> = [&self.copy, &self.scratch, &self.output]
+            .map(PathBuf::as_path)
+            .into();
+        let readable: BTreeSet<&Path> = self.readable.iter().map(PathBuf::as_path).collect();
+        readable
+            .into_iter()
+            .filter(|path| !path.starts_with(&self.sandbox.private))
+            .map(|path| ("--ro-bind", path))
+            .chain(own.into_iter().map(|path| ("--bind", path)))
+            .collect()
+    }
+
+    fn folders(&self, way: Way) -> Vec<PathBuf> {
+        let private = &self.sandbox.private;
+        let shown = self.shown();
+        let mut all: Vec<PathBuf> = Vec::new();
+        let mut empty: Vec<PathBuf> = Vec::new();
+        // Closed although the folder around them is part of the system.
+        let servers = SERVERS.map(PathBuf::from).into_iter();
+        let closed = servers.chain(env::home_dir());
+        let closed = closed.chain(env::var_os("CARGO_HOME").map(Into::into));
+        for closed in closed.filter_map(|path| fs::canonicalize(path).ok()) {
+            if closed.starts_with("/usr") && closed.is_dir() {
+                all.extend(["--perms", "0111", "--tmpfs"].map(Into::into));
+                all.push(closed.clone());
+                empty.push(closed);
+            }
+        }
+        // Tools look up every folder on the way to a file. They can enter these and list nothing.
+        let above: BTreeSet<&Path> = shown
+            .iter()
+            .flat_map(|(_, p)| p.ancestors().skip(1))
+            .collect();
+        for path in above.into_iter().skip(1).filter(|p| !p.starts_with("/usr")) {
+            all.extend(["--perms", "0111", "--dir"].map(Into::into));
+            all.push(path.into());
+        }
+        for (how, path) in &shown {
+            all.extend([PathBuf::from(how), path.into(), path.into()]);
+        }
+        if shown.iter().any(|(_, path)| private.starts_with(path)) || private.starts_with("/usr") {
+            all.extend(["--perms", "0000", "--tmpfs"].map(Into::into));
+            all.push(private.clone());
+            empty.push(private.clone());
+        }
+        if way != Way::TheirListAndOpenMemory {
+            let empty = empty.into_iter();
+            all.extend(empty.flat_map(|path| ["--remount-ro".into(), path]));
+        }
+        all
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reason(settings: &[(&str, &str)]) -> String {
+        why(Path::new("/some/bwrap"), "bwrap: No\nmore", &|name| {
+            let found = settings.iter().find(|(known, _)| *known == name)?;
+            Some(format!("{}\n", found.1))
+        })
+    }
+
+    /// Never by its name alone: a check could not be trusted to a program that a worker wrote.
+    #[test]
+    fn a_planted_bubblewrap_is_not_used() {
+        let place = tempfile::tempdir().unwrap();
+        let place = place.path().canonicalize().unwrap();
+        let orchard = place.join("orchard");
+        for folder in ["orchard/private", "orchard/work", "project/deep", "open"] {
+            fs::create_dir_all(place.join(folder)).unwrap();
+        }
+        // Whatever it leads to.
+        std::os::unix::fs::symlink("nowhere", place.join("project/.git")).unwrap();
+        // Temporary folders are often open to everyone themselves.
+        let open = dangers(&place.join("orchard"), Path::new("/x/y"))[2];
+        fs::set_permissions(place.join("open"), fs::Permissions::from_mode(0o777)).unwrap();
+        let mut path = std::ffi::OsString::from("work:.:");
+        for (folder, danger) in [
+            ("orchard/work", [true, false, open]),
+            ("project/deep", [false, true, open]),
+            ("open", [false, false, true]),
+        ] {
+            let program = place.join(folder).join("bwrap");
+            fs::copy("/usr/bin/true", &program).unwrap();
+            assert_eq!(dangers(&program, &orchard.join("private")), danger);
+            path.push(place.join(folder));
+            path.push(":");
+        }
+        let all = candidates(&path, &orchard.join("private"));
+        assert_eq!(all, [fs::canonicalize("/usr/bin/bwrap").unwrap()]);
+    }
+
+    #[test]
+    fn each_cause_has_its_own_next_step() {
+        let ubuntu = ("kernel/apparmor_restrict_unprivileged_userns", "1");
+        let none = ("user/max_user_namespaces", "0");
+        let debian = ("kernel/unprivileged_userns_clone", "0");
+        for (settings, step) in [
+            (vec![ubuntu], "sudo apparmor_parser -r"),
+            (vec![none, ubuntu], "user.max_user_namespaces=10000"),
+            (vec![debian], "kernel.unprivileged_userns_clone=1"),
+            (vec![], "/some/bwrap build a sandbox. In a container"),
+            (vec![(ubuntu.0, "0")], "Bubblewrap said: bwrap: No"),
+        ] {
+            let said = reason(&settings);
+            assert!(said.starts_with("Checks cannot run: "), "{said}");
+            assert!(said.contains(step), "{settings:?}: {said}");
+            assert!(!said.contains('\n'), "{said}");
+        }
+    }
+
+    /// The script that a person runs on a real computer has to try the same room.
+    #[test]
+    fn the_script_for_a_real_computer_builds_the_same_room() {
+        let script = include_str!("../../../../scripts/try-linux-sandbox.sh");
+        let words: Vec<&str> = script
+            .split(|c: char| c.is_whitespace() || c == '"')
+            .collect();
+        let same = SYSTEM.iter().chain(&SETTINGS).chain(&SERVERS);
+        let same = same.chain(&DEVICES).copied();
+        for word in same.chain(flags().filter(|word| *word != "9")) {
+            assert!(words.contains(&word), "{word} is missing");
+        }
+        let paths =
+            |word: &&&str| word.starts_with("/etc/") && !word.ends_with("bwrap-userns-restrict");
+        let all: BTreeSet<_> = words.iter().filter(paths).collect();
+        // One more: the list of hosts that Orchard writes.
+        assert_eq!(all.len(), SETTINGS.len() + 1, "{all:?}");
+        let made = system(Way::Whole, Path::new("/hosts"));
+        let made: Vec<_> = made
+            .windows(3)
+            .filter(|words| words[0] == Path::new("--symlink") && words[2].starts_with("/dev"))
+            .map(|words| words[2].to_str().unwrap())
+            .collect();
+        let links = script.lines().find(|line| line.starts_with("LINKS = "));
+        let links = links.unwrap().split('"');
+        let links: Vec<_> = links.filter(|word| word.starts_with("/dev/")).collect();
+        assert_eq!(links, made);
+        // The part that makes the filter, without the rest.
+        let from = script.find("arch, keyctl").unwrap();
+        let to = script.find("SYSTEM = ").unwrap();
+        let code = format!(
+            "import os, struct, sys\n{}print(filter.hex())",
+            &script[from..to]
+        );
+        let output = Command::new("/usr/bin/python3")
+            .args(["-I", "-c", &code])
+            .output();
+        let theirs = String::from_utf8(output.unwrap().stdout).unwrap();
+        let ours: String = filter()
+            .unwrap()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(theirs.trim(), ours);
+    }
+}

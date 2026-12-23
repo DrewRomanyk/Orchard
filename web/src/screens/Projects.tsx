@@ -73,11 +73,15 @@ export function ProjectPage({ id }: { id: string }) {
                 ) : "None. Results will have no checks to back them up."],
               ]} />
             </section>
-            {/* A choice comes once the Host can let them in (issue 4). Until then this says what its runner does. */}
+            {/* A choice comes once the Host can let them in (issue 4). Until then this says what its runner does, as in crates/runner/README.md. */}
             <section aria-labelledby="own">
               <h2 id="own">Your own tools</h2>
-              <p>Left out. Agents get what Orchard and the project bring, not the skills and MCP servers you use in the terminal.</p>
-              <p className="quiet">Two exceptions: Codex still reads your own AGENTS.md, and Antigravity your own rules and skills.</p>
+              <p>Agents get Orchard’s tools and skills, not the skills and MCP servers you use in the terminal. What each still takes from you:</p>
+              <Facts rows={[
+                ["Claude Code", "Only settings that an organization manages. It does not load your own CLAUDE.md."],
+                ["Codex", "Your own AGENTS.md."],
+                ["Antigravity", "Your own rules and skills. It cannot leave out plugins, hooks, settings that allow actions, or MCP servers that are turned on, so Orchard does not start it while you have any there."],
+              ]} />
             </section>
             <FeedbackArea project={id} />
           </div>

@@ -46,6 +46,8 @@ test("every theme can be read as well as Orchard's own", () => {
         for (const front of MARKS) check(front, back, 3);
       }
       for (const front of ["foreground", "muted-foreground", "primary"]) check(front, "accent", 4.5);
+      // The edge of a button one points at.
+      check("input", "accent", 3);
       check("primary-foreground", "primary", 4.5);
       check("foreground", "border", 4.5);
       check("border", "background", 1.3);
