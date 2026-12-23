@@ -92,12 +92,12 @@ export type AskLead = {
   reviewed: boolean,
 };
 
+export type Attached = "bundle" | "pack";
+
 export type Budget = "not_set" | "no_limit" | "left" | "spent";
 
 /** The two amounts an owner can choose in the MVP. */
 export type BudgetChoice = "not_set" | "no_limit";
-
-export type Attached = "bundle" | "pack";
 
 /** A private folder that the owner attached when they started Orchard. */
 export type Bundle = {
@@ -577,6 +577,14 @@ export type Refusal = {
   message: string,
 };
 
+/** A folder that the owner gave, of which nothing counts. */
+export type Refused = {
+  what: Attached,
+  folder: string,
+  /** One sentence or two that say what to do. */
+  why: string,
+};
+
 export type Reopen = {
   requestId: string,
   /** The accepted result being reopened. */
@@ -589,14 +597,6 @@ export type Reopen = {
   closes: Array<SeenRequest>,
   saves: Array<SeenSave>,
   note: string,
-};
-
-/** A folder that the owner gave, of which nothing counts. */
-export type Refused = {
-  what: Attached,
-  folder: string,
-  /** One sentence or two that say what to do. */
-  why: string,
 };
 
 /** Where a folder's branches really are. A `.git` file or link can name any repository. */

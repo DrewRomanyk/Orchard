@@ -405,7 +405,7 @@ impl OwnerDesk for Orchard {
         let orchard = self.clone();
         let (alone, bundles) = blocking(move || orchard.attached()).await?;
         // By its place, because any pack can call itself anything.
-        let from = |pack: &packs::Pack| match pack.folder.parent() == own.folder.parent() {
+        let from = |pack: &orchard_packs::Pack| match pack.folder.parent() == own.folder.parent() {
             true => PackFrom::Orchard,
             false => PackFrom::Folder,
         };

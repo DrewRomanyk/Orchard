@@ -28,6 +28,8 @@ use std::{
 
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 
+use files::MISSING;
+
 /// Why a folder was refused, for the person who wrote it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Invalid {

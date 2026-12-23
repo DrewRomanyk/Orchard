@@ -1,0 +1,12 @@
+[
+  {
+    "folder": "/Users/drew/unfinished",
+    "what": "bundle",
+    "why": "bundle.json is missing. Give the folder that holds it."
+  },
+  {
+    "folder": "/Users/drew/unfinished",
+    "what": "pack",
+    "why": "bundle.json is missing. Give the folder that holds it."
+  }
+]
