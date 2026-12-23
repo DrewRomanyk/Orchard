@@ -8,10 +8,10 @@ use serde_json::Value;
 
 use crate::{
     Checked, Extension, FORMAT, Invalid, Loaded, Pack, RunnerPlugin, check_format, check_line,
-    check_list, check_name, check_version, ensure,
+    check_list, check_name, check_version, distinct, ensure,
     extension::{check_command, check_kind, command},
     files::{Folder, MISSING},
-    not_null, object,
+    named, not_null, object, quote, sentence, unfit, unopened,
 };
 
 const MANIFEST: &str = "bundle.json";
@@ -166,7 +166,7 @@ struct Token {
 /// two bundles.
 pub fn load_bundles(folders: &[PathBuf], taken: &[Pack]) -> Loaded<Bundle> {
     let (mut ready, mut refused) = (Vec::<Bundle>::new(), Vec::new());
-    for folder in folders {
+    for folder in &distinct(folders) {
         let found = load_bundle(folder).and_then(|new| {
             let refuse = |why| Err(invalid(&new.folder, why));
             if ready.iter().any(|old| old.name == new.name) {
@@ -197,13 +197,7 @@ pub fn load_bundles(folders: &[PathBuf], taken: &[Pack]) -> Loaded<Bundle> {
 
 /// Refused with one sentence, which names the file inside the bundle.
 pub fn load_bundle(folder: &Path) -> Result<Bundle, Invalid> {
-    let opened = Folder::open(folder).map_err(|error| {
-        let why = match &*error.why {
-            MISSING => "There is no such folder.".into(),
-            why => format!("The folder cannot be opened: {why}."),
-        };
-        invalid(folder, why)
-    })?;
+    let opened = Folder::open(folder).map_err(|error| unopened(folder, &error.why))?;
     read_bundle(&opened).map_err(|why| invalid(opened.path(), why))
 }
 
@@ -229,7 +223,7 @@ fn read_bundle(folder: &Folder) -> Result<Bundle, String> {
         let path = format!("{at}/extension.json");
         look_at_format(folder, &path)?;
         let extension = folder.inside(&at).and_then(Extension::read);
-        let extension = extension.map_err(|error| sentence(folder, &error))?;
+        let extension = extension.map_err(|error| sentence(folder.path(), &error))?;
         same_as_folder(&path, &extension.name, name)?;
         later.push(Later {
             part: Part::Extension,
@@ -243,7 +237,8 @@ fn read_bundle(folder: &Folder) -> Result<Bundle, String> {
         let known = |id: &&String| !kind.fields.iter().any(|field| field.id == **id);
         if let Some(missing) = kind.card.iter().find(known) {
             return Err(format!(
-                "{path} puts '{missing}' on the card, which is not one of its fields."
+                "{path} puts {} on the card, which is not one of its fields.",
+                quote(missing, "")
             ));
         }
         later.push(Later {
@@ -261,7 +256,7 @@ fn read_bundle(folder: &Folder) -> Result<Bundle, String> {
         let path = format!("{at}/runner.json");
         look_at_format(folder, &path)?;
         let runner = folder.inside(&at).and_then(RunnerPlugin::read);
-        let runner = runner.map_err(|error| sentence(folder, &error))?;
+        let runner = runner.map_err(|error| sentence(folder.path(), &error))?;
         same_as_folder(&path, &runner.name, name)?;
         later.push(Later {
             part: Part::Runner,
@@ -284,7 +279,7 @@ fn read_pack(folder: &Folder, bundle: &BundleFile, name: &str) -> Result<Pack, S
     let path = format!("{at}/pack.json");
     look_at_format(folder, &path)?;
     let pack = folder.inside(&at).and_then(|inside| Pack::read(&inside));
-    let pack = pack.map_err(|error| sentence(folder, &error))?;
+    let pack = pack.map_err(|error| sentence(folder.path(), &error))?;
     same_as_folder(&path, &pack.name, name)?;
     let mut skills = pack.skills.iter().map(|skill| &*skill.name);
     if let Some(taken) = skills.find(|skill| OWN_SKILLS.contains(skill)) {
@@ -317,8 +312,8 @@ fn read_connector(
             ensure(
                 own && bundle.kinds.iter().any(|listed| listed == kind),
                 || {
-                    let kind = &reads.kind;
-                    format!("{path} reads '{kind}', which this bundle does not list.")
+                    let kind = quote(&reads.kind, "/");
+                    format!("{path} reads {kind}, which this bundle does not list.")
                 },
             )?;
         }
@@ -332,7 +327,7 @@ fn read_connector(
     }
     let inside = folder.inside(&at);
     let found = inside.and_then(|inside| command(&inside, &file.command));
-    found.map_err(|error| sentence(folder, &error))?;
+    found.map_err(|error| sentence(folder.path(), &error))?;
     Ok(Later {
         part: Part::Connector,
         name: file.name,
@@ -345,7 +340,7 @@ fn look_at_format(folder: &Folder, path: &str) -> Checked {
     let text = folder.text(path).map_err(|error| match &*error.why {
         // A folder above it may be what is missing, but this is the file to add.
         MISSING => format!("{path} is missing."),
-        _ => sentence(folder, &error),
+        _ => sentence(folder.path(), &error),
     })?;
     let found: Value = object(&text).map_err(|why| unfit(path, &why))?;
     let format = found["format"].as_u64().unwrap_or(0);
@@ -365,35 +360,15 @@ fn manifest<T: DeserializeOwned>(
     look_at_format(folder, path)?;
     let text = folder
         .text(path)
-        .map_err(|error| sentence(folder, &error))?;
+        .map_err(|error| sentence(folder.path(), &error))?;
     let read = object(&text).and_then(|file| check(&file).map(|()| file));
     read.map_err(|why| unfit(path, &why))
 }
 
-fn sentence(folder: &Folder, error: &Invalid) -> String {
-    let path = error.path.strip_prefix(folder.path());
-    let path = path.unwrap_or(&error.path).display().to_string();
-    match &*error.why {
-        MISSING => format!("{path} is missing."),
-        why => unfit(&path, why),
-    }
-}
-
-/// An unknown field is the one mistake that may be no mistake.
-fn unfit(path: &str, why: &str) -> String {
-    let field = why.strip_prefix("unknown field `");
-    match field.and_then(|rest| rest.split_once('`')) {
-        Some((field, _)) => format!(
-            "{path} has the field '{field}', which this Orchard does not know. It is a mistake, \
-             or the bundle needs a newer Orchard."
-        ),
-        None => format!("{path} does not fit: {}.", why.trim_end_matches('.')),
-    }
-}
-
 fn same_as_folder(path: &str, name: &str, folder: &str) -> Checked {
     ensure(name == folder, || {
-        format!("{path} is named '{name}' in a folder named '{folder}'.")
+        let name = quote(name, "");
+        format!("{path} is named {name} in a folder named '{folder}'.")
     })
 }
 
@@ -428,7 +403,7 @@ fn check_described(file: &KindFile) -> Checked {
     check_line("name", &file.name, 40)?;
     check_line("description", &file.description, 1024)?;
     ensure(ICONS.split(' ').any(|icon| icon == file.icon), || {
-        format!("Orchard has no icon '{}'", file.icon)
+        format!("Orchard has no icon{}", named(&file.icon, ""))
     })?;
     if let Some(stages) = &file.stages {
         check_lines("stages", stages, 2..=8, 30)?;
@@ -508,21 +483,21 @@ fn check_connector(file: &ConnectorFile) -> Checked {
     check_size("reads", file.reads.len(), &(1..=16))?;
     for reads in &file.reads {
         // Whether a kind with a slash is there is checked against the bundle.
-        let named = reads.kind.contains('/') || OWN_KINDS.contains(&&*reads.kind);
-        ensure(named, || {
+        let known = reads.kind.contains('/') || OWN_KINDS.contains(&&*reads.kind);
+        ensure(known, || {
             let own = OWN_KINDS.join(", ");
             format!(
-                "kind '{}' is not one of {own} or written bundle/kind",
-                reads.kind
+                "the kind{} must be one of {own} or written bundle/kind",
+                named(&reads.kind, "")
             )
         })?;
         check_lines("links", &reads.links, 1..=8, 200)?;
         for link in &reads.links {
             ensure(is_start_of_links(link), || {
                 // Without the link, which may hold a password.
-                let kind = &reads.kind;
+                let kind = quote(&reads.kind, "/");
                 format!(
-                    "a link of '{kind}' must be https://, a plain host and folders, and end with /"
+                    "a link of {kind} must be https://, a plain host and folders, and end with /"
                 )
             })?;
         }

@@ -43,4 +43,4 @@ Decide first what is observed and what one report means. Report what you saw, ne
 
 ## Show that it works
 
-Load it with the tests in crates/packs. For an extension, try the real case, nothing to report, a missing program, a crash halfway and a hang. Then run the repository's full check.
+Load it with the tests in crates/packs. For an extension, try the real case, nothing to report, a missing program, a crash halfway and a hang. Then run the checks that the repository asks for.

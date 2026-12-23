@@ -1,11 +1,18 @@
 // Written from crates/host/src/types.rs. Do not edit it here. The top of crates/host/src/types/page.rs
 // says how to write it again.
 
+/** What the Host refuses is longer than this, by `length`. Say it before the tap. */
+export const LONGEST_TITLE = 200;
+export const LONGEST_DESIGN = 100000;
+
 export type Account = {
   id: string,
   name: string,
   kind: AccountKind,
-  /** False with `why` when the tool is missing or signed out. */
+  /**
+   * False with `why` when the tool is missing, signed out or at its usage limit. The
+   * Host still takes a start at a limit if the owner taps it. No Lead starts by itself.
+   */
   available: boolean,
   /** Plain words shown before Start: what it can reach and who pays. */
   reach: string,
@@ -15,6 +22,8 @@ export type Account = {
   /** "ask" means this account never starts by itself, not even as a Lead. */
   starts: Starts,
   why?: string,
+  /** Present if only its usage limit is in the way, so the owner may try anyway. */
+  limit?: UsageLimit,
 };
 
 export type AccountKind = "stand_in" | "codex" | "antigravity" | "claude";
@@ -99,10 +108,7 @@ export type Budget = "not_set" | "no_limit" | "left" | "spent";
 /** The two amounts an owner can choose in the MVP. */
 export type BudgetChoice = "not_set" | "no_limit";
 
-/**
- * A private folder that the owner attached when they started Orchard. It fits as a whole or
- * nothing of it counts.
- */
+/** A private folder that the owner attached when they started Orchard. */
 export type Bundle = {
   /** Absolute real path. */
   folder: string,
@@ -110,17 +116,21 @@ export type Bundle = {
   packs: Array<string>,
   /** Listed, but Orchard does nothing with them yet. Say so, or somebody waits for them. */
   later: Array<BundlePart>,
-  name?: string,
-  version?: string,
-  description?: string,
-  /** Why nothing of it counts, in one sentence that says what to do. Then there is no name. */
-  refused?: string,
+  name: string,
+  version: string,
+  description: string,
 };
 
 export type BundlePart = {
   part: PartKind,
   name: string,
   description: string,
+};
+
+export type Bundles = {
+  /** These come first, because something is to be done about them. */
+  refused: Array<Refused>,
+  attached: Array<Bundle>,
 };
 
 /** All of it replaces what was there. */
@@ -131,6 +141,16 @@ export type ChangeInitiative = {
   goal: string,
   reachedWhen: string,
   wantedBy?: string,
+};
+
+export type ChangeProject = {
+  requestId: string,
+  name: string,
+  base: string,
+  /** Tasks whose design was approved before keep the checks they have. */
+  checks: Array<CheckCommand>,
+  /** The settings on screen before the change. */
+  was: SettingsShown,
 };
 
 export type Changed = {
@@ -157,6 +177,8 @@ export type Check = {
   commit: string,
   /** Goes up every time it runs on this commit. */
   attempt: number,
+  /** Since when it runs. Absent for one that waits or has ended. */
+  startedAt?: string,
   /** The end of its output, bounded. Inert text from the worker's own code. */
   output?: string,
 };
@@ -165,6 +187,11 @@ export type CheckCommand = {
   name: string,
   /** Program and arguments. Never a shell string. */
   command: Array<string>,
+  /**
+   * It may use this computer's own network. Then it can reach every program that listens
+   * there. If it listens on all addresses itself, other computers can reach it on a Mac.
+   */
+  loopback?: boolean,
 };
 
 export type CheckState = "waiting" | "running" | "pass" | "fail" | "cancelled" | "skipped" | "unknown";
@@ -332,6 +359,8 @@ export type FileChange = {
   /** Unified diff. Absent when the file is binary or too large. */
   patch?: string,
 };
+
+export type FolderKind = "bundle" | "pack";
 
 export type HelpKind = "clarification" | "decision" | "permission" | "dependency" | "environment" | "failure";
 
@@ -592,6 +621,13 @@ export type Note = {
   outdates?: string,
 };
 
+export type OlderChecks = {
+  taskId: string,
+  title: string,
+  /** These count for the task, and not `Project.checks`. */
+  checks: Array<CheckCommand>,
+};
+
 export type OpenInitiative = {
   requestId: string,
   version: number,
@@ -608,12 +644,18 @@ export type Original = {
 };
 
 export type Pack = {
+  from: PackFrom,
+  /** Absolute real path. */
+  folder: string,
   name: string,
   version: string,
   description: string,
   skills: Array<Skill>,
   workflows: Array<Workflow>,
 };
+
+/** Whose words a pack is made of. `folder` is one that the owner gave with `--packs`. */
+export type PackFrom = "orchard" | "bundle" | "folder";
 
 export type PartKind = "extension" | "kind" | "connector" | "runner";
 
@@ -725,6 +767,11 @@ export type Project = {
   openTasks: number,
   /** Absent means every question goes to the owner. */
   lead?: Lead,
+  /**
+   * Tasks under way that keep the checks from their first approval, because the
+   * project's changed since. Absent if there are none.
+   */
+  olderChecks?: Array<OlderChecks>,
 };
 
 export type Publication = {
@@ -738,6 +785,23 @@ export type Publication = {
 export type Refusal = {
   error: Problem,
   message: string,
+};
+
+/** A folder that the owner gave, of which nothing counts. */
+export type Refused = {
+  what: FolderKind,
+  folder: string,
+  /** One sentence or two that say what to do. */
+  why: string,
+};
+
+/** Lets the project's present checks count for a task that keeps older ones. */
+export type RenewChecks = {
+  requestId: string,
+  /** `Project.checks` as on screen. */
+  checks: Array<CheckCommand>,
+  /** `OlderChecks.checks` as on screen. */
+  was: Array<CheckCommand>,
 };
 
 export type Reopen = {
@@ -921,6 +985,12 @@ export type SetPlan = {
   waits: Array<NewWait>,
 };
 
+export type SettingsShown = {
+  name: string,
+  base: string,
+  checks: Array<CheckCommand>,
+};
+
 /** Not a tap, so it has no `requestId`. */
 export type SignIn = {
   code: string,
@@ -929,6 +999,12 @@ export type SignIn = {
 export type Skill = {
   name: string,
   description: string,
+};
+
+/** Apart from `Pack`, which every new task reads. The texts of a large pack are megabytes. */
+export type SkillText = {
+  /** The whole `SKILL.md`, as an agent gets it. */
+  text: string,
 };
 
 export type Start = {
@@ -954,6 +1030,20 @@ export type StepKind = "designing" | "phase" | "merging";
 export type Stop = {
   requestId: string,
   generation: number,
+};
+
+/** Stops this one check. The project's others go on. The owner can run it again later. */
+export type StopCheck = {
+  requestId: string,
+  /** The save it runs on. */
+  commit: string,
+  name: string,
+  attempt: number,
+};
+
+export type StopTrial = {
+  requestId: string,
+  trialId: string,
 };
 
 export type Take = {
@@ -1030,6 +1120,34 @@ export type TaskSummary = {
   initiativeId?: string,
 };
 
+/** A command that the owner tried before making it a check. Orchard forgets it when it stops. */
+export type Trial = {
+  id: string,
+  check: CheckCommand,
+  /** The branch it ran on, and below its newest commit once that is known. */
+  base: string,
+  state: CheckState,
+  commit?: string,
+  output?: string,
+};
+
+/** Not a change, so a repeat after a restart of Orchard runs it again. */
+export type TryCheck = {
+  requestId: string,
+  check: CheckCommand,
+  /** The branch to try it on, which can be one that is not saved yet. */
+  base: string,
+  /** The newest trial on screen. Absent if there is none. */
+  newest?: string,
+};
+
+export type UsageLimit = {
+  /** When it probably resets. */
+  until: string,
+  /** The tool named no time, so this is an hour after the run that hit it. */
+  guessed: boolean,
+};
+
 export type Verdict = "accept" | "send_back";
 
 export type Wait = {
@@ -1044,6 +1162,12 @@ export type Wait = {
    * stricter one that the Lead put in place of one of the owner's.
    */
   byOwner: boolean,
+  /**
+   * Somebody said that the other task is merged, such as the owner after a squash, and
+   * Orchard does not see its commit in the base branch. A worker that starts now may not get
+   * that code, so say it beside Start.
+   */
+  notInBase: boolean,
   /** The name of the phase, if `step` is one. */
   phase?: string,
   /** Absent once the point is reached or the task is finished. */
