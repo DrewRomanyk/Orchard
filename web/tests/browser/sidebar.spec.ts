@@ -176,6 +176,12 @@ test("the way to a new project comes into sight below many others", async ({ pag
   await expect(link).not.toBeInViewport();
   await page.goto(`${orchard.url}#/projects/new`);
   await expect(link).toBeInViewport({ ratio: 1 });
+  // Also when one comes back to it from a page that has no row there.
+  await page.goto(`${orchard.url}#/settings`);
+  await page.locator("[data-slot=projects]").evaluate((list) => (list.scrollTop = 0));
+  await expect(link).not.toBeInViewport();
+  await page.goto(`${orchard.url}#/projects/new`);
+  await expect(link).toBeInViewport({ ratio: 1 });
 });
 
 test("the key for a new task does nothing behind something that covers the page", async ({ page, orchard }) => {
