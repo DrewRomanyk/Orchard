@@ -1802,7 +1802,7 @@ async fn an_approval_ends_when_somebody_else_is_signed_in() -> Result<()> {
         let said = start.await?.unwrap_err();
         assert_eq!(said, Refusal::Handoff(Blocked::AskOwner));
         let starts = desk.plan(&task).await?.starts.unwrap();
-        let why = "somebody else is signed in to its tool now";
+        let why = "its tool does not say that the same person is signed in";
         assert_eq!(
             starts.says,
             format!("It does not start by itself any more, because {why}.")
@@ -1811,6 +1811,66 @@ async fn an_approval_ends_when_somebody_else_is_signed_in() -> Result<()> {
         done(desk.by_itself(&task, &[0]).await?);
     }
     assert_eq!(desk.start_approved().await?.len(), 1);
+    Ok(())
+}
+
+/// Claude Code can say who is signed in. Without that nobody knows for whom the owner approved it.
+#[tokio::test]
+async fn nothing_is_approved_beforehand_on_a_tool_that_should_name_somebody() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let task = desk.ready("Alarms").await?;
+    done(desk.by_itself(&task, &[0]).await?);
+    sqlx::query("UPDATE accounts SET kind='claude'")
+        .execute(&desk.raw)
+        .await?;
+    let nobody = desk.by_itself_as(&task, &[0], None).await?;
+    assert_eq!(nobody, Tapped::Refused(Refusal::NobodyNamed));
+
+    // Nor does one start that says nobody.
+    sqlx::query("UPDATE beforehand SET signed_in=NULL")
+        .execute(&desk.raw)
+        .await?;
+    let phase = desk.phases(&task).await?.remove(0).0;
+    for who in [None, Some("drew")] {
+        let start = store.start_approved("home", &phase, "base", order(), who);
+        let said = start.await?.unwrap_err();
+        assert_eq!(said, Refusal::Handoff(Blocked::AskOwner));
+    }
+    assert!(store.to_start("home").await?.is_empty());
+    Ok(())
+}
+
+/// The page shows nothing about an approval any more once all of it has started. A tap from before
+/// it is old all the same.
+#[tokio::test]
+async fn a_late_approval_does_not_count_once_the_newer_one_has_started() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    for taken_back in [true, false] {
+        let task = desk.ready("Alarms").await?;
+        let first = desk.plan(&task).await?.starts_shown;
+        assert_eq!(first, StartsShown::default());
+        let number = done(desk.by_itself(&task, &[0]).await?);
+        let held = desk.plan(&task).await?.starts_shown;
+        if taken_back {
+            done(store.ask_first(tap(), &task, number).await?);
+        }
+        let phase = desk.phases(&task).await?.remove(0).0;
+        let start = store.start(tap(), &phase, "base", &[], &[], order());
+        done(start.await?);
+        let now = desk.plan(&task).await?;
+        assert_eq!(now.starts, None, "nothing is left to say");
+        let holds = !taken_back;
+        assert_eq!(now.starts_shown, StartsShown { number, holds });
+
+        let old = [Some(first), taken_back.then_some(held)];
+        for before in old.into_iter().flatten() {
+            let late = desk.by_itself_after(&task, &[1], before).await?;
+            assert_eq!(late, Tapped::Refused(Refusal::Outdated), "{before:?}");
+        }
+        done(desk.by_itself(&task, &[1]).await?);
+    }
     Ok(())
 }
 

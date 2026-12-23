@@ -12,7 +12,7 @@ use sqlx::{Error, Result, Row, SqliteConnection};
 
 use crate::{
     Store,
-    beforehand::{self, Beforehand, StartsView},
+    beforehand::{self, Beforehand, StartsShown, StartsView},
     leads::may_act,
     values::{json, point_name, point_named, step_name, step_named},
     workers::Worker,
@@ -38,6 +38,8 @@ pub struct PlanView {
     pub waited_for_by: Vec<String>,
     /// What the owner approved to start by itself, as long as something of it did not start.
     pub starts: Option<StartsView>,
+    /// The newest such approval, also if all of it has started.
+    pub starts_shown: StartsShown,
 }
 
 /// The owner dropped the task and did not take it up again.
@@ -710,6 +712,8 @@ impl<'a> Look<'a> {
             words: known.heard.iter().map(|heard| heard.view.clone()).collect(),
             stage: self.stage(known),
             starts: self.starts(known),
+            starts_shown: (known.beforehand.as_ref())
+                .map_or_else(StartsShown::default, Beforehand::shown),
             done: known.said.done,
             dropped: known.dropped.clone(),
             waited_for_by: self

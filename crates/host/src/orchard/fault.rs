@@ -1,13 +1,15 @@
-//! Lets a test kill the Host at an exact point, the way a power cut would, or let time pass. Only
-//! debug builds have it.
+//! Lets a test kill the Host at an exact point, the way a power cut would, hold it there, or let
+//! time pass. Only debug builds have it.
 
-/// Dies here if `ORCHARD_DIE_AT` names this point. `saved:2` means the second time.
+/// Dies here if `ORCHARD_DIE_AT` names this point. `saved:2` means the second time. Or waits here,
+/// see [`hold`].
 #[cfg(debug_assertions)]
 pub fn point(name: &str) {
     use std::{
         process::Command,
         sync::atomic::{AtomicUsize, Ordering},
     };
+    hold(name);
     static SEEN: AtomicUsize = AtomicUsize::new(0);
     let Ok(wanted) = std::env::var("ORCHARD_DIE_AT") else {
         return;
@@ -24,6 +26,25 @@ pub fn point(name: &str) {
         loop {
             std::thread::park();
         }
+    }
+}
+
+/// `ORCHARD_HOLD_AT` is a point and a file, as in `saved=/tmp/hold`. Whoever comes to the point while
+/// the file is there renames it to `/tmp/hold.here` and goes on once that is gone.
+#[cfg(debug_assertions)]
+fn hold(name: &str) {
+    let held = std::env::var("ORCHARD_HOLD_AT").unwrap_or_default();
+    let Some((_, file)) = held.split_once('=').filter(|(at, _)| *at == name) else {
+        return;
+    };
+    let here = std::path::PathBuf::from(format!("{file}.here"));
+    if std::fs::rename(file, &here).is_ok() {
+        // The rest of the Host goes on.
+        tokio::task::block_in_place(|| {
+            while here.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        });
     }
 }
 

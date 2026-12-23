@@ -262,6 +262,30 @@ impl Drop for Orchard {
     }
 }
 
+/// Holds the program at one point. The next one that comes there waits.
+pub struct Hold {
+    file: PathBuf,
+    here: PathBuf,
+}
+
+impl Hold {
+    pub fn on(&self) {
+        fs::write(&self.file, "").unwrap();
+    }
+
+    pub fn until_there(&self) {
+        let began = Instant::now();
+        while !self.here.exists() {
+            assert!(began.elapsed().as_secs() < 30, "nobody came to the point");
+            sleep(Duration::from_millis(20));
+        }
+    }
+
+    pub fn go_on(&self) {
+        fs::remove_file(&self.here).unwrap();
+    }
+}
+
 /// A made-up `codex` that is signed in, and what changes how it answers.
 pub fn made_up_codex(place: &Place) -> impl Fn(&str) + use<> {
     let says = made_up(place, "codex");
@@ -303,6 +327,15 @@ impl Orchard {
     /// What a tool said about itself is old at once.
     pub fn start_with_old_answers(place: &Place) -> Self {
         Self::start_as(place, Some(("ORCHARD_ANSWERS_AGE", "1")))
+    }
+
+    /// Waits at `point` once [`Hold::on`] says so.
+    pub fn start_and_hold_at(place: &Place, point: &str) -> (Self, Hold) {
+        let file = place.path("hold");
+        let at = format!("{point}={}", file.display());
+        let here = place.path("hold.here");
+        let started = Self::start_as(place, Some(("ORCHARD_HOLD_AT", &at)));
+        (started, Hold { file, here })
     }
 
     /// With one more variable.

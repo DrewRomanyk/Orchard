@@ -560,6 +560,10 @@
       }
     ],
     "stage": "open",
+    "startsBefore": {
+      "holds": true,
+      "number": 3
+    },
     "startsItself": {
       "accountId": "codex",
       "at": "2026-12-21T22:20:00Z",

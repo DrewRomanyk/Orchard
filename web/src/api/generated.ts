@@ -161,7 +161,7 @@ export type Bundles = {
 export type ByItself = {
   accountId: string,
   phaseIds: Array<string>,
-  /** What was on screen about it before. */
+  /** `Task.startsBefore`, or 0 and false if it is absent. */
   before: StartsShown,
 };
 
@@ -1066,7 +1066,7 @@ export type StartByItself = {
   requestId: string,
   accountId: string,
   phaseIds: Array<string>,
-  /** What was on screen about it before. */
+  /** `Task.startsBefore`, or 0 and false if it is absent. */
   before: StartsShown,
   publication: number,
   /** The newest revision on screen. */
@@ -1097,7 +1097,7 @@ export type StartsItself = {
   stuck?: string,
 };
 
-/** `number` and `holds` of `Task.startsItself` on screen, or 0 and false if it had none. */
+/** The newest approval of a task to start by itself: its number, and whether it still held. */
 export type StartsShown = {
   number: number,
   holds: boolean,
@@ -1146,6 +1146,11 @@ export type Task = {
   plan: TaskPlan,
   /** What the owner approved to start by itself. Absent once all of it has started. */
   startsItself?: StartsItself,
+  /**
+   * The newest such approval, also once all of it has started. Send it back as `before` when
+   * the owner approves another one. Absent if there never was one.
+   */
+  startsBefore?: StartsShown,
   id: string,
   projectId: string,
   title: string,

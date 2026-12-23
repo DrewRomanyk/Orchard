@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
-    Disposition, RoutePolicy, Trigger,
+    AccountKind, Disposition, RoutePolicy, Trigger,
     beforehand::{Ended, Since, ended},
     handoff::Blocked,
     phase::Status,
@@ -14,7 +14,7 @@ use crate::{
     Store,
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
-    projects::dispatch,
+    projects::{dispatch, kind_named},
     read::limits,
     tasks::project_of,
     values::json,
@@ -31,11 +31,13 @@ pub struct ByItself<'a> {
     pub policy: RoutePolicy,
     /// Who is signed in to the tool, in a form that shows nobody. `None` if it does not say.
     pub signed_in: Option<&'a str>,
-    /// What was on screen about it before.
+    /// The newest approval that the page knew.
     pub before: StartsShown,
 }
 
-/// The approval that was on screen: its number and whether it still held. Nothing is 0 and false.
+/// The newest approval when the page was made: its number and whether it still held, also if nothing
+/// of it was left to show. If there never was one, 0 and false. A pair never comes back, because the
+/// number only goes up and an approval that ended stays ended.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StartsShown {
     pub number: i64,
@@ -84,6 +86,7 @@ pub(crate) struct Beforehand {
     pub number: i64,
     pub account: String,
     pub name: String,
+    pub kind: AccountKind,
     pub by: String,
     pub at: i64,
     pub ended: Option<Ended>,
@@ -94,6 +97,15 @@ pub(crate) struct Beforehand {
     pub may_spend: bool,
     /// Those that had no worker yet, each with its position, in order.
     pub phases: Vec<(String, u32)>,
+}
+
+impl Beforehand {
+    pub fn shown(&self) -> StartsShown {
+        StartsShown {
+            number: self.number,
+            holds: self.ended.is_none(),
+        }
+    }
 }
 
 impl Store {
@@ -227,7 +239,11 @@ impl Store {
         let Some(one) = one else {
             return Ok(Err(Refusal::Handoff(Blocked::AskOwner)));
         };
-        if one.signed_in.is_some() && one.signed_in.as_deref() != signed_in {
+        let same = match &one.signed_in {
+            Some(who) => Some(&**who) == signed_in,
+            None => !one.kind.says_who(),
+        };
+        if !same {
             sqlx::query("UPDATE beforehand SET ended='signed_in' WHERE number=?")
                 .bind(one.number)
                 .execute(&mut *tx)
@@ -263,13 +279,7 @@ pub(crate) async fn is_as_shown(
     starts: ByItself<'_>,
 ) -> Result<bool> {
     let now = read(tx, space, Some(task)).await?.remove(task);
-    // The page shows it as long as something of it did not start.
-    let now = now.filter(|one| !one.phases.is_empty());
-    let now = now.map_or_else(StartsShown::default, |one| StartsShown {
-        number: one.number,
-        holds: one.ended.is_none(),
-    });
-    Ok(now == starts.before)
+    Ok(now.map_or_else(StartsShown::default, |one| one.shown()) == starts.before)
 }
 
 /// What a tap that also approves the design has to compare. Empty without one, as it was before.
@@ -292,6 +302,14 @@ pub(crate) async fn add(
         Some(Disposition::EligibleForDispatch) => {}
         Some(Disposition::Inbox) => return Ok(Err(Refusal::Handoff(Blocked::AskOwner))),
         Some(Disposition::Block) => return Ok(Err(Refusal::Handoff(Blocked::Denied))),
+    }
+    let kind: String = sqlx::query_scalar("SELECT kind FROM accounts WHERE space=? AND id=?")
+        .bind(space)
+        .bind(account)
+        .fetch_one(&mut *tx)
+        .await?;
+    if starts.signed_in.is_none() && kind_named(&kind).says_who() {
+        return Ok(Err(Refusal::NobodyNamed));
     }
     let new: Vec<String> = sqlx::query_scalar(
         "SELECT phase FROM phase_facts WHERE space=? AND task=? AND generation IS NULL",
@@ -337,7 +355,7 @@ pub(crate) async fn read(
     task: Option<&str>,
 ) -> Result<BTreeMap<String, Beforehand>> {
     let rows = sqlx::query(
-        "SELECT b.number, b.task, b.account, a.name, b.by, b.at, b.ended, b.signed_in,
+        "SELECT b.number, b.task, b.account, a.name, a.kind, b.by, b.at, b.ended, b.signed_in,
         (SELECT p.name FROM beforehand_phases s JOIN phases p ON p.space=s.space AND p.id=s.phase
             JOIN workers w ON w.space=p.space AND w.phase=p.id
             WHERE s.number=b.number AND w.state='active' LIMIT 1) AS working,
@@ -383,6 +401,7 @@ pub(crate) async fn read(
             number,
             account: row.try_get("account")?,
             name: row.try_get("name")?,
+            kind: kind_named(row.try_get("kind")?),
             by: row.try_get("by")?,
             at: row.try_get("at")?,
             ended: ended(since),

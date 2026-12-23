@@ -433,6 +433,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         requests,
         plan: plan(),
         starts_itself: None,
+        starts_before: None,
     }
 }
 
@@ -856,6 +857,10 @@ pub fn full_task() -> Task {
             holds: true,
             says: s("Build starts by itself with Codex once “Alarms” is merged."),
             stuck: Some(s("Codex has reached its limit for now.")),
+        }),
+        starts_before: Some(StartsShown {
+            number: 3,
+            holds: true,
         }),
         ..task
     }

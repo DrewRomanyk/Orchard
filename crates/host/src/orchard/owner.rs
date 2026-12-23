@@ -109,6 +109,11 @@ pub(super) fn refused(why: No) -> Refusal {
             let words = format!("{phase} has already started. Stop it there.");
             return Refusal::new(Problem::Blocked, words);
         }
+        No::NobodyNamed => (
+            Problem::Blocked,
+            "This tool does not say who is signed in at the moment. So nothing can start by itself \
+             on it, only with a tap on Start.",
+        ),
         No::InitiativeComplete(name) => {
             let words = format!("“{name}” is complete. Open it again first.");
             return Refusal::new(Problem::Blocked, words);
@@ -795,11 +800,12 @@ impl OwnerDesk for Orchard {
             (ready.view.summary.id, ready.account)
         };
         let order = self.order(&account, start.publication, start.plan);
+        let who = self.tools.who(&account.id);
         let waiting = messages(&start.waiting)?;
         let (base, earlier) = (&start.base_commit, &start.earlier);
         let done = (self.store).start(tap, phase, base, earlier, &waiting, order);
         if let Did::Now(handed) = did(done.await?)? {
-            self.launch(handed.worker, account.id);
+            self.launch(handed.worker, account.id, who);
         }
         self.full_task(&task).await
     }
@@ -829,8 +835,9 @@ impl OwnerDesk for Orchard {
             waiting: &waiting,
         };
         let order = self.order(&account, resume.publication, resume.plan);
+        let who = self.tools.who(&account.id);
         if let Did::Now(handed) = did(self.store.resume(tap, phase, shown, order).await?)? {
-            self.launch(handed.worker, account.id);
+            self.launch(handed.worker, account.id, who);
         }
         self.full_task(&view.summary.id).await
     }
@@ -1033,6 +1040,7 @@ impl OwnerDesk for Orchard {
             waiting: &messages(&ask.waiting)?,
         };
         let order = self.order(&account, 0, 0);
+        let who = self.tools.who(&account.id);
         let asked = (self.store).ask_lead(tap, request, ask.version, shown, &base, order);
         let asked = did(asked.await?).map_err(|refusal| {
             // The words for a phase's worker do not fit here.
@@ -1046,7 +1054,7 @@ impl OwnerDesk for Orchard {
         })?;
         if let Did::Now(Some(handed)) = asked {
             fault::point("lead started");
-            self.launch(handed.worker, account.id);
+            self.launch(handed.worker, account.id, who);
         }
         self.changed();
         self.full_task(&view.task).await

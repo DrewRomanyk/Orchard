@@ -182,15 +182,16 @@ impl End {
 }
 
 impl Orchard {
-    /// Runs a worker that the store has just made. Returns at once.
-    pub(super) fn launch(&self, worker: Worker, account: String) {
+    /// Runs a worker that the store has just made. `who` was signed in to the tool when the store
+    /// was asked, see [`super::accounts::Tools::who`]. Returns at once.
+    pub(super) fn launch(&self, worker: Worker, account: String, who: Option<String>) {
         fault::point("start recorded");
         let told = self.live.add(&worker);
         if self.is_closing() {
             self.live.end(&worker, Why::Closing);
         }
         self.changed();
-        self.spawn(|orchard| orchard.look_after_run(worker, account, told));
+        self.spawn(|orchard| orchard.look_after_run(worker, account, who, told));
     }
 
     /// Ends a run that the store has fenced. What is left to do happens in the background.
@@ -209,9 +210,10 @@ impl Orchard {
         self,
         worker: Worker,
         account: String,
+        who: Option<String>,
         mut told: watch::Receiver<Option<Why>>,
     ) {
-        let ended = self.run(&worker, &account, &mut told).await;
+        let ended = self.run(&worker, &account, who, &mut told).await;
         let why = *told.borrow();
         let (end, process) = match ended {
             Ok(None) => (End::new(Ending::Stopped, why.map_or("", Why::words)), None),
@@ -241,10 +243,10 @@ impl Orchard {
         &self,
         worker: &Worker,
         account: &str,
+        who: Option<String>,
         told: &mut watch::Receiver<Option<Why>>,
     ) -> Reply<Option<(Ended, Recorded)>> {
         let stopped = |told: &watch::Receiver<Option<Why>>| told.borrow().is_some();
-        let who = self.tools.who(account);
         let standing = self.standing(worker).await?;
         let (task, phase, answer) = self.names(&standing, worker).await?;
         let adapter = (self.tools).adapter(account, &task, &phase, answer.as_deref());
@@ -299,16 +301,26 @@ impl Orchard {
         fault::point("process recorded");
         // Preparing can take minutes, and the owner may be signed in another way by now.
         tokio::select! {
-            same = self.is_still_signed_in(account, who) => same?,
+            biased;
             _ = told.wait_for(Option::is_some) => return Ok(None),
+            same = self.is_still_signed_in(account, who) => same?,
         }
-        let (run, events) = runner(move || waiting.go(&launch, reader)).await?;
+        fault::point("asked again");
+        let last = told.clone();
+        let go = move || {
+            // A stop can come together with the answer of the tool, or since.
+            let stopped = last.borrow().is_some();
+            (!stopped).then(|| waiting.go(&launch, reader)).transpose()
+        };
+        let Some((run, events)) = runner(go).await? else {
+            return Ok(None);
+        };
         fault::point("agent runs");
         let ended = self.watch(worker, kind, run, events, told).await?;
         Ok(Some((ended, recorded)))
     }
 
-    /// Whether the tool can still be used, by whoever was signed in when this started.
+    /// Whether the tool can still be used, by whoever was signed in when the store made the worker.
     async fn is_still_signed_in(&self, account: &str, who: Option<String>) -> Reply<()> {
         self.ask_right_now(account).await?;
         let name = self.usable(account).await?.name;
