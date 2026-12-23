@@ -363,6 +363,42 @@ fn a_phase_can_only_wait_for_results_that_come_before_it() {
 }
 
 #[test]
+fn a_workflow_can_suggest_who_decides() {
+    let phase = |name: &str, read_only: bool, accept: Value| {
+        let mut phase = json!({"name": name, "purpose": "Do it.", "readOnly": read_only,
+            "skills": [], "proof": "It is done."});
+        if !accept.is_null() {
+            phase["accept"] = accept;
+        }
+        phase
+    };
+    let reviewed = json!({"decides": "lead", "needs": ["independent_review"]});
+    let write = || phase("Write", false, Value::Null);
+    let read = |name| phase(name, true, reviewed.clone());
+
+    // Nothing was changed yet, so there is nothing that it could have reviewed.
+    let why = refusal("nothing to review", |pack| {
+        change(pack, RECIPE, &json!({"phases": [read("Read"), write()]}));
+    });
+    assert!(
+        why.contains("accept of phase 1 needs independent_review"),
+        "{why}"
+    );
+
+    let folder = example();
+    let pack = folder.path().join("pack");
+    let phases = json!([write(), read("Read"), read("Read again")]);
+    change(&pack, RECIPE, &json!({"phases": phases}));
+    let loaded = Pack::load(&pack).unwrap();
+    let snapshot = loaded.snapshot("example/describe-a-release").unwrap();
+    let saved = serde_json::to_value(&snapshot).unwrap();
+    // The task keeps it, so the tap that creates the task was about it too.
+    assert_eq!(saved["workflow"]["design"], json!({"decides": "owner"}));
+    assert_eq!(saved["workflow"]["phases"], phases);
+    assert_eq!(serde_json::from_value::<Snapshot>(saved).unwrap(), snapshot);
+}
+
+#[test]
 fn a_design_has_each_protected_section_written_one_way() {
     const GOOD: &str = "## Outcome\n## Acceptance\n## Scope\n## Anything else\n";
     for (text, expected) in [

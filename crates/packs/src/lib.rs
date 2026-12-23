@@ -16,7 +16,9 @@ mod runner;
 
 pub use bundle::{Bundle, Later, Part, load_bundle, load_bundles};
 pub use extension::{Extension, Item, Request, load_extensions};
-pub use pack::{Pack, Phase, Skill, Snapshot, Workflow, load_packs, load_places};
+pub use pack::{
+    Accept, Decides, Design, Need, Pack, Phase, Skill, Snapshot, Workflow, load_packs, load_places,
+};
 pub use run::{CHECK_CHANGED, Job, Observation, Problem, Report, Why};
 pub use runner::{RunnerPlugin, load_runners};
 

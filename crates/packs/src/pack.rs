@@ -50,7 +50,51 @@ pub struct Workflow {
     pub name: String,
     pub description: String,
     pub design_template: String,
+    /// Who should approve the design. Like [`Phase::accept`], only a suggestion.
+    #[serde(
+        default,
+        deserialize_with = "not_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub design: Option<Design>,
     pub phases: Vec<Phase>,
+}
+
+/// Who says yes or no where work waits for that. See decision 012.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decides {
+    Owner,
+    /// The Lead, and the owner as soon as Orchard sees a reason for doubt.
+    LeadWhenSure,
+    Lead,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Design {
+    pub decides: Decides,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Accept {
+    pub decides: Decides,
+    /// What has to hold before the Lead may accept. `None` only if the owner decides.
+    #[serde(
+        default,
+        deserialize_with = "not_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub needs: Option<Vec<Need>>,
+}
+
+/// Always for exactly the commit of the result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Need {
+    ChecksPassed,
+    IndependentReview,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +113,14 @@ pub struct Phase {
         skip_serializing_if = "Option::is_none"
     )]
     pub earlier_results: Option<Vec<String>>,
+    /// Who should accept its result. Nothing acts on it yet, and it never counts by itself: the
+    /// owner has to confirm it for a project.
+    #[serde(
+        default,
+        deserialize_with = "not_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub accept: Option<Accept>,
 }
 
 /// Everything a task needs from a workflow. Save it with the task and never look at the pack
@@ -102,6 +154,8 @@ struct WorkflowFile {
     version: String,
     name: String,
     description: String,
+    #[serde(default, deserialize_with = "not_null")]
+    design: Option<Design>,
     phases: Vec<Phase>,
 }
 
@@ -279,6 +333,7 @@ fn load_workflow(folder: &Folder, pack: &PackFile, name: &str) -> Result<Workflo
         name: file.name,
         description: file.description,
         design_template,
+        design: file.design,
         phases: file.phases,
     })
 }
@@ -312,8 +367,30 @@ fn check_workflow(file: &WorkflowFile, skills: &[String]) -> Checked {
                 quote(missing, "")
             ));
         }
+        if let Some(accept) = &phase.accept {
+            let changed = file.phases[..position].iter().any(|p| !p.read_only);
+            check_accept(accept, phase.read_only && changed)
+                .map_err(|why| format!("accept of phase {} {why}", position + 1))?;
+        }
     }
     Ok(())
+}
+
+/// `reviews` is true if the phase looks at what an earlier one changed.
+fn check_accept(accept: &Accept, reviews: bool) -> Checked {
+    let needs = match (&accept.needs, accept.decides) {
+        (None, Decides::Owner) => return Ok(()),
+        (Some(_), Decides::Owner) => {
+            return Err("has needs, which are only for the Lead".into());
+        }
+        (None, _) => return Err("lacks needs. Write [] if there are none".into()),
+        (Some(needs), _) => needs,
+    };
+    let twice = (needs.iter().enumerate()).any(|(at, need)| needs[..at].contains(need));
+    ensure(!twice, || "names one of its needs twice".into())?;
+    ensure(reviews || !needs.contains(&Need::IndependentReview), || {
+        "needs independent_review, which only a readOnly phase after a change can give".into()
+    })
 }
 
 /// Later edits are compared by section, so a protected heading must be written exactly one way, and

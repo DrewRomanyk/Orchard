@@ -14,7 +14,7 @@ example/
 
 **SKILL.md** starts with `name`, equal to its folder, and a quoted one-line `description`. It is the only file in its folder, because a worker receives this text and nothing beside it.
 
-**[workflow.json](workflow.schema.json)** has `version`, `name`, `description` and ordered `phases`. A design is approved before the first one starts. Each phase has
+**[workflow.json](workflow.schema.json)** has `version`, `name`, `description`, ordered `phases` and optionally [`design`](#who-decides). A design is approved before the first one starts. Each phase has
 
 | Field | Meaning |
 |---|---|
@@ -24,8 +24,35 @@ example/
 | `skills` | Skills of this pack to read first |
 | `proof` | What must be shown before the phase can end |
 | `earlierResults` | Optional. The names of the earlier phases whose results the worker gets. Left out, it gets all of them. `[]` gives it none. |
+| `accept` | Optional. [Who should accept its result](#who-decides) |
 
 **design.md** needs the headings `## Outcome`, `## Acceptance` and `## Scope`. It may add `## Money`, `## Permissions`, `## Personal data` and `## Release`. These seven are protected: the client says when an edit touches one. Other headings are allowed. Each protected heading is written exactly like this, once. Nothing in the template may hide or repeat one. So a heading that says one of them in another way, or in a quote or list, is refused. So are code blocks, HTML with its comments, a first line `---`, and text directly above a line of `-` or `=`.
+
+## Who decides
+
+A workflow can suggest who approves the design and who accepts each result:
+
+```json
+"design": { "decides": "owner" }
+"accept": { "decides": "lead_when_sure", "needs": ["checks_passed"] }
+```
+
+**It is only a suggestion, and nothing acts on it yet.** The owner decides everything today. Later it counts once the owner confirmed it for a project. [Decision 012](../../docs/decisions/012-who-decides.md) has the rules.
+
+| `decides` | |
+|---|---|
+| `owner` | The owner. Leaving the field out means the same. |
+| `lead_when_sure` | The project's Lead, and the owner if there is a reason for doubt |
+| `lead` | The project's Lead |
+
+`needs` says what has to hold for exactly the result's commit before the Lead may accept. Otherwise the owner decides. It is required for a Lead, and `[]` says on purpose that nothing is needed beyond the rules that always hold. It is refused for `owner`.
+
+| `needs` | |
+|---|---|
+| `checks_passed` | The project has checks, and all of them passed |
+| `independent_review` | Every phase that only reads since the last change found nothing. Only a `readOnly` phase after one that may change files can name it. |
+
+Merging, marking as ready and deploying have no field, because Orchard does none of them yet.
 
 ## Rules
 
@@ -36,4 +63,4 @@ example/
 - Names and other one-line texts have no spaces around them and no line or paragraph separators. Names in one list must differ by more than capitals.
 - At most 64 skills, 32 workflows and 12 phases.
 
-[refused.json](refused.json) lists changes to the example that both the schema and the loader must refuse. The [loader's tests](../../crates/packs/tests/packs.rs) add what a schema cannot see, such as links, missing folders and an earlier result of a phase that comes later.
+[refused.json](refused.json) lists changes to the example that both the schema and the loader must refuse. The [loader's tests](../../crates/packs/tests/packs.rs) add what a schema cannot see, such as links, missing folders, an earlier result of a phase that comes later and a review before anything was changed.
