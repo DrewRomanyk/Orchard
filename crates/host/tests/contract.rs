@@ -122,7 +122,13 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         inbox_item(Section::NeedsYou, kind, true)
     }));
     add("InboxItem", items.iter().map(json).collect());
-    add("Inbox", vec![json(&Inbox { items })]);
+    add(
+        "Inbox",
+        vec![json(&Inbox {
+            items,
+            initiatives: 1,
+        })],
+    );
     let mut accounts = all(AccountKind::ALL, |k| {
         account(k, Budget::Left, Starts::Ask, true)
     });
@@ -307,6 +313,18 @@ fn the_host_reads_what_the_client_sends() {
             "SeenCheck" => reads::<SeenCheck>(name, &body, required),
             "AskLead" => reads::<AskLead>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),
+            "SeenInitiative" => reads::<SeenInitiative>(name, &body, required),
+            "SeenTask" => reads::<SeenTask>(name, &body, required),
+            "NewInitiative" => reads::<NewInitiative>(name, &body, required),
+            "ChangeInitiative" => reads::<ChangeInitiative>(name, &body, required),
+            "Complete" => reads::<Complete>(name, &body, required),
+            "OpenInitiative" => reads::<OpenInitiative>(name, &body, required),
+            "MoveTask" => reads::<MoveTask>(name, &body, required),
+            "SetPlan" => reads::<SetPlan>(name, &body, required),
+            "NewWait" => reads::<NewWait>(name, &body, required),
+            "SayPoint" => reads::<SayPoint>(name, &body, required),
+            "DropTask" => reads::<DropTask>(name, &body, required),
+            "TakeUpTask" => reads::<TakeUpTask>(name, &body, required),
             other => panic!("{other} is not read"),
         }
     }

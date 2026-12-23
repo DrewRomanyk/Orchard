@@ -13,6 +13,7 @@ mod fault;
 mod lead;
 mod owner;
 mod places;
+mod plans;
 mod programs;
 mod projects;
 mod repair;

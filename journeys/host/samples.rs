@@ -564,6 +564,10 @@ pub fn all<T: Copy, U>(words: &[T], make: impl Fn(T) -> U) -> Vec<U> {
 }
 
 /// One example of every body, with all of its fields.
+fn new_wait() -> Value {
+    json!({"on": "t2", "step": "phase", "phase": "Build", "until": "merged", "why": "w"})
+}
+
 pub fn bodies() -> BTreeMap<&'static str, Value> {
     BTreeMap::from([
         (
@@ -591,27 +595,70 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "Approval",
-            json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "closes": [{"id": "q", "version": 2}],
+            json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"]}),
+        ),
+        ("SeenInitiative", json!({"id": "i", "version": 2})),
+        ("SeenTask", json!({"taskId": "t", "state": "[3]"})),
+        (
+            "NewInitiative",
+            json!({"requestId": "1", "name": "n", "goal": "g", "reachedWhen": "r",
+            "wantedBy": "2027-01-30"}),
+        ),
+        (
+            "ChangeInitiative",
+            json!({"requestId": "1", "version": 1, "name": "n", "goal": "g", "reachedWhen": "r",
+            "wantedBy": "2027-01-30"}),
+        ),
+        (
+            "Complete",
+            json!({"requestId": "1", "version": 1, "results": ["r"],
+            "open": [{"taskId": "t", "state": "[3]"}],
+            "unchecked": [{"taskId": "t2", "state": "7"}], "waitedForBy": ["t3"]}),
+        ),
+        ("OpenInitiative", json!({"requestId": "1", "version": 2})),
+        (
+            "MoveTask",
+            json!({"requestId": "1", "was": "i1", "initiativeId": "i2"}),
+        ),
+        (
+            "SetPlan",
+            json!({"requestId": "1", "version": 0, "flag": "quiet-hours", "waits": [new_wait()]}),
+        ),
+        ("NewWait", new_wait()),
+        (
+            "SayPoint",
+            json!({"requestId": "1", "resultId": "r", "flag": "quiet-hours", "newest": 7,
+            "point": "merged", "reached": true, "note": "n"}),
+        ),
+        (
+            "DropTask",
+            json!({"requestId": "1", "publication": 1, "resultId": "r",
+            "stops": [{"phaseId": "p", "generation": 3}], "waitedForBy": ["t3"], "note": "n"}),
+        ),
+        (
+            "TakeUpTask",
+            json!({"requestId": "1", "publication": 1, "resultId": "r",
+            "opens": {"id": "i", "version": 2}}),
         ),
         ("SeenRequest", json!({"id": "q", "version": 2})),
         ("SeenWorker", json!({"phaseId": "p", "generation": 3})),
         ("SeenSave", json!({"phaseId": "p", "number": 3})),
         (
             "Start",
-            json!({"requestId": "1", "accountId": "a", "publication": 1, "generation": 0,
+            json!({"requestId": "1", "accountId": "a", "publication": 1, "plan": 1, "generation": 0,
             "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"]}),
         ),
         (
             "Continue",
-            json!({"requestId": "1", "accountId": "a", "publication": 1,
+            json!({"requestId": "1", "accountId": "a", "publication": 1, "plan": 1,
             "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "reviewed": true, "save": 1, "setAside": "refs/x"}),
         ),
         (
             "Reopen",
             json!({"requestId": "1", "resultId": "r", "publication": 1, "undoes": ["r2"],
             "closes": [{"id": "q", "version": 2}], "saves": [{"phaseId": "p", "number": 3}],
-            "note": "n"}),
+            "opens": {"id": "i", "version": 2}, "note": "n"}),
         ),
         (
             "ResultDecision",

@@ -588,6 +588,7 @@ impl Lead {
         let order = Order {
             account: &self.account,
             publication: 0,
+            plan: 0,
             policy,
             reach,
         };

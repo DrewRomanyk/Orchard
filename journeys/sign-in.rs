@@ -58,7 +58,7 @@ async fn the_owner_signs_in_acts_and_signs_out() {
     let inbox = host.ask("GET", "/api/inbox", &signed, "").await;
     assert_eq!(
         (inbox.status, inbox.body.as_str()),
-        (200, r#"{"items":[]}"#)
+        (200, r#"{"items":[],"initiatives":0}"#)
     );
     let log = "/api/phases/p/log?after=7";
     assert_eq!(host.ask("GET", log, &signed, "").await.status, 200);
@@ -477,7 +477,7 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 35] = [
+const DOES: [(&str, &str); 44] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
@@ -519,6 +519,21 @@ const DOES: [(&str, &str); 35] = [
     ("POST /api/phases/:id/reopen", "Drew reopen x 1"),
     ("POST /api/phases/:id/branch", "Drew add_branch x 1"),
     ("POST /api/phases/:id/checks", "Drew run_checks x 1"),
+    (
+        "POST /api/projects/:id/initiatives",
+        "Drew add_initiative x 1",
+    ),
+    ("POST /api/initiatives/:id", "Drew change_initiative x 1"),
+    ("POST /api/initiatives/:id/complete", "Drew complete x 1"),
+    (
+        "POST /api/initiatives/:id/reopen",
+        "Drew open_initiative x 1",
+    ),
+    ("POST /api/tasks/:id/initiative", "Drew move_task x 1"),
+    ("POST /api/tasks/:id/waits", "Drew set_plan x 1"),
+    ("POST /api/tasks/:id/points", "Drew say_point x 1"),
+    ("POST /api/tasks/:id/drop", "Drew drop_task x 1"),
+    ("POST /api/tasks/:id/take-up", "Drew take_up x 1"),
     ("POST /api/requests/:id/answer", "Drew answer x 1"),
     ("POST /api/requests/:id/take", "Drew take x 1"),
     ("POST /api/requests/:id/ask-lead", "Drew ask_lead x 1"),
@@ -561,7 +576,7 @@ fn body_of(route: &str, about: &str) -> String {
 
 fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
-        "Inbox" => json!({"items": []}),
+        "Inbox" => json!({"items": [], "initiatives": 0}),
         "Project" => json!(samples::project(None)),
         "Repository" => json!(samples::repository()),
         "TaskSummary" => json!(samples::summary()),
@@ -645,7 +660,12 @@ fn every_tap_says_what_it_is_compared_with() {
     for tap in taps::table() {
         let route = tap.route;
         assert!(real.remove(&route), "{route} is no tap, or is there twice");
-        assert!(!tap.compared.is_empty(), "{route} is compared with nothing");
+        // Making an initiative rests on nothing that is on screen.
+        let new = route == "POST /api/projects/:id/initiatives";
+        assert!(
+            new || !tap.compared.is_empty(),
+            "{route} is compared with nothing"
+        );
         let named = tap.compared.iter().chain(&tap.own).cloned();
         let named: BTreeSet<_> = named.chain(["requestId".to_owned()]).collect();
         assert_eq!(named, bodies[&route], "{route}");

@@ -267,7 +267,7 @@ export class Mock {
       return all.filter((l) => l.n < Number(query.get("before") ?? Infinity)).slice(-LOG_PAGE);
     };
     if (kind === "repository") return this.#repository(query.get("folder") ?? "");
-    if (kind === "inbox") return { items: this.inbox() };
+    if (kind === "inbox") return { items: this.inbox(), initiatives: 0 };
     if (kind === "accounts") return w.accounts;
     if (kind === "packs") return w.packs;
     if (kind === "initiatives" && !id) return [];
@@ -401,6 +401,7 @@ export class Mock {
     const { design } = task;
     const before = design.publication;
     if ((before?.number ?? 0) !== body.publication) throw outdated("The design was approved again after this was shown.");
+    if (body.plan !== task.plan.version) throw outdated("What this task waits for has changed.");
     if (body.newest !== design.latest.number) throw outdated(`r${design.latest.number} is newer than what was on your screen.`);
     const open = task.requests.filter((r) => r.state === "open");
     const seen = (all: Approval["closes"]) => all.map((r) => `${r.id} ${r.version}`).join();
@@ -536,6 +537,7 @@ export class Mock {
       const b = body as Continue | Start;
       if (phase.status === "blocked") throw new Refused("blocked", phase.blockedBy ?? "Something before it is not finished.");
       if (b.publication !== publication) throw outdated("The design was approved again after this was shown.");
+      if (b.plan !== task.plan.version) throw outdated("What this task waits for has changed.");
       if (b.generation !== (phase.run?.generation ?? 0)) throw outdated("Another worker already took this over.");
       if (b.baseCommit !== phase.baseCommit) throw outdated("It would start from another commit now.");
       if (!["ready", "stopped", "continue"].includes(phase.status)) throw outdated("This phase is already past that.");

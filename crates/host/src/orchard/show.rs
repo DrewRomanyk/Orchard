@@ -233,14 +233,15 @@ pub fn initiative(view: &store::InitiativeView) -> Initiative {
         })
         .collect()
     };
-    let warning = &view.warning;
+    let warning = view.warning.clone();
+    let warning = warning.expect("the store works it out for a single one");
     Initiative {
         summary: initiative_line(view),
         warning: CompletionWarning {
-            results: warning.results.clone(),
+            results: warning.results,
             open: told(&warning.open),
             unchecked: told(&warning.unchecked),
-            waited_for_by: warning.waited_for_by.clone(),
+            waited_for_by: warning.waited_for_by,
         },
     }
 }
@@ -851,7 +852,7 @@ pub fn other_name(branch: &str, result: &str) -> String {
 
 /// Everything that waits for the owner or goes on without them, newest first. Nothing about a
 /// task that was dropped.
-pub fn inbox(tasks: &[store::TaskSummary], around: &Around) -> Inbox {
+pub fn inbox(tasks: &[store::TaskSummary], around: &Around) -> Vec<InboxItem> {
     let tasks = tasks.iter().filter(|task| task.plan.dropped.is_none());
     let mut items: Vec<_> = tasks.clone().flat_map(|task| about(task, around)).collect();
     for given in around.owed.iter().filter(|given| !given.problem.is_empty()) {
@@ -869,7 +870,7 @@ pub fn inbox(tasks: &[store::TaskSummary], around: &Around) -> Inbox {
         });
     }
     items.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
-    Inbox { items }
+    items
 }
 
 fn item(task: &store::TaskSummary) -> InboxItem {

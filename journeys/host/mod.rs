@@ -170,7 +170,7 @@ impl OwnerDesk for Desk {
 
     samples! {
         show projects() -> Vec<Project> = vec![samples::project(None)];
-        show inbox() -> Inbox = Inbox { items: vec![] };
+        show inbox() -> Inbox = Inbox { items: vec![], initiatives: 0 };
         show tasks() -> Vec<TaskSummary> = vec![samples::summary()];
         show initiatives() -> Vec<InitiativeSummary> =
             vec![samples::an_initiative()];
@@ -202,6 +202,15 @@ impl OwnerDesk for Desk {
         tap answer(orchard_host::types::Answer) -> Task = samples::full_task();
         tap take(Take) -> Task = samples::full_task();
         tap ask_lead(AskLead) -> Task = samples::full_task();
+        tap add_initiative(NewInitiative) -> Initiative = samples::initiative();
+        tap change_initiative(ChangeInitiative) -> Initiative = samples::initiative();
+        tap complete(Complete) -> Initiative = samples::initiative();
+        tap open_initiative(OpenInitiative) -> Initiative = samples::initiative();
+        tap move_task(MoveTask) -> Task = samples::full_task();
+        tap set_plan(SetPlan) -> Task = samples::full_task();
+        tap say_point(SayPoint) -> Task = samples::full_task();
+        tap drop_task(DropTask) -> Task = samples::full_task();
+        tap take_up(TakeUpTask) -> Task = samples::full_task();
     }
 
     async fn add_project(&self, owner: &str, new: NewProject) -> Reply<Project> {
