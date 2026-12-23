@@ -440,8 +440,22 @@ mod tests {
 
     #[test]
     fn processes_of_others_do_not_count_for_the_owner() {
-        let table = Table::read().unwrap();
-        assert!(table.tasks() > 0);
-        assert!(table.tasks() < table.0.len() as u64);
+        // As `ps` prints them. No check in a sandbox may start it, so `tests/process.rs` does.
+        let own = rustix::process::getuid().as_raw();
+        let line = |pid, state, user| {
+            format!("{pid:>5}     1 {pid:>5} {state:<4} {user:>5} Wed Dec 23 07:54:01 2026    ")
+        };
+        let lines = [
+            line(1, "Ss", own + 1),
+            line(20, "S+", own),
+            line(21, "R", own),
+            line(22, "Z", own),
+        ];
+        let table = Table(
+            lines.iter().filter_map(|l| parse(l)).collect(),
+            String::new(),
+        );
+        assert_eq!((table.0.len(), table.tasks()), (3, 2));
+        assert_eq!(table.started(20), Some("Wed Dec 23 07:54:01 2026"));
     }
 }
