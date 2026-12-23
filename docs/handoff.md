@@ -1,5 +1,7 @@
 # Handoff · night of 2026-12-21
 
+**Newer:** [the night of 2026-12-22 to 23](handoff-2026-12-23.md) holds the present state and plan.
+
 This is both the morning handoff for Drew and the Lead's own checkpoint. Read it first after any interruption. Update it at every merge into `next`.
 
 ## Mandate
