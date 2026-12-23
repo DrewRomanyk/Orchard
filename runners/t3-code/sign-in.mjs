@@ -1,17 +1,18 @@
-// The owner runs this once: node sign-in.mjs --lasting <folder>
+// The owner runs this once. Orchard names the plugin's own folder in ORCHARD_PLUGIN_DATA.
 //
 // It asks the T3 Code of this computer to let Orchard in. T3 Code shows its own page, and the
-// owner approves there. What comes back is kept in the plugin's lasting folder and never printed.
+// owner approves there. What comes back is kept in that folder and never printed.
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { parseArgs } from "node:util";
 
-import { Lasting } from "./notes.mjs";
+import { isPrivate, Lasting } from "./notes.mjs";
 import { installation, server } from "./t3.mjs";
 
-const { values: { lasting } } = parseArgs({ options: { lasting: { type: "string" } } });
-if (!lasting) throw new Error("Name the folder: node sign-in.mjs --lasting <folder>");
+const lasting = new Lasting();
+if (!lasting.folder || !isPrivate(lasting.folder)) {
+  throw new Error("ORCHARD_PLUGIN_DATA has to name the plugin's folder, closed to others.");
+}
 
 const { origin } = server(), here = installation(), resource = `${origin}/mcp`;
 const secret = () => randomBytes(32).toString("base64url");
@@ -53,7 +54,7 @@ const code = await new Promise((done, fail) => {
 const told = await post("/oauth/mcp/token", {}, new URLSearchParams({
   grant_type: "authorization_code", code, redirect_uri, client_id, code_verifier, resource,
 }));
-new Lasting(lasting).allow({ token: told.access_token, installation: here });
+lasting.allow({ token: told.access_token, installation: here });
 const days = Math.round(told.expires_in / 86400);
 console.log(`Orchard is signed in for ${days} days.`);
 process.exit();

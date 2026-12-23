@@ -8,7 +8,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-const FOLDER = dirname(process.argv[process.argv.indexOf("--lasting") + 1]);
+const FOLDER = dirname(process.env.ORCHARD_PLUGIN_DATA);
 const LOOKS = ["t3_thread_read", "t3_thread_list", "t3_project_list", "orchestrator_capabilities"];
 const at = (name) => join(FOLDER, name);
 const { renameSync } = fs, reach = globalThis.fetch;

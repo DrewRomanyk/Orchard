@@ -209,7 +209,7 @@ class Cases(unittest.TestCase):
     def test_a_new_sign_in_between_prepare_and_go_starts_one_agent(self):
         run = self.run_of("works")
         run.prepare()
-        file = run.product().sign_in(run.bench.lasting)
+        file = run.product().sign_in(run.bench.data)
         self.assertNotEqual(json.loads(file.read_text())["token"], run.product().token)
         self.assertEqual(run.ask("go")["is"], "started")
         self.assertEqual((run.bench.starts(), run.bench.running()), (1, 1))
@@ -225,7 +225,7 @@ class Cases(unittest.TestCase):
                 run.prepare()
                 break
             except Died:
-                run.product().sign_in(run.bench.lasting)
+                run.product().sign_in(run.bench.data)
             self.assertEqual(run.begin().bench.starts(), 1)
             threads.append(len(run.bench.threads()))
             run.end()
@@ -237,11 +237,11 @@ class Cases(unittest.TestCase):
             with self.subTest(wrong=wrong):
                 run = self.run_of("works")
                 run.prepare()
-                file = run.bench.lasting / "sign-in.json"
+                file = run.bench.data / "sign-in.json"
                 file.write_text(json.dumps({**json.loads(file.read_text()), **wrong}))
-                self.assertEqual(run.ask("go")["is"], "unknown")
+                self.assertEqual(run.ask("go")["is"], "refused")
                 (account,) = run.ask("describe", run=None)["accounts"]
-                self.assertEqual(account["ready"]["is"], "unknown")
+                self.assertEqual(account["ready"]["is"], "no")
                 self.assertEqual(run.bench.starts(), 0)
 
     def test_nobody_else_gets_the_sign_in_where_t3_listened_before(self):
@@ -352,6 +352,29 @@ class Cases(unittest.TestCase):
                 self.assertEqual(told["left"], "nothing" if there else "unknown")
                 self.assertEqual(self.projects(run), [])
 
+    def test_taking_back_can_die_at_each_step(self):
+        for moment in range(1, 20):
+            run = self.run_of("works")
+            run.prepare()
+            run.bench.die_after(moment)
+            try:
+                run.ask("stop")
+                return self.assertGreater(moment, 8)
+            except Died:
+                self.assertEqual(run.ask("stop")["left"], "nothing", moment)
+            self.assertEqual(self.projects(run), [])
+
+    def test_what_somebody_used_and_deleted_before_the_stop_is_not_nothing(self):
+        run = self.run_of("works")
+        run.prepare()
+        notes, words = run.notes(), run.bench.agents["detaches"]
+        run.product().call("t3_thread_send", threadId=notes["thread"], message=words)
+        until(lambda: run.bench.noted("helps"), 20, "a helper")
+        run.product().call("t3_project_delete", projectId=notes["project"], force=True)
+        self.assertGreater(run.bench.running(), 0)
+        run.end()
+        self.assertNotIn("nothing", run.notes())
+
     def test_a_go_that_began_is_never_nothing(self):
         seen = set()
         for moment in range(1, 10):
@@ -443,7 +466,7 @@ class Cases(unittest.TestCase):
         run.ask("describe", run=None)
         self.assertEqual(folders(), others)
         self.assertTrue(Path(folder).is_dir())
-        self.assertEqual(list((run.bench.lasting / "projects").iterdir()), [])
+        self.assertEqual(list((run.bench.data / "projects").iterdir()), [])
 
     def test_a_folder_that_t3_knows_already_is_refused_and_kept(self):
         run = self.run_of("works")

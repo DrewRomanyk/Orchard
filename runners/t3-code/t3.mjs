@@ -11,6 +11,9 @@ const PATIENCE = 5000;
 /** T3 Code does not answer, or not to us. This says nothing about an agent. */
 export class Away extends Error {}
 
+/** Nothing was done, and nothing will be until the owner signed in again. */
+export class SignedOut extends Away {}
+
 /** It started again meanwhile and does not know this conversation. So it did nothing. */
 class Forgotten extends Away {}
 
@@ -146,7 +149,9 @@ export class T3 {
     } catch {
       throw new Away("T3 Code does not answer. It may be closed.");
     }
-    if (answer.status === 401) throw new Away("T3 Code no longer accepts Orchard's sign-in.");
+    if (answer.status === 401) {
+      throw new SignedOut("T3 Code no longer accepts Orchard's sign-in.");
+    }
     if (answer.status === 404 && this.#session) {
       throw new Forgotten("T3 Code started again just now.");
     }

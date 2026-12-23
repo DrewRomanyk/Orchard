@@ -33,7 +33,7 @@ class Bench(Base):
         self.agents = {name: f"{name} @{folder}" for name in SCRIPTS}
         # T3 Code notes for each tool who is signed in. The stand-in has no sign-in, so the bench
         # writes one the way T3 Code does it for Codex, and can change it.
-        self.home, self.lasting = folder / "t3", folder / "lasting"
+        self.home = folder / "t3"
         (self.home / "caches").mkdir(parents=True)
         (self.home / "userdata").symlink_to(self.second.home / "userdata")
         self.provider = json.loads((self.second.home / "caches/standin.json").read_text())
@@ -41,8 +41,8 @@ class Bench(Base):
             "status": "authenticated", "type": "chatgpt", "email": "somebody", "workspaceId": "one",
         }
         self.write_provider()
-        self.lasting.mkdir(mode=0o700)
-        shutil.copy(self.second.sign_in_file, self.lasting)
+        self.data.mkdir(mode=0o700)
+        shutil.copy(self.second.sign_in_file, self.data)
         describe = subprocess.run(
             self.command(), input='{"call":"describe"}\n', capture_output=True, text=True, check=True,
         )
@@ -55,8 +55,9 @@ class Bench(Base):
         node, *flags, program = manifest["command"]
         return [
             "/usr/bin/env", "-i", f"PATH={os.environ['PATH']}", f"T3CODE_HOME={self.home}",
+            f"ORCHARD_PLUGIN_DATA={self.data}",
             node, *flags, "--import", str(HERE / "edge.mjs"), str(PLUGIN / program),
-            "--lasting", str(self.lasting), "--also-allow", "acpRegistry",
+            "--also-allow", "acpRegistry",
         ]
 
     def write_provider(self):
@@ -73,7 +74,7 @@ class Bench(Base):
     def threads(self, **which):
         """Those that T3 Code has open in the projects of this bench."""
         found = []
-        for file in (self.lasting / "projects").glob("*.json"):
+        for file in (self.data / "projects").glob("*.json"):
             project = json.loads(file.read_text()).get("id")
             told = project and self.second.call(
                 "t3_thread_list", projectId=project, includeSubagents=True, **which,
@@ -121,7 +122,7 @@ class Bench(Base):
         other = self.folder / f"other-{time.monotonic_ns()}"
         other.mkdir()
         (project, *_) = [
-            json.loads(file.read_text()) for file in (self.lasting / "projects").glob("*.json")
+            json.loads(file.read_text()) for file in (self.data / "projects").glob("*.json")
         ]
         self.second.call(
             "t3_thread_launch", projectId=project["id"], title="Another", message=f"finishes @{other}",
@@ -129,7 +130,13 @@ class Bench(Base):
         )
         return until(lambda: self.noted("tools", folder=other), 20, "a second thread")[-1]["code"] == 0
 
+    def secret(self):
+        return json.loads((self.data / "sign-in.json").read_text())["token"]
+
     # What the cases do to the runner and to T3 Code.
+
+    def sign_out(self):
+        (self.data / "sign-in.json").unlink()
 
     def change(self, what):
         field = {"who": "email", "pays": "type", "to": "workspaceId"}[what]

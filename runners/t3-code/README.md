@@ -26,10 +26,10 @@ It is Node 22.13 or newer without packages, like the [extensions](../../extensio
 ## Before the first real run
 
 1. Start T3 Code and sign in to Codex or Antigravity there.
-2. Run this once and approve with **Full access** on the page it names. The folder has to be the one that Orchard gives the plugin.
+2. Run this once and approve with **Full access** on the page it names. `<folder>` is the plugin's own folder. Orchard makes it and will show its path.
 
    ```sh
-   node --disable-warning=ExperimentalWarning runners/t3-code/sign-in.mjs --lasting <folder>
+   ORCHARD_PLUGIN_DATA=<folder> node --disable-warning=ExperimentalWarning runners/t3-code/sign-in.mjs
    ```
 
    The sign-in reaches every project and thread in T3 Code and lasts 30 days. To take it back, end the session "Orchard" in the settings of T3 Code. A new one harms no run that is under way.
@@ -39,11 +39,9 @@ It is Node 22.13 or newer without packages, like the [extensions](../../extensio
 
 ## What the contract cannot say yet
 
-- **There is no lasting folder.** Neither `runner.json` nor a request names one, so until then the plugin takes `--lasting <folder>` and is not ready without it.
 - **T3 Code does not tell its clients who is signed in.** The plugin reads that from T3 Code's own files in `caches`. They can be some minutes old, and another version may change them. What it does not know there is `unknown`.
 - **Several questions at once** cannot be answered one by one. They show as a `permission` that says to answer in T3 Code. The same holds for a question with several answers.
 - **`readable` and `scratch` cannot be kept to.** An agent with full access reads and writes anywhere.
-- **`goesOn` speaks of an interruption.** T3 Code also wakes an agent when its helper is done. The plugin treats both the same.
 - **`usage_limit` and the other reasons** are read from T3 Code's words, because it gives no code. `resets` is always unknown.
 
 ## Tests

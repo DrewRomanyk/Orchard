@@ -1,6 +1,6 @@
 // What has to survive this process: the notes of one run, and the folder that outlives all runs.
 import {
-  chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync,
+  closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync,
   renameSync, rmSync, statSync, writeSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
@@ -77,15 +77,15 @@ export class Notes {
 /** The folder that Orchard gives this plugin for good. It holds the sign-in to T3 Code, and one
  * file for each project the plugin made there, so none is forgotten when a run's notes are gone. */
 export class Lasting {
-  constructor(folder) {
+  constructor(folder = process.env.ORCHARD_PLUGIN_DATA) {
     this.folder = folder;
   }
 
   signIn() {
-    if (!this.folder) return { why: "Orchard gave this plugin no lasting folder." };
+    if (!this.folder) return { why: "Orchard gave this plugin no folder of its own." };
     const file = join(this.folder, "sign-in.json");
     if (!existsSync(file)) return { why: "Orchard is not signed in to T3 Code yet." };
-    if ([this.folder, file].some((path) => statSync(path).mode & 0o077)) {
+    if (!isPrivate(this.folder) || !isPrivate(file)) {
       return { why: "Others on this computer can read the sign-in to T3 Code." };
     }
     try {
@@ -95,14 +95,12 @@ export class Lasting {
     }
   }
 
-  #file(run) {
-    return join(this.folder, "projects", `${hash(run)}.json`);
+  allow(signIn) {
+    save(join(this.folder, "sign-in.json"), signIn);
   }
 
-  allow(signIn) {
-    mkdirSync(this.folder, { recursive: true, mode: 0o700 });
-    chmodSync(this.folder, 0o700);
-    save(join(this.folder, "sign-in.json"), signIn);
+  #file(run) {
+    return join(this.folder, "projects", `${hash(run)}.json`);
   }
 
   keep(run, project) {
@@ -128,6 +126,8 @@ export class Lasting {
       .filter(({ files, parent }) => isGone(files, parent));
   }
 }
+
+export const isPrivate = (path) => !(statSync(path).mode & 0o077);
 
 /** Tells one folder from another one at the same place. */
 export const identity = (folder) => statSync(folder).ino;

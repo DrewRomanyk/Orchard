@@ -62,7 +62,8 @@ class Second:
         self.server = None
         self.start()
         until((self.home / "caches/standin.json").exists, 20, "the stand-in agent")
-        self.sign_in_file = self.sign_in(self.home / "lasting")
+        (self.home / "plugin-data").mkdir(mode=0o700)
+        self.sign_in_file = self.sign_in(self.home / "plugin-data")
         self.token = json.loads(self.sign_in_file.read_text())["token"]
 
     def env(self):
@@ -100,8 +101,8 @@ class Second:
     def sign_in(self, folder):
         """The owner's step, with a code of the second copy in place of the owner's click."""
         program = subprocess.Popen(
-            ["node", "--disable-warning=ExperimentalWarning", PLUGIN / "sign-in.mjs", "--lasting",
-             folder], env=self.env(), stdout=subprocess.PIPE, text=True,
+            ["node", "--disable-warning=ExperimentalWarning", PLUGIN / "sign-in.mjs"],
+            env={**self.env(), "ORCHARD_PLUGIN_DATA": str(folder)}, stdout=subprocess.PIPE, text=True,
         )
         page = next(line for line in program.stdout if line.startswith("http"))
         wanted = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(page.strip()).query))

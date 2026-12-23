@@ -11,7 +11,7 @@ import { end } from "./leftovers.mjs";
 import { cut, endOf, isOpen, MOST_READ, permission, question, take } from "./log.mjs";
 import { alone, Busy, hash, identity, Lasting, Notes, Unfit } from "./notes.mjs";
 import manifest from "./runner.json" with { type: "json" };
-import { Away, Declined, installation, providers, server, T3 } from "./t3.mjs";
+import { Away, Declined, installation, providers, server, SignedOut, T3 } from "./t3.mjs";
 
 // How long a call waits for another one of the same run. A stop waits until a look has closed
 // the thread.
@@ -37,8 +37,8 @@ const ABOUT = "It runs in your T3 Code, with your own setup and full access: it 
 const GOES_TO = { codex: "OpenAI.", antigravity: "Google.", claudeAgent: "Anthropic." };
 
 class Runner {
-  constructor(lasting, alsoAllowed) {
-    this.lasting = new Lasting(lasting);
+  constructor(alsoAllowed) {
+    this.lasting = new Lasting();
     this.allowed = [...ALLOWED, ...alsoAllowed];
   }
 
@@ -61,18 +61,17 @@ class Runner {
     else if (error instanceof Declined) why = `T3 Code refused: ${cut(why, 900) ?? "no reason"}`;
     else if (!(error instanceof Away || error instanceof Unfit)) throw error;
     if (call === "stop") return { left: "unknown", because, why };
-    if (starts && (error instanceof Unfit || error instanceof Declined)) {
-      return { is: "refused", why };
-    }
+    const didNothing = [Unfit, Declined, SignedOut].some((kind) => error instanceof kind);
+    if (starts && didNothing) return { is: "refused", why };
     return { is: call === "look" ? "unseen" : "unknown", why };
   }
 
   /** The sign-in is only ever used for the T3 Code that it was made for. */
   t3(expected) {
     const { token, installation: signedIn, why } = this.lasting.signIn();
-    if (why) throw new Away(why);
+    if (why) throw new SignedOut(why);
     if (signedIn !== installation() || (expected && expected !== signedIn)) {
-      throw new Away("This is another T3 Code than the one that Orchard is signed in to.");
+      throw new SignedOut("This is another T3 Code than the one that Orchard is signed in to.");
     }
     this.connection ??= new T3(token);
     return this.connection;
@@ -88,7 +87,7 @@ class Runner {
       await this.sweep(t3);
     } catch (error) {
       if (!(error instanceof Away || error instanceof Declined)) throw error;
-      trouble = error.message;
+      trouble = { is: error instanceof SignedOut ? "no" : "unknown", why: error.message };
     }
     const accounts = this.accounts().map(({ provider, ...account }) => ({
       ...account, ready: this.ready(provider, offers, trouble),
@@ -122,7 +121,7 @@ class Runner {
     if (NOT_YET.includes(driver)) {
       return { is: "no", why: "The owner has not allowed this one through T3 Code yet." };
     }
-    if (trouble) return { is: "unknown", why: trouble };
+    if (trouble) return trouble;
     const offer = offers.find((one) => one.providerInstanceId === instanceId);
     const why = offer ? cut(offer.constraints?.join(" "), 1000) : "T3 Code does not offer it now.";
     return why ? { is: "no", why } : { is: "yes" };
@@ -229,6 +228,7 @@ class Runner {
         clientRequestId: `orchard-go-${ask.run}`,
       });
     } catch (error) {
+      if (error instanceof SignedOut) throw error;
       // Refused means that nothing happened, so it has to be seen.
       if (!(error instanceof Declined) || (await this.see(t3, notes))?.runs.length) {
         throw new Away(`The start got no clear answer. ${cut(error.message, 900) ?? ""}`);
@@ -445,7 +445,7 @@ class Runner {
     if (!notes.closed) file.add(notes, { closed: true });
     const t3 = this.t3(notes.installation);
     // Going is written down before it is tried, so without that note no start is on its way.
-    if (!notes.went && await this.undo(t3, notes, this.lasting.project(ask.run))) {
+    if (!notes.went && await this.undo(t3, file, notes)) {
       file.add(notes, { nothing: true });
       return { left: "nothing" };
     }
@@ -463,20 +463,24 @@ class Runner {
     };
   }
 
-  /** Takes back what was prepared. True if nothing ever ran in it and all of it is gone. */
-  async undo(t3, notes, made) {
+  /** Takes back what was prepared. True if nothing ever ran in it and all of it is gone. If
+   * something is gone before this deletes it, somebody could have used it, and nobody knows. */
+  async undo(t3, file, notes) {
+    const made = this.lasting.project(notes.run);
+    const project = made && await this.find(t3, made);
+    if (notes.undoing && !project) return true;
+    if (notes.project && !project) return false;
     if (notes.thread) {
       let now = await this.see(t3, notes);
       if (now && !now.last && !now.archived) {
         await this.archive(t3, notes.thread);
         now = await this.see(t3, notes);
       }
-      // Somebody can have used the thread in T3 Code.
-      if (now && (now.last || !now.archived)) return false;
+      if (!now?.archived || now.last) return false;
     }
-    const project = made && await this.find(t3, made);
     if (!project) return true;
     if ((await this.open(t3, project.id)).some((one) => one.latestRunId)) return false;
+    file.add(notes, { undoing: true });
     await t3.call("t3_project_delete", { projectId: project.id, force: true });
     return !await this.find(t3, made);
   }
@@ -553,9 +557,9 @@ class Runner {
 }
 
 const { values } = parseArgs({
-  options: { lasting: { type: "string" }, "also-allow": { type: "string", multiple: true } },
+  options: { "also-allow": { type: "string", multiple: true } },
 });
-const runner = new Runner(values.lasting, values["also-allow"] ?? []);
+const runner = new Runner(values["also-allow"] ?? []);
 for await (const line of createInterface({ input: process.stdin })) {
   const ask = JSON.parse(line);
   const answer = JSON.stringify({ call: ask.call, ...(await runner.reply(ask)) });
