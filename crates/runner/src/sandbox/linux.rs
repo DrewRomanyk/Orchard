@@ -486,4 +486,50 @@ mod tests {
             assert!(!said.contains('\n'), "{said}");
         }
     }
+
+    /// The script that a person runs on a real computer has to try the same room.
+    #[test]
+    fn the_script_for_a_real_computer_builds_the_same_room() {
+        let script = include_str!("../../../../scripts/try-linux-sandbox.sh");
+        let words: Vec<&str> = script
+            .split(|c: char| c.is_whitespace() || c == '"')
+            .collect();
+        let same = SYSTEM.iter().chain(&SETTINGS).chain(&SERVERS);
+        let same = same.chain(&DEVICES).copied();
+        for word in same.chain(flags().filter(|word| *word != "9")) {
+            assert!(words.contains(&word), "{word} is missing");
+        }
+        let paths =
+            |word: &&&str| word.starts_with("/etc/") && !word.ends_with("bwrap-userns-restrict");
+        let all: BTreeSet<_> = words.iter().filter(paths).collect();
+        // One more: the list of hosts that Orchard writes.
+        assert_eq!(all.len(), SETTINGS.len() + 1, "{all:?}");
+        let made = system(Way::Whole, Path::new("/hosts"));
+        let made: Vec<_> = made
+            .windows(3)
+            .filter(|words| words[0] == Path::new("--symlink") && words[2].starts_with("/dev"))
+            .map(|words| words[2].to_str().unwrap())
+            .collect();
+        let links = script.lines().find(|line| line.starts_with("LINKS = "));
+        let links = links.unwrap().split('"');
+        let links: Vec<_> = links.filter(|word| word.starts_with("/dev/")).collect();
+        assert_eq!(links, made);
+        // The part that makes the filter, without the rest.
+        let from = script.find("arch, keyctl").unwrap();
+        let to = script.find("SYSTEM = ").unwrap();
+        let code = format!(
+            "import os, struct, sys\n{}print(filter.hex())",
+            &script[from..to]
+        );
+        let output = Command::new("/usr/bin/python3")
+            .args(["-I", "-c", &code])
+            .output();
+        let theirs = String::from_utf8(output.unwrap().stdout).unwrap();
+        let ours: String = filter()
+            .unwrap()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(theirs.trim(), ours);
+    }
 }

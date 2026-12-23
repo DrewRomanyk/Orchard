@@ -190,6 +190,12 @@ sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
 
 Some computers have that restriction switched off, and need nothing. Without administrator rights there is no clean way around it: the profile is for `/usr/bin/bwrap` only, and we do not borrow another program's.
 
+**Try a computer first.** This attacks the same room and says what was kept. It only touches what it made itself, connects to nothing outside, changes nothing and needs no administrator. What it prints can be pasted anywhere, because it shows no name and no folder of the owner:
+
+```sh
+sh scripts/try-linux-sandbox.sh
+```
+
 **In a container without a process list of its own,** which is how Podman and Docker start one, a check can read the names and command lines of all programs there, with any password in them. It can also list the container's network connections, the paths of its sockets, and its mounts. It cannot stop these programs, connect to them, or read their memory, variables or open files. Orchard says so at its start and in every result. `ps` and others that look up a process by its number do not work there. `--security-opt unmask=ALL`, and with SELinux also `--security-opt label=disable`, close this, but the container itself is then kept apart less strictly. Where SELinux is on, a check can also write into the empty folders around its own. They are in memory, nobody else sees them, and they are gone with it. And a folder that Podman mounts there from the computer around cannot be shown to a check. Bubblewrap says so, and nothing runs. A volume of Podman's own works, and so does `label=disable`.
 
 **Programs a check finds** are those in `/usr`, and the owner's Rust, mise, uv, npm, pnpm and Homebrew. Not looked for yet: `nvm`, `~/.local/bin`, `/opt`, `/snap` and Nix. `run-checks` needs Node 20, and Ubuntu 24.04 comes with 18.

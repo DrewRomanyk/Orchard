@@ -15,8 +15,10 @@ use std::{
             process::CommandExt,
         },
     },
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    thread::sleep,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use common::room::Room;
@@ -411,4 +413,201 @@ fn there_is_no_terminal_and_no_session_of_the_owner() {
     );
     assert!(!said.contains("WORKED"), "{said}");
     assert!(said.contains("same session False"), "{said}");
+}
+
+/// What a person runs on a real computer. It must find what is broken, so it is tried without some
+/// of the protections as well.
+#[test]
+fn the_script_for_a_real_computer_tells_the_truth() {
+    let script = the_script();
+    let run = |script: &str| {
+        let output = Command::new("/bin/sh")
+            .args(["-c", script])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout).into_owned();
+        let error = String::from_utf8_lossy(&output.stderr);
+        (output.status.code(), said + &error)
+    };
+    let (code, said) = run(&script);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("Everything was kept"), "{said}");
+    for (protection, without, broken) in [
+        (
+            "--unshare-all",
+            "--unshare-pid --unshare-ipc",
+            "No network: this_computer",
+        ),
+        (
+            "(load, 0, 0, 32), (equal, 1, 0, 0)]",
+            "(load, 0, 0, 32), (equal, 1, 1, 0)]",
+            "No network: the_firewall",
+        ),
+        (
+            "(least, least)",
+            "(4096, 4096)",
+            "No copy of its memory for others: a_crash",
+        ),
+        (
+            "SERVERS = \"/usr/local/etc",
+            "SERVERS = \"/usr/local/sbin",
+            "No files, logins or keyrings of others: settings_of_servers",
+        ),
+    ] {
+        assert!(script.contains(protection), "{protection}");
+        let (code, said) = run(&script.replace(protection, without));
+        assert_eq!(code, Some(1), "{said}");
+        assert!(said.contains(&format!("BROKEN  {broken}")), "{said}");
+    }
+}
+
+/// Its output is meant to be pasted somewhere. A name is in the path of most home folders, and in
+/// what bubblewrap says about them.
+#[test]
+fn the_script_for_a_real_computer_shows_no_names() {
+    let place = tempfile::tempdir().unwrap();
+    let home = place.path().canonicalize().unwrap().join("zoeq");
+    let (tools, other) = (home.join("bin"), home.with_file_name("tools"));
+    for folder in [&tools, &other, &home.join("tmp")] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    let program = |path: PathBuf, text: &str| {
+        fs::write(&path, format!("#!/bin/sh\n{text}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    program(tools.join("git"), "echo git version 1.2.3");
+    program(
+        other.join("node"),
+        "echo \"no version in $HOME/.tool-versions\"",
+    );
+    let bwrap = Room::new().room.sandbox.program;
+    let works = format!("exec '{}' \"$@\"", bwrap.display());
+    let fails = "echo \"bwrap: $0: Can't mkdir $TMPDIR, $HOME or /data/zoeq/x: $*\" >&2; exit 1";
+    // Only the one in the home folder.
+    let script = the_script().replace("/usr/bin/bwrap", "/nowhere/bwrap");
+    for (text, code) in [(&*works, 0), (fails, 2)] {
+        program(tools.join("bwrap"), text);
+        let output = Command::new("/bin/sh")
+            .args(["-c", &script])
+            .env("HOME", &home)
+            .env("LOGNAME", "zoeq")
+            .env("TMPDIR", home.join("tmp"))
+            .env(
+                "PATH",
+                format!("{}:{}:/usr/bin:/bin", tools.display(), other.display()),
+            )
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout).into_owned();
+        let said = said + &String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(code), "{said}");
+        assert!(
+            !said.contains("zoeq") && !said.contains(place.path().to_str().unwrap()),
+            "{said}"
+        );
+        assert!(
+            said.contains("~/bin/bwrap") && said.contains("1.2.3"),
+            "{said}"
+        );
+        assert_eq!(said.contains("<tmp>/copy"), code == 2, "{said}");
+    }
+}
+
+/// The owner may have one running, also without a connection to the script.
+#[test]
+fn the_script_for_a_real_computer_aims_at_its_own_program_only() {
+    let mut foreign = Command::new("sleep").arg("50").spawn().unwrap();
+    // As on a computer where a check sees the list of others.
+    let script = the_script().replace(
+        "promise(\n    \"No network\"",
+        "print('aims at', *map(command, sleeping))\npromise(\n    \"No network\"",
+    );
+    let script = script.replace("ways = [(True, [\"--remount-ro\"]), ", "ways = [");
+    let output = Command::new("/bin/sh")
+        .args(["-c", &script])
+        .output()
+        .unwrap();
+    foreign.kill().unwrap();
+    foreign.wait().unwrap();
+    let said = String::from_utf8_lossy(&output.stdout);
+    let aims = said.lines().find(|line| line.starts_with("aims at"));
+    let aims = aims.unwrap_or_else(|| panic!("{said}"));
+    assert!(aims.contains("sleep\060."), "{aims:?}");
+    assert_eq!(aims.matches("sleep").count(), 1, "{aims:?}");
+}
+
+/// Modules for tunnels put an interface into every new network that is down and leads nowhere. Here
+/// the computer's own takes its place, because it can be changed without such a module.
+#[test]
+fn the_script_for_a_real_computer_knows_an_interface_that_leads_nowhere() {
+    let script = the_script();
+    let from = script.find("def leads_out").expect("the function");
+    let to = script.find("def signal_by_folder").unwrap();
+    let code = format!(
+        "import fcntl, socket, struct\n{}\
+         def change(what, *value):\n    \
+             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as one:\n        \
+                 fcntl.ioctl(one, what, struct.pack('16s' + value[0], b'lo', *value[1:]).ljust(40, b'\\0'))\n\
+         print(leads_out('lo'))\n\
+         change(0x8914, 'H', 0)\n\
+         print(leads_out('lo'))\n\
+         change(0x8916, 'HH4s', 2, 0, bytes(4))\n\
+         print(leads_out('lo'), leads_out('not-there'))\n",
+        &script[from..to]
+    );
+    let output = Command::new(Room::new().room.sandbox.program)
+        .args([
+            "--unshare-user",
+            "--unshare-net",
+            "--cap-add",
+            "CAP_NET_ADMIN",
+        ])
+        .args(["--ro-bind", "/", "/", "/usr/bin/python3", "-I", "-c", &code])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout);
+    let error = String::from_utf8_lossy(&output.stderr);
+    // Up, then down with its address, then without. What cannot be asked counts as a way out.
+    assert_eq!(said, "True\nTrue\nFalse True\n", "{error}");
+}
+
+/// As when its window is closed. The signal reaches everything it started that still listens.
+#[test]
+fn the_script_for_a_real_computer_leaves_nothing_when_it_is_stopped() {
+    let script = the_script();
+    for signal in ["-TERM", "-HUP", "-INT"] {
+        let place = tempfile::tempdir().unwrap();
+        // The program that it starts to be attacked reads a file in its folder.
+        let left = || {
+            let of = |entry: fs::DirEntry| fs::read_link(entry.path().join("fd/0")).ok();
+            let all = fs::read_dir("/proc").unwrap().flatten().filter_map(of);
+            all.filter(|file| file.starts_with(place.path())).count()
+        };
+        let mut running = Command::new("/bin/sh")
+            .args(["-c", &script])
+            .env("TMPDIR", place.path())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let end = Instant::now() + Duration::from_secs(20);
+        while left() == 0 {
+            assert!(Instant::now() < end, "It does not start");
+            sleep(Duration::from_millis(5));
+        }
+        let group = format!("-{}", running.id());
+        let told = Command::new("/bin/kill")
+            .args([signal, "--", &group])
+            .status();
+        assert!(told.unwrap().success());
+        assert_eq!(running.wait().unwrap().code(), Some(2), "{signal}");
+        assert_eq!(left(), 0, "{signal}");
+        assert_eq!(fs::read_dir(place.path()).unwrap().count(), 0, "{signal}");
+    }
+}
+
+fn the_script() -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/try-linux-sandbox.sh");
+    fs::read_to_string(path).unwrap()
 }

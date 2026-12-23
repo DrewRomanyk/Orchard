@@ -26,28 +26,45 @@ Podman stays a separate program that Orchard calls and does not ship, so its GPL
 
 ## Orchard on Linux
 
-**Agents start and are stopped there. Checks do not run yet,** because they need the Mac's `sandbox-exec`.
+**Agents start and are stopped there, and checks run in a sandbox.** It promises the same as the one on a Mac. The [runner's notes](../../crates/runner/README.md#checks) list each promise with the test that tries to break it, and what an administrator has to do once.
 
-Counted in Podman without a network, each test file in a container of its own:
+Counted without a network, each test file in a container of its own:
 
-| | Image | Passed | Failed |
+| | Where | Passed | Failed |
 |---|---|---|---|
-| Before | Debian 12, git 2.39 | 373 | 99 |
-| Now | Debian 13, git 2.47 | 426 | 52 |
+| At first | Podman, Debian 12, git 2.39 | 373 | 99 |
+| Agents start | Podman, Debian 13, git 2.47 | 426 | 52 |
+| Checks run | The same | 599 | 0 |
+| Checks run | Virtual machine, Ubuntu 24.04.5 with AppArmor's restriction, git 2.43 | 598 | 1 |
 
-The comparison above had counted 379 and 93 before. Six tests are new. The parts without checks also pass on Ubuntu 24.04 with git 2.43.
+The one in the virtual machine is not always the same: two tests expect at least so many random interruptions, and a fast computer is done sooner. They have nothing to do with checks, see [issue 53](https://github.com/DrewRomanyk/Orchard/issues/53). The 52 from before all needed a check to run. There are more tests now, because those of the sandbox and of checks run on both systems, and Linux has some of its own.
 
-**The 52 that still fail all need a check to run.** Orchard says that this system has no sandbox for checks, and then there is no result to accept.
+**Why bubblewrap**
 
-| File | Failed | Of |
+| | Bubblewrap | Landlock with a filter for system calls | A container for each check |
+|---|---|---|---|
+| Hides that a file exists | Yes, it is not there | No, names and sizes stay visible | Yes |
+| No network | Yes, of its own | TCP ports from version 6.7 on. The rest needs the filter. | Yes |
+| Ends everything a check started | Yes, the kernel does | No, Orchard would have to search | Yes |
+| Other programs and shared memory | Of its own | Signals and abstract sockets from version 6.12 on. Shared memory stays shared. | Of its own |
+| Needs an administrator | On Ubuntu 24.04 once. On many others not. | No | For Docker yes. For Podman to install it. |
+| Unsafe code in Orchard | None | None with a package for it | None |
+| Uses the owner's tools as they are | Yes | Yes | No, they have to be in an image |
+
+Orchard does not fall back to Landlock, because it cannot keep all the promises. We would choose again if a place we need forbids user namespaces for good, or if each project brings an image for its checks anyway. Then a container for each check is the better one.
+
+**What is proven where**
+
+| | Podman on a Mac | Virtual machine with Ubuntu 24.04.5 |
 |---|---|---|
-| `killed-host` | 38 | 39 |
-| `what-is-told` | 6 | 23 |
-| `held-checks` | 3 | 3 |
-| `seven-steps` | 3 | 4 |
-| `right-repository` | 2 | 2 |
+| Kernel | Fedora's, SELinux on | Ubuntu's 6.8, AppArmor's restriction on |
+| Process list | The container's. Its own only with two protections of the container off. | Its own |
+| Attacks on each promise | All refused, except that command lines, sockets and mounts can be listed | All refused |
+| Removing each protection once | Its test fails. For `bpf`, `perf_event_open` and `userfaultfd` only the unit test does, because Podman's own filter gives the same answer. | Tried for the links, the leash that is gone and the calls that a container hides. Their tests fail there. |
+| Memory of a crashed check | Its limit was looked at | The kernel's log says that nothing was collected. With a limit of 0, Ubuntu's collector started. |
+| Processor | ARM | ARM |
 
-Each stops at its first check, so something else may still show behind it.
+**Nothing ran on an Intel or AMD processor.** The runner compiles for them, and the numbers of the system calls were compared with the `libc` package. `scripts/try-linux-sandbox.sh` attacks the same room on any computer, connects to nothing outside and changes nothing.
 
 **What was wrong, besides the sandbox**
 
@@ -63,8 +80,8 @@ Each stops at its first check, so something else may still show behind it.
 
 Two more were found by reading. The limit for processes counted no threads, which Linux does. And a worker was recognized by the time of the clock, which changes when the clock is set.
 
-Tests that only exist for the Mac, among them those of the sandbox, are not built on Linux. So passing all others would not yet prove that checks are safe there. See [issue 18](https://github.com/DrewRomanyk/Orchard/issues/18).
+**Still only on a Mac:** `self_check`, which runs this repository's own checks in the sandbox and needs the versions of tools that mise pins, `locks` and other cases about things that only macOS has. See [issue 18](https://github.com/DrewRomanyk/Orchard/issues/18).
 
 ## Not tried
 
-A real Linux machine, one whose clock is set while a worker runs, Intel processors, the web client's browser tests, Orchard starting a container by itself, and long use.
+A Linux computer that is not a virtual machine on a Mac, one whose clock is set while a worker runs, Intel processors, the web client's browser tests, Orchard starting a container by itself, and long use.
