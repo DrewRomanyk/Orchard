@@ -15,6 +15,7 @@ Take the Orchard Project, its engineering pack Initiative and a task to decide w
 | Run (attempt) | One execution of a phase or subphase under a resolved profile | A reviewer starts, loses access, and stops. Retrying creates a second run. |
 | Recovery point | Committed work state, known effects and outstanding deliveries sufficient for a safe resume | Restore the fixture after a crash without reposting a comment |
 | Gate | Policy deciding whether an action can proceed | Hold packaging until discovery is proven |
+| Wait | One step of a task that starts only when one [point](decisions/009-waiting.md) of another task is reached | Implement waits until the installer is merged |
 
 Split off a subphase when someone needs to own, wait on or retry that work separately. Otherwise record a checkpoint. A run may produce several observations or none. A passing checkpoint alone cannot restore work or authorize an action.
 
@@ -22,6 +23,6 @@ Split off a subphase when someone needs to own, wait on or retry that work separ
 
 - The **engine** proposes transitions. The **Host** checks identity, permissions and current state before committing effects. A **daemon** is a long-running Host. A **client** can show several authorized Hosts.
 - An **agent** performs a role through a **harness**. A **thread** is its conversation. A **profile** selects a model, harness, tools and constraints. A **handoff** changes who continues work while retaining the task's durable state.
-- A **skill** teaches a method. A **pack** distributes content. An **extension** adds behavior through a contract. A **connector** is an extension that observes or interacts with a source.
+- A **skill** teaches a method. A **pack** distributes content. An **extension** adds behavior through a contract. A **connector** is an extension that observes or interacts with a source. A **bundle** is a private folder that holds any of these for one setup ([proposed](decisions/010-private-extensions.md)).
 - An **artifact** is a resource such as a design or PR. A **link** attaches context. A **subscription** requests selected changes. **Evidence** ties an observation to a claim. A **decision** records a choice. A **grant** permits a scoped action.
 - **Intake** collects candidate work. The **Inbox** shows items that deserve attention. **Help** asks for a resolution in current work. **Feedback** identifies something to improve in future work.

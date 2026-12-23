@@ -1,5 +1,7 @@
 # Handoff · night of 2026-12-21
 
+**Newer:** [the night of 2026-12-22 to 23](handoff-2026-12-23.md) holds the present state and plan.
+
 This is both the morning handoff for Drew and the Lead's own checkpoint. Read it first after any interruption. Update it at every merge into `next`.
 
 ## Mandate
@@ -130,7 +132,13 @@ Built so far: pnpm, and the reminder to read the brief again after a summary.
 - **An initiative asks by itself whether it is complete only once nothing is open.** It belongs to one project. Its tasks may wait for tasks elsewhere.
 - **A new task is a prompt to the Lead.** The Lead asks, then proposes a plan with what it changes for other tasks. The task exists after Drew accepts.
 - **The Lead may propose one change to many tasks,** also dropping some. One tap accepts exactly the list shown. There is no standing permission.
-- **From the phone Drew talks and asks what waits.** Decisions stay on the computer at first ([issue 47](https://github.com/DrewRomanyk/Orchard/issues/47)).
+- **From the phone Drew talks, asks what waits, and may decide** in a thread that Orchard did not start, over a connection of its own. There Drew can make every decision that the page offers, but change no settings. Leads and workers can never decide ([issue 47](https://github.com/DrewRomanyk/Orchard/issues/47)).
+- **Good defaults, and everything about the way of working can be changed.** Workflows, documents and phases come from packs. The safety rules do not.
+- **One document for a task** holds the design, the build steps and the rollout ([issue 10](https://github.com/DrewRomanyk/Orchard/issues/10)). The rollout names metrics, what healthy means and when to stop, or why none are needed. What the Lead suggests for the list of tasks is a "proposal", not a "plan". A list is accepted as a whole; to change a row, Drew tells the Lead.
+- **A workflow in the project settings is a template.** One of them is the default. A task gets a copy that the Lead fits to it, and the proposal says what differs and why. Changing a template changes no existing task.
+- **Verify stays.** The Lead can choose how a task is verified, but not leave it out. Proposed, not yet confirmed: only Drew can take it out, and the result then says that nobody checked it.
+- **Every task has a design, and Rollout is a stage only where it is needed.** A small task has a few lines, accepted together with its proposal. A flag is optional. With one, or with any other release in steps, the task gets the stage Rollout after Review and merging.
+- **The design holds the whole schedule of a rollout:** steps, metrics, how long to watch at each step, when to stop, and when the flag and the old code are removed. Approving it lets Orchard go through exactly these steps by itself while the metrics are healthy. A worker or a Lead never moves a flag. Nothing of this is built, and until Orchard can read the metrics and set the flag, it asks Drew at each step. See [issue 10](https://github.com/DrewRomanyk/Orchard/issues/10).
 - **An interrupted worker keeps its place** and asks after 30 minutes, or sooner if another task needs the place.
 - **Allowing something once covers exactly the command shown.**
 - **Questions that a tool asks by itself go to the Lead first too,** where the runner can carry them. Permissions stay with the owner.
@@ -144,7 +152,7 @@ Built so far: pnpm, and the reminder to read the brief again after a summary.
 4. **Accepting a result adds a branch to your repository**, `orchard/<task>-<phase>`, and touches nothing else. You merge it yourself.
 5. **A worker's question ends its run.** Continuing takes a tap, because an answer must never start work.
 6. **No automatic revive of a worker in the MVP**, not even once. You had agreed to one on ChatGPT and Google plans. The store could not yet prove who had started the failed worker, so for tonight every restart is your tap. The rule stays in the design.
-7. **Orchard's own checks inside Orchard leave out 14 test files**, because a check runs in a sandbox and those need to start one, open a port, lock files or see other processes. [First tasks](first-tasks/README.md#orchards-own-checks-inside-orchard) names each with its reason. Run `scripts/check.mjs` yourself before you merge anything.
+7. **Orchard's own checks inside Orchard leave out 15 test files**, because a check runs in a sandbox and those need to start one, open a port, lock files or see other processes. [First tasks](first-tasks/README.md#orchards-own-checks-inside-orchard) names each with its reason. Run `scripts/check.mjs` yourself before you merge anything.
 
 ## Known limits
 
@@ -152,7 +160,7 @@ Built so far: pnpm, and the reminder to read the brief again after a summary.
 - Data of an older version does not open. Start with a new data folder.
 - A local program that takes Orchard's port while the Host restarts could see one run's token and what that worker sends.
 - **Do not use it on repositories you do not trust.** Agents run with your sign-in, and workers and checks can read your shared package caches.
-- Only tried on macOS 27 with Apple silicon and Chrome.
+- Only used on macOS 27 with Apple silicon and Chrome. On Linux only tests ran, all on ARM.
 - Before any outside connector such as GitHub: revision and connection names must be checked more strictly, because a worker sees them.
 - The comparison of design sections only informs. It missed reordered sections and headings inside comments, so it must be rewritten and reviewed before a Lead may pass small edits.
 - If the Host dies right after it added a branch, and you reopen that phase before the restarted Host has written it down, the page later says that Orchard did not put that branch there. Nothing is lost, and the other name works.

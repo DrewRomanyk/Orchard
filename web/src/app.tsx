@@ -1,13 +1,14 @@
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Host } from "./api/host.ts";
-import { read } from "./api/paths.ts";
+import { Search, useSearchKey } from "./frame/Search.tsx";
+import { newTaskIn, Sidebar, useFolds, useWork, type Here } from "./frame/Sidebar.tsx";
+import { TopBar } from "./frame/TopBar.tsx";
 import { SignIn } from "./screens/SignIn.tsx";
-import { Inert } from "./text/Text.tsx";
 import { Place } from "./ui/parts.tsx";
-import { href, NEEDS_YOU, usePlace } from "./ui/route.ts";
+import { go, href, usePlace } from "./ui/route.ts";
+import { useClock } from "./ui/settings.ts";
 import { FRAME, Troubles } from "./ui/trouble.ts";
-import { HostContext, VoiceContext, useDemo, useHost, useRead, useStatus, type Voice } from "./ui/use.ts";
-import { clock } from "./ui/words.ts";
+import { HostContext, VoiceContext, useDemo, useStatus, useWide, type Voice } from "./ui/use.ts";
 
 /** `pages` is drawn anew for each session. */
 export function App({ host, pages }: { host: Host; pages: ReactNode }) {
@@ -35,15 +36,19 @@ function Gate({ pages }: { pages: ReactNode }) {
 export function Shell({ children }: { children: ReactNode }) {
   const [said, setSaid] = useState({ text: "", n: 0 });
   const voice = useMemo<Voice>(() => ({ say: (text) => setSaid((last) => ({ text, n: last.n + 1 })), troubles: new Troubles() }), []);
-  const host = useHost();
-  const { phase } = useStatus();
   const { path } = usePlace();
   const place = path.join("/");
-  const inbox = useRead(read.inbox).value;
-  const needs = inbox?.items.filter((item) => item.section === "needs_you").length;
-  const at = path[0] ?? "needs-you";
+  const here = useMemo(() => placeOf(path), [place]);
+  const folds = useFolds();
+  const work = useWork();
+  const wide = useWide("(min-width: 40rem)");
+  const target = newTaskIn(work, here);
   useEffect(() => () => voice.troubles.set(undefined), [place, voice]);
-  const here = (names: string[]) => (names.includes(at) ? "page" : undefined);
+  const [searching, setSearching] = useState(false);
+  const search = useCallback(() => setSearching((was) => !was), []);
+  useSearchKey(search);
+  useNewTaskKey(target);
+  const sidebar = <Sidebar work={work} here={here} folds={folds} onSearch={search} />;
 
   return (
     <VoiceContext value={voice}>
@@ -51,33 +56,47 @@ export function Shell({ children }: { children: ReactNode }) {
         event.preventDefault();
         document.getElementById("main")?.focus();
       }}>Skip to the page</a>
-      <div className="shell">
-        <header className="rail">
-          <a className="brand" href={NEEDS_YOU}>Orchard</a>
-          <nav aria-label="Orchard">
-            <a href={NEEDS_YOU} aria-current={here(["needs-you", "inbox"])}>
-              Inbox {needs ? <span className="badge"><span className="unseen">, needs you: </span>{needs}</span> : null}
-            </a>
-            <a href={href(["projects"])} aria-current={here(["projects", "tasks"])}>Projects</a>
-            <a href={href(["accounts"])} aria-current={here(["accounts"])}>Accounts</a>
-            <a href={href(["packs"])} aria-current={here(["packs"])}>Packs</a>
-          </nav>
-          <p className="who">
-            <span className="quiet">Signed in as <Inert text={phase.kind === "signed_in" ? phase.owner : ""} /></span>
-            <button type="button" className="link" onClick={() => void host.signOut()}>Sign out</button>
-          </p>
-        </header>
-        <div className="stage">
+      <div className="grid min-h-dvh grid-cols-[var(--side)_minmax(0,1fr)] content-start sm:content-stretch">
+        {wide
+          ? <div data-frame="" className="sticky top-0 h-dvh border-r border-border">{sidebar}</div>
+          : <TopBar place={place} searching={searching} needs={work.needs} target={target} onSearch={search}>{sidebar}</TopBar>}
+        <div className="stage col-start-2">
           <Offline />
           <Demo />
           <main id="main" tabIndex={-1}>{children}</main>
         </div>
       </div>
+      <Search open={searching} setOpen={setSearching} work={work} target={target} />
       <div className="warning"><Place id={FRAME} /></div>
-      <Needs count={needs} say={voice.say} />
+      <Needs count={work.needs} say={voice.say} />
       <p className="unseen" role="status" key={said.n % 2}>{said.text}</p>
     </VoiceContext>
   );
+}
+
+/** Which row of the sidebar an address belongs to. */
+function placeOf([first = "", id, more]: string[]): Here {
+  if (["", "inbox", "needs-you"].includes(first)) return { page: "needs-you" };
+  if (first === "tasks") return { page: "tasks", task: id };
+  if (first !== "projects") return { page: ["accounts", "packs"].includes(first) ? "settings" : first };
+  if (id === undefined) return { page: "settings" };
+  return id === "new" ? { page: "new-project" } : { page: more === "new" ? "new-task" : "projects", project: id };
+}
+
+/** Option and N, or Alt and N, wherever the owner is not typing. On a Mac the letter that arrives is another one. */
+function useNewTaskKey(project: string | undefined): void {
+  useEffect(() => {
+    if (project === undefined) return undefined;
+    const press = (event: KeyboardEvent) => {
+      if (event.code !== "KeyN" || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.repeat) return;
+      if (document.documentElement.classList.contains("covered")) return; // Something lies over the whole page.
+      if ((event.target as Element).closest("input:not([type=radio], [type=checkbox]), textarea, select, [role=dialog]")) return;
+      event.preventDefault();
+      go(href(["projects", project, "new"]));
+    };
+    addEventListener("keydown", press);
+    return () => removeEventListener("keydown", press);
+  }, [project]);
 }
 
 /** Says when something new needs the owner, without moving anything on the page. */
@@ -95,6 +114,7 @@ function Needs({ count, say }: { count: number | undefined; say: (text: string) 
 
 function Offline() {
   const { online, heardAt } = useStatus();
+  const clock = useClock();
   return (
     <div role="status">
       {!online && heardAt && (

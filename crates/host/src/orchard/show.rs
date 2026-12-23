@@ -152,12 +152,19 @@ fn phase(
         read_only: full.read_only,
         status: status(line.status),
         blocked_by: match line.status {
-            Status::Blocked(Blocker::NotApproved) => Some("The design is not approved yet.".into()),
-            Status::Blocked(Blocker::PreviousPhase) => {
-                let before = position.saturating_sub(1);
-                let name = &view.summary.phases[before].name;
-                Some(format!("{name} has to be accepted first."))
-            }
+            Status::Blocked(why) => Some(match why {
+                Blocker::NotApproved => "The design is not approved yet.".into(),
+                Blocker::PreviousPhase => {
+                    let before = position.saturating_sub(1);
+                    let name = &view.summary.phases[before].name;
+                    format!("{name} has to be accepted first.")
+                }
+                Blocker::OtherTask => "It still waits for another task.".into(),
+                Blocker::ReadAgain => {
+                    "Another design that this one builds on has changed. Read this one again."
+                        .into()
+                }
+            }),
             _ => None,
         },
         branch: (!full.read_only && !full.runs.is_empty())

@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Orchard bundle.json, format 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "name", "version", "description"],
+  "properties": {
+    "format": { "const": 1 },
+    "name": {
+      "description": "At least two words. Orchard's own packs have one, so no later Orchard takes this name.",
+      "type": "string",
+      "maxLength": 40,
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)+$"
+    },
+    "version": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,4})(\\.(0|[1-9][0-9]{0,4})){2}$" },
+    "description": { "$ref": "#/$defs/text", "maxLength": 1024 },
+    "packs": {
+      "description": "Folders under packs/, each a pack. Its name is the folder's, and is or starts with the bundle's name.",
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/name" }
+    },
+    "extensions": {
+      "description": "Folders under extensions/, each an extension.",
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/name" }
+    },
+    "kinds": {
+      "description": "Files under kinds/, without .json.",
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/name" }
+    },
+    "connectors": {
+      "description": "Folders under connectors/, each with a connector.json.",
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/name" }
+    },
+    "runners": {
+      "description": "Folders under runners/. Their manifest comes with contracts/runner.",
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/name" }
+    }
+  },
+  "$defs": {
+    "text": {
+      "description": "One line, without spaces around it, control or hidden characters, or direction marks.",
+      "type": "string",
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b\\u200e\\u200f\\u2028-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]+$"
+    },
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" }
+  }
+}

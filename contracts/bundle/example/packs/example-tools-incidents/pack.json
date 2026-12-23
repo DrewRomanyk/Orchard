@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "name": "example-tools-incidents",
+  "version": "1.0.0",
+  "description": "How the fictional team learns from an incident.",
+  "skills": ["write-timeline"],
+  "workflows": ["look-back"]
+}

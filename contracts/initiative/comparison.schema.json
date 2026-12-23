@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Orchard: the Lead compares an initiative with its goal, format 1 (proposal)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["initiativeId", "version", "results", "reached", "says", "missing"],
+  "properties": {
+    "initiativeId": { "$ref": "#/$defs/ref" },
+    "version": {
+      "description": "The version of the initiative that you read.",
+      "type": "integer", "minimum": 1, "maximum": 9007199254740991
+    },
+    "results": {
+      "description": "Every accepted result that you compared, by its ID.",
+      "type": "array", "minItems": 1, "maxItems": 200, "uniqueItems": true,
+      "items": { "$ref": "#/$defs/ref" }
+    },
+    "reached": {
+      "description": "What you think. The owner decides.",
+      "enum": ["yes", "no", "unsure"]
+    },
+    "says": { "$ref": "#/$defs/text", "description": "What was delivered, held against the goal." },
+    "missing": {
+      "description": "Each part of the goal that no result delivers, and each thing nobody tried.",
+      "type": "array", "maxItems": 20, "uniqueItems": true,
+      "items": { "$ref": "#/$defs/text" }
+    }
+  },
+  "if": { "properties": { "reached": { "const": "no" } } },
+  "then": { "properties": { "missing": { "minItems": 1 } } },
+  "$defs": {
+    "text": { "type": "string", "pattern": "\\S", "maxLength": 1200 },
+    "ref": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" }
+  }
+}

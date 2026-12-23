@@ -273,12 +273,13 @@ export class Mock {
     if (kind === "projects") {
       if (!id) return w.projects;
       this.project(id);
-      if (part === "tasks") return w.tasks.filter((t) => t.projectId === id).map(summary);
+      if (part === "tasks") return summaries(w.tasks.filter((t) => t.projectId === id));
       if (part === "feedback") return w.feedback.get(id) ?? [];
       if (part === "lead" && more === "log") return lines(`lead ${id}`);
       if (part === "lead" && more === "notes") return { of: "now", from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: 0 } satisfies Changes;
     }
     if (kind === "tasks") {
+      if (!id) return summaries(w.tasks);
       const task = this.task(id);
       if (!part) return full(task);
       if (part === "design") return { number: Number(more), text: found(w.texts.get(id)?.get(Number(more))) };
@@ -702,6 +703,10 @@ function summary(task: Task): TaskSummary {
   const { id, projectId, title, workflow, updatedAt } = task;
   return { id, projectId, title, workflow, updatedAt, phases: task.phaseDetails.map((p) => ({ id: p.id, name: p.name, status: p.status })) };
 }
+
+/** The last change first, as the Host gives them. */
+const summaries = (tasks: Task[]): TaskSummary[] => tasks.map(summary)
+  .sort((a, b) => (a.updatedAt === b.updatedAt ? (a.id < b.id ? 1 : -1) : a.updatedAt < b.updatedAt ? 1 : -1));
 
 /** Every workflow here tells a phase about all the accepted results before it. */
 const earlier = (task: Task, phase: Phase): string[] =>

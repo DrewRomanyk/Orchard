@@ -1,6 +1,8 @@
 //! Real processes and real kills. The program that plays the Host is this test file itself,
 //! started again with a role, so that it can be killed at each point.
 
+mod common;
+
 use std::{
     env, fs,
     io::{BufRead, BufReader, Write},
@@ -12,6 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use common::few_processes;
 use orchard_runner::{
     Adapter, Assignment, Codex, Ended, Ending, Event, Exit, Failure, GuardCommand, Launch,
     LineKind, LogLine, McpCommand, Name, Recorded, Run, RunFolder, Seen, StandIn, State, Stream,

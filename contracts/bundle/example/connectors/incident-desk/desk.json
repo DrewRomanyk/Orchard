@@ -1,0 +1,20 @@
+{
+  "12": {
+    "title": "Paying by card fails",
+    "stage": "Contained",
+    "state": "waits_for_others",
+    "next": "The payment provider confirms the repair.",
+    "fields": {
+      "severity": "High",
+      "started": "2026-03-02T09:14:00Z",
+      "orders_lost": 31,
+      "summary": "Cards were refused for **twenty minutes**.\n\nThe old certificate had run out.",
+      "timeline": [
+        { "at": "2026-03-02T09:14:00Z", "what": "First alarm" },
+        { "at": "2026-03-02T09:34:00Z", "what": "New certificate in place" }
+      ],
+      "channel": "https://chat.example.test/incident-12"
+    }
+  },
+  "13": { "secret": true }
+}

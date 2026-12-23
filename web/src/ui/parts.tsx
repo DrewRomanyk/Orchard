@@ -3,9 +3,10 @@ import type { Loaded } from "../api/host.ts";
 import { Inert } from "../text/Text.tsx";
 import { plain } from "../text/inert.ts";
 import { NEEDS_YOU } from "./route.ts";
+import { useClock } from "./settings.ts";
 import type { Shown } from "./shown.ts";
 import { VoiceContext, useHost, useStatus, type Change, type Words } from "./use.ts";
-import { clock, list } from "./words.ts";
+import { list } from "./words.ts";
 
 /**
  * A button that asks the Host for something, with everything that belongs to it: what changed since
@@ -124,11 +125,12 @@ export function Quote({ text }: { text: string }) {
 }
 
 export function When({ at }: { at: string }) {
+  const clock = useClock();
   return <time dateTime={at}>{clock(at)}</time>;
 }
 
 /** The page's own heading. It takes the focus when the page opens, and names the tab. */
-export function Title({ children, name, focus = true }: { children: ReactNode; name: string; focus?: boolean }) {
+export function Title({ children, name, focus = true, className }: { children: ReactNode; name: string; focus?: boolean; className?: string }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (focus) heading.current?.focus({ preventScroll: true });
@@ -137,7 +139,7 @@ export function Title({ children, name, focus = true }: { children: ReactNode; n
     document.title = `${plain(name)} · Orchard`;
     return () => void (document.title = "Orchard");
   }, [name]);
-  return <h1 ref={heading} tabIndex={-1}>{children}</h1>;
+  return <h1 ref={heading} tabIndex={-1} className={className}>{children}</h1>;
 }
 
 export function Wait<T>({ of, children, what }: { of: Loaded<T>; what: string; children: (value: T) => ReactNode }) {
@@ -161,7 +163,7 @@ export function Missing({ title, why }: { title: string; why?: string }) {
     <div className="page">
       <Title name="Not found">{title}</Title>
       {why && <p><Inert text={why} /></p>}
-      <p><a href={NEEDS_YOU}>Go to the Inbox</a></p>
+      <p><a href={NEEDS_YOU}>Go to what needs you</a></p>
     </div>
   );
 }
