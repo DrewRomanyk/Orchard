@@ -1,6 +1,8 @@
 # Containers for checks
 
-**Suggestion: Podman, on Mac and Linux.** It starts quickly, and of the two that run on both systems it is the one where a program inside can start a sandbox of its own without switching protections off. Orchard only needs `run`, `--network none` and `-v`, which all three understand, so another one can take its place.
+Drew agreed to Podman on 2026-12-22, as long as it does not get in the way of our goals.
+
+**Podman, on Mac and Linux.** It starts quickly, and of the two that run on both systems it is the one where a program inside can start a sandbox of its own without switching protections off. Orchard only needs `run`, `--network none` and `-v`, which all three understand, so another one can take its place.
 
 Compared by the Lead (Claude Opus 5.6) on 2026-12-22, on a Mac with M1 Max, 32 GB and macOS 27.2. Each got 6 processors and 8 GB. No second model has reviewed this.
 

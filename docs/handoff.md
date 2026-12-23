@@ -117,10 +117,13 @@ Built so far: pnpm, and the reminder to read the brief again after a summary.
 - **Decision 3: interrupt, do not stop.** A worker should get the new design and go on. [Issue 5](https://github.com/DrewRomanyk/Orchard/issues/5).
 - **Decision 5: a question should not end a run** while other work is left. [Issue 6](https://github.com/DrewRomanyk/Orchard/issues/6).
 - **Decision 6: fine for now,** and to be figured out, with the Lead looking for the cause. [Issue 11](https://github.com/DrewRomanyk/Orchard/issues/11).
-- **Decision 7: containers are [compared](reviews/containers.md).** Podman on Mac and Linux is the suggestion. [Issue 24](https://github.com/DrewRomanyk/Orchard/issues/24) builds it.
+- **Decision 7: containers are [compared](reviews/containers.md).** Podman on Mac and Linux it is. [Issue 24](https://github.com/DrewRomanyk/Orchard/issues/24) builds it.
 - **Omnigent** can run agents on machines that keep no data. Its threads can be read and written from a phone.
 - **Who runs agents: agreed,** a [contract with replaceable plugins](decisions/006-who-runs-agents.md). No more work on the built-in runner except to move it behind that contract.
 - **No CI on GitHub.** Agents check their own change, one runner checks `main` afterwards, and a release is a tag on a commit that passed. See [decision 007](decisions/007-checks-and-releases.md).
+- **The contract is for every harness:** Omnigent, T3 Code, and our own runner for people who use no other system.
+- **The [third mock](proposals/ui/README.md) is good enough to start building.** Drew's comments on it go into a fourth.
+- **The Lead leads and delegates,** following the engineering pack: one brief for each builder, each in a worktree with a pull request into `next`, and a different model for the review. The Lead merges into `next`. `main` waits for Drew.
 - **Decisions 2 to 7 below:** Drew agrees with the answers of 2026-12-22. The list shows what the code does until the issues are built.
 
 ## Decisions for Drew
