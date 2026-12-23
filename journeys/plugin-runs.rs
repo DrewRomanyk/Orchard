@@ -482,6 +482,19 @@ fn an_account_of_a_plugin_counts_once_the_owner_confirmed_what_it_is() {
     let host = Orchard::start(&place);
     let known = host.get("/api/accounts").as_array().unwrap().len();
 
+    // It says which variables it wants, and neither runs nor gets one before the owner agreed.
+    let plugin = plugin_when(&host, "attached", |plugin| !plugin.is_null());
+    assert_eq!(plugin["environment"], json!(["FAKE_PRODUCT"]));
+    std::thread::sleep(Duration::from_millis(500));
+    let runs = || place.path("product/product.json").exists();
+    assert!(plugin["agreedAt"].is_null() && !runs());
+    assert!(text(&plugin["why"]).contains("You have not agreed"));
+    let agree = "/api/plugins/fake/agree";
+    let (status, _) = host.refused(agree, &json!({"needs": "something else"}));
+    assert_eq!(status, 409, "it was not on screen");
+    assert!(!runs());
+    host.tap(agree, &json!({"needs": plugin["needs"]}));
+
     let plugin = plugin_when(&host, "described", |plugin| {
         !plugin["accounts"][0].is_null()
     });
@@ -544,6 +557,18 @@ fn an_account_of_a_plugin_counts_once_the_owner_confirmed_what_it_is() {
     });
     assert_eq!(again["data"], plugin["data"]);
     assert_eq!(again["accounts"][0]["account"], id);
+    host.stop();
+
+    // An update that wants more is asked about again.
+    let file = place.path("runners/fake/runner.json");
+    let manifest = fs::read_to_string(&file).unwrap();
+    let more = manifest.replace("FAKE_PRODUCT\"", "FAKE_PRODUCT\",\"HOME\"");
+    fs::write(&file, more).unwrap();
+    let host = Orchard::start(&place);
+    let more = plugin_when(&host, "attached", |plugin| !plugin.is_null());
+    assert!(more["agreedAt"].is_null(), "{more:#}");
+    assert_eq!(more["accounts"], json!([]));
+    assert!(text(&account_of(&host, &id)["why"]).contains("You have not agreed"));
     host.stop();
 }
 

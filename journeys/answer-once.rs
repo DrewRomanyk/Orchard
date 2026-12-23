@@ -2726,11 +2726,22 @@ async fn a_plugin_is_known_by_its_folder_and_an_account_by_what_was_confirmed() 
         team.one.know_plugin("home", "t3-code", "/a"),
         team.two.know_plugin("home", "t3-code", "/a"),
     );
-    assert_eq!((&*one?, &*two?), ("t3-code", "t3-code"));
+    assert_eq!((&*one?.id, &*two?.id), ("t3-code", "t3-code"));
     let other = team.one.know_plugin("home", "t3-code", "/b").await?;
-    assert_eq!(other, "t3-code-2", "it would get the first one's sign-in");
-    let renamed = team.one.know_plugin("home", "another", "/a").await?;
-    assert_eq!(renamed, "t3-code");
+    assert_eq!(
+        other.id, "t3-code-2",
+        "it would get the first one's sign-in"
+    );
+    assert_eq!(other.agreed, None);
+    let at = done(team.one.agree_to_plugin(tap(), "t3-code", "needs").await?);
+    let nobody = team.one.agree_to_plugin(tap(), "nobody", "needs").await?;
+    assert_eq!(nobody, Tapped::Refused(Refusal::Missing));
+    let renamed = team.two.know_plugin("home", "another", "/a").await?;
+    assert_eq!(renamed.id, "t3-code");
+    assert_eq!(
+        (renamed.agreed, renamed.agreed_at),
+        (Some("needs".into()), Some(at))
+    );
 
     let offered = Offered {
         plugin: "t3-code",

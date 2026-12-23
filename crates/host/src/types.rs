@@ -700,8 +700,9 @@ sent! {
         attached: Vec<Plugin>,
     }
 
-    /// A program that starts agents, which the owner attached when they started Orchard. Looking at
-    /// this starts none.
+    /// A program that starts agents, which the owner attached when they started Orchard. It runs only
+    /// after the owner saw its `command` and `environment` and agreed. If one of these changes, they
+    /// are asked again.
     struct Plugin {
         id: Id,
         name: String,
@@ -712,10 +713,15 @@ sent! {
         folder: String,
         /// Where it keeps its sign-in. An update leaves this alone.
         data: String,
+        /// What Orchard runs for each call to it.
+        command: String,
         /// The names of the owner's variables that it gets. It inherits nothing else.
         environment: Vec<String>,
+        /// Stands for these two. `AgreeToPlugin` sends it back.
+        needs: String,
         accounts: Vec<PluginAccount>,
         ;
+        agreed_at: String,
         /// The whole command that the owner runs in a terminal to sign it in.
         sign_in: String,
         /// Why nobody knows its accounts now.
@@ -1211,6 +1217,12 @@ received! {
         waiting: Vec<Id>,
         /// The owner looked at what the Lead's last run did.
         reviewed: bool,
+    }
+
+    struct AgreeToPlugin {
+        request_id: RequestId,
+        /// From the plugin on screen, so it gets nothing that the owner did not see.
+        needs: String,
     }
 
     struct ConfirmAccount {

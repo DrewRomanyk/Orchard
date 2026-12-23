@@ -34,7 +34,7 @@ pub use host::{
 };
 pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
-pub use plugins::{Offered, PluginAccount, PluginRun};
+pub use plugins::{KnownPlugin, Offered, PluginAccount, PluginRun};
 pub use projects::{NewProject, Settings};
 pub use read::*;
 pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};

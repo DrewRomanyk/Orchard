@@ -18,6 +18,8 @@
         "why": "T3 Code is signed out."
       }
     ],
+    "agreedAt": "2026-12-23T09:00:00Z",
+    "command": "node ./runner.mjs",
     "data": "/Users/drew/.orchard/private/plugins/t3-code",
     "description": "Starts agents in T3 Code",
     "environment": [
@@ -26,12 +28,14 @@
     "folder": "/Users/drew/orchard/runners/t3-code",
     "id": "t3-code",
     "name": "t3-code",
+    "needs": "n1",
     "signIn": "ORCHARD_PLUGIN_DATA=/private node sign-in.mjs",
     "version": "0.1.0",
     "why": "It took too long."
   },
   {
     "accounts": [],
+    "command": "node ./runner.mjs",
     "data": "/Users/drew/.orchard/private/plugins/t3-code",
     "description": "Starts agents in T3 Code",
     "environment": [
@@ -40,6 +44,7 @@
     "folder": "/Users/drew/orchard/runners/t3-code",
     "id": "t3-code",
     "name": "t3-code",
+    "needs": "n1",
     "version": "0.1.0"
   }
 ]

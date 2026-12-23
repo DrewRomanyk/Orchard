@@ -30,7 +30,7 @@ const LOG_LINES: i64 = 500;
 /// The most news in one answer.
 const NEWS: i64 = 100;
 
-enum Did<T> {
+pub(super) enum Did<T> {
     Now(T),
     /// This tap did it before, and it was about this.
     Before(String),
@@ -44,7 +44,7 @@ fn tap<'a>(owner: &'a str, request: &'a RequestId) -> Tap<'a> {
     }
 }
 
-fn did<T>(tapped: Tapped<T>) -> Reply<Did<T>> {
+pub(super) fn did<T>(tapped: Tapped<T>) -> Reply<Did<T>> {
     match tapped {
         Tapped::Done(done) => Ok(Did::Now(done)),
         Tapped::Repeat(about) => Ok(Did::Before(about)),
@@ -1020,6 +1020,20 @@ impl OwnerDesk for Orchard {
         did(self.store.set_budget(tap, account, budget, was).await?)?;
         self.changed();
         Ok(self.show_account(&self.account(account).await?))
+    }
+
+    async fn agree_to_plugin(
+        &self,
+        owner: &str,
+        plugin: &str,
+        agree: AgreeToPlugin,
+    ) -> Reply<Plugin> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &agree.request_id);
+        self.agree(tap, plugin, &agree.needs).await?;
+        self.everything_changed();
+        self.spawn(|orchard| async move { orchard.ask_plugins().await });
+        Ok(self.show_plugin(self.plugin_called(plugin)?))
     }
 
     async fn confirm_account(

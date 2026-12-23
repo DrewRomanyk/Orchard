@@ -72,6 +72,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/packs/:pack/skills/:skill   SkillText
  * GET    /api/bundles                      Bundles     Also packs that were refused
  * GET    /api/plugins                      Plugins     Programs that start agents, and what they offer now
+ * POST   /api/plugins/:id/agree AgreeToPlugin → Plugin   Orchard may run its program with what it gets
  * POST   /api/plugins/:id/accounts ConfirmAccount → Plugin   Orchard may use that account, on a tap only
  * GET    /api/events                       Server-sent events: `id` is a cursor, `data` is Changed
  *

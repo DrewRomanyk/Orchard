@@ -153,6 +153,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Plugins", vec![json(&plugins())]);
     let silent = Plugin {
         accounts: vec![],
+        agreed_at: None,
         sign_in: None,
         why: None,
         ..plugin()
@@ -347,6 +348,7 @@ fn the_host_reads_what_the_client_sends() {
             "StopCheck" => reads::<StopCheck>(name, &body, required),
             "SeenCheck" => reads::<SeenCheck>(name, &body, required),
             "AskLead" => reads::<AskLead>(name, &body, required),
+            "AgreeToPlugin" => reads::<AgreeToPlugin>(name, &body, required),
             "ConfirmAccount" => reads::<ConfirmAccount>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),
             "SeenInitiative" => reads::<SeenInitiative>(name, &body, required),

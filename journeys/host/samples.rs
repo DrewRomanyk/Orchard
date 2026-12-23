@@ -585,7 +585,9 @@ pub fn plugin() -> Plugin {
         description: s("Starts agents in T3 Code"),
         folder: s("/Users/drew/orchard/runners/t3-code"),
         data: s("/Users/drew/.orchard/private/plugins/t3-code"),
+        command: s("node ./runner.mjs"),
         environment: vec![s("HOME")],
+        needs: s("n1"),
         accounts: vec![PluginAccount {
             theirs: s("codex-abc"),
             name: s("Codex through T3 Code"),
@@ -600,6 +602,7 @@ pub fn plugin() -> Plugin {
             account: Some(s("plugin-t3-code")),
             confirmed_at: Some(s("2026-12-23T09:30:00Z")),
         }],
+        agreed_at: Some(s("2026-12-23T09:00:00Z")),
         sign_in: Some(s("ORCHARD_PLUGIN_DATA=/private node sign-in.mjs")),
         why: Some(s("It took too long.")),
     }
@@ -651,6 +654,7 @@ fn new_wait() -> Value {
 
 pub fn bodies() -> BTreeMap<&'static str, Value> {
     BTreeMap::from([
+        ("AgreeToPlugin", json!({"requestId": "1", "needs": "n1"})),
         (
             "ConfirmAccount",
             json!({"requestId": "1", "theirs": "codex-abc", "shown": "f1"}),

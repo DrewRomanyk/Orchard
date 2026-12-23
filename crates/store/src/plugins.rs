@@ -28,6 +28,15 @@ pub struct PluginRun {
     pub after: Option<String>,
 }
 
+/// A plugin that was attached before, or is now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KnownPlugin {
+    pub id: String,
+    /// Stands for what the owner agreed that it runs and gets.
+    pub agreed: Option<String>,
+    pub agreed_at: Option<String>,
+}
+
 /// An account as a plugin offers it and as the owner saw it.
 #[derive(Clone, Copy, Debug)]
 pub struct Offered<'a> {
@@ -54,18 +63,27 @@ pub struct PluginAccount {
 }
 
 impl Store {
-    /// The ID of the plugin in `folder`. It is made up from `name` the first time and stays.
-    pub async fn know_plugin(&self, space: &str, name: &str, folder: &str) -> Result<String> {
+    /// The plugin in `folder`. Its ID is made up from `name` the first time and stays.
+    pub async fn know_plugin(&self, space: &str, name: &str, folder: &str) -> Result<KnownPlugin> {
         let mut tx = self.write().await?;
-        let ids: Vec<(String, String)> =
-            sqlx::query_as("SELECT id,folder FROM plugins WHERE space=?")
+        let known: Option<(String, Option<String>, Option<String>)> =
+            sqlx::query_as("SELECT id,agreed,agreed_at FROM plugins WHERE space=? AND folder=?")
                 .bind(space)
-                .fetch_all(&mut *tx)
+                .bind(folder)
+                .fetch_optional(&mut *tx)
                 .await?;
-        if let Some((id, _)) = ids.iter().find(|(_, known)| known == folder) {
-            return Ok(id.clone());
+        if let Some((id, agreed, agreed_at)) = known {
+            return Ok(KnownPlugin {
+                id,
+                agreed,
+                agreed_at,
+            });
         }
-        let id = free(name, |id| ids.iter().any(|(taken, _)| taken == id));
+        let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM plugins WHERE space=?")
+            .bind(space)
+            .fetch_all(&mut *tx)
+            .await?;
+        let id = free(name, |id| ids.iter().any(|taken| taken == id));
         sqlx::query("INSERT INTO plugins(space,id,folder) VALUES (?,?,?)")
             .bind(space)
             .bind(&id)
@@ -73,7 +91,41 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        Ok(id)
+        Ok(KnownPlugin {
+            id,
+            agreed: None,
+            agreed_at: None,
+        })
+    }
+
+    /// The owner saw what the plugin runs and gets, and lets Orchard start it with that. Returns
+    /// when that was.
+    pub async fn agree_to_plugin(
+        &self,
+        tap: Tap<'_>,
+        plugin: &str,
+        needs: &str,
+    ) -> Result<Tapped<String>> {
+        let what = json(&("agree", plugin, needs));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let at: Option<String> = sqlx::query_scalar(
+            "UPDATE plugins SET agreed=?, agreed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+            WHERE space=? AND id=? RETURNING agreed_at",
+        )
+        .bind(needs)
+        .bind(tap.space)
+        .bind(plugin)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(at) = at else {
+            return Ok(Refusal::Missing.into());
+        };
+        tap.record(&mut tx, &what, &at, None).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(at))
     }
 
     /// The owner confirmed exactly this. Returns Orchard's ID of the account. It never starts by

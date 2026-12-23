@@ -156,11 +156,14 @@ CREATE TABLE IF NOT EXISTS plugin_runs (
 ) STRICT;
 
 -- A program that starts agents, as the owner attached it. The ID belongs to the folder, so another
--- plugin with the same name never gets the sign-in that is kept under it.
+-- plugin with the same name never gets the sign-in that is kept under it. `agreed` stands for what
+-- the owner saw that it runs and gets. It is never started with anything else.
 CREATE TABLE IF NOT EXISTS plugins (
     space TEXT NOT NULL,
     id TEXT NOT NULL CHECK (id <> ''),
     folder TEXT NOT NULL CHECK (folder <> ''),
+    agreed TEXT,
+    agreed_at TEXT CHECK ((agreed IS NULL) = (agreed_at IS NULL)),
     PRIMARY KEY (space, id),
     UNIQUE (space, folder)
 ) STRICT;

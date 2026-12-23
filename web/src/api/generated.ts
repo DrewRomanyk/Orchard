@@ -36,6 +36,12 @@ export type AddBranch = {
   branch: string,
 };
 
+export type AgreeToPlugin = {
+  requestId: string,
+  /** From the plugin on screen, so it gets nothing that the owner did not see. */
+  needs: string,
+};
+
 /** Goes to who is shown. Refused if someone else would get the owner's words now. */
 export type Answer = {
   requestId: string,
@@ -746,8 +752,9 @@ export type PhaseResult = {
 export type PhaseStatus = "blocked" | "ready" | "working" | "asks" | "stopped" | "continue" | "result" | "done";
 
 /**
- * A program that starts agents, which the owner attached when they started Orchard. Looking at
- * this starts none.
+ * A program that starts agents, which the owner attached when they started Orchard. It runs only
+ * after the owner saw its `command` and `environment` and agreed. If one of these changes, they
+ * are asked again.
  */
 export type Plugin = {
   id: string,
@@ -759,9 +766,14 @@ export type Plugin = {
   folder: string,
   /** Where it keeps its sign-in. An update leaves this alone. */
   data: string,
+  /** What Orchard runs for each call to it. */
+  command: string,
   /** The names of the owner's variables that it gets. It inherits nothing else. */
   environment: Array<string>,
+  /** Stands for these two. `AgreeToPlugin` sends it back. */
+  needs: string,
   accounts: Array<PluginAccount>,
+  agreedAt?: string,
   /** The whole command that the owner runs in a terminal to sign it in. */
   signIn?: string,
   /** Why nobody knows its accounts now. */

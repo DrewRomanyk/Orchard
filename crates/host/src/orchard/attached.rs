@@ -4,7 +4,7 @@
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -14,7 +14,7 @@ use orchard_runner::{
     contract::{self, Ability, Bridge, Description, Limit, Pays, Reach as Reached, Ready, Runner},
     plain,
 };
-use orchard_store::{AccountView, Offered, PluginAccount, Reach};
+use orchard_store::{AccountView, Offered, PluginAccount, Reach, Tap};
 
 use super::{Options, Orchard, Reply, SPACE, Store, lock, nothing_here, places::Places, plugins};
 use crate::{
@@ -27,7 +27,10 @@ const DESCRIBE: Duration = Duration::from_secs(30);
 /// An answer this young is not asked for again. The owner signs in elsewhere and then looks here.
 const FRESH: Duration = Duration::from_secs(5);
 
-/// The page shows both before the owner confirms an account and before its first start.
+const NOT_AGREED: &str = "You have not agreed to this plugin yet, or it needs something else since \
+    then. It does not run before you do. Look at what it runs and gets on the Accounts page.";
+
+/// The page shows this both before the owner confirms an account and before its first start.
 pub const FULL_ACCESS: &str =
     "The agent can read and change everything that you can, not only its project.";
 
@@ -37,8 +40,14 @@ pub(super) struct Attached {
     plugin: RunnerPlugin,
     /// Its own folder for good, with its sign-in.
     data: PathBuf,
+    /// Stands for what it runs and what it gets.
+    needs: String,
+    agreed: Arc<Mutex<Agreed>>,
     told: Mutex<Told>,
 }
+
+/// What the owner agreed to last, and when.
+type Agreed = Option<(String, String)>;
 
 #[derive(Default)]
 struct Told {
@@ -67,28 +76,57 @@ pub(super) async fn load(
             });
             continue;
         }
+        let needs = match needs(&plugin) {
+            Ok(needs) => needs,
+            Err(why) => {
+                refused.push(why);
+                continue;
+            }
+        };
         let place = folder.to_string_lossy();
-        let id = store.know_plugin(SPACE, &plugin.name, &place).await?;
+        let known = store.know_plugin(SPACE, &plugin.name, &place).await?;
+        let id = known.id;
         let data = places.plugin(&id);
         crate::data::private_folder(&data)?;
         attached.push(Attached {
             id,
             plugin,
             data,
+            needs,
+            agreed: Arc::new(Mutex::new(known.agreed.zip(known.agreed_at))),
             told: Mutex::default(),
         });
     }
     Ok((attached, refused))
 }
 
+/// The command with its files in full, and the names of the variables.
+fn needs(plugin: &RunnerPlugin) -> Result<String, Invalid> {
+    let command = plugin.command()?;
+    let command: Vec<_> = command.iter().map(|part| part.to_string_lossy()).collect();
+    let all = serde_json::json!([command, plugin.environment]);
+    Ok(hash(&all.to_string()))
+}
+
 impl Attached {
-    /// How to start it for one call. Its files are looked at each time.
+    /// When the owner agreed to exactly what it needs now.
+    fn agreed_at(&self) -> Option<String> {
+        let agreed = lock(&self.agreed).clone();
+        agreed.filter(|(to, _)| *to == self.needs).map(|(_, at)| at)
+    }
+
+    /// How to start it for one call. Its files are looked at each time. Nothing of it runs and it
+    /// gets no variable before the owner agreed, whoever asks.
     pub fn starts(
         &self,
         path: &str,
     ) -> impl Fn() -> Result<Bridge, String> + Send + Sync + 'static {
         let (plugin, data, path) = (self.plugin.clone(), self.data.clone(), path.to_owned());
+        let (needs, agreed) = (self.needs.clone(), self.agreed.clone());
         move || {
+            if lock(&agreed).as_ref().is_none_or(|(to, _)| *to != needs) {
+                return Err(NOT_AGREED.into());
+            }
             let ready = plugin.command().and_then(|command| {
                 let env = plugin.env(&path, |name| std::env::var(name).ok())?;
                 Ok((command, env))
@@ -105,6 +143,9 @@ impl Attached {
 
     /// Without a true answer, it was asked a moment ago or somebody asks it now.
     fn is_due(&self) -> bool {
+        if self.agreed_at().is_none() {
+            return false;
+        }
         let mut told = lock(&self.told);
         let due = told.asked.is_none_or(|at| at.elapsed() >= FRESH);
         if due {
@@ -123,8 +164,18 @@ impl Attached {
     }
 
     fn description(&self) -> Result<Description, String> {
+        if self.agreed_at().is_none() {
+            return Err(NOT_AGREED.into());
+        }
         let told = lock(&self.told).answer.clone();
         told.unwrap_or_else(|| Err(format!("Orchard is still asking the plugin {}.", self.id)))
+    }
+
+    /// What Orchard runs for each call, for the owner to read.
+    fn command(&self) -> String {
+        let parts = self.plugin.command().unwrap_or_default();
+        let parts = parts.iter().map(|part| quoted(part));
+        parts.collect::<Vec<_>>().join(" ")
     }
 
     /// The whole command, for the owner's terminal.
@@ -214,7 +265,10 @@ impl Orchard {
             description: one.plugin.description.clone(),
             folder: one.plugin.folder().display().to_string(),
             data: one.data.display().to_string(),
+            command: one.command(),
             environment: one.plugin.environment.clone(),
+            needs: one.needs.clone(),
+            agreed_at: one.agreed_at(),
             accounts: accounts.collect(),
             sign_in: one.sign_in(),
             why: description.err(),
@@ -266,6 +320,21 @@ impl Orchard {
     pub(super) fn plugin_called(&self, id: &str) -> Reply<&Attached> {
         let found = self.attached.iter().find(|one| one.id == id);
         found.ok_or_else(|| nothing_here("plugin"))
+    }
+
+    /// The owner agreed that Orchard runs this plugin, with what was on screen.
+    pub(super) async fn agree(&self, tap: Tap<'_>, plugin: &str, needs: &str) -> Reply<()> {
+        let one = self.plugin_called(plugin)?;
+        if one.needs != needs {
+            return Err(super::owner::outdated("This plugin changed meanwhile."));
+        }
+        super::owner::did(self.store.agree_to_plugin(tap, plugin, needs).await?)?;
+        // Also for a tap that comes again: what counts is in the store.
+        let place = one.plugin.folder().to_string_lossy();
+        let known = self.store.know_plugin(SPACE, &one.plugin.name, &place);
+        let known = known.await?;
+        *lock(&one.agreed) = known.agreed.zip(known.agreed_at);
+        Ok(())
     }
 
     /// What the owner confirms, if it still is what they saw.
@@ -533,9 +602,14 @@ pub(super) fn tell(attached: &[Attached], refused: &[Invalid], shown: impl Fn(&P
     for one in attached {
         let RunnerPlugin { name, version, .. } = &one.plugin;
         let folder = shown(one.plugin.folder());
-        println!(
-            "The plugin {name} {version} is attached from {folder}\n  It starts no agent before \
-             you confirm an account of it on the page."
-        );
+        println!("The plugin {name} {version} is attached from {folder}");
+        if one.agreed_at().is_none() {
+            let gets = match &one.plugin.environment[..] {
+                [] => "none of your variables".into(),
+                names => format!("these variables of yours: {}", names.join(", ")),
+            };
+            println!("  It does not run before you agree to it on the page. It gets {gets}.");
+        }
+        println!("  It starts no agent before you confirm an account of it there.");
     }
 }
