@@ -162,6 +162,22 @@ test("the owner's own save is never news, also if they went on writing or the an
   await expect(saving(page)).toHaveAccessibleDescription("Nothing is changed.");
 });
 
+test("settings that were not saved survive a lost sign-in, and still know what they were written for", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard/settings");
+  await page.getByLabel("Command of check 1").fill("just check");
+  orchard.mock.endSessions();
+  await expect(page.getByText("What you were writing is still here")).toBeVisible();
+  project(orchard).name = "Theirs";
+  await page.getByLabel("One-time code").fill(orchard.mock.code);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByLabel("Command of check 1")).toHaveValue("just check");
+  await page.getByRole("button", { name: "Go on with what I wrote" }).click();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Theirs");
+  await saving(page).click();
+  await expect(saving(page)).toHaveAccessibleDescription("Nothing is changed.");
+  expect(project(orchard)).toMatchObject({ name: "Theirs", checks: [{ command: ["just", "check"] }, {}] });
+});
+
 test("an old draft never gives a check the network back that was taken away elsewhere", async ({ page, orchard }) => {
   project(orchard).checks[0]!.loopback = true;
   await orchard.open("projects/prj-orchard/settings");
