@@ -813,6 +813,11 @@ impl<'a> Play<'a> {
             (Some(_), None) => self.desk.take_back(id).await?,
             (was, now) => assert_eq!(was, now, "{name}"),
         }
+        match (was["dropped"] == true, task["dropped"] == true) {
+            (false, true) => drop(self.desk.drop(id).await?),
+            (true, false) => self.desk.take_up(id).await?,
+            _ => {}
+        }
         Ok(())
     }
 
@@ -901,10 +906,6 @@ async fn the_news_are_those_that_the_contract_lists() -> Result<()> {
     let all: Value = serde_json::from_str(CASES).unwrap();
     let mut played = 0;
     for case in all["news"].as_array().unwrap() {
-        if case.to_string().contains("\"dropped\"") {
-            // The store cannot drop a task yet.
-            continue;
-        }
         for restarts in [false, true] {
             let mut play = Play::new(case, &all["titles"]).await?;
             for (number, event) in case["events"].as_array().unwrap().iter().enumerate() {
@@ -922,6 +923,7 @@ async fn the_news_are_those_that_the_contract_lists() -> Result<()> {
                     let expected = match stage.as_str().unwrap() {
                         "on_its_way" => Stage::OnItsWay,
                         "done" => Stage::Done,
+                        "dropped" => Stage::Dropped,
                         other => panic!("no stage {other}"),
                     };
                     assert_eq!(is, expected, "{about}");
@@ -930,12 +932,19 @@ async fn the_news_are_those_that_the_contract_lists() -> Result<()> {
             played += 1;
         }
     }
-    assert!(played >= 36, "only {played}");
+    assert_eq!(played, 2 * all["news"].as_array().unwrap().len());
     Ok(())
 }
 
 /// What this version added to the database.
-const ADDED: [&str; 8] = [
+const ADDED: [&str; 15] = [
+    "TRIGGER initiatives_insert",
+    "TRIGGER initiatives_update",
+    "TRIGGER members_insert",
+    "TRIGGER members_delete",
+    "TABLE members",
+    "TABLE drops",
+    "TABLE initiatives",
     "TRIGGER plans_update",
     "TRIGGER words_update",
     "TABLE news_tasks",
@@ -990,8 +999,8 @@ async fn data_from_before_opens_unchanged_also_after_a_stop_in_the_middle() -> R
     let added = desk.added().await?;
     assert_eq!(
         added.len(),
-        ADDED.len() + 2,
-        "two of the tables have an index"
+        ADDED.len() + 3,
+        "three of the tables have an index"
     );
     for stop in 0..=added.len() {
         desk.as_before().await?;
@@ -1093,7 +1102,7 @@ async fn in_any_order_the_news_agree_with_what_holds_a_step() -> Result<()> {
         were_done += part.1;
     }
     assert!(
-        turned > 20 && were_done > 200,
+        turned > 15 && were_done > 150,
         "{turned} turned, {were_done} were done"
     );
     Ok(())
@@ -1124,22 +1133,27 @@ async fn orders(seeds: std::ops::Range<u64>) -> Result<(usize, usize)> {
         let mut sources: BTreeMap<About, Answer> = BTreeMap::new();
         let mut seen = 0;
         desk.news(&mut seen).await?;
-        for turn in 0..60 {
+        for turn in 0..80 {
             let task = tasks[pick.below(tasks.len())].clone();
             let before = desk.turns().await?;
             let plan = desk.plan(&task).await?;
             let result = desk.result(&task).await?;
             let mut asked = None;
             match (pick.below(12), result) {
+                // Not dropped for long, or nothing else would happen.
+                (what, _) if what > 5 && plan.dropped.is_some() => desk.take_up(&task).await?,
                 // The next phase, if nothing holds it.
                 (0..=2, None) => {
                     let phases = desk.phases(&task).await?;
                     let next = phases.iter().position(|phase| phase.1 != Status::Done);
-                    if let Tapped::Done(handed) = desk.start(&task, next.unwrap()).await? {
+                    if plan.dropped.is_some() {
+                        let dropped = Tapped::Refused(Refusal::Dropped);
+                        assert_eq!(desk.start(&task, next.unwrap()).await?, dropped);
+                    } else if let Tapped::Done(handed) = desk.start(&task, next.unwrap()).await? {
                         desk.finish(&handed).await?;
                     }
                 }
-                (4, Some(_)) => desk.take_back(&task).await?,
+                (4, Some(_)) if plan.dropped.is_none() => desk.take_back(&task).await?,
                 (0..=3, Some(result)) => {
                     let said = (None, vec![(Point::Merged, pick.below(3) > 0)]);
                     asked = Some(((task.clone(), result, false), said));
@@ -1171,6 +1185,7 @@ async fn orders(seeds: std::ops::Range<u64>) -> Result<(usize, usize)> {
                     // A circle or a missing flag is refused, and that is fine.
                     drop(desk.set(&task, flag, &waits).await?);
                 }
+                (11, _) if pick.below(2) == 0 => drop(desk.drop(&task).await?),
                 (10, _) => {
                     desk.restart().await?;
                     for (of, said) in &sources {
@@ -1202,7 +1217,13 @@ async fn orders(seeds: std::ops::Range<u64>) -> Result<(usize, usize)> {
                 turned += usize::from(flipped);
             }
             for wait in &plans[&watcher].waits {
-                let is = plans[&wait.wait.on].stage == Stage::Done;
+                let other = &plans[&wait.wait.on];
+                if other.stage == Stage::Dropped {
+                    // It can have been merged all the same, which frees others.
+                    assert!(other.dropped.is_some() && other.done.is_none(), "{about}");
+                    continue;
+                }
+                let is = other.stage == Stage::Done;
                 assert_eq!(is, wait.reads == Reading::Reached, "{about}");
                 were_done += usize::from(is);
             }

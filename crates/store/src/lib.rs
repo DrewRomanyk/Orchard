@@ -3,8 +3,10 @@ mod board;
 mod checks;
 mod commands;
 mod comments;
+mod drops;
 mod events;
 mod host;
+mod initiatives;
 mod leads;
 mod projects;
 mod read;
@@ -23,11 +25,13 @@ pub use board::{NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState};
 pub use commands::{Refusal, Tap, Tapped};
 pub use comments::Who;
+pub use drops::{Dropping, TakingUp};
 pub use events::{Change, CheckResult, Head, Recorded, Saved, Snapshot, Watch};
 pub use host::{
     Begun, Call, FeedbackView, Given, Handling, MOST_FEEDBACK, Made, NextCheck, Owed, Reported,
     Standing,
 };
+pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use projects::NewProject;
 pub use read::*;

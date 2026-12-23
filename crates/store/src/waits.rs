@@ -152,7 +152,7 @@ async fn set(
     }
     let now = known.waits.iter().map(|(listed, _)| listed.clone());
     let now: Vec<_> = now.collect();
-    if by == By::Lead && !lead_may_set(known.approved, (known.flag(), &now), (plan.flag, &next)) {
+    if by == By::Lead && !lead_may_set(known.approved(), (known.flag(), &now), (plan.flag, &next)) {
         return Ok(Planned::OwnerDecides);
     }
     let new_flag = known.flag.as_deref() != plan.flag;

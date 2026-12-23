@@ -38,6 +38,10 @@ pub enum Refusal {
     /// Stop the later phase first.
     LaterPhaseRunning,
     NoLead,
+    /// The owner dropped the task. It has to be taken up again first.
+    Dropped,
+    /// The initiative is complete or being completed. It has to be opened again first.
+    InitiativeComplete,
 }
 
 impl<T> From<Refusal> for Tapped<T> {

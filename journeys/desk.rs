@@ -16,8 +16,9 @@ use orchard_core::{
     wait::Step,
 };
 use orchard_store::{
-    Approve, Decide, Finished, Handed, Impossible, NewPhase, NewProject, NewTask, NewWait, Order,
-    Plan, PlanView, Reach, Report, Saving, Says, Shown, Store, Taken, Tap, Tapped, Undoes, Verdict,
+    Approve, Decide, Dropping, Finished, Handed, Impossible, NewPhase, NewProject, NewTask,
+    NewWait, Order, Plan, PlanView, Reach, Report, Saving, Says, Shown, Store, Taken, TakingUp,
+    Tap, Tapped, Undoes, Verdict, Worker,
 };
 use sqlx::Result;
 
@@ -321,6 +322,34 @@ impl Desk {
             note: "I looked",
         };
         self.store.say(tap(), task, says).await
+    }
+
+    /// Drop the task as it is now.
+    pub async fn drop(&self, task: &str) -> Result<Vec<Worker>> {
+        let result = self.result(task).await?;
+        let view = self.store.task("home", task).await?.unwrap().summary;
+        let working = view.phases.iter().filter(|p| p.status == Status::Working);
+        let stops = working.map(|p| (p.id.clone(), p.run.as_ref().unwrap().generation));
+        let shown = Dropping {
+            publication: view.publication.map_or(0, |p| p.number),
+            result: result.as_deref(),
+            stops: &stops.collect::<Vec<_>>(),
+            waited_for_by: &self.plan(task).await?.waited_for_by,
+            note: "Not worth it",
+        };
+        Ok(done(self.store.drop_task(tap(), task, shown).await?))
+    }
+
+    pub async fn take_up(&self, task: &str) -> Result<()> {
+        let result = self.result(task).await?;
+        let view = self.store.task("home", task).await?.unwrap().summary;
+        let shown = TakingUp {
+            publication: view.publication.map_or(0, |p| p.number),
+            result: result.as_deref(),
+            opens: None,
+        };
+        done(self.store.take_up(tap(), task, shown).await?);
+        Ok(())
     }
 
     /// What was said since the last time that this was asked.

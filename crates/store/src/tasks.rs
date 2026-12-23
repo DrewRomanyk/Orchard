@@ -7,6 +7,7 @@ use crate::{
     Store, Worker,
     board::{New, settle},
     commands::{Refusal, Tap, Tapped},
+    drops::is_dropped,
     events::HostEvent,
     values::{json, new_id},
 };
@@ -192,6 +193,9 @@ impl Store {
         let Some(project) = project_of(&mut tx, space, task).await? else {
             return Ok(Refusal::Missing.into());
         };
+        if is_dropped(&mut tx, space, task).await? {
+            return Ok(Refusal::Dropped.into());
+        }
         let (exists, newest, latest): (bool, i64, i64) = sqlx::query_as(
             "SELECT EXISTS (SELECT 1 FROM revisions WHERE space=?1 AND task=?2 AND number=?3),
             (SELECT max(number) FROM revisions WHERE space=?1 AND task=?2),

@@ -12,7 +12,9 @@ use crate::{
     board::{New, settle},
     checks::{CheckState, required_checks},
     commands::{Refusal, Tap, Tapped},
+    drops::is_dropped,
     events::HostEvent,
+    initiatives::open_for,
     runs::{Ending, close_run},
     tasks::tell_design,
     values::{PhaseFacts, json, new_id},
@@ -90,6 +92,8 @@ pub struct Undoes<'a> {
     /// The newest save of each phase that has one, by its number. A result that nobody decided
     /// comes with a save of its own.
     pub saves: &'a [(String, i64)],
+    /// The completed initiative that it opens again, with its version.
+    pub opens: Option<(&'a str, i64)>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -196,6 +200,9 @@ impl Store {
         let Some(found) = Proposal::read(&mut tx, space, decide.result).await? else {
             return Ok(Refusal::Missing.into());
         };
+        if is_dropped(&mut tx, space, found.task()).await? {
+            return Ok(Refusal::Dropped.into());
+        }
         let facts = &found.facts;
         let current = facts.status == Status::Result
             && found.is_open
@@ -299,7 +306,7 @@ impl Store {
         let results: BTreeSet<_> = undoes.results.iter().map(String::as_str).collect();
         let what = json(&(
             ("reopen", result, undoes.publication),
-            (&results, &closes, &saves),
+            (&results, &closes, &saves, undoes.opens),
             note,
         ));
         let mut tx = self.write().await?;
@@ -309,6 +316,12 @@ impl Store {
         let Some(found) = Proposal::read(&mut tx, space, result).await? else {
             return Ok(Refusal::Missing.into());
         };
+        if is_dropped(&mut tx, space, found.task()).await? {
+            return Ok(Refusal::Dropped.into());
+        }
+        if !open_for(&mut tx, space, found.task(), undoes.opens).await? {
+            return Ok(Refusal::Outdated.into());
+        }
         if !found.is_accepted || found.facts.publication != undoes.publication {
             return Ok(Refusal::Outdated.into());
         }

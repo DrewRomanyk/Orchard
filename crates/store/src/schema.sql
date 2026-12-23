@@ -790,6 +790,76 @@ WHEN old.fresh <> new.fresh OR old.on_for IS NOT new.on_for BEGIN
     INSERT INTO changes (space, task) VALUES (new.space, new.task);
 END;
 
+-- An initiative belongs to one project. `confirmed` is when the owner said that it is complete. It
+-- stays until they open it again, which sets `opened_again`. Whether every worker of it has stopped
+-- is read from the workers.
+CREATE TABLE IF NOT EXISTS initiatives (
+    space TEXT NOT NULL,
+    id TEXT NOT NULL,
+    project TEXT NOT NULL,
+    name TEXT NOT NULL,
+    goal TEXT NOT NULL,
+    reached_when TEXT NOT NULL,
+    wanted_by TEXT,
+    version INTEGER NOT NULL DEFAULT 1,
+    confirmed INTEGER,
+    confirmed_by TEXT,
+    opened_again INTEGER,
+    PRIMARY KEY (space, id),
+    UNIQUE (space, id, project),
+    FOREIGN KEY (space, project) REFERENCES projects (space, id),
+    CHECK ((confirmed IS NULL) = (confirmed_by IS NULL))
+) STRICT;
+
+-- The initiative of a task, if it has one. Both are in the same project.
+CREATE TABLE IF NOT EXISTS members (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    project TEXT NOT NULL,
+    initiative TEXT NOT NULL,
+    PRIMARY KEY (space, task),
+    FOREIGN KEY (space, task, project) REFERENCES tasks (space, id, project),
+    FOREIGN KEY (space, initiative, project) REFERENCES initiatives (space, id, project)
+) STRICT;
+
+-- A task is dropped from `at` until the owner takes it up again. `initiative` is the one that was
+-- completed with the same tap, if that dropped it.
+CREATE TABLE IF NOT EXISTS drops (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    by TEXT NOT NULL,
+    note TEXT NOT NULL,
+    initiative TEXT,
+    taken_up INTEGER,
+    taken_up_by TEXT,
+    PRIMARY KEY (space, task, at),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
+    FOREIGN KEY (space, initiative) REFERENCES initiatives (space, id),
+    CHECK ((taken_up IS NULL) = (taken_up_by IS NULL))
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS dropped_once ON drops (space, task) WHERE taken_up IS NULL;
+
+-- A project shows its initiatives.
+CREATE TRIGGER IF NOT EXISTS initiatives_insert AFTER INSERT ON initiatives BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS initiatives_update AFTER UPDATE ON initiatives BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS members_insert AFTER INSERT ON members BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS members_delete AFTER DELETE ON members BEGIN
+    INSERT INTO changes (space, project) VALUES (old.space, old.project);
+    INSERT INTO changes (space, task) VALUES (old.space, old.task);
+END;
+
 -- A task from before there were plans waits for nothing, and what it reached by then is no news. One
 -- statement, so an interrupted upgrade leaves each task with a plan or without one, and the next
 -- start adds those that are missing.

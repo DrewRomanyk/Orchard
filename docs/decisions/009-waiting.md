@@ -75,6 +75,7 @@ Each revision of a design remembers, for every task it waits for, which revision
 - **Another answer is another row.** The same answer only renews when it was read, and what it was read from.
 - **Every start of Orchard marks what it read before as unread.** A word of the owner stays.
 - **The repository's no is saved only if it had the commit before.** The store checks that, so the Host can report just what it read.
+- **Dropping is a row with its time, and so is taking up.** The confirmation of an initiative is stored in the change that drops its tasks and cuts their workers off. Whether it is complete is never stored: it follows from which workers are confirmed stopped.
 - **Data from before this opens as it is.** Its tasks wait for nothing and have no flag. What they had reached by then is not news.
 
 ## What this costs

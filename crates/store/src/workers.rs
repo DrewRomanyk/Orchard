@@ -14,6 +14,7 @@ use crate::{
     checks::expect_checks,
     commands::{Refusal, Tap, Tapped},
     comments::take_chosen,
+    drops::is_dropped,
     events::deliveries,
     leads::{allow_time, may_act, withdraw_refused, withdraw_settled},
     projects::dispatch,
@@ -585,6 +586,9 @@ async fn startable(
     let Some(facts) = facts.filter(|facts| facts.task.is_some()) else {
         return Ok(Err(Refusal::Missing));
     };
+    if is_dropped(tx, space, facts.task.as_deref().unwrap_or_default()).await? {
+        return Ok(Err(Refusal::Dropped));
+    }
     Ok(match facts.status {
         _ if facts.publication != order.publication => Err(Refusal::Outdated),
         Status::Blocked(why) => Err(Refusal::PhaseBlocked(why)),

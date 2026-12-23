@@ -29,6 +29,10 @@ pub struct PlanView {
     pub stage: Stage,
     /// Since when it is done, in Unix milliseconds.
     pub done: Option<i64>,
+    /// Since when it is dropped.
+    pub dropped: Option<i64>,
+    /// The tasks that wait for it and are not finished.
+    pub waited_for_by: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,11 +85,7 @@ impl Store {
     pub async fn plans(&self, space: &str) -> Result<BTreeMap<String, PlanView>> {
         let board = Board::read(&mut *self.0.begin().await?, space).await?;
         let words = board.words();
-        let look = Look {
-            board: &board,
-            words: &words,
-            new_flag: None,
-        };
+        let look = board.look(&words);
         let plans = board
             .tasks
             .iter()
@@ -162,8 +162,10 @@ impl Heard {
 
 pub(crate) struct Known {
     pub id: String,
-    title: String,
-    pub approved: bool,
+    pub title: String,
+    /// The newest approval, or 0.
+    pub publication: i64,
+    pub dropped: Option<i64>,
     pub phases: Vec<Phase>,
     pub version: i64,
     pub flag: Option<String>,
@@ -183,13 +185,21 @@ impl Known {
     /// `words` are its own, in the form that the rules take.
     pub fn task<'a>(&'a self, words: &'a [Word<'a>]) -> point::Task<'a> {
         point::Task {
-            approved: self.approved,
+            approved: self.approved(),
             result: self.result(),
             flag: self.flag.as_deref(),
             new_flag: false,
-            dropped: false,
+            dropped: self.dropped.is_some(),
             words,
         }
+    }
+
+    pub fn approved(&self) -> bool {
+        self.publication > 0
+    }
+
+    pub fn done(&self) -> Option<i64> {
+        self.said.done
     }
 
     pub fn flag(&self) -> Flag<'_> {
@@ -204,7 +214,7 @@ impl Known {
         waits.map(|(listed, _)| listed.wait.clone()).collect()
     }
 
-    fn waits_for(&self, other: &str) -> bool {
+    pub fn waits_for(&self, other: &str) -> bool {
         self.waits.iter().any(|(listed, _)| listed.wait.on == other)
     }
 
@@ -225,9 +235,10 @@ pub(crate) struct Board {
 impl Board {
     pub async fn read(tx: &mut SqliteConnection, space: &str) -> Result<Self> {
         let rows = sqlx::query(
-            "SELECT t.title, p.*, EXISTS (SELECT 1 FROM publications b
-                WHERE b.space=t.space AND b.task=t.id) AS approved
+            "SELECT t.title, p.*, (SELECT coalesce(max(b.number),0) FROM publications b
+                WHERE b.space=t.space AND b.task=t.id) AS publication, d.at AS dropped
             FROM tasks t JOIN plans p ON p.space=t.space AND p.task=t.id
+            LEFT JOIN drops d ON d.space=t.space AND d.task=t.id AND d.taken_up IS NULL
             WHERE t.space=? ORDER BY t.rowid",
         )
         .bind(space)
@@ -239,7 +250,8 @@ impl Board {
             Ok(Known {
                 id: row.try_get("task")?,
                 title: row.try_get("title")?,
-                approved: row.try_get("approved")?,
+                publication: row.try_get("publication")?,
+                dropped: row.try_get("dropped")?,
                 phases: Vec::new(),
                 version: row.try_get("version")?,
                 flag: row.try_get("flag")?,
@@ -349,12 +361,20 @@ impl Board {
         self.tasks.iter().find(|known| known.id == task)
     }
 
-    /// The words of each task, for [`Look`].
-    fn words(&self) -> BTreeMap<&str, Vec<Word<'_>>> {
+    /// The words of each task, for [`Board::look`].
+    pub fn words(&self) -> BTreeMap<&str, Vec<Word<'_>>> {
         let tasks = self.tasks.iter();
         tasks
             .map(|known| (&*known.id, known.heard.iter().map(Heard::word).collect()))
             .collect()
+    }
+
+    pub fn look<'a>(&'a self, words: &'a BTreeMap<&'a str, Vec<Word<'a>>>) -> Look<'a> {
+        Look {
+            board: self,
+            words,
+            new_flag: None,
+        }
     }
 
     /// Whether another task holds this phase back now.
@@ -363,11 +383,7 @@ impl Board {
             return false;
         }
         let words = self.words();
-        let look = Look {
-            board: self,
-            words: &words,
-            new_flag: None,
-        };
+        let look = self.look(&words);
         let (Some(known), Ok(position)) = (self.find(task), u32::try_from(position)) else {
             return false;
         };
@@ -385,7 +401,7 @@ struct Settled {
 }
 
 /// The board as the rules see it.
-struct Look<'a> {
+pub(crate) struct Look<'a> {
     board: &'a Board,
     words: &'a BTreeMap<&'a str, Vec<Word<'a>>>,
     /// The task whose flag this change added, renamed or removed.
@@ -393,7 +409,7 @@ struct Look<'a> {
 }
 
 impl<'a> Look<'a> {
-    fn find(&self, id: &str) -> Option<point::Task<'a>> {
+    pub fn find(&self, id: &str) -> Option<point::Task<'a>> {
         let known = self.board.find(id)?;
         Some(point::Task {
             new_flag: self.new_flag == Some(id),
@@ -412,6 +428,17 @@ impl<'a> Look<'a> {
         Step::of(&self.find(&known.id)?, accepted)
     }
 
+    /// The tasks that wait for this one and are not finished.
+    pub fn waiters(&self, task: &str) -> impl Iterator<Item = &'a Known> {
+        let all = self.board.tasks.iter();
+        all.filter(move |known| known.waits_for(task) && self.step(known).is_some())
+    }
+
+    pub fn stage(&self, known: &Known) -> Stage {
+        let task = known.task(&self.words[&*known.id]);
+        task.stage(known.said.done.is_some())
+    }
+
     fn view(&self, known: &Known) -> PlanView {
         let list = known.list();
         let title = |id: &String| self.board.find(id).map_or("", |other| &*other.title);
@@ -425,7 +452,6 @@ impl<'a> Look<'a> {
             why: why.clone(),
             by_owner: listed.by_owner,
         });
-        let task = known.task(&self.words[&*known.id]);
         PlanView {
             version: known.version,
             flag: known.flag.clone(),
@@ -433,8 +459,13 @@ impl<'a> Look<'a> {
             waits: waits.collect(),
             says,
             words: known.heard.iter().map(|heard| heard.view.clone()).collect(),
-            stage: task.stage(known.said.done.is_some()),
+            stage: self.stage(known),
             done: known.said.done,
+            dropped: known.dropped,
+            waited_for_by: self
+                .waiters(&known.id)
+                .map(|other| other.id.clone())
+                .collect(),
         }
     }
 
@@ -502,8 +533,8 @@ pub(crate) struct New {
 }
 
 /// Work out what the change of `task` means, and save it with the news. Every change of an
-/// approval, an accepted result, a word, a flag or a wait ends with this, once and in the same
-/// transaction. So a crash loses no news and says none twice.
+/// approval, an accepted result, a word, a flag or a wait ends with this, and so does dropping a
+/// task and taking it up. It runs once for each and in the same transaction. So a crash loses no news and says none twice.
 pub(crate) async fn settle(
     tx: &mut SqliteConnection,
     space: &str,
@@ -514,9 +545,8 @@ pub(crate) async fn settle(
     let board = Board::read(tx, space).await?;
     let words = board.words();
     let look = Look {
-        board: &board,
-        words: &words,
         new_flag: Some(task).filter(|_| new.flag),
+        ..board.look(&words)
     };
     let known = board.find(task).ok_or(Error::RowNotFound)?;
     let Settled { said, news } = look.settle(known, new.waits, now);
