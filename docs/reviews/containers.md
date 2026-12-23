@@ -34,10 +34,10 @@ Counted without a network, each test file in a container of its own:
 |---|---|---|---|
 | At first | Podman, Debian 12, git 2.39 | 373 | 99 |
 | Agents start | Podman, Debian 13, git 2.47 | 426 | 52 |
-| Checks run | The same | 572 | 0 |
-| Checks run | Virtual machine, Ubuntu 24.04.5 with AppArmor's restriction, git 2.43 | 571 | 1 |
+| Checks run | The same | 599 | 0 |
+| Checks run | Virtual machine, Ubuntu 24.04.5 with AppArmor's restriction, git 2.43 | 598 | 1 |
 
-The one in the virtual machine is `it_dies_again_and_again_at_any_moment`. It expects a Host to die more than five times before a task is done, and there the task was done sooner. Everything it looks at afterwards was right. The 52 from before all needed a check to run. There are more tests now, because those of the sandbox and of checks run on both systems, and Linux has some of its own.
+The one in the virtual machine is not always the same: two tests expect at least so many random interruptions, and a fast computer is done sooner. They have nothing to do with checks, see [issue 53](https://github.com/DrewRomanyk/Orchard/issues/53). The 52 from before all needed a check to run. There are more tests now, because those of the sandbox and of checks run on both systems, and Linux has some of its own.
 
 **Why bubblewrap**
 
