@@ -228,7 +228,7 @@ export function story(now = Date.now()): World {
     tasks.push({
       id: task.id, projectId: task.projectId ?? "prj-orchard", title: task.title, workflow: "Build and review",
       updatedAt: ago(Math.max(1, Math.round(task.age / 10))), outcome: task.outcome, design,
-      phases: [], phaseDetails: task.phases, requests: task.requests ?? [], ...alone,
+      phases: [], phaseDetails: task.phases, requests: task.requests ?? [], ...structuredClone(alone),
     });
   };
 

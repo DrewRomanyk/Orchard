@@ -83,6 +83,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
         </Button>
       </p>
       {result.decision ? <Decided result={result} phase={phase} />
+        : task.stage === "dropped" ? <p className="note">You had not decided about this before the task was dropped.</p>
         : current && overtaken ? <p className="note"><b>Outdated.</b> The next worker first handles what you wrote after this was made. Then it proposes a result again.</p>
         : current ? <Decide result={result} phase={phase} task={task} checks={checks} />
         : <p className="note"><b>Outdated.</b> The design was approved again after this was made, so it cannot be accepted. Continue the work, and the next worker brings it up to date.</p>}

@@ -351,3 +351,60 @@ test("the revision one was reading is still there after a look at the overview",
   await page.getByRole("button", { name: "Read r5" }).click();
   await expect(page.getByRole("button", { name: "Approve r5" })).toBeVisible();
 });
+
+test("a task can be dropped with its worker, and taken up again", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = mock.world.tasks.find((t) => t.phaseDetails.some((p) => p.status === "working"))!;
+  const waiter = mock.world.tasks.find((t) => t.projectId === task.projectId && t !== task)!;
+  task.waitedForBy = [waiter.id];
+  await orchard.open(`tasks/${task.id}`);
+  const main = page.getByRole("main");
+  await main.getByText("Drop this task").click();
+  await expect(main.getByText(/^This stops .+, which is at work now\.$/)).toBeVisible();
+  await expect(main.getByText("This task waits for it, and would wait in vain:")).toBeVisible();
+  await expect(main.getByRole("link", { name: waiter.title })).toBeVisible();
+  await main.getByLabel("Why, if you want to note it").fill("Nobody needs it.");
+  await audit(page);
+
+  // Another task that begins to wait for it is something to read first.
+  const drop = main.getByRole("button", { name: "Drop this task" });
+  task.waitedForBy = [];
+  mock.changed([task.id], [task.projectId]);
+  await expect(main.getByText("Changed while you were here: the tasks that wait for this one")).toBeVisible();
+  await expect(drop).toHaveAttribute("aria-disabled", "true");
+  await main.getByRole("button", { name: "I read what changed" }).click();
+  await drop.click();
+
+  const heading = main.getByRole("heading", { name: "This task is dropped" });
+  await expect(heading).toBeFocused();
+  await expect(main).toContainText("Nobody needs it.");
+  await expect(main.getByRole("button", { name: /^(Stop|Continue|Start|Accept|Send)/ })).toHaveCount(0);
+  await expect(main.getByText("Leave a note for the worker")).toHaveCount(0);
+  expect(orchard.sent().at(-1)).toMatchObject({ path: `/api/tasks/${task.id}/drop`, body: { waitedForBy: [], note: "Nobody needs it.", stops: [{}] } });
+  await audit(page);
+
+  // It leaves the sidebar, and stays under all work.
+  await page.goto(`${orchard.url}#/work?state=done`);
+  const row = main.getByRole("listitem").filter({ has: page.getByRole("link", { name: task.title }) });
+  await expect(row).toContainText("Dropped");
+  await expect(main).toContainText(", 1 dropped");
+  await expect(page.getByRole("navigation", { name: "Orchard" }).getByRole("link", { name: task.title })).toHaveCount(0);
+  await row.getByRole("link").click();
+  await main.getByRole("button", { name: "Take it up again" }).click();
+  await expect(heading).toHaveCount(0);
+  await expect(main.getByRole("button", { name: /^Continue/ })).toBeVisible();
+});
+
+test("nothing can be decided about a dropped task", async ({ page, orchard }) => {
+  for (const id of ["t-late", "t-guide"]) {
+    const task = orchard.mock.world.tasks.find((t) => t.id === id)!;
+    task.stage = "dropped";
+    task.plan.dropped = { at: new Date().toISOString(), by: "Sam" };
+    for (const show of ["", "?show=design", "?show=checks"]) {
+      await orchard.open(`tasks/${id}${show}`);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(task.title);
+      await expect(page.getByRole("main")).toContainText("Dropped");
+      await expect(page.getByRole("main").getByRole("button", { name: /^(Approve|Edit|Accept|Send|Run|Answer|Read r)/ })).toHaveCount(0);
+    }
+  }
+});

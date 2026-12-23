@@ -28,14 +28,15 @@ export const SHOWS: Record<Show, string> = { design: "Design", changes: "Changes
 export function Shown({ id, view, phase, show, revision, of, reading }: {
   id: "shown" | "beside"; reading: RefObject<Reading | undefined>; view: TaskView; phase: Phase | undefined; show: Show; revision: number | undefined; of: string | undefined;
 }) {
+  const dropped = view.task.stage === "dropped";
   return (
     <div className="shown">
       <h2 id={id} tabIndex={-1} className="unseen scroll-mt-16"><Inert text={show === "design" ? "Design" : `${phase?.name ?? "Phase"}: ${SHOWS[show].toLowerCase()}`} /></h2>
-      {show === "checks" && <div className="mb-4 font-sans text-base empty:hidden"><OlderChecks task={view.task} project={view.project} focus={id} /></div>}
+      {show === "checks" && !dropped && <div className="mb-4 font-sans text-base empty:hidden"><OlderChecks task={view.task} project={view.project} focus={id} /></div>}
       {show === "design" ? <DesignView task={view.task} project={view.project} accounts={view.accounts} revision={revision} show={view.show} heading={id} kept={reading} />
         : !phase?.run ? <p>No worker has started {phase ? <Inert text={phase.name} /> : "this phase"} yet, so there is nothing here.</p>
         : show === "changes" ? <Changes key={phase.id} phase={phase} of={of} show={view.show} />
-        : show === "checks" ? <Checks key={phase.id} phase={phase} />
+        : show === "checks" ? <Checks key={phase.id} phase={phase} dropped={dropped} />
         : <PhaseLog key={phase.id} phase={phase} />}
     </div>
   );
@@ -107,7 +108,7 @@ function Changes({ phase, of, show }: { phase: Phase; of: string | undefined; sh
 
 const PART = "grid grid-cols-[minmax(0,1fr)] gap-2.5 font-sans text-base";
 
-function Checks({ phase }: { phase: Phase }) {
+function Checks({ phase, dropped }: { phase: Phase; dropped: boolean }) {
   const commit = phase.save?.commit;
   const checks = commit ? checksFor(commit, phase) : [];
   const busy = checks.some((c) => c.state === "running");
@@ -128,7 +129,7 @@ function Checks({ phase }: { phase: Phase }) {
             ))}
           </ul>
         )}
-        {commit && checks.length > 0 && <RunAgain phase={phase} commit={commit} checks={checks.map(({ name, state, attempt }) => ({ name, state, attempt }))} busy={busy} />}
+        {commit && checks.length > 0 && !dropped && <RunAgain phase={phase} commit={commit} checks={checks.map(({ name, state, attempt }) => ({ name, state, attempt }))} busy={busy} />}
       </section>
       <section className={`${PART} mt-2 border-t border-border pt-4`}>
         <h3 className="text-lg font-semibold">What the worker says it showed</h3>

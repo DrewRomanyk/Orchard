@@ -41,6 +41,7 @@ export function DesignView({ task, project, accounts, revision, show, heading, k
 }) {
   const { design } = task;
   const { latest, publication, edit } = design;
+  const dropped = task.stage === "dropped";
   // What is on screen stays on screen. A newer revision is offered, never swapped in under a tap.
   const [at, setAt] = useState<Reading>(() => kept.current ?? { opened: latest.number, revision: latest.number });
   const { opened } = at;
@@ -134,8 +135,8 @@ export function DesignView({ task, project, accounts, revision, show, heading, k
           <Button variant="outline" className="mt-2" onClick={() => setFull(shown)}>Show all of it</Button>
         </div>
       )}
-      {isLatest && !approved && <Approve key={shown} task={task} project={project} accounts={accounts} shown={shown} off={off} heading={heading} />}
-      {isLatest && !draft && <p><Button variant="outline" onClick={write}>Edit the design</Button></p>}
+      {isLatest && !approved && !dropped && <Approve key={shown} task={task} project={project} accounts={accounts} shown={shown} off={off} heading={heading} />}
+      {isLatest && !draft && !dropped && <p><Button variant="outline" onClick={write}>Edit the design</Button></p>}
     </div>
   );
 }

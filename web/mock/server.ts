@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
-  Account, Answer, Approval, AskLead, ChangeProject, Changed, Changes, Check, CheckCommand, Continue, HelpRequest, InboxItem, LogLine, Message, NewProject, NewRevision,
-  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, RenewChecks, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StopCheck, StopTrial, Task, TaskSummary, ToolAnswer, Trial, TryCheck,
+  Account, Answer, Approval, AskLead, ChangeProject, Changed, Changes, Check, CheckCommand, Continue, DropTask, HelpRequest, InboxItem, LogLine, Message, NewProject, NewRevision,
+  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, RenewChecks, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck,
 } from "../src/api/types.ts";
 import { NEWEST, alone, editOf, story, type World } from "./story.ts";
 
@@ -163,7 +163,7 @@ export class Mock {
 
   inbox(): InboxItem[] {
     const items: InboxItem[] = [];
-    for (const task of this.world.tasks) {
+    for (const task of this.world.tasks.filter((t) => t.stage !== "dropped")) {
       const project = this.project(task.projectId).name;
       const { publication, edit, latest } = task.design;
       const add = (item: Omit<InboxItem, "id" | "taskId" | "project" | "title"> & { title?: string }) =>
@@ -350,7 +350,7 @@ export class Mock {
     let act: () => void;
     if (kind === "tasks") {
       task = this.task(id);
-      act = () => (part === "design" ? this.#newRevision(task, body) : part === "checks" ? this.#renewChecks(task, body) : this.#approve(task, body));
+      act = () => (part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "design" ? this.#newRevision(task, body) : part === "checks" ? this.#renewChecks(task, body) : this.#approve(task, body));
     } else if (kind === "requests") {
       const [request, owner] = this.request(id);
       task = owner;
@@ -361,6 +361,7 @@ export class Mock {
       act = () => (part === "checks" && more === "stop" ? this.#stopCheck(phase, body) : this.#work(part ?? "", phase, task, body));
     }
     if (!repeat) {
+      if (task.stage === "dropped" && part !== "take-up") throw new Refused("blocked", "This task was dropped. Take it up again first.");
       act();
       const lead = this.project(task.projectId).lead;
       if (lead) lead.left = 10;
@@ -368,6 +369,26 @@ export class Mock {
       this.changed([task.id], [task.projectId]);
     }
     return this.#full(task);
+  }
+
+  #drop(task: Task, { publication, stops, waitedForBy, note }: DropTask): void {
+    const working = task.phaseDetails.filter((p) => p.status === "working");
+    const now = [task.design.publication?.number ?? 0, working.map((p) => ({ phaseId: p.id, generation: p.run!.generation })), task.waitedForBy];
+    if (JSON.stringify(now) !== JSON.stringify([publication, stops, waitedForBy])) throw outdated("This task has changed.");
+    for (const phase of working) {
+      phase.status = "stopped";
+      Object.assign(phase.run!, { ending: "stopped", endedAt: iso(), detail: "Stopped because you dropped its task." });
+    }
+    task.stage = "dropped";
+    task.plan.dropped = { at: iso(), by: this.world.owner, ...(note && { note }) };
+    this.project(task.projectId).openTasks--;
+  }
+
+  #takeUp(task: Task, { publication }: TakeUpTask): void {
+    if (task.stage !== "dropped" || publication !== (task.design.publication?.number ?? 0)) throw outdated("This task has changed.");
+    task.stage = "open";
+    delete task.plan.dropped;
+    this.project(task.projectId).openTasks++;
   }
 
   #repository(folder: string): Repository {
@@ -391,7 +412,7 @@ export class Mock {
     if (body.fingerprint !== flow.fingerprint) throw outdated("The pack of this workflow has changed.");
     const id = `t-${randomUUID()}`;
     const task: Task = {
-      id, projectId, title: body.title, outcome: body.outcome, workflow: flow.name, updatedAt: iso(), phases: [], requests: [], ...alone,
+      id, projectId, title: body.title, outcome: body.outcome, workflow: flow.name, updatedAt: iso(), phases: [], requests: [], ...structuredClone(alone),
       design: { id: `${id}-design`, title: body.title, revisions: [{ number: 1, author: this.world.owner, at: iso() }], latest: { number: 1, text: body.design } },
       phaseDetails: flow.phases.map((p, i) => ({
         id: `${id}-${i}`, taskId: id, name: p.name, purpose: p.purpose, proof: p.proof, readOnly: p.readOnly, status: "blocked", baseMoved: false, needsReview: false, wentAhead: false,
