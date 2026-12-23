@@ -1027,7 +1027,7 @@ impl OwnerDesk for Orchard {
         let tap = tap(owner, &risk.request_id);
         did(self.store.accept_risk(tap, account, risk.accept).await?)?;
         self.read_confirmed().await?;
-        self.plugins.risks_changed();
+        self.plugins.look_again();
         self.everything_changed();
         Ok(self.show_account(&self.account(account).await?))
     }
@@ -1054,8 +1054,12 @@ impl OwnerDesk for Orchard {
     ) -> Reply<Plugin> {
         let _turn = self.owner_turn.lock().await;
         let one = self.plugin_called(plugin)?;
-        let offered = self.to_confirm(plugin, &confirm)?;
         let tap = tap(owner, &confirm.request_id);
+        // It worked before, and only the answer was lost.
+        if self.store.was_made(tap).await? {
+            return Ok(self.show_plugin(one));
+        }
+        let offered = self.to_confirm(plugin, &confirm)?;
         did(self.store.confirm_account(tap, offered.of(plugin)).await?)?;
         self.read_confirmed().await?;
         self.everything_changed();

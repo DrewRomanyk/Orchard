@@ -164,6 +164,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         why: None,
         account: None,
         confirmed_at: None,
+        changed: None,
         ..plugin().accounts.remove(0)
     };
     let known = json(&plugin().accounts[0]);

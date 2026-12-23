@@ -15,6 +15,9 @@ use crate::{
 };
 
 const FILE: &str = "runner.json";
+/// So many files and bytes a plugin may have. Orchard reads all of them before each start.
+const FILES: usize = 1000;
+const BYTES: usize = 10 * 1024 * 1024;
 
 /// A program that starts agents, as `contracts/runner` describes it. Loading one runs nothing.
 /// Unlike an extension it can need the owner's sign-ins, so the owner has to agree to it first.
@@ -86,6 +89,11 @@ impl RunnerPlugin {
         command(&self.folder, &self.command)
     }
 
+    /// Everything in its folder, to tell whether that is still what somebody looked at.
+    pub fn files(&self) -> Result<Vec<(PathBuf, Vec<u8>)>, Invalid> {
+        self.folder.all(FILES, BYTES)
+    }
+
     /// What the owner runs by hand to sign it in, if it has such a program.
     pub fn sign_in(&self) -> Result<Option<Vec<OsString>>, Invalid> {
         let sign_in = self.sign_in.as_ref();
@@ -115,6 +123,17 @@ fn check(file: &RunnerFile) -> Checked {
     check_line("description", &file.description, 1024)?;
     check_command(&file.command)?;
     file.sign_in.as_deref().map_or(Ok(()), check_command)?;
+    // The only files that [`RunnerPlugin::files`] leaves out.
+    let mut parts = file.command.iter().chain(file.sign_in.iter().flatten());
+    let of_git = |part: &String| {
+        let first = part
+            .strip_prefix("./")
+            .and_then(|part| part.split('/').next());
+        first.is_some_and(|first| first.eq_ignore_ascii_case(".git"))
+    };
+    ensure(!parts.any(of_git), || {
+        "command and signIn may not name what Git keeps in .git".into()
+    })?;
     check_list("environment", &file.environment, 16)?;
     let allowed = |b: u8| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_';
     let fits = |name: &&String| {

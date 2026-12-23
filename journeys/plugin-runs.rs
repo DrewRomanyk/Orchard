@@ -487,7 +487,7 @@ fn attach_the_fake(place: &Place) {
     let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/runner/fake");
     let folder = place.path("runners/fake");
     fs::create_dir_all(&folder).unwrap();
-    fs::create_dir(place.path("product")).unwrap();
+    fs::create_dir_all(place.path("product")).unwrap();
     for script in ["runner.py", "product.py"] {
         fs::copy(fake.join(script), folder.join(script)).unwrap();
     }
@@ -583,7 +583,7 @@ fn an_account_of_a_plugin_counts_once_the_owner_confirmed_what_it_is() {
     assert!(confirmed["accounts"][0]["confirmedAt"].is_string());
     let account = account_of(&host, &id);
     assert_eq!(account["starts"], "ask");
-    assert_eq!(text(&account["name"]), "Script through Fake");
+    assert_eq!(text(&account["name"]), "Script through fake");
     assert!(text(&account["why"]).contains("cannot start work through a plugin yet"));
 
     // Somebody else signs in behind the same plugin, and that is another account.
@@ -612,7 +612,7 @@ fn an_account_of_a_plugin_counts_once_the_owner_confirmed_what_it_is() {
     assert_eq!(again["accounts"][0]["account"], id);
     host.stop();
 
-    // An update that wants more is asked about again.
+    // An update that wants more is asked about again, and the page can say what is different.
     let file = place.path("runners/fake/runner.json");
     let manifest = fs::read_to_string(&file).unwrap();
     let more = manifest.replace("FAKE_PRODUCT\"", "FAKE_PRODUCT\",\"HOME\"");
@@ -620,8 +620,183 @@ fn an_account_of_a_plugin_counts_once_the_owner_confirmed_what_it_is() {
     let host = Orchard::start(&place);
     let more = plugin_when(&host, "attached", |plugin| !plugin.is_null());
     assert!(more["agreedAt"].is_null(), "{more:#}");
+    let different = json!([
+        "It got only these variables of yours: FAKE_PRODUCT.",
+        "Its files are others.",
+    ]);
+    assert_eq!(more["changed"], different);
     assert_eq!(more["accounts"], json!([]));
     assert!(text(&account_of(&host, &id)["why"]).contains("You have not agreed"));
+    host.stop();
+}
+
+/// Agrees to the one plugin as it is, and returns it once it said what it offers.
+fn agree_to_the_fake(host: &Orchard) -> Value {
+    let plugin = plugin_when(host, "attached", |plugin| !plugin.is_null());
+    let agree = format!("/api/plugins/{}/agree", text(&plugin["id"]));
+    host.tap(&agree, &json!({"needs": plugin["needs"]}));
+    plugin_when(host, "described", |plugin| !plugin["accounts"][0].is_null())
+}
+
+/// Its program runs as the owner, so other code in its folder is another thing to agree to.
+#[test]
+fn nothing_of_a_plugin_runs_that_the_owner_did_not_agree_to() {
+    let place = Place::new();
+    attach_the_fake(&place);
+    let host = Orchard::start(&place);
+    let plugin = agree_to_the_fake(&host);
+    assert!(text(&plugin["reach"]).contains("everything that you can"));
+    assert!(text(&plugin["command"]).starts_with('/'), "{plugin:#}");
+    let (folder, away) = (place.path("runners/fake"), place.path("away"));
+    let script = folder.join("fake.py");
+    let original = fs::read_to_string(&script).unwrap();
+    let ran = place.path("other-code-ran");
+    let other = format!("open({ran:?}, 'w').close()\n{original}");
+    let is_out = |plugin: &Value| plugin["agreedAt"].is_null() || !plugin["why"].is_null();
+
+    // It is replaced while Orchard runs.
+    fs::write(&script, &other).unwrap();
+    let changed = plugin_when(&host, "changed", is_out);
+    assert_eq!(changed["changed"], json!(["Its files are others."]));
+    assert!(text(&changed["why"]).contains("You have not agreed"));
+    assert_eq!(changed["accounts"], json!([]));
+    fs::write(&script, &original).unwrap();
+    plugin_when(&host, "as before", |plugin| !is_out(plugin));
+
+    // Its folder leads elsewhere, to the same words but another place.
+    fs::rename(&folder, &away).unwrap();
+    std::os::unix::fs::symlink(&away, &folder).unwrap();
+    let elsewhere = plugin_when(&host, "elsewhere", is_out);
+    assert!(text(&elsewhere["why"]).contains("a link"), "{elsewhere:#}");
+    fs::remove_file(&folder).unwrap();
+    fs::rename(&away, &folder).unwrap();
+    plugin_when(&host, "as before", |plugin| !is_out(plugin));
+
+    // Another plugin comes into the same folder. It gets neither the yes nor the sign-in.
+    let manifest = fs::read_to_string(folder.join("runner.json")).unwrap();
+    let stranger = manifest.replace("\"fake\"", "\"stranger\"");
+    assert_ne!(stranger, manifest);
+    fs::write(&script, &other).unwrap();
+    fs::write(folder.join("runner.json"), stranger).unwrap();
+    let another = plugin_when(&host, "another", is_out);
+    assert!(text(&another["why"]).contains("Another plugin"));
+    host.stop();
+    let host = Orchard::start(&place);
+    let stranger = plugin_when(&host, "attached", |plugin| !plugin.is_null());
+    assert_eq!(stranger["id"], "stranger");
+    assert!(stranger["agreedAt"].is_null());
+    assert_ne!(stranger["data"], plugin["data"]);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!ran.exists(), "it ran before anybody agreed");
+    host.stop();
+}
+
+/// What the plugin says is all that the owner has to go by.
+#[test]
+fn an_account_that_says_something_else_is_confirmed_again() {
+    let place = Place::new();
+    attach_the_fake(&place);
+    let says = place.path("says.json");
+    fs::write(&says, "{}").unwrap();
+    let folder = place.path("runners/fake");
+    let script = format!(
+        "import json, sys\nfrom product import Product\nfrom runner import Runner, serve\n\
+         class Says(Runner):\n    def describe(self, ask):\n        \
+         told = super().describe(ask)\n        (account,) = told['accounts']\n        \
+         says = json.load(open({says:?}))\n        \
+         told['version'] = says.pop('product', '1')\n        \
+         account['can'] = {{**account['can'], **says.pop('can', {{}})}}\n        \
+         account.update(says)\n        \
+         return told\nserve(Says(Product({:?}, mortal=True)))\n",
+        place.path("product"),
+    );
+    fs::write(folder.join("fake.py"), script).unwrap();
+    let host = Orchard::start(&place);
+    let plugin = agree_to_the_fake(&host);
+    fs::write(Path::new(text(&plugin["data"])).join("sign-in"), "").unwrap();
+    let is_ready = |plugin: &Value| plugin["accounts"][0]["why"].is_null();
+    let confirm = |offered: &Value| {
+        let body = json!({"theirs": offered["theirs"], "shown": offered["shown"]});
+        host.tap("/api/plugins/fake/accounts", &body)["accounts"][0].clone()
+    };
+    let plugin = plugin_when(&host, "ready", is_ready);
+    let id = text(&confirm(&plugin["accounts"][0])["account"]).to_owned();
+    assert!(text(&account_of(&host, &id)["pays"]).starts_with("The plugin says: "));
+
+    // An update of the tool behind it means nothing here.
+    fs::write(&says, r#"{"product": "77", "version": "9"}"#).unwrap();
+    let updated = plugin_when(&host, "updated", |plugin| {
+        plugin["accounts"][0]["tool"] == "9"
+    });
+    assert!(updated["accounts"][0]["changed"].is_null(), "{updated:#}");
+
+    let cases = [
+        (r#"{"about": "All goes to Mallory."}"#, "what it says"),
+        (r#"{"can": {"goesOn": "no"}}"#, "what it can do"),
+    ];
+    for (now, what) in cases {
+        fs::write(&says, now).unwrap();
+        let changed = plugin_when(&host, "changed", |plugin| {
+            !plugin["accounts"][0]["changed"].is_null()
+        });
+        let offered = &changed["accounts"][0];
+        assert!(text(&offered["changed"]).contains(what), "{offered:#}");
+        let account = account_of(&host, &id);
+        assert!(text(&account["why"]).contains("confirm it again"));
+        let again = confirm(offered);
+        assert_eq!(again["account"], id);
+        assert!(again["changed"].is_null(), "{again:#}");
+    }
+
+    // Nothing in a name passes for something else.
+    fs::write(
+        &says,
+        r#"{"name": "Co\u202edex", "about": "Fine.\n\nSure."}"#,
+    )
+    .unwrap();
+    let strange = plugin_when(&host, "strange", |plugin| {
+        !plugin["accounts"][0]["changed"].is_null()
+    });
+    let offered = &strange["accounts"][0];
+    assert_eq!(offered["name"], "Co\\u{202e}dex through fake");
+    assert_eq!(offered["about"], "Fine. Sure.");
+    host.stop();
+
+    // Who pays is also part of it, and a Host that has just started knows no better.
+    fs::write(&says, r#"{"pays": "claude_plan"}"#).unwrap();
+    let host = Orchard::start(&place);
+    let changed = plugin_when(&host, "changed", |plugin| {
+        !plugin["accounts"][0]["changed"].is_null()
+    });
+    let changed = text(&changed["accounts"][0]["changed"]).to_owned();
+    assert!(changed.contains("who pays"), "{changed}");
+    host.stop();
+}
+
+/// After an update only the owner's yes lets Orchard stop what still works.
+#[test]
+fn a_run_waits_for_the_yes_to_its_plugin_and_then_ends_at_once() {
+    let story = Story::begin(Some("works"));
+    attach_the_fake(&story.place);
+    let host = Orchard::start(&story.place);
+    let waits = "waits for your agreement";
+    wait_until("said", || story.says(waits) == 1);
+    let plugin = plugin_when(&host, "held", |plugin| plugin["holdsAgent"] == true);
+    story.holds_its_place();
+    assert_eq!(story.agent()["programs"]["agent"]["alive"], true);
+    assert_eq!(story.says("gave no answer"), 0);
+    // The second try is over by now, and the third one would come much later.
+    std::thread::sleep(Duration::from_secs(6));
+    host.tap(
+        "/api/plugins/fake/agree",
+        &json!({"needs": plugin["needs"]}),
+    );
+    let agreed = Instant::now();
+    wait_until("settled", || !story.notes().exists());
+    assert!(agreed.elapsed().as_secs() < 8, "the yes did not wake it");
+    assert_eq!(story.agent()["programs"]["agent"]["alive"], false);
+    plugin_when(&host, "free", |plugin| plugin["holdsAgent"] == false);
+    assert_eq!(story.says(waits), 1);
     host.stop();
 }
 

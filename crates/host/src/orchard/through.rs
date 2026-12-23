@@ -7,8 +7,8 @@ use std::{collections::HashSet, path::Path, pin::pin, time::Duration};
 use orchard_runner::{
     Assignment, Ending as Exit, Failure, Reset,
     contract::{
-        self, Ability, FullPath, Limit, Local, Look, Looked, Place, Prepare, Prepared, Runner,
-        Setup, Started, State, Tools, Wish,
+        self, Ability, FullPath, Limit, Local, Look, Looked, NoAnswer, Place, Prepare, Prepared,
+        Runner, Setup, Started, State, Tools, Wish,
     },
 };
 use orchard_store::{Ending, LogKind, PluginAccount, PluginRun, Worker};
@@ -18,7 +18,9 @@ use tokio::{
 };
 
 use super::{
-    Orchard, Reply, fault, places,
+    Orchard, Reply,
+    attached::NOT_AGREED,
+    fault, places,
     plugins::{LOOK, Tail, fault_in_words, its_words, own, said},
     runs::{End, LAST_WORDS, LEAD, Remains, WORKER, Why},
 };
@@ -290,6 +292,8 @@ impl Orchard {
                 }
                 None => return Err(super::nothing_here("plugin")),
             };
+            let not_agreed = matches!(&looked, Err(NoAnswer::Died(why)) if why == NOT_AGREED);
+            self.is_held(id, worker, not_agreed);
             let trouble = match looked {
                 Ok(Looked::Seen(seen)) => {
                     blind = 0;
@@ -321,6 +325,17 @@ impl Orchard {
                     None
                 }
                 Ok(Looked::Unseen { why }) => Some(("cannot see this agent now", its_words(&why))),
+                Err(_) if not_agreed => {
+                    if told.insert(NOT_AGREED) {
+                        let line = format!(
+                            "The plugin {id} has changed, so it waits for your agreement on the \
+                             Accounts page. Before that Orchard does not see this agent and \
+                             cannot stop it. What it hands in counts."
+                        );
+                        self.write_down(worker, &[(LogKind::Problem, &line)]).await;
+                    }
+                    None
+                }
                 Err(fault) => Some(("does not say how this agent is", fault_in_words(&fault))),
             };
             if let Some((what, why)) = trouble {
@@ -370,7 +385,7 @@ impl Followed<'_> {
             "It waits {what}. Orchard cannot pass that on yet, so settle it in {product}, in the \
              conversation \"{title}\"{}. It asks: {}",
             thread.unwrap_or_default(),
-            said(text)
+            super::sentence(&said(text))
         )
     }
 }
@@ -416,7 +431,10 @@ fn local(assignment: &Assignment, readable: &Path) -> Reply<Local> {
 fn exit(plugin: &str, end: &contract::End) -> Exit {
     let failed = |failure, detail: &str| Exit::Failed {
         failure,
-        detail: format!("The plugin {plugin} says: {}", said(detail)),
+        detail: format!(
+            "The plugin {plugin} says: {}",
+            super::sentence(&said(detail))
+        ),
     };
     let unknown = |detail: String| Exit::Failed {
         failure: Failure::Unknown,

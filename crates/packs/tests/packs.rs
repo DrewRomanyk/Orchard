@@ -1002,6 +1002,13 @@ fn a_runner_says_how_it_is_started_and_nothing_more() {
         assert!(!why.contains("Some(") && !why.contains("s3cret"), "{why}");
     }
     copy(&fake, &copied);
+    for kept in [".git", "parts/.git"] {
+        fs::create_dir_all(copied.join(kept)).unwrap();
+        fs::write(copied.join(kept).join("part.py"), "").unwrap();
+    }
+    let files = RunnerPlugin::load(&copied).unwrap().files().unwrap();
+    let has = |place: &str| files.iter().any(|(at, _)| at == Path::new(place));
+    assert!(has("parts/.git/part.py") && has("runner.py") && !has(".git/part.py"));
     let loaded = load_runners(&[fake, copied.clone()]);
     assert_eq!((loaded.ready.len(), loaded.refused.len()), (1, 1));
     fs::remove_file(copied.join("runner.py")).unwrap();

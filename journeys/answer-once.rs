@@ -2736,12 +2736,13 @@ async fn a_plugin_is_known_by_its_folder_and_an_account_by_what_was_confirmed() 
     let at = done(team.one.agree_to_plugin(tap(), "t3-code", "needs").await?);
     let nobody = team.one.agree_to_plugin(tap(), "nobody", "needs").await?;
     assert_eq!(nobody, Tapped::Refused(Refusal::Missing));
-    let renamed = team.two.know_plugin("home", "another", "/a").await?;
-    assert_eq!(renamed.id, "t3-code");
+    let again = team.two.know_plugin("home", "t3-code", "/a").await?;
     assert_eq!(
-        (renamed.agreed, renamed.agreed_at),
-        (Some("needs".into()), Some(at))
+        (&*again.id, again.agreed, again.agreed_at),
+        ("t3-code", Some("needs".into()), Some(at))
     );
+    let another = team.two.know_plugin("home", "another", "/a").await?;
+    assert_eq!((&*another.id, another.agreed), ("another", None));
 
     let offered = Offered {
         plugin: "t3-code",
@@ -2750,6 +2751,7 @@ async fn a_plugin_is_known_by_its_folder_and_an_account_by_what_was_confirmed() 
         kind: AccountKind::Codex,
         pays: "chatgpt_plan",
         reach: "own_logins",
+        shown: "as it was",
     };
     let first = tap();
     let id = done(team.one.confirm_account(first, offered).await?);
@@ -2765,7 +2767,21 @@ async fn a_plugin_is_known_by_its_folder_and_an_account_by_what_was_confirmed() 
     let next = done(team.one.confirm_account(tap(), someone_else).await?);
     assert_eq!(next, "plugin-t3-code-2");
 
+    // The plugin says something else about the first one, and the owner confirms that too.
+    let changed = Offered {
+        kind: AccountKind::Claude,
+        pays: "claude_plan",
+        shown: "as it is",
+        ..offered
+    };
+    let same = done(team.one.confirm_account(tap(), changed).await?);
+    assert_eq!(same, id);
+
     let known = team.two.plugin_accounts("home").await?;
+    assert_eq!(
+        (&*known[0].pays, &*known[0].shown),
+        ("claude_plan", "as it is")
+    );
     let known: Vec<_> = known
         .iter()
         .map(|one| (&*one.account, &*one.theirs))
@@ -2774,6 +2790,9 @@ async fn a_plugin_is_known_by_its_folder_and_an_account_by_what_was_confirmed() 
     let all = team.one.accounts("home").await?;
     let account = all.iter().find(|account| account.id == id).unwrap();
     assert!(!account.balanced, "it would start by itself");
+    assert_eq!(account.kind, AccountKind::Claude, "whose rules hold");
+    let names: std::collections::BTreeSet<_> = all.iter().map(|account| &account.name).collect();
+    assert_eq!(names.len(), all.len(), "nobody could tell them apart");
     Ok(())
 }
 
