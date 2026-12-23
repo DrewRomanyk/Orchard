@@ -3,11 +3,12 @@
 #![cfg(unix)]
 
 mod host;
+mod lasting;
 mod taps;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    env, fs,
+    fs,
     os::unix::fs::PermissionsExt,
     path::Path,
     process::Stdio,
@@ -16,6 +17,7 @@ use std::{
 };
 
 use host::{Desk, LEAD, Running, WORKER, read_answer, samples, with};
+use lasting::lasting_folder;
 use orchard_host::{
     Access, Files, Host, HostKey, Limits, Settings, own_name, routes,
     types::{Budget, Changed, LeadStatus},
@@ -1204,12 +1206,7 @@ async fn a_code_that_somebody_leaves_in_a_temporary_folder_lets_nobody_in() {
 #[tokio::test]
 async fn another_terminal_gets_a_link_to_the_orchard_that_runs() {
     // Not a temporary folder, because there it gives no links. The name needs quotes.
-    let place = env::home_dir().unwrap().join(".cache/orchard-tests");
-    fs::create_dir_all(&place).unwrap();
-    let dir = tempfile::Builder::new()
-        .prefix("it's ")
-        .tempdir_in(place)
-        .unwrap();
+    let dir = lasting_folder("it's ");
     let data = dir.path().join("orchard");
     let link = |more: &[&str]| {
         let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_orchard"));
@@ -1265,15 +1262,55 @@ async fn another_terminal_gets_a_link_to_the_orchard_that_runs() {
     let good = link(&["--print-link"]).unwrap();
     assert_eq!(sign_in_at(port, &good).await, 200);
 
-    // One that stops takes everything back.
+    // One that stops takes everything back before another program can have its port. A request that
+    // is not finished keeps it alive after that.
     link(&["--print-link"]).unwrap();
+    let mut half = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let head = format!(
+        "POST /api/session HTTP/1.1\r\nHost: orchard.localhost:{port}\r\n\
+         Origin: http://orchard.localhost:{port}\r\nSec-Fetch-Site: same-origin\r\n\
+         Content-Type: application/json\r\nContent-Length: 12\r\n\r\n"
+    );
+    half.write_all(head.as_bytes()).await.unwrap();
+    // It has the head by the time it has answered another request.
+    assert_eq!(sign_in_at(port, "wrong").await, 401);
     let id = next.child.id().unwrap().to_string();
     let told = std::process::Command::new("/bin/kill").arg(id).status();
     assert!(told.unwrap().success());
-    assert!(next.child.wait().await.unwrap().success());
+    while TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
+        sleep(Duration::from_millis(5)).await;
+    }
     for name in ["link", "serving"] {
         assert!(!data.join("private").join(name).exists(), "{name}");
     }
+    half.write_all(br#"{"code":"x"}"#).await.unwrap();
+    assert_eq!(read_answer(&mut half).await.status, 401, "it still ran");
+    assert!(next.child.wait().await.unwrap().success());
+
+    // What a killed one left is gone before the next one takes its port, here in vain.
+    fs::write(data.join("private/serving"), "1 1 x\n").unwrap();
+    let taken = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = taken.local_addr().unwrap().port().to_string();
+    Serve::start(&data, &["--port", &port]).refused().await;
+    assert!(!data.join("private/serving").exists());
+}
+
+/// A link for another terminal is not worth an Orchard that ends after its work began.
+#[tokio::test]
+async fn an_orchard_that_cannot_give_links_says_so_and_runs() {
+    let dir = lasting_folder("");
+    let data = dir.path().join("orchard");
+    let mut first = Serve::start(&data, &[]);
+    first.line_with("It keeps its data in").await;
+    first.child.kill().await.unwrap();
+    // Nobody writes a file with this name now.
+    fs::create_dir(data.join("private/serving.new")).unwrap();
+    let mut serve = Serve::start(&data, &["--print-link"]);
+    let (port, code) = serve.link().await;
+    let mut stderr = BufReader::new(serve.child.stderr.take().unwrap()).lines();
+    let why = stderr.next_line().await.unwrap().unwrap();
+    assert!(why.contains("`orchard link` does not work"), "{why}");
+    assert_eq!(sign_in_at(port, &code).await, 200);
 }
 
 #[test]

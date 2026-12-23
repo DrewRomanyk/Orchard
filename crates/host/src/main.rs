@@ -258,23 +258,30 @@ async fn host(
         }
         None => println!("It keeps its data in {}", data.path().display()),
     }
-    let by_command = data.accept_links(&host.door(), host.port())?;
+    let by_command = data.accept_links(&host.door(), host.port());
+    if let Err(error) = &by_command {
+        eprintln!(
+            "`orchard link` does not work until the next start, because Orchard cannot write into \
+             its private folder: {error}"
+        );
+    }
     orchard.tell_attached();
     if serve.print_link || io::stdout().is_terminal() {
         offer_links(host.door(), host.port());
     } else {
         let own = Some(data.path()) != DataFolder::standard().as_deref();
         let own = own.then(|| format!(" --data {}", quoted(data.path())));
-        let how = if by_command {
-            format!(
+        let start = "Start Orchard in a terminal, or with --print-link if only you can read this.";
+        let how = match by_command {
+            Ok(true) => format!(
                 "For a link, run this in a terminal: {} link{}",
                 quoted(&env::current_exe()?),
                 own.unwrap_or_default()
-            )
-        } else {
-            "Its data is in a temporary folder, so `orchard link` gives none either. Start it in a \
-             terminal, or with --print-link if only you can read this."
-                .into()
+            ),
+            Ok(false) => format!(
+                "Its data is in a temporary folder, so `orchard link` gives none either. {start}"
+            ),
+            Err(_) => start.into(),
         };
         eprintln!(
             "The sign-in link is not shown, because this output is not a terminal and others may \

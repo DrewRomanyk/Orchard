@@ -95,7 +95,7 @@ impl DataFolder {
     /// [`crate::link`]. Not in a temporary folder, where the worker of another Orchard could leave
     /// a code of its own.
     pub fn accept_links(&self, door: &Door, port: u16) -> io::Result<bool> {
-        if in_temporary(&self.path) {
+        if temporary_around(&self.path).is_some() {
             return Ok(false);
         }
         door.also_accept(Links::announce(&self.path.join("private"), port)?);

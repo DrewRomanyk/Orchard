@@ -19,7 +19,7 @@ use std::{
 
 use crate::{
     Limits,
-    data::{in_temporary, only_ours, open_file, open_lock, read_private, refused, replace},
+    data::{only_ours, open_file, open_lock, read_private, refused, replace, temporary_around},
     secret::{hash, random},
 };
 
@@ -102,11 +102,12 @@ pub(crate) fn forget(private: &Path) {
 ///
 /// Print it at once: that the Host still has its port is only known for this moment.
 pub fn ask(data: &Path) -> io::Result<(u16, String)> {
-    if in_temporary(data) {
+    if let Some(temporary) = temporary_around(data) {
         return Err(refused(format!(
-            "{} is in a temporary folder, where the worker of another Orchard may write, so only \
-             the terminal of this Orchard shows links.",
-            data.display()
+            "{} is in the temporary folder {}, where the worker of another Orchard may write, so \
+             only the terminal of this Orchard shows links.",
+            data.display(),
+            temporary.display()
         )));
     }
     Running::find(data)?.new_code()
@@ -142,38 +143,45 @@ impl Running {
     }
 
     fn new_code(&self) -> io::Result<(u16, String)> {
-        let code = self.leave_code()?;
-        self.confirm()?;
-        Ok((self.port, code))
-    }
-
-    fn leave_code(&self) -> io::Result<String> {
         let private = self.data.join("private");
         let code = random::<16>();
         let until = now() + Limits::default().code_life;
         let word = format!("{} {}\n", for_host(&self.host, &code), until.as_secs());
         let turn = turn(&private)?;
         turn.lock()?;
-        let left = replace(&waiting(&private), &word);
+        let left = replace(&waiting(&private), &word).map_err(|error| match error.kind() {
+            // A Host that just stops takes back what is on the way there.
+            io::ErrorKind::NotFound => just_changing(&self.data),
+            _ => error,
+        });
+        let done = left.and_then(|()| self.confirm());
+        if done.is_err() {
+            // Nobody else leaves one now, so this is ours.
+            let _ = fs::remove_file(waiting(&private));
+        }
         let _ = turn.unlock();
-        left.map(|()| code)
+        done.map(|()| (self.port, code))
     }
 
     /// Another program can have the port as soon as the Host is gone, and would get the code.
     fn confirm(&self) -> io::Result<()> {
         let (port, host) = announced(&self.data, &self.lock)?;
-        if (port, &host) == (self.port, &self.host) {
-            return Ok(());
-        }
-        Err(io::Error::other(
-            "Orchard was just started again. Ask once more.",
-        ))
+        let same = (port, &host) == (self.port, &self.host);
+        same.then_some(()).ok_or_else(|| just_changing(&self.data))
     }
 }
 
 fn nothing_runs(data: &Path) -> io::Error {
     io::Error::other(format!(
         "No Orchard runs with {}. Start it first, or name its folder with --data.",
+        data.display()
+    ))
+}
+
+fn just_changing(data: &Path) -> io::Error {
+    io::Error::other(format!(
+        "The Orchard that runs with {} is just starting or stopping, or too old to give a link \
+         here. Try again in a moment, or stop it and start this one.",
         data.display()
     ))
 }
@@ -188,13 +196,7 @@ fn announced(data: &Path, lock: &File) -> io::Result<(u16, String)> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         word => from_word(&word?),
     };
-    word.ok_or_else(|| {
-        io::Error::other(format!(
-            "The Orchard that runs with {} is just starting or stopping, or too old to give a link \
-             here. Try again in a moment, or stop it and start this one.",
-            data.display()
-        ))
-    })
+    word.ok_or_else(|| just_changing(data))
 }
 
 /// Whether a Host has this folder now.
@@ -326,16 +328,24 @@ mod tests {
         let (data, private) = opened(&place);
         Links::announce(&private, 4801).unwrap();
         let running = Running::find(&place).unwrap();
-        running.leave_code().unwrap();
-        running.confirm().unwrap();
+        running.new_code().unwrap();
+        let refused = |running: &Running| {
+            let why = running.new_code().unwrap_err().to_string();
+            assert!(!waiting(&private).exists(), "nothing stays behind");
+            why
+        };
         // The next one, even at the same port.
         Links::announce(&private, 4801).unwrap();
-        assert!(running.confirm().is_err());
+        assert!(refused(&running).contains("just starting or stopping"));
+        let running = Running::find(&place).unwrap();
+        // It stops in order, and still has the folder.
+        fs::remove_file(serving(&private)).unwrap();
+        assert!(refused(&running).contains("just starting or stopping"));
+        Links::announce(&private, 4801).unwrap();
         let running = Running::find(&place).unwrap();
         // Killed, so its file is still there.
         drop(data);
-        let why = running.confirm().unwrap_err().to_string();
-        assert!(why.contains("No Orchard runs with"), "{why}");
+        assert!(refused(&running).contains("No Orchard runs with"));
     }
 
     #[test]
