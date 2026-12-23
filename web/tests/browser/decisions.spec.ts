@@ -638,16 +638,51 @@ test("a check of another commit supports nothing", async ({ page, orchard }) => 
   expect(orchard.sent()).toEqual([]);
 });
 
-test("without the project nobody can tell which checks are missing, so nothing is accepted", async ({ page, orchard }) => {
-  orchard.mock.phase("t-late-build")[0].checks = [];
-  await page.route("**/api/projects", (route) => route.fulfill({ status: 403, json: { error: "forbidden", message: "Unavailable" } }));
+test("a task names its own checks, also if the project has others by now or cannot be read", async ({ page, orchard }) => {
+  const [phase] = orchard.mock.phase("t-late-build");
+  phase.checks = [];
+  const project = orchard.mock.project("prj-orchard");
+  project.olderChecks = [{ taskId: "t-late", title: "Refuse late saves", checks: project.checks }];
+  project.checks = [{ ...project.checks[0]!, name: "A newer check" }];
   await orchard.open("tasks/t-late");
-  await expect(page.getByText("Orchard could not load which checks this project needs")).toBeVisible();
-  await expect(page.getByText(/project has no checks/)).toHaveCount(0);
-  const accept = page.getByRole("button", { name: /^Accept commit/ });
-  await expect(accept).toHaveAttribute("aria-disabled", "true");
-  await accept.click({ force: true });
+  const card = page.getByRole("article", { name: /Build/ });
+  await expect(card).toContainText("Recovery journey Not run yet");
+  await expect(card).not.toContainText("A newer check");
+
+  await page.route("**/api/projects", (route) => route.fulfill({ status: 403, json: { error: "forbidden", message: "Unavailable" } }));
+  await page.reload();
+  await expect(card).toContainText("Recovery journey Not run yet");
+  await expect(page.getByText(/has no checks/)).toHaveCount(0);
+  await page.getByRole("button", { name: /^Accept commit/ }).click();
+  await expect(page.getByText(/without a result/)).toBeVisible();
   expect(orchard.sent()).toEqual([]);
+});
+
+test("one check that hangs can be stopped, and the others go on", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase] = mock.phase("t-late-build");
+  const [first, second] = phase.checks;
+  Object.assign(first!, { state: "running", attempt: 2, startedAt: "2026-12-22T09:00:00Z", output: undefined });
+  Object.assign(second!, { state: "waiting", attempt: 2, output: undefined });
+  await orchard.open("tasks/t-late?show=checks");
+  const list = page.getByRole("tabpanel");
+  await expect(list).toContainText("It started at");
+  await expect(list.getByRole("button", { name: /^Stop/ })).toHaveCount(1);
+  await audit(page);
+  await list.getByRole("button", { name: "Stop Repository checks" }).click();
+  await expect(list).toContainText("Repository checks Cancelled, run 2");
+  await expect(list.getByText("You stopped it.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Checks/ })).toBeFocused();
+  await expect(list.getByRole("button", { name: "Stop Recovery journey" })).toBeVisible();
+  expect(orchard.sent()).toHaveLength(1);
+  expect(orchard.sent()[0]).toMatchObject({ path: "/api/phases/t-late-build/checks/stop", body: { name: "Repository checks", commit: "a41f09c2be70", attempt: 2 } });
+
+  // A newer run of the same check is another one, and the owner has not seen it yet.
+  second!.attempt = 3;
+  mock.changed();
+  const stop = list.getByRole("button", { name: "Stop Recovery journey" });
+  await expect(stop).toHaveAttribute("aria-disabled", "true");
+  await expect(list.getByText("which run of the check this is")).toBeVisible();
 });
 
 test("files are never shown under another commit", async ({ page, orchard }) => {

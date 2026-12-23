@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
-  Account, Answer, Approval, AskLead, Changed, Changes, Continue, HelpRequest, InboxItem, LogLine, Message, NewProject, NewRevision,
-  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, Task, TaskSummary,
+  Account, Answer, Approval, AskLead, Changed, Changes, Check, Continue, HelpRequest, InboxItem, LogLine, Message, NewProject, NewRevision,
+  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StopCheck, Task, TaskSummary,
 } from "../src/api/types.ts";
 import { NEWEST, alone, editOf, story, type World } from "./story.ts";
 
@@ -284,7 +284,7 @@ export class Mock {
     if (kind === "tasks") {
       if (!id) return summaries(w.tasks);
       const task = this.task(id);
-      if (!part) return full(task);
+      if (!part) return this.#full(task);
       if (part === "design") return { number: Number(more), text: found(w.texts.get(id)?.get(Number(more))) };
     }
     if (kind === "phases") {
@@ -306,7 +306,7 @@ export class Mock {
   #change(path: string[], body: never, repeat: string | undefined): unknown {
     const [kind, id = "", part, more] = path;
     if (kind === "projects" && !id) return repeat ? this.project(repeat) : this.#newProject(body);
-    if (kind === "projects" && part === "tasks") return repeat ? full(this.task(repeat)) : this.#newTask(id, body);
+    if (kind === "projects" && part === "tasks") return repeat ? this.#full(this.task(repeat)) : this.#newTask(id, body);
     if (kind === "projects" && part === "lead") {
       const project = this.project(id);
       if (!repeat) more === "stop" ? this.#stopLead(project, body) : this.#setLead(project, body);
@@ -332,7 +332,7 @@ export class Mock {
     } else {
       const [phase, owner] = this.phase(id);
       task = owner;
-      act = () => this.#work(part ?? "", phase, task, body);
+      act = () => (part === "checks" && more === "stop" ? this.#stopCheck(phase, body) : this.#work(part ?? "", phase, task, body));
     }
     if (!repeat) {
       act();
@@ -341,7 +341,7 @@ export class Mock {
       task.updatedAt = iso();
       this.changed([task.id], [task.projectId]);
     }
-    return full(task);
+    return this.#full(task);
   }
 
   #repository(folder: string): Repository {
@@ -377,7 +377,7 @@ export class Mock {
     this.world.tasks.push(task);
     project.openTasks++;
     this.changed([id], [projectId]);
-    return full(task);
+    return this.#full(task);
   }
 
   #newRevision(task: Task, body: NewRevision): void {
@@ -587,7 +587,8 @@ export class Mock {
       if (commit !== phase.save?.commit) throw outdated("There is a newer save than the one on your screen.");
       if (seenAs(checks) !== seenAs(this.#required(phase, task, commit))) throw outdated("The checks changed after this was shown.");
       const before = phase.checks;
-      phase.checks = before.map(({ name, attempt }) => ({ name, state: "running", commit, attempt: attempt + 1 }));
+      // One at a time, and only the one that runs says since when.
+      phase.checks = before.map(({ name, attempt }, i) => ({ name, commit, attempt: attempt + 1, ...(i ? { state: "waiting" } : { state: "running", startedAt: iso() }) }));
       this.#later(5, () => {
         phase.checks = before.map((check) => ({ ...check, attempt: check.attempt + 1 }));
         this.changed([task.id]);
@@ -635,9 +636,27 @@ export class Mock {
     throw new Refused("not_found", "There is nothing at this address.");
   }
 
-  #required(phase: Phase, task: Task, commit: string): SeenCheck[] {
-    return this.project(task.projectId).checks.map(({ name }) => ({
-      name, state: "waiting" as const, attempt: 0, ...phase.checks.find((c) => c.name === name && c.commit === commit),
+  #stopCheck(phase: Phase, { name, commit, attempt }: StopCheck): void {
+    const now = phase.checks.find((c) => c.name === name && c.attempt === attempt);
+    if (!now || phase.save?.commit !== commit) throw outdated("This check runs for another save or a newer try now.");
+    if (now.state === "waiting") throw outdated("This check does not run at this moment. Look at it again.");
+    if (now.state !== "running") return;
+    delete now.startedAt;
+    Object.assign(now, { state: "cancelled", output: "You stopped it.\nThe end of what it printed until then:\nrunning 11 tests" });
+    const next = phase.checks.find((c) => c.state === "waiting");
+    if (next) Object.assign(next, { state: "running", startedAt: iso() });
+  }
+
+  #full(task: Task): Task {
+    // Like the Host, each phase names every check that counts for its save, also one that did not run yet.
+    const phaseDetails = task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p), checks: p.save ? this.#required(p, task, p.save.commit) : [] }));
+    return { ...task, ...summary(task), phaseDetails };
+  }
+
+  #required(phase: Phase, task: Task, commit: string): Check[] {
+    const { checks, olderChecks } = this.project(task.projectId);
+    return (olderChecks?.find((older) => older.taskId === task.id)?.checks ?? checks).map(({ name }) => ({
+      name, state: "waiting" as const, commit, attempt: 0, ...phase.checks.find((c) => c.name === name && c.commit === commit),
     }));
   }
 
@@ -716,9 +735,6 @@ const summaries = (tasks: Task[]): TaskSummary[] => tasks.map(summary)
 /** Every workflow here tells a phase about all the accepted results before it. */
 const earlier = (task: Task, phase: Phase): string[] =>
   task.phaseDetails.slice(0, task.phaseDetails.indexOf(phase)).flatMap((p) => (p.result?.decision?.kind === "accepted" ? [p.result.id] : []));
-
-const full = (task: Task): Task =>
-  ({ ...task, ...summary(task), phaseDetails: task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p) })) });
 
 async function read(req: IncomingMessage): Promise<unknown> {
   let text = "";

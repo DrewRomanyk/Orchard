@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import * as paths from "../api/paths.ts";
-import type { Phase, RunChecks, SeenCheck, Task } from "../api/types.ts";
+import type { Check as Checked, Phase, RunChecks, SeenCheck, StopCheck as Stop, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Check, Close } from "../components/icons.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/tabs.tsx";
@@ -12,7 +12,7 @@ import { isRunning, short } from "../ui/words.ts";
 import { DesignView, type Reading } from "./DesignView.tsx";
 import { Files } from "./Files.tsx";
 import { Log } from "./Log.tsx";
-import { CheckLine, NO_PROJECT, checksFor } from "./Result.tsx";
+import { CheckLine, checksFor } from "./Result.tsx";
 import type { TaskView } from "./Task.tsx";
 
 export type Show = "design" | "changes" | "checks" | "log";
@@ -33,7 +33,7 @@ export function Shown({ id, view, phase, show, revision, of, reading }: {
       {show === "design" ? <DesignView task={view.task} accounts={view.accounts} revision={revision} show={view.show} heading={id} kept={reading} />
         : !phase?.run ? <p>No worker has started {phase ? <Inert text={phase.name} /> : "this phase"} yet, so there is nothing here.</p>
         : show === "changes" ? <Changes key={phase.id} phase={phase} of={of} show={view.show} />
-        : show === "checks" ? <Checks key={phase.id} phase={phase} view={view} />
+        : show === "checks" ? <Checks key={phase.id} phase={phase} />
         : <PhaseLog key={phase.id} phase={phase} />}
     </div>
   );
@@ -105,24 +105,24 @@ function Changes({ phase, of, show }: { phase: Phase; of: string | undefined; sh
 
 const PART = "grid grid-cols-[minmax(0,1fr)] gap-2.5 font-sans text-base";
 
-function Checks({ phase, view }: { phase: Phase; view: TaskView }) {
+function Checks({ phase }: { phase: Phase }) {
   const commit = phase.save?.commit;
-  const checks = commit ? checksFor(commit, phase, view.project) : [];
-  const busy = checks?.some((c) => c.state === "running") ?? false;
+  const checks = commit ? checksFor(commit, phase) : [];
+  const busy = checks.some((c) => c.state === "running");
   return (
     <>
       <section className={PART}>
-        <h3 className="text-lg font-semibold">Checks {commit && <span className="text-base font-normal text-muted-foreground">on <code>{short(commit)}</code></span>}</h3>
+        <h3 id="checks" tabIndex={-1} className="text-lg font-semibold">Checks {commit && <span className="text-base font-normal text-muted-foreground">on <code>{short(commit)}</code></span>}</h3>
         <p className="text-muted-foreground">Orchard ran these itself, on a clean copy of the last save.</p>
-        {!checks && <p className="note">{NO_PROJECT}</p>}
-        {checks?.length === 0 && <p>{commit ? "This project has no checks." : "Nothing is saved yet, so there is nothing to check."}</p>}
-        {checks && checks.length > 0 && (
+        {checks.length === 0 && <p>{commit ? "This task has no checks." : "Nothing is saved yet, so there is nothing to check."}</p>}
+        {checks.length > 0 && (
           <ul className="list-none divide-y divide-border border-y border-border">
             {checks.map((c) => (
               <li key={c.name} className="py-1.75">
                 <CheckLine check={c} />
+                {c.startedAt && <StopCheck phase={phase} check={c} since={c.startedAt} />}
                 {c.output && (
-                  <details open={c.state === "fail"}>
+                  <details open={["fail", "cancelled", "unknown"].includes(c.state)}>
                     <Summary>Output</Summary>
                     <pre><Inert text={c.output} /></pre>
                   </details>
@@ -131,7 +131,7 @@ function Checks({ phase, view }: { phase: Phase; view: TaskView }) {
             ))}
           </ul>
         )}
-        {commit && checks && checks.length > 0 && <RunAgain phase={phase} commit={commit} checks={checks.map(({ name, state, attempt }) => ({ name, state, attempt }))} busy={busy} />}
+        {commit && checks.length > 0 && <RunAgain phase={phase} commit={commit} checks={checks.map(({ name, state, attempt }) => ({ name, state, attempt }))} busy={busy} />}
       </section>
       <section className={`${PART} mt-2 border-t border-border pt-4`}>
         <h3 className="text-lg font-semibold">What the worker says it showed</h3>
@@ -153,11 +153,26 @@ function Checks({ phase, view }: { phase: Phase; view: TaskView }) {
   );
 }
 
+/** Only the check of this task that runs now has a start. The others wait, or run for another task. */
+function StopCheck({ phase, check: { name, commit, attempt }, since }: { phase: Phase; check: Checked; since: string }) {
+  const change = useChange();
+  const shown = useShown({ name, commit, attempt }, { name: "which check this is", commit: "the newest save", attempt: "which run of the check this is" });
+  return (
+    <div className="grid justify-items-start gap-1.5 pt-1.5">
+      <p className="text-muted-foreground">It started at <When at={since} />. The project’s other checks wait until it ends.</p>
+      <Act change={change} shown={shown} onAct={(was) =>
+        void change.send<Task, Stop>(paths.phase(phase.id) + "/checks/stop", was, {
+          say: `Stopping ${was.name}`, shows: paths.read.task(phase.taskId), focus: "checks",
+        })}>Stop <Inert text={name} /></Act>
+    </div>
+  );
+}
+
 function RunAgain({ phase, commit, checks, busy }: { phase: Phase; commit: string; checks: SeenCheck[]; busy: boolean }) {
   const change = useChange();
   // The owner waits for these to end, and however they do, running them again is the same.
   const names = checks.map((c) => c.name);
-  const shown = useShown({ commit, names, checks }, { commit: "the newest save", names: "the checks of this project", checks: () => undefined });
+  const shown = useShown({ commit, names, checks }, { commit: "the newest save", names: "the checks of this task", checks: () => undefined });
   return (
     <Act change={change} shown={shown} off={busy && "They are running now."} onAct={(was) =>
       void change.send<Task, RunChecks>(paths.phase(phase.id) + "/checks", { commit: was.commit, checks: was.checks }, {
