@@ -21,11 +21,26 @@ if (positionals.length > (flags.changed ? 1 : 0)) {
   process.exit(2);
 }
 
+let compared;
 const { packages } = JSON.parse(ask("cargo", "metadata", "--format-version=1", "--locked", "--no-deps"));
 const uses = Object.fromEntries(packages.map(p => [p.name, p.dependencies.filter(d => d.path).map(d => d.name)]));
 const need = whatToCheck(flags.changed ? changedFiles(positionals[0]) : ["everything"], uses);
+const long = need.killed || need.rust.length === packages.length;
+if (flags.changed) {
+  const { unknown } = need;
+  if (long) {
+    const why = unknown.length > 0 ? `Everything runs, because nobody said what these need: ${unknown.slice(0, 5).join(", ")}`
+      : need.killed ? "This runs killed-host, which takes minutes" : "This runs the tests of every crate";
+    console.log(`${why}. It is no short job, so it belongs behind the lock for heavy ones, see AGENTS.md.`);
+  }
+  console.log(compared);
+}
 
 function changedFiles(given) {
+  const refuse = (why) => {
+    console.error(why);
+    process.exit(2);
+  };
   const known = (name) => {
     try {
       return ask("git", "rev-parse", "--verify", "--quiet", name + "^{commit}").trim();
@@ -34,17 +49,20 @@ function changedFiles(given) {
     }
   };
   const base = given ?? ["origin/next", "next"].find(known);
-  if (!base || !known(base)) {
-    console.error(`There is no commit ${base ?? "origin/next or next"} to compare with. Name one after --changed.`);
-    process.exit(2);
+  if (!base || !known(base)) refuse(`There is no commit ${base ?? "origin/next or next"} to compare with. Name one after --changed.`);
+  let since;
+  try {
+    since = ask("git", "merge-base", base, "HEAD").trim();
+  } catch {
+    refuse(`This copy knows no commit that it shares with ${base}. Fetch more of its history, or name another one after --changed.`);
   }
-  const since = ask("git", "merge-base", base, "HEAD").trim();
   const files = [
     // Without renames, a file that moved counts at both places.
     ask("git", "diff", "--name-only", "--no-renames", "-z", since),
     ask("git", "ls-files", "--others", "--exclude-standard", "-z"),
   ].flatMap(list => list.split("\0").filter(Boolean));
-  console.log(`${files.length} files differ from ${since.slice(0, 7)}, where this left ${base}.`);
+  if (files.length === 0) refuse(`Nothing differs from ${base}, so there is nothing to check. Name what to compare with after --changed.`);
+  compared = `${files.length} files differ from ${since.slice(0, 7)}, where this left ${base}.`;
   return files;
 }
 
@@ -106,15 +124,11 @@ if ((need.web || flags.browser) && !existsSync(cwd + "web/node_modules/.modules.
   console.error("The web packages are not installed. Run this once, then check again:\n\n  mise exec -- pnpm --dir web install --frozen-lockfile\n");
   process.exit(1);
 }
-if (need.unknown.length > 0 && flags.changed) {
-  console.log(`Everything runs, because nobody said what these need: ${need.unknown.slice(0, 5).join(", ")}`);
-}
 
 const MOST = 3;
 // Many tests start whole programs. With ten threads for each file, some of them came too late.
-const threads = flags.changed ? 3 : 5;
-// `--changed` leaves room for others on the same computer, because it does not wait for them.
-const env = { ...(flags.changed && { CARGO_BUILD_JOBS: "3" }), RUST_TEST_THREADS: `${threads}`, ...process.env };
+// A short job leaves room for others on the same computer, because it does not wait for them.
+const env = { ...(!long && { CARGO_BUILD_JOBS: "3" }), RUST_TEST_THREADS: long ? "5" : "3", ...process.env };
 const seconds = (from) => ((performance.now() - from) / 1000).toFixed(1).padStart(6) + " s";
 const started = performance.now();
 const running = new Set();
@@ -124,25 +138,51 @@ function run(one) {
   one.is = "running";
   const from = performance.now();
   const [command, ...args] = one.command;
-  const child = spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+  // In a group of its own, so that stopping it also reaches what it started.
+  const child = one.child = spawn(command, args, { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   const output = [];
   child.stdout.on("data", part => output.push(part));
   child.stderr.on("data", part => output.push(part));
   child.on("error", error => output.push(Buffer.from(error.message + "\n")));
-  child.on("close", code => {
-    running.delete(one);
+  const ended = (code) => {
+    if (!running.delete(one)) return;
     one.is = code === 0 ? "pass" : "FAIL";
     one.took = seconds(from);
     if (code !== 0) console.log(`\n== ${one.name}: ${one.command.join(" ")}\n${Buffer.concat(output)}`);
     console.log(`${one.is} ${one.took}  ${one.name}`);
     next();
+  };
+  child.on("close", ended);
+  // Something it left behind can hold its output open for good.
+  child.on("exit", code => setTimeout(() => {
+    child.stdout.destroy();
+    child.stderr.destroy();
+    ended(code);
+  }, 5000).unref());
+}
+
+let stopped = false;
+function signal(name) {
+  for (const { child } of running) {
+    try {
+      process.kill(-child.pid, name);
+    } catch (error) {
+      if (error.code !== "ESRCH" && error.code !== "EPERM") throw error;
+    }
+  }
+}
+for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  process.on(name, () => {
+    stopped = true;
+    signal(name);
+    setTimeout(() => signal("SIGKILL"), 10_000).unref();
   });
 }
 
 function next() {
   const is = (name) => steps.find(one => one.name === name).is;
   for (const one of steps.filter(one => !one.is)) {
-    if (one.after.some(name => ["FAIL", "not run"].includes(is(name)))) {
+    if (stopped || one.after.some(name => ["FAIL", "not run"].includes(is(name)))) {
       one.is = "not run";
       continue;
     }

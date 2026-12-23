@@ -43,7 +43,7 @@ Three choices to know about:
 - Every storage case uses a file and two separate connections. Pure rules get unit tests.
 - For each rule, break it once on purpose and record which test noticed. A rule nobody notices gets a test or is removed.
 - The random orders run with a fixed set of seeds in the normal suite and print the seed on failure.
-- The usual `mise exec -- node scripts/check.mjs` passes on every PR.
+- Every PR passes [what its change needs](../../first-tasks/README.md#when-to-run-what).
 
 ## Progress
 

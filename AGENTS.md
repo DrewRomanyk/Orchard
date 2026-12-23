@@ -30,7 +30,7 @@ Build a design-led, portable engineering system. Start from the accepted journey
 ## Start here
 
 - Run `mise exec -- pnpm --dir web install --frozen-lockfile` once, then `mise exec -- node scripts/check.mjs --changed` before handing off. It runs what your change needs and says what it left out. [When to run what](docs/first-tasks/README.md#when-to-run-what) has the whole rule. Inside an Orchard run neither can pass, so follow the `work-on-orchard` skill instead. [Journeys](journeys/README.md) index runnable cases.
-- Several agents may share this computer. Run heavy commands (the full check, workspace-wide cargo, all browser tests) one at a time through the shared lock: `lockf -k ~/.cache/orchard/heavy.lock <command>`, or `flock` on Linux. Short jobs, such as `--changed`, may run beside one heavy one. Stop only processes whose ID you noted, never by name.
+- Several agents may share this computer. Run heavy commands (the full check, workspace-wide cargo, all browser tests) one at a time through the shared lock: `lockf -k ~/.cache/orchard/heavy.lock <command>`, or `flock` on Linux. Short jobs may run beside one heavy one. `--changed` is one, unless its first line says otherwise. Stop only processes whose ID you noted, never by name.
 - To find who calls a function, ask a [language server](docs/language-servers.md) if you have one.
 - [Core](crates/core/src/lib.rs) owns pure rules. [Store](crates/store/src/lib.rs) owns SQLite. See [architecture](docs/decisions/001-boundaries.md) before changing ownership.
 - Read [artifacts](docs/decisions/002-artifacts.md) for task context and [dispatch](docs/decisions/003-dispatch.md) for permissions.

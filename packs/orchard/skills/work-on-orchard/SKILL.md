@@ -34,7 +34,7 @@ Call `request_help` when a missing answer changes the outcome, when you need acc
 
 Skip this part anywhere else, and follow what that repository says instead.
 
-- Leave scripts/check.mjs to the owner, with and without --changed, also where AGENTS.md asks for it. It starts sandboxes and opens ports, which yours refuses. Run what your change needs of these, once, on the final state. The first and the fourth always count. Rust code, SQL, contracts, packs and extensions need the two after it, and web needs the last. Contracts, packs, extensions and the Python scripts need the second and the third. If you are not sure, run it.
+- Leave scripts/check.mjs to the owner, with and without --changed, also where AGENTS.md asks for it. It starts sandboxes and opens ports, which yours refuses. Run what your change needs of these, once, on the final state. The first and the fourth always count. Rust code, SQL, contracts, packs and extensions need the two after it, and web needs the last. Rust also reads web/src/api, web/src/text and docs/decisions/005-join.md, so a change there needs its tests too. Contracts, packs, extensions and the Python scripts need the second and the third. If you are not sure, run it.
 
   ```sh
   node scripts/check-repo.mjs

@@ -5,8 +5,8 @@ export const EVERY_SPEC = ["components", "decisions", "journey", "large", "reads
   "settings", "sidebar", "told", "work", "host"];
 /**
  * `rust` names crates. Those that depend on them are added. `browser` names files of web/tests.
- * `killed` is for `killed-host`, which by far takes the longest. So it only
- * runs for what it is about: the runner and the Host.
+ * `killed` is for `killed-host`, which takes the longest by far. So it only runs for what a Host
+ * needs that comes back after its death.
  */
 const TABLE = [
   // Rust tests read these pages.
@@ -19,6 +19,7 @@ const TABLE = [
 
   [/^crates\/host\//, { killed: true, rust: ["orchard-host"], browser: ["host"] }],
   [/^crates\/runner\//, { killed: true, rust: ["orchard-runner"] }],
+  [/^crates\/store\/src\/((schema|host)\.sql|(read|runs|workers)\.rs)$/, { killed: true, rust: ["orchard-store"] }],
   [/^crates\/(core|packs|store)\//, ([, name]) => ({ rust: ["orchard-" + name] })],
   // The other crates have their own journeys, and the Host has the rest.
   [/^journeys\//, { killed: true, rust: ["orchard-store", "orchard-host"] }],
@@ -30,12 +31,12 @@ const TABLE = [
   [/^web\/tests\/browser\/([\w-]+)\.spec\.ts$/, ([, name]) => ({ web: true, browser: [name] })],
   [/^web\/tests\/host\//, { web: true, browser: ["host"] }],
   [/^web\/tests\/unit\//, { web: true }],
-  [/^web\/(src\/)?components\//, { web: true, browser: ["components", "search", "settings", "sidebar"] }],
-  [/^web\/src\/frame\//, { web: true, browser: ["reads", "routes", "search", "sidebar", "work"] }],
   [/^web\/src\/screens\//, { web: true, browser: EVERY_SPEC.filter(name => !["components", "search", "sidebar"].includes(name)) }],
   // The Host's tests compare these with its own types and answers.
   [/^web\/src\/api\//, { web: true, rust: ["orchard-host"], browser: EVERY_SPEC }],
-  [/^web\/(src|mock|tests)\//, { web: true, browser: EVERY_SPEC }],
+  // So does a test of the packs with the list of hidden characters.
+  [/^web\/src\/text\//, { web: true, rust: ["orchard-packs"], browser: EVERY_SPEC }],
+  [/^web\/(components|mock|src|tests)\//, { web: true, browser: EVERY_SPEC }],
 ];
 
 /** `uses` maps each crate to the crates of the workspace that it depends on. */

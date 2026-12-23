@@ -60,8 +60,8 @@ Install the web packages once with `mise exec -- pnpm --dir web install --frozen
 - Nothing runs again only because `next` moved.
 - The author merges after the review.
 - If `next` is broken, that is repaired before anything else merges.
-- If several agents share a computer, only one full check runs at a time. Short jobs, such as `--changed`, may run beside it.
-- `--changed` leaves out `killed-host` unless the runner, the Host, an extension or a journey changed, because that file takes the longest. It says so and names the command.
+- If several agents share a computer, only one heavy job runs at a time, and short ones may run beside it. The full check is a heavy job. `--changed` is a short one, unless its first line says otherwise. Then stop it and run it as a heavy one.
+- `--changed` leaves out `killed-host` where that seldom matters, because it takes the longest. It says so and names the command.
 - `--changed` names the browser tests that fit. Add `--browser` to run them too. Which files need what is a table in [`what-to-check.mjs`](../../scripts/what-to-check.mjs). What stands in no row needs everything.
 
 **After a change to the sandbox, to the tests or to the lists above,** commit it and run the table the way Orchard does. Outside the sandbox everything can pass while a check inside it fails. This takes a few minutes. It prepares its own downloads with the commands below, runs each check in the same sandbox with new folders, and prints a result for each.
