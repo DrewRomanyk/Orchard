@@ -959,7 +959,7 @@ impl Desk {
 }
 
 /// What can still happen while a task is dropped, and why.
-const STILL: [(&str, &str); 49] = [
+const STILL: [(&str, &str); 50] = [
     ("was_made", "only reads"),
     ("take_up", "ends it"),
     ("say", "a word about what is outside"),
@@ -1011,6 +1011,7 @@ const STILL: [(&str, &str); 49] = [
     ),
     ("watch", "somebody else wrote it, and nobody gets it yet"),
     ("forget_reads", "about the Host"),
+    ("end_first_look", "about the Host"),
     ("hand_up_overdue", "leaves out dropped tasks, see below"),
 ];
 
