@@ -10,6 +10,12 @@ mod page;
 /// Made by the Host. Times are ISO 8601 in UTC.
 pub type Id = String;
 
+/// How long the title of a new task can be, counted like the `length` of a string in the page.
+pub const LONGEST_TITLE: usize = 200;
+
+/// The same for a design. An older one that is longer can still be corrected, but not grow.
+pub const LONGEST_DESIGN: usize = 100_000;
+
 /// What the Host sends. Absent values are left out, because the contract has no `null`.
 macro_rules! sent {
     ($($(#[$note:meta])* struct $name:ident {
@@ -157,7 +163,7 @@ sent! {
         ;
         /// Absent means every question goes to the owner.
         lead: Lead,
-        /// Tasks under way that keep the checks from when their design was approved, because the
+        /// Tasks under way that keep the checks from their first approval, because the
         /// project's changed since. Absent if there are none.
         older_checks: Vec<OlderChecks>,
     }
@@ -470,6 +476,8 @@ sent! {
         /// Goes up every time it runs on this commit.
         attempt: i64,
         ;
+        /// Since when it runs. Absent for one that waits or has ended.
+        started_at: String,
         /// The end of its output, bounded. Inert text from the worker's own code.
         output: String,
     }
@@ -610,7 +618,8 @@ sent! {
         id: Id,
         name: String,
         kind: AccountKind,
-        /// False with `why` when the tool is missing or signed out.
+        /// False with `why` when the tool is missing, signed out or at its usage limit. The
+        /// Host still takes a start at a limit if the owner taps it. No Lead starts by itself.
         available: bool,
         /// Plain words shown before Start: what it can reach and who pays.
         reach: String,
@@ -621,6 +630,15 @@ sent! {
         starts: Starts,
         ;
         why: String,
+/// Present if only its usage limit is in the way, so the owner may try anyway.
+        limit: UsageLimit,
+    }
+
+    struct UsageLimit {
+        /// When it probably resets.
+        until: String,
+        /// The tool named no time, so this is an hour after the run that hit it.
+        guessed: bool,
     }
 
     struct Pack {
@@ -795,7 +813,7 @@ received! {
         request_id: RequestId,
         name: String,
         base: String,
-        /// Tasks whose design is approved keep the checks they have.
+        /// Tasks whose design was approved before keep the checks they have.
         checks: Vec<CheckCommand>,
         /// The settings on screen before the change.
         was: SettingsShown,
@@ -1073,6 +1091,15 @@ received! {
         /// The newest save, and what every required check said about it.
         commit: String,
         checks: Vec<SeenCheck>,
+    }
+
+    /// Stops this one check. The project's others go on. The owner can run it again later.
+    struct StopCheck {
+        request_id: RequestId,
+        /// The save it runs on.
+        commit: String,
+        name: String,
+        attempt: i64,
     }
 
     /// Goes to who is shown. Refused if someone else would get the owner's words now.

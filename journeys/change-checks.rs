@@ -132,9 +132,11 @@ impl Desk {
         files: &str,
     ) -> Result<String> {
         let phase = self.phase(task, position).await?.id;
+        let newest = "SELECT max(number) FROM publications WHERE task=?";
+        let newest = sqlx::query_scalar(newest).bind(task);
         let order = Order {
             account: "codex",
-            publication: 1,
+            publication: newest.fetch_one(&self.raw).await?,
             plan: 0,
             policy: OPEN,
             reach: Reach::HostOnly,
@@ -409,6 +411,63 @@ async fn an_accepted_result_keeps_the_checks_it_was_accepted_with() -> Result<()
     let build = desk.phase(&task, 0).await?.id;
     let again = desk.one.rerun_checks(tap(), &build, "c1", &shown).await?;
     assert_eq!(again, Tapped::Refused(Refusal::PhaseDone));
+    Ok(())
+}
+
+/// The owner did not wait for a check, and then the project got others.
+#[tokio::test]
+async fn an_accepted_result_keeps_no_check_running_for_good() -> Result<()> {
+    let old = [check("test", "old"), check("slow", "slow"), check("z", "z")];
+    let new = [check("test", "new")];
+    let desk = Desk::open(&old).await?;
+    let task = desk.approved("Volume").await?;
+    let result = desk.propose(&task, 0, "base", "c1").await?;
+    let test = desk.one.start_check(desk.on("c1", "test")).await?.unwrap();
+    assert!((desk.one.end_check(desk.on("c1", "test"), test, Pass, "old")).await?);
+    desk.one.start_check(desk.on("c1", "slow")).await?.unwrap();
+    let decide = Decide {
+        result: &result,
+        commit: "c1",
+        publication: 1,
+        checks: &desk.shown(&task, 0).await?,
+        verdict: Verdict::Accept {
+            despite_checks: true,
+        },
+        note: "",
+    };
+    done(desk.one.decide(tap(), decide).await?);
+    desk.change(&new, &old).await?;
+    done(desk.one.renew_checks(tap(), &task, &new, &old).await?);
+    let kept = [
+        row("test", Pass, "old"),
+        row("slow", CheckState::Cancelled, ""),
+        row("z", CheckState::Cancelled, ""),
+    ];
+    assert_eq!(desk.seen(&task, 0).await?, kept);
+    Ok(())
+}
+
+/// A corrected design brings no other checks with it. The owner takes those with a tap of its own.
+#[tokio::test]
+async fn a_second_approval_keeps_the_checks_of_the_first() -> Result<()> {
+    let (old, new) = ([check("test", "old")], [check("test", "new")]);
+    let desk = Desk::open(&old).await?;
+    let task = desk.approved("Volume").await?;
+    desk.change(&new, &old).await?;
+    done(desk.one.revise(tap(), &task, "# Louder", 1).await?);
+    let again = Approve {
+        revision: 2,
+        newest: 2,
+        publication: 1,
+        plan: 0,
+        closes: &[],
+        stops: &[],
+        outdates: &[],
+    };
+    done(desk.one.approve(tap(), &task, again).await?);
+    assert_eq!(desk.view().await?.older[0].checks, old);
+    desk.propose(&task, 0, "base", "c1").await?;
+    assert_eq!(desk.run_all().await?, old);
     Ok(())
 }
 

@@ -39,7 +39,7 @@ pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
 pub use results::{
     Attached, CheckShown, Decide, Finished, MOST_EVIDENCE, Receiver, Undoes, Verdict,
 };
-pub use runs::{Ending, LogKind, Process, SetAside};
+pub use runs::{Ending, LogKind, NO_RESET, Process, SetAside};
 pub use sessions::Role;
 pub use sqlx::Error;
 pub use tasks::{Approve, NewPhase, NewTask, Published};

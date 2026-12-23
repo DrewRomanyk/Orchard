@@ -38,6 +38,7 @@ A start of the Host finishes these for the last one and starts no agent. It list
 | `POST /api/phases/:id/reopen` | `resultId` `publication` `undoes` `closes` `saves` `opens` | `note` |
 | `POST /api/phases/:id/branch` | `resultId` `branch` | |
 | `POST /api/phases/:id/checks` | `commit` `checks` | |
+| `POST /api/phases/:id/checks/stop` | `commit` `name` `attempt` | |
 | `POST /api/requests/:id/answer` | `version` `publication` `generation` `working` `outdates` | `wording` `responseId` `note` |
 | `POST /api/requests/:id/take` | `version` | |
 | `POST /api/requests/:id/ask-lead` | `version` `accountId` `generation` `working` `waiting` | `reviewed` |
@@ -77,6 +78,12 @@ Four of these are compared by the Host and not by the store: `git` and the first
 **No check reaches the next one.** Every try gets folders of its own that are removed afterwards, also build output. A check that builds therefore builds from nothing each time, which for Orchard's own Rust tests is about a minute and a half. We chose that because the code in a check comes from an agent, and one that can leave something for the next check can decide its result. If nobody can say that everything a check started has ended, it has no result, whatever it printed.
 
 **A check that is ended early says how far it came.** While it runs, `run-checks` tells the end of its output, at most once a second and less often if there is much. If the owner stops it or it reaches the time limit, that text follows the reason, so the owner can see where a test hung. It can miss the last seconds of a check that prints all the time. It never makes a result.
+
+**The owner can stop one check, and the project's others go on.** It then ends as cancelled, also if it passed at that very moment, so it is never a pass. Accepting without it needs the same extra word as after a failure, and the owner can run it again. The tap is not stored before the check has ended. If Orchard ends in between, the check starts over.
+
+**A usage limit is shown, and only the owner starts something anyway.** An account counts as at its limit until the time that the tool named, or for an hour if it named none, which is a guess, or until a later run on it finishes or asks something. A limit can end early, so the Host still takes a start that the owner taps. A Lead does not start by itself on such an account, whoever used it up. Its questions go to the owner.
+
+**A title has at most 200 characters and a design 100,000**, counted as a browser does. `web/src/api/generated.ts` has both numbers, so the page can say them before the tap. An older design that is longer still opens and can be corrected, but it cannot grow.
 
 **A project is one repository, not one folder.** A `.git` file or link can lead to any repository on the computer. The owner sees the real path before connecting it and the tap carries it. Orchard compares it before every read and every branch, and refuses a folder that leads elsewhere now.
 

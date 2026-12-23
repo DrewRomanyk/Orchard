@@ -18,6 +18,7 @@ use orchard_store::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 use tokio::time::sleep;
 
 use super::{Orchard, Reply, SPACE, blocking, fault, lock};
+use crate::types::StopCheck;
 
 /// How often to look whether a running check still matters.
 const LOOK: Duration = Duration::from_millis(500);
@@ -33,27 +34,72 @@ const NO_NETWORK: &str = "It has no network. If your computer stays busy, restar
 const HAS_LOOPBACK: &str = "But this check may use this computer's own network, so it can still \
     reach programs that listen there, and others may reach it. Restart your computer to end it.";
 
+const BY_OWNER: &str = "You stopped it.";
+
 /// Said by a check that nobody needs any more.
 const REPLACED: &str = "Stopped, because there is a newer save or a newer try.";
 
 /// Follows the reason why a check was ended early.
 const PRINTED: &str = "The end of what it printed until then:";
 
-/// The projects whose checks run now. True means that something was added meanwhile.
 #[derive(Default)]
-pub struct Checks(Mutex<HashMap<String, bool>>);
+pub struct Checks {
+    /// The projects whose checks run now. True means that something was added meanwhile.
+    busy: Mutex<HashMap<String, bool>>,
+    /// The one check that runs in each project. A check of an earlier Host starts over, so
+    /// nothing has to outlive this one.
+    now: Mutex<HashMap<String, Now>>,
+}
+
+/// A check that runs.
+#[derive(Clone)]
+pub struct Now {
+    pub commit: String,
+    pub name: String,
+    pub attempt: i64,
+    pub since: String,
+    stop: Arc<AtomicBool>,
+    by_owner: bool,
+}
+
+impl Now {
+    pub fn is(&self, commit: &str, name: &str, attempt: i64) -> bool {
+        (&*self.commit, &*self.name, self.attempt) == (commit, name, attempt)
+    }
+}
 
 /// What came of one try.
 pub enum Outcome {
     Ended(CheckState, String),
+    /// Ended early on request, with the last it printed.
+    Stopped(String),
     /// Orchard closes, so the next start runs it again.
     LeftOver,
+}
+
+impl Outcome {
+    /// What to say about it. `None` if the next start runs it again. Once the owner stopped it, it
+    /// is no pass and no failure, also if it ended by itself at that moment.
+    pub fn told(self, by_owner: bool, otherwise: &str) -> Option<(CheckState, String)> {
+        let stopped =
+            |why: &str, printed: &str| Some((CheckState::Cancelled, ended_early(why, "", printed)));
+        match self {
+            Self::LeftOver if !by_owner => None,
+            Self::LeftOver => stopped(BY_OWNER, ""),
+            Self::Stopped(printed) if by_owner => stopped(BY_OWNER, &printed),
+            Self::Stopped(printed) => stopped(otherwise, &printed),
+            Self::Ended(state, output) if by_owner && state != CheckState::Unknown => {
+                stopped(BY_OWNER, &output)
+            }
+            Self::Ended(state, output) => Some((state, output)),
+        }
+    }
 }
 
 impl Orchard {
     /// Runs whatever waits in this project. Returns at once.
     pub(super) fn check(&self, project: &str) {
-        let mut running = lock(&self.checks.0);
+        let mut running = lock(&self.checks.busy);
         if let Some(again) = running.get_mut(project) {
             *again = true;
             return;
@@ -76,7 +122,7 @@ impl Orchard {
             if ran.unwrap_or(false) {
                 continue;
             }
-            let mut running = lock(&self.checks.0);
+            let mut running = lock(&self.checks.busy);
             if !self.is_closing() && running.get(&project) == Some(&true) {
                 running.insert(project.clone(), false);
                 continue;
@@ -108,27 +154,27 @@ impl Orchard {
             self.store.end_check(on, attempt, unknown, why).await?;
             return Ok(true);
         };
+        let stop = Arc::new(AtomicBool::new(false));
+        let now = Now {
+            commit: next.commit.clone(),
+            name: next.name.clone(),
+            attempt,
+            since: self.store.now().await?,
+            stop: stop.clone(),
+            by_owner: false,
+        };
+        lock(&self.checks.now).insert(project.id.clone(), now);
         self.changed();
         fault::point("check started");
-        let stop = Arc::new(AtomicBool::new(false));
-        let outcome = {
-            let running = self.run_check(&project.id, &next.commit, check, stop.clone(), REPLACED);
-            tokio::pin!(running);
-            loop {
-                tokio::select! {
-                    outcome = &mut running => break outcome,
-                    () = sleep(LOOK) => {
-                        let wanted = self.store.check_is_wanted(on, attempt).await?;
-                        if !wanted || self.is_closing() {
-                            stop.store(true, Ordering::SeqCst);
-                        }
-                    }
-                }
-            }
-        };
+        let outcome = self.run_while_wanted(on, attempt, check, &stop).await;
+        // From here on it is too late to stop it.
+        let now = lock(&self.checks.now).remove(&project.id);
+        let by_owner = now.is_some_and(|now| now.by_owner);
         let (state, output) = match outcome {
-            Ok(Outcome::Ended(state, output)) => (state, output),
-            Ok(Outcome::LeftOver) => return Ok(false),
+            Ok(outcome) => match outcome?.told(by_owner, REPLACED) {
+                Some(told) => told,
+                None => return Ok(false),
+            },
             Err(refusal) => (CheckState::Unknown, refusal.message),
         };
         fault::point("check ended");
@@ -137,14 +183,58 @@ impl Orchard {
         Ok(true)
     }
 
-    /// Runs it on this commit. `stopped` is said if `stop` ended it.
+    /// The outer error says that the check could not run, the inner one that nobody could look
+    /// whether it is still wanted.
+    async fn run_while_wanted(
+        &self,
+        on: CheckOn<'_>,
+        attempt: i64,
+        check: ProjectCheck,
+        stop: &Arc<AtomicBool>,
+    ) -> Reply<Reply<Outcome>> {
+        let running = self.run_check(on.project, on.commit, check, stop.clone());
+        tokio::pin!(running);
+        loop {
+            tokio::select! {
+                outcome = &mut running => return outcome.map(Ok),
+                () = sleep(LOOK) => {
+                    let wanted = match self.store.check_is_wanted(on, attempt).await {
+                        Ok(wanted) => wanted,
+                        Err(error) => return Ok(Err(error.into())),
+                    };
+                    if !wanted || self.is_closing() {
+                        stop.store(true, Ordering::SeqCst);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The check that runs in this project now.
+    pub(super) fn running_check(&self, project: &str) -> Option<Now> {
+        lock(&self.checks.now).get(project).cloned()
+    }
+
+    /// The owner stops this one. The project's other checks go on. False if it does not run, or
+    /// ends right now.
+    pub(super) fn stop_running(&self, project: &str, stop: &StopCheck) -> bool {
+        let mut now = lock(&self.checks.now);
+        let one = now.get_mut(project);
+        let Some(one) = one.filter(|one| one.is(&stop.commit, &stop.name, stop.attempt)) else {
+            return false;
+        };
+        one.by_owner = true;
+        one.stop.store(true, Ordering::SeqCst);
+        true
+    }
+
+    /// Runs it on this commit until `stop` ends it.
     pub(super) async fn run_check(
         &self,
         project: &str,
         commit: &str,
         check: ProjectCheck,
         stop: Arc<AtomicBool>,
-        stopped: &str,
     ) -> Reply<Outcome> {
         let copy = self.copy_of(project).await?;
         let at = Commit::parse(commit)?;
@@ -213,9 +303,7 @@ impl Orchard {
         let outcome = match ran {
             Ok(seen) => outcome(&seen),
             Err(problem) if problem.why == Why::Stopped && self.is_closing() => Outcome::LeftOver,
-            Err(problem) if problem.why == Why::Stopped => {
-                Outcome::Ended(CheckState::Cancelled, ended_early(stopped, "", &printed))
-            }
+            Err(problem) if problem.why == Why::Stopped => Outcome::Stopped(printed),
             Err(problem) => {
                 let printed = match problem.why {
                     Why::TimeLimit(_) => &*printed,
@@ -333,6 +421,26 @@ fn outcome(seen: &Observation) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_check_that_the_owner_stopped_is_never_a_pass() {
+        let ended = |state| Outcome::Ended(state, "ok".into());
+        for state in [CheckState::Pass, CheckState::Fail, CheckState::Skipped] {
+            let (told, output) = ended(state).told(true, REPLACED).unwrap();
+            assert_eq!(told, CheckState::Cancelled);
+            assert!(output.starts_with(BY_OWNER) && output.ends_with("ok"));
+            assert_eq!(ended(state).told(false, REPLACED).unwrap().0, state);
+        }
+        // That something may still run is more important than who ended it.
+        let unknown = ended(CheckState::Unknown).told(true, REPLACED).unwrap();
+        assert_eq!(unknown, (CheckState::Unknown, "ok".into()));
+        // The next start would run it again, although the owner stopped it.
+        let closing = Outcome::LeftOver.told(true, REPLACED).unwrap();
+        assert_eq!(closing, (CheckState::Cancelled, BY_OWNER.into()));
+        assert_eq!(Outcome::LeftOver.told(false, REPLACED), None);
+        let replaced = Outcome::Stopped(String::new()).told(false, REPLACED);
+        assert_eq!(replaced.unwrap().1, REPLACED);
+    }
 
     #[test]
     fn the_reason_stays_however_much_there_is_to_say() {

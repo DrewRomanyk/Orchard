@@ -348,7 +348,8 @@ pub(crate) async fn required_checks(
 }
 
 /// Keeps how the checks of accepted results stand, for those of this task and those on this commit.
-/// Another list of checks then changes nothing about them.
+/// Another list of checks then changes nothing about them. One that did not end by then never will
+/// for this result, so it is kept as cancelled.
 pub(crate) async fn keep_accepted(
     tx: &mut SqliteConnection,
     space: &str,
@@ -358,7 +359,8 @@ pub(crate) async fn keep_accepted(
 ) -> Result<()> {
     sqlx::query(
         "INSERT INTO result_checks(space,result,checks)
-        SELECT r.space, r.id, (SELECT json_group_array(json_array(name,state,attempt,output))
+        SELECT r.space, r.id, (SELECT json_group_array(json_array(name,
+                iif(state IN ('waiting','running'),'cancelled',state),attempt,output))
             FROM (SELECT * FROM check_states s WHERE s.space=r.space AND s.phase=r.phase
                 AND s.files=r.files ORDER BY place))
         FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase

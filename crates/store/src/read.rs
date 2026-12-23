@@ -1,6 +1,6 @@
 //! What the Host shows. Each read is one moment and a fixed number of queries.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use orchard_core::{
     AccountKind, Budget, Disposition, RoutePolicy,
@@ -21,7 +21,7 @@ use crate::{
     leads::Lead,
     projects::{budget_named, kind_named},
     requests::{Receipt, Wording, kind_of},
-    runs::{Ending, LogKind, Process, SetAside},
+    runs::{Ending, LogKind, NO_RESET, Process, SetAside},
     values::{FACTS, PhaseFacts, from_json},
     workers::Worker,
 };
@@ -34,6 +34,19 @@ pub struct AccountView {
     pub budget: Budget,
     /// The owner lets it start by itself where policy allows that.
     pub balanced: bool,
+    pub limit: Option<AtLimit>,
+}
+
+/// A run ended at the account's usage limit, and nothing says that this is over: not the time, and
+/// no later run that got anywhere.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AtLimit {
+    /// What was said about that run.
+    pub said: String,
+    /// When the limit resets.
+    pub until: String,
+    /// Nobody said when, so it counts for an hour after that run.
+    pub guessed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -256,6 +269,9 @@ pub struct CheckView {
     /// How often it ran on this save.
     pub attempt: i64,
     pub output: String,
+    /// It is this one that runs or ran last. False if another task has another command under this
+    /// name on the same commit, and for what an accepted result keeps.
+    pub counts: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -397,9 +413,46 @@ pub struct Changes {
     pub projects: Vec<String>,
 }
 
+/// The accounts that are at their usage limit now. A time after the year 9999 has no name in
+/// SQLite, so it counts like none.
+pub(crate) async fn limits(
+    from: impl sqlx::SqliteExecutor<'_>,
+    space: &str,
+) -> Result<HashMap<String, AtLimit>> {
+    let rows: Vec<(String, String, String, bool)> = sqlx::query_as(
+        "WITH named AS (SELECT *, limited_until<=?2 OR datetime(limited_until,'unixepoch') IS NULL
+            AS guessed FROM runs WHERE space=?1 AND limited_until IS NOT NULL),
+        hits AS (SELECT account, detail, ended_at, guessed,
+            iif(guessed, unixepoch(ended_at)+3600, limited_until) AS until FROM named)
+        SELECT account, detail, strftime('%Y-%m-%dT%H:%M:%SZ',until,'unixepoch'), guessed
+        FROM hits h WHERE unixepoch()<until
+        AND NOT EXISTS (SELECT 1 FROM runs n WHERE n.space=?1 AND n.account=h.account
+            AND n.started_at>h.ended_at AND n.ending IN ('asked','finished'))
+        ORDER BY ended_at",
+    )
+    .bind(space)
+    .bind(NO_RESET)
+    .fetch_all(from)
+    .await?;
+    // The newest one counts.
+    Ok(rows
+        .into_iter()
+        .map(|(account, said, until, guessed)| {
+            let limit = AtLimit {
+                said,
+                until,
+                guessed,
+            };
+            (account, limit)
+        })
+        .collect())
+}
+
 impl Store {
     pub async fn accounts(&self, space: &str) -> Result<Vec<AccountView>> {
-        let rows: Vec<(String, String, String, String, bool)> = sqlx::query_as(
+        type Row = (String, String, String, String, bool);
+        let mut limits = limits(&self.0, space).await?;
+        let rows: Vec<Row> = sqlx::query_as(
             "SELECT id,name,kind,budget,balanced FROM accounts WHERE space=? ORDER BY id",
         )
         .bind(space)
@@ -408,6 +461,7 @@ impl Store {
         let rows = rows.into_iter();
         Ok(rows
             .map(|(id, name, kind, budget, balanced)| AccountView {
+                limit: limits.remove(&id),
                 id,
                 name,
                 kind: kind_named(&kind),
@@ -1230,12 +1284,12 @@ const CHECKS: &str = "WITH kept AS (SELECT r.phase, c.key AS place, c.value AS i
         FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
         JOIN result_checks k ON k.space=r.space AND k.result=r.id, json_each(k.checks) c
         WHERE r.space=?1 AND p.task=?2 AND r.decision='accepted' AND r.superseded=0)
-    SELECT phase, place, name, state, attempt, output FROM check_states s
+    SELECT phase, place, name, state, attempt, output, counts FROM check_states s
     WHERE space=?1 AND task=?2 AND NOT EXISTS (SELECT 1 FROM results r
         JOIN result_checks k ON k.space=r.space AND k.result=r.id
         WHERE r.space=s.space AND r.phase=s.phase AND r.decision='accepted' AND r.superseded=0)
     UNION ALL SELECT phase, place, json_extract(item,'$[0]'), json_extract(item,'$[1]'),
-        json_extract(item,'$[2]'), json_extract(item,'$[3]') FROM kept
+        json_extract(item,'$[2]'), json_extract(item,'$[3]'), 0 FROM kept
     ORDER BY place";
 
 const EVIDENCE: &str = "SELECT e.*, s.files, f.files IS s.files AND EXISTS (
@@ -1356,6 +1410,7 @@ impl CheckView {
             state: CheckState::named(row.try_get("state")?),
             attempt: row.try_get("attempt")?,
             output: row.try_get("output")?,
+            counts: row.try_get("counts")?,
         })
     }
 }

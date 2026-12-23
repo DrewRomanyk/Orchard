@@ -1502,6 +1502,15 @@ finish
         "title": "Quiet hours", "outcome": "Nothing rings.", "workflow": BUILD_A_CHANGE,
         "fingerprint": orchard.fingerprint(BUILD_A_CHANGE), "design": DESIGN,
     });
+    for (field, most) in [("title", 200), ("design", 100_000)] {
+        let mut long = task.clone();
+        long[field] = "a".repeat(most + 1).into();
+        let (status, why) = orchard.refused(&format!("{project}/tasks"), &long);
+        assert!(
+            status == 400 && why.contains(&format!("At most {most}")),
+            "{why}"
+        );
+    }
     let path = format!("{project}/tasks");
     let task = taps.tap("POST /api/projects/:id/tasks", &path, &task);
     let id = text(&task["id"]).to_owned();
@@ -1570,6 +1579,15 @@ finish
     let path = at(implement, "checks");
     taps.tap("POST /api/phases/:id/checks", &path, &again);
     let task = orchard.until_checked(&id, BUILD);
+    // It has ended, which is all that this tap is for.
+    let implement = phase(&task, BUILD);
+    let check = &implement["checks"][0];
+    let stop = json!({
+        "commit": check["commit"], "name": check["name"], "attempt": check["attempt"],
+    });
+    let path = at(implement, "checks/stop");
+    let task = taps.tap("POST /api/phases/:id/checks/stop", &path, &stop);
+    assert_eq!(phase(&task, BUILD)["checks"][0]["state"], "pass");
     let (path, body) = decide(&task, BUILD, "accept");
     let task = taps.tap("POST /api/phases/:id/result", &path, &body);
     let implement = phase(&task, BUILD);

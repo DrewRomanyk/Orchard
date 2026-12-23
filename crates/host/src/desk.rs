@@ -88,6 +88,7 @@ desk! {
         reopen(owner: &str, phase: &str, reopen: Reopen) -> Task;
         add_branch(owner: &str, phase: &str, add: AddBranch) -> Task;
         run_checks(owner: &str, phase: &str, checks: RunChecks) -> Task;
+        stop_check(owner: &str, phase: &str, stop: StopCheck) -> Task;
         answer(owner: &str, request: &str, answer: Answer) -> Task;
         take(owner: &str, request: &str, take: Take) -> Task;
         ask_lead(owner: &str, request: &str, ask: AskLead) -> Task;

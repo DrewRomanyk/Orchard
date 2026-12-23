@@ -15,7 +15,7 @@ use orchard_core::{
 use orchard_packs as packs;
 use orchard_store as store;
 
-use super::brief;
+use super::{brief, checks::Now};
 use crate::types::*;
 
 /// What a view needs beside the store's answer.
@@ -28,6 +28,8 @@ pub struct Around {
     pub owed: Vec<store::Owed>,
     /// The branches that got the last accepted work of a phase, by phase.
     pub given: BTreeMap<String, String>,
+    /// The check that runs in the project now.
+    pub running: Option<Now>,
     /// Folders that were moved aside as they were, by phase and generation.
     pub kept: BTreeMap<(String, i64), String>,
 }
@@ -368,6 +370,9 @@ fn phase(
                 state: check_state(check.state),
                 commit: commit.clone(),
                 attempt: check.attempt,
+                started_at: (around.running.as_ref())
+                    .filter(|now| check.counts && now.is(commit, &check.name, check.attempt))
+                    .map(|now| now.since.clone()),
                 output: some(&check.output),
             })
             .collect(),
