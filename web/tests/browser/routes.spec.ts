@@ -1,29 +1,29 @@
-import { expect, test } from "./orchard.ts";
+import { expect, sidebar, test } from "./orchard.ts";
 
-// An address is a promise. Each of these has to open the same page for ever.
+// An address is a promise. Each of these has to open the same page for ever. `place` is the marked row of the sidebar.
 type Address = [address: string, heading: string, place: string | undefined];
 const ADDRESSES: Record<string, Address[]> = {
   "from the new frame": [
     ["#/settings", "Settings", "Settings"],
   ],
   "with a name for what needs you": [
-    ["#/needs-you", "8 things need you", "Inbox"],
-    ["#/projects/prj-orchard", "Orchard", "Projects"],
-    ["#/tasks/t-late", "Refuse late saves from a stopped worker", "Projects"],
+    ["#/needs-you", "8 things need you", "Needs you"],
+    ["#/projects/prj-orchard", "Orchard", "Orchard"],
+    ["#/tasks/t-late", "Refuse late saves from a stopped worker", "Refuse late saves"],
     ["#/nowhere", "There is nothing at this address", undefined],
-    ["#/tasks", "There is nothing at this address", "Projects"],
+    ["#/tasks", "There is nothing at this address", undefined],
   ],
   "from before the page had a router": [
-    ["", "8 things need you", "Inbox"],
-    ["#/", "8 things need you", "Inbox"],
-    ["#/inbox", "8 things need you", "Inbox"],
-    ["#projects", "Projects", "Projects"],
-    ["#/projects/", "Projects", "Projects"],
-    ["#/projects/new", "Add a project", "Projects"],
-    ["#/projects/prj-orchard/new", "Write a task", "Projects"],
-    ["#/tasks/t-late?phase=t-late-build&show=changes", "Refuse late saves from a stopped worker", "Projects"],
-    ["#/accounts", "Accounts", "Accounts"],
-    ["#/packs", "Packs", "Packs"],
+    ["", "8 things need you", "Needs you"],
+    ["#/", "8 things need you", "Needs you"],
+    ["#/inbox", "8 things need you", "Needs you"],
+    ["#projects", "Projects", "Settings"],
+    ["#/projects/", "Projects", "Settings"],
+    ["#/projects/new", "Add a project", "New project"],
+    ["#/projects/prj-orchard/new", "Write a task", undefined],
+    ["#/tasks/t-late?phase=t-late-build&show=changes", "Refuse late saves from a stopped worker", "Refuse late saves"],
+    ["#/accounts", "Accounts", "Settings"],
+    ["#/packs", "Packs", "Settings"],
   ],
 };
 
@@ -34,7 +34,9 @@ for (const [which, addresses] of Object.entries(ADDRESSES)) {
       await test.step(address || "no address", async () => {
         const opens = async () => {
           await expect(page.locator("h1")).toHaveText(heading);
-          await expect(page.getByRole("navigation", { name: "Orchard" }).locator("[aria-current=page]")).toHaveText(place ? [new RegExp(`^${place}`)] : []);
+          // On a phone the inspector covers the bar that opens the sidebar.
+          if (test.info().project.name === "phone" && address.includes("show=")) return;
+          await expect((await sidebar(page)).locator("[aria-current]")).toHaveText(place ? [new RegExp(`^${place}`)] : []);
         };
         await page.goto(orchard.url + address);
         await opens();
@@ -47,7 +49,6 @@ for (const [which, addresses] of Object.entries(ADDRESSES)) {
 
 test("back and forward go through a project, a task and what needs you", async ({ page, orchard }) => {
   await orchard.open("needs-you");
-  const nav = page.getByRole("navigation", { name: "Orchard" });
   const title = page.getByRole("heading", { level: 1 });
   const way: [address: string, heading: string][] = [["#/needs-you", "8 things need you"]];
   const step = async (address: string, heading: string) => {
@@ -56,13 +57,15 @@ test("back and forward go through a project, a task and what needs you", async (
     await expect(title).toBeFocused();
     expect(page.url()).toBe(orchard.url + address);
   };
-  await nav.getByRole("link", { name: "Projects" }).click();
+  await (await sidebar(page)).getByRole("link", { name: "Settings" }).click();
+  await step("#/settings", "Settings");
+  await page.getByRole("link", { name: "Projects" }).click();
   await step("#/projects", "Projects");
-  await page.getByRole("link", { name: "Orchard", exact: true }).last().click();
+  await page.getByRole("main").getByRole("link", { name: "Orchard", exact: true }).click();
   await step("#/projects/prj-orchard", "Orchard");
-  await page.getByRole("link", { name: "Refuse late saves from a stopped worker" }).click();
+  await page.getByRole("main").getByRole("link", { name: "Refuse late saves from a stopped worker" }).click();
   await step("#/tasks/t-late", "Refuse late saves from a stopped worker");
-  await nav.getByRole("link", { name: "Inbox" }).click();
+  await (await sidebar(page)).getByRole("link", { name: "Needs you" }).click();
   await step("#/needs-you", "8 things need you");
 
   for (const [address, heading] of way.slice(0, -1).reverse()) {
@@ -165,7 +168,9 @@ test("a query before the # changes nothing", async ({ page, orchard }) => {
 test("signing in opens the address that is asked for by then", async ({ page, orchard }) => {
   await orchard.open("tasks/t-late");
   await expect(page.locator("h1")).toHaveText("Refuse late saves from a stopped worker");
-  await page.getByRole("button", { name: "Sign out" }).click();
+  const other = await page.context().newPage();
+  await other.goto(`${orchard.url}#/settings`);
+  await other.getByRole("button", { name: "Sign out" }).click();
   await expect(page.locator("h1")).toHaveText("Sign in with your one-time code");
   await page.goto(`${orchard.url}#/projects/prj-orchard`);
   await page.getByLabel("One-time code").fill(orchard.mock.code);

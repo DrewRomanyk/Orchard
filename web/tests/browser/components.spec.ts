@@ -199,8 +199,8 @@ test("nothing moves for whoever asked for less motion", async ({ page }) => {
 });
 
 orchardTest("the classes of a component win over the present screens' own look", async ({ page, orchard }) => {
-  await orchard.open();
-  const link = page.getByRole("link", { name: "Projects" });
+  await orchard.open("projects");
+  const link = page.getByRole("main").getByRole("link", { name: "New project" });
   await expect(link).toHaveCSS("color", "rgb(23, 42, 37)");
   await link.evaluate((el) => el.classList.add("text-destructive"));
   await expect(link).toHaveCSS("color", "rgb(164, 49, 42)");

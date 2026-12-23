@@ -58,6 +58,10 @@ interface Spot {
 const spots = new Map<string, Spot>();
 let steps: RouterHistory;
 let router: AnyRouter;
+/** The step that Forward ends at. */
+let last = 0;
+/** After loading the page again only the browser knows whether there is one, if it is new enough to say so. */
+const browser = () => (window as { navigation?: { canGoForward: boolean } }).navigation;
 let link: HTMLAnchorElement | undefined;
 let goal: Spot | undefined;
 let stop = () => {};
@@ -103,6 +107,8 @@ export function openHistory(later: (code: string) => void): { code: string | und
     // A plain link or an address typed by hand makes an entry without the router's marks.
     const late = arrive(known ? history.state : { key, __TSR_key: key, __TSR_index: steps.location.state.__TSR_index + 1, from: current() });
     if (known) goal = spots.get(known);
+    if (!known) last = steps.location.state.__TSR_index + 1;
+    else if (browser()?.canGoForward === false) last = history.state.__TSR_index;
     if (late) later(late);
   }, true);
   // The router's own hash history adds a query that stands before the "#" to the address behind it.
@@ -115,8 +121,10 @@ export function openHistory(later: (code: string) => void): { code: string | und
     createHref: (to) => location.pathname + location.search + "#" + to,
   });
   const { push, replace } = steps;
+  last = browser()?.canGoForward ? Infinity : steps.location.state.__TSR_index;
   steps.push = (path, state, options) => {
     leave();
+    last = steps.location.state.__TSR_index + 1;
     push(path, { ...state, from: current() }, options);
   };
   steps.replace = (path, state, options) => {
@@ -125,6 +133,17 @@ export function openHistory(later: (code: string) => void): { code: string | und
   };
   return { code, history: steps };
 }
+
+/** Tells when the owner has gone somewhere. */
+export const onStep = (listener: () => void): (() => void) => steps.subscribe(listener);
+
+/** Back and Forward inside Orchard. They never leave it. */
+export const step = {
+  canBack: () => steps.location.state.__TSR_index > 0,
+  canForward: () => steps.location.state.__TSR_index < last,
+  back: () => steps.back(),
+  forward: () => steps.forward(),
+};
 
 /**
  * Follows the router of one session. Gives the owner their place back whenever Back or Forward has drawn a

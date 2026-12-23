@@ -29,6 +29,9 @@
   --color-needs: light-dark(#885218, #ffcb88);
   --color-needs-soft: light-dark(#fff2da, #392c1e);
   --color-needs-mark: light-dark(#cc7a1f, #f5b462);
+  /* The number of things that need the owner is the loudest thing on the page, light and dark. */
+  --color-count: #ffcb88;
+  --color-count-foreground: #3f2500;
   --color-working: light-dark(#245fa3, #90bff5);
   --color-working-soft: light-dark(#e3eefa, #1d3048);
   --color-done: light-dark(#26704b, #83d3a8);
@@ -71,6 +74,11 @@
   :root { color-scheme: light dark; }
   :root[data-scheme="light"] { color-scheme: light; }
   :root[data-scheme="dark"] { color-scheme: dark; }
+
+  /* The frame: a sidebar beside the page, or a bar above it with the sidebar in a drawer. */
+  :root { --side: 0px; --bar: 3rem; }
+  @media (min-width: 40rem) { :root { --side: 14.125rem; --bar: 0px; } }
+  @media (min-width: 67.5rem) { :root { --side: 16.75rem; } }
 
   body { background: var(--color-background); color: var(--color-foreground); font-size: var(--text-base); line-height: var(--text-base--line-height); font-variant-numeric: tabular-nums; }
   :focus-visible { outline: 2px solid var(--color-ring); outline-offset: 2px; }

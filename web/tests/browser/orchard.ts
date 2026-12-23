@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { test as base, expect, type Page } from "@playwright/test";
+import { test as base, expect, type Locator, type Page } from "@playwright/test";
 import { Mock } from "../../mock/server.ts";
 import { serve } from "../../mock/serve.ts";
 
@@ -22,7 +22,7 @@ export const test = base.extend<{ orchard: Orchard }>({
       mock, url, sent: () => mock.posts,
       open: async (address = "") => {
         await page.goto(`${url}#code=${mock.code}`);
-        await expect(page.getByRole("navigation", { name: "Orchard" })).toBeVisible();
+        await expect(page.locator("#main")).toBeVisible();
         if (address) await page.goto(`${url}#/${address}`);
       },
     }));
@@ -54,6 +54,16 @@ async function strictly(page: Page, mock: Mock, dist: string | undefined, use: (
   server.closeAllConnections();
   await new Promise((done) => server.close(done));
   expect(wrong, "errors, blocked content or requests to elsewhere").toEqual([]);
+}
+
+/** The sidebar. On a phone it is in a drawer, which this opens. */
+export async function sidebar(page: Page): Promise<Locator> {
+  const nav = page.getByRole("navigation", { name: "Orchard" });
+  // One that is still closing is of no use.
+  await expect(page.locator("[role=dialog][data-closed]")).toHaveCount(0);
+  if (test.info().project.name === "phone" && !await nav.isVisible()) await page.getByRole("button", { name: /^Open the sidebar/ }).click();
+  await expect(nav).toBeVisible();
+  return nav;
 }
 
 /** Opens the last worker's log and goes to its end, as the owner has to before they say they looked. */

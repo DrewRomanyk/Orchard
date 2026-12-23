@@ -10,7 +10,7 @@ test("from an empty Orchard to an accepted branch", async ({ page, real }) => {
     if (phone) await page.getByRole("button", { name: "Back to the task" }).click();
   };
   await page.goto(real.link);
-  await expect(page.getByRole("navigation", { name: "Orchard" })).toBeVisible();
+  await expect(page.locator("#main")).toBeVisible();
 
   await page.goto(`${real.url}#/projects/new`);
   await page.getByLabel("Name", { exact: true }).fill("Bells");
@@ -20,7 +20,7 @@ test("from an empty Orchard to an accepted branch", async ({ page, real }) => {
   await page.getByLabel("Check name").fill("Says something");
   await page.getByLabel("Command").fill("test -s README.md");
   await page.getByRole("button", { name: "Add project" }).click();
-  await page.getByRole("link", { name: "New task" }).click();
+  await page.getByRole("main").getByRole("link", { name: "New task" }).click();
 
   await page.getByLabel("Title").fill("Quiet hours");
   await page.getByLabel("Outcome").fill("At night nothing rings.");

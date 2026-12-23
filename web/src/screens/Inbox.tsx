@@ -4,7 +4,7 @@ import { Inert } from "../text/Text.tsx";
 import { Place, Quote, Title, Wait, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
-import { count, list } from "../ui/words.ts";
+import { count, list, stateWord } from "../ui/words.ts";
 import { NotDelivered } from "./Delivery.tsx";
 import { whyFinal } from "./facts.ts";
 import { Chosen, TakeOver } from "./Question.tsx";
@@ -16,18 +16,13 @@ const SECTIONS = [
   ["settled", "Settled"],
 ] as const;
 
-const KIND: Record<InboxItem["kind"], [label: string, verb: string]> = {
-  question: ["Question", "Read and answer"],
-  result: ["Result ready", "Review the result"],
-  stopped: ["Stopped", "See what happened"],
-  continue: ["Ready to continue", "Look and continue"],
-  approve_design: ["Design to approve", "Read the design"],
-  start: ["Ready to start", "Look and start"],
-  working: ["Working", ""],
-  waiting: ["Waiting", ""],
-  lead_answered: ["The Lead answered", ""],
-  done: ["Done", ""],
-  branch: ["Not in your repository", ""],
+const VERB: Partial<Record<InboxItem["kind"], string>> = {
+  question: "Read and answer",
+  result: "Review the result",
+  stopped: "See what happened",
+  continue: "Look and continue",
+  approve_design: "Read the design",
+  start: "Look and start",
 };
 
 function link(item: InboxItem): string {
@@ -113,13 +108,13 @@ function OneTask({ id, items }: { id: string; items: InboxItem[] }) {
 /** `under` is the task's name if it already stands above. */
 function Item({ item, under }: { item: InboxItem; under?: string }) {
   const withLead = item.kind === "question" && item.section !== "needs_you";
-  const [label, verb] = KIND[item.kind];
+  const verb = VERB[item.kind];
   // Under its task's own name, a line that only repeats the name says what is new instead.
   const bare = under !== undefined && item.kind === "approve_design";
   return (
     <>
       <p className="src">
-        <b>{withLead ? "The Lead is looking at it" : label}</b>
+        <b>{withLead ? "The Lead is looking at it" : stateWord[item.kind]}</b>
         <Inert text={item.project} />
         <When at={item.at} />
       </p>

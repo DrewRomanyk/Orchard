@@ -1,11 +1,12 @@
 import { useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { NewTask, Task, Workflow } from "../api/types.ts";
+import type { NewTask, Project, Task, Workflow } from "../api/types.ts";
+import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Field, Title, Unsure, Wait } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { useChange, useDraft, useRead, useUnsure } from "../ui/use.ts";
+import { useChange, useDraft, useHost, useRead, useUnsure } from "../ui/use.ts";
 
 interface Draft {
   title: string;
@@ -16,23 +17,25 @@ interface Draft {
 }
 
 export function NewTaskPage({ projectId }: { projectId: string }) {
-  const project = useRead(paths.read.projects).value?.find((p) => p.id === projectId);
+  const projects = useRead(paths.read.projects).value;
+  const project = projects?.find((p) => p.id === projectId);
   return (
     <div className="page form">
       <p className="crumb"><a href={href(["projects", projectId])}>{project ? <Inert text={project.name} /> : "Project"}</a></p>
       <Title name="New task">Write a task</Title>
       <p className="lede">Say what should be true at the end. No agent sees it until you approve the design and start the work.</p>
       <Wait of={useRead(paths.read.packs)} what="workflows">
-        {(packs) => <Form projectId={projectId} workflows={packs.flatMap((p) => p.workflows)} />}
+        {(packs) => <Form projectId={projectId} projects={projects ?? []} workflows={packs.flatMap((p) => p.workflows)} />}
       </Wait>
     </div>
   );
 }
 
-function Form({ projectId, workflows }: { projectId: string; workflows: Workflow[] }) {
+function Form({ projectId, projects, workflows }: { projectId: string; projects: Project[]; workflows: Workflow[] }) {
   const [draft = { title: "", outcome: "" }, set] = useDraft<Draft>(`new-task ${projectId}`);
   const [asked, setAsked] = useState(false);
   const path = paths.project(projectId) + "/tasks";
+  const host = useHost();
   const change = useChange(undefined, true);
   const unsure = useUnsure(path);
   const chosen = workflows.find((w) => w.id === draft.workflow) ?? (workflows.length === 1 ? workflows[0] : undefined);
@@ -55,10 +58,28 @@ function Form({ projectId, workflows }: { projectId: string; workflows: Workflow
       next: (task) => go(href(["tasks", task.id], { show: "design" })),
     });
   };
+  /** What is written goes along, unless something else is already written there. */
+  const move = (to: string) => {
+    const there = `new-task ${to}`;
+    if (host.draft(there) === undefined && host.draft(`new-task ${projectId}`) !== undefined) {
+      host.setDraft(there, draft);
+      set(undefined);
+    }
+    go(href(["projects", to, "new"]), { replace: true });
+  };
   if (!workflows.length) return <p>No workflow is installed, so a task has no phases to follow. Look at <a href={href(["packs"])}>Packs</a>.</p>;
   return (
     <>
       <fieldset className="whole" disabled={unsure}>
+      {projects.length > 1 && projects.some((p) => p.id === projectId) && (
+        <Field label="Project">
+          {(ids) => (
+            <select {...ids} value={projectId} onChange={(e) => move(e.target.value)}>
+              {projects.map((p) => <option key={p.id} value={p.id}>{plain(p.name)}</option>)}
+            </select>
+          )}
+        </Field>
+      )}
       <Field label="Title">
         {(ids) => <input {...ids} value={draft.title} onChange={(e) => set({ ...draft, title: e.target.value })} />}
       </Field>

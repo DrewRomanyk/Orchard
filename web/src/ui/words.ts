@@ -1,4 +1,4 @@
-import type { Account, Check, HelpRequest, LogLine, Message, Phase, PhaseStatus, Run } from "../api/types.ts";
+import type { Account, Check, HelpRequest, InboxItem, LogLine, Message, Phase, PhaseStatus, Run } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 
 // Everything Orchard says about a state, in one place, so it uses the same words everywhere.
@@ -12,6 +12,21 @@ export const phaseWord: Record<PhaseStatus, string> = {
   continue: "Ready to continue",
   result: "Result ready",
   done: "Done",
+};
+
+/** What a task is at, or what it needs. */
+export const stateWord: Record<InboxItem["kind"], string> = {
+  question: "Question",
+  result: "Result ready",
+  stopped: "Stopped",
+  continue: "Ready to continue",
+  approve_design: "Design to approve",
+  start: "Ready to start",
+  working: "Working",
+  waiting: "Waiting",
+  lead_answered: "The Lead answered",
+  done: "Done",
+  branch: "Not in your repository",
 };
 
 /** What the status means for the owner: act, watch, wait or nothing. */
