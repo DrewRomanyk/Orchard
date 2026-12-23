@@ -15,7 +15,7 @@ use crate::{
     error::Result,
     git::empty_repository,
     run::Launch,
-    sandbox::CheckRoom,
+    sandbox::{CheckRoom, Sandbox},
     text::one_line,
 };
 
@@ -374,16 +374,21 @@ fn try_in(
 ) -> Result<Option<(Where, Vec<Tried>)>> {
     let mut place = Where::OwnSandbox;
     let mut launches = Vec::new();
+    let mut own = None;
     for name in names {
         let args = question(name);
         let launch = match adapter.inside(assignment, Path::new("/bin/sh"), &args)? {
             Some(launch) => launch,
             None => {
                 place = Where::CheckSandbox;
-                match room(assignment).wrap(Path::new("/bin/sh"), &args) {
-                    Ok(launch) => launch,
-                    Err(_) => return Ok(None),
+                if own.is_none() {
+                    own = room(assignment).ok();
                 }
+                let launch = own.as_ref().map(|r| r.wrap(Path::new("/bin/sh"), &args));
+                let Some(Ok(launch)) = launch else {
+                    return Ok(None);
+                };
+                launch
             }
         };
         launches.push((name, launch));
@@ -403,17 +408,17 @@ fn try_in(
     Ok(Some((place, tried)))
 }
 
-fn room(assignment: &Assignment) -> CheckRoom {
-    CheckRoom {
+fn room(assignment: &Assignment) -> Result<CheckRoom> {
+    Ok(CheckRoom {
         copy: assignment.folder.clone(),
         scratch: assignment.scratch.clone(),
         output: assignment.scratch.clone(),
-        private: assignment.private.clone(),
+        sandbox: Sandbox::try_out(&assignment.private)?,
         readable: assignment.readable.clone(),
         loopback: false,
         path: assignment.path.clone(),
         env: assignment.env.clone(),
-    }
+    })
 }
 
 /// Programs that have to do more than name their version, because some fail only then.

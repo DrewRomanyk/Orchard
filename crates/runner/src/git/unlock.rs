@@ -49,10 +49,15 @@ pub(super) fn unlock(path: &Path, lock: Lock) -> io::Result<()> {
     }
 }
 
-/// Gives back the right to move what is at a path, and changes nothing below it.
+/// Gives back the right to move what is at a path, and changes nothing below it. A folder needs its
+/// own rights for that too: in another place it has another folder above it.
 pub(super) fn unlock_top(path: &Path) -> io::Result<()> {
     let (parent, entry) = find(path)?;
-    free(parent.as_fd(), &[entry])
+    free(parent.as_fd(), std::slice::from_ref(&entry))?;
+    match entry.is_folder() {
+        true => open_up(parent.as_fd(), &entry.name),
+        false => Ok(()),
+    }
 }
 
 fn below(parent: BorrowedFd<'_>, name: &OsStr, lock: Lock) -> io::Result<()> {

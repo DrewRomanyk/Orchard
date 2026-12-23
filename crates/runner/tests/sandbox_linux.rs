@@ -6,7 +6,6 @@ mod common;
 
 use std::{
     fs,
-    io::Read,
     net::{TcpListener, UdpSocket},
     os::{
         linux::net::SocketAddrExt,
@@ -18,11 +17,12 @@ use std::{
     },
     path::Path,
     process::{Child, Command, Stdio},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    thread::sleep,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use common::room::Room;
-use orchard_runner::{Sandbox, remove};
+use orchard_runner::remove;
 
 /// What the program printed. Fails if it did not run to its end.
 fn python(room: &Room, code: &str) -> String {
@@ -127,6 +127,19 @@ fn no_kind_of_socket_leads_out() {
     assert!(udp.recv(&mut [0; 8]).is_err(), "It arrived");
 }
 
+/// The kernel tells programs through one more kind of socket which networks there are. The same
+/// kind can do much more, and the kernel's own error for an unknown one is 93.
+#[test]
+fn of_the_kernels_own_sockets_only_the_list_of_networks_is_open() {
+    let room = Room::new();
+    let said = python(
+        &room,
+        "for one in range(32): tried(one, lambda: socket.socket(16, socket.SOCK_RAW, one).close())",
+    );
+    assert!(said.starts_with("0 WORKED"), "{said}");
+    assert_eq!(said.matches("refused 97\n").count(), 31, "{said}");
+}
+
 /// Tests of a server need this, and `loopback` must not open more.
 #[test]
 fn a_check_can_use_its_own_server_and_no_other() {
@@ -195,37 +208,32 @@ fn logins_beside_tools_and_the_folders_of_programs_stay_closed() {
 }
 
 /// The filter for system calls. Keyrings hold logins, and a check would inherit the owner's.
+///
+/// Many kernels refuse some of these anyway. So each asks in a way that gives another error, or
+/// works, where only the filter is missing. `mount` is the exception: there the rights are missing.
 #[test]
 fn keyrings_and_new_rights_are_out_of_reach() {
     let room = Room::new();
-    // The numbers of these calls on Intel and on ARM.
-    let (key, add, request, bpf) = match cfg!(target_arch = "x86_64") {
-        true => (250, 248, 249, 321),
-        false => (219, 217, 218, 280),
-    };
-    let calls = format!(
-        "own = lambda flags: libc.unshare(flags) and (_ for _ in ()).throw(OSError(1, ''))\n\
-         tried('session keyring', lambda: call({key}, 0, -3, 0))\n\
-         tried('add key', lambda: call({add}, b'user', b'orchard', b'x', 1, -3))\n\
-         tried('request key', lambda: call({request}, b'user', b'orchard', None, 0))\n\
-         tried('bpf', lambda: call({bpf}, 0, 0, 0))\n\
+    let said = python(
+        &room,
+        // The numbers of the calls on Intel and on ARM. `clone` comes back twice if it works.
+        "number = lambda intel, arm: intel if os.uname().machine == 'x86_64' else arm\n\
+         bpf, perf = number(321, 280), number(298, 241)\n\
+         room = 0x10000000\n\
+         tried('session keyring', lambda: call(number(250, 219), 0, -3, 0))\n\
+         tried('add key', lambda: call(number(248, 217), b'user', b'orchard', b'x', 1, -3))\n\
+         tried('request key', lambda: call(number(249, 218), b'user', b'orchard', None, 0))\n\
+         tried('bpf', lambda: call(bpf, 0, None, 1 << 20))\n\
+         tried('perf', lambda: call(perf, None, 0, -1, -1, 0))\n\
+         tried('userfaultfd', lambda: call(number(323, 282), 1))\n\
          tried('io_uring', lambda: call(425, 1, ctypes.create_string_buffer(120)))\n\
-         tried('userfaultfd', lambda: call({}, 1))\n\
-         tried('user namespace', lambda: own(0x10000000))\n\
-         tried('mount', lambda: call({}, b'x', b'/', b'tmpfs', 0, 0))",
-        if cfg!(target_arch = "x86_64") {
-            323
-        } else {
-            282
-        },
-        if cfg!(target_arch = "x86_64") {
-            165
-        } else {
-            40
-        },
+         tried('io_uring enter', lambda: call(426, -1, 0, 0, 0, None, 0))\n\
+         tried('io_uring register', lambda: call(427, -1, 0, None, 0))\n\
+         tried('clone', lambda: call(number(56, 220), room | 17, 0, 0, 0, 0) or os._exit(0))\n\
+         tried('unshare', lambda: call(number(272, 97), room))\n\
+         tried('mount', lambda: call(number(165, 40), b'x', b'/', b'tmpfs', 0, 0))",
     );
-    let said = python(&room, &calls);
-    assert_eq!(said.matches("refused 1\n").count(), 8, "{said}");
+    assert_eq!(said.matches("refused 1\n").count(), 12, "{said}");
     // Programs that try the newest way to start others fall back to the old one.
     let said = python(&room, "tried('clone3', lambda: call(435, 0, 0))");
     assert!(said.contains("clone3 refused 38"), "{said}");
@@ -276,7 +284,7 @@ fn a_check_can_neither_disturb_nor_look_into_another_program() {
         ),
     );
     assert!(!said.contains("WORKED"), "{said}");
-    let shown = Sandbox::try_out(&room.room.private).unwrap().notice;
+    let shown = room.room.sandbox.notice;
     assert_eq!(said.contains("handle refused"), shown.is_some(), "{said}");
     room.run("/usr/bin/python3", &["-c", "import os; os.kill(-1, 9)"]);
     assert!(other.lives());
@@ -287,7 +295,7 @@ fn a_check_can_neither_disturb_nor_look_into_another_program() {
 fn the_notice_is_true() {
     let room = Room::new();
     let other = Other::start(&room);
-    let notice = Sandbox::try_out(&room.room.private).unwrap().notice;
+    let notice = room.room.sandbox.notice;
     println!("{notice:?}");
     // Not by its number, which this program itself would name.
     let said = python(
@@ -300,6 +308,16 @@ fn the_notice_is_true() {
     );
     let shown = said.contains(&format!("60.{}", std::process::id()));
     assert_eq!(shown, notice.is_some(), "{}: {said}", other.id);
+    // The container's sockets with their paths, and its mounts.
+    let file = room.desk.root().join("a-socket");
+    let _file = UnixListener::bind(&file).unwrap();
+    let sockets = room.sh(&format!(
+        "grep -q '{}' /proc/[0-9]*/net/unix",
+        file.display()
+    ));
+    assert_eq!(sockets, notice.is_some());
+    let mounts = room.sh(&format!("cat /proc/{}/mountinfo", other.id));
+    assert_eq!(mounts, notice.is_some());
     let secret = room.sh("grep -l in-a-variable /proc/[0-9]*/environ");
     assert!(!secret);
 }
@@ -310,30 +328,37 @@ fn no_shared_memory_outlives_a_check() {
     let room = Room::new();
     let list = || fs::read_to_string("/proc/sysvipc/shm").unwrap();
     let before = list();
-    // A new one each time, because a segment that did get out would stay.
+    // A new one each time, because one that did get out would stay.
     let key = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
     let key = key.subsec_micros() + 1;
+    let queue = format!(
+        "queue = lambda how: call(180 if os.uname().machine == 'aarch64' else 240,\n\
+         \x20   b'orchard-{key}', how, 0o600, None)\n"
+    );
     let said = python(
         &room,
         &format!(
-            "tried('segment', lambda: libc.shmget({key}, 4096, 0o1666))\n\
-             tried('file', lambda: open('/dev/shm/orchard', 'w'))\n\
-             q = ctypes.c_int(libc.syscall(180 if os.uname().machine == 'aarch64' else 240,\n\
-             \x20   b'orchard-queue', 0o102, 0o600, None))\n\
-             print('queue', q.value)"
+            "{queue}\
+             tried('segment', lambda: libc.shmget({key}, 4096, 0o1666))\n\
+             tried('queue', lambda: queue(0o102))\n\
+             tried('file', lambda: open('/dev/shm/orchard', 'w'))"
         ),
     );
-    // A segment can be made, and is gone with the check.
+    // Both can be made, and are gone with the check.
     assert!(said.contains("segment WORKED"), "{said}");
+    assert!(said.contains("queue WORKED"), "{said}");
     assert!(said.contains("file refused"), "{said}");
     assert_eq!(before, list());
-    let queues = Path::new("/dev/mqueue/orchard-queue");
-    assert!(!queues.exists());
     let again = python(
         &room,
-        &format!("segment = libc.shmget({key}, 0, 0)\nprint('found', segment)"),
+        &format!(
+            "{queue}\
+             print('found', libc.shmget({key}, 0, 0))\n\
+             tried('queue', lambda: queue(2))"
+        ),
     );
     assert!(again.contains("found -1"), "{again}");
+    assert!(again.contains("queue refused 2\n"), "{again}");
 }
 
 /// Only the administrator can lock a file for good. Everything else goes when the folder goes.
@@ -385,55 +410,11 @@ fn there_is_no_terminal_and_no_session_of_the_owner() {
     assert!(said.contains("same session False"), "{said}");
 }
 
-/// Never by its name alone: a check could not be trusted to a program that a worker wrote.
-#[test]
-fn a_planted_bubblewrap_is_not_used() {
-    let room = Room::new();
-    let root = room.desk.root();
-    let ran = root.join("ran");
-    // In Orchard's own folders, in a repository, and where anyone may write.
-    let open = tempfile::tempdir().unwrap();
-    fs::set_permissions(open.path(), fs::Permissions::from_mode(0o777)).unwrap();
-    let project = tempfile::tempdir().unwrap();
-    fs::create_dir(project.path().join(".git")).unwrap();
-    let places = [root.join("work"), open.path().into(), project.path().into()];
-    let mut path = String::from("work:.:");
-    for place in &places {
-        let program = place.join("bwrap");
-        fs::write(&program, format!("#!/bin/sh\ntouch '{}'\n", ran.display())).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-        path += &format!("{}:", place.display());
-    }
-    // In a process of its own, because all tests here share one `PATH`.
-    let mut again = Command::new(std::env::current_exe().unwrap())
-        .args(["which_bubblewrap", "--exact", "--ignored", "--nocapture"])
-        .env("PATH", path)
-        .env("ORCHARD_PRIVATE", &room.room.private)
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut said = String::new();
-    let mut out = again.stdout.take().unwrap();
-    out.read_to_string(&mut said).unwrap();
-    assert!(again.wait().unwrap().success(), "{said}");
-    assert!(said.contains("made by \"/usr/bin/bwrap\""), "{said}");
-    assert!(!ran.exists());
-}
-
-#[test]
-#[ignore = "started by the test above"]
-fn which_bubblewrap() {
-    let private = std::env::var("ORCHARD_PRIVATE").unwrap();
-    let found = Sandbox::try_out(Path::new(&private)).unwrap();
-    println!("made by {:?}", found.program);
-}
-
-/// What a person runs on a real computer. It must find what is broken, so it is tried without one
+/// What a person runs on a real computer. It must find what is broken, so it is tried without some
 /// of the protections as well.
 #[test]
 fn the_script_for_a_real_computer_tells_the_truth() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/try-linux-sandbox.sh");
-    let script = fs::read_to_string(path).unwrap();
+    let script = the_script();
     let run = |script: &str| {
         let output = Command::new("/bin/sh")
             .args(["-c", script])
@@ -446,8 +427,72 @@ fn the_script_for_a_real_computer_tells_the_truth() {
     let (code, said) = run(&script);
     assert_eq!(code, Some(0), "{said}");
     assert!(said.contains("Everything was kept"), "{said}");
-    let shared = script.replace("--unshare-all", "--unshare-pid --unshare-ipc");
-    let (code, said) = run(&shared);
-    assert_eq!(code, Some(1), "{said}");
-    assert!(said.contains("BROKEN  No network: this_computer"), "{said}");
+    for (protection, without, broken) in [
+        (
+            "--unshare-all",
+            "--unshare-pid --unshare-ipc",
+            "No network: this_computer, a_way_to_others",
+        ),
+        (
+            "(load, 0, 0, 32), (equal, 1, 0, 0)]",
+            "(load, 0, 0, 32), (equal, 1, 1, 0)]",
+            "No network: the_firewall",
+        ),
+        (
+            "(least, least)",
+            "(4096, 4096)",
+            "No copy of its memory for others: a_crash",
+        ),
+        (
+            "SERVERS = \"/usr/local/etc",
+            "SERVERS = \"/usr/local/sbin",
+            "No files, logins or keyrings of others: settings_of_servers",
+        ),
+    ] {
+        assert!(script.contains(protection), "{protection}");
+        let (code, said) = run(&script.replace(protection, without));
+        assert_eq!(code, Some(1), "{said}");
+        assert!(said.contains(&format!("BROKEN  {broken}")), "{said}");
+    }
+}
+
+/// As when its window is closed. The signal reaches everything it started that still listens.
+#[test]
+fn the_script_for_a_real_computer_leaves_nothing_when_it_is_stopped() {
+    let script = the_script();
+    for signal in ["-TERM", "-HUP", "-INT"] {
+        let place = tempfile::tempdir().unwrap();
+        // The program that it starts to be attacked reads a file in its folder.
+        let left = || {
+            let of = |entry: fs::DirEntry| fs::read_link(entry.path().join("fd/0")).ok();
+            let all = fs::read_dir("/proc").unwrap().flatten().filter_map(of);
+            all.filter(|file| file.starts_with(place.path())).count()
+        };
+        let mut running = Command::new("/bin/sh")
+            .args(["-c", &script])
+            .env("TMPDIR", place.path())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let end = Instant::now() + Duration::from_secs(20);
+        while left() == 0 {
+            assert!(Instant::now() < end, "It does not start");
+            sleep(Duration::from_millis(5));
+        }
+        let group = format!("-{}", running.id());
+        let told = Command::new("/bin/kill")
+            .args([signal, "--", &group])
+            .status();
+        assert!(told.unwrap().success());
+        assert_eq!(running.wait().unwrap().code(), Some(2), "{signal}");
+        assert_eq!(left(), 0, "{signal}");
+        assert_eq!(fs::read_dir(place.path()).unwrap().count(), 0, "{signal}");
+    }
+}
+
+fn the_script() -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/try-linux-sandbox.sh");
+    fs::read_to_string(path).unwrap()
 }

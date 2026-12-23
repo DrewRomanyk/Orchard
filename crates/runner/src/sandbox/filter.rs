@@ -28,12 +28,10 @@ const SECOND_SET: u32 = 0x4000_0000;
 
 /// The network namespace of a check has nothing to do with other kinds, such as the ones between a
 /// virtual machine and the computer it runs on.
-const SOCKETS: [libc::c_int; 4] = [
-    libc::AF_UNIX,
-    libc::AF_INET,
-    libc::AF_INET6,
-    libc::AF_NETLINK,
-];
+const SOCKETS: [libc::c_int; 3] = [libc::AF_UNIX, libc::AF_INET, libc::AF_INET6];
+/// Programs ask the kernel with this which networks there are. All its other protocols lead to more
+/// of the kernel, such as its firewall and its modules.
+const NETWORKS: (libc::c_int, libc::c_int) = (libc::AF_NETLINK, libc::NETLINK_ROUTE);
 
 const CALL: u32 = 0;
 const KIND: u32 = 4;
@@ -82,11 +80,14 @@ pub(super) fn filter() -> Option<Vec<u8>> {
         step(LOAD, 0, 0, CALL);
     }
     for call in [libc::SYS_socket, libc::SYS_socketpair] {
-        step(IF_EQUAL, 0, 7, number(call));
+        step(IF_EQUAL, 0, 9, number(call));
         step(LOAD, 0, 0, ARGUMENT[0]);
-        for (kind, skip) in SOCKETS.into_iter().zip([4, 3, 2, 1]) {
+        for (kind, skip) in SOCKETS.into_iter().zip([6, 5, 4]) {
             step(IF_EQUAL, skip, 0, kind.unsigned_abs());
         }
+        step(IF_EQUAL, 0, 2, NETWORKS.0.unsigned_abs());
+        step(LOAD, 0, 0, ARGUMENT[2]);
+        step(IF_EQUAL, 1, 0, NETWORKS.1.unsigned_abs());
         step(ANSWER, 0, 0, error(libc::EAFNOSUPPORT));
         step(LOAD, 0, 0, CALL);
     }
@@ -111,4 +112,108 @@ pub(super) fn filter() -> Option<Vec<u8>> {
     step(ANSWER, 0, 0, error(libc::ENOSYS));
     step(ANSWER, 0, 0, libc::SECCOMP_RET_ALLOW);
     Some(code)
+}
+
+/// Attacks show that the kernel takes the filter and uses it, see `tests/sandbox_linux.rs`. Some of
+/// its answers they cannot tell from the kernel's own: most kernels do not know the second set of
+/// numbers either, and no program for another processor starts here anyway. So this reads the filter
+/// as the kernel does.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REFUSED: u32 = libc::SECCOMP_RET_ERRNO | 1;
+    const UNKNOWN: u32 = libc::SECCOMP_RET_ERRNO | 38;
+    const NO_SUCH_KIND: u32 = libc::SECCOMP_RET_ERRNO | 97;
+    const ALLOWED: u32 = libc::SECCOMP_RET_ALLOW;
+
+    /// The answer to one call, with whole arguments.
+    fn answer(processor: u32, call: u32, arguments: [u64; 3]) -> u32 {
+        let mut asked = Vec::new();
+        asked.extend(call.to_le_bytes());
+        asked.extend(processor.to_le_bytes());
+        asked.extend([0; 8]);
+        asked.extend(arguments.into_iter().flat_map(u64::to_le_bytes));
+        let word = |bytes: &[u8]| u32::from_ne_bytes(bytes.try_into().unwrap());
+        let code = filter().unwrap();
+        let steps: Vec<_> = code.chunks(8).collect();
+        let (mut at, mut value) = (0, 0);
+        loop {
+            let step = steps[at];
+            let what = c_uint::from(u16::from_ne_bytes([step[0], step[1]]));
+            let k = word(&step[4..]);
+            let yes = match what {
+                LOAD => {
+                    let from = usize::try_from(k).unwrap();
+                    value = word(&asked[from..from + 4]);
+                    at += 1;
+                    continue;
+                }
+                ANSWER => return k,
+                IF_EQUAL => value == k,
+                IF_AT_LEAST => value >= k,
+                IF_ANY_BIT => value & k != 0,
+                _ => panic!("{what}"),
+            };
+            at += 1 + usize::from(step[if yes { 2 } else { 3 }]);
+        }
+    }
+
+    fn asked(call: c_long, arguments: [u64; 3]) -> u32 {
+        answer(PROCESSOR.unwrap(), call.try_into().unwrap(), arguments)
+    }
+
+    #[test]
+    fn numbers_of_other_programs_are_not_taken_for_these() {
+        let ours = PROCESSOR.unwrap();
+        let getpid: u32 = libc::SYS_getpid.try_into().unwrap();
+        assert_eq!(answer(ours, getpid, [0; 3]), ALLOWED);
+        // The programs with 32 bits of both, and the other one.
+        for other in [0x4000_0003, 0x4000_0028, ours ^ 0x89] {
+            let end = libc::SECCOMP_RET_KILL_PROCESS;
+            assert_eq!(answer(other, getpid, [0; 3]), end, "{other:x}");
+        }
+        for call in [getpid, 0, 512, 0x3FFF_FFFF] {
+            assert_eq!(answer(ours, SECOND_SET | call, [0; 3]), UNKNOWN, "{call}");
+        }
+    }
+
+    #[test]
+    fn every_call_gets_its_own_answer() {
+        for call in KEYRINGS.into_iter().chain(RISKY) {
+            assert_eq!(asked(call, [0; 3]), REFUSED, "{call}");
+        }
+        for call in [libc::SYS_clone, libc::SYS_unshare] {
+            assert_eq!(asked(call, [0x1000_0011, 0, 0]), REFUSED);
+            assert_eq!(asked(call, [0x11, 0, 0]), ALLOWED);
+        }
+        assert_eq!(asked(libc::SYS_clone3, [0; 3]), UNKNOWN);
+        assert_eq!(asked(libc::SYS_openat, [4, 4, 1]), ALLOWED);
+    }
+
+    #[test]
+    fn only_four_kinds_of_sockets_are_open() {
+        for call in [libc::SYS_socket, libc::SYS_socketpair] {
+            for kind in 0..64 {
+                for protocol in 0..32 {
+                    let open = [1, 2, 10].contains(&kind) || (kind, protocol) == (16, 0);
+                    let expected = if open { ALLOWED } else { NO_SUCH_KIND };
+                    let said = asked(call, [kind, 1, protocol]);
+                    assert_eq!(said, expected, "{call} {kind} {protocol}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_limit_for_copies_of_memory_can_only_be_read() {
+        assert_eq!(asked(libc::SYS_setrlimit, [4, 1, 0]), REFUSED);
+        assert_eq!(asked(libc::SYS_setrlimit, [7, 1, 0]), ALLOWED);
+        // The third is where the new value is, in either half of an address.
+        for value in [1, 1 << 32, u64::MAX] {
+            assert_eq!(asked(libc::SYS_prlimit64, [0, 4, value]), REFUSED);
+            assert_eq!(asked(libc::SYS_prlimit64, [0, 7, value]), ALLOWED);
+        }
+        assert_eq!(asked(libc::SYS_prlimit64, [0, 4, 0]), ALLOWED);
+    }
 }

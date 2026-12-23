@@ -31,7 +31,7 @@ On 2026-12-22 GPT-6.3 Astra ran Omnigent 0.27.0 on a Mac, with Codex, throwaway 
 | Give one session Orchard's tools, with a token | Works, all four were called. **A token inside the uploaded agent can be downloaded again,** so a small launcher on the machine has to add it. |
 | Send a message during the work, and interrupt | Works, without starting over. The same undocumented route. |
 | Reconnect to the events | Works, but **missed events are not sent again**. Orchard has to compare with the stored history. |
-| Go on after the client, the server or the machine's service restarts | Works for a session at rest. During work: not tried. |
+| Go on after the client, the server or the machine's service restarts | Works for a session at rest. During work: see the second trial. |
 | Tell how it ended | **Not from the status alone.** Waiting for a permission looks like resting. A killed agent and a wrong model name carry the same error code. |
 | Leave out the owner's tools for one session | **Did not work** with the three switches we tried. Turning them on is the default. |
 | Usage, model and context | Reported. Cost was empty. |
@@ -41,7 +41,28 @@ T3 Code was only read, not tried. It offers threads, messages and interruption o
 
 Omnigent is also offered as a managed service, and a guide for running it yourself keeps the state in a hosted database. Such a gateway takes API keys, not personal subscriptions.
 
+## What the second trial showed
+
+On the same day Astra tried the open questions on a Mac with the same release, again only with Codex and stand-ins. Omnigent runs Codex in two ways, and they differ a lot: `codex` through the SDK and `codex-native`.
+
+| Question | Result |
+|---|---|
+| Questions and permissions of Codex | **Native: they come through, and `codex_method` tells them apart.** A question that blocks survived a restart of the server. One that does not block vanishes when the turn ends, and a late answer gets the same "accepted" as a good one. **SDK: a question is plain text, and permissions are off.** |
+| Close a session for good | **No.** After a stop and after archiving, a message that was on its way still started work. After deleting, none did. But a command whose Codex had been killed ran on after the session was deleted, when Omnigent had nothing left to show. |
+| Tools for one agent only | **No.** A second session used the same uploaded agent and its tool. |
+| Leave out the owner's setup | With a home folder of its own, the global tools, skills and instructions we planted stayed out. Those in the project came in. |
+| Restart during work | Client and server: the work went on, once. The service on the machine: the command ended, but its result was lost and the status stayed "running". |
+| Prepare without starting anything | **Native: no.** Creating the session already started Codex, without a message. |
+| Change the model | Native: works. **SDK: two turns that asked for one model were recorded by Codex as another.** Changed effort: not confirmed. |
+| The route for messages | Omnigent's own Python client uses the same undocumented one. |
+
+**So Omnigent stays a trial.** With the way we used it, a stop could say "nothing is left" while a command still runs, and one agent could use the tools of another.
+
+**An idea that is not tried:** Orchard starts a small Omnigent of its own for each run, with a home folder of its own, inside the same guard and sandbox as the built-in runner. Then only that run can reach its tools, and ending the guard ends everything on Linux. It does not help where a shared Omnigent has to be used.
+
 ## The contract, first sketch
+
+Worked out in [decision 008](008-runner-contract.md), which is proposed and differs in places.
 
 One Orchard run has at most one admitted worker. Only a call to Orchard's own tools changes the state of a task, never what a runner says.
 
@@ -61,4 +82,4 @@ What a runner cannot tell is shown as unknown: usage, the model that answered, e
 
 ## Before Omnigent is used for real work
 
-A Linux run, Orchard's real tools with a token that ends with the run, a restart during work, and signing in to a shared server. The plugin names the exact Omnigent version it was tested with, because it needs a route that Omnigent does not document. Until then the built-in runner stays the default.
+A final stop and tools for one agent only, both shown to hold. Then a Linux run, Orchard's real tools with a token that ends with the run, and signing in to a shared server. The plugin uses `codex-native`, never the SDK way, and names the exact Omnigent version it was tested with. Until then the built-in runner stays the default.

@@ -1,0 +1,192 @@
+[
+  {"why": "an account that goes elsewhere under the same ID", "older": "refused", "steps": [
+    {"call": "describe"},
+    {"call": "describe", "answer": {"accounts": [{"id": "codex-1", "name": "Codex", "version": "0.179.0", "pays": "api_key", "reach": "own_logins", "about": "The owner's own MCP servers are there. Codex sends what it reads to OpenAI. This runner cannot tell what a tool sent out.", "ready": {"is": "yes"}, "can": {"ownTools": "yes", "cleanSetup": "no", "ownerSetup": "yes", "sandbox": "unknown", "model": "yes", "effort": "yes", "seesSent": "no", "confirmStop": "yes"}, "calls": ["hint", "decide", "answer"]}]}}
+  ]},
+  {"why": "a start for somebody else's bill", "older": "refused", "steps": [
+    {"call": "describe"},
+    {"call": "prepare", "request": {"pays": "claude_plan"}}
+  ]},
+  {"why": "other work under the same identity", "older": "refused", "steps": [
+    {"call": "prepare"},
+    {"call": "prepare", "request": {"title": "Something else"}}
+  ]},
+  {"why": "notes that move to another folder", "older": "refused", "steps": [
+    {"call": "prepare"},
+    {"call": "go", "request": {"files": "/orchard/private/runs/7b1e6c52/other"}}
+  ]},
+  {"why": "a start of something that was never prepared", "older": "refused", "steps": [
+    {"call": "go"}
+  ]},
+  {"why": "a second start", "older": "refused", "steps": [
+    {"call": "prepare"},
+    {"call": "go"},
+    {"call": "go"}
+  ]},
+  {"why": "a start after its end", "older": "fits", "steps": [
+    {"call": "prepare"},
+    {"call": "stop"},
+    {"call": "go"}
+  ]},
+  {"why": "a start of something that was seen at work before", "older": "fits", "steps": [
+    {"call": "prepare"},
+    {"call": "look"},
+    {"call": "go"}
+  ]},
+  {"why": "a start after its turn was over", "older": "fits", "steps": [
+    {"call": "prepare"},
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "completed"}}, "lines": []}},
+    {"call": "go"}
+  ]},
+  {"why": "a closed run that is prepared again", "older": "fits", "steps": [
+    {"call": "prepare"},
+    {"call": "stop"},
+    {"call": "prepare"}
+  ]},
+  {"why": "work that was never asked for after all", "older": "fits", "steps": [
+    {"call": "look"},
+    {"call": "look", "answer": {"state": {"is": "prepared"}, "lines": []}}
+  ]},
+  {"why": "another end", "older": "refused", "steps": [
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "completed"}}, "lines": []}},
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "interrupted"}}, "lines": []}}
+  ]},
+  {"why": "another reason for the end", "older": "refused", "steps": [
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "failed", "because": "refusal", "detail": "No."}}, "lines": []}},
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "failed", "because": "connection", "detail": "No."}}, "lines": []}}
+  ]},
+  {"why": "another end after it was unknown for a while", "older": "refused", "steps": [
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "failed", "because": "unknown", "detail": "Code 1."}}, "lines": []}},
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "unknown"}}, "lines": []}},
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "completed"}}, "lines": []}}
+  ]},
+  {"why": "another end with an unknown one in between", "older": "refused", "steps": [
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "completed"}}, "lines": []}},
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "unknown"}}, "lines": []}},
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "interrupted"}}, "lines": []}}
+  ]},
+  {"why": "another reason with an unknown one in between", "older": "refused", "steps": [
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "failed", "because": "refusal", "detail": "No."}}, "lines": []}},
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "failed", "because": "unknown", "detail": "Code 1."}}, "lines": []}},
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "failed", "because": "connection", "detail": "No."}}, "lines": []}}
+  ]},
+  {"why": "a start that is taken back", "older": "fits", "steps": [
+    {"call": "prepare"},
+    {"call": "go"},
+    {"call": "look", "answer": {"state": {"is": "prepared"}, "lines": []}}
+  ]},
+  {"why": "lines of an agent that has not started", "older": "refused", "steps": [
+    {"call": "prepare"},
+    {"call": "look", "answer": {"state": {"is": "prepared"}}}
+  ]},
+  {"why": "work after nothing was left", "older": "fits", "steps": [
+    {"call": "stop"},
+    {"call": "look"}
+  ]},
+  {"why": "something left after nothing was", "older": "fits", "steps": [
+    {"call": "stop"},
+    {"call": "stop", "answer": {"left": "something", "why": "A helper still runs."}}
+  ]},
+  {"why": "work after the turn was over", "older": "fits", "steps": [
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "completed"}}, "lines": []}},
+    {"call": "look"}
+  ]},
+  {"why": "another turn after it had no name for a while", "older": "refused", "steps": [
+    {"call": "look"},
+    {"call": "look", "answer": {"state": {"is": "working", "turn": null}, "lines": []}},
+    {"call": "look", "answer": {"state": {"is": "working", "turn": "turn-2"}, "lines": []}}
+  ]},
+  {"why": "another thread after it had no name for a while", "older": "refused", "steps": [
+    {"call": "look"},
+    {"call": "look", "answer": {"thread": null, "lines": []}},
+    {"call": "look", "answer": {"thread": "session-82", "lines": []}}
+  ]},
+  {"why": "another turn in a run that has one", "older": "refused", "steps": [
+    {"call": "look"},
+    {"call": "look", "answer": {"state": {"is": "working", "turn": "turn-2"}, "lines": []}}
+  ]},
+  {"why": "another conversation", "older": "refused", "steps": [
+    {"call": "look"},
+    {"call": "look", "answer": {"thread": "session-82"}}
+  ]},
+  {"why": "new lines at an old place", "older": "refused", "steps": [
+    {"call": "look"},
+    {"call": "look", "request": {"after": "item-2"}}
+  ]},
+  {"why": "lines after the last one", "older": "refused", "steps": [
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "completed"}}, "lines": [], "last": true}},
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "completed"}}, "last": true, "next": "item-3"}}
+  ]},
+  {"why": "a last line that was not the last", "older": "fits", "steps": [
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "completed"}}, "lines": [], "last": true}},
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "completed"}}, "lines": []}}
+  ]},
+  {"why": "a lost line about what was sent, forgotten", "older": "fits", "steps": [
+    {"call": "look", "answer": {"missing": "sent"}},
+    {"call": "look"}
+  ]},
+  {"why": "one ID for two permissions", "older": "refused", "steps": [
+    {"call": "look", "answer": {"state": {"is": "waiting", "turn": "turn-1", "on": [{"id": "turn-1-ask-7", "for": "permission", "text": "Run: cargo fetch"}]}, "lines": []}},
+    {"call": "look", "answer": {"state": {"is": "waiting", "turn": "turn-1", "on": [{"id": "turn-1-ask-7", "for": "permission", "text": "Run: cargo publish"}]}, "lines": []}}
+  ]},
+  {"why": "a permission that nobody was shown", "older": "refused", "steps": [
+    {"call": "look"},
+    {"call": "decide"}
+  ]},
+  {"why": "a permission for something else than was shown", "older": "refused", "steps": [
+    {"call": "look", "answer": {"state": {"is": "waiting", "turn": "turn-1", "on": [{"id": "turn-1-ask-7", "for": "permission", "text": "Run: cargo fetch"}]}, "lines": []}},
+    {"call": "decide", "request": {"text": "Run: cargo publish"}}
+  ]},
+  {"why": "a permission of another turn", "older": "refused", "steps": [
+    {"call": "look", "answer": {"state": {"is": "waiting", "turn": "turn-1", "on": [{"id": "turn-1-ask-7", "for": "permission", "text": "Run: cargo fetch"}]}, "lines": []}},
+    {"call": "decide", "request": {"turn": "turn-2"}}
+  ]},
+  {"why": "a question that is allowed like a permission", "older": "refused", "steps": [
+    {"call": "look", "answer": {"state": {"is": "waiting", "turn": "turn-1", "on": [{"id": "turn-1-ask-6", "for": "question", "text": "Where do the new cases belong?", "options": ["Beside the code", "In a folder of their own"], "free": false}]}, "lines": []}},
+    {"call": "decide", "request": {"permission": "turn-1-ask-6", "text": "Where do the new cases belong?"}}
+  ]},
+  {"why": "a permission that is answered like a question", "older": "refused", "steps": [
+    {"call": "look", "answer": {"state": {"is": "waiting", "turn": "turn-1", "on": [{"id": "turn-1-ask-7", "for": "permission", "text": "Run: cargo fetch"}]}, "lines": []}},
+    {"call": "answer", "request": {"question": "turn-1-ask-7", "text": "Run: cargo fetch", "answer": "Yes"}}
+  ]},
+  {"why": "one permission used twice", "older": "refused", "steps": [
+    {"call": "look", "answer": {"state": {"is": "waiting", "turn": "turn-1", "on": [{"id": "turn-1-ask-7", "for": "permission", "text": "Run: cargo fetch"}]}, "lines": []}},
+    {"call": "decide"},
+    {"call": "decide"}
+  ]},
+  {"why": "one question answered twice", "older": "refused", "steps": [
+    {"call": "look", "answer": {"state": {"is": "waiting", "turn": "turn-1", "on": [{"id": "turn-1-ask-6", "for": "question", "text": "Where do the new cases belong?", "options": ["Beside the code", "In a folder of their own"], "free": false}]}, "lines": []}},
+    {"call": "answer"},
+    {"call": "answer"}
+  ]},
+  {"why": "an answer that the question does not offer", "older": "refused", "steps": [
+    {"call": "look", "answer": {"state": {"is": "waiting", "turn": "turn-1", "on": [{"id": "turn-1-ask-6", "for": "question", "text": "Where do the new cases belong?", "options": ["Beside the code", "In a folder of their own"], "free": false}]}, "lines": []}},
+    {"call": "answer", "request": {"answer": "Nowhere"}}
+  ]},
+  {"why": "a permission after the turn was over", "older": "fits", "steps": [
+    {"call": "look", "answer": {"state": {"is": "waiting", "turn": "turn-1", "on": [{"id": "turn-1-ask-7", "for": "permission", "text": "Run: cargo fetch"}]}, "lines": []}},
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "completed"}}, "lines": []}},
+    {"call": "decide"}
+  ]},
+  {"why": "a hint after the turn was over", "older": "fits", "steps": [
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "completed"}}, "lines": []}},
+    {"call": "hint"}
+  ]},
+  {"why": "a hint after nothing was left", "older": "fits", "steps": [
+    {"call": "look"},
+    {"call": "stop"},
+    {"call": "hint"}
+  ]},
+  {"why": "a hint that reached another turn", "older": "refused", "steps": [
+    {"call": "look"},
+    {"call": "hint", "request": {"turn": "turn-2"}}
+  ]},
+  {"why": "a hint to a turn without a name", "older": "refused", "steps": [
+    {"call": "look", "answer": {"state": {"is": "working", "turn": null}, "lines": []}},
+    {"call": "hint"}
+  ]},
+  {"why": "a permission of a turn that had a name all along", "older": "refused", "steps": [
+    {"call": "look", "answer": {"state": {"is": "waiting", "turn": "turn-1", "on": [{"id": "turn-1-ask-7", "for": "permission", "text": "Run: cargo fetch"}]}, "lines": []}},
+    {"call": "decide", "request": {"turn": null}}
+  ]}
+]

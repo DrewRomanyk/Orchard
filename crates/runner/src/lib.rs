@@ -3,12 +3,13 @@
 
 mod adapter;
 mod attempt;
+pub mod contract;
 mod error;
 mod git;
 mod group;
 pub mod guard;
 pub mod leash;
-mod limits;
+pub mod limits;
 mod private;
 mod run;
 mod sandbox;

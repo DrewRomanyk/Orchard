@@ -17,8 +17,8 @@ use std::{
     net::{Shutdown, TcpListener},
 };
 
-use common::room::Room;
-use orchard_runner::Error;
+use common::room::{Room, wrapped};
+use orchard_runner::Sandbox;
 
 const MAC: bool = cfg!(target_os = "macos");
 
@@ -176,7 +176,7 @@ fn settings_and_data_of_the_owners_servers_are_closed() {
 #[test]
 fn names_outside_the_room_cannot_even_be_looked_up() {
     let room = Room::new();
-    let secret = room.room.private.join("link");
+    let secret = room.private().join("link");
     symlink("/secret/target", &secret).unwrap();
     let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
     let shared = tempfile::tempdir_in(if MAC { "/private/var/tmp" } else { "/var/tmp" }).unwrap();
@@ -184,7 +184,7 @@ fn names_outside_the_room_cannot_even_be_looked_up() {
     fs::write(&shared, "someone's").unwrap();
     for path in [
         &secret,
-        &room.room.private.join("orchard.db"),
+        &room.private().join("orchard.db"),
         &here,
         &shared,
         &room.outside(),
@@ -202,9 +202,9 @@ fn names_outside_the_room_cannot_even_be_looked_up() {
 #[test]
 fn a_room_that_overlaps_the_private_folder_is_refused() {
     let room = Room::new();
-    let inside = room.room.private.join("inside");
+    let inside = room.private().join("inside");
     fs::create_dir(&inside).unwrap();
-    for place in [inside, room.room.private.clone(), room.desk.root()] {
+    for place in [inside, room.private(), room.desk.root()] {
         for which in 0..3 {
             let mut changed = room.room.clone();
             [&mut changed.copy, &mut changed.scratch, &mut changed.output]
@@ -212,11 +212,8 @@ fn a_room_that_overlaps_the_private_folder_is_refused() {
                 .nth(which)
                 .unwrap()
                 .clone_from(&place);
-            let wrapped = changed.wrap(Path::new("/bin/ls"), &[]);
-            assert!(
-                matches!(wrapped, Err(Error::Refused(_))),
-                "{which} {place:?}"
-            );
+            let why = wrapped(&changed, "/bin/ls", &[]).unwrap_err().to_string();
+            assert!(why.contains("must be apart"), "{which} {place:?}: {why}");
         }
     }
 }
@@ -262,8 +259,8 @@ fn private_and_personal_files_cannot_be_read() {
     let room = Room::new();
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
     let attempts = [
-        format!("cat '{}/orchard.db'", room.room.private.display()),
-        format!("ls '{}'", room.room.private.display()),
+        format!("cat '{}/orchard.db'", room.private().display()),
+        format!("ls '{}'", room.private().display()),
         format!("cat '{}'", room.outside().display()),
         format!("cat '{}/Cargo.toml'", here.display()),
         "ls ~".into(),
@@ -285,7 +282,7 @@ fn a_private_folder_wins_over_a_readable_one() {
     let mut room = Room::new();
     room.room.readable.push(room.desk.root());
     assert!(room.sh(&format!("cat '{}'", room.outside().display())));
-    assert!(!room.sh(&format!("cat '{}/orchard.db'", room.room.private.display())));
+    assert!(!room.sh(&format!("cat '{}/orchard.db'", room.private().display())));
 }
 
 #[cfg(target_os = "macos")]
@@ -339,14 +336,26 @@ fn other_programs_are_out_of_reach() {
     }
 }
 
+/// What is compared and closed would be the link, and not the folder behind it.
 #[test]
 fn a_link_in_place_of_a_folder_is_refused() {
-    let mut room = Room::new();
-    let link = room.desk.root().join("link");
-    symlink(&room.room.output, &link).unwrap();
-    room.room.output = link;
-    let wrapped = room.room.wrap(Path::new("/bin/ls"), &[]);
-    assert!(matches!(wrapped, Err(Error::Refused(_))));
+    let room = Room::new();
+    for which in 0..4 {
+        let mut changed = room.room.clone();
+        // Then the folder behind a link to the private one can be read.
+        changed.readable.push(room.desk.root());
+        let link = room.desk.root().join(format!("link-{which}"));
+        let folders = [&mut changed.copy, &mut changed.scratch, &mut changed.output];
+        if let Some(folder) = folders.into_iter().nth(which) {
+            symlink(&folder, &link).unwrap();
+            *folder = link;
+        } else {
+            symlink(room.private(), &link).unwrap();
+            changed.sandbox = Sandbox::try_out(&link).unwrap();
+        }
+        let why = wrapped(&changed, "/bin/ls", &[]).unwrap_err().to_string();
+        assert!(why.contains("leads elsewhere"), "{which}: {why}");
+    }
 }
 
 #[test]
@@ -399,8 +408,7 @@ fn run_checks_works_in_the_room() {
         let file = room.room.scratch.join("request");
         fs::write(&file, request.to_string()).unwrap();
         let main = extension.join("main.mjs");
-        let args = [main.to_str().unwrap().to_owned()];
-        let wrapped = room.room.wrap(Path::new("node"), &args);
+        let wrapped = wrapped(&room.room, "node", &[main.to_str().unwrap()]);
         let launch = wrapped.unwrap();
         let output = Command::new(launch.program)
             .args(launch.args)

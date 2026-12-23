@@ -948,6 +948,32 @@ fn run_checks_does_not_wait_for_an_ended_process_that_nobody_collects() {
     assert_eq!(values(&seen.unwrap()), [("one", "pass")]);
 }
 
+/// One look can miss something. What it answers is made up here, and the group is a real one whose
+/// ended process is never collected.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_group_has_to_look_empty_twice_in_a_row() {
+    let group = repository().join("extensions/run-checks/group.mjs");
+    let script = "
+        const { endGroup } = await import(process.argv[1]);
+        const answers = [true, false, true, true, true];
+        let looks = 0;
+        await endGroup(Number(process.argv[2]), () => answers[looks++]);
+        console.log(looks);";
+    let mut leader = Command::new("sleep");
+    std::os::unix::process::CommandExt::process_group(&mut leader, 0);
+    let mut leader = leader.arg("300").spawn().unwrap();
+    let output = Command::new("node")
+        .args(["--input-type=module", "-e", script])
+        .arg(&group)
+        .arg(leader.id().to_string())
+        .output()
+        .unwrap();
+    leader.wait().unwrap();
+    let looks = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(looks.trim(), "4", "{output:?}");
+}
+
 #[test]
 fn run_checks_refuses_a_command_that_is_not_a_list_of_words() {
     let repo = Repo::new();

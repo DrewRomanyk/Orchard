@@ -96,8 +96,8 @@ Leave for later: Initiative C, slice 1, the engineering pack's reviews, and code
 
 Each has a permissive license. In the whole dependency tree, every package offers MIT, Apache-2.0, BSD, Zlib or Unicode terms.
 
-- **Rust:** axum, hyper, hyper-util, http-body-util, tokio (MIT). futures-util, getrandom, hmac, serde, serde_json, sha2, sqlx, tempfile, signal-hook, rustix (MIT or Apache-2.0).
-- **Web:** react, react-dom. For building and testing: vite, @playwright/test, typescript, and the types packages (MIT, except Playwright and TypeScript with Apache-2.0).
+- **Rust:** axum, hyper, hyper-util, http-body-util, tokio (MIT). futures-util, getrandom, hmac, serde, serde_json, sha2, sqlx, tempfile, signal-hook, rustix (MIT or Apache-2.0). Only in the Host's tests: ts-rs (MIT), which writes the page's types.
+- **Web:** react, react-dom, @base-ui/react, cn (MIT), class-variance-authority (Apache-2.0). For building and testing: vite, tailwindcss, @tailwindcss/oxide, @playwright/test, typescript, and the types packages (MIT, except Playwright and TypeScript with Apache-2.0).
 
 ## Drew's answers on 2026-12-22
 
@@ -117,10 +117,23 @@ Built so far: pnpm, and the reminder to read the brief again after a summary.
 - **Decision 3: interrupt, do not stop.** A worker should get the new design and go on. [Issue 5](https://github.com/DrewRomanyk/Orchard/issues/5).
 - **Decision 5: a question should not end a run** while other work is left. [Issue 6](https://github.com/DrewRomanyk/Orchard/issues/6).
 - **Decision 6: fine for now,** and to be figured out, with the Lead looking for the cause. [Issue 11](https://github.com/DrewRomanyk/Orchard/issues/11).
-- **Decision 7: containers are [compared](reviews/containers.md).** Podman on Mac and Linux is the suggestion. [Issue 24](https://github.com/DrewRomanyk/Orchard/issues/24) builds it.
+- **Decision 7: containers are [compared](reviews/containers.md).** Podman on Mac and Linux it is. [Issue 24](https://github.com/DrewRomanyk/Orchard/issues/24) builds it.
 - **Omnigent** can run agents on machines that keep no data. Its threads can be read and written from a phone.
 - **Who runs agents: agreed,** a [contract with replaceable plugins](decisions/006-who-runs-agents.md). No more work on the built-in runner except to move it behind that contract.
 - **No CI on GitHub.** Agents check their own change, one runner checks `main` afterwards, and a release is a tag on a commit that passed. See [decision 007](decisions/007-checks-and-releases.md).
+- **The contract is for every harness:** Omnigent, T3 Code, and our own runner for people who use no other system.
+- **The [third mock](proposals/ui/README.md) is good enough to start building.** Drew's comments on it go into a fourth.
+- **The Lead leads and delegates,** following the engineering pack: one brief for each builder, heavy test suites one at a time (`lockf -k ~/.cache/orchard/heavy.lock <command>`), each in a worktree with a pull request into `next`, and a different model for the review. The Lead merges into `next`. `main` waits for Drew.
+- **The owner completes an initiative** with a tap, after the Lead compared the result with the goal. Not while something is open: a warning names each open task, and confirming it cancels them and stops their workers.
+- **Waiting is for a point, not for a whole task.** Building waits until the other task is merged, designing waits for nothing, and the Lead can plan it differently. See [issue 12](https://github.com/DrewRomanyk/Orchard/issues/12).
+- **The first Linux system is Ubuntu 24.04.5 with git 2.54.** So Orchard may refuse git older than 2.43.
+- **An initiative asks by itself whether it is complete only once nothing is open.** It belongs to one project. Its tasks may wait for tasks elsewhere.
+- **A new task is a prompt to the Lead.** The Lead asks, then proposes a plan with what it changes for other tasks. The task exists after Drew accepts.
+- **The Lead may propose one change to many tasks,** also dropping some. One tap accepts exactly the list shown. There is no standing permission.
+- **From the phone Drew talks and asks what waits.** Decisions stay on the computer at first ([issue 47](https://github.com/DrewRomanyk/Orchard/issues/47)).
+- **An interrupted worker keeps its place** and asks after 30 minutes, or sooner if another task needs the place.
+- **Allowing something once covers exactly the command shown.**
+- **Questions that a tool asks by itself go to the Lead first too,** where the runner can carry them. Permissions stay with the owner.
 - **Decisions 2 to 7 below:** Drew agrees with the answers of 2026-12-22. The list shows what the code does until the issues are built.
 
 ## Decisions for Drew

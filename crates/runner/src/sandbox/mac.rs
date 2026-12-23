@@ -5,16 +5,21 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{CheckRoom, Sandbox, real};
+use super::{CheckRoom, Sandbox, text};
 use crate::error::{Result, refused};
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
-pub(super) fn try_out(_private: &Path) -> Result<Sandbox> {
+/// The same everywhere.
+pub(super) type How = ();
+
+pub(super) fn try_out(private: &Path) -> Result<Sandbox> {
     match Path::new(SANDBOX_EXEC).is_file() {
         true => Ok(Sandbox {
             program: SANDBOX_EXEC.into(),
             notice: None,
+            private: private.into(),
+            how: (),
         }),
         false => refused("Checks cannot run: this system has no sandbox for them."),
     }
@@ -27,8 +32,7 @@ pub(super) fn command(
     args: &[String],
     _leashed: bool,
 ) -> Result<(PathBuf, Vec<String>)> {
-    let sandbox = try_out(&room.private)?;
-    Ok((sandbox.program, room.sandboxed(program, args)?))
+    Ok((room.sandbox.program.clone(), room.sandboxed(program, args)?))
 }
 
 /// The inner half finds out by itself whether it is in the sandbox.
@@ -41,11 +45,11 @@ impl CheckRoom {
         let home = env::home_dir().unwrap_or_else(|| "/Users".into());
         let mut wrapped = Vec::new();
         let mut name = |key: String, path: &Path| -> Result<()> {
-            wrapped.extend(["-D".into(), format!("{key}={}", real(path)?)]);
+            wrapped.extend(["-D".into(), format!("{key}={}", text(path)?)]);
             Ok(())
         };
         name("HOME".into(), &fs::canonicalize(home)?)?;
-        name("PRIVATE".into(), &self.private)?;
+        name("PRIVATE".into(), &self.sandbox.private)?;
         name("COPY".into(), &self.copy)?;
         name("SCRATCH".into(), &self.scratch)?;
         name("OUTPUT".into(), &self.output)?;
