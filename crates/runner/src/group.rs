@@ -82,7 +82,8 @@ impl Recorded {
 }
 
 /// Stops a group recorded before a restart, its leader too, and what an earlier try saw of it and
-/// could not stop. For an agent use [`crate::stop_guarded`]. Never signals a process it cannot recognize.
+/// could not stop. For an agent use [`crate::stop_guarded`]. Never signals a process it cannot
+/// recognize.
 pub fn stop_recorded(recorded: &Recorded, known: &[Seen], grace: Duration) -> io::Result<Stopped> {
     let state = recorded.state()?;
     let mut tree = Tree {
