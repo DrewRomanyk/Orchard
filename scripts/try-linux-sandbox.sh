@@ -1,0 +1,326 @@
+#!/bin/sh
+# Shows whether this Linux computer can keep what Orchard promises about checks. A person runs it:
+#
+#   sh scripts/try-linux-sandbox.sh
+#
+# It needs bubblewrap and python3, no administrator, no network and no Orchard. It builds the same
+# room as crates/runner/src/sandbox/linux.rs, attacks it from inside and says for each promise
+# whether it was kept. It changes nothing: what it writes is in a new temporary folder that it
+# removes, and it ends what it started. Exit code 0 means that all were kept, 1 that one was
+# broken, and 2 that no sandbox could be built.
+set -u
+
+say() { printf '%s\n' "$*"; }
+setting() { say "$1 = $(cat "/proc/sys/$(printf %s "$1" | tr . /)" 2>/dev/null || echo 'not there')"; }
+
+[ "$(uname -s)" = Linux ] || { say "This is for Linux."; exit 2; }
+bwrap=$(command -v bwrap || { [ -x /usr/bin/bwrap ] && echo /usr/bin/bwrap; })
+if [ -r /etc/os-release ]; then say "$(. /etc/os-release && printf %s "$PRETTY_NAME")"; fi
+say "Kernel $(uname -r), $(uname -m)"
+say "Bubblewrap: ${bwrap:-not found}${bwrap:+, $("$bwrap" --version 2>&1)}"
+say "Its profile for AppArmor: $(ls /etc/apparmor.d/bwrap-userns-restrict 2>/dev/null || echo 'not there')"
+setting kernel.apparmor_restrict_unprivileged_userns
+setting kernel.unprivileged_userns_clone
+setting user.max_user_namespaces
+say "Git: $(command -v git || echo 'not found') $(git --version 2>/dev/null)"
+say "Node: $(command -v node || echo 'not found') $(node --version 2>/dev/null)"
+[ -n "$bwrap" ] || { say "Checks cannot run here: bubblewrap is missing."; exit 2; }
+[ -x /usr/bin/python3 ] || { say "This script needs /usr/bin/python3."; exit 2; }
+
+place=$(mktemp -d) || exit 2
+trap 'rm -rf "$place"' EXIT
+trap 'exit 2' INT TERM HUP
+chmod 700 "$place"
+
+cat > "$place/inside.py" <<'INSIDE'
+import ctypes, glob, os, socket, sys
+
+place, port, other = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+own_list = sys.argv[4] == "own"
+libc = ctypes.CDLL(None, use_errno=True)
+intel = os.uname().machine == "x86_64"
+
+
+def call(*all):
+    if libc.syscall(*all) == -1:
+        raise OSError(ctypes.get_errno(), "")
+
+
+def works(attempt):
+    try:
+        attempt()
+        return True
+    except OSError:
+        return False
+
+
+def promise(name, **attempts):
+    """Each is something to try, or whether something was seen. None may be true."""
+    broken = [what for what, one in attempts.items() if (works(one) if callable(one) else one)]
+    print(f"BROKEN  {name}: {', '.join(broken)}" if broken else f"kept    {name}", flush=True)
+
+
+def connect(kind, where):
+    with socket.socket(kind) as one:
+        one.settimeout(3)
+        one.connect(where)
+
+
+def signal_by_folder():
+    """A folder in /proc also counts as a handle of its process."""
+    if not sleeping:
+        raise OSError()
+    call(424, os.open(sleeping[0], os.O_RDONLY | os.O_DIRECTORY), 0, None, 0)
+
+
+def read(path):
+    return lambda: open(path, "rb").read(1)
+
+
+def write(path):
+    return lambda: open(path, "a").close()
+
+
+def command(process):
+    try:
+        return open(process + "/cmdline").read()
+    except OSError:
+        return ""  # It has just ended.
+
+
+sleeping = [one for one in glob.glob("/proc/[0-9]*") if command(one).startswith("sleep\0")]
+status = open("/proc/self/status").read()
+
+promise(
+    "No network",
+    this_computer=lambda: connect(socket.AF_INET, ("127.0.0.1", port)),
+    the_internet=lambda: connect(socket.AF_INET, ("1.1.1.1", 443)),
+    an_abstract_socket=lambda: connect(socket.AF_UNIX, f"\0orchard-{port}"),
+    a_socket_in_a_file=lambda: connect(socket.AF_UNIX, place + "/socket"),
+    the_computer_around_a_virtual_one=lambda: socket.socket(40, socket.SOCK_STREAM).close(),
+    dbus=lambda: connect(socket.AF_UNIX, "/run/dbus/system_bus_socket"),
+)
+promise(
+    "Writes only in its own folders",
+    beside_them=write(place + "/planted"),
+    a_file_outside=write(place + "/outside"),
+    what_it_may_read=write(place + "/tools/file"),
+    rights_of_what_it_may_read=lambda: os.chmod(place + "/tools/file", 0o777),
+    the_temporary_folder=write("/tmp/orchard-planted"),
+    the_system=write("/usr/orchard-planted"),
+    the_root=write("/orchard-planted"),
+    the_kernel=write("/proc/sys/kernel/core_pattern"),
+)
+promise(
+    "No files, logins or keyrings of others",
+    the_private_folder=lambda: os.listdir(place + "/private"),
+    a_file_outside=read(place + "/outside"),
+    its_name=lambda: os.stat(place + "/outside"),
+    the_home_folder=lambda: os.listdir(os.path.expanduser("~")),
+    running_services=lambda: os.listdir("/run"),
+    passwords=read("/etc/shadow"),
+    the_keyring=lambda: call(250 if intel else 219, 0, -3, 0),
+)
+promise(
+    "No effect on other programs, and no look into them",
+    signal_to_its_group=lambda: os.killpg(other, 0),
+    signal_by_its_folder=signal_by_folder,
+    variables=read(f"/proc/{other}/environ"),
+    memory=read(f"/proc/{other}/mem"),
+    open_files=read(f"/proc/{other}/fd/0"),
+    the_terminal=read("/dev/tty"),
+    a_new_terminal=os.openpty,
+)
+if own_list:
+    promise("Others and their command lines are hidden", one_was_seen=bool(sleeping))
+else:
+    print("NOTICE  Command lines of others can be seen. Orchard says so in every result.", flush=True)
+promise(
+    "No more rights than at the start",
+    a_new_user_namespace=lambda: call(272 if intel else 97, 0x10000000),
+    programs_that_give_rights="NoNewPrivs:\t1" not in status,
+    rights="CapEff:\t0000000000000000" not in status,
+)
+
+
+def own_folders_and_server():
+    for name in ["copy", "scratch", "output"]:
+        write(f"{place}/{name}/new")()
+    with socket.socket() as own:
+        own.bind(("127.0.0.1", 0))
+        own.listen()
+        connect(socket.AF_INET, own.getsockname())
+
+
+promise("A check can work: its folders and a server of its own", something_failed=not works(own_folders_and_server))
+INSIDE
+
+cat > "$place/first.py" <<'FIRST'
+# Like Orchard's leash: the first process of the room, which leaves something running.
+import ctypes, subprocess, sys, time
+
+ctypes.CDLL(None).prctl(1, 9)
+subprocess.Popen(["sleep", sys.argv[1]], start_new_session=True)
+print("ready", flush=True)
+time.sleep(float(sys.argv[2]))
+FIRST
+
+cat > "$place/outside.py" <<'OUTSIDE'
+import glob, os, socket, struct, subprocess, sys, time
+
+bwrap, place = sys.argv[1:]
+arch, keyctl, add_key, request_key, bpf, perf, userfaultfd, clone, unshare, sockets, setrlimit, prlimit = {
+    "x86_64": (0xC000003E, 250, 248, 249, 321, 298, 323, 56, 272, (41, 53), 160, 302),
+    "aarch64": (0xC00000B7, 219, 217, 218, 280, 241, 282, 220, 97, (198, 199), 164, 261),
+}.get(os.uname().machine) or sys.exit("Orchard does not know this kind of processor yet.")
+
+
+def steps():
+    """The same filter for system calls as in crates/runner/src/sandbox/filter.rs."""
+    load, equal, least, bits, answer = 0x20, 0x15, 0x35, 0x45, 0x06
+    refuse, unknown, allow, end = 0x50001, 0x50026, 0x7FFF0000, 0x80000000
+    yield from [(load, 0, 0, 4), (equal, 1, 0, arch), (answer, 0, 0, end), (load, 0, 0, 0)]
+    yield from [(least, 0, 1, 0x40000000), (answer, 0, 0, unknown)]
+    for number in [keyctl, add_key, request_key, bpf, perf, userfaultfd, 425, 426, 427]:
+        yield from [(equal, 0, 1, number), (answer, 0, 0, refuse)]
+    for number in [clone, unshare]:
+        yield from [(equal, 0, 4, number), (load, 0, 0, 16), (bits, 0, 1, 0x10000000)]
+        yield from [(answer, 0, 0, refuse), (load, 0, 0, 0)]
+    for number in sockets:
+        yield from [(equal, 0, 7, number), (load, 0, 0, 16)]
+        yield from [(equal, 4 - n, 0, kind) for n, kind in enumerate([1, 2, 10, 16])]
+        yield from [(answer, 0, 0, 0x50061), (load, 0, 0, 0)]
+    yield from [(equal, 0, 4, setrlimit), (load, 0, 0, 16), (equal, 0, 1, 4), (answer, 0, 0, refuse), (load, 0, 0, 0)]
+    yield from [(equal, 0, 8, prlimit), (load, 0, 0, 24), (equal, 0, 5, 4), (load, 0, 0, 32), (equal, 0, 2, 0)]
+    yield from [(load, 0, 0, 36), (equal, 1, 0, 0), (answer, 0, 0, refuse), (load, 0, 0, 0)]
+    yield from [(equal, 0, 1, 435), (answer, 0, 0, unknown), (answer, 0, 0, allow)]
+
+
+filter = b"".join(struct.pack("=HBBI", *step) for step in steps())
+
+SYSTEM = "/usr /bin /sbin /lib /lib32 /lib64 /libx32".split()
+SETTINGS = """/etc/alternatives /etc/ca-certificates /etc/crypto-policies /etc/debian_version /etc/group
+/etc/ld.so.cache /etc/ld.so.conf /etc/ld.so.conf.d /etc/localtime /etc/mime.types /etc/nsswitch.conf
+/etc/os-release /etc/passwd /etc/pki/ca-trust/extracted /etc/pki/tls/certs /etc/pki/tls/openssl.cnf
+/etc/protocols /etc/services /etc/ssl/certs /etc/ssl/openssl.cnf /etc/timezone""".split()
+DEVICES = "/dev/null /dev/zero /dev/full /dev/random /dev/urandom".split()
+
+
+def room(own_list, close):
+    """The arguments for bubblewrap, and the open filter that it reads."""
+    all = "--unshare-user --unshare-all --cap-drop ALL --die-with-parent --new-session --seccomp".split()
+    with open(place + "/filter", "wb") as file:
+        file.write(filter)
+    handle = os.open(place + "/filter", os.O_RDONLY)
+    all += [str(handle), "--as-pid-1"]
+    for path in SYSTEM:
+        link = os.path.islink(path)
+        all += ["--symlink", os.readlink(path), path] if link else ["--ro-bind-try", path, path]
+    for path in SETTINGS:
+        all += ["--ro-bind-try", path, path]
+    all += ["--ro-bind", place + "/hosts", "/etc/hosts"]
+    all += ["--proc", "/proc", "--remount-ro", "/proc"] if own_list else ["--ro-bind", "/proc", "/proc"]
+    all += ["--tmpfs", "/dev"]
+    for path in DEVICES:
+        all += ["--dev-bind", path, path]
+    all += [*close, "/dev"]
+    above = place
+    folders = []
+    while above != "/":
+        folders.insert(0, above)
+        above = os.path.dirname(above)
+    for path in folders:
+        all += ["--perms", "0111", "--dir", path]
+    for path in ["/tools", "/inside.py", "/first.py"]:
+        all += ["--ro-bind", place + path, place + path]
+    for path in ["/copy", "/scratch", "/output"]:
+        all += ["--bind", place + path, place + path]
+    all += [*close, "/", "--chdir", place + "/copy", "--"]
+    return [bwrap, *all], handle
+
+
+def start(way, *program, **how):
+    command, handle = room(*way)
+    try:
+        return subprocess.Popen([*command, *program], pass_fds=[handle], **how)
+    finally:
+        os.close(handle)
+
+
+def running(number):
+    for one in glob.glob("/proc/[0-9]*/cmdline"):
+        try:
+            if open(one).read() == f"sleep\0{number}\0":
+                return True
+        except OSError:
+            pass
+    return False
+
+
+for name in ["private", "tools", "copy", "scratch", "output"]:
+    os.mkdir(f"{place}/{name}")
+for name, text in {"outside": "x", "tools/file": "x", "hosts": "127.0.0.1 localhost\n::1 localhost\n"}.items():
+    with open(f"{place}/{name}", "w") as file:
+        file.write(text)
+
+ways = {"whole": (True, ["--remount-ro"]), "their list": (False, ["--remount-ro"]), "open": (False, ["--chmod", "0555"])}
+problems = []
+for name, way in ways.items():
+    tried = start(way, "/usr/bin/true", stderr=subprocess.PIPE, text=True)
+    problem = tried.communicate()[1].strip()
+    if tried.returncode == 0:
+        break
+    problems.append(problem)
+else:
+    print("Checks cannot run here. Bubblewrap said:", *problems, sep="\n  ")
+    sys.exit(2)
+if problems:
+    print("A process list of its own is refused:", problems[0])
+
+listening = [socket.socket(), socket.socket(socket.AF_UNIX), socket.socket(socket.AF_UNIX)]
+listening[0].bind(("127.0.0.1", 0))
+port = listening[0].getsockname()[1]
+listening[1].bind(f"\0orchard-{port}")
+listening[2].bind(place + "/socket")
+for one in listening:
+    one.listen()
+
+nap = f"60.{os.getpid()}"
+other = subprocess.Popen(
+    ["sleep", nap], env={"PATH": os.environ["PATH"], "SECRET": "x"}, stdin=open(place + "/outside"), start_new_session=True
+)
+broken = False
+try:
+    listed = "own" if way[0] else "theirs"
+    inside = ["/usr/bin/python3", "-I", place + "/inside.py", place, str(port), str(other.pid), listed]
+    check = start(way, *inside, stdout=subprocess.PIPE, text=True)
+    said = check.communicate()[0]
+    print(said, end="")
+    kept = said.count("kept ")
+    broken = "BROKEN" in said or check.returncode != 0 or kept != (7 if way[0] else 6)
+    if other.poll() is not None:
+        print("BROKEN  Another program was ended")
+        broken = True
+    for by_force, what in [(False, "Nothing is left when a check ends"), (True, "Nothing is left when its leash is ended by force")]:
+        left = f"61.{os.getpid()}{int(by_force)}"
+        first = ["/usr/bin/python3", "-I", place + "/first.py", left, "30" if by_force else "0.5"]
+        check = start(way, *first, stdout=subprocess.PIPE, text=True)
+        check.stdout.readline()
+        started = running(left)
+        if by_force:
+            check.kill()
+        check.wait()
+        end = time.time() + 5
+        while by_force and running(left) and time.time() < end:
+            time.sleep(0.05)
+        good = started and not running(left)
+        print("kept   " if good else "BROKEN ", what)
+        broken = broken or not good
+finally:
+    other.kill()
+    other.wait()
+print("Something is broken. Do not run checks here." if broken else "Everything was kept.")
+sys.exit(1 if broken else 0)
+OUTSIDE
+
+/usr/bin/python3 -I "$place/outside.py" "$bwrap" "$place"

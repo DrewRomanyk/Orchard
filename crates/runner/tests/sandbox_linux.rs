@@ -427,3 +427,27 @@ fn which_bubblewrap() {
     let found = Sandbox::try_out(Path::new(&private)).unwrap();
     println!("made by {:?}", found.program);
 }
+
+/// What a person runs on a real computer. It must find what is broken, so it is tried without one
+/// of the protections as well.
+#[test]
+fn the_script_for_a_real_computer_tells_the_truth() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/try-linux-sandbox.sh");
+    let script = fs::read_to_string(path).unwrap();
+    let run = |script: &str| {
+        let output = Command::new("/bin/sh")
+            .args(["-c", script])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout).into_owned();
+        let error = String::from_utf8_lossy(&output.stderr);
+        (output.status.code(), said + &error)
+    };
+    let (code, said) = run(&script);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("Everything was kept"), "{said}");
+    let shared = script.replace("--unshare-all", "--unshare-pid --unshare-ipc");
+    let (code, said) = run(&shared);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("BROKEN  No network: this_computer"), "{said}");
+}

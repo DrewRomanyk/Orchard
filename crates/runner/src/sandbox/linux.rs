@@ -426,4 +426,39 @@ mod tests {
             assert!(!said.contains('\n'), "{said}");
         }
     }
+
+    /// The script that a person runs on a real computer has to try the same room.
+    #[test]
+    fn the_script_for_a_real_computer_builds_the_same_room() {
+        let script = include_str!("../../../../scripts/try-linux-sandbox.sh");
+        let words: Vec<&str> = script
+            .split(|c: char| c.is_whitespace() || c == '"')
+            .collect();
+        let same = SYSTEM.iter().chain(&SETTINGS).chain(&DEVICES).copied();
+        for word in same.chain(flags().filter(|word| *word != "9")) {
+            assert!(words.contains(&word), "{word} is missing");
+        }
+        let paths =
+            |word: &&&str| word.starts_with("/etc/") && !word.ends_with("bwrap-userns-restrict");
+        let all: BTreeSet<_> = words.iter().filter(paths).collect();
+        // Two more: the list of hosts that Orchard writes, and one that must stay closed.
+        assert_eq!(all.len(), SETTINGS.len() + 2, "{all:?}");
+        // The part that makes the filter, without the rest.
+        let from = script.find("arch, keyctl").unwrap();
+        let to = script.find("SYSTEM = ").unwrap();
+        let code = format!(
+            "import os, struct, sys\n{}print(filter.hex())",
+            &script[from..to]
+        );
+        let output = Command::new("/usr/bin/python3")
+            .args(["-I", "-c", &code])
+            .output();
+        let theirs = String::from_utf8(output.unwrap().stdout).unwrap();
+        let ours: String = filter()
+            .unwrap()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(theirs.trim(), ours);
+    }
 }
