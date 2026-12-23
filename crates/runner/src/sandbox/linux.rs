@@ -100,7 +100,7 @@ pub(super) fn try_out(private: &Path) -> Result<Sandbox> {
     let path = env::var_os("PATH").unwrap_or_default();
     let all = candidates(&path, private);
     let Some(first) = all.first() else {
-        return refused(NO_BWRAP);
+        return refused(none_found(&setting));
     };
     let mut said = None;
     for way in [Way::Whole, Way::TheirList, Way::TheirListAndOpenMemory] {
@@ -131,9 +131,12 @@ pub(super) fn try_out(private: &Path) -> Result<Sandbox> {
         }
     }
     let said = String::from_utf8_lossy(&said.unwrap_or_default()).into_owned();
-    refused(why(first, &said, &|name| {
-        fs::read_to_string(Path::new("/proc/sys").join(name)).ok()
-    }))
+    refused(why(first, &said, &setting))
+}
+
+/// One of the kernel's settings.
+fn setting(name: &str) -> Option<String> {
+    fs::read_to_string(Path::new("/proc/sys").join(name)).ok()
 }
 
 /// The bubblewrap of the system, and every other one on the owner's path that is not in danger.
@@ -172,8 +175,21 @@ const NO_BWRAP: &str = "Checks cannot run: Orchard found no bubblewrap, which ke
     your files and the network. Ask an administrator to install it. On Ubuntu and Debian: sudo \
     apt install bubblewrap. On Fedora: sudo dnf install bubblewrap.";
 
-const NO_PROFILE: &str = "An administrator has to switch on its profile once, which is for \
-    /usr/bin/bwrap only: sudo apt install bubblewrap apparmor-profiles && sudo install -m 644 \
+/// Says at once what else Ubuntu needs, so that nobody installs it only to be sent back.
+fn none_found(setting: &dyn Fn(&str) -> Option<String>) -> String {
+    match setting(APPARMOR).is_some_and(|text| text.trim() == "1") {
+        true => format!(
+            "Checks cannot run: Orchard found no bubblewrap, which keeps them away from your files \
+             and the network. {NO_PROFILE}"
+        ),
+        false => NO_BWRAP.into(),
+    }
+}
+
+const APPARMOR: &str = "kernel/apparmor_restrict_unprivileged_userns";
+
+const NO_PROFILE: &str = "An administrator has to install it and switch on its profile once, which \
+    is for /usr/bin/bwrap only: sudo apt install bubblewrap apparmor-profiles && sudo install -m 644 \
     /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/ && sudo \
     apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict";
 
@@ -194,7 +210,7 @@ fn why(bwrap: &Path, said: &str, setting: &dyn Fn(&str) -> Option<String>) -> St
             );
         }
     }
-    if is("kernel/apparmor_restrict_unprivileged_userns", "1") {
+    if is(APPARMOR, "1") {
         return format!(
             "Checks cannot run: AppArmor does not let {} build a sandbox. {NO_PROFILE}",
             bwrap.display()
@@ -485,6 +501,15 @@ mod tests {
             assert!(said.contains(step), "{settings:?}: {said}");
             assert!(!said.contains('\n'), "{said}");
         }
+    }
+
+    #[test]
+    fn a_missing_bubblewrap_names_everything_that_ubuntu_needs() {
+        let said = none_found(&|name| (name == APPARMOR).then(|| "1\n".into()));
+        for step in ["found no bubblewrap", "apparmor-profiles", "_parser -r"] {
+            assert!(said.contains(step), "{said}");
+        }
+        assert_eq!(none_found(&|_| None), NO_BWRAP);
     }
 
     /// The script that a person runs on a real computer has to try the same room.

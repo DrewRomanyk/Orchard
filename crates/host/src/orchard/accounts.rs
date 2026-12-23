@@ -1,7 +1,7 @@
 //! The tools Orchard can run work with, and what the owner is told about each.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
@@ -37,8 +37,15 @@ struct Tool {
 
 enum How {
     Installed(Arc<dyn Adapter>),
-    Missing,
-    Script { program: PathBuf, scripts: PathBuf },
+    /// Nothing with this name is in these folders.
+    Missing {
+        program: String,
+        path: String,
+    },
+    Script {
+        program: PathBuf,
+        scripts: PathBuf,
+    },
 }
 
 const CODEX: &str = "Its own copy of the project. Commands it runs have no network and cannot \
@@ -65,7 +72,10 @@ impl Tools {
             let mut folders = std::env::split_paths(path);
             match folders.any(|folder| folder.join(program).is_file()) {
                 true => How::Installed(adapter),
-                false => How::Missing,
+                false => How::Missing {
+                    program: program.into(),
+                    path: path.into(),
+                },
             }
         };
         let mut known = vec![
@@ -170,7 +180,7 @@ impl Tools {
     ) -> Option<Arc<dyn Adapter>> {
         match &self.find(id)?.how {
             How::Installed(adapter) => Some(adapter.clone()),
-            How::Missing => None,
+            How::Missing { .. } => None,
             How::Script { program, scripts } => {
                 let (task, phase) = (show::slug(task, 60), show::slug(phase, 60));
                 let answered = answer.map(|answer| show::slug(answer, 60));
@@ -253,10 +263,28 @@ impl Tool {
     fn why_not(&self) -> Option<String> {
         match &self.how {
             How::Installed(adapter) => adapter.available().why_not,
-            How::Missing => Some(format!("{} is not installed.", self.name)),
+            How::Missing { program, path } => Some(not_found(self.name, program, path)),
             How::Script { .. } => None,
         }
     }
+}
+
+/// Orchard's `PATH` can be shorter than the one in a terminal, so this names every folder.
+fn not_found(name: &str, program: &str, path: &str) -> String {
+    let mut folders: Vec<_> = std::env::split_paths(path)
+        .map(|folder| folder.display().to_string())
+        .filter(|folder| !folder.is_empty())
+        .collect();
+    let mut seen = HashSet::new();
+    folders.retain(|folder| seen.insert(folder.clone()));
+    let looked = match folders.is_empty() {
+        true => "nowhere, because its PATH is empty".into(),
+        false => format!("in {}", folders.join(", ")),
+    };
+    format!(
+        "{name} was not found. Orchard looked for `{program}` {looked}. Install it, or put its \
+         folder on the PATH that Orchard starts with. Then start Orchard again."
+    )
 }
 
 #[cfg(test)]
@@ -288,6 +316,10 @@ mod tests {
         assert!(tools.why_not("codex").unwrap().contains("still asking"));
         assert!(tools.ask());
         assert!(!tools.ask(), "a moment ago");
-        assert!(!tools.why_not("codex").unwrap().contains("still asking"));
+        let why = tools.why_not("codex").unwrap();
+        assert!(why.contains("looked for `codex` in /nowhere. "), "{why}");
+        let why = not_found("Codex", "codex", "/a:/b::/a");
+        assert!(why.contains("in /a, /b. "), "{why}");
+        assert!(not_found("Codex", "codex", "").contains("PATH is empty"));
     }
 }
