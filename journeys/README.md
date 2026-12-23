@@ -18,6 +18,7 @@ A journey is a user goal across actions and observable outcomes. Its evidence ca
 | Connect the repository I mean, and no other | [Folders that lead to another repository](right-repository.rs), before connecting and after. Same program. | `mise exec -- cargo test --locked --test right-repository` |
 | Do the same in a browser | [The main path](../web/tests/host/main-path.spec.ts) at desktop and phone size against the real Host. Needs Chrome, so it is not part of the full check. | `mise exec -- pnpm --dir web test:host` |
 | See which PRs are prerequisites | [Graph unit tests](../crates/core/src/stack.rs) for the branch and diamond cases | `mise exec -- cargo test --locked -p orchard-core stack::` |
+| Never start a step before what it waits for is there | [Rules for waits](../crates/core/src/wait.rs), [points](../crates/core/src/point.rs) and [the listed cases](../crates/core/src/cases.rs), with many random orders. Nothing is stored or offered yet. | `mise exec -- cargo test --locked -p orchard-core --lib` |
 | Keep a received message from spending my personal subscription | [Routing policy tests](../crates/core/src/lib.rs) with pre-evaluated authority inputs | `mise exec -- cargo test --locked -p orchard-core tests::` |
 
 None of these proves live provider behavior. The two about sign-in and MCP share [one stand-in](host/mod.rs) for everything behind the Host. Those with the whole program share [its driver](program/mod.rs). Keep fixture setup, actions and assertions in the executable cases. Add links here when a new journey becomes runnable.

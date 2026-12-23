@@ -15,6 +15,7 @@ Take the Orchard Project, its engineering pack Initiative and a task to decide w
 | Run (attempt) | One execution of a phase or subphase under a resolved profile | A reviewer starts, loses access, and stops. Retrying creates a second run. |
 | Recovery point | Committed work state, known effects and outstanding deliveries sufficient for a safe resume | Restore the fixture after a crash without reposting a comment |
 | Gate | Policy deciding whether an action can proceed | Hold packaging until discovery is proven |
+| Wait | One step of a task that starts only when one [point](decisions/009-waiting.md) of another task is reached | Implement waits until the installer is merged |
 
 Split off a subphase when someone needs to own, wait on or retry that work separately. Otherwise record a checkpoint. A run may produce several observations or none. A passing checkpoint alone cannot restore work or authorize an action.
 
