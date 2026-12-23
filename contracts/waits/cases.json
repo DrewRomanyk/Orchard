@@ -81,7 +81,47 @@
         { "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 },
         { "by": "flags", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 2, "fresh": false }
       ],
-      "reads": { "merged": "reached", "flag_some": "unknown", "done": "unknown" },
+      "reads": { "merged": "reached", "flag_some": "unread", "flag_everyone": "unknown", "done": "unknown" },
+      "stage": "on_its_way"
+    },
+    {
+      "name": "After a restart a merge that was seen is unread until somebody looked again",
+      "task": { "approved": true, "result": "r1" },
+      "words": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1, "fresh": false }],
+      "reads": { "accepted": "reached", "merged": "unread", "done": "unread" },
+      "stage": "done"
+    },
+    {
+      "name": "A flag that is off counts also while the repository cannot be read",
+      "task": { "approved": true, "result": "r1", "flag": "new-charts" },
+      "words": [
+        { "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1, "fresh": false },
+        { "by": "flags", "point": "flag_some", "yes": false, "result": "r1", "flag": "new-charts", "at": 2 }
+      ],
+      "reads": { "merged": "unread", "flag_some": "not_yet", "done": "not_yet" },
+      "stage": "on_its_way"
+    },
+    {
+      "name": "What the owner said is on for everyone stays so when the connector fails",
+      "task": { "approved": true, "result": "r1", "flag": "new-charts" },
+      "words": [
+        { "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1, "fresh": false },
+        { "by": "flags", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 2, "fresh": false },
+        { "by": "owner", "point": "merged", "yes": true, "result": "r1", "at": 3 },
+        { "by": "owner", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 3 },
+        { "by": "owner", "point": "flag_everyone", "yes": true, "result": "r1", "flag": "new-charts", "at": 3 }
+      ],
+      "reads": { "merged": "reached", "flag_some": "reached", "flag_everyone": "reached", "done": "reached" },
+      "stage": "done"
+    },
+    {
+      "name": "If nobody can tell which came first, the no holds",
+      "task": { "approved": true, "result": "r1" },
+      "words": [
+        { "by": "repository", "point": "merged", "yes": false, "result": "r1", "at": 2 },
+        { "by": "owner", "point": "merged", "yes": true, "result": "r1", "at": 2 }
+      ],
+      "reads": { "merged": "not_yet" },
       "stage": "on_its_way"
     },
     {
@@ -129,6 +169,123 @@
       "words": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }],
       "reads": { "accepted": "reached", "merged": "reached", "flag_everyone": "dropped", "done": "dropped" },
       "stage": "dropped"
+    },
+    {
+      "name": "Also while the repository cannot be read",
+      "task": { "approved": true, "result": "r1", "flag": "new-charts", "dropped": true },
+      "words": [
+        { "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1, "fresh": false },
+        { "by": "flags", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 2 }
+      ],
+      "reads": { "design_approved": "reached", "accepted": "reached", "merged": "unread", "flag_some": "unread", "flag_everyone": "dropped" },
+      "stage": "dropped"
+    },
+    {
+      "name": "It was accepted and dropped, and the owner had said that it is not merged",
+      "task": { "approved": true, "result": "r1", "dropped": true },
+      "words": [{ "by": "owner", "point": "merged", "yes": false, "result": "r1", "at": 1 }],
+      "reads": { "design_approved": "dropped", "accepted": "dropped", "merged": "dropped" },
+      "stage": "dropped"
+    }
+  ],
+  "numbers": [
+    {
+      "name": "The same no again keeps its number, so the owner's yes after it stands",
+      "words": [
+        { "by": "repository", "point": "merged", "yes": false, "result": "r1", "at": 2 },
+        { "by": "owner", "point": "merged", "yes": true, "result": "r1", "at": 3 }
+      ],
+      "says": { "by": "repository", "point": "merged", "yes": false, "result": "r1", "at": 4 },
+      "at": 2
+    },
+    {
+      "name": "Also after a time in which it could not be read",
+      "words": [{ "by": "flags", "point": "flag_some", "yes": false, "result": "r1", "flag": "new-charts", "at": 2, "fresh": false }],
+      "says": { "by": "flags", "point": "flag_some", "yes": false, "result": "r1", "flag": "new-charts", "at": 4 },
+      "at": 2
+    },
+    {
+      "name": "Another answer gets a new number, also if it was given once before",
+      "words": [
+        { "by": "repository", "point": "merged", "yes": false, "result": "r1", "at": 1 },
+        { "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 2 }
+      ],
+      "says": { "by": "repository", "point": "merged", "yes": false, "result": "r1", "at": 4 },
+      "at": 4
+    },
+    {
+      "name": "The same answer about another result is a new one",
+      "words": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }],
+      "says": { "by": "repository", "point": "merged", "yes": true, "result": "r2", "at": 4 },
+      "at": 4
+    },
+    {
+      "name": "The same answer about another flag is a new one",
+      "words": [{ "by": "flags", "point": "flag_some", "yes": true, "result": "r1", "flag": "old-name", "at": 1 }],
+      "says": { "by": "flags", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 4 },
+      "at": 4
+    },
+    {
+      "name": "The same answer from another source is a new one",
+      "words": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }],
+      "says": { "by": "pulls", "point": "merged", "yes": true, "result": "r1", "at": 4 },
+      "at": 4
+    },
+    {
+      "name": "The same answer about another point is a new one",
+      "words": [{ "by": "flags", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 1 }],
+      "says": { "by": "flags", "point": "flag_everyone", "yes": true, "result": "r1", "flag": "new-charts", "at": 4 },
+      "at": 4
+    },
+    {
+      "name": "The owner says yes again after a no, and that counts",
+      "words": [
+        { "by": "owner", "point": "merged", "yes": true, "result": "r1", "at": 1 },
+        { "by": "repository", "point": "merged", "yes": false, "result": "r1", "at": 2 }
+      ],
+      "says": { "by": "owner", "point": "merged", "yes": true, "result": "r1", "at": 4 },
+      "at": 4
+    }
+  ],
+  "taps": [
+    {
+      "name": "A yes sets every point before it, also what is known already",
+      "task": { "approved": true, "result": "r1", "flag": "new-charts" },
+      "words": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }],
+      "point": "flag_everyone", "yes": true,
+      "sets": ["merged", "flag_some", "flag_everyone"], "overrules": []
+    },
+    {
+      "name": "It names each no that it overrules, and no other",
+      "task": { "approved": true, "result": "r1", "flag": "new-charts" },
+      "words": [
+        { "by": "repository", "point": "merged", "yes": false, "result": "r1", "at": 1 },
+        { "by": "owner", "point": "merged", "yes": true, "result": "r1", "at": 2 },
+        { "by": "pulls", "point": "merged", "yes": false, "result": "r1", "at": 3 },
+        { "by": "flags", "point": "flag_some", "yes": false, "result": "r1", "flag": "new-charts", "at": 4, "fresh": false },
+        { "by": "flags", "point": "flag_everyone", "yes": false, "result": "r1", "flag": "new-charts", "at": 4 }
+      ],
+      "point": "flag_some", "yes": true,
+      "sets": ["merged", "flag_some"], "overrules": ["pulls: merged", "flags: flag_some"]
+    },
+    {
+      "name": "Without a flag, done is the merge",
+      "task": { "approved": true, "result": "r1" }, "words": [],
+      "point": "done", "yes": true,
+      "sets": ["merged"], "overrules": []
+    },
+    {
+      "name": "A no takes every later point with it, and overrules nothing",
+      "task": { "approved": true, "result": "r1", "flag": "new-charts" },
+      "words": [{ "by": "flags", "point": "flag_everyone", "yes": false, "result": "r1", "flag": "new-charts", "at": 1 }],
+      "point": "flag_some", "yes": false,
+      "sets": ["flag_some", "flag_everyone"], "overrules": []
+    },
+    {
+      "name": "Also a dropped task can have been merged",
+      "task": { "approved": true, "result": "r1", "dropped": true }, "words": [],
+      "point": "merged", "yes": true,
+      "sets": ["merged"], "overrules": []
     }
   ],
   "waiting": [
@@ -202,6 +359,37 @@
       "says": "Merging waits until the flag of “Draw with the new engine” is on for everyone."
     },
     {
+      "name": "Neither of two points of one task is reached, so only the later one is named",
+      "step": "merging",
+      "waits": [
+        { "on": "engine", "until": "flag_some" },
+        { "on": "engine", "step": "merging", "until": "flag_everyone" }
+      ],
+      "reads": { "engine": { "flag_some": "unknown", "flag_everyone": "unknown" } },
+      "says": "Merging waits until the flag of “Draw with the new engine” is on for everyone. Orchard cannot see whether the flag of “Draw with the new engine” is on for everyone. Say so once it is true."
+    },
+    {
+      "name": "It waits for a flag that is off",
+      "step": "Implement",
+      "waits": [{ "on": "engine", "until": "flag_some" }],
+      "reads": { "engine": { "flag_some": "not_yet" } },
+      "says": "Implement waits until the flag of “Draw with the new engine” is on for some people."
+    },
+    {
+      "name": "The other task has no flag any more",
+      "step": "Implement",
+      "waits": [{ "on": "engine", "until": "flag_some" }],
+      "reads": { "engine": { "flag_some": "no_flag" } },
+      "says": "Implement waits until the flag of “Draw with the new engine” is on for some people. “Draw with the new engine” has no flag, so that will not happen. Choose what Implement waits for instead."
+    },
+    {
+      "name": "A merge that was seen cannot be read now",
+      "step": "Implement",
+      "waits": [{ "on": "migrate" }],
+      "reads": { "migrate": { "merged": "unread" } },
+      "says": "Implement waits until “Open older data” is merged. Orchard cannot see whether “Open older data” is merged. Say so once it is true."
+    },
+    {
       "name": "A wait also counts for the steps after its own",
       "step": "Verify",
       "waits": [{ "on": "migrate" }],
@@ -213,33 +401,83 @@
     {
       "name": "A merge frees one task, and not the one that waits for more",
       "waits": { "update": [{ "on": "migrate" }], "old": [{ "on": "migrate" }, { "on": "install" }] },
-      "task": "migrate", "point": "merged", "reached": true,
+      "at": { "update": "Implement", "old": "Implement" },
+      "task": "migrate", "point": "merged", "was": "not_yet", "is": "reached",
       "says": "“Open older data” is merged. That frees Implement of “Update now”."
     },
     {
       "name": "It frees two tasks at different steps",
       "waits": { "update": [{ "on": "engine", "until": "flag_everyone" }], "old": [{ "on": "engine", "step": "merging", "until": "flag_everyone" }] },
-      "task": "engine", "point": "flag_everyone", "reached": true,
+      "at": { "update": "Implement", "old": "merging" },
+      "task": "engine", "point": "flag_everyone", "was": "not_yet", "is": "reached",
       "says": "The flag of “Draw with the new engine” is on for everyone. That frees Merging of “Remove the old charts” and Implement of “Update now”."
     },
     {
       "name": "It frees nothing",
-      "waits": {},
-      "task": "install", "point": "accepted", "reached": true,
+      "waits": {}, "at": {},
+      "task": "install", "point": "accepted", "was": "not_yet", "is": "reached",
       "says": "“One command to install” is accepted."
     },
     {
       "name": "A merge was taken back before the other task began",
-      "waits": { "update": [{ "on": "migrate" }] },
-      "task": "migrate", "point": "merged", "reached": false,
+      "waits": { "update": [{ "on": "migrate" }] }, "at": { "update": "Implement" },
+      "task": "migrate", "point": "merged", "was": "reached", "is": "not_yet",
       "says": "“Open older data” is not merged any more. Implement of “Update now” waits again."
     },
     {
       "name": "A merge was taken back while one task runs and another has not begun",
       "waits": { "update": [{ "on": "migrate" }], "old": [{ "on": "migrate" }] },
-      "begun": ["update"],
-      "task": "migrate", "point": "merged", "reached": false,
+      "at": { "update": "Implement", "old": "Implement" }, "begun": ["update"],
+      "task": "migrate", "point": "merged", "was": "reached", "is": "not_yet",
       "says": "“Open older data” is not merged any more. Implement of “Remove the old charts” waits again. Implement of “Update now” has begun and goes on."
+    },
+    {
+      "name": "Implement went ahead and was accepted, so Verify is what the merge frees",
+      "waits": { "update": [{ "on": "migrate" }] }, "at": { "update": "Verify" },
+      "task": "migrate", "point": "merged", "was": "unknown", "is": "reached",
+      "says": "“Open older data” is merged. That frees Verify of “Update now”."
+    },
+    {
+      "name": "Verify runs when the merge is taken back",
+      "waits": { "update": [{ "on": "migrate" }] }, "at": { "update": "Verify" }, "begun": ["update"],
+      "task": "migrate", "point": "merged", "was": "reached", "is": "not_yet",
+      "says": "“Open older data” is not merged any more. Verify of “Update now” has begun and goes on."
+    },
+    {
+      "name": "A task that is still designed and one that is finished are not named",
+      "waits": { "update": [{ "on": "migrate" }], "old": [{ "on": "migrate" }] }, "at": { "update": "designing" },
+      "task": "migrate", "point": "merged", "was": "not_yet", "is": "reached",
+      "says": "“Open older data” is merged."
+    },
+    {
+      "name": "A finished task does not wait again either",
+      "waits": { "old": [{ "on": "migrate" }] }, "at": {},
+      "task": "migrate", "point": "merged", "was": "reached", "is": "not_yet",
+      "says": "“Open older data” is not merged any more."
+    },
+    {
+      "name": "A source that cannot be read is no news",
+      "waits": { "update": [{ "on": "migrate" }] }, "at": { "update": "Implement" },
+      "task": "migrate", "point": "merged", "was": "reached", "is": "unread",
+      "says": null
+    },
+    {
+      "name": "It can be read again and says the same",
+      "waits": { "update": [{ "on": "migrate" }] }, "at": { "update": "Implement" },
+      "task": "migrate", "point": "merged", "was": "unread", "is": "reached",
+      "says": null
+    },
+    {
+      "name": "It can be read again and says no",
+      "waits": { "update": [{ "on": "migrate" }] }, "at": { "update": "Implement" },
+      "task": "migrate", "point": "merged", "was": "unread", "is": "not_yet",
+      "says": "“Open older data” is not merged any more. Implement of “Update now” waits again."
+    },
+    {
+      "name": "It changed between two answers that hold back just the same",
+      "waits": { "update": [{ "on": "migrate" }] }, "at": { "update": "Implement" },
+      "task": "migrate", "point": "merged", "was": "unknown", "is": "not_yet",
+      "says": null
     }
   ],
   "changes": [
@@ -321,6 +559,54 @@
       "now": [],
       "next": [],
       "leadMay": true
+    },
+    {
+      "name": "Another flag proves something else",
+      "approved": true,
+      "flag": ["new-charts", "other-charts"],
+      "now": [],
+      "next": [],
+      "leadMay": false
+    },
+    {
+      "name": "The flag stays and a wait gets stricter",
+      "approved": true,
+      "flag": ["new-charts", "new-charts"],
+      "now": [{ "on": "migrate" }],
+      "next": [{ "on": "migrate", "until": "done" }],
+      "leadMay": true
+    },
+    {
+      "name": "Before the owner approved the plan, the Lead may still rename its own flag",
+      "approved": false,
+      "flag": ["new-charts", "other-charts"],
+      "now": [],
+      "next": [],
+      "leadMay": true
+    },
+    {
+      "name": "But not rename the owner's",
+      "approved": false,
+      "flag": ["new-charts", "other-charts"], "flagByOwner": true,
+      "now": [],
+      "next": [],
+      "leadMay": false
+    },
+    {
+      "name": "And not take the owner's away",
+      "approved": false,
+      "flag": ["new-charts", null], "flagByOwner": true,
+      "now": [],
+      "next": [],
+      "leadMay": false
+    },
+    {
+      "name": "With the owner's flag kept, the Lead may rewrite its own waits",
+      "approved": false,
+      "flag": ["new-charts", "new-charts"], "flagByOwner": true,
+      "now": [{ "on": "migrate" }],
+      "next": [],
+      "leadMay": true
     }
   ],
   "circles": [
@@ -370,6 +656,10 @@
     { "name": "A worker is never stopped by a wait", "worker": "active", "held": true, "status": "working", "wentAhead": true },
     { "name": "Its result can still be looked at", "worker": "ended", "result": "proposed", "held": true, "status": "result", "wentAhead": true },
     { "name": "Going on is a start too", "worker": "ended", "held": true, "status": "waits", "wentAhead": true },
-    { "name": "What was accepted stays accepted", "worker": "ended", "result": "accepted", "held": true, "status": "done", "wentAhead": false }
+    { "name": "What was accepted stays accepted", "worker": "ended", "result": "accepted", "held": true, "status": "done", "wentAhead": false },
+    { "name": "Its design has to be read again before it starts", "worker": "never", "held": false, "readAgain": true, "status": "read_again", "wentAhead": false },
+    { "name": "Its design has to be read again before it goes on", "worker": "ended", "held": false, "readAgain": true, "status": "read_again", "wentAhead": false },
+    { "name": "A design that has to be read again stops no worker", "worker": "active", "held": false, "readAgain": true, "status": "working", "wentAhead": false },
+    { "name": "It waits, and its design has to be read again", "worker": "never", "held": true, "readAgain": true, "status": "waits", "wentAhead": false }
   ]
 }

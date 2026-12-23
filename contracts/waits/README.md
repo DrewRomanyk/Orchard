@@ -28,30 +28,34 @@ The [plan](plan.schema.json) with an [example](example.json). It is the whole li
 |---|---|
 | Stricter: everything that waited still waits as long or longer | It counts at once, and the owner sees it |
 | Looser in any part, or the flag is renamed or taken away | The old list stays in force. The owner is asked with the reason. |
-| Before the owner approved the plan for the first time | The Lead may rewrite its own waits, but not loosen one that the owner set |
+| Before the owner approved the plan for the first time | The Lead may rewrite its own waits and its own flag. It may not loosen a wait or rename or take away a flag that the owner set. |
 
 The Host refuses the whole list if a task waits for itself, a task or phase does not exist, a wait repeats what another one covers, a flag point is asked of a task without a flag, or it closes a circle. It says which, and for a circle it names every wait in it. A flag cannot be taken away while another task waits for its points.
 
 ## Who said that a point is reached
 
-Each word about a point outside Orchard is kept with its source, its time, the accepted result and, for a flag, the flag's name. A word about another result or another flag counts for nothing.
+Each word about a point outside Orchard is kept with its source, its number, the accepted result and, for a flag, the flag's name. A word about another result or another flag counts for nothing.
 
 1. Only the newest word of each source counts.
-2. A no holds, unless the owner said yes after it.
+2. A no holds, unless the owner said yes after it. If both have the same number, the no holds.
 3. A yes counts only while its source can still be read. An old no goes on counting.
-4. If nobody says yes, the point is **unknown**. A step waits for an unknown point just as for one that is not reached.
+4. If nobody says yes, the point is **unknown**. If somebody did, but cannot be read now, it is **unread**. A step waits for both just as for a point that is not reached.
+
+**The number says when the answer changed, not when it was read.** It is the place of the word in the order in which everything was said. A source that gives the same answer again keeps its number, also after a time in which it could not be read. When it was last read is kept beside it and decides nothing. Otherwise the next look at an unchanged no would undo what the owner said about it. Only the owner's words get a new number each time, because the owner speaks about what is on screen now.
+
+**The owner's yes is a yes to every point before it.** One tap is enough, and it does not depend on another source afterwards. So “on for everyone” stands when the flag connector fails later. Before the tap, the page shows every point that it sets and names each no that it overrules, with its source. The owner's no takes every later point with it.
 
 A connector adds a source and changes no rule. It reports what it saw and never that a step may start.
 
 ## What it says
 
-A step that waits says in one sentence what for, and only then what the owner can do about it. When a point is reached, the news says what that frees. When one is undone, it says what waits again and what goes on, because it has begun.
+A step that waits says in one sentence what for, and only then what the owner can do about it. If it waits for two points of one task, it names the later one. When a point is reached, the news says what that frees. When one is undone, it says what waits again and what goes on, because it has begun.
 
 > Implement waits until “One command to install” is accepted and “Open older data” is merged.
 
 > “Open older data” is merged. That frees Implement of “Update now”.
 
-A source that merely cannot be read makes no such news. The step waits and says that Orchard cannot see it.
+News is about the step that a task is at, which is the first one that is not finished. A task that is merged or dropped is at none. A source that cannot be read makes no news, and neither does one that answers again as before. The step waits and says that Orchard cannot see it.
 
 ## The taps that a page needs
 
@@ -71,8 +75,18 @@ Each carries what was on screen, as in [decision 005](../../docs/decisions/005-j
 | `POST /api/tasks/:id/drop` | `publication` `resultId` `stops` `waitedForBy` | `note` |
 | `POST /api/tasks/:id/take-up` | `publication` `resultId` `opens` | |
 
-`open` lists each open task with everything its state consists of: approval, result, the status of each phase, the worker that runs, and what is known about its merge and flag. `stops` are the workers that the tap stops, and `opens` is a completed initiative that it opens again. Approving a design also compares `waits`, because the owner approves both together. Start and Continue also compare it. What a step waits for is read again right before it starts.
+`open` lists each open task with everything its state consists of: approval, result, the status of each phase, the worker that runs, and what is known about its merge and flag, with how far the flag is on. So the page asks again if 10% became 50%. `stops` are the workers that the tap stops, and `opens` is a completed initiative that it opens again.
+
+Four taps that exist compare more:
+
+| Tap | Also compared |
+|---|---|
+| Approve a design | `waits` `flag`, because the owner approves the whole plan |
+| Start, Continue | `waits`. What the step waits for is read again right before it starts. |
+| Reopen a phase | `opens` |
+
+When the owner agrees to a looser list, all the checks above run again, also the one for circles. Another task can have got a wait since the Lead asked.
 
 ## Checks
 
-[refused.json](refused.json) lists changes that make the example invalid. [cases.json](cases.json) lists who said what, which steps wait and in which words, what the news says, which changes the Lead may make, which lists are a circle and what happens to a step that already runs. The [rules in Rust](../../crates/core/src/cases.rs) are tested against the same cases.
+[refused.json](refused.json) lists changes that make the example invalid. [cases.json](cases.json) lists who said what, which number a word gets, what the owner's tap sets, which steps wait and in which words, what the news says, which changes the Lead may make, which lists are a circle and what happens to a step that already runs. The [rules in Rust](../../crates/core/src/cases.rs) are tested against the same cases.

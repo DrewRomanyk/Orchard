@@ -166,12 +166,12 @@ class ContractTests(unittest.TestCase):
         example = load("waits", "example.json")
         plan.validate(example)
         self.assert_refused("waits", {None: (plan, example)})
-        for field in example:
-            with self.subTest(missing=field):
-                self.assertFalse(plan.is_valid({k: v for k, v in example.items() if k != field}))
+        self.assert_strict(plan, example, optional=())
         plan.validate({**example, "flag": "new-charts"})
         self.assert_longest(plan, example, "waits", 20, lambda n: [{"on": f"t{i}", "why": "w"} for i in range(n)])
         self.assert_longest(plan, example, "waits", 300, lambda n: [{"on": "t1", "why": "w" * n}])
+        for field in ("taskId", "flag"):
+            self.assert_longest(plan, example, field, 128, SIZED["ref"])
         named = {"on": "t1", "step": "phase", "why": "w"}
         self.assert_longest(plan, example, "waits", 80, lambda n: [{**named, "phase": "p" * n}])
 
@@ -189,9 +189,10 @@ class ContractTests(unittest.TestCase):
             with self.subTest(waits=waits):
                 plan.validate({"taskId": "t1", "version": 0, "flag": None, "waits": waits})
                 self.assertLessEqual({wait["on"] for wait in waits}, set(cases["titles"]))
-        for case in cases["said"]:
+        for case in cases["said"] + cases["taps"] + cases["numbers"]:
+            named = {word["point"] for word in case["words"]} | set(case.get("reads", {})) | set(case.get("sets", []))
             with self.subTest(case=case["name"]):
-                self.assertLessEqual({word["point"] for word in case["words"]} | set(case["reads"]), set(points))
+                self.assertLessEqual(named, set(points))
         self.assert_names_are_distinct(cases)
 
     def test_initiatives(self):
@@ -205,6 +206,7 @@ class ContractTests(unittest.TestCase):
         for name, (schema, example) in examples.items():
             with self.subTest(name=name):
                 schema.validate(example)
+                self.assert_strict(schema, example, optional=("wantedBy",))
         self.assert_refused("initiative", examples)
         plan, comparison = examples["plan.json"], examples["comparison.json"]
         for reached in ("no", "unsure"):
@@ -213,9 +215,19 @@ class ContractTests(unittest.TestCase):
         self.assert_longest(*plan, "name", 80, SIZED["text"])
         self.assert_longest(*plan, "goal", 1200, SIZED["text"])
         self.assert_longest(*comparison, "says", 1200, SIZED["text"])
+        self.assert_longest(*comparison, "initiativeId", 128, SIZED["ref"])
         self.assert_longest(*comparison, "results", 200, SIZED["refs"])
         self.assert_longest(*comparison, "missing", 20, SIZED["texts"])
         self.assert_names_are_distinct(load("initiative", "cases.json"))
+
+    def assert_strict(self, schema, example, optional):
+        """No field can be left out or hold something of another kind."""
+        self.assertFalse(schema.is_valid([]))
+        for field in example:
+            with self.subTest(field=field):
+                left_out = {k: v for k, v in example.items() if k != field}
+                self.assertEqual(schema.is_valid(left_out), field in optional)
+                self.assertFalse(schema.is_valid({**example, field: 1.5}))
 
     def assert_longest(self, schema, example, field, most, sized):
         for size, valid in [(most, True), (most + 1, False)]:
