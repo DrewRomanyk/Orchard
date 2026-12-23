@@ -4,6 +4,9 @@
   --line: light-dark(#cedbd4, #394940);
   --edge: light-dark(#75897f, #7d9487);
   --green: light-dark(#116645, #8ee3b3);
+  /* Done, passed or added. Stays green in every theme. */
+  --good: light-dark(#116645, #8ee3b3);
+  --good-wash: light-dark(#eef6ef, #192e26);
   --ochre: light-dark(#885218, #ffcb88);
   --red: light-dark(#9c2f24, #ffb0a3);
   --wash: light-dark(#eef6ef, #192e26);
@@ -14,6 +17,11 @@
   --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
   --serif: Georgia, "Times New Roman", serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+/* The other themes tint these screens too. theme.css has the values. */
+:root:is([data-theme="lake"], [data-theme="stone"]) {
+  --ink: var(--foreground); --sub: var(--muted-foreground); --line: var(--border); --edge: var(--input);
+  --green: var(--primary); --wash: var(--accent); --paper: var(--popover); --ground: var(--background);
 }
 
 /* What browsers do by themselves, and theme.css takes away for the components. These screens rely on it. */
@@ -65,7 +73,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 time { white-space: nowrap; }
 .plain { list-style: none; }
 .lede { color: var(--sub); font-size: 16px; max-width: 66ch; }
-.live, .ok { color: var(--green); font-weight: 650; }
+.live, .ok { color: var(--good); font-weight: 650; }
 .warn { color: var(--ochre); }
 
 /* Frame */
@@ -181,8 +189,8 @@ details > summary { cursor: pointer; padding: 10px 0; min-height: 44px; font-wei
 .trail li::before { content: ""; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--edge); }
 .trail .is-act { color: var(--ochre); }
 .trail .is-act::before { background: var(--ochre); border-color: var(--ochre); }
-.trail .is-live::before { border-color: var(--green); }
-.trail .is-done::before { background: var(--green); border-color: var(--green); }
+.trail .is-live::before { border-color: var(--good); }
+.trail .is-done::before { background: var(--good); border-color: var(--good); }
 .steps { padding-left: 20px; display: grid; gap: 8px; }
 .terms > div { padding: 8px 0; }
 
@@ -199,17 +207,17 @@ details > summary { cursor: pointer; padding: 10px 0; min-height: 44px; font-wei
 .phases > li:first-child::before { top: 22px; }
 .phases > li:last-child:not(.open)::before { bottom: auto; height: 22px; }
 .phases > li:only-child:not(.open)::before { display: none; }
-.phases > li.is-done::before { background: var(--green); }
+.phases > li.is-done::before { background: var(--good); }
 .phases > li::after { content: ""; position: absolute; left: 2px; top: 15px; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--edge); background: var(--ground); }
-.phases > li.is-done::after { background: var(--green); border-color: var(--green); }
+.phases > li.is-done::after { background: var(--good); border-color: var(--good); }
 .phases > li.is-act::after { background: var(--ochre); border-color: var(--ochre); }
-.phases > li.is-live::after { border-color: var(--green); box-shadow: 0 0 0 3px var(--wash); }
+.phases > li.is-live::after { border-color: var(--good); box-shadow: 0 0 0 3px var(--good-wash); }
 .phases h3 button { width: calc(100% + 20px); min-height: 44px; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 9px 10px; margin-left: -10px; border: 0; border-radius: 10px; background: none; text-align: left; cursor: pointer; }
 .phases h3 button:hover { background: var(--wash); }
 .phase-name { font-size: 17px; }
 .status { font-size: 14px; font-weight: 600; color: var(--sub); white-space: nowrap; }
 .is-act > h3 .status { color: var(--ochre); }
-.is-live > h3 .status, .is-done > h3 .status { color: var(--green); }
+.is-live > h3 .status, .is-done > h3 .status { color: var(--good); }
 .body { display: grid; gap: 14px; padding: 2px 0 20px; grid-template-columns: minmax(0, 1fr); }
 
 .card, .panel { display: grid; gap: 12px; padding: 16px; border-radius: 14px; background: var(--sand); grid-template-columns: minmax(0, 1fr); }
@@ -237,7 +245,7 @@ blockquote { border-left: 2px solid var(--edge); padding-left: 14px; display: gr
 .checks li { padding: 8px 0; border-top: 1px solid var(--line); }
 .checks li > b { float: right; font-size: 14px; color: var(--sub); }
 .card:not(.calm) .checks li { border-color: color-mix(in srgb, var(--ochre) 30%, transparent); }
-.checks .pass > b { color: var(--green); }
+.checks .pass > b { color: var(--good); }
 .checks .fail > b { color: var(--red); }
 
 /* Inspector */
@@ -274,8 +282,8 @@ ins, del { text-decoration: none; }
 .compared { max-width: 74ch; }
 .compared > * { display: grid; grid-template-columns: 74px minmax(0, 1fr); padding: 3px 8px; }
 .compared .tag { font-size: 12px; font-weight: 650; line-height: 22px; }
-.compared ins, .patch ins { background: var(--wash); }
-.compared ins .tag, .plus { color: var(--green); }
+.compared ins, .patch ins { background: var(--good-wash); }
+.compared ins .tag, .plus { color: var(--good); }
 .compared del, .patch del { background: var(--blush); }
 .compared del .tag, .minus { color: var(--red); }
 .compared .gap { display: block; color: var(--sub); font-size: 13px; padding: 6px 8px; border-block: 1px dashed var(--line); margin: 4px 0; }
@@ -297,7 +305,7 @@ ins, del { text-decoration: none; }
 .log b { font-weight: 600; color: var(--sub); }
 .log .ran .what, .log .edited .what { font-family: var(--mono); font-size: 13px; }
 .log .problem b { color: var(--red); }
-.log .orchard b { color: var(--green); }
+.log .orchard b { color: var(--good); }
 
 @media (max-width: 999px) {
   .task { grid-template-columns: minmax(0, 1fr); }
@@ -333,7 +341,7 @@ ins, del { text-decoration: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .phases > li.is-live::after { animation: breathe 2.4s ease-in-out infinite; }
-  @keyframes breathe { 50% { box-shadow: 0 0 0 6px var(--wash); } }
+  @keyframes breathe { 50% { box-shadow: 0 0 0 6px var(--good-wash); } }
 }
 @media (forced-colors: active) {
   .phases > li::after, .trail li::before { forced-color-adjust: none; }
