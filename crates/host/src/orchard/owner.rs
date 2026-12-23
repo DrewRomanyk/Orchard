@@ -722,6 +722,11 @@ impl OwnerDesk for Orchard {
     async fn start(&self, owner: &str, phase: &str, start: Start) -> Reply<Task> {
         let tap = tap(owner, &start.request_id);
         let (view, position) = self.phase_in_task(phase).await?;
+        // Before the base branch is read. If a merge is found that came after the page, the commit
+        // on it is an older one, and the comparison below says so.
+        if !self.store.was_made(tap).await? {
+            self.look_before_start(&view).await?;
+        }
         // The base branch is read again, because work starts at the commit beside the button.
         // That can take long, so no other tap waits for it.
         let head = if view.phases[position].base.is_none() && !self.store.was_made(tap).await? {
@@ -754,8 +759,13 @@ impl OwnerDesk for Orchard {
     }
 
     async fn resume(&self, owner: &str, phase: &str, resume: Continue) -> Reply<Task> {
-        let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &resume.request_id);
+        // This can take long, so no other tap waits for it.
+        if !self.store.was_made(tap).await? {
+            self.look_before_start(&self.phase_in_task(phase).await?.0)
+                .await?;
+        }
+        let _turn = self.owner_turn.lock().await;
         let (view, position) = self.phase_in_task(phase).await?;
         let account = if self.store.was_made(tap).await? {
             self.account(&resume.account_id).await?

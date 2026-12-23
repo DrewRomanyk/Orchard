@@ -1904,7 +1904,7 @@ fn a_waiting_task_says_what_for_in_every_place() {
     assert_eq!(task["plan"]["flag"], "update-now");
     let expected = json!([{
         "on": older, "step": "phase", "phase": "Implement", "until": "accepted",
-        "reads": "not_yet", "why": "It opens older data", "byOwner": true, "says": says,
+        "reads": "not_yet", "why": "It opens older data", "byOwner": true, "notInBase": false, "says": says,
     }]);
     assert_eq!(task["plan"]["waits"], expected);
     let implement = phase(&task, BUILD);
@@ -2209,6 +2209,7 @@ fn a_host_that_starts_trusts_no_old_reading_and_no_newer_data() {
             points: &[(Point::Merged, true)],
             on_for: None,
             proof: "main has it",
+            first: false,
         };
         assert_eq!(store.report(merged).await.unwrap(), Taken::New);
         store.close().await;

@@ -3,6 +3,7 @@ use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store, Worker,
+    board::tick,
     checks::{ProjectCheck, expect_checks, keep_accepted},
     commands::{Refusal, Tap, Tapped, Touches},
     leads::{Which, hand_up},
@@ -147,6 +148,13 @@ impl Store {
         .bind(&checks)
         .execute(&mut *tx)
         .await?;
+        // Nothing of it is accepted yet, so there is no old merge to find.
+        sqlx::query("INSERT INTO first_looks(space,project,at) VALUES (?,?,?)")
+            .bind(tap.space)
+            .bind(&id)
+            .bind(tick(&mut tx).await?)
+            .execute(&mut *tx)
+            .await?;
         tap.record(&mut tx, &what, &id, Some(&id)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(id))

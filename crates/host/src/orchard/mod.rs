@@ -11,6 +11,7 @@ mod checks;
 mod demo;
 mod fault;
 mod lead;
+mod merges;
 mod owner;
 mod places;
 mod plans;
@@ -94,6 +95,7 @@ pub struct Parts {
     checks: checks::Checks,
     trials: trials::Trials,
     heads: Mutex<HashMap<String, projects::Head>>,
+    looked: Mutex<HashMap<String, Arc<tokio::sync::Mutex<merges::Looked>>>>,
     /// Git locks a file while it makes a copy or reads a branch, and refuses a second one.
     copies: tokio::sync::Mutex<HashMap<PathBuf, orchard_runner::Project>>,
     reading_head: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -202,6 +204,7 @@ impl Orchard {
             checks: checks::Checks::default(),
             trials: trials::Trials::default(),
             heads: Mutex::default(),
+            looked: Mutex::default(),
             copies: tokio::sync::Mutex::default(),
             reading_head: Mutex::default(),
             giving: Mutex::default(),
@@ -307,12 +310,17 @@ impl Orchard {
         let mut closing = self.closing.subscribe();
         let mut round = 0_u32;
         let mut giving: Option<JoinHandle<()>> = None;
+        let mut looking: Option<JoinHandle<()>> = None;
         loop {
             self.stop_overdue_leads().await;
             if round.is_multiple_of(12) {
                 if giving.as_ref().is_none_or(JoinHandle::is_finished) {
                     let give = |orchard: Self| async move { orchard.give_all_accepted().await };
                     giving = Some(self.spawn(give));
+                }
+                if looking.as_ref().is_none_or(JoinHandle::is_finished) {
+                    let look = |orchard: Self| async move { orchard.look_everywhere().await };
+                    looking = Some(self.spawn(look));
                 }
                 if let Err(refusal) = self.settle_loose().await {
                     eprintln!(

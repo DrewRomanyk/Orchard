@@ -355,6 +355,7 @@
       "waits": [
         {
           "byOwner": true,
+          "notInBase": false,
           "on": "t-2",
           "reads": "reached",
           "step": "merging",
@@ -363,6 +364,7 @@
         },
         {
           "byOwner": true,
+          "notInBase": false,
           "on": "t-2",
           "reads": "not_yet",
           "step": "merging",
@@ -371,6 +373,7 @@
         },
         {
           "byOwner": true,
+          "notInBase": false,
           "on": "t-2",
           "reads": "unknown",
           "step": "merging",
@@ -379,6 +382,7 @@
         },
         {
           "byOwner": true,
+          "notInBase": false,
           "on": "t-2",
           "reads": "dropped",
           "step": "merging",
@@ -387,6 +391,7 @@
         },
         {
           "byOwner": true,
+          "notInBase": false,
           "on": "t-2",
           "reads": "no_flag",
           "step": "merging",
@@ -395,6 +400,7 @@
         },
         {
           "byOwner": true,
+          "notInBase": false,
           "on": "t-2",
           "reads": "not_yet",
           "step": "merging",
@@ -403,6 +409,7 @@
         },
         {
           "byOwner": true,
+          "notInBase": false,
           "on": "t-2",
           "reads": "not_yet",
           "step": "merging",
@@ -411,6 +418,7 @@
         },
         {
           "byOwner": true,
+          "notInBase": false,
           "on": "t-2",
           "reads": "not_yet",
           "step": "merging",
@@ -419,6 +427,7 @@
         },
         {
           "byOwner": true,
+          "notInBase": false,
           "on": "t-2",
           "reads": "not_yet",
           "step": "merging",
@@ -427,6 +436,7 @@
         },
         {
           "byOwner": true,
+          "notInBase": false,
           "on": "t-2",
           "reads": "not_yet",
           "step": "merging",
@@ -435,6 +445,7 @@
         },
         {
           "byOwner": true,
+          "notInBase": false,
           "on": "t-2",
           "reads": "not_yet",
           "step": "merging",
@@ -443,6 +454,7 @@
         },
         {
           "byOwner": true,
+          "notInBase": false,
           "on": "t-2",
           "phase": "Build",
           "reads": "not_yet",
@@ -453,6 +465,7 @@
         },
         {
           "byOwner": true,
+          "notInBase": false,
           "on": "t-2",
           "phase": "Build",
           "reads": "not_yet",
@@ -463,6 +476,7 @@
         },
         {
           "byOwner": true,
+          "notInBase": false,
           "on": "t-2",
           "phase": "Build",
           "reads": "not_yet",
