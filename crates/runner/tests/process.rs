@@ -154,7 +154,9 @@ fn alive(command: &str) -> bool {
 fn started(pid: u32) -> String {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
     let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
-    let ticks = stat.split_whitespace().nth(21).unwrap();
+    // The name in brackets can hold spaces.
+    let (_, facts) = stat.rsplit_once(')').unwrap();
+    let ticks = facts.split_whitespace().nth(19).unwrap();
     format!("{ticks} {}", boot.trim())
 }
 
@@ -277,9 +279,10 @@ fn an_agent_and_everything_below_it_has_limits() {
     let (adapter, mut launch) = stage.prepare("");
     launch.program = "/bin/sh".into();
     // The shell of Debian and Ubuntu calls the number of processes `-p`.
-    let script = "most() { ulimit $1 -u 2>/dev/null || ulimit $1 -p; }
-        (ulimit -S -f; ulimit -H -f; most -S; most -H) > seen
-        sh -c 'ulimit -f' >> seen
+    let script = "ulimit -u > /dev/null 2>&1 && most=-u || most=-p
+        all() { ulimit -S -f; ulimit -H -f; ulimit -S $most; ulimit -H $most; }
+        all > seen
+        sh -c \"ulimit -f; ulimit $most\" >> seen
         ulimit -f unlimited && echo x > raised";
     launch.args = vec!["-c".into(), script.into()];
     let waiting = Waiting::start(&guard()).unwrap();
@@ -287,14 +290,71 @@ fn an_agent_and_everything_below_it_has_limits() {
     rest(&events);
     let seen = fs::read_to_string(stage.path("work/seen")).unwrap();
     let limits: Vec<u64> = seen.lines().map(|l| l.parse().unwrap()).collect();
-    let [file, file_for_good, processes, processes_for_good, below] = limits[..] else {
-        panic!("{seen}")
-    };
-    assert_eq!(file * 512, 8 << 30);
-    assert_eq!((file_for_good, below), (file, file));
-    assert!(processes < 10_000);
-    assert_eq!(processes_for_good, processes);
+    let [file, processes] = [limits[0], limits[2]];
+    assert_eq!(
+        limits,
+        [file, file, processes, processes, file, processes],
+        "soft and hard, then below"
+    );
+    // The old bash of macOS counts in larger blocks than other shells.
+    let block = if cfg!(target_os = "macos") { 1024 } else { 512 };
+    assert_eq!(file * block, 8 << 30);
+    // One in a shell where the letter means something else is a small number.
+    assert!((1_000..20_000).contains(&processes), "{processes}");
     assert!(!stage.path("work/raised").exists());
+}
+
+/// Starts a guard that already has the owner's own limits, and returns what its agent says about
+/// the largest file, or how the run ended.
+fn with_own_limits(stage: &Stage, limits: &str) -> (String, Ended) {
+    let (adapter, mut launch) = stage.prepare("");
+    launch.program = "/bin/sh".into();
+    let done = r#"echo '{"kind":"finished","text":""}'"#;
+    let script = format!("(ulimit -S -f; ulimit -H -f) > seen; {done}");
+    launch.args = vec!["-c".into(), script];
+    let start = GuardCommand {
+        program: "/bin/sh".into(),
+        args: vec![
+            "-c".into(),
+            format!("{limits} && exec \"$0\""),
+            guard().program.to_str().unwrap().into(),
+        ],
+    };
+    let waiting = Waiting::start(&start).unwrap();
+    let (_run, events) = waiting.go(&launch, adapter.reader()).unwrap();
+    let (_, ended) = rest(&events);
+    let seen = fs::read_to_string(stage.path("work/seen")).unwrap_or_default();
+    (seen, ended)
+}
+
+#[test]
+fn an_own_limit_is_never_loosened() {
+    for own in ["ulimit -f 5000", "ulimit -S -f 5000"] {
+        let stage = Stage::new();
+        let (seen, ended) = with_own_limits(&stage, own);
+        assert_eq!(ended.ending, Ending::Finished, "{own}");
+        assert_eq!(seen, "5000\n5000\n", "{own}");
+    }
+}
+
+#[test]
+fn too_few_processes_for_an_agent_are_told_plainly() {
+    // Enough for the guard itself, and far too few for an agent.
+    let id = String::from_utf8(Command::new("id").arg("-u").output().unwrap().stdout).unwrap();
+    // Linux counts every thread.
+    let all = if cfg!(target_os = "linux") {
+        "-AL"
+    } else {
+        "-A"
+    };
+    let list = Command::new("/bin/ps").args([all, "-o", "ruid="]).output();
+    let list = String::from_utf8(list.unwrap().stdout).unwrap();
+    let running = list.lines().filter(|user| user.trim() == id.trim()).count();
+    let most = running + 150;
+    let own = format!("{{ ulimit -S -u {most} 2>/dev/null || ulimit -S -p {most}; }}");
+    let (_, ended) = with_own_limits(&Stage::new(), &own);
+    let ending = format!("{:?}", ended.ending);
+    assert!(ending.contains("too few processes are left"), "{ending}");
 }
 
 #[test]
