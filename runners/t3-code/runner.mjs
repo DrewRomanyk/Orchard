@@ -229,13 +229,20 @@ class Runner {
       });
     } catch (error) {
       if (error instanceof SignedOut) throw error;
-      // Refused means that nothing happened, so it has to be seen.
-      if (!(error instanceof Declined) || (await this.see(t3, notes))?.runs.length) {
-        throw new Away(`The start got no clear answer. ${cut(error.message, 900) ?? ""}`);
-      }
-      throw error;
+      if (error instanceof Declined && await this.neverRan(t3, notes)) throw error;
+      throw new Away(`The start got no clear answer. ${cut(error.message, 900) ?? ""}`);
     }
     return { is: "started" };
+  }
+
+  /** Only a thread that is there and has no run proves it. A look that fails proves nothing. */
+  async neverRan(t3, notes) {
+    try {
+      const now = await this.see(t3, notes);
+      return Boolean(now) && !now.last;
+    } catch {
+      return false;
+    }
   }
 
   // Watching.

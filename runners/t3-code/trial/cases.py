@@ -392,6 +392,17 @@ class Cases(unittest.TestCase):
             seen.add(went)
         self.assertEqual(seen, {True, False})
 
+    def test_a_refused_start_that_nobody_could_check_is_not_refused(self):
+        for look in ("signed out", "refused", "gone"):
+            with self.subTest(look=look):
+                run = self.run_of("works")
+                run.prepare()
+                (run.bench.folder / "lie").write_text(look)
+                self.assertEqual(run.ask("go")["is"], "unknown")
+                self.assertEqual((run.bench.starts(), run.bench.running()), (1, 1))
+                (run.bench.folder / "lie").unlink()
+                run.end()
+
     def test_notes_that_are_missing_or_torn_prove_nothing(self):
         for harm in ("missing", "torn"):
             with self.subTest(harm=harm):
