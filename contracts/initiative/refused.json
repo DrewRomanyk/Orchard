@@ -11,9 +11,12 @@
   { "file": "plan.json", "why": "An initiative has a name", "change": { "name": " " } },
   { "file": "comparison.json", "why": "An address is no initiative", "change": { "initiativeId": "https://example.org/i1" } },
   { "file": "comparison.json", "why": "The version starts at 1", "change": { "version": 0 } },
+  { "file": "comparison.json", "why": "The version is a number that every program can hold", "change": { "version": 9007199254740992 } },
   { "file": "comparison.json", "why": "The answer is one of three", "change": { "reached": "almost" } },
   { "file": "comparison.json", "why": "A result is named by its ID", "change": { "results": ["the table"] } },
+  { "file": "comparison.json", "why": "The ID of a result is a text", "change": { "results": [1] } },
   { "file": "comparison.json", "why": "A result is named once", "change": { "results": ["r12", "r12"] } },
   { "file": "comparison.json", "why": "What is missing is said", "change": { "missing": [" "] } },
+  { "file": "comparison.json", "why": "What is missing is a text", "change": { "missing": [1] } },
   { "file": "comparison.json", "why": "What is missing is said once", "change": { "missing": ["Paper", "Paper"] } }
 ]
