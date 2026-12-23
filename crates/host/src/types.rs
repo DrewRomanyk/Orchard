@@ -681,6 +681,8 @@ sent! {
         starts: Starts,
         ;
         why: String,
+        /// True while the tool has not said anything definite yet. Until then nothing is known about it.
+        asking: bool,
         /// Present if the tool was slow or failed when Orchard asked it again. `available` is then
         /// from an older answer, and a start asks the tool once more.
         kept: KeptAnswer,
@@ -971,13 +973,23 @@ received! {
     }
 
     /// Phases without a worker so far, and the account that they start on.
-    struct ByItself { account_id: Id, phase_ids: Vec<Id>, }
+    struct ByItself {
+        account_id: Id,
+        phase_ids: Vec<Id>,
+        /// What was on screen about it before.
+        before: StartsShown,
+    }
+
+    /// `number` and `holds` of `Task.startsItself` on screen, or 0 and false if it had none.
+    struct StartsShown { number: i64, holds: bool, }
 
     /// The same for a design that is approved already. It takes the place of an earlier one.
     struct StartByItself {
         request_id: RequestId,
         account_id: Id,
         phase_ids: Vec<Id>,
+        /// What was on screen about it before.
+        before: StartsShown,
         publication: i64,
         /// The newest revision on screen.
         newest: i64,

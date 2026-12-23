@@ -25,6 +25,8 @@ export type Account = {
    */
   starts: Starts,
   why?: string,
+  /** True while the tool has not said anything definite yet. Until then nothing is known about it. */
+  asking?: boolean,
   /**
    * Present if the tool was slow or failed when Orchard asked it again. `available` is then
    * from an older answer, and a start asks the tool once more.
@@ -159,6 +161,8 @@ export type Bundles = {
 export type ByItself = {
   accountId: string,
   phaseIds: Array<string>,
+  /** What was on screen about it before. */
+  before: StartsShown,
 };
 
 /** All of it replaces what was there. */
@@ -1080,6 +1084,8 @@ export type StartByItself = {
   requestId: string,
   accountId: string,
   phaseIds: Array<string>,
+  /** What was on screen about it before. */
+  before: StartsShown,
   publication: number,
   /** The newest revision on screen. */
   newest: number,
@@ -1107,6 +1113,12 @@ export type StartsItself = {
   says: string,
   /** It should have started and could not, in a sentence. Orchard tries again. */
   stuck?: string,
+};
+
+/** `number` and `holds` of `Task.startsItself` on screen, or 0 and false if it had none. */
+export type StartsShown = {
+  number: number,
+  holds: boolean,
 };
 
 /** What of a task waits. `merging` can wait only in words, because the owner merges. */

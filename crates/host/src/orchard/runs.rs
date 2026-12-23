@@ -245,6 +245,7 @@ impl Orchard {
         told: &mut watch::Receiver<Option<Why>>,
     ) -> Reply<Option<(Ended, Recorded)>> {
         let stopped = |told: &watch::Receiver<Option<Why>>| told.borrow().is_some();
+        let who = self.tools.who(account);
         let standing = self.standing(worker).await?;
         let (task, phase, answer) = self.names(&standing, worker).await?;
         let adapter = (self.tools).adapter(account, &task, &phase, answer.as_deref());
@@ -297,10 +298,26 @@ impl Orchard {
             return Ok(None);
         }
         fault::point("process recorded");
+        // Preparing can take minutes, and the owner may be signed in another way by now.
+        tokio::select! {
+            same = self.is_still_signed_in(account, who) => same?,
+            _ = told.wait_for(Option::is_some) => return Ok(None),
+        }
         let (run, events) = runner(move || waiting.go(&launch, reader)).await?;
         fault::point("agent runs");
         let ended = self.watch(worker, kind, run, events, told).await?;
         Ok(Some((ended, recorded)))
+    }
+
+    /// Whether the tool can still be used, by whoever was signed in when this started.
+    async fn is_still_signed_in(&self, account: &str, who: Option<String>) -> Reply<()> {
+        self.ask_right_now(account).await?;
+        let name = self.usable(account).await?.name;
+        if self.tools.who(account) == who {
+            return Ok(());
+        }
+        let why = format!("Somebody else is signed in to {name} now.");
+        Err(Refusal::new(Problem::Blocked, why))
     }
 
     /// Everything a worker gets: its folder with the last save, a scratch folder, and where

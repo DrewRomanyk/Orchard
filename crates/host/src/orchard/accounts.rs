@@ -12,6 +12,7 @@ use orchard_runner::{Adapter, Antigravity, Claude, Codex, StandIn, WhyNot};
 use orchard_store::{AccountView, Reach};
 
 use super::{fault, sentence, show};
+use crate::secret::hash;
 use crate::types::{Account, AccountKind, KeptAnswer, Starts, UsageLimit};
 
 /// Tools change rarely, and asking one takes up to half a minute.
@@ -39,7 +40,8 @@ pub enum Ask {
     Often,
     /// If it said nothing definite the last time, and it is time to ask again.
     Due,
-    /// In any case. If somebody else is asking it already, that answer will do.
+    /// In any case. If somebody else is asking it already, that answer can be from before the owner
+    /// signed in another way. So it is asked again after that one.
     Now,
 }
 
@@ -50,6 +52,7 @@ struct Known {
     definite: Option<Definite>,
     /// The tool was asked again since then, and was only slow or failed.
     miss: Option<Miss>,
+    /// When the last question began. The tool can have looked at any time since.
     asked: Option<Instant>,
 }
 
@@ -58,6 +61,8 @@ struct Definite {
     /// `None` if it can be used.
     why_not: Option<String>,
     at: String,
+    /// Who is signed in, as a hash. `None` if the tool does not say.
+    who: Option<String>,
 }
 
 #[derive(Clone)]
@@ -177,6 +182,13 @@ impl Tools {
         known.map(|tool| tool.id).collect()
     }
 
+    /// Whether this tool has said nothing definite yet, so nobody knows whether it can be used.
+    fn asking(&self, id: &str) -> bool {
+        self.find(id).is_some_and(|tool| {
+            !matches!(tool.how, How::Script { .. }) && lock(&tool.answer).definite.is_none()
+        })
+    }
+
     /// Asks one tool about itself. Makes no model call. Returns whether the page has to hear about
     /// the answer. `at` is this moment. Blocks.
     pub fn ask(&self, id: &str, when: Ask, at: &str) -> bool {
@@ -202,6 +214,15 @@ impl Tools {
             Some(format!("{why}. That can pass, so try again."))
         });
         missed.or_else(|| self.why_not(id))
+    }
+
+    /// Who is signed in, as a hash. `None` if the tool does not say. The stand-in is always itself.
+    pub fn who(&self, id: &str) -> Option<String> {
+        let tool = self.find(id)?;
+        if matches!(tool.how, How::Script { .. }) {
+            return Some(STAND_IN.into());
+        }
+        lock(&tool.answer).definite.as_ref()?.who.clone()
     }
 
     /// Whether the tool said something definite a moment ago, or never has to be asked.
@@ -332,6 +353,7 @@ impl Tools {
                 Starts::Ask
             },
             why,
+            asking: self.asking(&account.id).then_some(true),
             kept: tool.and_then(|tool| lock(&tool.answer).kept()),
             limit: limit.map(|limit| UsageLimit {
                 until: limit.until.clone(),
@@ -345,10 +367,16 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// What a tool said just now.
+struct Found {
+    why_not: Option<WhyNot>,
+    who: Option<String>,
+}
+
 impl Known {
-    fn after(self, found: Option<WhyNot>, at: &str) -> Self {
-        let asked = Some(Instant::now());
-        match found {
+    fn after(self, found: Found, asked: Instant, at: &str) -> Self {
+        let asked = Some(asked);
+        match found.why_not {
             Some(why) if why.passing => Self {
                 definite: self.definite.filter(|known| known.why_not.is_none()),
                 miss: Some(Miss {
@@ -361,6 +389,7 @@ impl Known {
                 definite: Some(Definite {
                     why_not: why_not.map(|why| sentence(&why.text)),
                     at: at.into(),
+                    who: found.who,
                 }),
                 miss: None,
                 asked,
@@ -436,8 +465,14 @@ impl Tool {
         if !self.is_asked(when, Some(called)) {
             return false;
         }
-        let found = match &self.how {
-            How::Installed(adapter) => adapter.available().why_not,
+        let began = Instant::now();
+        let mut who = None;
+        let why_not = match &self.how {
+            How::Installed(adapter) => {
+                let found = adapter.available();
+                who = found.who.map(|who| hash(&who));
+                found.why_not
+            }
             How::Missing { program, path } => Some(WhyNot {
                 text: not_found(self.name, program, path),
                 passing: false,
@@ -446,7 +481,7 @@ impl Tool {
         };
         let mut known = lock(&self.answer);
         let was = known.shown();
-        *known = std::mem::take(&mut *known).after(found, at);
+        *known = std::mem::take(&mut *known).after(Found { why_not, who }, began, at);
         known.shown() != was
     }
 }
@@ -539,8 +574,10 @@ mod tests {
     fn a_tool_that_is_missing_says_so_once_it_was_asked() {
         let tools = Tools::new("/nowhere", None);
         assert!(tools.why_not("codex").unwrap().contains("still asking"));
+        assert!(tools.asking("codex") && !tools.asking("nobody"));
         assert!(tools.ask("codex", Ask::Often, AT));
         assert!(!tools.ask("codex", Ask::Often, AT), "a moment ago");
+        assert!(!tools.asking("codex"));
         let why = tools.why_not("codex").unwrap();
         assert!(why.contains("looked for `codex` in /nowhere. "), "{why}");
         let why = not_found("Codex", "codex", "/a:/b::/a");
@@ -571,6 +608,7 @@ mod tests {
             orchard_runner::Availability {
                 version: None,
                 why_not: lock(&self.says).clone(),
+                who: None,
             }
         }
         fn prepare(
@@ -614,6 +652,7 @@ mod tests {
         assert_eq!(tools.why_not("codex"), None);
         let kept = lock(&tools.known[0].answer).kept().unwrap();
         assert_eq!((&*kept.at, &*kept.why), (AT, "It is slow."));
+        assert!(!tools.asking("codex"), "the good answer still counts");
         let start = tools.why_not_start("codex").unwrap();
         assert_eq!(start, "It is slow. That can pass, so try again.");
         assert!(!tools.ask("codex", Ask::Now, "later"), "the page knows it");
@@ -626,6 +665,7 @@ mod tests {
         assert!(tools.ask("codex", Ask::Now, "later"));
         let why = "It is slow. Orchard asks again by itself.";
         assert_eq!(tools.why_not("codex").unwrap(), why);
+        assert!(tools.asking("codex"), "nothing definite counts now");
         *lock(&tool.says) = None;
         assert!(tools.ask("codex", Ask::Now, "later"));
         assert_eq!(tools.why_not_start("codex"), None);
@@ -667,10 +707,29 @@ mod tests {
                 scope.spawn(move || tools.ask("codex", when, AT));
             }
         });
-        // All of them came before the first answer, so that one did for everybody.
-        assert_eq!(lock(&tool.asked).0, 1);
+        // Those that came after the first question began share the second one.
+        let times = lock(&tool.asked).0;
+        assert!((1..=2).contains(&times), "{times}");
         tools.ask("codex", Ask::Now, AT);
-        assert_eq!(lock(&tool.asked).0, 2);
+        assert_eq!(lock(&tool.asked).0, times + 1);
+    }
+
+    /// The tool looks, then the owner signs in another way, and only then does the tool answer.
+    #[test]
+    fn an_answer_to_a_question_from_before_is_not_enough() {
+        let (tools, tool) = told();
+        *lock(&tool.takes) = Duration::from_millis(400);
+        std::thread::scope(|scope| {
+            scope.spawn(|| tools.ask("codex", Ask::Often, AT));
+            while lock(&tool.asked).0 == 0 {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let wanted = Instant::now();
+            assert!(!tools.ask("codex", Ask::Often, AT), "somebody asks already");
+            tools.ask("codex", Ask::Now, AT);
+            assert_eq!(lock(&tool.asked).0, 2);
+            assert_eq!(tools.why_still_unsure("codex", wanted), None);
+        });
     }
 
     /// An Orchard with that one tool. Pages can listen to it.

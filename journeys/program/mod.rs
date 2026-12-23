@@ -264,16 +264,24 @@ impl Drop for Orchard {
 
 /// A made-up `codex` that is signed in, and what changes how it answers.
 pub fn made_up_codex(place: &Place) -> impl Fn(&str) + use<> {
-    let tools = place.path("tools");
-    fs::create_dir(&tools).unwrap();
-    let codex = tools.join("codex");
-    let script = "#!/bin/sh\n[ \"$*\" = --version ] && exec echo codex 1.2.3\n\
-                  . \"$(dirname \"$0\")/says\"\n";
-    fs::write(&codex, script).unwrap();
-    fs::set_permissions(&codex, fs::Permissions::from_mode(0o755)).unwrap();
-    let says = move |line: &str| fs::write(tools.join("says"), line).unwrap();
+    let says = made_up(place, "codex");
     says("echo Logged in using ChatGPT");
     says
+}
+
+/// A made-up tool that tells its version, and what changes how it answers everything else.
+pub fn made_up(place: &Place, name: &str) -> impl Fn(&str) + use<> {
+    let tools = place.path("tools");
+    fs::create_dir_all(&tools).unwrap();
+    let tool = tools.join(name);
+    let script = format!(
+        "#!/bin/sh\n[ \"$*\" = --version ] && exec echo {name} 1.2.3\n\
+         . \"$(dirname \"$0\")/{name}-says\"\n"
+    );
+    fs::write(&tool, script).unwrap();
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    let line = tools.join(format!("{name}-says"));
+    move |says: &str| fs::write(&line, says).unwrap()
 }
 
 pub fn new_id() -> String {

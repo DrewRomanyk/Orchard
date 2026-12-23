@@ -5,7 +5,7 @@ use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store, Worker,
-    beforehand::{ByItself, add, told},
+    beforehand::{ByItself, add, is_as_shown, told},
     board::{New, settle},
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
@@ -242,7 +242,12 @@ impl Store {
         .fetch_all(&mut *tx)
         .await?;
         let undecided: BTreeSet<_> = undecided.iter().map(String::as_str).collect();
-        if (newest, latest, plan) != (shown.newest, shown.publication, shown.plan)
+        let same = match shown.starts {
+            Some(starts) => is_as_shown(&mut tx, space, task, starts).await?,
+            None => true,
+        };
+        if !same
+            || (newest, latest, plan) != (shown.newest, shown.publication, shown.plan)
             || (open, working, undecided) != (closes, stops, outdates)
         {
             return Ok(Refusal::Outdated.into());

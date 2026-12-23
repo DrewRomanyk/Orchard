@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import type { Host, Loaded, Read } from "../api/host.ts";
 import type { Command } from "../api/types.ts";
+import { parse } from "./route.ts";
 import { FRAME, Troubles } from "./trouble.ts";
 
 export const HostContext = createContext<Host | undefined>(undefined);
@@ -126,6 +127,7 @@ export function useChange(near = FRAME, keep = false): Change {
     const draft = then.sent === undefined ? undefined : host.draft(then.sent);
     const outcome = await host.change(path, body, then.shows);
     const stayed = location.hash === from;
+    const samePage = parse(location.hash).path.join("/") === parse(from).path.join("/");
     if (mounted.current) setBusy(false);
     if (outcome.kind === "done") {
       say(then.say);
@@ -138,7 +140,7 @@ export function useChange(near = FRAME, keep = false): Change {
       : outcome.kind === "unknown" ? "Orchard did not answer, so it is not known whether this happened. Look at the page once it is back. " +
         "Doing the same thing again here is safe and will not happen twice."
       : undefined;
-    if (text) troubles.set(stayed ? { text, places: [place, near], focus: true } : { text: `About the page you left: ${text}`, places: [], focus: false });
+    if (text) troubles.set(stayed ? { text, places: [place, near], focus: true } : { text: samePage ? text : `About the page you left: ${text}`, places: [], focus: false });
   };
   return { busy, place, send };
 }

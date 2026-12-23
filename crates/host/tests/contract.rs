@@ -154,6 +154,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     accounts.extend(all(Budget::ALL, |b| {
         account(codex, b, Starts::Balanced, false)
     }));
+    accounts.push(Account {
+        asking: Some(true),
+        limit: None,
+        why: Some("Orchard is still asking this tool whether it is ready.".into()),
+        ..account(codex, Budget::Left, Starts::Ask, false)
+    });
     add("Account", accounts.iter().map(json).collect());
     add("KeptAnswer", vec![json(&kept_answer())]);
     add(
@@ -359,6 +365,7 @@ fn the_host_reads_what_the_client_sends() {
             "SayPoint" => reads::<SayPoint>(name, &body, required),
             "DropTask" => reads::<DropTask>(name, &body, required),
             "ByItself" => reads::<ByItself>(name, &body, required),
+            "StartsShown" => reads::<StartsShown>(name, &body, required),
             "StartByItself" => reads::<StartByItself>(name, &body, required),
             "AskFirst" => reads::<AskFirst>(name, &body, required),
             "TakeUpTask" => reads::<TakeUpTask>(name, &body, required),

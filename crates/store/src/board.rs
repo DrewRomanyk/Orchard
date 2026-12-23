@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use orchard_core::{
+    beforehand::Ended,
     point::{self, News, Point, Reading, Source, Stage, Word},
     wait::{self, Affected, Flag, Listed, Step, Wait, holding, in_vain, sentence, turned},
 };
@@ -626,10 +627,16 @@ impl<'a> Look<'a> {
         let position = one.phases.first()?.1;
         let place = position as usize - 1;
         let says = match one.ended {
-            Some(why) => format!(
-                "It does not start by itself any more, because {}.",
-                why.words()
-            ),
+            Some(why) => {
+                let mut says = format!(
+                    "It does not start by itself any more, because {}.",
+                    why.words()
+                );
+                if let (Ended::TakenBack, Some(phase)) = (why, &one.working) {
+                    says += &format!(" {phase} has already started. Stop it there.");
+                }
+                says
+            }
             None => {
                 let list = known.list();
                 let reads = |on: &String, point| self.reads(on, point);
@@ -642,7 +649,14 @@ impl<'a> Look<'a> {
                 let step = steps.next()?;
                 let later: Vec<_> = steps.collect();
                 let title = |id: &String| self.title(id);
-                let says = wait::starts(step, &one.name, before, &holding, &later, title);
+                let mut says = wait::starts(step, &one.name, before, &holding, &later, title);
+                if one.signed_in.is_none() {
+                    says += &format!(
+                        " Orchard cannot tell who is signed in to {}, so it runs as whoever that \
+                         is then.",
+                        one.name
+                    );
+                }
                 match one.may_spend {
                     true => says,
                     false => format!(

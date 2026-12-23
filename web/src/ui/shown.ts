@@ -1,7 +1,10 @@
 import { useCallback, useState } from "react";
 
-/** How to name each fact when it changes, or how to say what it was and what it is now. */
-export type Names<T> = { [K in keyof T]-?: string | ((was: T[K], now: T[K]) => string) };
+/**
+ * How to name each fact when it changes, or how to say what it was and what it is now. It says nothing
+ * about a change that the owner was waiting for and that takes nothing from what they read.
+ */
+export type Names<T> = { [K in keyof T]-?: string | ((was: T[K], now: T[K]) => string | undefined) };
 
 /** What the owner is deciding about, frozen as they read it. */
 export interface Shown<T> {
@@ -30,22 +33,21 @@ export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.strin
  * button stops working until the owner says they read the change, however the tap was made and
  * wherever it was at that moment. A change that is undone still counts as one.
  *
- * `quiet` names the only exception: a change that the owner was waiting for and that takes nothing
- * from what they read. It is then what they read.
+ * The only exception is a change that `names` says nothing about. It is then what they read.
  */
-export function useShown<T extends object>(now: T | undefined, names: Names<T>, quiet?: (was: T, now: T) => boolean): Shown<T> {
+export function useShown<T extends object>(now: T | undefined, names: Names<T>): Shown<T> {
   const [held, hold] = useState<Held<T>>();
   let next = held;
   if (now && !held) next = { facts: now, latest: now, changed: [], round: 0 };
-  else if (now && held && !held.changed.length && !same(held.latest, now) && quiet?.(held.facts, now)) next = { ...held, facts: now, latest: now };
   else if (now && held && !same(held.latest, now)) {
     const changed = (Object.keys(names) as (keyof T)[])
       .filter((key) => !same(held.facts[key], now[key]))
-      .map((key) => {
+      .flatMap((key) => {
         const name = names[key];
-        return typeof name === "string" ? name : name(held.facts[key], now[key]);
+        return (typeof name === "string" ? name : name(held.facts[key], now[key])) ?? [];
       });
-    next = { ...held, latest: now, changed: changed.length ? changed : held.changed, round: held.round + 1 };
+    if (!changed.length && !held.changed.length && !same(held.facts, now)) next = { ...held, facts: now, latest: now };
+    else next = { ...held, latest: now, changed: changed.length ? changed : held.changed, round: held.round + 1 };
   }
   if (next !== held) hold(next);
   const read = useCallback((round: number) => {
