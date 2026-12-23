@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { NewProject, Project, TaskSummary } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
-import { Act, Facts, Field, Title, Unsure, Wait, When } from "../ui/parts.tsx";
+import { Act, Facts, Field, Missing, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useConfirmed, useNothingShown, useShown } from "../ui/shown.ts";
 import { type Change, useChange, useDemo, useDraft, useRead, useUnsure } from "../ui/use.ts";
@@ -40,10 +40,10 @@ export function ProjectPage({ id }: { id: string }) {
   const projects = useRead(paths.read.projects);
   const tasks = useRead(paths.read.tasks(id));
   return (
-    <Wait of={projects} what="the project">
+    <WaitPage of={projects} name="project">
       {(all) => {
         const project = all.find((p) => p.id === id);
-        if (!project) return <div className="page"><Title name="Not found">This project does not exist</Title></div>;
+        if (!project) return <Missing title="This project does not exist" />;
         return (
           <div className="page">
             <p className="crumb"><a href={href(["projects"])}>Projects</a></p>
@@ -77,7 +77,7 @@ export function ProjectPage({ id }: { id: string }) {
           </div>
         );
       }}
-    </Wait>
+    </WaitPage>
   );
 }
 
