@@ -24,7 +24,7 @@ use rustix::{
 };
 
 use super::{Answer, Ask, LONGEST_LINE, Limit, NoAnswer, Request};
-use crate::group::spawning;
+use crate::{group::spawning, text::plain};
 
 /// How long it takes at most to notice that a call was given up or that its program ended.
 const TICK: Duration = Duration::from_millis(20);
@@ -88,13 +88,14 @@ impl Ask for Bridge {
 
 impl Bridge {
     /// Keeps `why` for people beside the plugin's sign-in, and says after `what` where it is.
+    /// Nothing in it steers the terminal that shows it.
     fn keeps(&self, why: &[u8], what: String) -> String {
         let place = self.data.join(LAST_ERROR);
         // Never through a link, and never into a file that others can already read.
         let _ = fs::remove_file(&place);
         let kept = (OpenOptions::new().write(true).create_new(true).mode(0o600))
             .open(&place)
-            .and_then(|mut file| file.write_all(why));
+            .and_then(|mut file| file.write_all(plain(why, LOG).as_bytes()));
         match kept {
             Ok(()) if !why.is_empty() => {
                 format!("{what} Why can be in {}.", place.display())
