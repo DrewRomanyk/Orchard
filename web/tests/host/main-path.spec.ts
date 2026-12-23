@@ -11,6 +11,8 @@ test("from an empty Orchard to an accepted branch", async ({ page, real }) => {
   };
   await page.goto(real.link);
   await expect(page.locator("#main")).toBeVisible();
+  // The small script that sets the look before anything is drawn.
+  expect(await page.evaluate(async () => (await fetch("/look.js")).headers.get("content-type"))).toMatch(/javascript/);
 
   await page.goto(`${real.url}#/projects/new`);
   await page.getByLabel("Name", { exact: true }).fill("Bells");

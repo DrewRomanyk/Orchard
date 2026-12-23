@@ -121,3 +121,24 @@ test("the page opens if the browser keeps nothing, or something odd", async ({ p
   await expect(dark).toBeChecked();
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
 });
+
+test("the chosen look is there before the large script runs", async ({ page, orchard }) => {
+  await orchard.open("settings");
+  await page.getByRole("radio", { name: "Dark" }).check();
+  await page.getByRole("radio", { name: "Stone" }).check();
+  await page.route("**/assets/*.js", (route) => route.abort());
+  await page.reload();
+  const html = page.locator("html");
+  await expect(page.locator("#root")).toBeEmpty();
+  await expect(html).toHaveCSS("color-scheme", "dark");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(28, 27, 24)");
+  // What is not known does nothing.
+  await page.evaluate(() => localStorage.setItem("orchard.settings", '{"scheme":"dark","theme":"<b>"}'));
+  await page.reload();
+  await expect(html).toHaveAttribute("data-scheme", "dark");
+  expect(await html.evaluate((el) => el.getAttributeNames())).toEqual(["lang", "data-scheme"]);
+  await page.evaluate(() => localStorage.setItem("orchard.settings", "{"));
+  await page.reload();
+  await expect(page.locator("#root")).toBeEmpty();
+  expect(await html.evaluate((el) => el.getAttributeNames())).toEqual(["lang"]);
+});
