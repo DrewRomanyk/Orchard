@@ -9,19 +9,45 @@ use crate::{
     error::{Result, failed, refused},
     git::{remove, unique},
     group::spawning,
-    leash::{ALONE, AROUND, INSIDE},
+    leash::{AROUND, INSIDE},
     run::{GuardCommand, Launch},
 };
 
-const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+#[cfg(target_os = "linux")]
+mod filter;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(not(target_os = "linux"))]
+mod mac;
+#[cfg(target_os = "linux")]
+use linux as system;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::id;
+#[cfg(not(target_os = "linux"))]
+use mac as system;
 
-/// What to do on a system without a sandbox this crate knows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Unsandboxed {
-    Refuse,
-    /// The owner said that checks may run with their full rights on this system.
-    OwnerAllows,
+/// What keeps checks apart on this computer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sandbox {
+    /// The program that builds it.
+    pub program: PathBuf,
+    /// What it cannot promise here. Show it with every result.
+    pub notice: Option<&'static str>,
 }
+
+impl Sandbox {
+    /// Starts a program in it, and refuses with the reason and the next step if that does not
+    /// work. Checks never run without it. `private` is Orchard's private folder.
+    pub fn try_out(private: &Path) -> Result<Self> {
+        system::try_out(private)
+    }
+}
+
+/// Always there, whatever languages the owner installed.
+const LANGUAGE: &str = match cfg!(target_os = "macos") {
+    true => "en_US.UTF-8",
+    false => "C.UTF-8",
+};
 
 /// A place to run a project's checks. The code there may have been written by a worker, so it
 /// gets no network and can write to its own folders only.
@@ -42,6 +68,9 @@ pub struct CheckRoom {
     /// also reach other local services, so ask the owner. macOS cannot tell a server on this
     /// computer's own address from one on all addresses, so other computers in the same network
     /// can reach a check that listens on all of them while it runs.
+    ///
+    /// On Linux this changes nothing. There every check can use servers that it started itself, and
+    /// never reaches another one.
     pub loopback: bool,
     /// Both from a [`crate::Toolbox`].
     pub path: String,
@@ -50,16 +79,17 @@ pub struct CheckRoom {
 
 impl CheckRoom {
     /// The command, wrapped so that it runs in this room. Start it with [`crate::Waiting`].
-    pub fn wrap(&self, program: &Path, args: &[String], without: Unsandboxed) -> Result<Launch> {
-        let (program, args) = match (Path::new(SANDBOX_EXEC).is_file(), without) {
-            (true, _) => (SANDBOX_EXEC.into(), self.sandboxed(program, args)?),
-            (false, Unsandboxed::OwnerAllows) => (program.into(), args.to_vec()),
-            (false, Unsandboxed::Refuse) => {
-                return refused(
-                    "This system has no sandbox for checks. They would run with all your rights.",
-                );
+    pub fn wrap(&self, program: &Path, args: &[String]) -> Result<Launch> {
+        self.inside(program, args, false)
+    }
+
+    fn inside(&self, program: &Path, args: &[String], leashed: bool) -> Result<Launch> {
+        for own in [&self.copy, &self.scratch, &self.output] {
+            if own.starts_with(&self.private) || self.private.starts_with(own) {
+                return refused("A check's folders and Orchard's private folder must be apart");
             }
-        };
+        }
+        let (program, args) = system::command(self, program, args, leashed)?;
         Ok(Launch {
             program,
             args,
@@ -105,104 +135,29 @@ impl CheckRoom {
         leash: &GuardCommand,
         program: &Path,
         args: &[String],
-        without: Unsandboxed,
     ) -> Result<Launch> {
-        let words = |half: &str, rest: &[&Path], args: &[String]| -> Result<Vec<String>> {
-            let mut all = leash.args.clone();
-            all.push(half.into());
-            for path in rest {
-                match path.to_str() {
-                    Some(path) => all.push(path.into()),
-                    None => return refused("Every path must be plain text"),
-                }
-            }
-            all.extend_from_slice(args);
-            Ok(all)
+        let words = |half: &str, rest: &[String], args: &[String]| {
+            let own = leash.args.iter().cloned().chain([half.to_owned()]);
+            own.chain(rest.iter().chain(args).cloned()).collect()
         };
-        let has_sandbox = Path::new(SANDBOX_EXEC).is_file();
-        let (inside, half) = match has_sandbox {
-            true => {
-                let mut room = self.clone();
-                // It starts in the sandbox too, and is the only file there of its folder.
-                room.readable.push(leash.program.canonicalize()?);
-                let args = words(INSIDE, &[&self.private, program], args)?;
-                (
-                    room.wrap(&room.readable[self.readable.len()], &args, without)?,
-                    AROUND,
-                )
-            }
-            false => (self.wrap(program, args, without)?, ALONE),
-        };
+        let mut room = self.clone();
+        // It starts in the sandbox too, and is the only file there of its folder.
+        let own = leash.program.canonicalize()?;
+        room.readable.push(own.clone());
+        let mut rest = vec![text(&self.private)?];
+        rest.extend(system::facts(self)?);
+        rest.push(text(program)?);
+        let args: Vec<String> = words(INSIDE, &rest, args);
+        let inside = room.inside(&own, &args, true)?;
+        // The first process of a container has the number that otherwise means that an orphan was
+        // given to the system.
+        let host = std::process::id().to_string();
+        let rest = [text(&attempt.record())?, host, text(&inside.program)?];
         Ok(Launch {
             program: leash.program.clone(),
-            args: words(half, &[&attempt.record(), &inside.program], &inside.args)?,
+            args: words(AROUND, &rest, &inside.args),
             ..inside
         })
-    }
-
-    fn sandboxed(&self, program: &Path, args: &[String]) -> Result<Vec<String>> {
-        for own in [&self.copy, &self.scratch, &self.output] {
-            if own.starts_with(&self.private) || self.private.starts_with(own) {
-                return refused("A check's folders and Orchard's private folder must be apart");
-            }
-        }
-        let home = env::home_dir().unwrap_or_else(|| "/Users".into());
-        let mut wrapped = Vec::new();
-        let mut name = |key: String, path: &Path| -> Result<()> {
-            // The sandbox compares real paths, so a link would silently match nothing.
-            let real = fs::canonicalize(path).ok();
-            match (real.as_deref() == Some(path), path.to_str()) {
-                (true, Some(path)) => {
-                    wrapped.extend(["-D".into(), format!("{key}={path}")]);
-                    Ok(())
-                }
-                _ => refused(format!("{} is missing or leads elsewhere", path.display())),
-            }
-        };
-        name("HOME".into(), &fs::canonicalize(home)?)?;
-        name("PRIVATE".into(), &self.private)?;
-        name("COPY".into(), &self.copy)?;
-        name("SCRATCH".into(), &self.scratch)?;
-        name("OUTPUT".into(), &self.output)?;
-        for (n, path) in self.readable.iter().enumerate() {
-            name(format!("READ{n}"), path)?;
-        }
-        // Tools look up every folder on the way to a file. They learn nothing else about these.
-        let mut above: Vec<&Path> = [&self.copy, &self.scratch, &self.output]
-            .into_iter()
-            .chain(&self.readable)
-            .flat_map(|path| path.ancestors().skip(1))
-            .collect();
-        above.sort_unstable();
-        above.dedup();
-        for (n, path) in above.iter().enumerate() {
-            name(format!("ABOVE{n}"), path)?;
-        }
-        wrapped.extend(["-p".into(), self.profile(above.len())]);
-        wrapped.push(program.to_string_lossy().into_owned());
-        wrapped.extend_from_slice(args);
-        Ok(wrapped)
-    }
-
-    /// The last rule that matches wins. Paths are parameters, so none can add a rule.
-    fn profile(&self, above: usize) -> String {
-        let mut profile = String::from(PROFILE);
-        for n in 0..self.readable.len() {
-            profile.push_str(&format!(
-                "(allow file-read* (subpath (param \"READ{n}\")))\n"
-            ));
-        }
-        for n in 0..above {
-            profile.push_str(&format!(
-                "(allow file-read-metadata (literal (param \"ABOVE{n}\")))\n"
-            ));
-        }
-        profile.push_str(OWN_FOLDERS);
-        if self.loopback {
-            profile.push_str(LOOPBACK);
-        }
-        profile.push_str(PRIVATE);
-        profile
     }
 
     fn environment(&self) -> Vec<(String, String)> {
@@ -213,7 +168,7 @@ impl CheckRoom {
             .collect();
         let own = [
             ("PATH", self.path.clone()),
-            ("LANG", "en_US.UTF-8".into()),
+            ("LANG", LANGUAGE.into()),
             ("TMPDIR", text(&self.scratch)),
             ("CI", "true".into()),
             ("GIT_CONFIG_GLOBAL", "/dev/null".into()),
@@ -233,50 +188,17 @@ impl CheckRoom {
     }
 }
 
-const PROFILE: &str = r#"(version 1)
-(deny default)
-(allow process-exec process-fork)
-; The leash tries every process there is. Each refusal would fill the owner's system log.
-(deny signal (with no-log))
-(allow process-info* signal (target same-sandbox))
-(allow sysctl-read)
-(allow system-socket (require-all (socket-domain AF_SYSTEM) (socket-protocol 2)))
-(allow mach-lookup
-  (global-name "com.apple.system.opendirectoryd.libinfo")
-  (global-name "com.apple.system.opendirectoryd.membership")
-  (global-name "com.apple.bsd.dirhelper"))
-(allow file-read*)
-; Files of people and of other programs. Not even their names or sizes.
-(deny file-read* (subpath (param "HOME")) (subpath "/Users") (subpath "/Volumes")
-  (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders"))
-; Settings and data of servers that Homebrew installed.
-(deny file-read* (subpath "/opt/homebrew/etc") (subpath "/opt/homebrew/var")
-  (subpath "/usr/local/etc") (subpath "/usr/local/var"))
-; No terminals: one of them may be where the owner types a password.
-(deny file-read* (subpath "/dev"))
-(allow file-read-metadata (literal "/dev") (subpath "/dev/fd"))
-(allow file-ioctl file-write-data file-read* (literal "/dev/null") (literal "/dev/zero")
-  (literal "/dev/random") (literal "/dev/urandom") (literal "/dev/dtracehelper")
-  (regex #"^/dev/fd/"))
-; Apple's shims for git and cc look up the real tool here. Without it each start takes a second.
-; Never writable: a changed entry would make the owner's own git start another program.
-(allow file-read* (regex #"^/private/var/folders/[^/]+/[^/]+/T/xcrun_db$"))
-"#;
+fn text(path: &Path) -> Result<String> {
+    match path.to_str() {
+        Some(path) => Ok(path.into()),
+        None => refused("Every path must be plain text"),
+    }
+}
 
-const OWN_FOLDERS: &str = r#"(allow file-read* file-write*
-  (subpath (param "COPY")) (subpath (param "SCRATCH")) (subpath (param "OUTPUT")))
-; The folders themselves stay where they are. The Host writes into them between checks, and a
-; link in their place would lead it elsewhere.
-(deny file-write-unlink file-write-create
-  (literal (param "COPY")) (literal (param "SCRATCH")) (literal (param "OUTPUT")))
-; Either can make a file that nobody may delete.
-(deny file-write-flags file-write-acl)
-"#;
-
-/// Comes last, so nothing above can open it.
-const PRIVATE: &str = r#"(deny file-read* file-write* (subpath (param "PRIVATE")))
-"#;
-
-const LOOPBACK: &str = r#"(allow network-bind network-inbound (local ip "localhost:*"))
-(allow network-outbound (remote ip "localhost:*"))
-"#;
+/// A sandbox works with real paths. A link could match nothing, or lead elsewhere later.
+fn real(path: &Path) -> Result<String> {
+    match fs::canonicalize(path).is_ok_and(|real| real == path) {
+        true => text(path),
+        false => refused(format!("{} is missing or leads elsewhere", path.display())),
+    }
+}

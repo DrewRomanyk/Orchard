@@ -1,0 +1,429 @@
+//! Attacks on the sandbox of Linux, one or more for each promise in the README. Each names what
+//! stops it, and fails without that.
+#![cfg(target_os = "linux")]
+
+mod common;
+
+use std::{
+    fs,
+    io::Read,
+    net::{TcpListener, UdpSocket},
+    os::{
+        linux::net::SocketAddrExt,
+        unix::{
+            fs::PermissionsExt,
+            net::{SocketAddr, UnixListener},
+            process::CommandExt,
+        },
+    },
+    path::Path,
+    process::{Child, Command, Stdio},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use common::room::Room;
+use orchard_runner::{Sandbox, remove};
+
+/// What the program printed. Fails if it did not run to its end.
+fn python(room: &Room, code: &str) -> String {
+    let start = "import ctypes, os, socket, sys\n\
+        libc = ctypes.CDLL(None, use_errno=True)\n\
+        def tried(name, attempt):\n\
+        \x20   try: print(name, 'WORKED', attempt())\n\
+        \x20   except OSError as error: print(name, 'refused', error.errno)\n\
+        def call(*all):\n\
+        \x20   done = libc.syscall(*all)\n\
+        \x20   if done == -1: raise OSError(ctypes.get_errno(), '')\n\
+        \x20   return done\n";
+    let code = format!("{start}{code}\nprint('end')");
+    let output = room.run("/usr/bin/python3", &["-I", "-c", &code]);
+    let said = String::from_utf8_lossy(&output.stdout).into_owned();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(said.ends_with("end\n"), "{said}{error}");
+    said
+}
+
+fn refused(room: &Room, code: &str) {
+    let said = python(room, code);
+    assert!(
+        said.contains("refused") && !said.contains("WORKED"),
+        "{said}"
+    );
+}
+
+/// Another program of the owner, with a secret in its variables and in an open file.
+struct Other {
+    child: Child,
+    id: u32,
+}
+
+impl Other {
+    fn start(room: &Room) -> Self {
+        let file = fs::File::open(room.outside()).unwrap();
+        let child = Command::new("/bin/sleep")
+            .arg(format!("60.{}", std::process::id()))
+            .env("SECRET", "in-a-variable")
+            .stdin(file)
+            .stdout(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let id = child.id();
+        Self { child, id }
+    }
+
+    fn lives(&mut self) -> bool {
+        self.child.try_wait().unwrap().is_none()
+    }
+}
+
+impl Drop for Other {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Its own network namespace.
+#[test]
+fn no_kind_of_socket_leads_out() {
+    let room = Room::new();
+    let tcp = TcpListener::bind("0.0.0.0:0").unwrap();
+    let port = tcp.local_addr().unwrap().port();
+    let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let udp_port = udp.local_addr().unwrap().port();
+    let name = format!("orchard-{port}");
+    let address = SocketAddr::from_abstract_name(&name).unwrap();
+    let _hidden = UnixListener::bind_addr(&address).unwrap();
+    // As D-Bus, and Podman or Docker, listen.
+    let file = room.desk.root().join("socket");
+    let _file = UnixListener::bind(&file).unwrap();
+    refused(
+        &room,
+        &format!(
+            "tried('tcp', lambda: socket.create_connection(('127.0.0.1', {port}), 3))\n\
+             tried('ipv6', lambda: socket.create_connection(('::1', {port}), 3))\n\
+             tried('far', lambda: socket.create_connection(('1.1.1.1', 443), 3))\n\
+             tried('abstract', lambda: socket.socket(socket.AF_UNIX).connect('\\0{name}'))\n\
+             tried('file', lambda: socket.socket(socket.AF_UNIX).connect('{}'))\n\
+             tried('raw', lambda: socket.socket(socket.AF_INET, socket.SOCK_RAW, 1))\n\
+             tried('the computer around', lambda: socket.socket(40, socket.SOCK_STREAM))\n\
+             tried('bluetooth', lambda: socket.socket(31, socket.SOCK_RAW))\n\
+             tried('a pair', lambda: socket.socketpair(40, socket.SOCK_STREAM))\n\
+             tried('the kernel', lambda: socket.socket(38, socket.SOCK_SEQPACKET))",
+            file.display()
+        ),
+    );
+    python(
+        &room,
+        &format!(
+            "s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n\
+             try: s.sendto(b'x', ('127.0.0.1', {udp_port}))\n\
+             except OSError: pass"
+        ),
+    );
+    udp.set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    assert!(udp.recv(&mut [0; 8]).is_err(), "It arrived");
+}
+
+/// Tests of a server need this, and `loopback` must not open more.
+#[test]
+fn a_check_can_use_its_own_server_and_no_other() {
+    let mut room = Room::new();
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    for loopback in [false, true] {
+        room.room.loopback = loopback;
+        let said = python(
+            &room,
+            &format!(
+                "s = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen()\n\
+                 tried('own', lambda: socket.create_connection(s.getsockname(), 3))\n\
+                 tried('other', lambda: socket.create_connection(('127.0.0.1', {port}), 3))"
+            ),
+        );
+        assert!(said.contains("own WORKED"), "{said}");
+        assert!(said.contains("other refused"), "{said}");
+    }
+}
+
+/// Mounted so that nothing in it can be changed, and no name of it can be taken elsewhere.
+#[test]
+fn what_a_check_may_read_stays_as_it_is() {
+    let mut room = Room::new();
+    let tools = room.desk.root().join("tools");
+    fs::create_dir(&tools).unwrap();
+    let file = tools.join("file");
+    fs::write(&file, "tool").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    room.room.readable.push(tools.clone());
+    let file = file.display();
+    refused(
+        &room,
+        &format!(
+            "tried('write', lambda: open('{file}', 'a'))\n\
+             tried('chmod', lambda: os.chmod('{file}', 0o777))\n\
+             tried('times', lambda: os.utime('{file}', (0, 0)))\n\
+             tried('attribute', lambda: os.setxattr('{file}', 'user.x', b'x'))\n\
+             tried('delete', lambda: os.unlink('{file}'))\n\
+             tried('link', lambda: os.link('{file}', 'mine'))\n\
+             tried('system', lambda: open('/usr/bin/planted', 'w'))\n\
+             tried('kernel', lambda: open('/proc/sys/kernel/core_pattern', 'w'))"
+        ),
+    );
+    assert_eq!(fs::read_to_string(tools.join("file")).unwrap(), "tool");
+}
+
+/// A folder of the system can hold the owner's logins, as in Rust's own container.
+#[test]
+fn logins_beside_tools_and_the_folders_of_programs_stay_closed() {
+    let room = Room::new();
+    let listed = room.run(
+        "/bin/sh",
+        &["-c", "ls -A /etc /run /var /tmp /home /root /sys /mnt"],
+    );
+    let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
+    for name in ["shadow", "machine-id", "sudoers", "ssh", "dbus", "systemd"] {
+        assert!(!listed.lines().any(|line| line == name), "{listed}");
+    }
+    let Ok(cargo) = std::env::var("CARGO_HOME") else {
+        return;
+    };
+    assert!(!room.sh(&format!("ls '{cargo}'")), "{cargo}");
+    assert!(room.sh(&format!("ls '{cargo}/bin'")), "{cargo}");
+}
+
+/// The filter for system calls. Keyrings hold logins, and a check would inherit the owner's.
+#[test]
+fn keyrings_and_new_rights_are_out_of_reach() {
+    let room = Room::new();
+    // The numbers of these calls on Intel and on ARM.
+    let (key, add, request, bpf) = match cfg!(target_arch = "x86_64") {
+        true => (250, 248, 249, 321),
+        false => (219, 217, 218, 280),
+    };
+    let calls = format!(
+        "own = lambda flags: libc.unshare(flags) and (_ for _ in ()).throw(OSError(1, ''))\n\
+         tried('session keyring', lambda: call({key}, 0, -3, 0))\n\
+         tried('add key', lambda: call({add}, b'user', b'orchard', b'x', 1, -3))\n\
+         tried('request key', lambda: call({request}, b'user', b'orchard', None, 0))\n\
+         tried('bpf', lambda: call({bpf}, 0, 0, 0))\n\
+         tried('io_uring', lambda: call(425, 1, ctypes.create_string_buffer(120)))\n\
+         tried('userfaultfd', lambda: call({}, 1))\n\
+         tried('user namespace', lambda: own(0x10000000))\n\
+         tried('mount', lambda: call({}, b'x', b'/', b'tmpfs', 0, 0))",
+        if cfg!(target_arch = "x86_64") {
+            323
+        } else {
+            282
+        },
+        if cfg!(target_arch = "x86_64") {
+            165
+        } else {
+            40
+        },
+    );
+    let said = python(&room, &calls);
+    assert_eq!(said.matches("refused 1\n").count(), 8, "{said}");
+    // Programs that try the newest way to start others fall back to the old one.
+    let said = python(&room, "tried('clone3', lambda: call(435, 0, 0))");
+    assert!(said.contains("clone3 refused 38"), "{said}");
+}
+
+/// `no_new_privs`, and no rights to begin with.
+#[test]
+fn no_program_gives_a_check_more_rights() {
+    let room = Room::new();
+    let status = room.run("/bin/cat", &["/proc/self/status"]);
+    let status = String::from_utf8_lossy(&status.stdout).into_owned();
+    for line in [
+        "NoNewPrivs:\t1",
+        "CapEff:\t0000000000000000",
+        "CapBnd:\t0000000000000000",
+    ] {
+        assert!(status.contains(line), "{status}");
+    }
+}
+
+/// Its own process namespace, and none of the owner's rights over what is outside of it.
+#[test]
+fn a_check_can_neither_disturb_nor_look_into_another_program() {
+    let room = Room::new();
+    let mut other = Other::start(&room);
+    let id = other.id;
+    let said = python(
+        &room,
+        &format!(
+            // To everyone it can reach, and to the folder of a process as if it were a handle.
+            "import glob, signal\n\
+             for all in glob.glob('/proc/[0-9]*'):\n\
+             \x20   if all[6:] in (str(os.getpid()), os.readlink('/proc/self')): continue\n\
+             \x20   try:\n\
+             \x20       folder = os.open(all, os.O_RDONLY | os.O_DIRECTORY)\n\
+             \x20       words = open(all + '/cmdline').read()\n\
+             \x20   except OSError: continue  # It has just ended.\n\
+             \x20   if words.startswith('/bin/sleep'):\n\
+             \x20       tried('handle', lambda: call(424, folder, 9, None, 0))\n\
+             tried('group', lambda: os.killpg({id}, 9))\n\
+             for name in ['environ', 'maps', 'mem', 'fd/0', 'cwd/a.txt', 'root/etc/shadow',\n\
+             \x20            'auxv', 'stack', 'syscall']:\n\
+             \x20   tried(name, lambda: open('/proc/{id}/' + name, 'rb').read(9))\n\
+             for name in ['cwd', 'exe', 'root', 'fd/0', 'ns/net']:\n\
+             \x20   tried(name, lambda: os.readlink('/proc/{id}/' + name))\n\
+             tried('memory first', lambda: open('/proc/{id}/oom_score_adj', 'w'))\n\
+             tried('trace', lambda: libc.ptrace(16, {id}, 0, 0) and call(-1))"
+        ),
+    );
+    assert!(!said.contains("WORKED"), "{said}");
+    let shown = Sandbox::try_out(&room.room.private).unwrap().notice;
+    assert_eq!(said.contains("handle refused"), shown.is_some(), "{said}");
+    room.run("/usr/bin/python3", &["-c", "import os; os.kill(-1, 9)"]);
+    assert!(other.lives());
+}
+
+/// The notice is what a check really can see, no more and no less.
+#[test]
+fn the_notice_is_true() {
+    let room = Room::new();
+    let other = Other::start(&room);
+    let notice = Sandbox::try_out(&room.room.private).unwrap().notice;
+    println!("{notice:?}");
+    // Not by its number, which this program itself would name.
+    let said = python(
+        &room,
+        "for one in os.listdir('/proc'):\n\
+         \x20   if not one.isdigit(): continue\n\
+         \x20   try: words = open('/proc/' + one + '/cmdline').read().split('\\0')\n\
+         \x20   except OSError: continue  # It has just ended.\n\
+         \x20   if words[0] == '/bin/sleep': print(*words)",
+    );
+    let shown = said.contains(&format!("60.{}", std::process::id()));
+    assert_eq!(shown, notice.is_some(), "{}: {said}", other.id);
+    let secret = room.sh("grep -l in-a-variable /proc/[0-9]*/environ");
+    assert!(!secret);
+}
+
+/// Its own namespace for shared memory, and no `/dev/shm`.
+#[test]
+fn no_shared_memory_outlives_a_check() {
+    let room = Room::new();
+    let list = || fs::read_to_string("/proc/sysvipc/shm").unwrap();
+    let before = list();
+    // A new one each time, because a segment that did get out would stay.
+    let key = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let key = key.subsec_micros() + 1;
+    let said = python(
+        &room,
+        &format!(
+            "tried('segment', lambda: libc.shmget({key}, 4096, 0o1666))\n\
+             tried('file', lambda: open('/dev/shm/orchard', 'w'))\n\
+             q = ctypes.c_int(libc.syscall(180 if os.uname().machine == 'aarch64' else 240,\n\
+             \x20   b'orchard-queue', 0o102, 0o600, None))\n\
+             print('queue', q.value)"
+        ),
+    );
+    // A segment can be made, and is gone with the check.
+    assert!(said.contains("segment WORKED"), "{said}");
+    assert!(said.contains("file refused"), "{said}");
+    assert_eq!(before, list());
+    let queues = Path::new("/dev/mqueue/orchard-queue");
+    assert!(!queues.exists());
+    let again = python(
+        &room,
+        &format!("segment = libc.shmget({key}, 0, 0)\nprint('found', segment)"),
+    );
+    assert!(again.contains("found -1"), "{again}");
+}
+
+/// Only the administrator can lock a file for good. Everything else goes when the folder goes.
+#[test]
+fn whatever_a_check_does_to_its_files_they_can_be_removed() {
+    let room = Room::new();
+    let output = room.room.output.clone();
+    let said = python(
+        &room,
+        &format!(
+            "import fcntl, struct\n\
+             os.chdir('{}')\n\
+             os.makedirs('a/b/c'); open('a/b/file', 'w').close()\n\
+             handle = os.open('a/b/file', os.O_RDONLY)\n\
+             lock = lambda bits: fcntl.ioctl(handle, 0x40086602, struct.pack('l', bits))\n\
+             tried('unchangeable', lambda: lock(0x10))\n\
+             tried('only longer', lambda: lock(0x20))\n\
+             tried('owner', lambda: os.chown('a/b/file', 1, 1))\n\
+             tried('device', lambda: os.mknod('a/disk', 0o060666, os.makedev(8, 0)))\n\
+             entry = lambda kind, may: struct.pack('<HHI', kind, may, 0xffffffff)\n\
+             nobody = struct.pack('<I', 2) + entry(1, 0) + entry(4, 0) + entry(32, 0)\n\
+             for name in ['system.posix_acl_access', 'system.posix_acl_default']:\n\
+             \x20   try: os.setxattr('a/b/c', name, nobody)\n\
+             \x20   except OSError as error: print('list', error.errno)\n\
+             os.mkfifo('a/pipe'); os.symlink('/', 'a/root')\n\
+             for name in ['a/b/file', 'a/b/c', 'a/b', 'a']: os.chmod(name, 0)",
+            output.display()
+        ),
+    );
+    assert!(
+        said.contains("refused") && !said.contains("WORKED"),
+        "{said}"
+    );
+    remove(&output).unwrap();
+    assert!(!output.exists());
+}
+
+/// What the kernel offers besides: no terminal to type into, and none to start.
+#[test]
+fn there_is_no_terminal_and_no_session_of_the_owner() {
+    let room = Room::new();
+    let said = python(
+        &room,
+        "tried('terminal', lambda: open('/dev/tty'))\n\
+         tried('new terminal', lambda: os.openpty())\n\
+         print('same session', os.getsid(0) == 0)",
+    );
+    assert!(!said.contains("WORKED"), "{said}");
+    assert!(said.contains("same session False"), "{said}");
+}
+
+/// Never by its name alone: a check could not be trusted to a program that a worker wrote.
+#[test]
+fn a_planted_bubblewrap_is_not_used() {
+    let room = Room::new();
+    let root = room.desk.root();
+    let ran = root.join("ran");
+    // In Orchard's own folders, in a repository, and where anyone may write.
+    let open = tempfile::tempdir().unwrap();
+    fs::set_permissions(open.path(), fs::Permissions::from_mode(0o777)).unwrap();
+    let project = tempfile::tempdir().unwrap();
+    fs::create_dir(project.path().join(".git")).unwrap();
+    let places = [root.join("work"), open.path().into(), project.path().into()];
+    let mut path = String::from("work:.:");
+    for place in &places {
+        let program = place.join("bwrap");
+        fs::write(&program, format!("#!/bin/sh\ntouch '{}'\n", ran.display())).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        path += &format!("{}:", place.display());
+    }
+    // In a process of its own, because all tests here share one `PATH`.
+    let mut again = Command::new(std::env::current_exe().unwrap())
+        .args(["which_bubblewrap", "--exact", "--ignored", "--nocapture"])
+        .env("PATH", path)
+        .env("ORCHARD_PRIVATE", &room.room.private)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut said = String::new();
+    let mut out = again.stdout.take().unwrap();
+    out.read_to_string(&mut said).unwrap();
+    assert!(again.wait().unwrap().success(), "{said}");
+    assert!(said.contains("made by \"/usr/bin/bwrap\""), "{said}");
+    assert!(!ran.exists());
+}
+
+#[test]
+#[ignore = "started by the test above"]
+fn which_bubblewrap() {
+    let private = std::env::var("ORCHARD_PRIVATE").unwrap();
+    let found = Sandbox::try_out(Path::new(&private)).unwrap();
+    println!("made by {:?}", found.program);
+}

@@ -220,6 +220,7 @@ async fn host(
     let host = Host::bind(settings, Arc::new(orchard.clone())).await?;
     orchard.begin(host.port(), key, host.feed()).await?;
     println!("Orchard runs at http://{}", own_name(host.port()));
+    println!("{}", orchard.about_checks().await);
     match demo {
         Some(demo) => {
             orchard.play_demo(demo, &owner);

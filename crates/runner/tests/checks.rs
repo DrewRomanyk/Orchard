@@ -1,6 +1,5 @@
 //! One check as the Host runs it: in folders of its own, on a leash, in the sandbox, through
 //! run-checks. Real processes that try to get away.
-#![cfg(target_os = "macos")]
 
 mod common;
 
@@ -14,8 +13,9 @@ use std::{
 };
 
 use common::Desk;
-use orchard_runner::{Attempt, CheckRoom, GuardCommand, Launch, Toolbox, Unsandboxed};
+use orchard_runner::{Attempt, CheckRoom, GuardCommand, Launch, Toolbox};
 
+const MAC: bool = cfg!(target_os = "macos");
 const SECOND: Duration = Duration::from_secs(1);
 
 fn leash() -> GuardCommand {
@@ -68,13 +68,7 @@ impl Bench {
         let file = attempt.scratch().join("request");
         fs::write(&file, request.to_string()).unwrap();
         let args = [main.to_str().unwrap().to_owned()];
-        let launch = room.leashed(
-            attempt,
-            &leash(),
-            Path::new("node"),
-            &args,
-            Unsandboxed::Refuse,
-        );
+        let launch = room.leashed(attempt, &leash(), Path::new("node"), &args);
         let mut command = start(&launch.unwrap());
         command.stdin(fs::File::open(&file).unwrap());
         command
@@ -212,9 +206,7 @@ fn a_command_that_ignores_being_asked_is_ended_from_inside() {
     let args = ["-c".to_owned(), script.to_owned()];
     let room = bench.room(&attempt);
     let shell = Path::new("/bin/sh");
-    let launch = room
-        .leashed(&attempt, &leash(), shell, &args, Unsandboxed::Refuse)
-        .unwrap();
+    let launch = room.leashed(&attempt, &leash(), shell, &args).unwrap();
     let mut child = start(&launch).spawn().unwrap();
     wait_for("it starts", || attempt.scratch().join("ready").exists());
     let group = format!("-{}", child.id());
@@ -237,7 +229,11 @@ fn a_restarted_host_finds_and_ends_what_a_check_left() {
         .status()
         .unwrap();
     child.wait().unwrap();
-    assert!(alive(&away));
+    // On Linux nothing outlives its leash, whoever ends it and however.
+    match MAC {
+        true => assert!(alive(&away)),
+        false => wait_for("the kernel ends it", || !alive(&away)),
+    }
     drop(attempt);
     let left = Attempt::left(&bench.root).unwrap();
     assert_eq!(left.len(), 1);
@@ -352,8 +348,9 @@ fn no_check_finds_the_folders_of_another() {
 fn a_check_and_everything_below_it_has_limits() {
     let bench = Bench::new();
     let attempt = Attempt::make(&bench.root).unwrap();
-    let script =
-        "echo files $(ulimit -f) processes $(ulimit -u); ulimit -u unlimited && echo raised";
+    // `dash` has another letter for it.
+    let script = "p=u; (ulimit -u) >/dev/null 2>&1 || p=p; \
+        echo files $(ulimit -f) processes $(ulimit -$p); ulimit -$p unlimited && echo raised";
     let output = bench.check(&attempt, script).output().unwrap();
     let said = said(&output);
     assert!(said.contains("files 16777216 processes "), "{said}");
@@ -361,7 +358,7 @@ fn a_check_and_everything_below_it_has_limits() {
     let processes: String = processes.chars().take_while(char::is_ascii_digit).collect();
     let processes: usize = processes.parse().unwrap();
     let all = Command::new("/bin/ps")
-        .args(["-A", "-o", "pid="])
+        .args([if MAC { "-A" } else { "-eL" }, "-o", "pid="])
         .output()
         .unwrap();
     let all = all.stdout.split(|b| *b == b'\n').count();
@@ -372,6 +369,7 @@ fn a_check_and_everything_below_it_has_limits() {
 /// A check may signal the inner half, because it is in the same sandbox. Its result then counts
 /// for nothing. This ends exactly that one process from here: a test that tried every process ID
 /// would end every program on this computer if the sandbox ever failed.
+#[cfg(target_os = "macos")]
 #[test]
 fn a_check_that_ends_its_inner_leash_has_no_result() {
     let bench = Bench::new();
@@ -475,6 +473,7 @@ fn checks_at_the_same_time_leave_each_other_alone() {
 /// Starts the inner half under these rules, inside `around` if there is one. Outside its own
 /// sandbox it could reach every program of the owner, so it must refuse before it does anything.
 /// Every rule here keeps signals inside this test's sandbox, in case it does not.
+#[cfg(target_os = "macos")]
 fn unconfined(rules: &str, around: Option<&str>) -> String {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -501,6 +500,7 @@ fn unconfined(rules: &str, around: Option<&str>) -> String {
     said(&output)
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn the_inner_half_does_nothing_unless_it_is_confined() {
     let closed = "(deny file-read* (subpath (param \"CLOSED\")))";
@@ -511,6 +511,7 @@ fn the_inner_half_does_nothing_unless_it_is_confined() {
 }
 
 /// As when a check is stopped, or the Host ends, while the inner half still looks around.
+#[cfg(target_os = "macos")]
 #[test]
 fn a_check_that_nobody_waits_for_any_more_never_starts() {
     let dir = tempfile::tempdir().unwrap();
@@ -534,6 +535,7 @@ fn a_check_that_nobody_waits_for_any_more_never_starts() {
 }
 
 /// A user with one process and a parent of somebody else can signal nobody, without any sandbox.
+#[cfg(target_os = "macos")]
 #[test]
 fn that_nobody_can_be_signalled_proves_no_sandbox() {
     let said = unconfined("", None);
@@ -548,9 +550,7 @@ fn a_leash_says_when_it_cannot_do_its_work() {
     copied.unwrap();
     let missing = Path::new("/does/not/exist");
     let room = bench.room(&attempt);
-    let launch = room
-        .leashed(&attempt, &leash(), missing, &[], Unsandboxed::Refuse)
-        .unwrap();
+    let launch = room.leashed(&attempt, &leash(), missing, &[]).unwrap();
     let output = start(&launch).output().unwrap();
     assert_eq!(output.status.code(), Some(127), "{}", said(&output));
     // In someone else's group it would end programs it does not own.
@@ -564,4 +564,185 @@ fn a_leash_says_when_it_cannot_do_its_work() {
         "{}",
         said(&output)
     );
+}
+
+/// As when somebody starts Orchard from a program that keeps a file open. Without the extension,
+/// because Node closes such files itself.
+#[test]
+fn files_that_orchard_was_started_with_stay_out() {
+    let bench = Bench::new();
+    let attempt = Attempt::make(&bench.root).unwrap();
+    let desk = &bench.desk;
+    let secret = desk.root().join("secret");
+    fs::write(&secret, "in-an-open-file").unwrap();
+    desk.project.copy(&desk.base, &attempt.copy()).unwrap();
+    let look = ["-c", "cat <&7; cat <&12; echo looked"].map(Into::into);
+    let room = bench.room(&attempt);
+    let check = room.leashed(&attempt, &leash(), Path::new("/bin/bash"), &look);
+    let check = start(&check.unwrap());
+    let mut host = Command::new("/bin/bash");
+    host.args(["-c", "exec 7<\"$0\" 12<\"$0\"; exec \"$@\""])
+        .arg(&secret)
+        .arg(check.get_program())
+        .args(check.get_args())
+        .env_clear()
+        .envs(check.get_envs().filter_map(|(k, v)| Some((k, v?))))
+        .current_dir(attempt.copy())
+        .process_group(0)
+        .stdin(Stdio::null());
+    let said = said(&host.output().unwrap());
+    assert!(said.contains("looked"), "{said}");
+    assert!(!said.contains("in-an-open-file"), "{said}");
+}
+
+/// Whenever the stop comes, also before the check has begun.
+#[test]
+fn a_check_that_is_stopped_while_it_starts_leaves_nothing() {
+    let bench = Bench::new();
+    for wait in [0, 5, 10, 20, 40, 80, 160] {
+        let attempt = Attempt::make(&bench.root).unwrap();
+        let (hide, away) = hide(8200 + wait);
+        let script = format!("{hide}; sleep 60");
+        let mut child = bench.check(&attempt, &script).spawn().unwrap();
+        sleep(Duration::from_millis(wait.into()));
+        let group = format!("-{}", child.id());
+        let told = Command::new("/bin/kill")
+            .args(["-TERM", "--", &group])
+            .status();
+        assert!(told.unwrap().success());
+        assert!(!child.wait().unwrap().success());
+        assert!(!alive(&away), "after {wait} ms");
+        attempt.remove().unwrap();
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
+
+    /// The process number of the first process of the room, seen from outside.
+    fn first_in_the_room(child: &Child) -> String {
+        let below = |id: &str| {
+            let list = Command::new("/usr/bin/pgrep").args(["-P", id]).output();
+            let list = String::from_utf8(list.unwrap().stdout).unwrap();
+            list.trim().to_owned()
+        };
+        below(&below(&child.id().to_string()))
+    }
+
+    fn kill(what: &str) {
+        let status = Command::new("/bin/kill")
+            .args(["-KILL", "--", what])
+            .status();
+        assert!(status.unwrap().success());
+    }
+
+    /// It is the first process there, which nobody inside can end.
+    #[test]
+    fn a_check_cannot_end_its_leash() {
+        let bench = Bench::new();
+        let attempt = Attempt::make(&bench.root).unwrap();
+        let script = "kill -9 1; kill -TERM 1; sleep 1; echo still here";
+        let output = bench.check(&attempt, script).output().unwrap();
+        assert!(!output.status.success(), "It asked to be stopped");
+        let attempt = Attempt::make(&bench.root).unwrap();
+        let output = bench
+            .check(&attempt, "kill -9 1; echo still here")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", said(&output));
+        assert!(said(&output).contains("still here"), "{}", said(&output));
+    }
+
+    #[test]
+    fn whichever_part_of_the_leash_is_ended_by_force_the_check_goes_with_it() {
+        let bench = Bench::new();
+        for part in ["inner", "around"] {
+            let attempt = Attempt::make(&bench.root).unwrap();
+            let (hide, away) = hide(if part == "inner" { 8301 } else { 8302 });
+            let script = format!("{hide}; sleep 60");
+            let mut child = bench.check(&attempt, &script).spawn().unwrap();
+            wait_for("it hides", || alive(&away));
+            match part {
+                "inner" => kill(&first_in_the_room(&child)),
+                _ => kill(&child.id().to_string()),
+            }
+            assert!(!child.wait().unwrap().success(), "{part}");
+            wait_for("the kernel ends it", || !alive(&away));
+        }
+    }
+
+    /// Outside of a room it would start the check with all rights of the owner.
+    #[test]
+    fn the_inner_half_does_nothing_unless_it_is_confined() {
+        let dir = tempfile::tempdir().unwrap();
+        let (marker, closed) = (dir.path().join("started"), dir.path().join("closed"));
+        fs::create_dir(&closed).unwrap();
+        let inside = |around: &[&str], closed: &Path| {
+            let mut words: Vec<&str> = around.to_vec();
+            let leash = leash().program;
+            words.extend([leash.to_str().unwrap(), "inside"]);
+            let output = Command::new(words[0])
+                .args(&words[1..])
+                .arg(closed)
+                .args(["[]", "/usr/bin/touch"])
+                .arg(&marker)
+                .output()
+                .unwrap();
+            assert!(!marker.exists(), "It started the program");
+            said(&output)
+        };
+        let missing = dir.path().join("missing");
+        assert!(inside(&["env"], &missing).contains("not in a sandbox of its own"));
+        // The first process of something else, such as a container.
+        let first = ["unshare", "--user", "--pid", "--fork"];
+        let said = inside(&first, &closed);
+        // Ubuntu lets nobody do this without a profile, and then it proves nothing.
+        assert!(
+            said.contains("could read Orchard's private folder") || said.contains("unshare: "),
+            "{said}"
+        );
+    }
+
+    /// Between the look at the folders and the moment when they become part of the room.
+    #[test]
+    fn a_folder_that_is_exchanged_meanwhile_is_noticed() {
+        let bench = Bench::new();
+        let owners = bench.desk.root().join("owners");
+        fs::create_dir(&owners).unwrap();
+        let attempt = Attempt::make(&bench.root).unwrap();
+        let mut check = bench.check(&attempt, "echo x > \"$CARGO_TARGET_DIR/../planted\"");
+        fs::remove_dir(attempt.output()).unwrap();
+        symlink(&owners, attempt.output()).unwrap();
+        let output = check.output().unwrap();
+        assert_eq!(output.status.code(), Some(127), "{}", said(&output));
+        assert!(said(&output).contains("was exchanged"), "{}", said(&output));
+        assert_eq!(fs::read_dir(&owners).unwrap().count(), 0);
+    }
+
+    /// The system would hand the memory of a program that crashes to one outside. Exactly 1 stops
+    /// that, and 0 does not.
+    #[test]
+    fn a_crash_leaves_no_copy_of_its_memory() {
+        let bench = Bench::new();
+        let attempt = Attempt::make(&bench.root).unwrap();
+        let code = "import resource as r
+def tried(name, attempt):
+    try: print(name, attempt())
+    except (OSError, ValueError): print(name, 'refused')
+tried('limit', lambda: r.getrlimit(r.RLIMIT_CORE))
+tried('lower', lambda: r.setrlimit(r.RLIMIT_CORE, (0, 0)))
+tried('by number', lambda: r.prlimit(0, r.RLIMIT_CORE, (0, 1)))
+tried('others', lambda: r.setrlimit(r.RLIMIT_NOFILE, (64, 64)))";
+        let script = format!("python3 -I -c \"{code}\"");
+        let said = said(&bench.check(&attempt, &script).output().unwrap());
+        for line in [
+            "limit (1, 1)",
+            "lower refused",
+            "by number refused",
+            "others None",
+        ] {
+            assert!(said.contains(line), "{line}: {said}");
+        }
+    }
 }

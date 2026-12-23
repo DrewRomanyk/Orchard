@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod room;
+
 use std::{
     fs,
     path::{Path, PathBuf},

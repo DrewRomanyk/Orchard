@@ -15,7 +15,7 @@ use crate::{
     error::Result,
     git::empty_repository,
     run::Launch,
-    sandbox::{CheckRoom, Unsandboxed},
+    sandbox::CheckRoom,
     text::one_line,
 };
 
@@ -49,6 +49,11 @@ impl Toolbox {
             toolbox.env.push(("SDKROOT".into(), apple.sdk));
             toolbox.readable.push(apple.folder);
             toolbox.path = before(path, Path::new("/usr/bin"), &apple.programs);
+        }
+        for (name, usual) in [("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")] {
+            if let Some(place) = moved(name, usual, home) {
+                toolbox.env.push((name.into(), place));
+            }
         }
         toolbox.path = open_first(&toolbox.path, &toolbox.readable);
         toolbox
@@ -84,6 +89,13 @@ impl Toolbox {
     }
 }
 
+/// Where Rust's tools are if not in their usual place, as in Rust's own container.
+fn moved(name: &str, usual: &str, home: &Path) -> Option<String> {
+    let place = env::var(name).ok()?;
+    let folder = Path::new(&place);
+    (folder.is_absolute() && folder.is_dir() && folder != home.join(usual)).then_some(place)
+}
+
 /// Where Rust, Node, Python and Homebrew's tools and their downloads usually are, as far as they
 /// exist here. Leaves out what lies beside them and can hold logins or data, such as
 /// `~/.cargo/credentials.toml`, uv's `credentials`, mise's `tracked-configs` with the paths of
@@ -102,7 +114,13 @@ fn installed(home: &Path) -> Vec<PathBuf> {
         "Library/Caches/ms-playwright",
     ];
     let brew = ["bin", "sbin", "opt", "Cellar", "lib", "libexec", "share"];
-    let brew = brew.map(|name| Path::new("/opt/homebrew").join(name));
+    let brew = ["/opt/homebrew", "/home/linuxbrew/.linuxbrew"]
+        .into_iter()
+        .flat_map(|at| brew.map(|name| Path::new(at).join(name)));
+    let cargo = moved("CARGO_HOME", ".cargo", home).map(PathBuf::from);
+    let cargo = ["bin", "registry", "git"].map(|name| Some(cargo.as_ref()?.join(name)));
+    let rust = moved("RUSTUP_HOME", ".rustup", home).map(PathBuf::from);
+    let rust = cargo.into_iter().chain([rust]).flatten();
     // A test may start Node without `OPENSSL_CONF`. Only these files: keys can lie beside them.
     let openssl = [
         "/System/Library/OpenSSL/openssl.cnf",
@@ -113,7 +131,7 @@ fn installed(home: &Path) -> Vec<PathBuf> {
     let own = own.map(|name| home.join(name));
     let pnpm = [".local/share/pnpm", "Library/pnpm"].map(|name| of_pnpm(&home.join(name)));
     let all = own.into_iter().chain(pnpm.into_iter().flatten());
-    let all = all.chain(brew).chain(openssl);
+    let all = all.chain(rust).chain(brew).chain(openssl);
     all.filter_map(|path| fs::canonicalize(path).ok()).collect()
 }
 
@@ -362,7 +380,7 @@ fn try_in(
             Some(launch) => launch,
             None => {
                 place = Where::CheckSandbox;
-                match room(assignment).wrap(Path::new("/bin/sh"), &args, Unsandboxed::Refuse) {
+                match room(assignment).wrap(Path::new("/bin/sh"), &args) {
                     Ok(launch) => launch,
                     Err(_) => return Ok(None),
                 }
