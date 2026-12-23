@@ -18,6 +18,7 @@ PATIENCE = 0.3
 CAN = {
     "ownTools": "yes", "cleanSetup": "yes", "ownerSetup": "no", "sandbox": "unknown",
     "model": "yes", "effort": "no", "seesSent": "yes", "confirmStop": "yes",
+    "goesOn": "yes",
 }
 
 
@@ -175,7 +176,15 @@ class Runner:
             return {"is": "unseen", "why": "The start can still be on its way."}
         return self.seen({"is": "prepared"})
 
+    def shut(self, ask, notes):
+        """Before it says over, because its product could still go on."""
+        self.note(ask, {**notes, "closed": True})
+        self.product.close(notes["session"])
+        return self.product.get(notes["session"])["agent"]
+
     def picture(self, ask, notes, agent):
+        if agent["end"] and not notes["closed"]:
+            agent = self.shut(ask, notes)
         after, count = ask["after"], agent["count"]
         known = after is None or after.isdigit() and int(after) <= count
         place = int(after or 0) if known else 0
@@ -203,7 +212,8 @@ class Runner:
     def seen(self, state, lines=(), next_="0", missing="nothing", last=False):
         facts = dict.fromkeys(("model", "effort", "tokens", "context", "agents", "commands"))
         lines = [
-            {"kind": "said", "text": line["text"], "sent": line["sent"]} for line in lines
+            {"kind": line.get("kind", "said"), "text": line["text"], "sent": line["sent"]}
+            for line in lines
         ]
         return {
             "is": "seen", "thread": None, "state": state, "facts": facts,

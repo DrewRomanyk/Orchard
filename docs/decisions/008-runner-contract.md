@@ -132,7 +132,7 @@ Nowhere does this undo what a tool started on another computer.
 | `nothing` after `stop` | Missing, see above | **Missing.** Late messages started work after a stop, and a command survived the deleted session. | **Missing on a Mac,** S and A: a detached command survived stop and archiving, and with S also a forced stop and deleting. The agent and its foreground command ended. Against a late start: exists by archiving. Linux: T3 uses a systemd scope for each agent where there is one, code, not tried. |
 | Clean setup | Exists. Codex still reads the owner's `AGENTS.md`, and Antigravity rules and skills. | Partly. A home folder of its own kept the owner's setup out, the project's came in. | Missing: T3 adds its own instructions and tools to each agent, S. Whether the owner's setup can be left out: not tried. |
 | Sandbox | Exists for Codex and Antigravity. Claude Code's was only read. | Not tried | Not tried. In `full-access` the agent's commands ran without asking, A. |
-| Never starts again by itself | Exists | Went on once after a restart of client or server. After one of the machine's service, the result was lost. | **Against the rule by default,** S: it continued a running thread and one just started, as a second run. Off for the project: exists, S, but only in T3's settings. `autoResumeLimitedThreads` must be off too, code. |
+| Never starts again after `over` | Exists | Went on once after a restart of client or server. After one of the machine's service, the result was lost. | **Exists by archiving,** S. Before that it continued a running thread and one just started, as a second run, so its plugin says `goesOn` and archives before it says `over`. The same covers `autoResumeLimitedThreads`, code. The owner's settings stay as they are. |
 
 Neither has shown enough for a real task. Omnigent [failed](006-who-runs-agents.md#what-the-second-trial-showed) at exclusive tools and a final stop. T3 Code did better: with a launcher the tools are exclusive, and an archived thread stays closed. A detached command and the sign-in for the whole computer remain.
 
@@ -190,7 +190,7 @@ This costs something. The contract is first proven by a fake and by T3 Code, and
 
 The project's Lead answered these after the review. The owner can change them.
 
-1. **No run goes on while Orchard is away.** The Host stops what it finds.
+1. **No run goes on while Orchard is away.** The Host stops what it finds. A product with `goesOn` may still do it until the Host is back.
 2. **If a runner can never say `nothing`,** the owner may accept the risk with a recorded tap that shows the reason. The record says "accepted" and never `nothing`. No timer and no Lead may do this.
 3. **A hint comes first.** An interruption follows when a real agent ignores one.
 4. **Only this computer** in format 1.

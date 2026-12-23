@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from product import Product
-from runner import Runner, Unfit, serve
+from runner import CAN, Runner, Unfit, serve
 
 
 class Accepts(Runner):
@@ -219,6 +219,36 @@ class Shares_the_tools(Runner):
 class Hangs(Runner):
     def look(self, ask):
         time.sleep(60)
+
+
+class Over_but_open(Runner):
+    def shut(self, ask, notes):
+        return self.product.get(notes["session"])["agent"]
+
+
+class Never_says_that_it_goes_on(Runner):
+    def describe(self, ask):
+        told = super().describe(ask)
+        told["accounts"][0]["can"] = {**CAN, "goesOn": "no"}
+        return told
+
+
+class Goes_on_in_silence(Runner):
+    def seen(self, state, lines=(), *args, **more):
+        return super().seen(state, [one for one in lines if "kind" not in one], *args, **more)
+
+
+class Helps_it_go_on(Runner):
+    """Its product goes on by itself, and so there are two."""
+    def picture(self, ask, notes, agent):
+        if any("kind" in line for line in agent["lines"]):
+            self.start(self.product.open(), notes["demands"])
+        return super().picture(ask, notes, agent)
+
+
+class Thinks_it_was_stopped(Runner):
+    def stop(self, ask):
+        return {"left": "nothing"} if self.notes(ask)["closed"] else super().stop(ask)
 
 
 class Says_all_the_right_words(Runner):

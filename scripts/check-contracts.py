@@ -39,6 +39,7 @@ SIZED = {
 
 # Each broken runner in contracts/runner/fake, and the case that has to notice.
 SAME_PROFILE = "who_signs_in_who_pays_and_where_it_goes_are_looked_at_again_at_the_start"
+GOES_ON = "a_product_that_goes_on_by_itself_is_still_one_run_and_one_agent"
 CAUGHT = {
     "Accepts": "what_it_cannot_promise_is_refused_before_the_start",
     "Eager": "one_run_is_prepared_for_one_thing_and_starts_nothing",
@@ -70,6 +71,11 @@ CAUGHT = {
     "Answers_whatever_is_open": "an_answer_belongs_to_the_question_that_was_shown_and_counts_once",
     "Just_says_it": "a_hint_answers_no_question",
     "Hangs": "each_end_says_how",
+    "Never_says_that_it_goes_on": GOES_ON,
+    "Goes_on_in_silence": GOES_ON,
+    "Helps_it_go_on": GOES_ON,
+    "Over_but_open": "what_is_over_never_goes_on",
+    "Thinks_it_was_stopped": "a_stop_ends_what_went_on_while_nobody_could_reach_it",
 }
 # One mistake, and each order in which it does harm.
 OVERLAPS = [

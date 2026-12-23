@@ -39,7 +39,8 @@ class Bench:
 
     def __getattr__(self, name):
         """starts() counts agents ever started, running() all their programs that live now.
-        sent() has the exact lines that must arrive, confirmed() those it may forget by now."""
+        sent() has the exact lines that must arrive, confirmed() those it may forget by now.
+        restart_product() cuts off what runs, and lets the product go on as it does by itself."""
         def not_offered(*_):
             raise unittest.SkipTest(f"This bench has no {name}")
         return not_offered
@@ -404,6 +405,45 @@ class RunnerCases(unittest.TestCase):
         world = self.world().begin()
         world.close()
         self.assertEqual(world.until("over")["state"]["end"], {"is": "interrupted"})
+
+    # Going on by itself.
+
+    def test_a_product_that_goes_on_by_itself_is_still_one_run_and_one_agent(self):
+        for agent in ("works", "limited"):
+            with self.subTest(agent=agent):
+                world = self.world(agent).begin()
+                world.bench.restart_product()
+                now = world.until("working", "over")
+                if now["state"]["is"] == "working":
+                    self.assertNotEqual(world.can["goesOn"], "no", "The owner was told that it never does")
+                    self.assertIn("problem", [line["kind"] for line in now["lines"]])
+                    self.assertTrue(world.bench.agent_has_tools())
+                    self.assertFalse(world.bench.another_session_has_tools())
+                alive = int(now["state"]["is"] == "working")
+                self.assertEqual((world.bench.starts(), world.bench.running()), (1, alive))
+                world.end()
+                self.stays_ended(world)
+
+    def test_what_is_over_never_goes_on(self):
+        for agent in ("finishes", "limited", "crashes"):
+            with self.subTest(agent=agent):
+                world = self.world(agent).begin()
+                world.until("over")
+                self.stays_ended(world)
+
+    def test_a_stop_ends_what_went_on_while_nobody_could_reach_it(self):
+        world = self.world().begin()
+        world.bench.cut()
+        self.assertEqual(world.close()["left"], "unknown")
+        world.bench.restart_product()
+        world.bench.mend()
+        world.end()
+        self.stays_ended(world)
+
+    def stays_ended(self, world):
+        world.bench.restart_product()
+        self.assertEqual((world.bench.starts(), world.bench.running()), (1, 0))
+        self.assertEqual(world.look()["state"]["is"], "over")
 
     # Watching.
 
