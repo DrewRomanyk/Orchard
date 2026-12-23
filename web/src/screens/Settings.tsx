@@ -45,7 +45,7 @@ export function SettingsPage() {
         <Setting name="Light or dark" about="Kept in this browser">
           {(names) => <Segmented {...names} options={SCHEMES} value={scheme ?? "system"} onValueChange={(next) => choose({ scheme: next === "system" ? undefined : next })} />}
         </Setting>
-        <Setting name="Theme" about="What needs you is amber in each. Kept in this browser.">
+        <Setting name="Theme" about="Colors the whole page. Amber always means: this needs you. Kept in this browser.">
           {(names) => <Segmented {...names} options={THEMES} value={theme ?? "orchard"} onValueChange={(next) => choose({ theme: next === "orchard" ? undefined : next })} />}
         </Setting>
         <Setting name="Time" about="Everywhere in Orchard. Kept in this browser.">
