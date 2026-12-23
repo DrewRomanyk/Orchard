@@ -4,7 +4,10 @@
 # ///
 import importlib
 import json
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -12,6 +15,7 @@ from pathlib import Path
 from jsonschema import Draft202012Validator
 
 sys.dont_write_bytecode = True
+import bundle_rules  # noqa: E402
 import runner_cases  # noqa: E402
 from runner_cases import FAKE, RunnerCases  # noqa: E402
 from runner_rules import (  # noqa: E402
@@ -323,6 +327,94 @@ class ContractTests(unittest.TestCase):
             "extension.json": (extension, load("extension", "example/extension.json")),
             "report": (report, load("extension", "example/report.json")),
         })
+
+    def test_the_example_bundle_fits(self):
+        example = CONTRACTS / "bundle/example"
+        self.assertIsNone(bundle_rules.problem(example))
+        for path in ROOT.glob("packs/*/pack.json"):
+            with self.subTest(path=path):
+                # A bundle has two words, so neither can ever take the name of the other.
+                self.assertNotIn("-", json.loads(path.read_text(encoding="utf-8"))["name"])
+
+    def test_the_programs_of_the_example_bundle_run(self):
+        example = CONTRACTS / "bundle/example"
+        desk = example / "connectors/incident-desk"
+        request = json.loads((desk / "request.json").read_text(encoding="utf-8"))
+        bundle_rules.READ.validate(request)
+        lines = self.run_program(desk, request, example)
+        self.assertEqual(lines, json.loads((desk / "seen.json").read_text(encoding="utf-8")))
+        bundle_rules.check_seen(request, lines, bundle_rules.load(example)[1])
+
+        services = {"format": 1, "revision": "f00", "items": [{"name": n, "input": None} for n in ("shop", "mail")]}
+        validator("extension", "request.schema.json").validate(services)
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "shop").mkdir()
+            (Path(folder) / "shop/RUNBOOK.md").write_text("Look here first.")
+            lines = self.run_program(example / "extensions/runbook-check", services, folder)
+        for line in lines:
+            validator("extension", "report.schema.json").validate(line)
+        self.assertEqual([line.get("value") for line in lines], ["pass", "fail", None])
+
+    def run_program(self, folder, request, where):
+        done = subprocess.run(
+            ["node", str(folder / "main.mjs")], cwd=where, input=json.dumps(request),
+            capture_output=True, text=True, timeout=20, check=True,
+        )
+        return [json.loads(line) for line in done.stdout.splitlines()]
+
+    def test_bundle_refusals(self):
+        """One changed file is enough to refuse all of the bundle, by a schema or by a rule."""
+        example = CONTRACTS / "bundle/example"
+        desk = example / "connectors/incident-desk"
+        paths = {
+            "bundle.json": (example / "bundle.json", bundle_rules.BUNDLE),
+            "kind": (example / "kinds/incident.json", bundle_rules.KIND),
+            "connector.json": (desk / "connector.json", bundle_rules.CONNECTOR),
+        }
+        request = json.loads((desk / "request.json").read_text(encoding="utf-8"))
+        lines = json.loads((desk / "seen.json").read_text(encoding="utf-8"))
+        kinds = bundle_rules.load(example)[1]
+        for case in load("bundle", "refused.json"):
+            with self.subTest(why=case["why"]):
+                if case["file"] == "seen":
+                    changed, schema = {**lines[0], **case["change"]}, bundle_rules.SEEN
+                    with self.assertRaises(bundle_rules.Misfit):
+                        bundle_rules.check_seen(request, [changed, *lines[1:]], kinds)
+                else:
+                    path, schema = paths[case["file"]]
+                    changed = {**json.loads(path.read_text(encoding="utf-8")), **case["change"]}
+                    with tempfile.TemporaryDirectory() as folder:
+                        copy = shutil.copytree(example, Path(folder) / "bundle")
+                        (copy / path.relative_to(example)).write_text(json.dumps(changed))
+                        why = bundle_rules.problem(copy)
+                    self.assertIsNotNone(why)
+                    self.assertEqual(why, case.get("says", why))
+                self.assertEqual(schema.is_valid(changed), case.get("rule", False), "only a rule can refuse it")
+
+    def test_what_a_connector_leaves_out(self):
+        example = CONTRACTS / "bundle/example"
+        desk = example / "connectors/incident-desk"
+        request = json.loads((desk / "request.json").read_text(encoding="utf-8"))
+        lines = json.loads((desk / "seen.json").read_text(encoding="utf-8"))
+        kinds = bundle_rules.load(example)[1]
+        for name, some in {
+            "one item": [*lines[1:]], "done": lines[:-1], "all": [], "nothing, but one twice": [lines[0], *lines],
+            "nothing, but goes on after done": [*lines, lines[0]],
+        }.items():
+            with self.subTest(left_out=name), self.assertRaises(bundle_rules.Misfit):
+                bundle_rules.check_seen(request, some, kinds)
+        # Every single field may be missing. The page then says that it is unknown.
+        bundle_rules.check_seen(request, [{**lines[0], "fields": {}}, *lines[1:]], kinds)
+
+    def test_reading_and_acting_are_two_rights(self):
+        connector = json.loads(
+            (CONTRACTS / "bundle/example/connectors/incident-desk/connector.json").read_text(encoding="utf-8")
+        )
+        flags = {"kind": "feature_flag", "links": ["https://flags.example.test/"]}
+        both = {"read": ["desk-login", "token", "team/read"], "act": ["desk-login", "token", "team/act"]}
+        acts = {**connector, "reads": [flags], "acts": ["set_exposure"], "token": both}
+        bundle_rules.CONNECTOR.validate(acts)
+        self.assertFalse(bundle_rules.CONNECTOR.is_valid({**acts, "acts": []}))
 
     def test_runner_examples(self):
         """What is said fits the schemas, the rules and what was said before."""
