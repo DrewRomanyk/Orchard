@@ -31,9 +31,9 @@ Counted in Podman without a network, each test file in a container of its own:
 | | Image | Passed | Failed |
 |---|---|---|---|
 | Before | Debian 12, git 2.39 | 373 | 99 |
-| Now | Debian 13, git 2.47 | 427 | 52 |
+| Now | Debian 13, git 2.47 | 426 | 52 |
 
-The comparison above had counted 379 and 93 before. Seven tests are new. The parts without checks also pass on Ubuntu 24.04 with git 2.43.
+The comparison above had counted 379 and 93 before. Six tests are new. The parts without checks also pass on Ubuntu 24.04 with git 2.43.
 
 **The 52 that still fail all need a check to run.** Orchard says that this system has no sandbox for checks, and then there is no result to accept.
 
