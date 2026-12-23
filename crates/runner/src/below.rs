@@ -304,4 +304,17 @@ mod tests {
         assert_eq!(stopped, Stopped::left(vec![]));
         assert!(stopped.confirmed);
     }
+
+    #[test]
+    fn a_guard_that_nobody_can_ask_about_did_not_finish() {
+        let recorded = Recorded {
+            group: std::process::id(),
+            started: "another".into(),
+        };
+        let missing = Path::new("/does/not/exist");
+        let never = |_: &mut dyn FnMut()| panic!("nobody knows whether it ended");
+        // No process is its own child, so the system cannot say.
+        let ended = || crate::group::has_ended(std::process::id());
+        assert!(finish(&recorded, missing, GRACE, &mut || {}, ended, never).is_err());
+    }
 }

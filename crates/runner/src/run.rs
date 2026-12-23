@@ -282,7 +282,8 @@ impl Watcher {
                 agent = agent.or_else(ended);
                 looked = Instant::now();
             }
-            ended = has_ended(guard);
+            // If nobody knows, the stop below says so.
+            ended = has_ended(guard).unwrap_or(true);
             asked = lock(&self.shared.state).stop;
         }
         // Whatever the agent left running goes too, so the next worker has the folder alone.
@@ -335,7 +336,7 @@ impl Watcher {
             let _ = self
                 .stdin
                 .write_all(format!("{}\n", grace.as_millis()).as_bytes());
-            let ended = || Ok(has_ended(guard));
+            let ended = || has_ended(guard);
             let stop = |read: &mut dyn FnMut()| self.tree.stop(grace, read);
             crate::below::finish(&self.recorded, &self.record, grace, &mut read, ended, stop)
         };

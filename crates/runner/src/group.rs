@@ -7,7 +7,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, waitid};
+use rustix::{
+    io::retry_on_intr,
+    process::{Pid, Signal, WaitId, WaitIdOptions, waitid},
+};
 use serde::{Deserialize, Serialize};
 
 /// Starts one program at a time. macOS cannot make a pipe that is closed to other programs from
@@ -26,9 +29,9 @@ pub(crate) fn runs(pid: u32) -> bool {
 }
 
 /// Whether this child has ended. It is not collected, so its number, which is also its group's,
-/// cannot become somebody else's yet.
-pub(crate) fn has_ended(child: u32) -> bool {
-    peek(child, WaitIdOptions::EXITED).unwrap_or(true)
+/// cannot become somebody else's yet. An error means that nobody knows, and is no end.
+pub(crate) fn has_ended(child: u32) -> io::Result<bool> {
+    Ok(peek(child, WaitIdOptions::EXITED)?)
 }
 
 /// Whether somebody made this child stand still.
@@ -39,7 +42,7 @@ pub(crate) fn is_stopped(child: u32) -> bool {
 fn peek(child: u32, what: WaitIdOptions) -> rustix::io::Result<bool> {
     let child = Pid::from_raw(child.cast_signed()).ok_or(rustix::io::Errno::CHILD)?;
     let how = what | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-    Ok(waitid(WaitId::Pid(child), how)?.is_some())
+    Ok(retry_on_intr(|| waitid(WaitId::Pid(child), how))?.is_some())
 }
 
 const TERM_GRACE: Duration = Duration::from_secs(2);
@@ -105,17 +108,13 @@ impl Seen {
             return;
         };
         // Held first. If it is still the one that we mean after that, the signal can only reach it.
-        let held = pidfd_open(id, PidfdFlags::empty());
-        let same = read_stat(self.id, boot_of(&self.started)).is_ok_and(|(process, _)| {
-            process.is_some_and(|process| process.started == self.started)
-        });
-        if same {
-            // An old system or the rules of a container can refuse to hold one. To end nothing then
-            // would be worse than the moment since the look.
-            let _ = held.map_or_else(
-                |_| rustix::process::kill_process(id, signal),
-                |held| pidfd_send_signal(held, signal),
-            );
+        // Where the system refuses to hold it, it stays alone, and the next look still finds it.
+        if let Ok(held) = pidfd_open(id, PidfdFlags::empty())
+            && read_stat(self.id, boot_of(&self.started)).is_ok_and(|(process, _)| {
+                process.is_some_and(|process| process.started == self.started)
+            })
+        {
+            let _ = pidfd_send_signal(held, signal);
         }
     }
 
@@ -217,13 +216,15 @@ impl Table {
                     table.insert(pid, process);
                 }
                 Ok((None, user)) => ended += u64::from(user == own),
-                // It ended meanwhile, or it belongs to someone else and the system hides it.
+                // It ended meanwhile.
                 Err(error)
                     if error.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error())
-                        || matches!(
-                            error.kind(),
-                            io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
-                        ) => {}
+                        || error.kind() == io::ErrorKind::NotFound => {}
+                // The system may hide what belongs to someone else. Without one of the owner's
+                // the list would be incomplete.
+                Err(error)
+                    if error.kind() == io::ErrorKind::PermissionDenied
+                        && user_of(pid).ok() != Some(own) => {}
                 Err(error) => return Err(error),
             }
         }
@@ -397,10 +398,15 @@ fn boot_of(started: &str) -> &str {
 /// One process, or `None` if it has ended, and whose it is.
 #[cfg(target_os = "linux")]
 fn read_stat(pid: u32, boot: &str) -> io::Result<(Option<Process>, u32)> {
-    let of = format!("/proc/{pid}");
-    let stat = std::fs::read(format!("{of}/stat"))?;
-    let user = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(&of)?);
-    Ok((parse_stat(&String::from_utf8_lossy(&stat), boot), user))
+    let stat = std::fs::read(format!("/proc/{pid}/stat"))?;
+    let process = parse_stat(&String::from_utf8_lossy(&stat), boot);
+    Ok((process, user_of(pid)?))
+}
+
+#[cfg(target_os = "linux")]
+fn user_of(pid: u32) -> io::Result<u32> {
+    let facts = std::fs::metadata(format!("/proc/{pid}"))?;
+    Ok(std::os::unix::fs::MetadataExt::uid(&facts))
 }
 
 /// `None` for one that has ended. Its name comes in brackets and can hold anything, also brackets.
