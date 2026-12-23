@@ -62,7 +62,7 @@ There is no way to drop a task yet, so this adds one. Only the owner drops a tas
 
 **Completing an initiative drops what is open in it.** Drew decided on 2026-12-22 that it cannot be completed while something is open, and that accepted work counts as open until it is merged and on for everyone. A warning names each open task and what stays as it is. One confirmation, for exactly what was shown, cancels them and stops their workers. The initiative is complete only once every worker is confirmed stopped, and "being completed" until then, also through a restart. [The contract](../../contracts/initiative/README.md#completing-with-open-tasks) has the steps.
 
-A dropped task frees nothing. Its approved design and accepted result no longer count, because nothing will come of them. What was merged stays merged, also while the repository cannot be read. It is unknown then, and never “will not happen”. Whoever waits for the rest is told that it will not happen, and the Lead proposes another wait or none. That is looser, so the owner decides.
+A dropped task frees nothing. Its approved design and accepted result no longer count, because nothing will come of them. What was merged stays merged, also while the repository cannot be read. It is unknown then, and never “will not happen”. Whoever waits for the rest is told so once, also if the dropped task is merged already or its design was never approved, and the Lead proposes another wait or none. That is looser, so the owner decides.
 
 ## When a design has to be read again
 
@@ -87,6 +87,7 @@ Each revision of a design remembers, for every task it waits for, which revision
 - A result that is taken back after its merge holds up the next steps of every task that waited for the merge, until the new result is merged.
 - Four small things are stored for each task: what was announced last, the step it was at then, whether that was called free, and since when it is done.
 - Each change reads what is known about every task of the space. That keeps one place with the rules, and the queries stay the same few however many tasks there are.
+- The list of all tasks has a read of its own, because the page asks for it at each change. It takes no run, result or question.
 - The rules in core write these sentences themselves, because the contract tests their exact words. Moving them to the Host would need a type for each part and a second set of tests.
 - If the plan names no flag, Orchard takes it that there is none, and done means merged.
 - A circle is refused even if one of its waits is already reached, because a reached point can be undone.

@@ -4,7 +4,7 @@ import type {
   Account, Answer, Approval, AskLead, Changed, Changes, Continue, HelpRequest, InboxItem, LogLine, Message, NewProject, NewRevision,
   AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, Start, Task, TaskSummary,
 } from "../src/api/types.ts";
-import { NEWEST, editOf, story, type World } from "./story.ts";
+import { NEWEST, alone, editOf, story, type World } from "./story.ts";
 
 const STATUS: Record<Refusal["error"], number> = {
   signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, failed: 500,
@@ -270,6 +270,8 @@ export class Mock {
     if (kind === "inbox") return { items: this.inbox() };
     if (kind === "accounts") return w.accounts;
     if (kind === "packs") return w.packs;
+    if (kind === "initiatives" && !id) return [];
+    if (kind === "news") return [];
     if (kind === "projects") {
       if (!id) return w.projects;
       this.project(id);
@@ -362,10 +364,10 @@ export class Mock {
     if (body.fingerprint !== flow.fingerprint) throw outdated("The pack of this workflow has changed.");
     const id = `t-${randomUUID()}`;
     const task: Task = {
-      id, projectId, title: body.title, outcome: body.outcome, workflow: flow.name, updatedAt: iso(), phases: [], requests: [],
+      id, projectId, title: body.title, outcome: body.outcome, workflow: flow.name, updatedAt: iso(), phases: [], requests: [], ...alone,
       design: { id: `${id}-design`, title: body.title, revisions: [{ number: 1, author: this.world.owner, at: iso() }], latest: { number: 1, text: body.design } },
       phaseDetails: flow.phases.map((p, i) => ({
-        id: `${id}-${i}`, taskId: id, name: p.name, purpose: p.purpose, proof: p.proof, readOnly: p.readOnly, status: "blocked", baseMoved: false, needsReview: false,
+        id: `${id}-${i}`, taskId: id, name: p.name, purpose: p.purpose, proof: p.proof, readOnly: p.readOnly, status: "blocked", baseMoved: false, needsReview: false, wentAhead: false,
         blockedBy: i === 0 ? "The design is not approved yet." : `${flow.phases[i - 1]!.name} has to be accepted first.`,
         history: [], checks: [], evidence: [], earlier: [], waiting: [],
       })),
@@ -700,8 +702,8 @@ const commitOf = (ref: string) => createHash("sha1").update(ref).digest("hex");
 const iso = () => new Date().toISOString();
 
 function summary(task: Task): TaskSummary {
-  const { id, projectId, title, workflow, updatedAt } = task;
-  return { id, projectId, title, workflow, updatedAt, phases: task.phaseDetails.map((p) => ({ id: p.id, name: p.name, status: p.status })) };
+  const { id, projectId, title, workflow, updatedAt, stage, waits, waitedForBy } = task;
+  return { id, projectId, title, workflow, updatedAt, stage, waits, waitedForBy, phases: task.phaseDetails.map((p) => ({ id: p.id, name: p.name, status: p.status })) };
 }
 
 /** The last change first, as the Host gives them. */

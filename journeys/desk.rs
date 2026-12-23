@@ -355,7 +355,7 @@ impl Desk {
 
     /// What was said since the last time that this was asked.
     pub async fn news(&self, after: &mut i64) -> Result<Vec<String>> {
-        let news = self.store.news("home", *after).await?;
+        let news = self.store.news_after("home", *after, 1000).await?;
         *after = news.last().map_or(*after, |last| last.seq);
         Ok(news.into_iter().map(|news| news.says).collect())
     }

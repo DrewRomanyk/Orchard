@@ -1,6 +1,6 @@
 # What a task waits for, format 1
 
-Proposal. The reasons are in [decision 009](../../docs/decisions/009-waiting.md). The [store](../../crates/store/src/waits.rs) keeps it. No page and no tool offers it yet.
+Proposal. The reasons are in [decision 009](../../docs/decisions/009-waiting.md). The [store](../../crates/store/src/waits.rs) keeps it. The Host shows it with each task, and the news at `GET /api/news`. Nobody can set it there yet.
 
 **One step of a task waits for one point of another task.** Never a task for a task. The two can be in different projects and need no initiative.
 
@@ -74,6 +74,8 @@ A point **stands** if somebody said yes to it and nobody a no that counts, also 
 - The furthest announced point goes back to at most `merged`. No news says that the old flag was taken back.
 - What was said about a flag of this name before counts for this only once it is read again. That stays so also if the task is dropped before that.
 - A step that this frees or holds back is news, also without news about the task itself: “Implement of “Update now” waits again.”
+
+**Dropping a task is news for whoever waits in vain.** If a step of an unfinished task waits for a point that the dropped one will not reach any more, the news names it: “Choose what Implement of “Update now” waits for instead.” That is so also if nothing was announced about the dropped task, or if it is merged and the step waits for more than that.
 
 **A dropped task is not done.** If its merge is confirmed later, that frees others, and the task stays dropped until the owner takes it up.
 

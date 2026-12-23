@@ -25,6 +25,11 @@ export interface World {
 /** The newest commit of every base branch, where new work starts. */
 export const NEWEST = "a4576e12c3d4";
 
+/** A task that waits for no other one. The story has none that do yet. */
+export const alone = {
+  stage: "open", waits: [], waitedForBy: [], plan: { version: 0, flagByOwner: false, waits: [], words: [] },
+} satisfies Partial<Task>;
+
 const PROTECTED = ["Outcome", "Acceptance", "Scope", "Money", "Permissions", "Personal data", "Release"];
 
 /** Which sections differ, by heading. The real rule lives in the Host. */
@@ -152,7 +157,7 @@ export function story(now = Date.now()): World {
     id: `${taskId}-${name.toLowerCase()}`, taskId, name, status,
     purpose: packs[0]!.workflows[0]!.phases.find((p) => p.name === name)?.purpose ?? "",
     proof: packs[0]!.workflows[0]!.phases.find((p) => p.name === name)?.proof ?? "",
-    readOnly: name === "Review", baseMoved: false, needsReview: false, history: [], checks: [], evidence: [], earlier: [], waiting: [],
+    readOnly: name === "Review", baseMoved: false, needsReview: false, wentAhead: false, history: [], checks: [], evidence: [], earlier: [], waiting: [],
     ...(status === "blocked" ? { blockedBy: "Build has to be accepted first." } : {}),
     ...(status === "ready" ? { baseCommit: NEWEST } : {}),
     ...more,
@@ -181,7 +186,7 @@ export function story(now = Date.now()): World {
     tasks.push({
       id: task.id, projectId: task.projectId ?? "prj-orchard", title: task.title, workflow: "Build and review",
       updatedAt: ago(Math.max(1, Math.round(task.age / 10))), outcome: task.outcome, design,
-      phases: [], phaseDetails: task.phases, requests: task.requests ?? [],
+      phases: [], phaseDetails: task.phases, requests: task.requests ?? [], ...alone,
     });
   };
 

@@ -13,7 +13,8 @@
     "readOnly": false,
     "status": "ready",
     "taskId": "t-1",
-    "waiting": []
+    "waiting": [],
+    "wentAhead": false
   },
   {
     "baseCommit": "c0",
@@ -173,6 +174,7 @@
         "kind": "question",
         "text": "Keep it."
       }
-    ]
+    ],
+    "wentAhead": false
   }
 ]

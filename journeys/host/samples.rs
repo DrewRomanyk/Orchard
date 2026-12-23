@@ -126,6 +126,7 @@ pub fn phase() -> Phase {
         status: PhaseStatus::Ready,
         base_moved: false,
         needs_review: false,
+        went_ahead: false,
         history: vec![],
         checks: vec![],
         evidence: vec![],
@@ -260,6 +261,164 @@ pub fn summary() -> TaskSummary {
             name: s("Build"),
             status,
         }),
+        stage: TaskStage::Open,
+        waits: vec![WaitLine {
+            on: s("t-2"),
+            says: s("Build waits until “Alarms” is merged."),
+        }],
+        waited_for_by: vec![s("t-3")],
+        initiative_id: None,
+    }
+}
+
+/// One for each stage, each in an initiative.
+pub fn summaries() -> Vec<TaskSummary> {
+    all(TaskStage::ALL, |stage| TaskSummary {
+        stage,
+        initiative_id: Some(s("i-1")),
+        ..summary()
+    })
+}
+
+pub fn wait(reads: PointRead) -> Wait {
+    Wait {
+        on: s("t-2"),
+        step: StepKind::Merging,
+        until: Point::Merged,
+        reads,
+        why: s("It uses the same clock."),
+        by_owner: true,
+        phase: None,
+        says: None,
+    }
+}
+
+pub fn waits() -> Vec<Wait> {
+    let mut waits = all(PointRead::ALL, wait);
+    waits.extend(all(Point::ALL, |until| Wait {
+        until,
+        ..wait(PointRead::NotYet)
+    }));
+    waits.extend(all(StepKind::ALL, |step| Wait {
+        step,
+        phase: Some(s("Build")),
+        says: Some(s("Build waits until “Alarms” is merged.")),
+        ..wait(PointRead::NotYet)
+    }));
+    waits
+}
+
+pub fn words() -> Vec<Word> {
+    all(SaidBy::ALL, |by| {
+        let connector = by == SaidBy::Connector;
+        Word {
+            number: 1_766_400_000_000,
+            by,
+            point: if connector {
+                Point::FlagSome
+            } else {
+                Point::Merged
+            },
+            reached: true,
+            result_id: s("r-1"),
+            at: s(AT),
+            read_at: s(AT),
+            fresh: true,
+            proof: s("main at c2 has c1"),
+            name: (by != SaidBy::Repository).then(|| s("Drew")),
+            flag: connector.then(|| s("quiet-hours")),
+            on_for: connector.then(|| s("10%")),
+        }
+    })
+}
+
+pub fn plan() -> TaskPlan {
+    TaskPlan {
+        version: 0,
+        flag_by_owner: false,
+        waits: vec![],
+        words: vec![],
+        flag: None,
+        says: None,
+        done_at: None,
+        dropped: None,
+    }
+}
+
+pub fn full_plan() -> TaskPlan {
+    TaskPlan {
+        version: 2,
+        flag_by_owner: true,
+        waits: waits(),
+        words: words(),
+        flag: Some(s("quiet-hours")),
+        says: Some(s("Build waits until “Alarms” is merged.")),
+        done_at: Some(s(AT)),
+        dropped: Some(dropped(Some(s("Not worth it.")))),
+    }
+}
+
+pub fn dropped(note: Option<String>) -> DroppedTask {
+    DroppedTask {
+        at: s(AT),
+        by: s("Drew"),
+        note,
+    }
+}
+
+pub fn initiative_line(state: InitiativeState) -> InitiativeSummary {
+    let confirmed = matches!(
+        state,
+        InitiativeState::Completing | InitiativeState::Completed
+    );
+    InitiativeSummary {
+        id: s("i-1"),
+        project_id: s("pr-1"),
+        name: s("Quiet nights"),
+        goal: s("Nobody is woken."),
+        reached_when: s("A week without an alert at night."),
+        version: 1,
+        state,
+        tasks: vec![s("t-1")],
+        running: vec![RunningWorker {
+            phase_id: s("p-1"),
+            generation: 2,
+        }],
+        wanted_by: confirmed.then(|| s("2027-01-30")),
+        confirmed_at: confirmed.then(|| s(AT)),
+        confirmed_by: confirmed.then(|| s("Drew")),
+    }
+}
+
+pub fn an_initiative() -> InitiativeSummary {
+    initiative_line(InitiativeState::Asks)
+}
+
+pub fn initiative() -> Initiative {
+    let warned = |says: &str| WarnedTask {
+        task_id: s("t-1"),
+        state: s("[3]"),
+        says: s(says),
+    };
+    Initiative {
+        summary: initiative_line(InitiativeState::UnderWay),
+        warning: CompletionWarning {
+            results: vec![s("r-1")],
+            open: vec![warned(
+                "“Quiet hours” is cancelled. Its work so far is kept.",
+            )],
+            unchecked: vec![warned("“Alarms” was done when Orchard last looked.")],
+            waited_for_by: vec![s("t-3")],
+        },
+    }
+}
+
+pub fn news() -> NewsLine {
+    NewsLine {
+        n: 4,
+        at: s(AT),
+        text: s("“Alarms” is merged. That frees Build of “Quiet hours”."),
+        tasks: vec![s("t-2"), s("t-1")],
     }
 }
 
@@ -270,6 +429,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         design,
         phase_details,
         requests,
+        plan: plan(),
     }
 }
 

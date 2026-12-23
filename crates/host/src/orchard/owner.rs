@@ -26,6 +26,8 @@ use crate::{
 
 /// The most lines of a log in one answer. The client asks for the rest.
 const LOG_LINES: i64 = 500;
+/// The most news in one answer.
+const NEWS: i64 = 100;
 
 enum Did<T> {
     Now(T),
@@ -333,18 +335,38 @@ impl OwnerDesk for Orchard {
 
     async fn project_tasks(&self, project: &str) -> Reply<Vec<TaskSummary>> {
         self.project_view(project).await?;
-        let tasks = self.store.tasks(SPACE).await?;
-        let own = tasks.iter().filter(|task| task.project == project);
-        Ok(own.map(show::summary).collect())
+        let tasks = self.store.task_lines(SPACE, Some(project)).await?;
+        Ok(tasks.iter().map(show::summary).collect())
     }
 
     async fn tasks(&self) -> Reply<Vec<TaskSummary>> {
-        let tasks = self.store.tasks(SPACE).await?;
+        let tasks = self.store.task_lines(SPACE, None).await?;
         Ok(tasks.iter().map(show::summary).collect())
     }
 
     async fn task(&self, task: &str) -> Reply<Task> {
         self.full_task(task).await
+    }
+
+    async fn initiatives(&self) -> Reply<Vec<InitiativeSummary>> {
+        let all = self.store.initiatives(SPACE).await?;
+        Ok(all.iter().map(show::initiative_line).collect())
+    }
+
+    async fn initiative(&self, initiative: &str) -> Reply<Initiative> {
+        let all = self.store.initiatives(SPACE).await?;
+        let found = all.iter().find(|one| one.id == initiative);
+        Ok(show::initiative(
+            found.ok_or_else(|| nothing_here("initiative"))?,
+        ))
+    }
+
+    async fn news(&self, part: LogPart) -> Reply<Vec<NewsLine>> {
+        let news = match part.after {
+            Some(after) => self.store.news_after(SPACE, after, NEWS).await?,
+            None => self.store.news_before(SPACE, part.before, NEWS).await?,
+        };
+        Ok(news.into_iter().map(show::news).collect())
     }
 
     async fn design_revision(&self, task: &str, revision: i64) -> Reply<DesignRevision> {

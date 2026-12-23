@@ -163,10 +163,17 @@ impl OwnerDesk for Desk {
         Ok(samples::log())
     }
 
+    async fn news(&self, part: LogPart) -> Reply<Vec<NewsLine>> {
+        self.note(format!("news {part:?}"));
+        Ok(vec![samples::news()])
+    }
+
     samples! {
         show projects() -> Vec<Project> = vec![samples::project(None)];
         show inbox() -> Inbox = Inbox { items: vec![] };
         show tasks() -> Vec<TaskSummary> = vec![samples::summary()];
+        show initiatives() -> Vec<InitiativeSummary> =
+            vec![samples::an_initiative()];
         show accounts() -> Vec<Account> = vec![samples::an_account()];
         show packs() -> Vec<Pack> = vec![samples::pack()];
         show bundles() -> Vec<Bundle> = vec![samples::bundle()];
@@ -174,6 +181,7 @@ impl OwnerDesk for Desk {
         read repository(folder: &str) -> Repository = samples::repository();
         read project_tasks(project: &str) -> Vec<TaskSummary> = vec![samples::summary()];
         read task(task: &str) -> Task = samples::full_task();
+        read initiative(initiative: &str) -> Initiative = samples::initiative();
         read design_revision(task: &str, revision: i64) -> DesignRevision = samples::revision();
         read changes(phase: &str, of: &str) -> Changes = samples::changes();
         read lead_notes(project: &str) -> Changes = samples::changes();

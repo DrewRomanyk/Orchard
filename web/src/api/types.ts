@@ -27,6 +27,9 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/projects/:id/tasks NewTask → Task
  * GET    /api/tasks                        TaskSummary[]   Those of every project
  * GET    /api/tasks/:id                    Task
+ * GET    /api/initiatives                  InitiativeSummary[], oldest first
+ * GET    /api/initiatives/:id              Initiative  Also what completing it now would mean
+ * GET    /api/news                         NewsLine[]   The newest 100, oldest first. See below.
  * GET    /api/tasks/:id/design/:revision   DesignRevision
  * POST   /api/tasks/:id/design   NewRevision → Task
  * POST   /api/tasks/:id/approve  Approval → Task
@@ -63,7 +66,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * names the messages that the next worker or the Lead gets. A result of a check never refuses a tap.
  *
  * A log answers with at most 500 lines at a time. `?after=n` asks for the ones after line n, and
- * `?before=n` for the ones right before it. Line 1 is the first one.
+ * `?before=n` for the ones right before it. Line 1 is the first one. The news work the same, with at
+ * most 100 at a time.
  *
  * The event stream without a cursor first sends an empty `Changed`, which means load everything.
  * It also sends an event named "ping" every 15 seconds. A client that hears nothing for 40 seconds

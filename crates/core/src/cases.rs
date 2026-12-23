@@ -10,10 +10,10 @@ use crate::{
         what_stays,
     },
     phase::{self, Blocker, Outcome, Status, Worker, went_ahead},
-    point::{Point, Reading, Source, Stage, Task, Word, number},
+    point::{News, Point, Reading, Source, Stage, Task, Word, number},
     wait::{
-        Affected, Flag, Listed, Other, Refused, Step, Wait, check, holding, lead_may_set, news,
-        sentence, turned,
+        Affected, Flag, Listed, Other, Refused, Step, Wait, check, holding, in_vain, lead_may_set,
+        news, sentence, turned,
     },
 };
 
@@ -85,6 +85,15 @@ fn step(name: &str) -> (Step, String) {
             let at = phases.iter().position(|name| name == phase).unwrap();
             (Step::Phase(u32::try_from(at).unwrap() + 1), phase.into())
         }
+    }
+}
+
+fn named(step: Step) -> String {
+    let all: Value = serde_json::from_str(WAITS).unwrap();
+    match step {
+        Step::Designing => "Designing".into(),
+        Step::Phase(at) => all["phases"][at as usize - 1].as_str().unwrap().into(),
+        Step::Merging => "Merging".into(),
     }
 }
 
@@ -270,6 +279,9 @@ fn the_news_say_what_is_freed_and_what_waits_again() {
                     ..known(task, words)
                 })
             };
+            let dropped = tasks
+                .iter()
+                .find(|(id, task)| yes(&task["dropped"]) && !yes(&before[*id]["dropped"]));
             let mut about = None;
             for (id, said) in &mut said {
                 let (now, news) = find(id).unwrap().news(*said);
@@ -297,7 +309,21 @@ fn the_news_say_what_is_freed_and_what_waits_again() {
                     begun: *begun,
                 })
                 .collect();
-            let says = (about.is_some() || !steps.is_empty()).then(|| news(about, &steps));
+            let mut never = Vec::new();
+            for id in lists.keys() {
+                let at = case["at"][id].as_str().map(|at| step(at).0);
+                let vain = dropped
+                    .and_then(|(on, _)| in_vain(&waits(&lists[id]), at, (on, &find(on).unwrap())));
+                never.extend(vain.map(|step| (named(step), title(id))));
+            }
+            if let (None, Some((on, _)), false) = (about, dropped, never.is_empty()) {
+                about = Some((title(on), News::DROPPED));
+            }
+            let never: Vec<_> = never
+                .iter()
+                .map(|(step, title)| (&**step, *title))
+                .collect();
+            let says = (about.is_some() || !steps.is_empty()).then(|| news(about, &steps, &never));
             let name = &case["name"];
             assert_eq!(says.as_deref(), event["says"].as_str(), "{name}: {number}");
             for (id, since) in &mut done {

@@ -97,7 +97,8 @@
           "by": "Drew",
           "at": "2026-12-21T19:45:00.000Z"
         }
-      }
+      },
+      "wentAhead": false
     },
     {
       "id": "t-pays-review",
@@ -124,8 +125,18 @@
         "startedAt": "2026-12-21T22:33:00.000Z",
         "publication": 1,
         "revision": 1
-      }
+      },
+      "wentAhead": false
     }
   ],
-  "requests": []
+  "requests": [],
+  "stage": "open",
+  "waits": [],
+  "waitedForBy": [],
+  "plan": {
+    "version": 0,
+    "flagByOwner": false,
+    "waits": [],
+    "words": []
+  }
 }

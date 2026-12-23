@@ -276,7 +276,7 @@ impl Store {
             cut_off.extend(cancel(&mut tx, tap, task, at, "", Some(id)).await?);
         }
         let dropped: Vec<_> = drops.iter().map(|task| &***task).collect();
-        settle(&mut tx, space, &dropped, New::default()).await?;
+        settle(&mut tx, space, &dropped, New::DROPPED).await?;
         sqlx::query(
             "UPDATE initiatives SET version=version+1, confirmed=?, confirmed_by=?
             WHERE space=? AND id=?",
@@ -347,7 +347,11 @@ impl Store {
                     at: known.done().expect("a done task has a time"),
                 },
                 Stage::Dropped => Task::Dropped {
-                    at: known.dropped.expect("a dropped task has a time"),
+                    at: known
+                        .dropped
+                        .as_ref()
+                        .expect("a dropped task has a time")
+                        .at,
                 },
             });
             let standing = standing(Facts {
@@ -457,7 +461,10 @@ pub(crate) async fn open_for(
 }
 
 /// The initiative of each task that has one.
-async fn members(tx: &mut SqliteConnection, space: &str) -> Result<BTreeMap<String, String>> {
+pub(crate) async fn members(
+    tx: &mut SqliteConnection,
+    space: &str,
+) -> Result<BTreeMap<String, String>> {
     let rows: Vec<(String, String)> =
         sqlx::query_as("SELECT task, initiative FROM members WHERE space=?")
             .bind(space)

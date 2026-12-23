@@ -14,7 +14,7 @@ use orchard_core::{
 };
 use orchard_store::{
     Impossible, NewWait, Plan, Planned, Refusal, Report, Says, Speaker, Store, Taken, Tapped,
-    Worker,
+    TaskSummary, WaitView, Worker,
 };
 use serde_json::Value;
 use sqlx::Result;
@@ -42,6 +42,10 @@ async fn a_step_starts_only_once_all_it_waits_for_is_there() -> Result<()> {
         says.as_deref(),
         Some("Implement waits until “Open older data” is merged.")
     );
+    // Each wait by itself, and nothing about what is there already.
+    let each = desk.plan(&update).await?.waits.into_iter();
+    let each: Vec<_> = each.map(|wait| wait.says).collect();
+    assert_eq!(each, [says, None]);
 
     desk.accept_all(&older).await?;
     assert_eq!(
@@ -61,7 +65,13 @@ async fn a_step_starts_only_once_all_it_waits_for_is_there() -> Result<()> {
     let handed = done(desk.start(&update, 0).await?);
 
     // Nothing stops a worker, but it cannot be continued.
+    let ahead = async || -> Result<bool> {
+        let view = desk.store.task("home", &update).await?.unwrap();
+        Ok(view.phases[0].went_ahead)
+    };
+    assert!(!ahead().await?);
     done(desk.say(&older, Point::Merged, false).await?.unwrap());
+    assert!(ahead().await?);
     assert_eq!(desk.phases(&update).await?[0].1, Status::Working);
     desk.store.fence(&handed.worker).await?;
     desk.store.confirm_stopped(&handed.worker).await?;
@@ -844,8 +854,11 @@ impl<'a> Play<'a> {
         let id = &self.ids[name];
         let was = self.tasks.insert(name.into(), task.clone());
         let was = was.unwrap_or(Value::Null);
-        assert_eq!(task["approved"], true, "{name}");
-        if was["approved"] != true {
+        assert!(
+            was["approved"] != true || task["approved"] == true,
+            "{name}"
+        );
+        if was["approved"] != true && task["approved"] == true {
             self.desk.approve(id).await?;
         }
         if was["flag"] != task["flag"] {
@@ -1149,6 +1162,15 @@ async fn data_from_before_opens_unchanged_also_after_a_stop_in_the_middle() -> R
         news,
         ["“Begun” is merged. That frees Implement of “Approved”."]
     );
+
+    // The page reads them in parts, from either end.
+    let all = desk.store.news_after("home", 0, 1000).await?;
+    let after = desk.store.news_after("home", all[0].seq, 2);
+    assert_eq!(after.await?, all[1..3]);
+    let before = desk.store.news_before("home", Some(all[3].seq), 2);
+    assert_eq!(before.await?, all[1..3]);
+    let newest = desk.store.news_before("home", None, 2);
+    assert_eq!(newest.await?, all[all.len() - 2..]);
     Ok(())
 }
 
@@ -1298,10 +1320,20 @@ async fn orders(seeds: std::ops::Range<u64>) -> Result<(usize, usize)> {
             }
 
             let about = format!("seed {seed}, turn {turn}");
-            let news = desk.store.news("home", seen).await?;
+            let news = desk.store.news_after("home", seen, 1000).await?;
             seen = news.last().map_or(seen, |last| last.seq);
             assert!(news.len() <= 1, "{about}: {news:?}");
             let plans = desk.store.plans("home").await?;
+            // The list reads less than a single task does, and says the same.
+            let all = desk.store.tasks("home").await?;
+            let lines: Vec<_> = all.iter().map(TaskSummary::line).collect();
+            assert_eq!(desk.store.task_lines("home", None).await?, lines, "{about}");
+            for plan in plans.values() {
+                let missing: Vec<_> = plan.waits.iter().filter_map(|w| w.says.as_ref()).collect();
+                if let (Some(says), [only]) = (&plan.says, &missing[..]) {
+                    assert_eq!(says, *only, "{about}: one wait says what the step says");
+                }
+            }
             for (id, (step, free, version)) in desk.turns().await? {
                 if step.is_some() {
                     assert_eq!(free, plans[&id].says.is_none(), "{about}: {id}");
@@ -1311,7 +1343,15 @@ async fn orders(seeds: std::ops::Range<u64>) -> Result<(usize, usize)> {
                     .filter(|was| was.0 == step && was.2 == version);
                 let flipped = same.is_some_and(|was| was.1 != free);
                 let named = news.iter().any(|news| news.tasks.contains(&id));
-                assert!(id == task || flipped == named, "{about}: {id} {news:?}");
+                // Dropping a task is also news for a step that now waits in vain.
+                let never =
+                    |wait: &WaitView| wait.wait.on == task && wait.reads == Reading::Dropped;
+                let now_dropped = plan.dropped.is_none() && plans[&task].dropped.is_some();
+                let vain = now_dropped && step.is_some() && plans[&id].waits.iter().any(never);
+                assert!(
+                    id == task || (flipped || vain) == named,
+                    "{about}: {id} {news:?}"
+                );
                 turned += usize::from(flipped);
             }
             for wait in &plans[&watcher].waits {
