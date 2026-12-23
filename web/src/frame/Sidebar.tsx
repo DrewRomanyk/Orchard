@@ -1,10 +1,10 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { read } from "../api/paths.ts";
 import type { Project, TaskSummary } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { ArrowLeft, ArrowRight, Plus, Search as SearchIcon } from "../components/icons.tsx";
 import { OneLine } from "../text/Text.tsx";
-import { href, NEEDS_YOU, onStep, step } from "../ui/route.ts";
+import { href, NEEDS_YOU, step, usePlace } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { stateWord } from "../ui/words.ts";
 import { cn } from "cn";
@@ -183,12 +183,11 @@ function Tasks({ of, tasks, states, here, folds: [open, setOpen] }: {
 }
 
 function Steps() {
-  const back = useSyncExternalStore(onStep, step.canBack);
-  const forward = useSyncExternalStore(onStep, step.canForward);
+  usePlace();
   return (
     <>
-      <Button variant="ghost" size="icon" aria-label="Back" title="Back" disabled={!back} focusableWhenDisabled onClick={step.back} className="data-disabled:border-transparent data-disabled:opacity-50"><ArrowLeft /></Button>
-      <Button variant="ghost" size="icon" aria-label="Forward" title="Forward" disabled={!forward} focusableWhenDisabled onClick={step.forward} className="data-disabled:border-transparent data-disabled:opacity-50"><ArrowRight /></Button>
+      <Button variant="ghost" size="icon" aria-label="Back" title="Back" disabled={!step.canBack()} focusableWhenDisabled onClick={step.back} className="data-disabled:border-transparent data-disabled:opacity-50"><ArrowLeft /></Button>
+      <Button variant="ghost" size="icon" aria-label="Forward" title="Forward" disabled={!step.canForward()} focusableWhenDisabled onClick={step.forward} className="data-disabled:border-transparent data-disabled:opacity-50"><ArrowRight /></Button>
     </>
   );
 }

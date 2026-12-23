@@ -1,4 +1,3 @@
-import { Outlet, useRouterState } from "@tanstack/react-router";
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Host } from "./api/host.ts";
 import { Search, useSearchKey } from "./frame/Search.tsx";
@@ -6,7 +5,7 @@ import { newTaskIn, Sidebar, useFolds, useWork, type Here } from "./frame/Sideba
 import { TopBar } from "./frame/TopBar.tsx";
 import { SignIn } from "./screens/SignIn.tsx";
 import { Place } from "./ui/parts.tsx";
-import { go, href } from "./ui/route.ts";
+import { go, href, usePlace } from "./ui/route.ts";
 import { useClock } from "./ui/settings.ts";
 import { FRAME, Troubles } from "./ui/trouble.ts";
 import { HostContext, VoiceContext, useDemo, useStatus, useWide, type Voice } from "./ui/use.ts";
@@ -34,11 +33,12 @@ function Gate({ pages }: { pages: ReactNode }) {
 }
 
 /** What stands around every page. */
-export function Shell() {
+export function Shell({ children }: { children: ReactNode }) {
   const [said, setSaid] = useState({ text: "", n: 0 });
   const voice = useMemo<Voice>(() => ({ say: (text) => setSaid((last) => ({ text, n: last.n + 1 })), troubles: new Troubles() }), []);
-  const place = useRouterState({ select: (state) => (state.resolvedLocation ?? state.location).pathname });
-  const here = useMemo(() => placeOf(place), [place]);
+  const { path } = usePlace();
+  const place = path.join("/");
+  const here = useMemo(() => placeOf(path), [place]);
   const folds = useFolds();
   const work = useWork();
   const wide = useWide("(min-width: 40rem)");
@@ -63,7 +63,7 @@ export function Shell() {
         <div className="stage col-start-2">
           <Offline />
           <Demo />
-          <main id="main" tabIndex={-1}><Outlet /></main>
+          <main id="main" tabIndex={-1}>{children}</main>
         </div>
       </div>
       <Search open={searching} setOpen={setSearching} work={work} target={target} />
@@ -75,14 +75,7 @@ export function Shell() {
 }
 
 /** Which row of the sidebar an address belongs to. */
-function placeOf(path: string): Here {
-  const [first = "", id, more] = path.split("/").slice(1).map((part) => {
-    try {
-      return decodeURIComponent(part);
-    } catch {
-      return part;
-    }
-  });
+function placeOf([first = "", id, more]: string[]): Here {
   if (["", "inbox", "needs-you"].includes(first)) return { page: "needs-you" };
   if (first === "tasks") return { page: "tasks", task: id };
   if (first !== "projects") return { page: ["accounts", "packs"].includes(first) ? "settings" : first };
