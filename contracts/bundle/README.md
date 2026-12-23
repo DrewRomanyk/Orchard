@@ -50,9 +50,9 @@ example/
 | `acts` | What it can change outside. Empty means nothing. The only action is `set_exposure`, for a flag. |
 | `token` | Optional. `read` and `act` each hold a command that prints a fresh token. It starts with an installed program, never with one of the bundle. |
 
-**One reading.** Orchard starts the program as it starts an extension: a folder and an environment of Orchard's choice, and nothing inherited.
+**One reading.** This is how it is planned, and [some of it needs a trial first](../../docs/decisions/010-private-extensions.md#before-the-first-connector-runs). Orchard starts the program as it starts an extension: a folder and an environment of Orchard's choice, and nothing inherited. It should reach only the hosts in `reads`.
 
-1. If there is a `token.read`, Orchard runs it as the owner and takes what it prints. The token is in memory for this one call. It is never stored, logged or shown.
+1. If there is a `token.read`, Orchard runs it with the rights of the owner, but without access to its own folder, and takes what it prints. The token is in memory for this one call. It is never stored, logged or shown.
 2. Orchard writes one [request](read.schema.json) to standard input, with the token and the links to read.
 3. The program writes [one line](seen.schema.json) for each link, then `{"done":true}`, and exits with 0.
 

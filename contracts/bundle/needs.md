@@ -21,7 +21,8 @@ The formats are in the [contract](README.md) and the reasons in [decision 010](.
 1. Copy this file into your private repository. **Fill it in there, never here.**
 2. For each row write how much you need it: must, nice or no. Add rows for what is missing.
 3. Under Gap write what would still not work. "None" is a useful answer.
-4. Bring back only the gaps, in general words: "a ticket system without `https`", not its name. This repository may become public.
+4. Answer the [five questions](#five-questions-that-could-change-the-formats) below the table.
+5. Bring back only the gaps and these answers, in general words: "a ticket system without `https`", not its name. This repository may become public.
 
 ## The table
 
@@ -31,7 +32,7 @@ The formats are in the [contract](README.md) and the reasons in [decision 010](.
 | 2 | See how far something outside is, and what comes next | Stages of a kind | | |
 | 3 | Show numbers, tables, formatted text or a picture from our tool | Fields of a kind | | |
 | 4 | Show a live chart, a map or a small app of our own | Not covered. A picture, a table or a link instead. | | |
-| 5 | Sign in to our tools with a short-lived token | `token.read`: a command that prints one | | |
+| 5 | Sign in to our tools with a short-lived token | `token.read`: an installed command that prints one | | |
 | 6 | Sign in where somebody has to tap or use a security key each time | Partly. You sign in with your own command first, and the token command then prints without asking. | | |
 | 7 | Read a tool that has no `https` address, or only a name such as ABC-123 | Not covered. A link has to start with `https://`. | | |
 | 8 | Read whether a rollout is healthy from our own metrics | Connector for `metric`. Its fields are not written yet. | | |
@@ -53,6 +54,20 @@ The formats are in the [contract](README.md) and the reasons in [decision 010](.
 | 24 | Know before an update whether both still fit | The check in the [contract](README.md#refused) | | |
 | 25 | | | | |
 | 26 | | | | |
+
+## Five questions that could change the formats
+
+A reviewer expects that many private setups need these. They are not solved, and would be costly to change later, so please answer them first. **Yes, no, or do not know,** and one example in general words.
+
+| # | Question | An example of a yes | Yes or no | Your example |
+|---|---|---|---|---|
+| A | Does one of your tools need a sign-in that is **not one line of text**? | A certificate, a key that stays in a device, two or three values together, a cookie from the browser, or another token for each address | | |
+| B | Should a tool for reviews or deployments **take part in the work**, and not only be shown? | Comments of a review reach the agent. A phase waits until a change request is approved. A rollout goes on or back. | | |
+| C | Does a tool need **more than the link** to answer? | "Errors since this commit went out" needs the time and the commit. One address serves many tools, told apart only behind a `?`. | | |
+| D | Do you need a rule that is **stricter than Orchard's**, for everybody who uses the bundle? | "What this connector reads never goes to a personal account" | | |
+| E | Will people in one team have **different versions of Orchard**, or will one bundle need a part of another? | A new part for a few people stops the whole bundle for all others. Two teams use the same kind of incident. | | |
+
+For each yes, also say whether you could begin without it.
 
 ## Questions that help to find gaps
 
