@@ -12,10 +12,6 @@ const OPEN: Record<string, (page: Page) => Promise<Locator>> = {
     await page.getByRole("button", { name: "Show" }).click();
     return page.getByRole("menu");
   },
-  select: async (page) => {
-    await page.getByRole("combobox", { name: "Project" }).click();
-    return page.getByRole("listbox", { name: "Project" });
-  },
   search: async (page) => {
     await page.getByRole("button", { name: "Search ⌘K" }).click();
     return page.getByRole("dialog", { name: "Search" });
@@ -56,7 +52,7 @@ const frame = (page: Page) => page.locator("[role][data-highlighted]").evaluate(
 });
 
 for (const media of [{ colorScheme: "light" }, { colorScheme: "dark" }, { forcedColors: "active" }] as const) {
-  for (const name of ["menu", "menu with choices", "select", "search"]) {
+  for (const name of ["menu", "menu with choices", "search"]) {
     test(`one sees which row of a ${name} one is on, ${Object.values(media)[0]}`, async ({ page }) => {
       await page.emulateMedia(media);
       const what = await OPEN[name]!(page);
@@ -120,17 +116,29 @@ test("light or dark follows the system until one is chosen", async ({ page }) =>
   await expect(body).toHaveCSS("background-color", light);
 });
 
-test("a select is chosen by typing and skips what is off", async ({ page }) => {
-  const effort = page.getByRole("combobox", { name: "Effort" });
-  await expect(effort).toHaveText("High");
-  await effort.focus();
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("option", { name: "High", exact: true })).toBeFocused();
-  await expect(page.getByRole("option", { name: "Highest" })).toHaveAttribute("aria-disabled", "true");
-  await page.keyboard.press("m");
-  await page.keyboard.press("Enter");
-  await expect(effort).toHaveText("Medium");
-  await expect(effort).toBeFocused();
+test("one sees which of a few choices holds, also with forced colors", async ({ page }) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  const group = page.getByRole("radiogroup", { name: "Show" });
+  const looks = () => group.locator("label").evaluateAll((all) => all.map((one) => {
+    const { color, backgroundColor, borderTopColor, forcedColorAdjust } = getComputedStyle(one);
+    return { chosen: one.querySelector("input")!.checked, color, backgroundColor, borderTopColor, forcedColorAdjust };
+  }));
+  // The colors the system itself uses for what is chosen.
+  const [back, text] = await page.evaluate(() => ["SelectedItem", "SelectedItemText"].map((name) => {
+    const probe = document.body.appendChild(document.createElement("i"));
+    probe.style.color = name;
+    const { color } = getComputedStyle(probe);
+    probe.remove();
+    return color;
+  }));
+  for (const name of ["Under way", "Done"]) {
+    await group.getByRole("radio", { name }).check();
+    await expect.poll(async () => (await looks()).filter((one) => one.backgroundColor === back).length).toBe(1);
+    for (const { chosen, ...look } of await looks()) {
+      if (chosen) expect(look).toEqual({ color: text, backgroundColor: back, borderTopColor: back, forcedColorAdjust: "none" });
+      else expect(look.backgroundColor).not.toBe(back);
+    }
+  }
 });
 
 test("the search keeps the focus in its field and picks with Enter", async ({ page }) => {

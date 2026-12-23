@@ -33,7 +33,7 @@ ol { list-style: decimal; }
 :is(ol, ul) :is(ol, ul) ul { list-style: square; }
 small { font-size: smaller; }
 option { padding: 0 2px 1px; }
-::placeholder { color: #757575; }
+::placeholder { color: var(--sub); }
 ::before, ::after { box-sizing: content-box; }
 
 * { box-sizing: border-box; }
@@ -82,7 +82,7 @@ time { white-space: nowrap; }
 .offline { min-height: 64px; padding: 9px 24px; background: var(--blush); border-bottom: 1px solid var(--red); }
 .demo { padding: 9px 32px; background: var(--sand); border-bottom: 1px solid var(--line); font-size: 15px; }
 .stage > div[role="status"] { position: sticky; top: var(--bar); z-index: 5; }
-.stage:has(.offline) .inspector:not(.covers) { top: 64px; height: calc(100dvh - 64px); }
+.stage:has(.offline) .inspector:not(.covers) { top: calc(var(--bar) + 64px); height: calc(100dvh - var(--bar) - 64px); }
 .warning { position: fixed; z-index: 12; left: var(--side); right: 0; top: 14px; display: grid; justify-items: center; pointer-events: none; padding: 0 16px; }
 .warning .note { pointer-events: auto; max-width: 620px; margin: 0; font-size: 15px; box-shadow: 0 10px 30px rgb(0 0 0 / .22); padding: 14px 18px; }
 .warning .link { padding: 4px 0; }
@@ -230,7 +230,7 @@ blockquote { border-left: 2px solid var(--edge); padding-left: 14px; display: gr
 .checks .fail > b { color: var(--red); }
 
 /* Inspector */
-.inspector { position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--paper); min-width: 0; }
+.inspector { position: sticky; top: var(--bar); height: calc(100dvh - var(--bar)); display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--paper); min-width: 0; }
 .inspector-top { padding: 14px 24px 0; border-bottom: 1px solid var(--line); }
 .tabs { display: flex; gap: 4px; flex-wrap: wrap; }
 .tabs button { min-height: 44px; padding: 8px 12px; border: 0; border-bottom: 3px solid transparent; background: none; font-size: 14px; font-weight: 600; color: var(--sub); cursor: pointer; }
@@ -241,7 +241,7 @@ blockquote { border-left: 2px solid var(--edge); padding-left: 14px; display: gr
 .inspector-body:focus-visible { outline-offset: -3px; }
 .inspector-body > section { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
 .inspector-body > section + section { padding-top: 20px; border-top: 1px solid var(--line); }
-.inspector.covers { position: fixed; inset: 0; z-index: 10; border: 0; }
+.inspector.covers { position: fixed; inset: 0; height: 100dvh; z-index: 10; border: 0; }
 .covers .inspector-top { padding: 8px 12px 0; }
 .design-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
 .pick { flex: none; display: flex; align-items: center; gap: 8px; }

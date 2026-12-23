@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { together } from "../api/host.ts";
 import { read } from "../api/paths.ts";
 import type { Project, TaskSummary } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
@@ -32,28 +33,30 @@ export function useFolds(): Folds {
   })];
 }
 
-/** Everything the sidebar lists. A project has one group of tasks. An initiative would be another one inside it. */
+/** What the frame and the lists of work rest on. Each part is there as soon as it is known, and `all` once everything is. */
 export function useWork() {
-  const projects = useRead(read.projects).value;
-  const tasks = useRead(read.allTasks).value;
-  const inbox = useRead(read.inbox).value;
+  const [projects, tasks, inbox] = [useRead(read.projects), useRead(read.allTasks), useRead(read.inbox)];
   return useMemo(() => {
-    const states = tasks && inbox && statesOf(tasks, inbox.items);
-    const byProject = Map.groupBy(tasks ?? [], (task) => task.projectId);
-    return { projects, tasks, states, needs: inbox?.items.filter((item) => item.section === "needs_you").length, of: (project: string) => byProject.get(project) ?? [] };
+    const states = tasks.value && inbox.value && statesOf(tasks.value, inbox.value.items);
+    const byProject = Map.groupBy(tasks.value ?? [], (task) => task.projectId);
+    return {
+      projects: projects.value, tasks: tasks.value, inbox: inbox.value, states, all: together({ projects, tasks, inbox }),
+      needs: inbox.value?.items.filter((item) => item.section === "needs_you").length,
+      of: (project: string) => byProject.get(project) ?? [],
+    };
   }, [projects, tasks, inbox]);
 }
+export type Work = ReturnType<typeof useWork>;
 
 /** The project the owner is in, or else the first one. */
-export const newTaskIn = ({ projects, tasks }: ReturnType<typeof useWork>, here: Here): string | undefined => {
+export const newTaskIn = ({ projects, tasks }: Work, here: Here): string | undefined => {
   const near = here.project ?? tasks?.find((task) => task.id === here.task)?.projectId;
   return projects?.find((project) => project.id === near)?.id ?? projects?.[0]?.id;
 };
 
-const ROW = "flex min-h-7.5 w-full items-center gap-2.25 rounded-md border border-transparent px-2 py-0.5 text-foreground no-underline hover:bg-border/50 focus-visible:-outline-offset-2 aria-[current]:border-border aria-[current]:bg-background touch:min-h-11";
+const ROW = "flex min-h-7.5 w-full items-center gap-2.25 rounded-md border border-transparent px-2 py-0.5 text-foreground no-underline hover:bg-border/50 focus-visible:-outline-offset-2 aria-[current]:border-border aria-[current]:bg-background touch:min-h-touch";
 
-export function Sidebar({ here, folds, onSearch }: { here: Here; folds: Folds; onSearch: () => void }) {
-  const work = useWork();
+export function Sidebar({ work, here, folds, onSearch }: { work: Work; here: Here; folds: Folds; onSearch: () => void }) {
   const { projects, states, needs, of } = work;
   const target = newTaskIn(work, here);
   const open = here.task === undefined ? undefined : states?.get(here.task);
@@ -64,7 +67,7 @@ export function Sidebar({ here, folds, onSearch }: { here: Here; folds: Folds; o
 
   // What is open is unfolded under its own state and in sight, whichever page it was opened from. Only when
   // it opens or changes its state: afterwards the owner may fold it and look elsewhere.
-  const at = `${here.project ?? here.task ?? ""} ${open ?? ""}`;
+  const at = `${here.page} ${here.project ?? here.task ?? ""} ${open ?? ""}`;
   const bring = useRef(false);
   useLayoutEffect(() => {
     bring.current = true;
@@ -84,7 +87,7 @@ export function Sidebar({ here, folds, onSearch }: { here: Here; folds: Folds; o
   return (
     <nav aria-label="Orchard" className="flex h-full flex-col bg-muted font-sans text-base text-foreground">
       <div className="flex items-center gap-0.5 pt-2.25 pr-2.5 pb-2 pl-3">
-        <a href={NEEDS_YOU} className="mr-auto flex min-h-8 items-center gap-2.25 rounded-sm pr-2 text-[1rem] font-bold tracking-tight text-foreground no-underline touch:min-h-11"><Logo />Orchard</a>
+        <a href={NEEDS_YOU} className="mr-auto flex min-h-8 items-center gap-2.25 rounded-sm pr-2 text-[1rem] font-bold tracking-tight text-foreground no-underline touch:min-h-touch"><Logo />Orchard</a>
         <Steps />
       </div>
       <div className="px-2.5 pb-1.5">
@@ -167,7 +170,7 @@ function Tasks({ of, tasks, states, here, folds: [open, setOpen] }: {
             <button key={key} type="button" aria-expanded={open.has(key)} aria-label={`${stateWord[state]}, ${list.length}`} title={stateWord[state]}
               aria-current={!open.has(key) && list.some((task) => task.id === here) ? "true" : undefined}
               onClick={() => setOpen(key, !open.has(key))}
-              className="flex min-h-6 cursor-pointer items-center gap-1.25 rounded-md border border-transparent px-1.5 text-xs text-muted-foreground hover:bg-border/50 aria-[current]:border-border aria-[current]:bg-background aria-expanded:border-border aria-expanded:bg-background aria-expanded:text-foreground touch:min-h-11 touch:min-w-11 touch:justify-center">
+              className="flex min-h-6 cursor-pointer items-center gap-1.25 rounded-md border border-transparent px-1.5 text-xs text-muted-foreground hover:bg-border/50 aria-[current]:border-border aria-[current]:bg-background aria-expanded:border-border aria-expanded:bg-background aria-expanded:text-foreground touch:min-h-touch touch:min-w-touch touch:justify-center">
               <Glyph state={state} />{list.length}
             </button>
           ))}

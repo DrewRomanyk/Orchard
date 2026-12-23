@@ -54,7 +54,7 @@ export function SettingsPage() {
         <section aria-labelledby="more" className="grid gap-0.5 py-3.5">
           <h2 id="more" className="text-base font-semibold">More</h2>
           <ul className="flex list-none flex-wrap gap-x-5">
-            {MORE.map(([page, name]) => <li key={page}><a href={href([page])} className="inline-flex min-h-8 items-center text-primary touch:min-h-11">{name}</a></li>)}
+            {MORE.map(([page, name]) => <li key={page}><a href={href([page])} className="inline-flex min-h-8 items-center text-primary touch:min-h-touch">{name}</a></li>)}
           </ul>
         </section>
         <section aria-labelledby="you" className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 py-3.5">

@@ -27,6 +27,17 @@ test("all work lists every task under its project, with what it is at", async ({
   await expect(row("Show who pays").getByRole("img", { name: "Build: done, Review: working" })).toBeVisible();
 });
 
+test("what changed last stands first", async ({ page, orchard }) => {
+  const own = orchard.mock.world.tasks.filter((task) => task.projectId === "prj-orchard");
+  own.forEach((task, i) => (task.updatedAt = `2026-07-0${1 + (i % 3)}T09:00:00.000Z`));
+  // Of those that changed at the same time, the Host gives the last ID first.
+  const order = [2, 1, 0].flatMap((day) => own.filter((_, i) => i % 3 === day).sort((a, b) => (a.id < b.id ? 1 : -1)).map((task) => task.title));
+  await orchard.open("work");
+  await expect(page.getByRole("region", { name: "Orchard", exact: true }).getByRole("listitem").getByRole("link")).toHaveText(order);
+  await page.goto(`${orchard.url}#/projects/prj-orchard`);
+  await expect(page.getByRole("main").locator("a.cover")).toHaveText(order);
+});
+
 test("only what needs the owner is amber", async ({ page, orchard }) => {
   await orchard.open("work");
   const pieces = (title: string) => page.getByRole("main").getByRole("listitem").filter({ hasText: title }).getByRole("img").locator("span")
@@ -80,7 +91,7 @@ test("by state, every row names its project", async ({ page, orchard }) => {
   await page.goBack();
   await expect(page.getByRole("radio", { name: "By state" })).toBeChecked();
   await page.getByRole("radio", { name: "By project" }).check();
-  await expect(rows.first().getByRole("paragraph")).toHaveText(["Build: has a question"]);
+  await expect(rows.filter({ hasText: "Keep unfinished edits" }).getByRole("paragraph")).toHaveText(["Build: has a question"]);
 });
 
 test("what needs you is a table that says where first", async ({ page, orchard }) => {
@@ -190,8 +201,34 @@ test("1200 tasks can be read and used", async ({ page, orchard }) => {
   await page.getByRole("button", { name: "Project: " }).click();
   const long = page.getByRole("menuitemradio", { name: /^A project with a name/ });
   await expect(long).toBeVisible();
-  const cut = await long.locator(".truncate").evaluate((el) => [el.scrollWidth > el.clientWidth, el.getBoundingClientRect().right < el.closest("[role=menu]")!.getBoundingClientRect().right]);
+  const cut = await long.locator(".inert").evaluate((el) => [el.scrollWidth > el.clientWidth, el.getBoundingClientRect().right < el.closest("[role=menu]")!.getBoundingClientRect().right]);
   expect(cut).toEqual([true, true]);
+});
+
+test("a phase whose question the Lead looks at is not said to ask the owner", async ({ page, orchard }) => {
+  const task = orchard.mock.task("t-aside");
+  const [build, review] = task.phaseDetails;
+  const request = task.requests.find((one) => one.phaseId === build!.id && one.state === "open")!;
+  review!.status = "asks";
+  task.requests.push({ ...structuredClone(request), id: "req-lead", phaseId: review!.id, with: "lead" });
+  await orchard.open("work");
+  const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "Keep unfinished edits" });
+  await expect(row.getByRole("paragraph")).toHaveText("Build: has a question");
+});
+
+test("the names of projects in a filter keep the marks of hidden characters and their direction", async ({ page, orchard }) => {
+  const [one, two] = orchard.mock.world.projects;
+  one!.name = "Orch\u202Eard";
+  two!.name = "تطبيق المواعيد";
+  await orchard.open("work");
+  await page.getByRole("button", { name: "Project: " }).click();
+  const rows = page.getByRole("menuitemradio");
+  await expect(rows.nth(1).locator(".mark")).toHaveCount(1);
+  await expect(rows.nth(2).locator(".inert")).toHaveCSS("direction", "rtl");
+  await rows.nth(1).click();
+  const filter = page.getByRole("button", { name: "Project: " });
+  await expect(filter.locator(".mark")).toHaveCount(1);
+  expect(await filter.getAttribute("aria-label")).not.toContain("\u202E");
 });
 
 test("answers of the Lead come a few at a time", async ({ page, orchard }) => {
@@ -199,16 +236,23 @@ test("answers of the Lead come a few at a time", async ({ page, orchard }) => {
   await orchard.open();
   const lead = page.getByRole("region", { name: "What the Lead takes care of" });
   const answers = lead.getByRole("row").filter({ hasText: "The Lead answered" });
-  await expect(answers).toHaveCount(5);
-  await lead.getByRole("button", { name: "Show 20 more of 66 answers" }).click();
-  await expect(answers).toHaveCount(25);
-  await expect(answers.nth(5).getByRole("link").first()).toBeFocused();
+  // Those it still looks at come first, because there the owner can step in.
+  const looks = lead.getByRole("row").filter({ hasText: "The Lead is looking at it" });
+  await expect(looks).toHaveCount(4);
+  await expect(answers).toHaveCount(1);
+  await lead.getByRole("button", { name: "Show 20 more of 70 questions" }).click();
+  await expect(looks).toHaveCount(4);
+  await expect(answers).toHaveCount(21);
+  await expect(answers.nth(1).getByRole("link").first()).toBeFocused();
 });
 
 test("with nothing to do the page says where the rest is", async ({ page, orchard }) => {
   orchard.mock.world.tasks = orchard.mock.world.tasks.filter((task) => task.id === "t-pays");
   await orchard.open();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nothing needs you");
+  // There is nothing to narrow down.
+  await expect(page.getByRole("main").getByRole("button")).toHaveCount(0);
+  await expect(page.getByText("0 in all")).toHaveCount(0);
   await page.getByRole("main").getByRole("link", { name: "All work" }).click();
   await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(1);
 });

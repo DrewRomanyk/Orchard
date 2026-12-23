@@ -9,7 +9,6 @@ import {
   DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from "../src/components/dropdown-menu.tsx";
 import { ChevronDown, Search } from "../src/components/icons.tsx";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectName, SelectSeparator, SelectTrigger, SelectValue } from "../src/components/select.tsx";
 import { Segmented } from "../src/components/segmented.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../src/components/tabs.tsx";
 import { Textarea } from "../src/components/textarea.tsx";
@@ -20,8 +19,6 @@ import "./page.css";
 
 const SCHEMES = { system: "As the system", light: "Light", dark: "Dark" };
 const SHOW = { all: "All", needs: "Needs you", working: "Under way", waiting: "Waiting", done: "Done" };
-const EFFORT = { low: "Low", medium: "Medium", high: "High", highest: "Highest" };
-const PROJECTS = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`p${i}`, `Project ${i + 1}`]));
 
 const FOUND: FoundGroup[] = [
   { label: "Go to", items: [{ id: "needs", label: "Needs you", shortcut: "G N" }, { id: "settings", label: "Settings" }] },
@@ -123,47 +120,6 @@ function Menus({ scheme, choose }: { scheme: string; choose: (scheme: string) =>
         <DropdownMenuTrigger disabled render={<Button variant="outline" />}>Off<ChevronDown /></DropdownMenuTrigger>
       </DropdownMenu>
       <p role="status" className="self-center text-muted-foreground">{last}</p>
-    </Part>
-  );
-}
-
-function Selects() {
-  return (
-    <Part name="Select">
-      <div className="grid gap-1">
-        <Select items={EFFORT} defaultValue="high">
-          <SelectName>Effort</SelectName>
-          <SelectTrigger><SelectValue /></SelectTrigger>
-          <SelectContent>{Object.entries(EFFORT).map(([value, name]) => <SelectItem key={value} value={value} disabled={value === "highest"}>{name}</SelectItem>)}</SelectContent>
-        </Select>
-      </div>
-      <div className="grid gap-1">
-        <Select items={PROJECTS}>
-          <SelectName>Project</SelectName>
-          <SelectTrigger className="w-52"><SelectValue placeholder="Choose one" /></SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              <SelectLabel>Often used</SelectLabel>
-              {Object.entries(PROJECTS).slice(0, 3).map(([value, name]) => <SelectItem key={value} value={value}>{name}</SelectItem>)}
-            </SelectGroup>
-            <SelectSeparator />
-            {Object.entries(PROJECTS).slice(3).map(([value, name]) => <SelectItem key={value} value={value}>{name}</SelectItem>)}
-          </SelectContent>
-        </Select>
-      </div>
-      <div className="grid gap-1">
-        <Select items={EFFORT}>
-          <SelectName>Needed</SelectName>
-          <SelectTrigger aria-invalid="true" className="w-40"><SelectValue placeholder="Not chosen" /></SelectTrigger>
-          <SelectContent>{Object.entries(EFFORT).map(([value, name]) => <SelectItem key={value} value={value}>{name}</SelectItem>)}</SelectContent>
-        </Select>
-      </div>
-      <div className="grid gap-1">
-        <Select items={EFFORT} defaultValue="low" disabled>
-          <SelectName>Off</SelectName>
-          <SelectTrigger><SelectValue /></SelectTrigger>
-        </Select>
-      </div>
     </Part>
   );
 }
@@ -297,7 +253,6 @@ function Page() {
         <Colors />
         <Buttons />
         <Menus scheme={scheme} choose={choose} />
-        <Selects />
         <Searches />
         <Dialogs />
         <Tooltips />

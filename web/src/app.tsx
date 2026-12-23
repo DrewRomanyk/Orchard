@@ -48,7 +48,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const search = useCallback(() => setSearching((was) => !was), []);
   useSearchKey(search);
   useNewTaskKey(target);
-  const sidebar = <Sidebar here={here} folds={folds} onSearch={search} />;
+  const sidebar = <Sidebar work={work} here={here} folds={folds} onSearch={search} />;
 
   return (
     <VoiceContext value={voice}>
@@ -59,7 +59,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <div className="grid min-h-dvh grid-cols-[var(--side)_minmax(0,1fr)] content-start sm:content-stretch">
         {wide
           ? <div data-frame="" className="sticky top-0 h-dvh border-r border-border">{sidebar}</div>
-          : <TopBar place={place} searching={searching} needs={work.needs} target={target}>{sidebar}</TopBar>}
+          : <TopBar place={place} searching={searching} needs={work.needs} target={target} onSearch={search}>{sidebar}</TopBar>}
         <div className="stage col-start-2">
           <Offline />
           <Demo />
@@ -89,6 +89,7 @@ function useNewTaskKey(project: string | undefined): void {
     if (project === undefined) return undefined;
     const press = (event: KeyboardEvent) => {
       if (event.code !== "KeyN" || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.repeat) return;
+      if (document.documentElement.classList.contains("covered")) return; // Something lies over the whole page.
       if ((event.target as Element).closest("input:not([type=radio], [type=checkbox]), textarea, select, [role=dialog]")) return;
       event.preventDefault();
       go(href(["projects", project, "new"]));

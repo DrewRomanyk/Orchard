@@ -19,6 +19,14 @@ test("without words it shows what needs the owner and what they can start", () =
   assert.deepEqual(find("", {}, undefined), [{ label: "Start", hits: [{ to: "#/projects/new", name: "New project", starts: true }] }]);
 });
 
+test("what is most urgent comes first, so the end of a long list cuts off the rest", () => {
+  const many = Array.from({ length: 30 }, (_, i) => task(`t${i}`, `Task ${i}`));
+  const at = new Map<string, State>(many.map(({ id }, i) => [id, i === 29 ? "question" : i === 28 ? "result" : i % 2 ? "start" : "approve_design"]));
+  const [needs] = find("", { projects, tasks: many, states: at }, undefined);
+  assert.equal(needs!.label, "Needs you, the first 20 of 30");
+  assert.deepEqual(needs!.hits.slice(0, 4).map((hit) => hit.name), ["Task 29", "Task 28", "Task 0", "Task 2"]);
+});
+
 test("every word has to fit, in any order, by the project too, and accents make no difference", () => {
   assert.deepEqual(names("logs"), { Tasks: ["Logs for a year", "Keep long logs readable", "Index of all logs"] });
   assert.deepEqual(names("LOGS long"), { Tasks: ["Keep long logs readable"] });

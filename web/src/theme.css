@@ -60,6 +60,9 @@
   /* Below this size, a phone zooms in as soon as one starts to type. */
   --text-field: 1rem;
 
+  /* What a finger needs does not grow with the text. */
+  --spacing-touch: 44px;
+
   --radius-*: initial;
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -95,7 +98,7 @@
     --popover: light-dark(#ffffff, #1a2923);
     --hover: light-dark(#f7faf7, #1a2923);
     --border: light-dark(#d3dfd8, #2f4038);
-    --input: light-dark(#7a8d84, #758c80);
+    --input: light-dark(#7a8d84, #7e9589);
     --primary: light-dark(#116645, #8ee3b3);
     --primary-foreground: light-dark(#ffffff, #0b2419);
     --accent: light-dark(#e2f3e9, #244a39);
@@ -109,7 +112,7 @@
     --popover: light-dark(#ffffff, #192637);
     --hover: light-dark(#f1f6fc, #192637);
     --border: light-dark(#c8d7e8, #2c3c50);
-    --input: light-dark(#70849b, #72889f);
+    --input: light-dark(#70849b, #778da4);
     --primary: light-dark(#005f6a, #89dfec);
     --primary-foreground: light-dark(#ffffff, #05232d);
     --accent: light-dark(#d8eff5, #1b4350);
@@ -122,7 +125,7 @@
     --popover: light-dark(#ffffff, #282620);
     --hover: light-dark(#f7f5f0, #282620);
     --border: light-dark(#d8d4c9, #3c3932);
-    --input: light-dark(#837e73, #8b867b);
+    --input: light-dark(#837e73, #908b80);
     --primary: light-dark(#3a372f, #e6e1d5);
     --primary-foreground: light-dark(#ffffff, #1c1b18);
     --accent: light-dark(#e9e6dc, #423f36);
@@ -130,9 +133,6 @@
 
   body { background: var(--background); color: var(--foreground); font-size: var(--text-base); line-height: var(--text-base--line-height); font-variant-numeric: tabular-nums; }
   :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-
-  /* Base UI scrolls long lists itself. It would add this in a style element, which the Host's policy refuses. */
-  .base-ui-disable-scrollbar { scrollbar-width: none; }
 
   @media (prefers-reduced-motion: reduce) {
     *, ::before, ::after { animation-duration: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; }

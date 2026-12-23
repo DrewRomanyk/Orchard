@@ -136,19 +136,25 @@ export async function audit(page: Page): Promise<void> {
       const [r, g, b] = c.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
       return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
     };
+    const contrast = (el: Element, color: string) => {
+      const layers: number[][] = [];
+      for (let up: Element | null = el; up; up = up.parentElement) layers.push(parse(getComputedStyle(up).backgroundColor));
+      const back = layers.reverse().reduce((under, top) => over(top, under), [255, 255, 255, 1]);
+      const [a, b] = [light(over(parse(color), back)), light(back)].sort((x, y) => y - x);
+      return (a! + 0.05) / (b! + 0.05);
+    };
+    for (const el of document.querySelectorAll<HTMLInputElement>("input[placeholder], textarea[placeholder]")) {
+      const ratio = contrast(el, getComputedStyle(el, "::placeholder").color);
+      if (visible(el) && !el.disabled && ratio < 4.5) say(`contrast ${ratio.toFixed(2)} of what a field suggests`, el);
+    }
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     const seen = new Set<Element>();
     for (let node; (node = walker.nextNode()); ) {
       const el = node.parentElement!;
       if (!node.textContent?.trim() || seen.has(el) || !visible(el) || el.closest("option, :disabled")) continue;
       seen.add(el);
-      const layers: number[][] = [];
-      for (let up: Element | null = el; up; up = up.parentElement) layers.push(parse(getComputedStyle(up).backgroundColor));
-      const back = layers.reverse().reduce((under, top) => over(top, under), [255, 255, 255, 1]);
       const style = getComputedStyle(el);
-      const front = over(parse(style.color), back);
-      const [a, b] = [light(front), light(back)].sort((x, y) => y - x);
-      const ratio = (a! + 0.05) / (b! + 0.05);
+      const ratio = contrast(el, style.color);
       const large = parseFloat(style.fontSize) >= 24 || (parseFloat(style.fontSize) >= 18.66 && Number(style.fontWeight) >= 700);
       if (ratio < (large ? 3 : 4.5)) say(`contrast ${ratio.toFixed(2)}`, el);
     }

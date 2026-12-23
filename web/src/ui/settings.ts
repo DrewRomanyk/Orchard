@@ -1,53 +1,30 @@
 import { useSyncExternalStore } from "react";
+import { KEY, kept, knownLook, parse, wear, type Look } from "./look.ts";
 import { clock } from "./words.ts";
 
 // What the owner chose for how the page looks. The Host has no place for it yet, so it stays in this
-// browser, also after signing out. This is the only module that keeps anything there. Once the Host keeps
-// settings, only `read` and `choose` change.
+// browser, also after signing out. Only this module and look.ts, which reads it, know where. Once the
+// Host keeps settings, only `read` and `choose` change.
 
-export interface Settings {
-  /** As the system if there is none. */
-  scheme?: "light" | "dark";
-  /** Orchard's own if there is none. theme.css has their colors. */
-  theme?: "lake" | "stone";
-  /** As this browser's language writes the time if there is none. */
+/** As the system, Orchard's own theme and this browser's way to write the time, unless one is chosen. */
+export interface Settings extends Look {
   hours?: 12 | 24;
 }
 
-const KEY = "orchard.settings";
-
-/** What is kept may be from another version, or changed by hand. Only values known here count. */
+/** Only values known here count. */
 export function known(text: string | null): Settings {
-  let kept: Record<string, unknown> = {};
-  try {
-    kept = Object(JSON.parse(text ?? "{}"));
-  } catch { /* It is not ours. */ }
-  const { scheme, theme, hours } = kept;
-  return {
-    ...(scheme === "light" || scheme === "dark" ? { scheme } : {}),
-    ...(theme === "lake" || theme === "stone" ? { theme } : {}),
-    ...(hours === 12 || hours === 24 ? { hours } : {}),
-  };
+  const all = parse(text);
+  return { ...knownLook(all), ...(all.hours === 12 || all.hours === 24 ? { hours: all.hours } : {}) };
 }
 
-/** A browser can refuse to keep anything. The choice then holds until the page is closed. */
-function read(): Settings {
-  try {
-    return known(localStorage.getItem(KEY));
-  } catch {
-    return {};
-  }
-}
+const read = () => known(kept());
 
 let settings: Settings = {};
 const listeners = new Set<() => void>();
 
 function use(next: Settings): void {
   settings = next;
-  for (const name of ["scheme", "theme"] as const) {
-    if (next[name]) document.documentElement.dataset[name] = next[name];
-    else delete document.documentElement.dataset[name];
-  }
+  wear(next);
   for (const listener of listeners) listener();
 }
 
@@ -63,7 +40,7 @@ export function choose(change: { [K in keyof Settings]: Settings[K] | undefined 
   const next = known(JSON.stringify({ ...settings, ...change }));
   try {
     localStorage.setItem(KEY, JSON.stringify(next));
-  } catch { /* See `read`. */ }
+  } catch { /* The choice holds until the page is closed. */ }
   use(next);
 }
 

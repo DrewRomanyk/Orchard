@@ -4,7 +4,7 @@ import { Plus } from "../components/icons.tsx";
 import { go } from "../ui/route.ts";
 import { find } from "./find.ts";
 import { Glyph } from "./Glyph.tsx";
-import type { useWork } from "./Sidebar.tsx";
+import type { Work } from "./Sidebar.tsx";
 import { stateWord } from "../ui/words.ts";
 
 const mac = /^(Mac|iP)/.test(navigator.platform);
@@ -28,7 +28,7 @@ export function useSearchKey(toggle: () => void): void {
 export function Search({ open, setOpen, work, target }: {
   open: boolean;
   setOpen: (open: boolean) => void;
-  work: ReturnType<typeof useWork>;
+  work: Work;
   target: string | undefined;
 }) {
   const picked = useRef(false);

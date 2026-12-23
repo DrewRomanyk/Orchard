@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "../components/dialog.tsx";
-import { Menu, Plus } from "../components/icons.tsx";
+import { Menu, Plus, Search } from "../components/icons.tsx";
 import { href, NEEDS_YOU } from "../ui/route.ts";
 import { Logo } from "./Glyph.tsx";
 
 /** What a small screen has instead of the sidebar, which it opens as a drawer. */
-export function TopBar({ place, searching, needs, target, children }: { place: string; searching: boolean; needs: number | undefined; target: string | undefined; children: ReactNode }) {
+export function TopBar({ place, searching, needs, target, onSearch, children }: { place: string; searching: boolean; needs: number | undefined; target: string | undefined; onSearch: () => void; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const left = useRef<"page" | "search">(undefined);
   useEffect(() => { if (open) left.current = undefined; }, [open]);
@@ -38,7 +38,11 @@ export function TopBar({ place, searching, needs, target, children }: { place: s
           {children}
         </DialogContent>
       </Dialog>
-      <a href={NEEDS_YOU} className="mr-auto flex min-h-11 items-center gap-2 px-1.5 font-bold tracking-tight text-foreground no-underline"><Logo />Orchard</a>
+      {/* With large text on a small phone there is only room for the sign. */}
+      <div className="@container min-w-0 flex-1">
+        <a href={NEEDS_YOU} className="flex min-h-touch w-fit items-center gap-2 px-1.5 font-bold tracking-tight text-foreground no-underline"><Logo /><span className="sr-only @[7rem]:not-sr-only">Orchard</span></a>
+      </div>
+      <Button variant="ghost" size="icon" aria-label="Search" aria-keyshortcuts="Meta+K Control+K" onClick={onSearch}><Search /></Button>
       {target !== undefined && <a href={href(["projects", target, "new"])} aria-label="New task" className={buttonVariants({ variant: "ghost", size: "icon" })}><Plus /></a>}
     </header>
   );

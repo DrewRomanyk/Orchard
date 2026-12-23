@@ -67,6 +67,11 @@ test("Escape and the close button give the focus back, and the keys work while o
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: "Search", exact: true })).toBeFocused();
   } else {
+    const inBar = page.locator("header[data-frame]").getByRole("button", { name: "Search", exact: true });
+    await inBar.click();
+    await expect(page.getByRole("combobox", { name: "Search" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(inBar).toBeFocused();
     await (await sidebar(page)).getByRole("button", { name: "Search", exact: true }).click();
     await expect(page.getByRole("combobox", { name: "Search" })).toBeFocused();
     await page.keyboard.press("Escape");

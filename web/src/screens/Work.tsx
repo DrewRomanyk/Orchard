@@ -4,14 +4,12 @@ import { Segmented } from "../components/segmented.tsx";
 import { Glyph } from "../frame/Glyph.tsx";
 import { useWork } from "../frame/Sidebar.tsx";
 import { isQuiet, type State } from "../frame/state.ts";
-import { read } from "../api/paths.ts";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { Title, Wait } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
-import { useRead } from "../ui/use.ts";
 import { count, list, phaseWord, stateWord } from "../ui/words.ts";
-import { Choice, known } from "./Choices.tsx";
+import { Choice, known, projectIn } from "./Choices.tsx";
 
 const STATES = { all: "All", needs: "Needs you", working: stateWord.working, waiting: stateWord.waiting, done: stateWord.done };
 type Which = keyof typeof STATES;
@@ -23,12 +21,11 @@ const fits = (which: Which, state: State) => which === "all" || which === (isQui
 /** Every task, by project or by what it is at. What is chosen stands in the address, so that Back from a task finds it again. */
 export function WorkPage({ params }: { params: URLSearchParams }) {
   const work = useWork();
-  const inbox = useRead(read.inbox).value;
+  const { projects, states, inbox } = work;
   const about = useMemo(() => Map.groupBy(inbox?.items ?? [], (item) => item.taskId), [inbox]);
   const which = known(STATES, params.get("state")) ?? "all";
   const group = known(GROUPS, params.get("group")) ?? "project";
-  const { projects, states } = work;
-  const only = projects?.find((project) => project.id === params.get("project"))?.id;
+  const only = projectIn(projects, params.get("project"));
   const choose = (next: { which?: Which; group?: Group; only?: string | undefined }) => {
     const now = { which, group, only, ...next };
     go(href(["work"], { state: now.which === "all" ? undefined : now.which, group: now.group === "project" ? undefined : now.group, project: now.only }), { replace: true });
@@ -56,11 +53,11 @@ export function WorkPage({ params }: { params: URLSearchParams }) {
       <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
         <Segmented aria-label="Groups" options={GROUPS} value={group} onValueChange={(next) => choose({ group: next })} />
         <Segmented aria-label="What it is at" options={STATES} value={which} onValueChange={(next) => choose({ which: next })} />
-        {projects && projects.length > 1 && <Choice label="Project" all="Every project" options={projects.map(({ id, name }) => ({ value: id, name: plain(name) }))} value={only} onChange={(next) => choose({ only: next })} />}
+        {projects && projects.length > 1 && <Choice label="Project" all="Every project" options={projects.map(({ id, name }) => ({ value: id, name }))} value={only} onChange={(next) => choose({ only: next })} />}
         <p role="status" className="text-sm text-muted-foreground">{n !== undefined && count(n, "task")}</p>
       </div>
-      <Wait of={useRead(read.allTasks)} what="all work">
-        {(tasks) => tasks.length === 0 ? <p>No tasks yet. A task is one outcome with a design you approve.</p>
+      <Wait of={work.all} what="all work">
+        {({ tasks }) => tasks.length === 0 ? <p>No tasks yet. A task is one outcome with a design you approve.</p>
           : n === 0 ? <p>None. <a href={href(["work"])} className="text-primary">Show all work</a></p>
           : groups?.map((one) => one.tasks.length > 0 && <TaskGroup key={one.key} group={one} states={states!} about={about} />)}
       </Wait>
@@ -97,7 +94,7 @@ function TaskGroup({ group: { name, detail, tasks, projects }, states, about }: 
 function wordsFor(task: TaskSummary, state: State, about: InboxItem[]): string {
   if (state === "waiting" && about.some((item) => item.kind === "question")) return "The Lead is looking at a question";
   const inside = state === "working" ? task.phases.filter((phase) => phase.status === "working")
-    : isQuiet(state) ? [] : task.phases.filter((phase) => about.some((item) => item.kind === state && item.phaseId === phase.id));
+    : isQuiet(state) ? [] : task.phases.filter((phase) => about.some((item) => item.section === "needs_you" && item.kind === state && item.phaseId === phase.id));
   const word = state === "branch" || !inside[0] ? stateWord[state] : phaseWord[inside[0].status];
   return inside.length ? `${list(inside.map((phase) => phase.name))}: ${word.toLowerCase()}` : word;
 }
@@ -123,7 +120,7 @@ function Phases({ task, about }: { task: TaskSummary; about: InboxItem[] }) {
   const needs = new Set(about.filter((item) => item.section === "needs_you").map((item) => item.phaseId));
   const words = task.phases.map((phase) => `${plain(phase.name)}: ${phaseWord[phase.status].toLowerCase()}`).join(", ");
   return (
-    <span role="img" aria-label={words} className="col-start-3 row-start-1 flex h-5 w-18 items-center gap-0.5 lg:col-start-auto lg:row-start-auto forced-color-adjust-none">
+    <span role="img" aria-label={words} className="col-start-3 row-start-1 flex h-5 w-[min(4.5rem,20vw)] items-center gap-0.5 lg:col-start-auto lg:row-start-auto forced-color-adjust-none">
       {task.phases.map((phase) => (
         <span key={phase.id} className={`h-1.25 flex-1 rounded-[1px] ${needs.has(phase.id) ? "bg-needs-mark" : phase.status === "done" ? "bg-done" : phase.status === "working" ? "bg-working" : "bg-border"}`} />
       ))}

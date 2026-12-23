@@ -21,7 +21,9 @@ test("what needs you is listed, and everything quiet is folded under its state",
   await expect(nav.getByRole("link", { name: "Needs you" })).toHaveText("Needs you8");
   const project = nav.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Orchard", exact: true }) });
   await expect(project.getByRole("link")).toHaveText([
-    "Orchard", /, question$/, /, result ready$/, /, stopped$/, /, question$/, /, ready to start$/, /, design to approve$/,
+    "Orchard", "Write the first-run guide, design to approve", "Keep long logs readable, ready to start",
+    "Replay an approval after a restart, question", "Keep unfinished edits when a worker stops, question",
+    "Refuse late saves from a stopped worker, result ready", "Package skills without their drafts, stopped",
   ]);
   for (const name of ["Working, 1", "Waiting, 1", "Done, 1"]) await expect(project.getByRole("button", { name })).toHaveAttribute("aria-expanded", "false");
 });
@@ -139,9 +141,11 @@ test("a new task goes to the project one is in, and what is written can go to an
   await page.getByLabel("Title").fill("Quiet hours");
   await page.getByLabel("Title").press("Alt+KeyN");
   await expect(project).toHaveValue("prj-pack");
+  await project.focus();
   await project.selectOption({ label: "Orchard" });
   await expect(page).toHaveURL(/#\/projects\/prj-orchard\/new$/);
   await expect(page.getByLabel("Title")).toHaveValue("Quiet hours");
+  await expect(project).toBeFocused();
 
   // Words that are already there are not lost.
   await page.goto(`${orchard.url}#/projects/prj-pack/new`);
@@ -151,7 +155,44 @@ test("a new task goes to the project one is in, and what is written can go to an
   await expect(page.getByLabel("Title")).toHaveValue("Quiet hours");
   await project.selectOption({ label: "Engineering pack" });
   await expect(page.getByLabel("Title")).toHaveValue("Another one");
+  // Words that were deleted again are none.
+  await page.getByLabel("Title").fill("");
+  await project.selectOption({ label: "Orchard" });
+  await project.selectOption({ label: "Engineering pack" });
+  await expect(page.getByLabel("Title")).toHaveValue("Quiet hours");
+  // A link leads to a new page, also to the project that was picked before.
+  await page.goto(`${orchard.url}#/projects/prj-orchard/new`);
+  await expect(title(page)).toBeFocused();
+  await page.goto(`${orchard.url}#/projects/prj-pack/new`);
+  await expect(title(page)).toBeFocused();
   expect(orchard.sent()).toEqual([]);
+});
+
+test("the way to a new project comes into sight below many others", async ({ page, orchard }) => {
+  test.skip(phone(), "The drawer is closed while one is there.");
+  many(orchard.mock);
+  await orchard.open();
+  const link = (await sidebar(page)).getByRole("link", { name: "New project" });
+  await expect(link).not.toBeInViewport();
+  await page.goto(`${orchard.url}#/projects/new`);
+  await expect(link).toBeInViewport({ ratio: 1 });
+  // Also when one comes back to it from a page that has no row there.
+  await page.goto(`${orchard.url}#/settings`);
+  await page.locator("[data-slot=projects]").evaluate((list) => (list.scrollTop = 0));
+  await expect(link).not.toBeInViewport();
+  await page.goto(`${orchard.url}#/projects/new`);
+  await expect(link).toBeInViewport({ ratio: 1 });
+});
+
+test("the key for a new task does nothing behind something that covers the page", async ({ page, orchard }) => {
+  test.skip(!phone(), "Nothing covers the page here.");
+  await orchard.open("tasks/t-late?show=design");
+  await expect(page.locator("html")).toHaveClass(/covered/);
+  await page.keyboard.press("Alt+KeyN");
+  await page.getByRole("button", { name: "Back to the task" }).click();
+  await expect(title(page)).toHaveText("Refuse late saves from a stopped worker");
+  await page.keyboard.press("Alt+KeyN");
+  await expect(title(page)).toHaveText("Write a task");
 });
 
 test("without a project there is no button for a task", async ({ page, orchard }) => {

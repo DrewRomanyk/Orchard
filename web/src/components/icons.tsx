@@ -16,7 +16,6 @@ export const ArrowRight = (props: Props) => <Icon {...props}><path d="M6 3.5 10.
 export const Check = (props: Props) => <Icon {...props}><path d="m3.5 8.5 3 3 6-7" /></Icon>;
 export const ChevronDown = (props: Props) => <Icon {...props}><path d="m4 6 4 4 4-4" /></Icon>;
 export const ChevronRight = (props: Props) => <Icon {...props}><path d="m6 4 4 4-4 4" /></Icon>;
-export const ChevronUp = (props: Props) => <Icon {...props}><path d="m4 10 4-4 4 4" /></Icon>;
 export const Close = (props: Props) => <Icon {...props}><path d="m4 4 8 8M12 4l-8 8" /></Icon>;
 export const Menu = (props: Props) => <Icon {...props}><path d="M3 4.5h10M3 8h10M3 11.5h10" /></Icon>;
 export const Plus = (props: Props) => <Icon {...props}><path d="M8 3.5v9M3.5 8h9" /></Icon>;
