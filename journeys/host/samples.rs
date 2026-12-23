@@ -504,6 +504,34 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
     }
 }
 
+pub fn bundle() -> Bundle {
+    Bundle {
+        folder: s("/Users/drew/example-tools"),
+        packs: vec![s("example-tools-incidents")],
+        later: vec![BundlePart {
+            part: PartKind::Connector,
+            name: s("incident-desk"),
+            description: s("Reads incidents from the incident desk."),
+        }],
+        name: Some(s("example-tools")),
+        version: Some(s("1.0.0")),
+        description: Some(s("A fictional bundle.")),
+        refused: None,
+    }
+}
+
+pub fn refused_bundle() -> Bundle {
+    Bundle {
+        packs: vec![],
+        later: vec![],
+        name: None,
+        version: None,
+        description: None,
+        refused: Some(s("bundle.json is missing. Give the folder that holds it.")),
+        ..bundle()
+    }
+}
+
 pub fn pack() -> Pack {
     Pack {
         name: s("engineering"),

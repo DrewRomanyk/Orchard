@@ -133,6 +133,16 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Account", accounts.iter().map(json).collect());
     add("Pack", vec![json(&pack())]);
     add("Workflow", vec![json(&pack().workflows[0])]);
+    add("Bundle", vec![json(&bundle()), json(&refused_bundle())]);
+    add(
+        "BundlePart",
+        all(PartKind::ALL, |part| {
+            json(&BundlePart {
+                part,
+                ..bundle().later[0].clone()
+            })
+        }),
+    );
     add("Feedback", vec![json(&feedback()), json(&lead_feedback())]);
     add("LogLine", all(LogKind::ALL, |kind| json(&log_line(kind))));
     add(

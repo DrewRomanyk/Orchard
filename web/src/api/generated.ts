@@ -97,6 +97,30 @@ export type Budget = "not_set" | "no_limit" | "left" | "spent";
 /** The two amounts an owner can choose in the MVP. */
 export type BudgetChoice = "not_set" | "no_limit";
 
+/**
+ * A private folder that the owner attached when they started Orchard. It fits as a whole or
+ * nothing of it counts.
+ */
+export type Bundle = {
+  /** Absolute real path. */
+  folder: string,
+  /** By name. `Pack` has the rest. */
+  packs: Array<string>,
+  /** Listed, but Orchard does nothing with them yet. Say so, or somebody waits for them. */
+  later: Array<BundlePart>,
+  name?: string,
+  version?: string,
+  description?: string,
+  /** Why nothing of it counts, in one sentence that says what to do. Then there is no name. */
+  refused?: string,
+};
+
+export type BundlePart = {
+  part: PartKind,
+  name: string,
+  description: string,
+};
+
 export type Changed = {
   /** Load these again. An empty list means load everything again. */
   tasks: Array<string>,
@@ -513,6 +537,8 @@ export type Pack = {
   skills: Array<Skill>,
   workflows: Array<Workflow>,
 };
+
+export type PartKind = "extension" | "kind" | "connector" | "runner";
 
 export type Phase = {
   id: string,
