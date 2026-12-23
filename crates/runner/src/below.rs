@@ -133,11 +133,12 @@ fn watch(agent: Pid, mut stdin: io::BufReader<Stdin>, ended: impl FnOnce(u8)) ->
         if force.is_none() {
             continue;
         }
-        for process in Table::read().map_or(vec![], |table| table.below(std::process::id())) {
+        let Ok(table) = Table::read() else { continue };
+        for process in table.below(std::process::id()) {
             if forced {
-                process.signal(Signal::KILL);
+                process.signal_from(&table, Signal::KILL);
             } else if !told.contains(&process) {
-                process.signal(Signal::TERM);
+                process.signal_from(&table, Signal::TERM);
                 told.push(process);
             }
         }

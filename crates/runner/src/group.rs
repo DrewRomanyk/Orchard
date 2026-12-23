@@ -119,6 +119,20 @@ impl Seen {
         }
     }
 
+    /// For what `table` shows as a child of this process, if only this thread collects those. Its
+    /// number stays its own until then. Looking again first would take so long that a program that
+    /// starts the next one and ends is mostly missed.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn signal_from(&self, table: &Table, signal: Signal) {
+        let parent = table.0.get(&self.id).map(|process| process.parent);
+        match Pid::from_raw(self.id.cast_signed()) {
+            Some(id) if parent == Some(std::process::id()) => {
+                let _ = rustix::process::kill_process(id, signal);
+            }
+            _ => self.signal(signal),
+        }
+    }
+
     #[cfg(not(target_os = "linux"))]
     pub(crate) fn signal(&self, signal: Signal) {
         if let Some(id) = Pid::from_raw(self.id.cast_signed()) {

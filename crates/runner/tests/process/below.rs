@@ -100,7 +100,14 @@ fn a_program_that_is_faster_than_any_look_ends_too() {
         wait_for("it starts", || at.exists());
         let first: u64 = count();
         wait_for("it goes on", || count() > first + 1_000);
-        let stopped = run.stop(SECOND);
+        let mut stopped = run.stop(SECOND);
+        // Hitting it takes luck, so the Host may have to ask again, as it does for every run.
+        for _ in 0..5 {
+            if !stopped.confirmed {
+                let record = stage.path("guard");
+                stopped = stop_guarded(run.recorded(), &record, &stopped.known, SECOND).unwrap();
+            }
+        }
         assert!(stopped.confirmed, "{next}: {stopped:?}");
         let last = count();
         sleep(SECOND);
