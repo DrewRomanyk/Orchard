@@ -14,7 +14,8 @@ For Drew to try. Nothing here is built, and nobody has reviewed this version yet
 | "Tools and settings of agents" is unclear | "Your own tools", with "Use mine" and "Leave mine out", and one sentence for each. |
 | An icon for each kind in Needs you | The filter shows them, as it does for projects. An initiative that asks whether it is complete has a flag of its own. |
 | "Plan" beside "design" is confusing | What the Lead suggests for the list of tasks is a proposal, everywhere. The design is the one document of a task. |
-| A design with four parts | Outcome (with acceptance and scope), Approach (flow and architecture), Build (the steps, and how each is checked) and Rollout (merging, who gets it when, the way back). See "Open data from older versions", "Draw charts with the new engine", and the small example under New task. |
+| A design with four parts | Outcome (with acceptance and scope), Approach (flow and architecture), Build (the steps, and how each is checked) and Rollout (merging, who gets it when, the way back, and what we watch). See "Open data from older versions", "Draw charts with the new engine", and the small example under New task. |
+| A rollout without metrics says nothing | Rollout names what we watch, what healthy means and when to stop, or why nothing needs watching. The next step waits for healthy, and unknown is not healthy. See "Draw charts with the new engine". |
 | People can change the way of working | "Workflow" in a project's settings: which one new tasks follow, its phases, and the parts of its design. "Copy and change" makes a new one. |
 
 ## Decided, and now in the mock
