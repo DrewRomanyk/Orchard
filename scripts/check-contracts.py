@@ -184,6 +184,49 @@ class ContractTests(unittest.TestCase):
             "report": (report, load("extension", "example/report.json")),
         })
 
+    def test_runner_examples(self):
+        """Each request gets the answer that belongs to it, and only for a handle it was given."""
+        request = validator("runner", "request.schema.json")
+        answer = validator("runner", "answer.schema.json")
+        files = [
+            path.name for path in (CONTRACTS / "runner").glob("*.json")
+            if "schema" not in path.name and path.name != "refused.json"
+        ]
+        self.assertGreaterEqual(len(files), 4)
+        for filename in files:
+            asked = None
+            for number, step in enumerate(load("runner", filename)["steps"]):
+                with self.subTest(filename=filename, step=number):
+                    if "orchard" in step:
+                        self.assertIsNone(asked)
+                        asked = step["orchard"]
+                        request.validate(asked)
+                    elif "runner" in step:
+                        answer.validate(step["runner"])
+                        self.assertEqual(step["runner"]["call"], asked["call"])
+                        asked = None
+                    elif "lost" in step:
+                        asked = None
+                    else:
+                        self.assertTrue(step["then"])
+            self.assertIsNone(asked, filename)
+
+    def test_runner_refusals(self):
+        """Every listed change to the first line of its kind in the example makes it invalid."""
+        steps = load("runner", "example.json")["steps"]
+        schemas = {
+            "request": ("orchard", validator("runner", "request.schema.json")),
+            "answer": ("runner", validator("runner", "answer.schema.json")),
+        }
+        for case in load("runner", "refused.json"):
+            (side,) = schemas.keys() & case.keys()
+            speaker, schema = schemas[side]
+            lines = [step[speaker] for step in steps if speaker in step]
+            line = next(line for line in lines if line["call"] == case[side])
+            with self.subTest(why=case["why"]):
+                schema.validate(line)
+                self.assertFalse(schema.is_valid({**line, **case["change"]}))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,270 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "What a runner answers, format 1",
+  "description": "Null always means unknown, and every key has to be there. All text is untrusted.",
+  "oneOf": [
+    { "$ref": "#/$defs/describe" },
+    { "$ref": "#/$defs/prepared" },
+    { "$ref": "#/$defs/started" },
+    { "$ref": "#/$defs/seen" },
+    { "$ref": "#/$defs/unseen" },
+    { "$ref": "#/$defs/sent" },
+    { "$ref": "#/$defs/decided" },
+    { "$ref": "#/$defs/stopped" },
+    { "$ref": "#/$defs/no" }
+  ],
+  "$defs": {
+    "describe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "format", "name", "version", "accounts"],
+      "properties": {
+        "call": { "const": "describe" },
+        "format": { "const": 1 },
+        "name": { "$ref": "#/$defs/words" },
+        "version": { "$ref": "#/$defs/words" },
+        "accounts": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/account" } }
+      }
+    },
+    "account": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "version", "reach", "pays", "ready", "can"],
+      "properties": {
+        "id": { "$ref": "#/$defs/words" },
+        "name": { "$ref": "#/$defs/words" },
+        "version": { "description": "Of the agent tool.", "type": ["string", "null"], "minLength": 1, "maxLength": 200 },
+        "reach": { "description": "For the owner, before the first start: what an agent can reach here, what comes through in spite of a clean setup or a sandbox, and who gets what it reads.", "$ref": "#/$defs/reason" },
+        "pays": {
+          "description": "What the runner believes. The owner confirms it. Until then, and for unknown, the account starts only on a tap.",
+          "enum": ["claude_plan", "chatgpt_plan", "google_plan", "api_key", "nobody", "unknown"]
+        },
+        "ready": {
+          "oneOf": [
+            { "type": "object", "additionalProperties": false, "required": ["is"], "properties": { "is": { "const": "yes" } } },
+            { "type": "object", "additionalProperties": false, "required": ["is", "why"], "properties": { "is": { "const": "no" }, "why": { "$ref": "#/$defs/reason" } } }
+          ]
+        },
+        "can": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cleanSetup", "ownerSetup", "sandbox", "model", "effort", "steer", "permissions", "confirmStop"],
+          "properties": {
+            "cleanSetup": { "$ref": "#/$defs/ability" },
+            "ownerSetup": { "$ref": "#/$defs/ability" },
+            "sandbox": { "$ref": "#/$defs/ability" },
+            "model": { "description": "Take the model that Orchard names.", "$ref": "#/$defs/ability" },
+            "effort": { "description": "Take the effort that Orchard names.", "$ref": "#/$defs/ability" },
+            "steer": { "description": "Bring a message to an agent at work.", "$ref": "#/$defs/ability" },
+            "permissions": { "description": "Hold an agent that needs a permission until decide. Without it, such an agent ends as failed.", "$ref": "#/$defs/ability" },
+            "confirmStop": { "description": "Know that nothing of a run is left.", "$ref": "#/$defs/ability" }
+          }
+        }
+      }
+    },
+    "ability": { "enum": ["yes", "no", "unknown"] },
+    "prepared": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "is", "handle", "programs"],
+      "properties": {
+        "call": { "const": "prepare" },
+        "is": { "const": "prepared" },
+        "handle": { "$ref": "#/$defs/handle" },
+        "programs": {
+          "description": "For the brief. Null means that nothing was tried.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["triedIn", "run", "doNotRun"],
+              "properties": {
+                "triedIn": { "$ref": "#/$defs/reason" },
+                "run": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/reason" } },
+                "doNotRun": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/reason" } }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "started": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "is"],
+      "properties": { "call": { "const": "go" }, "is": { "const": "started" } }
+    },
+    "seen": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "is", "state", "facts", "lines", "missed", "next"],
+      "properties": {
+        "call": { "const": "look" },
+        "is": { "const": "seen" },
+        "state": { "$ref": "#/$defs/state" },
+        "facts": { "$ref": "#/$defs/facts" },
+        "lines": { "description": "The log after the place that was asked for, oldest first.", "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/line" } },
+        "missed": { "description": "True unless the runner is sure that no line is missing before the first of these.", "type": "boolean" },
+        "next": { "description": "The place after the last of these lines.", "type": "string", "minLength": 1, "maxLength": 1000 }
+      }
+    },
+    "unseen": {
+      "description": "The runner has no picture now. This says nothing about the agent.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "is", "why"],
+      "properties": { "call": { "const": "look" }, "is": { "const": "unseen" }, "why": { "$ref": "#/$defs/reason" } }
+    },
+    "state": {
+      "oneOf": [
+        {
+          "description": "Go was not called, and no start can still be on its way.",
+          "type": "object", "additionalProperties": false, "required": ["is"], "properties": { "is": { "const": "prepared" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["is"], "properties": { "is": { "const": "working" } }
+        },
+        {
+          "description": "It goes on only after a person did something.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["is", "on"],
+          "properties": { "is": { "const": "waiting" }, "on": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "$ref": "#/$defs/ask" } } }
+        },
+        {
+          "description": "The agent's turn is over. Something of it can still run. Only stop answers that.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["is", "turn"],
+          "properties": { "is": { "const": "over" }, "turn": { "$ref": "#/$defs/turn" } }
+        }
+      ]
+    },
+    "ask": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "for", "text"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "for": { "description": "A permission is settled by decide. The next send answers a question that the tool itself asked.", "enum": ["permission", "question"] },
+        "text": { "$ref": "#/$defs/long" }
+      }
+    },
+    "turn": {
+      "oneOf": [
+        {
+          "description": "Completed means that the agent stopped talking. It never means that the work is done.",
+          "type": "object", "additionalProperties": false, "required": ["is"], "properties": { "is": { "enum": ["completed", "interrupted", "unknown"] } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["is", "because", "detail"],
+          "properties": {
+            "is": { "const": "failed" },
+            "because": { "enum": ["signed_out", "permission_denied", "refusal", "connection", "unknown"] },
+            "detail": { "$ref": "#/$defs/reason" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["is", "because", "detail", "resets"],
+          "properties": {
+            "is": { "const": "failed" },
+            "because": { "const": "usage_limit" },
+            "detail": { "$ref": "#/$defs/reason" },
+            "resets": {
+              "description": "Seconds since 1970 in UTC, or the tool's own words.",
+              "oneOf": [{ "type": "integer", "minimum": 0 }, { "$ref": "#/$defs/reason" }, { "type": "null" }]
+            }
+          }
+        }
+      ]
+    },
+    "facts": {
+      "description": "What the runner knows about the whole run so far.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "effort", "tokens", "context", "agents", "commands"],
+      "properties": {
+        "model": { "description": "The one that answered, not the one that was asked for.", "type": ["string", "null"], "minLength": 1, "maxLength": 200 },
+        "effort": { "description": "The one that was applied, not the one that was asked for.", "type": ["string", "null"], "minLength": 1, "maxLength": 100 },
+        "tokens": { "$ref": "#/$defs/count" },
+        "context": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["used", "size"],
+              "properties": { "used": { "type": "integer", "minimum": 0 }, "size": { "type": "integer", "minimum": 1 } }
+            }
+          ]
+        },
+        "agents": { "description": "Helpers of the agent that run now. Zero only if the runner knows that there is none.", "$ref": "#/$defs/count" },
+        "commands": { "description": "Commands in the background now. Zero only if the runner knows that there is none.", "$ref": "#/$defs/count" }
+      }
+    },
+    "count": { "type": ["integer", "null"], "minimum": 0 },
+    "line": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "text"],
+      "properties": { "kind": { "enum": ["said", "ran", "edited", "orchard", "problem"] }, "text": { "$ref": "#/$defs/long" } }
+    },
+    "sent": {
+      "description": "Steered reached the running turn. Queued waits for the next one.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "is"],
+      "properties": { "call": { "const": "send" }, "is": { "enum": ["steered", "queued", "not_supported"] } }
+    },
+    "decided": {
+      "description": "Outdated means that nobody waits for this permission any more.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "is"],
+      "properties": { "call": { "const": "decide" }, "is": { "enum": ["taken", "outdated", "not_supported"] } }
+    },
+    "stopped": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["call", "left"],
+          "properties": { "call": { "const": "stop" }, "left": { "const": "nothing" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["call", "left", "why", "handle"],
+          "properties": {
+            "call": { "const": "stop" },
+            "left": { "enum": ["something", "unknown"] },
+            "why": { "$ref": "#/$defs/reason" },
+            "handle": { "description": "Takes the place of the old one, with what was learned about the rest.", "$ref": "#/$defs/handle" }
+          }
+        }
+      ]
+    },
+    "no": {
+      "description": "Refused means that nothing happened. Unknown means that it may have.",
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["call", "is", "why"],
+          "properties": { "call": { "enum": ["prepare", "go", "send"] }, "is": { "const": "refused" }, "why": { "$ref": "#/$defs/reason" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["call", "is", "why"],
+          "properties": { "call": { "enum": ["go", "send", "decide"] }, "is": { "const": "unknown" }, "why": { "$ref": "#/$defs/reason" } }
+        }
+      ]
+    },
+    "handle": { "type": "string", "minLength": 1, "maxLength": 64000 },
+    "words": { "type": "string", "maxLength": 200, "pattern": "^[^\\u0000-\\u001f]*\\S[^\\u0000-\\u001f]*$" },
+    "reason": { "type": "string", "maxLength": 1000, "pattern": "\\S" },
+    "long": { "type": "string", "maxLength": 4000, "pattern": "\\S" }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "why": "Orchard was away while the agent worked. The runner does not send all of what happened meanwhile.",
+  "steps": [
+    {"orchard": {"call": "look", "handle": "session-81", "after": "item-2", "wait": 1000}},
+    {"runner": {"call": "look", "is": "seen", "state": {"is": "working"}, "facts": {"model": null, "effort": null, "tokens": 30112, "context": null, "agents": null, "commands": null}, "lines": [{"kind": "ran", "text": "cargo test"}], "missed": false, "next": "item-3"}},
+    {"then": "Orchard is killed. The agent works on, asks for a permission and gets a few lines further. Orchard starts again and has the handle and item-3."},
+    {"orchard": {"call": "look", "handle": "session-81", "after": "item-3", "wait": 1000}},
+    {"runner": {"call": "look", "is": "seen", "state": {"is": "waiting", "on": [{"id": "ask-9", "for": "permission", "text": "Run: cargo fetch"}]}, "facts": {"model": null, "effort": null, "tokens": 52400, "context": null, "agents": null, "commands": null}, "lines": [{"kind": "said", "text": "I need the packages first."}], "missed": true, "next": "item-9"}},
+    {"then": "The log says that lines are missing here. Nothing else is lost: the state is whole in every answer, and saves, questions and results came through Orchard's own tools."}
+  ]
+}

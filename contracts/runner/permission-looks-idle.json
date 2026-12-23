@@ -1,0 +1,15 @@
+{
+  "why": "The product behind the runner says idle while its agent waits for a permission. Seen with Omnigent 0.27.0.",
+  "steps": [
+    {"orchard": {"call": "look", "handle": "session-81", "after": "item-3", "wait": 1000}},
+    {"then": "The product answers status idle and waiting false. Its list of open permissions has one entry, so the plugin does not say over."},
+    {"runner": {"call": "look", "is": "seen", "state": {"is": "waiting", "on": [{"id": "ask-7", "for": "permission", "text": "Run: cargo fetch"}]}, "facts": {"model": null, "effort": null, "tokens": null, "context": null, "agents": null, "commands": null}, "lines": [], "missed": false, "next": "item-3"}},
+    {"then": "Orchard shows the permission. Without this, the run would end as failed, with: It ended its turn without a result or a question."},
+    {"orchard": {"call": "decide", "handle": "session-81", "permission": "ask-7", "allow": false}},
+    {"runner": {"call": "decide", "is": "taken"}},
+    {"orchard": {"call": "look", "handle": "session-81", "after": "item-3", "wait": 1000}},
+    {"runner": {"call": "look", "is": "seen", "state": {"is": "over", "turn": {"is": "failed", "because": "permission_denied", "detail": "The command was not allowed."}}, "facts": {"model": null, "effort": null, "tokens": null, "context": null, "agents": null, "commands": null}, "lines": [{"kind": "problem", "text": "cargo fetch was not allowed."}], "missed": false, "next": "item-4"}},
+    {"orchard": {"call": "decide", "handle": "session-81", "permission": "ask-7", "allow": true}},
+    {"runner": {"call": "decide", "is": "outdated"}}
+  ]
+}

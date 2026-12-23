@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "What Orchard asks a runner, format 1",
+  "oneOf": [
+    { "$ref": "#/$defs/describe" },
+    { "$ref": "#/$defs/prepare" },
+    { "$ref": "#/$defs/go" },
+    { "$ref": "#/$defs/look" },
+    { "$ref": "#/$defs/send" },
+    { "$ref": "#/$defs/decide" },
+    { "$ref": "#/$defs/stop" }
+  ],
+  "$defs": {
+    "describe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call"],
+      "properties": { "call": { "const": "describe" } }
+    },
+    "prepare": {
+      "description": "Every field is a demand. A runner that cannot meet one refuses.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "run", "title", "account", "model", "effort", "setup", "sandbox", "folder", "scratch", "readable", "private", "files", "tools", "programs", "message"],
+      "properties": {
+        "call": { "const": "prepare" },
+        "run": {
+          "description": "The phase and the number of its worker. Only a repeated prepare carries the same one.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,99}$"
+        },
+        "title": { "description": "For people who see the run in the runner's own window.", "$ref": "#/$defs/words", "maxLength": 200 },
+        "account": { "description": "One of those that describe listed.", "$ref": "#/$defs/words", "maxLength": 100 },
+        "model": { "description": "Null means the tool's own default.", "type": ["string", "null"], "minLength": 1, "maxLength": 200 },
+        "effort": { "description": "Null means the tool's own default.", "enum": ["low", "medium", "high", null] },
+        "setup": {
+          "description": "clean leaves out what could act on its own: the owner's MCP servers, plugins, hooks and permission rules. owner uses all of the owner's setup.",
+          "enum": ["clean", "owner"]
+        },
+        "sandbox": {
+          "description": "True means that commands have no network and cannot read private or the owner's logins. False leaves it to the runner.",
+          "type": "boolean"
+        },
+        "folder": { "description": "Made by Orchard for this run alone. The agent works here.", "$ref": "#/$defs/path" },
+        "scratch": { "description": "Temporary files of the agent.", "$ref": "#/$defs/path" },
+        "readable": { "description": "What it may read besides.", "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/path" } },
+        "private": { "description": "Orchard's own folder. No command of the agent may read it.", "$ref": "#/$defs/path" },
+        "files": { "description": "Inside private. The runner may keep files for this run here. Orchard removes it at the end.", "$ref": "#/$defs/path" },
+        "tools": {
+          "description": "The MCP server with Orchard's tools, for this run only. An argument names the file with the run's token. The runner passes the path on. It neither reads nor copies the file.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["program", "args", "names"],
+          "properties": {
+            "program": { "$ref": "#/$defs/path" },
+            "args": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 4000 } },
+            "names": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z_]{1,64}$" } }
+          }
+        },
+        "programs": {
+          "description": "Try these where the agent's commands will run, if that needs no model.",
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "pattern": "^[A-Za-z0-9._+][A-Za-z0-9._+-]{0,99}$" }
+        },
+        "message": { "description": "The first message. It says to read the brief through Orchard's tools.", "type": "string", "minLength": 1, "maxLength": 20000 }
+      }
+    },
+    "go": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "handle"],
+      "properties": { "call": { "const": "go" }, "handle": { "$ref": "#/$defs/handle" } }
+    },
+    "look": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "handle", "after", "wait"],
+      "properties": {
+        "call": { "const": "look" },
+        "handle": { "$ref": "#/$defs/handle" },
+        "after": { "description": "The last next that Orchard kept. Null asks from the start.", "type": ["string", "null"], "maxLength": 1000 },
+        "wait": { "description": "Milliseconds to wait for news. Any news ends the wait.", "type": "integer", "minimum": 0, "maximum": 1000 }
+      }
+    },
+    "send": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "handle", "text"],
+      "properties": {
+        "call": { "const": "send" },
+        "handle": { "$ref": "#/$defs/handle" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 20000 }
+      }
+    },
+    "decide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "handle", "permission", "allow"],
+      "properties": {
+        "call": { "const": "decide" },
+        "handle": { "$ref": "#/$defs/handle" },
+        "permission": { "description": "The id from look. It counts for this one request.", "type": "string", "minLength": 1, "maxLength": 200 },
+        "allow": { "type": "boolean" }
+      }
+    },
+    "stop": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "handle"],
+      "properties": { "call": { "const": "stop" }, "handle": { "$ref": "#/$defs/handle" } }
+    },
+    "handle": { "description": "Whatever the runner needs to find the run again. Orchard keeps it and never reads it.", "type": "string", "minLength": 1, "maxLength": 64000 },
+    "path": { "type": "string", "pattern": "^/[^\\u0000-\\u001f]*$", "maxLength": 4000 },
+    "words": { "type": "string", "pattern": "^[^\\u0000-\\u001f]*\\S[^\\u0000-\\u001f]*$" }
+  }
+}
