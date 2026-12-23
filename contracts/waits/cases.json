@@ -676,6 +676,27 @@
       ]
     },
     {
+      "name": "A flag gets its old name back while it cannot be read, and then the task is dropped",
+      "waits": { "update": [{ "on": "engine", "until": "flag_everyone" }] },
+      "at": { "update": "Implement" }, "tasks": { "engine": { "approved": true, "result": "r1", "flag": "new-charts" } },
+      "announced": { "engine": "accepted" },
+      "events": [
+        { "words": { "engine": [
+          { "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 },
+          { "by": "flags", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 2 },
+          { "by": "flags", "point": "flag_everyone", "yes": true, "result": "r1", "flag": "new-charts", "at": 2 }
+        ] }, "says": "The flag of “Draw with the new engine” is on for everyone. That frees Implement of “Update now”.", "stage": { "engine": "done" } },
+        { "words": { "engine": [
+          { "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 },
+          { "by": "flags", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 2, "fresh": false },
+          { "by": "flags", "point": "flag_everyone", "yes": true, "result": "r1", "flag": "new-charts", "at": 2, "fresh": false }
+        ] }, "says": null, "stage": { "engine": "done" } },
+        { "tasks": { "engine": { "approved": true, "result": "r1", "flag": "other-charts" } }, "says": "Implement of “Update now” waits again.", "stage": { "engine": "on_its_way" } },
+        { "tasks": { "engine": { "approved": true, "result": "r1", "flag": "new-charts" } }, "says": null, "stage": { "engine": "on_its_way" } },
+        { "tasks": { "engine": { "approved": true, "result": "r1", "flag": "new-charts", "dropped": true } }, "says": "“Draw with the new engine” was dropped. Choose what Implement of “Update now” waits for instead.", "stage": { "engine": "dropped" }, "reads": { "engine": { "flag_everyone": "dropped", "merged": "reached" } } }
+      ]
+    },
+    {
       "name": "A dropped task was merged all the same, which frees others and leaves it dropped",
       "waits": { "update": [{ "on": "engine" }] },
       "at": { "update": "Implement" }, "tasks": { "engine": { "approved": true, "result": "r1", "dropped": true } },

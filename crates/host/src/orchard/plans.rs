@@ -179,6 +179,7 @@ pub fn impossible(why: &Impossible, own: &TaskLine, tasks: &[TaskLine]) -> Refus
             let each = each.collect::<Vec<_>>().join(" ");
             format!("None of these could ever start. {each}")
         }
+        Impossible::EmptyFlag => return invalid("The flag has no name."),
         Impossible::FlagNeeded(ids) => {
             let titles = ids.iter().map(|id| format!("“{}”", title(id)));
             let titles = titles.collect::<Vec<_>>().join(", ");

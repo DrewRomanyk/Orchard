@@ -473,7 +473,7 @@ CREATE TABLE IF NOT EXISTS answers (
     CHECK ((kind = 'interpretation') = (basis <> ''))
 ) STRICT;
 
--- Open questions that are with a project's Lead. `seq` is the newest time each was given to it,
+-- Open questions that are with a project's Lead, without those of dropped tasks. `seq` is the newest time each was given to it,
 -- and `taken` means that a Lead has read it since.
 CREATE VIEW IF NOT EXISTS lead_queue AS
 SELECT r.space, p.project, p.id AS lead, r.id AS request, r.lead_deadline AS deadline,
@@ -484,7 +484,15 @@ JOIN phases p ON p.space = r.space AND p.project = t.project AND p.task IS NULL
 JOIN deliveries d ON d.space = r.space AND d.phase = p.id
 JOIN events e ON e.space = d.space AND e.seq = d.seq AND e.kind = 'question' AND e.artifact = r.id
 WHERE r.state = 'open' AND r.with_lead = 1
+AND NOT EXISTS (SELECT 1 FROM drops x WHERE x.space = r.space AND x.task = r.task
+    AND x.taken_up IS NULL)
 GROUP BY r.space, r.id;
+
+-- What a Lead was asked about tasks that are dropped now. It gets them once they are taken up.
+CREATE VIEW IF NOT EXISTS resting_questions AS
+SELECT e.space, e.seq FROM events e JOIN requests r ON r.space = e.space AND r.id = e.artifact
+JOIN drops d ON d.space = r.space AND d.task = r.task AND d.taken_up IS NULL
+WHERE e.kind = 'question';
 
 -- A worker's token, kept as a hash. A 64-digit hexadecimal hash is required, so a raw token cannot be saved by mistake.
 CREATE TABLE IF NOT EXISTS worker_sessions (
@@ -690,7 +698,8 @@ CREATE TABLE IF NOT EXISTS clock (
 ) STRICT;
 
 -- What a task's plan says beside its design, and what was said about the task so far. `version`
--- goes up with every new flag or list of waits. `announced` is the furthest point in the news.
+-- goes up with every new flag or list of waits. `flag_at` is when the flag last changed. What a
+-- source said about one of the same name before that counts once it is read again. `announced` is the furthest point in the news.
 -- `free` is what was last said about `step`, and only counts while the task has waits. `done` is
 -- since when it is done. Only `settle` writes the last four.
 CREATE TABLE IF NOT EXISTS plans (
@@ -699,6 +708,7 @@ CREATE TABLE IF NOT EXISTS plans (
     version INTEGER NOT NULL DEFAULT 0,
     flag TEXT CHECK (flag <> ''),
     flag_by_owner INTEGER NOT NULL DEFAULT 0 CHECK (flag_by_owner IN (0, 1)),
+    flag_at INTEGER,
     announced TEXT,
     step TEXT,
     free INTEGER NOT NULL DEFAULT 0 CHECK (free IN (0, 1)),
@@ -783,6 +793,13 @@ CREATE TRIGGER IF NOT EXISTS plans_update AFTER UPDATE ON plans BEGIN
     INSERT INTO changes (space, task) VALUES (new.space, new.task);
 END;
 
+-- A task that is done, or not any more, can end its initiative.
+CREATE TRIGGER IF NOT EXISTS plans_done AFTER UPDATE OF done ON plans
+WHEN old.done IS NOT new.done BEGIN
+    INSERT INTO changes (space, project) SELECT space, project FROM tasks
+        WHERE space = new.space AND id = new.task;
+END;
+
 CREATE TRIGGER IF NOT EXISTS words_update AFTER UPDATE OF fresh, on_for ON words
 WHEN old.fresh <> new.fresh OR old.on_for IS NOT new.on_for BEGIN
     INSERT INTO changes (space, task) SELECT DISTINCT space, task FROM waits
@@ -848,6 +865,24 @@ END;
 
 CREATE TRIGGER IF NOT EXISTS initiatives_update AFTER UPDATE ON initiatives BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+-- It is complete once the last worker of its tasks is confirmed stopped.
+CREATE TRIGGER IF NOT EXISTS workers_stopped AFTER UPDATE OF stopped ON workers
+WHEN old.stopped <> new.stopped BEGIN
+    INSERT INTO changes (space, project) SELECT p.space, p.project FROM phases p
+        JOIN members m ON m.space = p.space AND m.task = p.task
+        WHERE p.space = new.space AND p.id = new.phase;
+END;
+
+CREATE TRIGGER IF NOT EXISTS drops_insert AFTER INSERT ON drops BEGIN
+    INSERT INTO changes (space, project) SELECT space, project FROM tasks
+        WHERE space = new.space AND id = new.task;
+END;
+
+CREATE TRIGGER IF NOT EXISTS drops_update AFTER UPDATE ON drops BEGIN
+    INSERT INTO changes (space, project) SELECT space, project FROM tasks
+        WHERE space = new.space AND id = new.task;
 END;
 
 CREATE TRIGGER IF NOT EXISTS members_insert AFTER INSERT ON members BEGIN

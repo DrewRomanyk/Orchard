@@ -5,7 +5,7 @@ use orchard_core::{
 use sqlx::{Result, SqliteConnection};
 use std::collections::BTreeSet;
 
-use crate::Store;
+use crate::{Store, commands::Touches};
 
 /// Whose comments may send themselves on one connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +71,13 @@ impl Store {
             return Ok(0);
         }
         let mut tx = self.write().await?;
+        if Touches::Phase(phase)
+            .refused(&mut tx, space)
+            .await?
+            .is_some()
+        {
+            return Ok(0);
+        }
         let mut sent = 0;
         for id in shown {
             sent += sqlx::query(

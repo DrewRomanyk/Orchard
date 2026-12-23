@@ -131,6 +131,7 @@ impl Desk {
     /// The Host ends and another one starts.
     pub async fn restart(&mut self) -> Result<()> {
         let next = Store::open(&self.file).await?;
+        next.forget_reads().await?;
         std::mem::replace(&mut self.store, next).close().await;
         Ok(())
     }

@@ -8,8 +8,8 @@ use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store, Worker,
-    board::{Board, Known, New, settle},
-    commands::{Refusal, Tap, Tapped},
+    board::{Board, Known, New, settle, tick},
+    commands::{Refusal, Tap, Tapped, Touches},
     leads::may_act,
     tasks::project_of,
     values::{json, point_name, step_name},
@@ -37,6 +37,8 @@ pub struct NewWait<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Impossible {
     Wait(Refused<String>),
+    /// A flag has a name. Leave it out if there is none.
+    EmptyFlag,
     /// These tasks wait for a point that only the flag gives.
     FlagNeeded(Vec<String>),
 }
@@ -48,6 +50,8 @@ pub enum Planned {
     Impossible(Impossible),
     /// Something could start or be done earlier with it. The old plan still counts.
     OwnerDecides,
+    /// The task is dropped, or its initiative is complete.
+    Refused(Refusal),
     Outdated,
     Missing,
     Fenced,
@@ -72,14 +76,14 @@ impl Store {
         let waits: Vec<_> = waits.collect();
         let what = json(&("plan", task, plan.version, plan.flag, waits));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(Ok(earlier.into()));
         }
         let version = match set(&mut tx, tap.space, task, plan, By::Owner).await? {
             Planned::Set(version) => version,
             Planned::Impossible(why) => return Ok(Err(why)),
             Planned::Missing => return Ok(Ok(Refusal::Missing.into())),
-            Planned::Outdated | Planned::OwnerDecides | Planned::Fenced => {
+            Planned::Outdated | Planned::OwnerDecides | Planned::Refused(_) | Planned::Fenced => {
                 return Ok(Ok(Refusal::Outdated.into()));
             }
         };
@@ -109,6 +113,9 @@ impl Store {
         .await?;
         if !its_own {
             return Ok(Planned::Missing);
+        }
+        if let Some(why) = Touches::Task(task).refused(&mut tx, &lead.space).await? {
+            return Ok(Planned::Refused(why));
         }
         let planned = set(&mut tx, &lead.space, task, plan, By::Lead).await?;
         tx.commit().await?;
@@ -141,6 +148,9 @@ async fn set(
     if known.version != plan.version {
         return Ok(Planned::Outdated);
     }
+    if plan.flag.is_some_and(|flag| flag.trim().is_empty()) {
+        return Ok(Planned::Impossible(Impossible::EmptyFlag));
+    }
     let next = plan.waits.iter().map(|wait| Wait {
         step: wait.step,
         on: wait.on.to_owned(),
@@ -156,16 +166,23 @@ async fn set(
         return Ok(Planned::OwnerDecides);
     }
     let new_flag = known.flag.as_deref() != plan.flag;
+    let flag_at = if new_flag {
+        Some(tick(tx).await?)
+    } else {
+        known.flag_at
+    };
     let flag_by_owner = if new_flag {
         by == By::Owner
     } else {
         known.flag_by_owner
     };
     sqlx::query(
-        "UPDATE plans SET version=version+1, flag=?, flag_by_owner=? WHERE space=? AND task=?",
+        "UPDATE plans SET version=version+1, flag=?, flag_by_owner=?, flag_at=?
+        WHERE space=? AND task=?",
     )
     .bind(plan.flag)
     .bind(flag_by_owner)
+    .bind(flag_at)
     .bind(space)
     .bind(task)
     .execute(&mut *tx)
@@ -196,7 +213,7 @@ async fn set(
         waits: true,
         dropped: false,
     };
-    settle(tx, space, task, new).await?;
+    settle(tx, space, &[task], new).await?;
     Ok(Planned::Set(plan.version + 1))
 }
 
