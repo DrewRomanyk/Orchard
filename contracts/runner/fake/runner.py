@@ -18,6 +18,7 @@ PATIENCE = 0.3
 CAN = {
     "ownTools": "yes", "cleanSetup": "yes", "ownerSetup": "no", "sandbox": "unknown",
     "model": "yes", "effort": "no", "seesSent": "yes", "confirmStop": "yes",
+    "goesOn": "yes",
 }
 
 
@@ -146,7 +147,9 @@ class Runner:
         if not notes:
             session = self.product.open()
             self.note(ask, {
-                "demands": ask, "session": session, "went": False, "closed": False, "seen": [],
+                "demands": ask, "session": session, "went": False, "seen": [],
+                # Asked to close, so it never starts again. And closed, as the product confirmed.
+                "closed": False, "shut": False,
             })
         return {"is": "prepared"}
 
@@ -167,13 +170,24 @@ class Runner:
     def look(self, ask):
         notes = self.notes(ask)
         agent = self.product.get(notes["session"])["agent"]
+        if not notes["shut"] and (notes["closed"] or agent and agent["end"]):
+            notes = self.shut(ask, notes)
+            agent = self.product.get(notes["session"])["agent"]
         if agent:
             return self.picture(ask, notes, agent)
-        if notes["closed"]:
+        if notes["shut"]:
             return self.seen({"is": "over", "turn": None, "end": {"is": "interrupted"}}, last=True)
         if notes["went"]:
             return {"is": "unseen", "why": "The start can still be on its way."}
         return self.seen({"is": "prepared"})
+
+    def shut(self, ask, notes):
+        """Before it says over or nothing, because until then its product could still go on."""
+        self.note(ask, {**notes, "closed": True})
+        self.product.close(notes["session"])
+        notes = {**notes, "closed": True, "shut": True}
+        self.note(ask, notes)
+        return notes
 
     def picture(self, ask, notes, agent):
         after, count = ask["after"], agent["count"]
@@ -203,7 +217,8 @@ class Runner:
     def seen(self, state, lines=(), next_="0", missing="nothing", last=False):
         facts = dict.fromkeys(("model", "effort", "tokens", "context", "agents", "commands"))
         lines = [
-            {"kind": "said", "text": line["text"], "sent": line["sent"]} for line in lines
+            {"kind": line.get("kind", "said"), "text": line["text"], "sent": line["sent"]}
+            for line in lines
         ]
         return {
             "is": "seen", "thread": None, "state": state, "facts": facts,
@@ -211,13 +226,11 @@ class Runner:
         }
 
     def stop(self, ask):
-        notes = self.notes(ask)
+        notes = self.shut(ask, self.notes(ask))
         session = notes["session"]
-        self.note(ask, {**notes, "closed": True})
-        self.product.close(session)
         # Written down before anything ends, because afterwards nothing leads to it.
         seen = sorted({*notes["seen"], *self.product.programs(session)})
-        self.note(ask, {**notes, "closed": True, "seen": seen})
+        self.note(ask, {**notes, "seen": seen})
         for program in seen:
             self.product.kill(session, program)
         left = [one for one in seen if self.product.is_alive(session, one)]
