@@ -309,11 +309,11 @@ fn no_answer_and_an_unsure_one_keep_the_place() {
         assert_eq!(story.agent()["programs"]["agent"]["alive"], true);
 
         story.change_product(|product| product["away"] = false.into());
-        let fails = "    def stop(self, ask):\n        sys.exit('All is well.')";
+        let fails = "    def stop(self, ask):\n        sys.exit('All is well.\\nGo on.')";
         let host = story.next_host(&differs(&story.place, fails)).await;
         let words = "gave no answer to a stop";
         story.until("said", || story.says(words) == 1).await;
-        assert_eq!(story.says("It wrote: All is well."), 1);
+        assert_eq!(story.says("It wrote: All is well. Go on."), 1);
         story.holds_its_place();
         assert!(host.close(Duration::from_secs(20)).await);
 

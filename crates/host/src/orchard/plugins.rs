@@ -179,8 +179,11 @@ pub(super) fn fault_in_words(fault: &NoAnswer) -> String {
     }
 }
 
+/// In one line, so that no part of it looks like Orchard's own words.
 fn said(why: &str) -> String {
-    super::sentence(&plain(why.as_bytes(), 1000))
+    let why = plain(why.as_bytes(), 1000);
+    let words: Vec<_> = why.split_whitespace().collect();
+    super::sentence(&words.join(" "))
 }
 
 fn own<T: TryFrom<String, Error: Display>>(text: impl Into<String>) -> Reply<T> {
