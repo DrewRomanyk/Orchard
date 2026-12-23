@@ -176,18 +176,24 @@ impl OwnerDesk for Desk {
             vec![samples::an_initiative()];
         show accounts() -> Vec<Account> = vec![samples::an_account()];
         show packs() -> Vec<Pack> = vec![samples::pack()];
-        show bundles() -> Vec<Bundle> = vec![samples::bundle()];
+        show bundles() -> Bundles = samples::bundles();
 
         read repository(folder: &str) -> Repository = samples::repository();
+        read skill_text(pack: &str, skill: &str) -> SkillText = samples::skill_text();
         read project_tasks(project: &str) -> Vec<TaskSummary> = vec![samples::summary()];
         read task(task: &str) -> Task = samples::full_task();
         read initiative(initiative: &str) -> Initiative = samples::initiative();
         read design_revision(task: &str, revision: i64) -> DesignRevision = samples::revision();
         read changes(phase: &str, of: &str) -> Changes = samples::changes();
         read lead_notes(project: &str) -> Changes = samples::changes();
+        read trials(project: &str) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
 
         tap stop_lead(Stop) -> Project = samples::project(None);
+        tap change_project(ChangeProject) -> Project = samples::project(None);
+        tap renew_checks(RenewChecks) -> Task = samples::full_task();
+        tap try_check(TryCheck) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
+        tap stop_trial(StopTrial) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
         tap add_task(NewTask) -> Task = samples::full_task();
         tap edit_design(NewRevision) -> Task = samples::full_task();
         tap approve(Approval) -> Task = samples::full_task();
@@ -199,6 +205,7 @@ impl OwnerDesk for Desk {
         tap reopen(Reopen) -> Task = samples::full_task();
         tap add_branch(AddBranch) -> Task = samples::full_task();
         tap run_checks(RunChecks) -> Task = samples::full_task();
+        tap stop_check(StopCheck) -> Task = samples::full_task();
         tap answer(orchard_host::types::Answer) -> Task = samples::full_task();
         tap take(Take) -> Task = samples::full_task();
         tap ask_lead(AskLead) -> Task = samples::full_task();

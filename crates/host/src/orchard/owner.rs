@@ -9,7 +9,8 @@ use orchard_core::{Budget as Spending, handoff::Blocked, phase::Blocker, questio
 use orchard_runner::Commit;
 use orchard_store::{
     self as store, Approve, Choice, Completing, Decide, Dropping, LeadShown, NewPhase, Order, Plan,
-    ProjectView, Receiver, Refusal as No, Says, Shown, TakingUp, Tap, Tapped, TaskView, Undoes,
+    ProjectView, Receiver, Refusal as No, Says, Settings, Shown, TakingUp, Tap, Tapped, TaskView,
+    Undoes,
 };
 
 use super::{
@@ -51,7 +52,7 @@ fn did<T>(tapped: Tapped<T>) -> Reply<Did<T>> {
     }
 }
 
-fn outdated(what: &str) -> Refusal {
+pub fn outdated(what: &str) -> Refusal {
     Refusal::new(Problem::Outdated, format!("{what} Look at it again."))
 }
 
@@ -161,6 +162,21 @@ fn needs_words(what: &str, text: &str) -> Reply<()> {
     Ok(())
 }
 
+/// Counts as a browser does, so that the page can say the same before the tap.
+fn fits(what: &str, text: &str, most: usize) -> Reply<()> {
+    let long = text.encode_utf16().count();
+    if long <= most {
+        return Ok(());
+    }
+    let message = format!("{what} has {long} characters. At most {most} are possible.");
+    Err(Refusal::new(Problem::Invalid, message))
+}
+
+/// A design from before there was an end can still be corrected, but not grow.
+fn most_for(now: &str) -> usize {
+    LONGEST_DESIGN.max(now.encode_utf16().count())
+}
+
 /// The commit the owner saw beside the button has to be where the work starts. `head` is where
 /// the base branch is now, for a first phase.
 fn same_base(view: &TaskView, position: usize, head: Option<String>, shown: &str) -> Reply<()> {
@@ -192,6 +208,7 @@ impl Orchard {
         Ok(Around {
             accounts: self.account_names().await?,
             head,
+            running: project.and_then(|project| self.running_check(&project.id)),
             owed: self.store.owed(SPACE).await?,
             given: (self.store.given_branches(SPACE).await?)
                 .into_iter()
@@ -438,14 +455,36 @@ impl OwnerDesk for Orchard {
     }
 
     async fn packs(&self) -> Reply<Vec<Pack>> {
-        let (own, packs) = self.all_packs().await?;
-        Ok(packs.iter().map(|pack| show::pack(pack, &own)).collect())
+        let own = self.own_pack().await?;
+        let orchard = self.clone();
+        let (alone, bundles) = blocking(move || orchard.attached()).await?;
+        // By its place, because any pack can call itself anything.
+        let from = |pack: &orchard_packs::Pack| match pack.folder.parent() == own.folder.parent() {
+            true => PackFrom::Orchard,
+            false => PackFrom::Folder,
+        };
+        let alone = alone.ready.iter().map(|pack| (pack, from(pack)));
+        let bundled = bundles.ready.iter().flat_map(|bundle| &bundle.packs);
+        let bundled = bundled.map(|pack| (pack, PackFrom::Bundle));
+        let all = alone.chain(bundled);
+        Ok(all
+            .map(|(pack, from)| show::pack(pack, from, &own))
+            .collect())
     }
 
-    async fn bundles(&self) -> Reply<Vec<Bundle>> {
+    async fn skill_text(&self, pack: &str, skill: &str) -> Reply<SkillText> {
+        let (_, packs) = self.all_packs().await?;
+        let mut packs = packs.into_iter().filter(|one| one.name == pack);
+        let mut skills = packs.next().into_iter().flat_map(|one| one.skills);
+        let found = skills.find(|one| one.name == skill);
+        let found = found.ok_or_else(|| nothing_here("skill"))?;
+        Ok(SkillText { text: found.text })
+    }
+
+    async fn bundles(&self) -> Reply<Bundles> {
         let orchard = self.clone();
-        let loaded = blocking(move || Self::bundles(&orchard, &orchard.packs_alone())).await?;
-        Ok(bundles::shown(loaded))
+        let (alone, bundles) = blocking(move || orchard.attached()).await?;
+        Ok(bundles::shown(alone.refused, bundles))
     }
 
     async fn repository(&self, folder: &str) -> Reply<Repository> {
@@ -486,8 +525,7 @@ impl OwnerDesk for Orchard {
         if !self.store.was_made(tap).await? {
             self.not_connected_yet(&new.git, base).await?;
         }
-        let checks = new.checks.into_iter();
-        let checks: Vec<_> = checks.map(|check| (check.name, check.command)).collect();
+        let checks = show::stored_checks(new.checks);
         let project = store::NewProject {
             name: new.name.trim(),
             repo: &path,
@@ -500,6 +538,81 @@ impl OwnerDesk for Orchard {
         };
         self.changed();
         self.full_project(&id).await
+    }
+
+    async fn change_project(
+        &self,
+        owner: &str,
+        project: &str,
+        change: ChangeProject,
+    ) -> Reply<Project> {
+        let tap = tap(owner, &change.request_id);
+        check_new(&change.name, &change.checks)?;
+        let (name, base) = (change.name.trim(), change.base.trim());
+        if !self.store.was_made(tap).await? {
+            let view = self.project_view(project).await?;
+            if base != view.base {
+                self.not_connected_yet(&view.git, base).await?;
+                // This can take long, so no other tap waits for it.
+                let (repo, git) = (view.repo.into(), view.git.into());
+                self.try_repository(repo, git, base.into()).await?;
+            }
+        }
+        let _turn = self.owner_turn.lock().await;
+        if !self.store.was_made(tap).await? {
+            let view = self.project_view(project).await?;
+            if base != view.base {
+                self.not_connected_yet(&view.git, base).await?;
+            }
+        }
+        let (checks, had) = (
+            show::stored_checks(change.checks),
+            show::stored_checks(change.was.checks),
+        );
+        let new = Settings {
+            name,
+            base,
+            checks: &checks,
+        };
+        let was = Settings {
+            name: &change.was.name,
+            base: &change.was.base,
+            checks: &had,
+        };
+        did(self.store.change_project(tap, project, new, was).await?)?;
+        self.forget_head(project);
+        self.changed();
+        self.full_project(project).await
+    }
+
+    async fn renew_checks(&self, owner: &str, task: &str, renew: RenewChecks) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &renew.request_id);
+        let (checks, was) = (
+            show::stored_checks(renew.checks),
+            show::stored_checks(renew.was),
+        );
+        did(self.store.renew_checks(tap, task, &checks, &was).await?)?;
+        self.changed();
+        self.check(&self.task_view(task).await?.summary.project);
+        self.full_task(task).await
+    }
+
+    async fn trials(&self, project: &str) -> Reply<Vec<Trial>> {
+        self.project_view(project).await?;
+        Ok(self.trials_of(project))
+    }
+
+    async fn try_check(&self, _: &str, project: &str, body: TryCheck) -> Reply<Vec<Trial>> {
+        check_new("A trial", std::slice::from_ref(&body.check))?;
+        self.project_view(project).await?;
+        self.begin_trial(project, body)?;
+        Ok(self.trials_of(project))
+    }
+
+    async fn stop_trial(&self, _: &str, project: &str, stop: StopTrial) -> Reply<Vec<Trial>> {
+        Self::stop_trial(self, project, &stop.trial_id)?;
+        Ok(self.trials_of(project))
     }
 
     async fn set_lead(&self, owner: &str, project: &str, set: SetLead) -> Reply<Project> {
@@ -533,6 +646,8 @@ impl OwnerDesk for Orchard {
         needs_words("The title", &new.title)?;
         needs_words("The outcome", &new.outcome)?;
         needs_words("The design", &new.design)?;
+        fits("The title", new.title.trim(), LONGEST_TITLE)?;
+        fits("The design", &new.design, LONGEST_DESIGN)?;
         let tap = tap(owner, &new.request_id);
         let (own, packs) = self.all_packs().await?;
         let kept = (packs.iter()).find_map(|pack| brief::kept(pack, &new.workflow, &own));
@@ -571,6 +686,8 @@ impl OwnerDesk for Orchard {
     async fn edit_design(&self, owner: &str, task: &str, new: NewRevision) -> Reply<Task> {
         needs_words("The design", &new.text)?;
         let _turn = self.owner_turn.lock().await;
+        let now = self.task_view(task).await?.text;
+        fits("The design", &new.text, most_for(&now))?;
         let tap = tap(owner, &new.request_id);
         did(self.store.revise(tap, task, &new.text, new.after).await?)?;
         self.changed();
@@ -795,6 +912,30 @@ impl OwnerDesk for Orchard {
         self.full_task(&task).await
     }
 
+    /// Nothing about it is stored before the check has ended. If Orchard ends first, the check
+    /// starts over, so the owner sees it running again.
+    async fn stop_check(&self, _: &str, phase: &str, stop: StopCheck) -> Reply<Task> {
+        let (view, position) = self.phase_in_task(phase).await?;
+        let full = &view.phases[position];
+        let same_save = full.save.as_ref().is_some_and(|s| s.commit == stop.commit);
+        let mut now = full.checks.iter();
+        let now = now.find(|now| now.name == stop.name && now.attempt == stop.attempt);
+        let Some(now) = now.filter(|_| same_save) else {
+            return Err(outdated(
+                "This check runs for another save or a newer try now.",
+            ));
+        };
+        let waits = [store::CheckState::Waiting, store::CheckState::Running].contains(&now.state);
+        // One that has ended is what the owner wanted, also when the tap comes twice. Another task
+        // can run another command under this name, and that one is not on this screen.
+        if waits && !(now.counts && self.stop_running(&view.summary.project, &stop)) {
+            return Err(outdated(
+                "This check does not run at this moment. Look at it again.",
+            ));
+        }
+        self.full_task(&view.summary.id).await
+    }
+
     async fn answer(&self, owner: &str, request: &str, answer: Answer) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let view = self.request_view(request).await?;
@@ -1010,5 +1151,27 @@ impl OwnerDesk for Orchard {
         did(self.store.take_up(tap, task, shown).await?)?;
         self.changed();
         self.full_task(task).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_has_an_end_and_an_older_longer_one_can_still_be_corrected() {
+        let long = "a".repeat(LONGEST_DESIGN);
+        assert!(fits("The design", &long, most_for("")).is_ok());
+        let longer = format!("{long}bc");
+        let refusal = fits("The design", &longer, most_for(&long)).unwrap_err();
+        assert_eq!(
+            refusal.message,
+            "The design has 100002 characters. At most 100000 are possible."
+        );
+        let older = format!("{long}bcd");
+        assert!(fits("The design", &longer, most_for(&older)).is_ok());
+        assert!(fits("The design", &older, most_for(&longer)).is_err());
+        // One sign, but two for a browser.
+        assert!(fits("The title", "\u{1f600}", 1).is_err());
     }
 }

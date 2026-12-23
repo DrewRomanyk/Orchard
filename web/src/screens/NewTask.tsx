@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { NewTask, Project, Task, Workflow } from "../api/types.ts";
+import type { NewTask, Pack, Project, Task, Workflow } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Field, Missing, Title, Unsure, Wait, WaitPage } from "../ui/parts.tsx";
@@ -32,7 +32,7 @@ export function NewTaskPage({ projectId }: { projectId: string }) {
             <Title key={projectId} focus={picked.current !== projectId} name="New task">Write a task</Title>
             <p className="lede">Say what should be true at the end. No agent sees it until you approve the design and start the work.</p>
             <Wait of={packs} what="workflows">
-              {(all) => <Form projectId={projectId} projects={projects} workflows={all.flatMap((p) => p.workflows)} onPick={(to) => (picked.current = to)} />}
+              {(all) => <Form projectId={projectId} projects={projects} packs={all} onPick={(to) => (picked.current = to)} />}
             </Wait>
           </div>
         );
@@ -44,7 +44,7 @@ export function NewTaskPage({ projectId }: { projectId: string }) {
 /** Whether the owner wrote anything that would be a loss. */
 const hasWords = (draft: Draft | undefined) => !!draft && (draft.title !== "" || draft.outcome !== "" || draft.design !== undefined);
 
-function Form({ projectId, projects, workflows, onPick }: { projectId: string; projects: Project[]; workflows: Workflow[]; onPick: (project: string) => void }) {
+function Form({ projectId, projects, packs, onPick }: { projectId: string; projects: Project[]; packs: Pack[]; onPick: (project: string) => void }) {
   const [draft = { title: "", outcome: "" }, keep] = useDraft<Draft>(`new-task ${projectId}`);
   const set = (next: Draft) => keep(hasWords(next) || next.workflow !== undefined ? next : undefined);
   /** The project for which the owner asked to create it. */
@@ -53,6 +53,7 @@ function Form({ projectId, projects, workflows, onPick }: { projectId: string; p
   const host = useHost();
   const change = useChange(undefined, true);
   const unsure = useUnsure(path);
+  const workflows = packs.flatMap((pack) => pack.workflows);
   const chosen = workflows.find((w) => w.id === draft.workflow) ?? (workflows.length === 1 ? workflows[0] : undefined);
   const design = draft.design ?? chosen?.designTemplate ?? "";
   const missing =
@@ -105,7 +106,7 @@ function Form({ projectId, projects, workflows, onPick }: { projectId: string; p
       <fieldset>
         <legend>Workflow</legend>
         <ul className="plain options">
-          {workflows.map((flow) => (
+          {packs.flatMap((pack) => pack.workflows.map((flow) => (
             <li key={flow.id}>
               <label>
                 <input type="radio" name="workflow" checked={chosen?.id === flow.id} onChange={() => set({ ...draft, workflow: flow.id })} />
@@ -113,10 +114,11 @@ function Form({ projectId, projects, workflows, onPick }: { projectId: string; p
                   <b><Inert text={flow.name} /></b>
                   <small><Inert text={flow.description} /></small>
                   <small>Phases: <Inert text={flow.phases.map((p) => p.name).join(", then ")} /></small>
+                  <small>Pack: <Inert text={pack.name} />{pack.from !== "orchard" && ", not Orchard’s own"}</small>
                 </span>
               </label>
             </li>
-          ))}
+          )))}
         </ul>
       </fieldset>
       {chosen && (

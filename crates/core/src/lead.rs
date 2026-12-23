@@ -41,6 +41,8 @@ pub enum Skip {
     NotTheirRun,
     TooMany,
     Limited,
+    /// Another run on the Lead's account ran into the usage limit.
+    AtLimit,
     Failed,
     /// The Lead took it and ended without handling it.
     NotHandled,
@@ -59,6 +61,9 @@ impl Skip {
             Self::Limited => {
                 "The Lead reached its usage limit. It runs again only when you ask it."
             }
+            Self::AtLimit => {
+                "The Lead's account is at its usage limit, so the Lead did not start by itself."
+            }
             Self::Failed => "The Lead's last run did not end normally.",
             Self::NotHandled => "The Lead ended without handling it.",
             Self::TooLate => "The Lead did not handle it within 15 minutes.",
@@ -68,7 +73,8 @@ impl Skip {
 }
 
 /// Whether a question may go to the Lead, or start it. `policy` is dispatch policy's answer for
-/// [`crate::Trigger::LeadQuestion`]. `questions` counts the ones it already got.
+/// [`crate::Trigger::LeadQuestion`]. `questions` counts the ones it already got. `at_limit` is about
+/// its account.
 ///
 /// A busy Lead still gets the question, for its next run.
 pub fn may_take(
@@ -76,6 +82,7 @@ pub fn may_take(
     policy: Disposition,
     questions: i64,
     last: LastRun,
+    at_limit: bool,
 ) -> Result<(), Skip> {
     if policy == Disposition::Block {
         Err(Skip::Denied)
@@ -87,6 +94,7 @@ pub fn may_take(
         match last {
             LastRun::Limited { .. } => Err(Skip::Limited),
             LastRun::Failed { .. } => Err(Skip::Failed),
+            LastRun::Never | LastRun::Finished if at_limit => Err(Skip::AtLimit),
             LastRun::Never | LastRun::Working | LastRun::Finished => Ok(()),
         }
     }
@@ -133,11 +141,20 @@ mod tests {
             (FAILED, Err(Skip::Failed)),
             (UNREVIEWED, Err(Skip::Failed)),
         ] {
-            assert_eq!(may_take(true, Allowed, 9, last), expected, "{last:?}");
-            assert_eq!(may_take(true, Allowed, 10, last), Err(Skip::TooMany));
-            assert_eq!(may_take(false, Allowed, 0, last), Err(Skip::NotAllowed));
-            assert_eq!(may_take(true, Inbox, 0, last), Err(Skip::NotAllowed));
-            assert_eq!(may_take(true, Block, 0, last), Err(Skip::Denied));
+            assert_eq!(may_take(true, Allowed, 9, last, false), expected);
+            // One that works goes on, and nothing starts one.
+            let at_limit = match expected {
+                Ok(()) if last != LastRun::Working => Err(Skip::AtLimit),
+                expected => expected,
+            };
+            assert_eq!(may_take(true, Allowed, 9, last, true), at_limit);
+            for limit in [false, true] {
+                let take = |owner, policy, had| may_take(owner, policy, had, last, limit);
+                assert_eq!(take(true, Allowed, 10), Err(Skip::TooMany), "{last:?}");
+                assert_eq!(take(false, Allowed, 0), Err(Skip::NotAllowed));
+                assert_eq!(take(true, Inbox, 0), Err(Skip::NotAllowed));
+                assert_eq!(take(true, Block, 0), Err(Skip::Denied));
+            }
         }
     }
 

@@ -930,7 +930,7 @@ impl Desk {
 }
 
 /// What can still happen while a task is dropped, and why.
-const STILL: [(&str, &str); 52] = [
+const STILL: [(&str, &str); 53] = [
     ("was_made", "only reads"),
     ("take_up", "ends it"),
     ("say", "a word about what is outside"),
@@ -944,6 +944,7 @@ const STILL: [(&str, &str); 52] = [
     ("open_initiative", "about an initiative"),
     ("create_task", "about a project"),
     ("create_project", "about a project"),
+    ("change_project", "about a project"),
     ("set_lead", "about a project"),
     ("set_budget", "about an account"),
     ("set_balanced", "about an account"),
@@ -1101,6 +1102,8 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         .rerun_checks(tap(), &of_undecided, "base", &[])
         .await?;
     check("rerun_checks", said == Tapped::Refused(NO)).await?;
+    let said = store.renew_checks(tap(), &undecided, &[], &[]).await?;
+    check("renew_checks", said == Tapped::Refused(NO)).await?;
     let first = store
         .start(tap(), &of_half, "base", &[], &[], order)
         .await?;

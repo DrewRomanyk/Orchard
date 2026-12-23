@@ -66,6 +66,10 @@ name = "build-on-others"
 path = "../../journeys/build-on-others.rs"
 
 [[test]]
+name = "project-settings"
+path = "../../journeys/project-settings.rs"
+
+[[test]]
 name = "right-repository"
 path = "../../journeys/right-repository.rs"
 
