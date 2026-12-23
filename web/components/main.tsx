@@ -9,7 +9,7 @@ import {
   DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from "../src/components/dropdown-menu.tsx";
 import { ChevronDown, Search } from "../src/components/icons.tsx";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectName, SelectSeparator, SelectTrigger, SelectValue } from "../src/components/select.tsx";
+import { Segmented } from "../src/components/segmented.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../src/components/tabs.tsx";
 import { Textarea } from "../src/components/textarea.tsx";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../src/components/tooltip.tsx";
@@ -18,8 +18,7 @@ import "./page.css";
 // Every component in every state, to look at and for the tests. It is not part of the page.
 
 const SCHEMES = { system: "As the system", light: "Light", dark: "Dark" };
-const EFFORT = { low: "Low", medium: "Medium", high: "High", highest: "Highest" };
-const PROJECTS = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`p${i}`, `Project ${i + 1}`]));
+const SHOW = { all: "All", needs: "Needs you", working: "Under way", waiting: "Waiting", done: "Done" };
 
 const FOUND: FoundGroup[] = [
   { label: "Go to", items: [{ id: "needs", label: "Needs you", shortcut: "G N" }, { id: "settings", label: "Settings" }] },
@@ -29,6 +28,9 @@ const FOUND: FoundGroup[] = [
     { id: "council", label: "Say when a council is worth it", detail: "Engineering pack" },
   ] },
 ];
+
+const fitting = (query: string) => FOUND.map(({ label, items }) => ({ label, items: items.filter((item) => item.label.toLowerCase().includes(query.toLowerCase())) }))
+  .filter(({ items }) => items.length);
 
 function Part({ name, children }: { name: string; children: ReactNode }) {
   return (
@@ -122,47 +124,6 @@ function Menus({ scheme, choose }: { scheme: string; choose: (scheme: string) =>
   );
 }
 
-function Selects() {
-  return (
-    <Part name="Select">
-      <div className="grid gap-1">
-        <Select items={EFFORT} defaultValue="high">
-          <SelectName>Effort</SelectName>
-          <SelectTrigger><SelectValue /></SelectTrigger>
-          <SelectContent>{Object.entries(EFFORT).map(([value, name]) => <SelectItem key={value} value={value} disabled={value === "highest"}>{name}</SelectItem>)}</SelectContent>
-        </Select>
-      </div>
-      <div className="grid gap-1">
-        <Select items={PROJECTS}>
-          <SelectName>Project</SelectName>
-          <SelectTrigger className="w-52"><SelectValue placeholder="Choose one" /></SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              <SelectLabel>Often used</SelectLabel>
-              {Object.entries(PROJECTS).slice(0, 3).map(([value, name]) => <SelectItem key={value} value={value}>{name}</SelectItem>)}
-            </SelectGroup>
-            <SelectSeparator />
-            {Object.entries(PROJECTS).slice(3).map(([value, name]) => <SelectItem key={value} value={value}>{name}</SelectItem>)}
-          </SelectContent>
-        </Select>
-      </div>
-      <div className="grid gap-1">
-        <Select items={EFFORT}>
-          <SelectName>Needed</SelectName>
-          <SelectTrigger aria-invalid="true" className="w-40"><SelectValue placeholder="Not chosen" /></SelectTrigger>
-          <SelectContent>{Object.entries(EFFORT).map(([value, name]) => <SelectItem key={value} value={value}>{name}</SelectItem>)}</SelectContent>
-        </Select>
-      </div>
-      <div className="grid gap-1">
-        <Select items={EFFORT} defaultValue="low" disabled>
-          <SelectName>Off</SelectName>
-          <SelectTrigger><SelectValue /></SelectTrigger>
-        </Select>
-      </div>
-    </Part>
-  );
-}
-
 function Searches() {
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState("Nothing yet");
@@ -180,7 +141,7 @@ function Searches() {
       <Button variant="outline" onClick={() => setOpen(true)}><Search />Search<kbd className="font-sans text-xs text-muted-foreground">⌘K</kbd></Button>
       <CommandDialog
         open={open} onOpenChange={setOpen} title="Search" description="Type to find a task or a place. The arrow keys move through what fits."
-        placeholder="Find a task or go somewhere" groups={FOUND} empty="Nothing fits." onPick={(item) => setPicked(item.label)}
+        placeholder="Find a task or go somewhere" groups={fitting} empty="Nothing fits." onPick={(item) => setPicked(item.label)}
       />
       <p role="status" className="self-center text-muted-foreground">{picked}</p>
     </Part>
@@ -241,6 +202,15 @@ function TabParts() {
   );
 }
 
+function Segments() {
+  const [show, setShow] = useState<keyof typeof SHOW>("all");
+  return (
+    <Part name="Segmented">
+      <Segmented aria-label="Show" options={SHOW} value={show} onValueChange={setShow} />
+    </Part>
+  );
+}
+
 function Folds() {
   return (
     <Part name="Collapsible">
@@ -283,11 +253,11 @@ function Page() {
         <Colors />
         <Buttons />
         <Menus scheme={scheme} choose={choose} />
-        <Selects />
         <Searches />
         <Dialogs />
         <Tooltips />
         <TabParts />
+        <Segments />
         <Folds />
         <Textareas />
       </main>

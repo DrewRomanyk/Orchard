@@ -4,7 +4,7 @@ use sqlx::{Result, SqliteConnection};
 use crate::{
     Store, Worker,
     checks::{ProjectCheck, expect_checks, keep_accepted},
-    commands::{Refusal, Tap, Tapped},
+    commands::{Refusal, Tap, Tapped, Touches},
     leads::{Which, hand_up},
     values::{json, new_id},
 };
@@ -60,7 +60,7 @@ impl Store {
         let (budget, was) = (name_of(&BUDGETS, budget), name_of(&BUDGETS, was));
         let what = json(&("budget", account, budget, was));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
         let now: Option<String> =
@@ -96,7 +96,7 @@ impl Store {
     ) -> Result<Tapped<()>> {
         let what = json(&("balanced", account, balanced, was));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
         let now: Option<bool> =
@@ -131,7 +131,7 @@ impl Store {
         let checks = json(new.checks);
         let what = json(&("project", new.name, new.repo, new.git, new.base, &checks));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
         let id = new_id(&mut tx, "j").await?;
@@ -172,7 +172,7 @@ impl Store {
             (was.name, was.base, &had),
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
         let now: Option<(String, String, String)> =
@@ -227,7 +227,7 @@ impl Store {
 
     /// The owner lets the project's present checks count for a task that kept older ones. They
     /// run on the current save of every phase that is not accepted. `was` and `now` are both
-    /// lists as the screen showed them.
+    /// lists as the screen showed them. A dropped task has to be taken up first.
     pub async fn renew_checks(
         &self,
         tap: Tap<'_>,
@@ -239,7 +239,7 @@ impl Store {
         let (now, was) = (json(now), json(was));
         let what = json(&("renew checks", task, &now, &was));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
         }
         let found: Option<(String, String, String)> = sqlx::query_as(
@@ -298,7 +298,7 @@ impl Store {
         let space = tap.space;
         let what = json(&("lead", project, account, starts_itself, was, working));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
         let before: Option<(Option<String>, bool)> = sqlx::query_as(
