@@ -1892,6 +1892,19 @@ fn completing_stops_the_work_and_says_when_it_is_over() {
         });
         task
     });
+    // Dropping one task alone stops only its own worker, and keeps the reason.
+    let alone = orchard.add_task(&project, "Chimes");
+    orchard.start_phase(&alone, BUILD);
+    let shown = orchard.until(&alone, BUILD, |phase| phase["save"].is_object());
+    let mut drop = dropping(&shown);
+    drop["note"] = "Nobody has chimes.".into();
+    let dropped = orchard.tap(&format!("/api/tasks/{alone}/drop"), &drop);
+    let why = &dropped["plan"]["dropped"]["note"];
+    assert_eq!(why, "Nobody has chimes.");
+    let gone = orchard.until(&alone, BUILD, |phase| phase["run"]["endedAt"].is_string());
+    let detail = &phase(&gone, BUILD)["run"]["detail"];
+    assert_eq!(detail, "Stopped because you dropped its task.");
+
     let shown = orchard.get(&it);
     assert_eq!(shown["running"].as_array().unwrap().len(), 2);
     let told = &shown["warning"]["open"][0]["says"];
