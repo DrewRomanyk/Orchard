@@ -1,0 +1,8 @@
+{
+  "initiativeId": "export",
+  "version": 1,
+  "results": ["r12", "r31"],
+  "reached": "yes",
+  "says": "Both ways out work: a table and a printed page. I think the goal is reached.",
+  "missing": ["Paper other than A4 and Letter was not tried."]
+}
