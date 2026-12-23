@@ -611,6 +611,7 @@ fn sample_of(answer: &str) -> Value {
         "Changes" => json!(samples::changes()),
         "HelpRequest" => json!(samples::request()),
         "Account" => json!(samples::an_account()),
+        "ToolAnswer" => json!(samples::tool_answer()),
         "Pack" => json!(samples::pack()),
         "SkillText" => json!(samples::skill_text()),
         "Bundles" => json!(samples::bundles()),
