@@ -115,6 +115,24 @@ fn the_codex_command_line() {
     );
 }
 
+/// npm links `codex` to a script, which starts a program from the package beside it.
+#[test]
+fn codex_from_npm_can_start_itself_in_its_sandbox() {
+    let dir = tempfile::tempdir().unwrap();
+    let packages = dir.path().canonicalize().unwrap().join("node_modules");
+    let script = packages.join("@openai/codex/bin/codex.js");
+    fs::create_dir_all(script.parent().unwrap()).unwrap();
+    fs::write(&script, "").unwrap();
+    let link = dir.path().join("codex");
+    std::os::unix::fs::symlink(&script, &link).unwrap();
+    let said = shown(&dir, &Codex { program: link });
+    assert!(
+        said.contains(r#""/R/node_modules/@openai"="read""#),
+        "{said}"
+    );
+    assert!(!said.contains(r#""/R/node_modules"="#), "{said}");
+}
+
 #[test]
 fn the_claude_command_line_and_settings() {
     let dir = tempfile::tempdir().unwrap();

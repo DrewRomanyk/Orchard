@@ -132,7 +132,7 @@ Sources: [non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-m
 
 - `--ignore-user-config` leaves out the owner's config with its MCP servers. Sign-in still works.
 - The permission profile starts from nothing readable. Commands get system tools, the folder, the temporary folder and `readable`.
-- Codex starts its own program again inside the sandbox to read and change files, so the profile makes that one file readable. Without it, no run starts.
+- Codex starts its own program again inside the sandbox to read and change files, so the profile makes that one file readable. Without it, no run starts. Codex from npm is a script that starts a program from a second package, so there both packages are readable.
 - `--strict-config` and `--disable` fail on a name that Codex does not know, so an update cannot silently drop a limit.
 
 ### Antigravity

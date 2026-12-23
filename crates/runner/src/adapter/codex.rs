@@ -72,7 +72,7 @@ impl Codex {
             (":minimal".to_owned(), "read"),
             (":slash_tmp".to_owned(), "deny"),
             // Codex starts itself in the sandbox to read and change files.
-            (text(program), "read"),
+            (text(itself(program)), "read"),
             (text(&assignment.private), "deny"),
         ];
         rules.extend(assignment.readable.iter().map(|p| (text(p), "read")));
@@ -107,6 +107,15 @@ impl Codex {
             list(&assignment.mcp.args),
             list(&assignment.mcp.tools),
         )
+    }
+}
+
+/// What Codex needs to start itself again. From npm, `codex` is a script that starts a program from
+/// another package. Both are in the folder of Codex's publisher, which holds nothing else.
+fn itself(program: &Path) -> &Path {
+    match program.ends_with("@openai/codex/bin/codex.js") {
+        true => program.ancestors().nth(3).unwrap_or(program),
+        false => program,
     }
 }
 
