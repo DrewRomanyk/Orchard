@@ -1,15 +1,16 @@
 // Finds the T3 Code of this computer and calls the tools it offers over MCP.
 import { execFileSync } from "node:child_process";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, readlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import { isKnown, label } from "./clean.mjs";
 
 const VERSION = "2025-06-18";
 // A call that hangs may not hold a run's notes for long.
-const PATIENCE = 5000;
-const MOST_BYTES = 64 * 1024 * 1024;
+const PATIENCE = 5000, PATIENCE_IN_ALL = 20_000;
+const MOST_BYTES = 64 * 1024 * 1024, MOST_PAGES = 100;
 
 /** T3 Code does not answer, or not to us. This says nothing about an agent. */
 export class Away extends Error {}
@@ -19,6 +20,9 @@ export class SignedOut extends Away {}
 
 /** It answered something that this plugin does not know. So nothing may be done because of it. */
 export class Strange extends Away {}
+
+/** What this run made now belongs to somebody else. */
+export class Foreign extends Strange {}
 
 /** It answers, but something there takes too long. */
 export class Slow extends Away {}
@@ -57,6 +61,7 @@ export const installation = () => label(read("userdata", "environment-id"));
 
 // A clock that was set moves the start of a process, by which ps tells it.
 const CLOCK = 60_000;
+const CHECKED_FOR = 1000;
 let known;
 
 /** After a crash the note stays, and somebody else could listen there and get the sign-in. So the
@@ -65,13 +70,41 @@ let known;
 function runs(pid, startedAt) {
   try {
     if (!Number.isInteger(pid) || pid < 2 || !process.kill(pid, 0)) return false;
-    if (known === `${pid} ${startedAt}`) return true;
     const began = execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], {
       encoding: "utf8", env: { PATH: process.env.PATH, LC_ALL: "C" },
     });
-    if (!(Date.parse(began) <= Date.parse(startedAt) + CLOCK)) return false;
-    known = `${pid} ${startedAt}`;
-    return true;
+    return Date.parse(began) <= Date.parse(startedAt) + CLOCK;
+  } catch {
+    return false;
+  }
+}
+
+/** True only if nobody but this process listens at the port, whatever the address. The process
+ * can still be there while another one took its place. */
+function listensAlone(pid, port) {
+  try {
+    if (process.platform === "darwin") {
+      const asked = ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fp"];
+      const told = execFileSync("/usr/sbin/lsof", asked, {
+        encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+      });
+      const found = told.match(/^p\d+$/gm) ?? [];
+      return found.length > 0 && found.every((one) => one === `p${pid}`);
+    }
+    const sockets = ["tcp", "tcp6"].flatMap((name) => {
+      const lines = readFileSync(`/proc/net/${name}`, "utf8").trim().split("\n").slice(1);
+      return lines.map((line) => line.trim().split(/\s+/))
+        .filter(([, here, , state]) => state === "0A" && parseInt(here.split(":")[1], 16) === port)
+        .map((fields) => `socket:[${fields[9]}]`);
+    });
+    const files = readdirSync(`/proc/${pid}/fd`).map((name) => {
+      try {
+        return readlinkSync(`/proc/${pid}/fd/${name}`);
+      } catch {
+        return null; // Closed just now.
+      }
+    });
+    return sockets.length > 0 && sockets.every((one) => files.includes(one));
   } catch {
     return false;
   }
@@ -80,8 +113,17 @@ function runs(pid, startedAt) {
 /** Where it listens and since when, as it wrote down at its start. */
 export function server() {
   const { origin, startedAt, pid } = json(read("userdata", "server-runtime.json")) ?? {};
-  const here = ["127.0.0.1", "localhost", "[::1]"].includes(URL.parse(origin)?.hostname);
-  if (!here || !runs(pid, startedAt)) throw new Away("T3 Code does not run on this computer now.");
+  const place = URL.parse(origin), what = `${origin} ${pid} ${startedAt}`;
+  if (known?.what !== what || Date.now() - known.at > CHECKED_FOR) {
+    const here = ["127.0.0.1", "localhost", "[::1]"].includes(place?.hostname);
+    if (!here || !runs(pid, startedAt)) {
+      throw new Away("T3 Code does not run on this computer now.");
+    }
+    if (!listensAlone(pid, Number(place.port))) {
+      throw new Away("T3 Code cannot be reached for sure. Another program may have its address.");
+    }
+    known = { what, at: Date.now() };
+  }
   return { origin, pid, since: Date.parse(startedAt) || 0 };
 }
 
@@ -95,6 +137,28 @@ export function providers() {
   return names.map((name) => json(name.endsWith(".json") ? read("caches", name) : null))
     .filter((one) => typeof one?.instanceId === "string" && typeof one.driver === "string");
 }
+
+/** Where T3 Code itself notes its threads, archived and deleted ones too. Its tools leave those
+ * out, so this is the only source. Null if it cannot be told. */
+function noted(field, value) {
+  let data;
+  try {
+    data = new DatabaseSync(join(home(), "userdata/statev2.sqlite"), {
+      readOnly: true, timeout: 1000,
+    });
+    return data.prepare("SELECT thread_id AS thread, deleted_at AS deleted FROM "
+      + `orchestration_v2_projection_threads WHERE ${field} = ?`).all(value);
+  } catch {
+    return null;
+  } finally {
+    data?.close();
+  }
+}
+
+export const everyThread = (projectId) =>
+  noted("project_id", projectId)?.map((one) => one.thread) ?? null;
+
+const isDeleted = (threadId) => Boolean(noted("thread_id", threadId)?.[0]?.deleted);
 
 async function whole(answer) {
   const parts = [];
@@ -112,9 +176,17 @@ export class T3 {
   #open = false;
   #session;
   #count = 0;
+  #until;
 
   constructor(token) {
     this.#token = token;
+    this.begin();
+  }
+
+  /** All that is asked from now on has this long together, however many pages there are. */
+  begin() {
+    this.#until = Date.now() + PATIENCE_IN_ALL;
+    return this;
   }
 
   async call(name, args = {}) {
@@ -151,7 +223,7 @@ export class T3 {
         if (next !== null && next <= cursor) throw new Strange("T3 Code repeats its pages.");
         found.push(...told[key]);
         cursor = next;
-        pages++;
+        if (++pages > MOST_PAGES) throw new Strange("T3 Code has more than this plugin reads.");
       }
       const now = JSON.stringify(found.map((one) => one.threadId ?? one.id));
       if (again || pages === 1 || now === before) return found;
@@ -180,6 +252,26 @@ export class T3 {
       throw new Strange("T3 Code named threads of another project, so nothing was touched.");
     }
     return threads;
+  }
+
+  /** Null if it was deleted. One answer that it was not found does not prove that. */
+  async thread(threadId, project, args) {
+    let told;
+    try {
+      told = await this.call("t3_thread_read", { threadId, view: "activity", ...args });
+    } catch (error) {
+      if (error.code !== "thread_not_found") throw error;
+      if (isDeleted(threadId)) return null;
+      throw new Strange("T3 Code did not find the thread, and does not note that it was deleted.");
+    }
+    if (told.thread.threadId !== threadId) {
+      throw new Strange("T3 Code showed another thread than the one that was asked for.");
+    }
+    if (told.thread.projectId !== project) {
+      throw new Foreign("A thread of this run belongs to another project in T3 Code now, so it "
+        + "was left alone. Its agent may still run.");
+    }
+    return told;
   }
 
   /** Null if it is gone. */
@@ -218,11 +310,12 @@ export class T3 {
       "mcp-protocol-version": VERSION,
       ...(this.#session && { "mcp-session-id": this.#session }),
     };
-    const { origin } = server();
+    const { origin } = server(), left = this.#until - Date.now();
+    if (left <= 0) throw new Slow("T3 Code takes too long for all that has to be asked.");
     let answer, text;
     try {
       answer = await fetch(`${origin}/mcp`, {
-        method: "POST", headers, redirect: "error", signal: AbortSignal.timeout(PATIENCE),
+        method: "POST", headers, redirect: "error", signal: AbortSignal.timeout(Math.min(PATIENCE, left)),
         body: JSON.stringify({ jsonrpc: "2.0", ...message }),
       });
       text = await whole(answer);

@@ -303,7 +303,8 @@ class Cases(unittest.TestCase):
                 heard.append(other.accept())
             except TimeoutError:
                 pass
-        # A later process with the same number is not T3 Code either.
+        # A later process with the same number is not T3 Code either, and neither is one that lives
+        # and does not listen there.
         runtime = run.product().home / "userdata/server-runtime.json"
         note = json.loads(runtime.read_text())
         for pid, started, there in (
@@ -311,7 +312,7 @@ class Cases(unittest.TestCase):
         ):
             runtime.write_text(json.dumps({**note, "pid": pid, "startedAt": started}))
             why = run.ask("stop")["why"]
-            self.assertEqual("does not answer" in why, there, why)
+            self.assertEqual("cannot be reached for sure" in why, there, why)
         run.product().start()
         self.assertEqual(heard, [])
 

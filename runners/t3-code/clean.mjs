@@ -36,6 +36,10 @@ const shape = (fields) => (value) => value !== null && typeof value === "object"
 
 // Without this field nobody knows if there is another page.
 const nextCursor = (value) => value === null || count(value);
+// Whether something still works hangs on these words, so a new one is no answer.
+export const OPEN = ["preparing", "queued", "starting", "running", "waiting"];
+const ENDED = ["completed", "failed", "interrupted", "cancelled", "rolled_back"];
+const status = (value) => OPEN.includes(value) || ENDED.includes(value);
 const project = shape({ id, title: text, workspaceRoot: text });
 const FORMS = {
   orchestrator_capabilities: shape({
@@ -55,12 +59,12 @@ const FORMS = {
   t3_thread_launch: shape({ threadId: id }),
   t3_thread_read: shape({
     thread: shape({
-      threadId: id, archived: flag, pendingRequestCount: maybe(count),
+      threadId: id, projectId: id, archived: flag, pendingRequestCount: maybe(count),
       pendingQuestionRequestIds: maybe(list(text)),
       pendingBackgroundTasks: maybe(list(shape({ kind: text }))),
     }),
     recentRuns: list(shape({
-      runId: id, ordinal: count, status: text, completedAt: maybe(text),
+      runId: id, ordinal: count, status, completedAt: maybe(text),
     })),
     items: list(shape({
       position: count, type: text, itemId: text, runId: maybe(text), status: maybe(text),

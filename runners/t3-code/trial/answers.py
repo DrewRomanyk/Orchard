@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 
 from fake import PLUGIN, Fake, Refused
@@ -94,6 +95,75 @@ class Answers(unittest.TestCase):
         self.assertEqual(self.t3.ask("stop")["left"], "unknown")
         self.assertEqual(self.t3.acts(), before)
 
+    def test_a_thread_that_was_moved_to_another_project_is_left_alone(self):
+        for went in (False, True):
+            with self.subTest(went=went):
+                self.t3 = Fake(self)
+                thread = self.t3.begin() if went else (self.t3.prepare(), self.t3.threads[0])[1]
+                thread["projectId"], before = "the-owners-project", self.t3.acts()
+                told = self.t3.ask("stop")
+                self.assertEqual((told["left"], told["because"]), ("unknown", "detached"))
+                self.assertIn("another project", told["why"])
+                self.assertEqual(self.t3.look()["is"], "unseen")
+                self.assertEqual(self.t3.ask("go")["is"], "refused")
+                shutil.rmtree(self.t3.files)
+                self.t3.ask("describe")
+                self.assertEqual((self.t3.acts(), thread["archived"]), (before, False))
+                self.assertEqual(len(self.t3.projects), 1)
+
+    def test_lost_notes_never_lead_to_a_second_agent(self):
+        thread = self.t3.begin()
+        (self.t3.files / "notes.json").unlink()
+        (record,) = (self.t3.data / "projects").iterdir()
+        before, kept = self.t3.acts(), record.read_text()
+        self.assertEqual(self.t3.prepare()["is"], "refused")
+        self.assertEqual(self.t3.ask("go")["is"], "refused")
+        self.assertEqual((self.t3.acts(), record.read_text()), (before, kept))
+        self.assertEqual(self.t3.threads, [thread])
+
+    def test_a_thread_that_is_not_found_once_is_not_over(self):
+        thread = self.t3.begin()
+        self.t3.instead["t3_thread_read"] = refuse("thread_not_found")
+        self.assertEqual(self.t3.look()["is"], "unseen")
+        self.assertEqual(self.t3.ask("stop")["because"], "other")
+        self.assertFalse(thread["archived"])
+        # Deleted for sure, and there again later: then nobody knows any more.
+        self.t3 = Fake(self)
+        thread = self.t3.begin()
+        thread["deleted"] = "2026-01-01T00:00:00Z"
+        self.assertEqual(self.t3.look()["state"]["end"], {"is": "unknown"})
+        thread["deleted"] = None
+        self.assertEqual(self.t3.look()["is"], "unseen")
+
+    def test_a_run_that_works_again_after_its_end_is_no_longer_over(self):
+        thread = self.t3.begin("completed")
+        self.assertEqual(self.t3.look()["state"]["is"], "over")
+        thread["archived"], thread["runs"][-1]["status"] = False, "running"
+        self.assertEqual(self.t3.look()["is"], "unseen")
+        # Somebody who goes on in it later starts another run.
+        thread["runs"][-1]["status"] = "completed"
+        self.t3.run(thread, "running")
+        self.assertEqual(self.t3.look()["state"]["is"], "over")
+
+    def test_only_a_project_in_which_nothing_ever_ran_is_taken_back(self):
+        def other(ran):
+            made = self.t3.t3_thread_launch(self.t3.projects[0]["id"])
+            thread = self.t3.thread(made["threadId"])
+            if ran:
+                self.t3.run(thread, "completed")
+            thread["archived"] = True
+        for change, left in (
+            (lambda: None, "nothing"), (lambda: other(ran=False), "nothing"),
+            (lambda: other(ran=True), "unknown"),
+            (lambda: (self.t3.home / "userdata/statev2.sqlite").unlink(), "unknown"),
+        ):
+            with self.subTest(left=left):
+                self.t3.prepare()
+                change()
+                self.assertEqual(self.t3.ask("stop")["left"], left)
+                self.assertEqual(len(self.t3.projects), 0 if left == "nothing" else 1)
+                self.t3 = Fake(self)
+
     def test_every_page_is_read(self):
         others = [
             {"id": f"other-{number}", "title": "Other", "workspaceRoot": f"/other/{number}"}
@@ -126,10 +196,17 @@ class Answers(unittest.TestCase):
     def test_a_list_that_never_ends_or_moves_is_no_answer(self):
         self.t3.begin()
         before = self.t3.acts()
-        for pages in ({"nextCursor": 0}, {"nextCursor": -1}, {}):
-            with self.subTest(pages=pages):
-                self.t3.instead["t3_thread_list"] = lambda *_, pages=pages: {"threads": [], **pages}
+        endless = lambda wanted, _: wanted["cursor"] + 1  # noqa: E731
+        slow = lambda wanted, _: (time.sleep(2), wanted["cursor"] + 1)[1]  # noqa: E731
+        for page in (lambda *_: 0, lambda *_: -1, lambda *_: "none", endless, slow):
+            with self.subTest(page=page):
+                self.t3.instead["t3_thread_list"] = lambda *asked, page=page: {
+                    "threads": [], "nextCursor": page(*asked),
+                }
+                began = time.monotonic()
                 self.assertEqual(self.t3.ask("stop")["left"], "unknown")
+                # Many quick pages end at their number, and slow ones at the time for all of them.
+                self.assertLess(time.monotonic() - began, 30 if page == slow else 15)
         self.assertEqual(self.t3.acts(), before)
 
     # Closing.
@@ -255,6 +332,7 @@ class Answers(unittest.TestCase):
             {**good, "items": [item("1")]}, {**good, "items": [item(1, text=5)]},
             {**good, "recentRuns": [{**good["recentRuns"][0], "runId": ODD}]},
             {**good, "recentRuns": [{**good["recentRuns"][0], "status": None}]},
+            {**good, "recentRuns": [{**good["recentRuns"][0], "status": "executing"}]},
         ]
         before = self.t3.acts()
         for told in bad:
@@ -284,6 +362,14 @@ class Answers(unittest.TestCase):
             self.t3.write("data/sign-in.json", {"token": "secret", "installation": name})
             for account in self.t3.ask("describe")["accounts"]:
                 self.assertEqual(account["ready"]["is"], "no")
+        self.assertEqual(self.t3.called, [])
+
+    def test_a_program_that_took_the_address_of_t3_gets_no_sign_in(self):
+        note = "t3/userdata/server-runtime.json"
+        said = json.loads((self.t3.folder / note).read_text())
+        self.t3.write(note, {**said, "pid": self.sleeper().pid})
+        why = self.t3.ask("describe")["accounts"][0]["ready"]["why"]
+        self.assertIn("cannot be reached for sure", why)
         self.assertEqual(self.t3.called, [])
 
     def test_a_broken_file_stops_only_what_it_is_about(self):

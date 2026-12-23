@@ -13,7 +13,8 @@ import { endOf, isOpen, MOST_READ, permission, question, take } from "./log.mjs"
 import { alone, Busy, hash, identity, Lasting, Notes, Unfit } from "./notes.mjs";
 import manifest from "./runner.json" with { type: "json" };
 import {
-  Away, Declined, installation, providers, server, SignedOut, Slow, Strange, T3,
+  Away, Declined, everyThread, Foreign, installation, providers, server, SignedOut, Slow, Strange,
+  T3,
 } from "./t3.mjs";
 
 // How long a call waits for another one of the same run. A stop waits until a look has closed
@@ -77,8 +78,10 @@ class Runner {
     if (error instanceof Busy) why = "Another call for this run is still at work.";
     else if (error instanceof Declined) why = `T3 Code refused: ${cut(why, 900) ?? "no reason"}`;
     else if (!(error instanceof Away || error instanceof Unfit)) throw error;
-    if (call === "stop") return { left: "unknown", because, why };
-    const didNothing = [Unfit, Declined, SignedOut].some((kind) => error instanceof kind);
+    if (call === "stop") {
+      return { left: "unknown", because: error instanceof Foreign ? "detached" : because, why };
+    }
+    const didNothing = [Unfit, Declined, SignedOut, Foreign].some((kind) => error instanceof kind);
     if (starts && didNothing) return { is: "refused", why };
     return { is: call === "look" ? "unseen" : "unknown", why };
   }
@@ -91,7 +94,7 @@ class Runner {
       throw new SignedOut("This is another T3 Code than the one that Orchard is signed in to.");
     }
     this.connection ??= new T3(token);
-    return this.connection;
+    return this.connection.begin();
   }
 
   // Accounts.
@@ -183,6 +186,9 @@ class Runner {
     }
     if (notes?.ready) return { is: "prepared" };
     const t3 = this.t3(notes?.installation);
+    if (!notes && this.lasting.project(ask.run)) {
+      throw new Unfit("This run was prepared before, and its notes are gone.");
+    }
     const modelSelection = await this.selection(t3, ask);
     const now = notes ?? {};
     const { folder, tools: { program, args } } = ask.place;
@@ -291,6 +297,9 @@ class Runner {
     // T3 Code shows the newest runs only, and the first one is the turn for good.
     const turn = now?.runs.find((one) => one.ordinal === 1)?.runId;
     if (turn && !notes.turn) file.add(notes, { turn });
+    if (notes.over && this.contradicts(notes.over, now)) {
+      throw new Strange("T3 Code shows this run open again, after it was over.");
+    }
     if (!notes.over) {
       if (notes.closed) {
         await this.finish(t3, file, notes, now);
@@ -312,10 +321,17 @@ class Runner {
         }
         if (state) return this.log(t3, ask, notes, now, state);
       }
-      const last = this.end(notes, now);
-      file.add(notes, { over: { end: last, until: now?.items.at(-1)?.position ?? -1 } });
+      file.add(notes, { over: {
+        end: this.end(notes, now), until: now?.items.at(-1)?.position ?? -1,
+        gone: !now, run: now?.last?.runId ?? null,
+      } });
     }
     return now ? this.log(t3, ask, notes, now) : this.over(notes, notes.over.end);
+  }
+
+  /** Whoever goes on in the thread later starts another run, and that is not ours any more. */
+  contradicts(over, now) {
+    return now && (over.gone || (now.last && now.last.runId === over.run && isOpen(now.last)));
   }
 
   /** Null if it neither works nor waits. */
@@ -326,19 +342,11 @@ class Runner {
   }
 
   /** The thread as it is now, with its newest items. Null if somebody deleted it. */
-  async see(t3, { thread: threadId }) {
-    let told;
-    try {
-      told = await t3.call("t3_thread_read", {
-        threadId, view: "activity", limit: 100, runLimit: 50, maxCharsPerItem: MOST_READ,
-      });
-    } catch (error) {
-      if (error.code === "thread_not_found") return null;
-      throw error;
-    }
-    if (told.thread.threadId !== threadId) {
-      throw new Strange("T3 Code showed another thread than the one that was asked for.");
-    }
+  async see(t3, { thread, project }) {
+    const told = await t3.thread(thread, project, {
+      limit: 100, runLimit: 50, maxCharsPerItem: MOST_READ,
+    });
+    if (!told) return null;
     const runs = told.recentRuns.toSorted((one, other) => one.ordinal - other.ordinal);
     const items = told.items.toSorted((one, other) => one.position - other.position);
     return { ...told.thread, runs, last: runs.at(-1), items };
@@ -407,7 +415,7 @@ class Runner {
       if (!open.length) {
         if (quiet) return [...threads];
         // An agent that is just ending can still start a helper, so the list counts after that.
-        for (const thread of threads) await this.ended(t3, { thread });
+        for (const thread of threads) await this.ended(t3, { ...notes, thread });
         quiet = true;
         continue;
       }
@@ -420,9 +428,9 @@ class Runner {
   }
 
   /** An archived thread still needs a moment to end its agent. */
-  async ended(t3, { thread }) {
+  async ended(t3, notes) {
     for (const until = Date.now() + ENDS_WITHIN; ; await sleep(50)) {
-      const now = await this.see(t3, { thread });
+      const now = await this.see(t3, notes);
       if (!now?.archived || !now.last || !isOpen(now.last)) return now;
       if (Date.now() > until) throw new Slow("T3 Code is still ending the agent.");
     }
@@ -558,9 +566,15 @@ class Runner {
       if (!now?.archived || now.last) return false;
     }
     if (!project) return true;
-    if ((await t3.threads(project.id)).some((one) => one.latestRunId)) return false;
+    const all = everyThread(project.id);
+    if (!all || (notes.thread && !all.includes(notes.thread))) return false;
+    for (const thread of all) {
+      const now = await this.see(t3, { thread, project: project.id });
+      if (!now || now.last) return false;
+    }
     file.add(notes, { undoing: true });
-    await t3.call("t3_project_delete", { projectId: project.id, force: true });
+    // Without force T3 Code itself refuses if there is a thread after all.
+    await t3.call("t3_project_delete", { projectId: project.id, force: all.length > 0 });
     return !await this.find(t3, made);
   }
 
@@ -584,9 +598,10 @@ class Runner {
   async tidy(t3, made) {
     const project = await this.find(t3, made);
     if (project) {
+      const own = { thread: made.thread, project: project.id };
+      const now = made.thread ? await this.see(t3, own) : null;
       const open = await t3.threads(project.id);
       for (const { threadId } of open) await this.archive(t3, threadId);
-      const now = made.thread && !open.length ? await this.see(t3, made) : null;
       if (open.length || (now && (!now.archived || (now.last && isOpen(now.last))))) return;
       await t3.call("t3_project_delete", { projectId: project.id, force: true });
     }

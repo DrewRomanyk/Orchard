@@ -4,6 +4,7 @@ import contextlib
 import datetime
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,9 @@ from pathlib import Path
 PLUGIN = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PLUGIN.parents[1] / "scripts"))
 from runner_rules import ANSWER, read  # noqa: E402
+
+
+TABLE = "orchestration_v2_projection_threads"
 
 
 class Refused(Exception):
@@ -53,6 +57,8 @@ class Fake:
             (self.folder / name).mkdir(parents=True)
         self.data.mkdir(mode=0o700)
         self.projects, self.threads, self.called, self.instead = [], [], [], {}
+        with contextlib.closing(sqlite3.connect(self.home / "userdata/statev2.sqlite")) as data:
+            data.execute(f"CREATE TABLE {TABLE} (thread_id PRIMARY KEY, project_id, deleted_at)")
         server = ThreadingHTTPServer(("127.0.0.1", 0), self.handler())
         threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
         case.addCleanup(server.server_close)
@@ -99,6 +105,22 @@ class Fake:
 
     def answer(self, tool, wanted):
         self.called.append((tool, wanted))
+        try:
+            return self.say(tool, wanted)
+        finally:
+            self.save()
+
+    def save(self):
+        """T3 Code also keeps the threads that its tools leave out, archived and deleted ones."""
+        file = self.home / "userdata/statev2.sqlite"
+        if not file.exists():
+            return  # A test took it away.
+        rows = [(one["threadId"], one["projectId"], one["deleted"]) for one in self.threads]
+        data = sqlite3.connect(file)
+        with contextlib.closing(data), data:
+            data.executemany(f"INSERT OR REPLACE INTO {TABLE} VALUES (?, ?, ?)", rows)
+
+    def say(self, tool, wanted):
         usual = lambda: getattr(self, tool, lambda **_: {})(**wanted)  # noqa: E731
         try:
             said, refused = self.instead[tool](wanted, usual) if tool in self.instead else usual(), False
@@ -135,7 +157,12 @@ class Fake:
         })
         return self.projects[-1]
 
-    def t3_project_delete(self, projectId, **_):  # noqa: N803
+    def t3_project_delete(self, projectId, force=False):  # noqa: N803
+        inside = [one for one in self.threads if one["projectId"] == projectId]
+        if inside and not force:
+            raise Refused("invalid_request", "The project is not empty.")
+        for one in inside:
+            one["deleted"] = "2026-01-01T00:00:00Z"
         self.projects = [one for one in self.projects if one["id"] != projectId]
         return {}
 
@@ -145,19 +172,20 @@ class Fake:
             {
                 "threadId": one["threadId"], "projectId": projectId,
                 "latestRunId": one["runs"][-1]["runId"] if one["runs"] else None,
-            } for one in self.threads if one["projectId"] == projectId and not one["archived"]
+            } for one in self.threads if one["projectId"] == projectId
+            and not one["archived"] and not one["deleted"]
         ], **page)
 
     def t3_thread_launch(self, projectId, **_):  # noqa: N803
         self.threads.append({
             "threadId": f"thread-{uuid.uuid4()}", "projectId": projectId, "archived": False,
-            "runs": [], "items": [], "more": {},
+            "deleted": None, "runs": [], "items": [], "more": {},
         })
         return {"threadId": self.threads[-1]["threadId"]}
 
     def thread(self, name):
         for one in self.threads:
-            if one["threadId"] == name:
+            if one["threadId"] == name and not one["deleted"]:
                 return one
         raise Refused("thread_not_found", "The thread was not found.")
 
@@ -179,8 +207,8 @@ class Fake:
             items = [item for item in one["items"] if item["position"] > afterPosition][:limit]
         return {
             "thread": {
-                "threadId": threadId, "archived": one["archived"], "pendingRequestCount": 0,
-                "pendingBackgroundTasks": [], **one["more"],
+                "threadId": threadId, "projectId": one["projectId"], "archived": one["archived"],
+                "pendingRequestCount": 0, "pendingBackgroundTasks": [], **one["more"],
             },
             "recentRuns": one["runs"][::-1][:runLimit],
             "items": items,

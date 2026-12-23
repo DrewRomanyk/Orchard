@@ -1,12 +1,11 @@
 // Turns what T3 Code shows of a thread into lines, wishes and ends of the contract.
-import { cut, isBlank, letters, LONGEST } from "./clean.mjs";
+import { cut, isBlank, letters, LONGEST, OPEN } from "./clean.mjs";
 import { hash } from "./notes.mjs";
 
 export const MOST_READ = 20000;
 const MOST_LINES = 200, MOST_PARTS = MOST_READ / LONGEST + 1;
 // All that a run asks has to stay readable, and one answer has to fit into one line.
 const MOST_ASKED = 20000;
-const OPEN = ["preparing", "queued", "starting", "running", "waiting"];
 
 const json = (text) => {
   try {
