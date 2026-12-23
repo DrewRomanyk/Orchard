@@ -3,17 +3,17 @@ import type { Account, SetBudget } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Title, Wait } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
-import { useChange, useRead } from "../ui/use.ts";
+import { useChange } from "../ui/use.ts";
 import { budgetWord } from "../ui/words.ts";
 import { terms } from "./facts.ts";
-import { Limit } from "./Limit.tsx";
+import { Limit, useAccounts } from "./Limit.tsx";
 
 export function AccountsPage() {
   return (
     <div className="page">
       <Title name="Accounts">Accounts</Title>
       <p className="lede">Agents run with tools you already signed in to. Orchard never reads their passwords or keys.</p>
-      <Wait of={useRead(paths.read.accounts)} what="accounts">
+      <Wait of={useAccounts()} what="accounts">
         {(accounts) => accounts.length
           ? <ul className="plain rows">{accounts.map((a) => <Row key={a.id} account={a} />)}</ul>
           : <p>No agent tool was found on this computer. Install one, sign in to it, then restart Orchard.</p>}

@@ -500,6 +500,19 @@ test("a start on an account at its usage limit is there under its own name, and 
   expect(orchard.sent()[0]).toMatchObject({ path: "/api/phases/t-logs-build/start", body: { accountId: "acc-codex", generation: 0 } });
 });
 
+test("a limit that ends by the clock goes away by itself", async ({ page, orchard }) => {
+  const [codex] = orchard.mock.world.accounts;
+  const before = { ...codex! };
+  limited(codex!);
+  codex!.limit!.until = new Date(Date.now() + 2500).toISOString();
+  await orchard.open("accounts");
+  await expect(page.getByText("Codex is at its usage limit")).toBeVisible();
+  // As in the Host, nothing is said about it. It only answers differently from then on.
+  delete codex!.limit;
+  Object.assign(codex!, before);
+  await expect(page.getByText("Codex is at its usage limit")).toHaveCount(0);
+});
+
 test("nothing can be tried on an account that is off for another reason", async ({ page, orchard }) => {
   const [codex] = orchard.mock.world.accounts;
   Object.assign(codex!, { available: false, why: "Signed out." });
@@ -511,17 +524,22 @@ test("nothing can be tried on an account that is off for another reason", async 
 });
 
 test("a Lead at its usage limit can be asked anyway, chosen, and is no missing tool", async ({ page, orchard }) => {
-  const claude = orchard.mock.world.accounts[1]!;
-  limited(claude);
+  const [codex, claude] = orchard.mock.world.accounts;
+  limited(claude!);
+  limited(codex!);
   await orchard.open("tasks/t-council");
   await expect(page.getByText("Claude Code is at its usage limit, probably until")).not.toContainText("guess");
-  await page.getByRole("button", { name: "Try anyway" }).click();
+  await page.getByRole("button", { name: "Try anyway with Claude Code" }).click();
   await expect(page.getByText("The Lead is looking at it").first()).toBeAttached();
   expect(orchard.sent()[0]).toMatchObject({ body: { accountId: "acc-claude" } });
 
   await page.goto(`${orchard.url}#/projects/prj-pack`);
   await page.getByRole("button", { name: "Change the Lead" }).click();
-  await expect(page.getByRole("radio", { name: /Claude Code/ })).toBeEnabled();
+  await page.getByRole("radio", { name: /Codex/ }).check();
+  await expect(page.getByText("Codex is at its usage limit, probably until")).toBeVisible();
+  await page.getByRole("button", { name: "Save this Lead" }).click();
+  await expect.poll(() => orchard.sent().length).toBe(2);
+  expect(orchard.sent()[1]).toMatchObject({ path: "/api/projects/prj-pack/lead", body: { accountId: "acc-codex" } });
   await page.goto(`${orchard.url}#/accounts`);
   await expect(page.getByText("Claude Code is at its usage limit, probably until")).toBeVisible();
   await audit(page);

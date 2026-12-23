@@ -8,7 +8,7 @@ import { focusOn, useChange, useRead } from "../ui/use.ts";
 import { accountName, count, runWord } from "../ui/words.ts";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { Files } from "./Files.tsx";
-import { Limit } from "./Limit.tsx";
+import { Limit, useAccounts } from "./Limit.tsx";
 import { Log } from "./Log.tsx";
 import { href } from "../ui/route.ts";
 
@@ -19,7 +19,7 @@ const STATUS: Record<Lead["status"], string> = {
 };
 
 export function LeadArea({ project }: { project: Project }) {
-  const accounts = useRead(paths.read.accounts).value;
+  const accounts = useAccounts().value;
   const [editing, setEditing] = useState(false);
   const lead = project.lead;
   return (
