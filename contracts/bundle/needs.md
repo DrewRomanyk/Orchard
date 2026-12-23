@@ -4,7 +4,7 @@ For somebody who wants to use Orchard with private tools and does not know this 
 
 **What Orchard is.** A program on your own computer, with a page in the browser. You describe a task, approve its design, and an agent such as Claude Code or Codex works on it in a private copy of your repository. Orchard keeps the designs, questions, checks and evidence. It never lets an agent approve or accept anything.
 
-**What this is about.** You keep one private folder, a *bundle*, in a repository of your own. Orchard stays unchanged, and both are updated separately. **This is a proposal. None of the parts in the first table can be used from a bundle yet.**
+**What this is about.** You keep one private folder, a *bundle*, in a repository of your own. Orchard stays unchanged, and both are updated separately. **This is a proposal, and Orchard loads no bundle yet.** Only a pack can be used from a private folder today, with `orchard serve --packs <folder>`.
 
 | Part | What it does | Example |
 |---|---|---|
@@ -39,10 +39,10 @@ The formats are in the [contract](README.md) and the reasons in [decision 010](.
 | 10 | Change something else outside: close a ticket, write a comment, start a deployment | Not covered. You do it in the tool, through the link. | | |
 | 11 | Hear at once when something changes outside | Not covered. Orchard asks again from time to time. | | |
 | 12 | Start work by itself when something happens outside | Not covered on purpose. A person starts it, except for the cases in [decision 003](../../docs/decisions/003-dispatch.md#who-can-start-work-automatically). | | |
-| 13 | A way of working with phases of our own | Workflow in a pack | | |
+| 13 | A way of working with phases of our own | Workflow in a pack. Works today. | | |
 | 14 | Give an agent the facts of a ticket | Planned: a phase names the kinds it uses, and you allow it once. Until then the facts go into the design by hand. | | |
 | 15 | Begin a step only when something outside reached a stage | Not covered for kinds of your own | | |
-| 16 | Skills that teach agents our own methods | Skill in a pack, one text file each | | |
+| 16 | Skills that teach agents our own methods | Skill in a pack, one text file each. Works today. | | |
 | 17 | Skills with scripts or templates beside the text | Not covered. An agent gets only the text. | | |
 | 18 | Give agents our own tools while they work, such as an MCP server | Not covered by a bundle. It depends on the runner and your own setup of the agent tool. | | |
 | 19 | Check every change by a rule of our own | A check command in the project's settings works today. An extension in a bundle later. | | |
