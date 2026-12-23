@@ -1,8 +1,10 @@
+use std::mem::discriminant;
+
 use serde::{Deserialize, Serialize};
 
 use super::{
     requests::{Pays, Reach},
-    words::{Count, Few, Format1, Id, Name, Why, Words, known, unlike},
+    words::{Count, Few, Format1, Id, Name, Set, Why, Words},
 };
 use crate::adapter::LineKind;
 
@@ -20,8 +22,25 @@ pub enum Answer {
     Answer(Settled),
 }
 
+impl End {
+    /// The end, or the reason for it, is not known.
+    pub(super) fn is_vague(&self) -> bool {
+        matches!(self, Self::Unknown | Self::Failed(Failed::Unknown { .. }))
+    }
+
+    /// Whether both can be the same end. What is unknown can become known.
+    pub(super) fn fits(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Unknown, _) | (_, Self::Unknown) => true,
+            (Self::Failed(one), Self::Failed(two)) => {
+                self.is_vague() || other.is_vague() || discriminant(one) == discriminant(two)
+            }
+            _ => discriminant(self) == discriminant(other),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Description {
     pub format: Format1,
     pub name: Id,
@@ -30,13 +49,11 @@ pub struct Description {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Account {
     /// Stands for who is signed in, who pays and where the data goes. Another one of these is
     /// another account.
     pub id: Id,
     pub name: Id,
-    #[serde(deserialize_with = "known")]
     pub version: Option<Id>,
     pub pays: Pays,
     pub reach: Reach,
@@ -45,14 +62,13 @@ pub struct Account {
     pub ready: Ready,
     pub can: Can,
     /// The optional calls that it takes, also those that Orchard does not know.
-    #[serde(deserialize_with = "unlike")]
-    pub calls: Few<Name, 0, 50>,
+    pub calls: Set<Name, 0, 50>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "is", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "is", rename_all = "snake_case")]
 pub enum Ready {
-    Yes {},
+    Yes,
     No { why: Why },
     Unknown { why: Why },
 }
@@ -66,7 +82,7 @@ pub enum Ability {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct Can {
     /// Give Orchard's tools to this run's agent and to nobody else. Without it nothing starts.
     pub own_tools: Ability,
@@ -80,23 +96,23 @@ pub struct Can {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "is", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "is", rename_all = "snake_case")]
 pub enum Prepared {
-    Prepared {},
+    Prepared,
     Refused { why: Why },
     Unknown { why: Why },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "is", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "is", rename_all = "snake_case")]
 pub enum Started {
-    Started {},
+    Started,
     Refused { why: Why },
     Unknown { why: Why },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "is", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "is", rename_all = "snake_case")]
 pub enum Looked {
     Seen(Box<Seen>),
     /// The runner has no picture now. This says nothing about the agent.
@@ -106,10 +122,8 @@ pub enum Looked {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Seen {
     /// The product's own name for the conversation.
-    #[serde(deserialize_with = "known")]
     pub thread: Option<Id>,
     pub state: State,
     pub facts: Facts,
@@ -123,29 +137,26 @@ pub struct Seen {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "is", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "is", rename_all = "snake_case")]
 pub enum State {
-    Prepared {},
+    Prepared,
     Working {
-        #[serde(deserialize_with = "known")]
         turn: Option<Id>,
     },
     /// It goes on only after a person or a Lead did something.
     Waiting {
-        #[serde(deserialize_with = "known")]
         turn: Option<Id>,
         on: Few<Wish, 1, 50>,
     },
     /// This turn ended. Something of it can still run.
     Over {
-        #[serde(deserialize_with = "known")]
         turn: Option<Id>,
         end: End,
     },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "for", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "for", rename_all = "snake_case")]
 pub enum Wish {
     /// Only the owner decides it. A runner that cannot tell the two apart says this.
     Permission {
@@ -155,82 +166,35 @@ pub enum Wish {
     Question(Question),
 }
 
-/// Asked by the product itself. A Lead may answer it.
+/// Asked by the product itself. A Lead may answer it. Without options it has to be `free`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "Asked")]
 pub struct Question {
     pub id: Id,
     pub text: Words,
-    pub options: Few<Words, 0, 20>,
+    pub options: Set<Words, 0, 20>,
     /// It also takes own words.
     pub free: bool,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Asked {
-    id: Id,
-    text: Words,
-    #[serde(deserialize_with = "unlike")]
-    options: Few<Words, 0, 20>,
-    free: bool,
-}
-
-impl TryFrom<Asked> for Question {
-    type Error = &'static str;
-
-    fn try_from(asked: Asked) -> Result<Self, Self::Error> {
-        let Asked {
-            id,
-            text,
-            options,
-            free,
-        } = asked;
-        if options.is_empty() && !free {
-            return Err("Nobody could answer this question");
-        }
-        Ok(Self {
-            id,
-            text,
-            options,
-            free,
-        })
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "is", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "is", rename_all = "snake_case")]
 pub enum End {
     /// The agent stopped talking. It never means that the work is done.
-    Completed {},
-    Interrupted {},
-    Unknown {},
+    Completed,
+    Interrupted,
+    Unknown,
     Failed(Failed),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "because", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "because", rename_all = "snake_case")]
 pub enum Failed {
-    UsageLimit {
-        detail: Why,
-        #[serde(deserialize_with = "known")]
-        resets: Option<Resets>,
-    },
-    SignedOut {
-        detail: Why,
-    },
-    PermissionDenied {
-        detail: Why,
-    },
-    Refusal {
-        detail: Why,
-    },
-    Connection {
-        detail: Why,
-    },
-    Unknown {
-        detail: Why,
-    },
+    UsageLimit { detail: Why, resets: Option<Resets> },
+    SignedOut { detail: Why },
+    PermissionDenied { detail: Why },
+    Refusal { detail: Why },
+    Connection { detail: Why },
+    Unknown { detail: Why },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -244,32 +208,23 @@ pub enum Resets {
 
 /// What the runner knows now. None is unknown, and zero is a claim.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Facts {
     /// The one that answered, not the one that was asked for. The same holds for `effort`.
-    #[serde(deserialize_with = "known")]
     pub model: Option<Id>,
-    #[serde(deserialize_with = "known")]
     pub effort: Option<Id>,
-    #[serde(deserialize_with = "known")]
     pub tokens: Option<Count>,
-    #[serde(deserialize_with = "known")]
     pub context: Option<Context>,
-    #[serde(deserialize_with = "known")]
     pub agents: Option<Count>,
-    #[serde(deserialize_with = "known")]
     pub commands: Option<Count>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Context {
     pub used: Count,
     pub size: Count,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Line {
     pub kind: LineKind,
     pub text: Words,
@@ -289,10 +244,10 @@ pub enum Missing {
 
 /// What is left after a stop.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "left", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "left", rename_all = "snake_case")]
 pub enum Left {
     /// Nothing is running, waiting or on its way, and nothing can ever start again.
-    Nothing {},
+    Nothing,
     Something {
         why: Why,
     },
@@ -316,11 +271,11 @@ pub enum Because {
 
 /// What became of a hint, a decision or an answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "is", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "is", rename_all = "snake_case")]
 pub enum Settled {
-    Taken {},
+    Taken,
     /// That is over or was another one, and nothing happened.
-    Outdated {},
+    Outdated,
     Unknown {
         why: Why,
     },

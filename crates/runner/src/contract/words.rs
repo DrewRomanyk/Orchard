@@ -2,7 +2,7 @@
 
 use std::{ops::Deref, path::Path};
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 /// A text that can only be made if it fits.
 macro_rules! word {
@@ -53,14 +53,19 @@ fn control(c: char) -> bool {
     c < ' '
 }
 
+/// Nobody can see it. The schemas name the same ones, because languages differ about them.
+fn blank(c: char) -> bool {
+    c <= ' ' || c == '\u{feff}' || c.is_whitespace()
+}
+
 fn says_something(text: &str, most: usize) -> bool {
-    at_most(text, most) && !text.trim().is_empty()
+    at_most(text, most) && !text.chars().all(blank)
 }
 
 word!(
     /// One line without spaces around it.
     Id,
-    |text| says_something(text, 200) && text.trim() == text && !text.contains(control)
+    |text| says_something(text, 200) && !text.starts_with(blank) && !text.ends_with(blank) && !text.contains(control)
 );
 
 word!(
@@ -217,26 +222,28 @@ impl<T, const LEAST: usize, const MOST: usize> Deref for Few<T, LEAST, MOST> {
     }
 }
 
-/// For a list in which nothing may be twice.
-pub(super) fn unlike<'de, D, T, const LEAST: usize, const MOST: usize>(
-    from: D,
-) -> Result<Few<T, LEAST, MOST>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de> + PartialEq,
-{
-    let all = Few::<T, LEAST, MOST>::deserialize(from)?;
-    if (1..all.len()).any(|n| all[..n].contains(&all[n])) {
-        return Err(serde::de::Error::custom("Something is in the list twice"));
+/// The same, and nothing is in it twice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "Vec<T>")]
+#[serde(bound(deserialize = "T: Deserialize<'de> + PartialEq"))]
+pub struct Set<T, const LEAST: usize, const MOST: usize>(Few<T, LEAST, MOST>);
+
+impl<T: PartialEq, const LEAST: usize, const MOST: usize> TryFrom<Vec<T>> for Set<T, LEAST, MOST> {
+    type Error = String;
+
+    fn try_from(all: Vec<T>) -> Result<Self, String> {
+        let few = Few::try_from(all)?;
+        if (1..few.len()).any(|n| few[..n].contains(&few[n])) {
+            return Err("Something is in the list twice".into());
+        }
+        Ok(Self(few))
     }
-    Ok(all)
 }
 
-/// `null` means unknown, and the key has to be there.
-pub(super) fn known<'de, D, T>(from: D) -> Result<Option<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Option::deserialize(from)
+impl<T, const LEAST: usize, const MOST: usize> Deref for Set<T, LEAST, MOST> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        &self.0
+    }
 }

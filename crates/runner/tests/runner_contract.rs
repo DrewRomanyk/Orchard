@@ -1,50 +1,68 @@
 //! Rust reads the same lines as every other language, and refuses the same ones.
 
-use std::{collections::VecDeque, fs, path::Path, sync::Mutex};
+use std::{
+    collections::VecDeque,
+    fs,
+    path::{Path, PathBuf},
+    sync::Mutex,
+    thread,
+    time::{Duration, Instant},
+};
 
-use orchard_runner::{
-    Error, Result,
-    contract::{
-        Answer, Argument, Count, Decide, Description, Few, FullPath, Hint, Id, Left, Look, Looked,
-        Message, Name, Prepare, Prepared, Reply, Request, Run, RunId, Runner, Settled, Started,
-        Talk, Wait, Why, Words, ask,
-    },
+use orchard_runner::contract::{
+    Answer, Argument, Count, Decide, Description, EACH_ASKED, Few, FullPath, Hint, Id,
+    LONGEST_LINE, Left, Limit, Look, Looked, MOST_ASKED, Message, Moment, Name, NoAnswer, Prepare,
+    Prepared, Reply, Request, Run, RunId, Runner, Set, Settled, Started, Talk, Wait, Why, Words,
+    ask,
 };
 use serde_json::{Value, json};
 
-const EXAMPLES: [&str; 5] = [
-    "example.json",
-    "lost-contact.json",
-    "lost-start.json",
-    "missed-lines.json",
-    "permission-looks-idle.json",
-];
+fn folder() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/runner")
+}
+
+fn examples() -> Vec<String> {
+    let files = fs::read_dir(folder()).unwrap();
+    let names = files.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    let names: Vec<_> = names
+        .filter(|name| name.ends_with(".json"))
+        .filter(|name| !name.contains("schema") && !name.contains("refused"))
+        .collect();
+    assert!(names.len() >= 7);
+    names
+}
 
 fn load(file: &str) -> Value {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/runner");
-    serde_json::from_slice(&fs::read(folder.join(file)).unwrap()).unwrap()
+    serde_json::from_slice(&fs::read(folder().join(file)).unwrap()).unwrap()
+}
+
+fn read_request(line: &Value) -> Result<Request, NoAnswer> {
+    Request::read(line.to_string().as_bytes())
+}
+
+fn read_answer(line: &Value) -> Result<Answer, NoAnswer> {
+    Answer::read(line.to_string().as_bytes())
 }
 
 fn request(line: &Value) -> Request {
-    let read: Request = serde_json::from_value(line.clone()).unwrap();
-    assert_eq!(serde_json::to_value(&read).unwrap(), *line);
-    read
+    read_request(line).unwrap()
 }
 
 fn answer(line: &Value) -> Answer {
-    let read: Answer = serde_json::from_value(line.clone()).unwrap();
-    assert_eq!(serde_json::to_value(&read).unwrap(), *line);
-    read
+    read_answer(line).unwrap()
 }
 
-/// Each request with its answer. One whose answer was lost is left out.
+/// Sends the request when everything before was heard.
+fn say(talk: &mut Talk, (asked, told): &(Value, Value)) -> Result<(), NoAnswer> {
+    talk.exchange(talk.now(), &request(asked), &answer(told))
+}
+
+/// Each request with its answer, from a file in which no calls overlap.
 fn exchanges(file: &str) -> Vec<(Value, Value)> {
-    let example = load(file);
     let mut asked = None;
     let mut all = vec![];
-    for step in example["steps"].as_array().unwrap() {
+    for step in load(file)["steps"].as_array().unwrap() {
         if let Some(line) = step.get("orchard") {
-            request(line);
             asked = Some(line.clone());
         } else if let Some(line) = step.get("runner") {
             all.push((asked.take().unwrap(), line.clone()));
@@ -66,22 +84,31 @@ fn said(call: &Value, changes: &Value) -> (Value, Value) {
     (asked, told)
 }
 
+fn is_contradiction(told: Result<(), NoAnswer>) -> bool {
+    matches!(told, Err(NoAnswer::Contradiction(_)))
+}
+
 #[test]
-fn every_example_fits_and_is_written_again_as_it_was() {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/runner");
-    let mut files: Vec<_> = fs::read_dir(folder)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .filter(|name| name.ends_with(".json"))
-        .filter(|name| !name.contains("schema") && !name.contains("refused"))
-        .collect();
-    files.sort();
-    assert_eq!(files, EXAMPLES);
-    for file in EXAMPLES {
+fn every_example_fits() {
+    for file in examples() {
+        // Calls can overlap, so each request keeps the moment at which it was sent.
+        let mut asked: Vec<(Request, Moment)> = vec![];
         let mut talk = Talk::default();
-        for (asked, told) in exchanges(file) {
-            talk.exchange(&request(&asked), &answer(&told)).unwrap();
+        for step in load(&file)["steps"].as_array().unwrap() {
+            if let Some(line) = step.get("orchard") {
+                asked.push((request(line), talk.now()));
+            } else if let Some(line) = step.get("runner") {
+                let same = |(asked, _): &(Request, _)| {
+                    serde_json::to_value(asked).unwrap()["call"] == line["call"]
+                };
+                let (request, sent) = asked.remove(asked.iter().position(same).unwrap());
+                let told = talk.exchange(sent, &request, &answer(line));
+                assert_eq!(told, Ok(()), "{file}: {line}");
+            } else if step.get("lost").is_some() {
+                asked.pop().unwrap();
+            }
         }
+        assert!(asked.is_empty(), "{file}");
     }
 }
 
@@ -94,85 +121,159 @@ fn a_changed_line_is_refused() {
             "answer"
         };
         let (asked, told) = said(&case[side], &json!({ side: case["change"] }));
-        let asked = serde_json::from_value::<Request>(asked);
-        let told = serde_json::from_value::<Answer>(told);
-        let only_a_rule = case.get("rule").is_some();
-        assert_eq!(
-            asked.is_ok() && told.is_ok(),
-            only_a_rule,
+        let (asked, told) = (read_request(&asked), read_answer(&told));
+        if case.get("rule").is_some() {
+            assert!(asked.is_ok() && told.is_ok(), "{}", case["why"]);
+        }
+        if let (Ok(asked), Ok(told)) = (asked, told) {
+            let refused = Talk::default().exchange(Moment::default(), &asked, &told);
+            assert!(is_contradiction(refused), "{}", case["why"]);
+        }
+    }
+}
+
+#[test]
+fn a_line_that_languages_read_differently_is_refused() {
+    for case in load("refused-lines.json").as_array().unwrap() {
+        let read = match (case["request"].as_str(), case["answer"].as_str()) {
+            (Some(line), None) => Request::read(line.as_bytes()).err(),
+            (None, Some(line)) => Answer::read(line.as_bytes()).err(),
+            _ => panic!("It is one of the two"),
+        };
+        assert!(
+            matches!(read, Some(NoAnswer::Unreadable(_))),
             "{}",
             case["why"]
         );
-        if let (Ok(asked), Ok(told)) = (asked, told) {
-            let refused = Talk::default().exchange(&asked, &told);
-            assert!(matches!(refused, Err(Error::Refused(_))), "{}", case["why"]);
-        }
     }
+}
+
+#[test]
+fn a_newer_format_is_named_before_anything_new_in_it() {
+    let line = json!({"call": "describe", "format": 2, "colour": "green"});
+    let Err(NoAnswer::Unreadable(why)) = read_answer(&line) else {
+        panic!("It was read");
+    };
+    assert_eq!(why, "It speaks format 2, and Orchard only format 1");
+}
+
+#[test]
+fn a_line_has_a_longest_length() {
+    let mut line = json!({"call": "stop", "left": "nothing"})
+        .to_string()
+        .into_bytes();
+    line.resize(LONGEST_LINE, b' ');
+    assert!(Answer::read(&line).is_ok());
+    line.push(b' ');
+    assert!(Answer::read(&line).is_err());
 }
 
 #[test]
 fn a_line_that_does_not_fit_what_was_said_is_refused_and_changes_nothing() {
     for story in load("refused-stories.json").as_array().unwrap() {
         let steps = story["steps"].as_array().unwrap();
+        let mut lines: Vec<_> = steps.iter().map(|step| said(&step["call"], step)).collect();
+        let last = lines.pop().unwrap();
         let mut talk = Talk::default();
-        let lines = steps.iter().map(|step| {
-            let (asked, told) = said(&step["call"], step);
-            (request(&asked), answer(&told))
-        });
-        let mut lines: Vec<_> = lines.collect();
-        let (asked, told) = lines.pop().unwrap();
-        for (asked, told) in &lines {
-            talk.exchange(asked, told).unwrap();
+        for line in &lines {
+            say(&mut talk, line).unwrap();
         }
         let before = format!("{talk:?}");
-        let refused = talk.exchange(&asked, &told);
-        assert!(
-            matches!(refused, Err(Error::Refused(_))),
-            "{}",
-            story["why"]
-        );
+        assert!(is_contradiction(say(&mut talk, &last)), "{}", story["why"]);
         assert_eq!(format!("{talk:?}"), before, "{}", story["why"]);
+    }
+}
+
+/// The same stories again, but the last request was sent before the first answer was heard.
+/// What only contradicts something that Orchard did not know yet is no fault.
+#[test]
+fn an_answer_to_an_older_request_has_to_fit_only_what_was_known_then() {
+    for story in load("refused-stories.json").as_array().unwrap() {
+        let steps = story["steps"].as_array().unwrap();
+        let mut lines: Vec<_> = steps.iter().map(|step| said(&step["call"], step)).collect();
+        let (asked, told) = lines.pop().unwrap();
+        let mut talk = Talk::default();
+        let sent = talk.now();
+        for line in &lines {
+            say(&mut talk, line).unwrap();
+        }
+        let told = talk.exchange(sent, &request(&asked), &answer(&told));
+        assert!(told.is_ok() || is_contradiction(told.clone()));
+        assert_eq!(told.is_ok(), story["older"] == "fits", "{}", story["why"]);
     }
 }
 
 #[test]
 fn an_answer_belongs_to_its_call() {
-    let (look, _) = said(&json!("look"), &Value::Null);
-    let (describe, _) = said(&json!("describe"), &Value::Null);
     let (_, stopped) = said(&json!("stop"), &Value::Null);
-    for asked in [look, describe] {
-        let refused = Talk::default().exchange(&request(&asked), &answer(&stopped));
-        assert!(refused.is_err());
+    for call in ["look", "describe"] {
+        let (asked, _) = said(&json!(call), &Value::Null);
+        assert!(is_contradiction(say(
+            &mut Talk::default(),
+            &(asked, stopped.clone())
+        )));
     }
 }
 
 #[test]
-fn runs_do_not_mix() {
+fn runs_do_not_mix_and_a_settled_one_is_forgotten() {
     let mut talk = Talk::default();
+    let empty = format!("{:?}", talk).len();
     for run in ["a-run-of-its-own-1", "a-run-of-its-own-2"] {
         for call in ["prepare", "go", "look"] {
-            let change = json!({"request": {"run": run}, "answer": {}});
-            let (asked, told) = said(&json!(call), &change);
-            talk.exchange(&request(&asked), &answer(&told)).unwrap();
+            let line = said(&json!(call), &json!({"request": {"run": run}}));
+            say(&mut talk, &line).unwrap();
         }
+    }
+    for run in ["a-run-of-its-own-1", "a-run-of-its-own-2"] {
+        talk.forget(&RunId::try_from(run.to_owned()).unwrap());
+    }
+    assert_eq!(format!("{talk:?}").len(), empty);
+}
+
+fn asks(number: usize, size: usize) -> (Value, Value) {
+    let on = json!([{"id": format!("{number:03}"), "for": "question", "free": false,
+        "text": "x".repeat(size / 2), "options": ["x".repeat(size - size / 2)]}]);
+    let state = json!({"is": "waiting", "turn": null, "on": on});
+    said(
+        &json!("look"),
+        &json!({"answer": {"state": state, "lines": []}}),
+    )
+}
+
+#[test]
+fn what_one_run_asks_is_not_endless() {
+    let each = 3 + EACH_ASKED + 4000;
+    let rest = MOST_ASKED % each - 3 - EACH_ASKED;
+    for (more, fits) in [(0, true), (1, false)] {
+        let mut talk = Talk::default();
+        for number in 0..MOST_ASKED / each {
+            say(&mut talk, &asks(number, 4000)).unwrap();
+        }
+        // The same one again costs nothing, and an old ID stays used.
+        say(&mut talk, &asks(0, 4000)).unwrap();
+        assert!(is_contradiction(say(&mut talk, &asks(0, 3999))));
+        assert_eq!(say(&mut talk, &asks(999, rest + more)).is_ok(), fits);
     }
 }
 
 #[test]
-fn a_name_can_become_known_later() {
+fn accounts_are_not_endless() {
     let mut talk = Talk::default();
-    let working = |turn: Value, thread: Value| {
-        let state = json!({"is": "working", "turn": turn});
-        let change = json!({"answer": {"state": state, "thread": thread}});
-        let (asked, told) = said(&json!("look"), &change);
-        (request(&asked), answer(&told))
+    let account = said(&json!("describe"), &Value::Null).1["accounts"][0].clone();
+    let describe = |number: usize| {
+        let mut account = account.clone();
+        account["id"] = json!(format!("account-{number}"));
+        said(
+            &json!("describe"),
+            &json!({"answer": {"accounts": [account]}}),
+        )
     };
-    for name in [json!(null), json!("one"), json!(null)] {
-        let (asked, told) = working(name.clone(), name);
-        talk.exchange(&asked, &told).unwrap();
+    for number in 0..1000 {
+        say(&mut talk, &describe(number)).unwrap();
     }
-    let (asked, told) = working(json!("two"), json!(null));
-    assert!(talk.exchange(&asked, &told).is_err());
+    say(&mut talk, &describe(0)).unwrap();
+    assert!(is_contradiction(say(&mut talk, &describe(1000))));
 }
 
 fn text<T: TryFrom<String>>(text: &str) -> bool {
@@ -189,7 +290,7 @@ fn each_limit_holds_on_both_sides() {
     assert!(text::<Message>(&tree(20_000)) && !text::<Message>(&tree(20_001)));
     assert!(text::<Argument>(&tree(4000)) && !text::<Argument>(&tree(4001)));
     assert!(text::<Argument>("") && !text::<Words>(" \n"));
-    for not in ["", " a", "a ", "a\nb", "a\u{1}"] {
+    for not in ["", " a", "a ", "a\nb", "a\u{1}", "a\u{feff}", "\u{85}a"] {
         assert!(!text::<Id>(not), "{not:?}");
     }
     let letters = |count| "a".repeat(count);
@@ -220,54 +321,139 @@ fn a_path_is_not_within_one_that_only_starts_alike() {
 }
 
 #[test]
-fn what_is_twice_in_a_list_is_refused() {
-    let tools = said(&json!("prepare"), &Value::Null).0["place"].clone();
-    let mut place = tools;
-    place["tools"]["names"] = json!(["get_brief", "get_brief"]);
-    let mut account = said(&json!("describe"), &Value::Null).1["accounts"][0].clone();
-    account["calls"] = json!(["hint", "hint"]);
-    let question = |options: Value| {
-        let on = json!([{"id": "1", "for": "question", "text": "Which?", "options": options,
-            "free": true}]);
-        json!({"answer": {"state": {"is": "waiting", "turn": null, "on": on}}})
-    };
-    let (asked, _) = said(&json!("prepare"), &json!({"request": {"place": place}}));
-    assert!(serde_json::from_value::<Request>(asked).is_err());
-    let twice = [
-        said(
-            &json!("describe"),
-            &json!({"answer": {"accounts": [account]}}),
-        ),
-        said(&json!("look"), &question(json!(["One", "One"]))),
-    ];
-    for (_, told) in twice {
-        assert!(serde_json::from_value::<Answer>(told).is_err());
+fn nothing_is_twice_in_a_set() {
+    assert!(Set::<_, 0, 3>::try_from(vec![1, 2, 3]).is_ok());
+    assert!(Set::<_, 0, 3>::try_from(vec![1, 2, 1]).is_err());
+    assert!(Set::<_, 0, 3>::try_from(vec![1, 2, 3, 4]).is_err());
+}
+
+/// Every line of every example, and whether it is a request.
+fn lines() -> Vec<(bool, Value)> {
+    let mut all = vec![];
+    for file in examples() {
+        for step in load(&file)["steps"].as_array().unwrap() {
+            for (key, asked) in [("orchard", true), ("runner", false)] {
+                all.extend(step.get(key).map(|line| (asked, line.clone())));
+            }
+        }
     }
-    let (_, told) = said(&json!("look"), &question(json!(["One", "Two"])));
-    answer(&told);
+    all
+}
+
+/// The way to each object in this value.
+fn objects(value: &Value, way: String, all: &mut Vec<String>) {
+    if value.is_object() {
+        all.push(way.clone());
+    }
+    for (key, inside) in value.as_object().into_iter().flatten() {
+        objects(inside, format!("{way}/{key}"), all);
+    }
+    for (number, inside) in value.as_array().into_iter().flatten().enumerate() {
+        objects(inside, format!("{way}/{number}"), all);
+    }
 }
 
 #[test]
-fn every_key_has_to_be_there() {
-    for (asked, told) in exchanges("example.json") {
-        request(&asked);
-        answer(&told);
-        for key in asked.as_object().unwrap().keys() {
-            let mut line = asked.clone();
-            line.as_object_mut().unwrap().remove(key);
-            assert!(
-                serde_json::from_value::<Request>(line).is_err(),
-                "{key} of {asked}"
-            );
+fn every_key_at_every_depth_is_there_once_and_nothing_else() {
+    let mark = "a-place-for-text";
+    for (is_request, line) in lines() {
+        let refused = |text: &str, what: &str| {
+            let read = if is_request {
+                Request::read(text.as_bytes()).err()
+            } else {
+                Answer::read(text.as_bytes()).err()
+            };
+            assert!(read.is_some(), "{what} in {text}");
+        };
+        let mut ways = vec![];
+        objects(&line, String::new(), &mut ways);
+        for way in ways {
+            let object = line.pointer(&way).unwrap().as_object().unwrap().clone();
+            let change = |object: Value| {
+                let mut changed = line.clone();
+                *changed.pointer_mut(&way).unwrap() = object;
+                changed.to_string()
+            };
+            for (key, value) in &object {
+                let mut fewer = object.clone();
+                fewer.remove(key);
+                refused(&change(json!(fewer)), &format!("{key} is missing"));
+                let again = format!("{},{}:{value}", value, json!(key));
+                let mut marked = object.clone();
+                marked[key] = json!(mark);
+                let twice = change(json!(marked)).replace(&json!(mark).to_string(), &again);
+                refused(&twice, &format!("{key} is there twice"));
+            }
+            let mut more = object.clone();
+            more.insert("extra".into(), json!(1));
+            refused(&change(json!(more)), "One key too many");
+            let values: Vec<_> = object.values().collect();
+            refused(&change(json!(values)), "A list in place of an object");
         }
-        for key in told.as_object().unwrap().keys() {
-            let mut line = told.clone();
-            line.as_object_mut().unwrap().remove(key);
-            assert!(
-                serde_json::from_value::<Answer>(line).is_err(),
-                "{key} of {told}"
-            );
-        }
+    }
+}
+
+/// The limits of the lists come from the schemas, so the two cannot drift apart.
+#[test]
+fn every_list_ends_where_its_schema_says() {
+    let schemas = [load("request.schema.json"), load("answer.schema.json")];
+    let tried = [
+        (0, "local/properties/readable", "prepare", "/place/readable"),
+        (
+            0,
+            "local/properties/tools/properties/args",
+            "prepare",
+            "/place/tools/args",
+        ),
+        (1, "describe/properties/accounts", "describe", "/accounts"),
+        (
+            1,
+            "account/properties/calls",
+            "describe",
+            "/accounts/0/calls",
+        ),
+        (1, "seen/properties/lines", "look", "/lines"),
+        (1, "state/oneOf/2/properties/on", "look", "/state/on"),
+        (
+            1,
+            "question/properties/options",
+            "look",
+            "/state/on/0/options",
+        ),
+    ];
+    for (side, place, call, way) in tried {
+        let list = schemas[side].pointer(&format!("/$defs/{place}")).unwrap();
+        let most = usize::try_from(list["maxItems"].as_u64().unwrap()).unwrap();
+        let question = json!({"id": "1", "for": "question", "text": "Which?", "options": [],
+            "free": true});
+        let state = json!({"is": "waiting", "turn": null, "on": [question]});
+        let change = if way.starts_with("/state") {
+            json!({"answer": {"state": state}})
+        } else {
+            Value::Null
+        };
+        let lines = said(&json!(call), &change);
+        let read = |length: usize| {
+            let mut line = [&lines.0, &lines.1][side].clone();
+            let list = line.pointer_mut(way).unwrap();
+            let one = list.get(0).cloned();
+            let all = (0..length).map(|number| match way.rsplit('/').next().unwrap() {
+                "readable" => json!(format!("/{number}")),
+                "calls" => json!("a".repeat(number + 1)),
+                "options" | "args" => json!(number.to_string()),
+                _ => one.clone().unwrap(),
+            });
+            *list = all.collect();
+            let line = line.to_string();
+            if side == 0 {
+                Request::read(line.as_bytes()).is_ok()
+            } else {
+                Answer::read(line.as_bytes()).is_ok()
+            }
+        };
+        assert!(read(most) && !read(most + 1), "{way}");
+        let least = list["minItems"].as_u64().unwrap_or(0);
+        assert_eq!(read(0), least == 0, "{way}");
     }
 }
 
@@ -286,6 +472,28 @@ fn an_optional_call_that_nobody_knows_yet_is_no_error() {
     assert_eq!(calls, ["hint", "interrupt"]);
 }
 
+fn soon() -> Limit {
+    Limit::new(Duration::from_secs(60))
+}
+
+#[test]
+fn a_call_ends_when_its_time_is_up_or_nobody_wants_it() {
+    let start = Instant::now();
+    let short = Limit::new(Duration::from_millis(20));
+    assert!(!short.is_over());
+    assert!(!short.pause(Duration::from_secs(60)) && short.is_over());
+
+    let limit = soon();
+    assert!(limit.pause(Duration::from_millis(5)) && !limit.is_over());
+    let waits = limit.clone();
+    let call = thread::spawn(move || waits.pause(Duration::from_secs(30)));
+    thread::sleep(Duration::from_millis(20));
+    limit.give_up();
+    assert!(!call.join().unwrap() && limit.is_over());
+    assert!(!limit.pause(Duration::from_secs(30)));
+    assert!(start.elapsed() < Duration::from_secs(20), "It waited on");
+}
+
 /// A runner that says what the example says, to show that the trait can carry all of it.
 struct Script(Mutex<VecDeque<Answer>>);
 
@@ -297,17 +505,17 @@ impl Script {
 
 macro_rules! scripted {
     ($($method:ident, $ask:ty, $call:ident, $told:ty;)*) => {
-        $(fn $method(&self, _: &$ask) -> $told {
+        $(fn $method(&self, _: &$ask, _: &Limit) -> Result<$told, NoAnswer> {
             let Answer::$call(told) = self.next() else {
                 panic!("Another call was next");
             };
-            told
+            Ok(told)
         })*
     };
 }
 
 impl Runner for Script {
-    fn describe(&self) -> Result<Description> {
+    fn describe(&self, _: &Limit) -> Result<Description, NoAnswer> {
         let Answer::Describe(told) = self.next() else {
             panic!("Another call was next");
         };
@@ -331,30 +539,45 @@ fn the_trait_carries_every_call() {
     let answers = lines.iter().map(|(_, told)| answer(told)).collect();
     let script = Script(Mutex::new(answers));
     for (asked, told) in &lines {
-        assert_eq!(ask(&script, &request(asked)).unwrap(), answer(told));
+        assert_eq!(
+            ask(&script, &request(asked), &soon()).unwrap(),
+            answer(told)
+        );
     }
 }
 
-/// It has only what every runner needs.
+/// It has only what every runner needs, and its product never answers.
 struct Plain;
 
+fn nobody_answers<T>(limit: &Limit) -> Result<T, NoAnswer> {
+    while limit.pause(Duration::from_secs(60)) {}
+    Err(NoAnswer::TimeUp)
+}
+
 impl Runner for Plain {
-    fn describe(&self) -> Result<Description> {
-        Err(Error::Failed("Nobody is signed in".into()))
+    fn describe(&self, limit: &Limit) -> Result<Description, NoAnswer> {
+        nobody_answers(limit)
     }
-    fn prepare(&self, _: &Prepare) -> Prepared {
-        Prepared::Prepared {}
+    fn prepare(&self, _: &Prepare, limit: &Limit) -> Result<Prepared, NoAnswer> {
+        nobody_answers(limit)
     }
-    fn go(&self, _: &Run) -> Started {
-        Started::Started {}
+    fn go(&self, _: &Run, limit: &Limit) -> Result<Started, NoAnswer> {
+        nobody_answers(limit)
     }
-    fn look(&self, _: &Look) -> Looked {
-        Looked::Unseen {
-            why: Why::try_from("Not now".to_owned()).unwrap(),
-        }
+    fn look(&self, _: &Look, limit: &Limit) -> Result<Looked, NoAnswer> {
+        nobody_answers(limit)
     }
-    fn stop(&self, _: &Run) -> Left {
-        Left::Nothing {}
+    fn stop(&self, _: &Run, limit: &Limit) -> Result<Left, NoAnswer> {
+        nobody_answers(limit)
+    }
+}
+
+#[test]
+fn a_call_that_ran_out_of_time_is_not_an_honest_unknown() {
+    for call in ["describe", "prepare", "go", "look", "stop"] {
+        let (asked, _) = said(&json!(call), &Value::Null);
+        let limit = Limit::new(Duration::from_millis(5));
+        assert_eq!(ask(&Plain, &request(&asked), &limit), Err(NoAnswer::TimeUp));
     }
 }
 
@@ -362,11 +585,10 @@ impl Runner for Plain {
 fn an_optional_call_that_a_runner_does_not_have_does_nothing() {
     for call in ["hint", "decide", "answer"] {
         let (asked, _) = said(&json!(call), &Value::Null);
-        let told = ask(&Plain, &request(&asked)).unwrap();
+        let told = ask(&Plain, &request(&asked), &soon()).unwrap();
         assert_eq!(
             serde_json::to_value(told).unwrap(),
             json!({"call": call, "is": "outdated"})
         );
     }
-    assert!(ask(&Plain, &Request::Describe {}).is_err());
 }

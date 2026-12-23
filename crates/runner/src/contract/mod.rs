@@ -2,59 +2,76 @@
 //! Nothing uses it yet. See decision 008 for the steps.
 
 mod answers;
+mod limit;
+mod lines;
 mod requests;
 mod rules;
 mod words;
 
 pub use answers::*;
+pub use limit::Limit;
+pub use lines::LONGEST_LINE;
 pub use requests::*;
-pub use rules::Talk;
+pub use rules::{EACH_ASKED, MOST_ASKED, Moment, Talk};
 pub use words::*;
 
-use crate::error::Result;
+/// Why a call brought no answer. The runner is at fault or too slow, so the Host shows it as that.
+/// It says nothing about the run. An honest runner that does not know something answers so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoAnswer {
+    /// The limit ran out, or the call was given up.
+    TimeUp,
+    /// The runner's program could not start, or it ended without an answer.
+    Died(String),
+    /// A line that is wrong by itself.
+    Unreadable(String),
+    /// A line that does not fit what was said before.
+    Contradiction(&'static str),
+}
 
-/// Something that starts agents. Each method is one call of the contract.
+/// Something that starts agents. Each method is one call of the contract. It blocks, so an
+/// asynchronous Host calls it on a thread for that, and gives the limit up when it leaves.
 ///
 /// **One call at a time owns a run.** Reading the notes in `files`, deciding, writing them and
 /// acting belong together, across all processes. A call that cannot get hold of the run within a
-/// moment says that it does not know. One that was given up must not change anything afterwards.
+/// moment says that it does not know. A `look` owns the run only while it reads and never while
+/// it waits for news, so that a `stop` gets through.
 ///
-/// What goes wrong is part of each answer, so only `describe` can fail. A runner that does not
-/// know what happened says so and never guesses.
+/// **When the limit is over, the call ends** with [`NoAnswer::TimeUp`]. Before that it ends every
+/// process that works for it, or that process keeps the run. Nothing of it acts afterwards.
 pub trait Runner: Send + Sync {
-    /// An error means that no account is ready now.
-    fn describe(&self) -> Result<Description>;
+    fn describe(&self, limit: &Limit) -> Result<Description, NoAnswer>;
     /// Starts no agent. Each demand is met or refused.
-    fn prepare(&self, ask: &Prepare) -> Prepared;
+    fn prepare(&self, ask: &Prepare, limit: &Limit) -> Result<Prepared, NoAnswer>;
     /// Starts the agent. The first call for a run wins, whoever asks again.
-    fn go(&self, ask: &Run) -> Started;
-    fn look(&self, ask: &Look) -> Looked;
+    fn go(&self, ask: &Run, limit: &Limit) -> Result<Started, NoAnswer>;
+    fn look(&self, ask: &Look, limit: &Limit) -> Result<Looked, NoAnswer>;
     /// Closes the run for good.
-    fn stop(&self, ask: &Run) -> Left;
+    fn stop(&self, ask: &Run, limit: &Limit) -> Result<Left, NoAnswer>;
 
     /// This one and the next two are optional. Orchard calls them only for an account that lists
     /// them. `Outdated` says that nothing happened.
-    fn hint(&self, _: &Hint) -> Settled {
-        Settled::Outdated {}
+    fn hint(&self, _: &Hint, _: &Limit) -> Result<Settled, NoAnswer> {
+        Ok(Settled::Outdated)
     }
-    fn decide(&self, _: &Decide) -> Settled {
-        Settled::Outdated {}
+    fn decide(&self, _: &Decide, _: &Limit) -> Result<Settled, NoAnswer> {
+        Ok(Settled::Outdated)
     }
-    fn answer(&self, _: &Reply) -> Settled {
-        Settled::Outdated {}
+    fn answer(&self, _: &Reply, _: &Limit) -> Result<Settled, NoAnswer> {
+        Ok(Settled::Outdated)
     }
 }
 
 /// Gives a request to the runner in this process. A separate program does the same with one line.
-pub fn ask(runner: &dyn Runner, request: &Request) -> Result<Answer> {
+pub fn ask(runner: &dyn Runner, request: &Request, limit: &Limit) -> Result<Answer, NoAnswer> {
     Ok(match request {
-        Request::Describe {} => Answer::Describe(runner.describe()?),
-        Request::Prepare(ask) => Answer::Prepare(runner.prepare(ask)),
-        Request::Go(ask) => Answer::Go(runner.go(ask)),
-        Request::Look(ask) => Answer::Look(runner.look(ask)),
-        Request::Stop(ask) => Answer::Stop(runner.stop(ask)),
-        Request::Hint(ask) => Answer::Hint(runner.hint(ask)),
-        Request::Decide(ask) => Answer::Decide(runner.decide(ask)),
-        Request::Answer(ask) => Answer::Answer(runner.answer(ask)),
+        Request::Describe => Answer::Describe(runner.describe(limit)?),
+        Request::Prepare(ask) => Answer::Prepare(runner.prepare(ask, limit)?),
+        Request::Go(ask) => Answer::Go(runner.go(ask, limit)?),
+        Request::Look(ask) => Answer::Look(runner.look(ask, limit)?),
+        Request::Stop(ask) => Answer::Stop(runner.stop(ask, limit)?),
+        Request::Hint(ask) => Answer::Hint(runner.hint(ask, limit)?),
+        Request::Decide(ask) => Answer::Decide(runner.decide(ask, limit)?),
+        Request::Answer(ask) => Answer::Answer(runner.answer(ask, limit)?),
     })
 }
