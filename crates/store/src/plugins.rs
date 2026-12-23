@@ -276,11 +276,14 @@ impl Store {
     /// there are lines and it stays: the next call would bring them again.
     ///
     /// Lines that look like Orchard's own get the plugin's name here, so that nobody forgets it.
+    /// `gap` is really Orchard's own and stands before them. Afterwards nobody would hear again
+    /// that something is missing there.
     pub async fn log_from_plugin(
         &self,
         worker: &Worker,
         after: Option<&str>,
         next: &str,
+        gap: Option<&str>,
         lines: &[(LogKind, &str)],
     ) -> Result<bool> {
         if !lines.is_empty() && after == Some(next) {
@@ -307,7 +310,9 @@ impl Store {
             _ => (kind, Cow::Borrowed(text)),
         });
         let named: Vec<_> = named.collect();
-        let lines: Vec<_> = named.iter().map(|(kind, text)| (*kind, &**text)).collect();
+        let gap = gap.map(|gap| (LogKind::Problem, gap)).into_iter();
+        let named = named.iter().map(|(kind, text)| (*kind, &**text));
+        let lines: Vec<_> = gap.chain(named).collect();
         add_lines(&mut tx, worker, &lines).await?;
         tx.commit().await?;
         Ok(true)

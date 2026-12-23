@@ -12,7 +12,7 @@ use std::{
 use orchard_runner::{
     contract::{
         Answer, Ask, Because, Bridge, FullPath, Id, Left, Limit, Look, Looked, Missing, NoAnswer,
-        Request, Run, Runner, Strict,
+        Request, Run, Runner, State, Strict,
     },
     plain,
 };
@@ -164,15 +164,33 @@ impl Reasons {
 /// What is known of a run's last lines.
 struct Tail {
     after: Option<String>,
+    /// The worst that the log says already.
     gap: Missing,
     stored: usize,
+    /// There is more than that.
+    is_full: bool,
+}
+
+impl Tail {
+    /// What the log has to say about lines that are missing here, once for each kind.
+    fn is_news(&mut self, missing: Missing) -> Option<&'static str> {
+        let news = match (self.gap, missing) {
+            (Missing::Nothing | Missing::Lines, Missing::Sent) => {
+                "The plugin lost lines about something that this agent sent out."
+            }
+            (Missing::Nothing, Missing::Lines) => "The plugin lost some lines of this run.",
+            _ => return None,
+        };
+        self.gap = missing;
+        Some(news)
+    }
 }
 
 pub(super) fn fault_in_words(fault: &NoAnswer) -> String {
     match fault {
         NoAnswer::TimeUp => "It took too long.".into(),
         NoAnswer::Died(why) => said(why),
-        NoAnswer::Unreadable(why) => format!("Orchard cannot read what it said: {}", said(why)),
+        NoAnswer::Unreadable(why) => format!("Orchard cannot read its answer. {}", said(why)),
         NoAnswer::Contradiction(why) => {
             format!("It said something that does not fit: {}", said(why))
         }
@@ -216,6 +234,7 @@ impl Orchard {
             after: run.after.clone(),
             gap: Missing::Nothing,
             stored: 0,
+            is_full: false,
         };
         let mut reasons = Reasons::default();
         let mut pause = FIRST_PAUSE;
@@ -270,7 +289,7 @@ impl Orchard {
     ) -> Reply<bool> {
         let end = Instant::now() + LAST_LINES;
         let mut whole = false;
-        while !whole && Instant::now() < end && tail.stored < MOST_LAST_LINES {
+        while !whole && !tail.is_full && Instant::now() < end {
             let Some(plugin) = self.plugins.get(plugin) else {
                 break;
             };
@@ -292,15 +311,25 @@ impl Orchard {
                     continue;
                 }
             };
+            // Whatever it said before, and also if another plugin has taken its place since.
+            if matches!(seen.state, State::Working { .. } | State::Waiting { .. }) {
+                return Ok(false);
+            }
             let lines = seen.lines.iter();
             let lines: Vec<_> = lines
                 .map(|line| (log_kind(line.kind), plain(line.text.as_bytes(), 4000)))
                 .collect();
             let lines: Vec<_> = lines.iter().map(|(kind, text)| (*kind, &**text)).collect();
+            let size = lines.iter().map(|(_, text)| text.len()).sum::<usize>();
+            if tail.stored + size > MOST_LAST_LINES {
+                tail.is_full = true;
+                break;
+            }
+            let gap = tail.is_news(seen.missing);
             let place = tail.after.as_deref();
             let stored = self
                 .store
-                .log_from_plugin(worker, place, &seen.next, &lines)
+                .log_from_plugin(worker, place, &seen.next, gap, &lines)
                 .await?;
             if !stored {
                 return Err(Refusal::new(
@@ -309,31 +338,20 @@ impl Orchard {
                 ));
             }
             self.changed();
-            tail.stored += lines.iter().map(|(_, text)| text.len()).sum::<usize>();
+            tail.stored += size;
             tail.after = Some(seen.next.to_string());
-            if tail.gap != Missing::Sent && seen.missing != Missing::Nothing {
-                tail.gap = seen.missing;
-            }
             // The plugin keeps some lines until it is asked for what comes after them.
             whole = seen.last && lines.is_empty();
         }
-        let gap = match tail.gap {
-            Missing::Sent => {
-                Some("The plugin lost lines about something that this agent sent out.")
-            }
-            Missing::Lines => Some("The plugin lost some lines of this run."),
-            Missing::Nothing => None,
-        };
         let rest = match whole {
             true => None,
-            false if tail.stored >= MOST_LAST_LINES => {
+            false if tail.is_full => {
                 Some("This run left more lines than Orchard stores. The last ones are missing.")
             }
             false => Some("The last lines of this run may be missing."),
         };
-        let lines = gap.into_iter().chain(rest);
-        let lines: Vec<_> = lines.map(|line| (LogKind::Problem, line)).collect();
-        self.write_down(worker, &lines).await;
+        let rest = rest.map(|line| (LogKind::Problem, line));
+        self.write_down(worker, rest.as_slice()).await;
         Ok(true)
     }
 
