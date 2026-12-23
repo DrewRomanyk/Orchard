@@ -9,6 +9,7 @@ use sqlx::{Result, Row, SqliteConnection};
 
 use crate::{
     Store,
+    board::{New, settle},
     checks::{CheckState, required_checks},
     commands::{Refusal, Tap, Tapped},
     events::HostEvent,
@@ -228,7 +229,9 @@ impl Store {
         .bind(decide.result)
         .execute(&mut *tx)
         .await?;
-        if !accepted {
+        if accepted {
+            settle(&mut tx, space, found.task(), New::default()).await?;
+        } else {
             tell_note(&mut tx, tap, &found.phase, facts.publication, note).await?;
         }
         tap.record(&mut tx, &what, decide.result, Some(&facts.project))
@@ -374,9 +377,9 @@ impl Store {
         let facts = &found.facts;
         tell_note(&mut tx, tap, &found.phase, facts.publication, note).await?;
         if found.publication < facts.publication {
-            let task = facts.task.as_deref().expect("a result belongs to a task");
-            tell_design(&mut tx, space, task, &found.phase).await?;
+            tell_design(&mut tx, space, found.task(), &found.phase).await?;
         }
+        settle(&mut tx, space, found.task(), New::default()).await?;
         tap.record(&mut tx, &what, result, Some(&facts.project))
             .await?;
         tx.commit().await?;
@@ -492,6 +495,11 @@ struct Proposal {
 }
 
 impl Proposal {
+    fn task(&self) -> &str {
+        let task = self.facts.task.as_deref();
+        task.expect("a result belongs to a task")
+    }
+
     async fn read(tx: &mut SqliteConnection, space: &str, result: &str) -> Result<Option<Self>> {
         let row = sqlx::query(
             "SELECT phase, files, publication, superseded=0 AND decision IS NULL AS open,

@@ -1,6 +1,6 @@
 //! The rules answer every case that the contracts list.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
@@ -122,6 +122,7 @@ fn word(word: &Value) -> Word<'_> {
         flag: word["flag"].as_str(),
         at: word["at"].as_i64().unwrap(),
         fresh: word["fresh"].as_bool().unwrap_or(true),
+        old: false,
     }
 }
 
@@ -226,6 +227,8 @@ fn the_news_say_what_is_freed_and_what_waits_again() {
             .map(|id| (id.clone(), case["announced"][id].as_str().map(point)))
             .collect();
         let mut done: BTreeMap<_, _> = tasks.keys().map(|id| (id.clone(), None)).collect();
+        // Words that nobody read since the flag of their task last changed.
+        let mut old = BTreeSet::new();
         let listed = |field: &str, id: &str| {
             let list = case[field].as_array();
             list.is_some_and(|list| list.iter().any(|one| one == id))
@@ -239,10 +242,24 @@ fn the_news_say_what_is_freed_and_what_waits_again() {
             let changed = |field: &str| event[field].as_object().cloned().unwrap_or_default();
             tasks.extend(changed("tasks"));
             words.extend(changed("words"));
-            let words: BTreeMap<_, Vec<_>> = words
-                .iter()
-                .map(|(id, said)| (id, said.as_array().unwrap().iter().map(word).collect()))
-                .collect();
+            let mut heard: BTreeMap<_, Vec<_>> = BTreeMap::new();
+            for (id, said) in &words {
+                for said in said.as_array().unwrap() {
+                    let key = (
+                        id.clone(),
+                        format!("{} {} {}", said["by"], said["point"], said["flag"]),
+                    );
+                    let word = word(said);
+                    if word.fresh {
+                        old.remove(&key);
+                    } else if before[id]["flag"] != tasks[id]["flag"] {
+                        old.insert(key.clone());
+                    }
+                    let old = old.contains(&key);
+                    heard.entry(id).or_default().push(Word { old, ..word });
+                }
+            }
+            let words = heard;
             let find = |id: &String| {
                 let words = words.get(id).map_or(&[][..], |words| &words[..]);
                 let Some(task) = tasks.get(id) else {
@@ -286,6 +303,15 @@ fn the_news_say_what_is_freed_and_what_waits_again() {
             for (id, since) in &mut done {
                 let now = find(id).unwrap();
                 *since = now.done(*since, i64::try_from(number).unwrap());
+                for (name, expected) in event["reads"][id].as_object().into_iter().flatten() {
+                    let expected = reading(expected.as_str().unwrap());
+                    assert_eq!(
+                        now.reads(point(name)),
+                        expected,
+                        "{} {number}: {name}",
+                        case["name"]
+                    );
+                }
                 if let Some(expected) = event["stage"][id].as_str() {
                     let is = now.stage(since.is_some());
                     assert_eq!(is, stage(expected), "{name}: {number}");

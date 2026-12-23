@@ -1,0 +1,361 @@
+//! One SQLite file with a project, and the taps, workers and sources that a journey needs. Each task
+//! has the same three phases. Everything around the store is a stand-in.
+
+use std::{
+    future::{Future, poll_fn},
+    path::PathBuf,
+    pin::pin,
+    sync::atomic::{AtomicU64, Ordering},
+    task::Poll,
+};
+
+use orchard_core::{
+    AccountKind, Budget, RoutePolicy,
+    phase::Status,
+    point::{NotTheirs, Point, Source},
+    wait::Step,
+};
+use orchard_store::{
+    Approve, Decide, Finished, Handed, Impossible, NewPhase, NewProject, NewTask, NewWait, Order,
+    Plan, PlanView, Reach, Report, Saving, Says, Shown, Store, Taken, Tap, Tapped, Undoes, Verdict,
+};
+use sqlx::Result;
+
+pub const PHASES: [&str; 3] = ["Implement", "Verify", "Review"];
+pub const FLAGS: Source<'static> = Source::Connector("flags");
+
+static TAPS: AtomicU64 = AtomicU64::new(0);
+
+pub fn tap() -> Tap<'static> {
+    named(TAPS.fetch_add(1, Ordering::Relaxed).to_string().leak())
+}
+
+pub fn named(request: &str) -> Tap<'_> {
+    Tap {
+        space: "home",
+        owner: "drew",
+        request,
+    }
+}
+
+#[track_caller]
+pub fn done<T: std::fmt::Debug>(tapped: Tapped<T>) -> T {
+    match tapped {
+        Tapped::Done(done) => done,
+        other => panic!("{other:?}"),
+    }
+}
+
+pub fn order() -> Order<'static> {
+    Order {
+        account: "codex",
+        publication: 1,
+        policy: RoutePolicy {
+            route: AccountKind::Codex.route(),
+            source_allowed: true,
+            provider_allowed: true,
+            data_allowed: true,
+            grant_active: true,
+            budget: Budget::NoLimit,
+            balanced: true,
+        },
+        reach: Reach::HostOnly,
+    }
+}
+
+pub fn on(other: &str) -> NewWait<'_> {
+    until(other, Point::Merged)
+}
+
+pub fn until(other: &str, until: Point) -> NewWait<'_> {
+    NewWait {
+        step: Step::Phase(1),
+        on: other,
+        until,
+        why: "It builds on that",
+    }
+}
+
+pub fn plan<'a>(version: i64, waits: &'a [NewWait<'a>]) -> Plan<'a> {
+    Plan {
+        version,
+        flag: None,
+        waits,
+    }
+}
+
+/// Drop the work after it has paused `pauses` times, as a crash would. `None` if it was cut short.
+pub async fn cut_short<T>(pauses: usize, work: impl Future<Output = T>) -> Option<T> {
+    let mut work = pin!(work);
+    let mut left = pauses;
+    poll_fn(|cx| match work.as_mut().poll(cx) {
+        Poll::Ready(value) => Poll::Ready(Some(value)),
+        Poll::Pending if left == 0 => Poll::Ready(None),
+        Poll::Pending => {
+            left -= 1;
+            Poll::Pending
+        }
+    })
+    .await
+}
+
+pub struct Desk {
+    pub store: Store,
+    pub raw: sqlx::SqlitePool,
+    pub project: String,
+    pub file: PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+impl Desk {
+    pub async fn open() -> Result<Self> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("orchard.db");
+        let store = Store::open(&file).await?;
+        let codex = AccountKind::Codex;
+        store.save_account("home", "codex", "Codex", codex).await?;
+        let budget = store.set_budget(tap(), "codex", Budget::NoLimit, Budget::NotSet);
+        done(budget.await?);
+        let project = new_project(&store).await?;
+        Ok(Self {
+            raw: sqlx::SqlitePool::connect(&format!("sqlite://{}", file.display())).await?,
+            store,
+            project,
+            file,
+            _dir: dir,
+        })
+    }
+
+    /// The Host ends and another one starts.
+    pub async fn restart(&mut self) -> Result<()> {
+        let next = Store::open(&self.file).await?;
+        next.forget_reads().await?;
+        std::mem::replace(&mut self.store, next).close().await;
+        Ok(())
+    }
+
+    pub async fn task(&self, title: &str) -> Result<String> {
+        let phase = |name| NewPhase {
+            name,
+            purpose: "",
+            proof: "",
+            read_only: false,
+            skills: &[],
+        };
+        let task = NewTask {
+            project: &self.project,
+            title,
+            outcome: "",
+            design: "",
+            workflow: "feature",
+            snapshot: "{}",
+            phases: &PHASES.map(phase),
+        };
+        Ok(done(self.store.create_task(tap(), task).await?))
+    }
+
+    pub async fn approve(&self, task: &str) -> Result<()> {
+        let shown = Approve {
+            revision: 1,
+            newest: 1,
+            publication: 0,
+            closes: &[],
+            stops: &[],
+            outdates: &[],
+        };
+        done(self.store.approve(tap(), task, shown).await?);
+        Ok(())
+    }
+
+    /// A task with an approved design.
+    pub async fn ready(&self, title: &str) -> Result<String> {
+        let task = self.task(title).await?;
+        self.approve(&task).await?;
+        Ok(task)
+    }
+
+    /// Its phases in order, each with its status, how many workers it had and its accepted result.
+    pub async fn phases(&self, task: &str) -> Result<Vec<(String, Status, i64, Option<String>)>> {
+        let view = self.store.task("home", task).await?.unwrap();
+        let phases = view.summary.phases.into_iter().map(|phase| {
+            let result = phase.result.filter(|_| phase.status == Status::Done);
+            let ran = phase.run.map_or(0, |run| run.generation);
+            (phase.id, phase.status, ran, result.map(|r| r.id))
+        });
+        Ok(phases.collect())
+    }
+
+    pub async fn start(&self, task: &str, position: usize) -> Result<Tapped<Handed>> {
+        let phases = self.phases(task).await?;
+        let (phase, _, ran, _) = &phases[position];
+        if *ran == 0 {
+            let start = self.store.start(tap(), phase, "base", &[], &[], order());
+            return start.await;
+        }
+        let view = self.store.task("home", task).await?.unwrap();
+        let view = &view.phases[position];
+        let waiting: Vec<_> = view.waiting.iter().map(|message| message.id).collect();
+        let shown = Shown {
+            generation: *ran,
+            base: "base",
+            save: view.save.as_ref().map_or(0, |save| save.number),
+            set_aside: None,
+            reviewed: false,
+            earlier: &[],
+            waiting: &waiting,
+        };
+        self.store.resume(tap(), phase, shown, order()).await
+    }
+
+    /// Run the phase and accept what it leaves. Gives the result.
+    pub async fn accept(&self, task: &str, position: usize) -> Result<String> {
+        let handed = done(self.start(task, position).await?);
+        self.finish(&handed).await
+    }
+
+    pub async fn finish(&self, handed: &Handed) -> Result<String> {
+        self.store.lease(&handed.worker, order().policy).await?;
+        let result = self.propose(handed).await?;
+        done(self.decide(&self.store, tap(), &result).await?);
+        Ok(result)
+    }
+
+    pub async fn propose(&self, handed: &Handed) -> Result<String> {
+        let saving = Saving {
+            after: handed.after,
+            files: "base",
+            note: "",
+            handled: &[],
+        };
+        let finished = self.store.finish(&handed.worker, saving, "", &[]).await?;
+        let Finished::Proposed(result) = finished else {
+            panic!("{finished:?}")
+        };
+        self.store.confirm_stopped(&handed.worker).await?;
+        Ok(result)
+    }
+
+    pub async fn decide(&self, store: &Store, tap: Tap<'_>, result: &str) -> Result<Tapped<()>> {
+        let decide = Decide {
+            result,
+            commit: "base",
+            publication: 1,
+            checks: &[],
+            verdict: Verdict::Accept {
+                despite_checks: false,
+            },
+            note: "",
+        };
+        store.decide(tap, decide).await
+    }
+
+    /// Accept every phase that is left. Gives the result of the last one.
+    pub async fn accept_all(&self, task: &str) -> Result<String> {
+        for (position, phase) in self.phases(task).await?.iter().enumerate() {
+            if phase.1 != Status::Done {
+                self.accept(task, position).await?;
+            }
+        }
+        Ok(self.result(task).await?.unwrap())
+    }
+
+    pub async fn result(&self, task: &str) -> Result<Option<String>> {
+        Ok(self.phases(task).await?.pop().unwrap().3)
+    }
+
+    /// Take back the result of the last phase.
+    pub async fn take_back(&self, task: &str) -> Result<()> {
+        let undoes = Undoes {
+            publication: 1,
+            ..Undoes::default()
+        };
+        let result = self.result(task).await?.unwrap();
+        let reopened = self.store.reopen(tap(), &result, undoes, "Again");
+        done(reopened.await?);
+        Ok(())
+    }
+
+    pub async fn plan(&self, task: &str) -> Result<PlanView> {
+        Ok(self.store.plans("home").await?.remove(task).unwrap())
+    }
+
+    /// The owner sets the whole plan on top of the one that is there.
+    pub async fn set(
+        &self,
+        task: &str,
+        flag: Option<&str>,
+        waits: &[NewWait<'_>],
+    ) -> Result<std::result::Result<Tapped<i64>, Impossible>> {
+        let version = self.plan(task).await?.version;
+        let plan = Plan {
+            version,
+            flag,
+            waits,
+        };
+        self.store.set_plan(tap(), task, plan).await
+    }
+
+    pub async fn merged(&self, task: &str, reached: bool) -> Result<Taken> {
+        let result = self.result(task).await?.unwrap();
+        self.store.report(repository(task, &result, reached)).await
+    }
+
+    pub async fn unreadable(&self, source: Source<'_>, task: Option<&str>) -> Result<()> {
+        let project = &self.project;
+        self.store.cannot_read("home", source, project, task).await
+    }
+
+    pub async fn say(
+        &self,
+        task: &str,
+        point: Point,
+        reached: bool,
+    ) -> Result<std::result::Result<Tapped<()>, NotTheirs>> {
+        let plan = self.plan(task).await?;
+        let result = self.result(task).await?;
+        let says = Says {
+            result: result.as_deref(),
+            flag: plan.flag.as_deref(),
+            newest: plan.words.iter().map(|word| word.at).max().unwrap_or(0),
+            point,
+            reached,
+            note: "I looked",
+        };
+        self.store.say(tap(), task, says).await
+    }
+
+    /// What was said since the last time that this was asked.
+    pub async fn news(&self, after: &mut i64) -> Result<Vec<String>> {
+        let news = self.store.news("home", *after).await?;
+        *after = news.last().map_or(*after, |last| last.seq);
+        Ok(news.into_iter().map(|news| news.says).collect())
+    }
+}
+
+pub async fn new_project(store: &Store) -> Result<String> {
+    let project = NewProject {
+        name: "Orchard",
+        repo: "/repo",
+        git: "/repo/.git",
+        base: "main",
+        checks: &[],
+    };
+    Ok(done(store.create_project(tap(), project).await?))
+}
+
+pub fn repository<'a>(task: &'a str, result: &'a str, reached: bool) -> Report<'a> {
+    Report {
+        space: "home",
+        task,
+        source: Source::Repository,
+        result,
+        flag: None,
+        points: if reached {
+            &[(Point::Merged, true)]
+        } else {
+            &[(Point::Merged, false)]
+        },
+        on_for: None,
+        proof: "main at c2 has c1",
+    }
+}

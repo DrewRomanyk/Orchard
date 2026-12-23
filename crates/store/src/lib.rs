@@ -1,4 +1,5 @@
 mod actions;
+mod board;
 mod checks;
 mod commands;
 mod comments;
@@ -13,9 +14,12 @@ mod runs;
 mod sessions;
 mod tasks;
 mod values;
+mod waits;
+mod words;
 mod workers;
 
 pub use actions::{Act, Outcome as ActionOutcome};
+pub use board::{NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState};
 pub use commands::{Refusal, Tap, Tapped};
 pub use comments::Who;
@@ -35,16 +39,22 @@ pub use runs::{Ending, LogKind, Process, SetAside};
 pub use sessions::Role;
 pub use sqlx::Error;
 pub use tasks::{Approve, NewPhase, NewTask, Published};
+pub use waits::{Impossible, NewWait, Plan, Planned};
+pub use words::{Report, Says, Taken};
 pub use workers::{Batch, Handed, Order, Progress, Reach, Replaced, Saving, Shown, Worker};
 
 use std::path::Path;
 
 use sqlx::{
-    Connection, Result, Sqlite, SqliteConnection, SqlitePool, Transaction,
+    Connection, Executor, Result, Sqlite, SqliteConnection, SqlitePool, Transaction,
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
 };
 
 pub struct Store(SqlitePool);
+
+/// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
+/// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`Store::upgrade`].
+const VERSION: i64 = 1;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -75,13 +85,41 @@ impl Store {
             .after_release(|conn, _| Box::pin(holds_no_lock(conn)))
             .connect_with(options)
             .await?;
-        sqlx::raw_sql(include_str!("schema.sql"))
-            .execute(&pool)
+        let store = Self(pool);
+        store.upgrade().await?;
+        Ok(store)
+    }
+
+    /// Bring data from an earlier version up to this one, as a whole or not at all. Data of this
+    /// version stays as it is. The error for a newer one is a [`Error::Configuration`] that says
+    /// what to do.
+    async fn upgrade(&self) -> Result<()> {
+        let mut tx = self.write().await?;
+        let version: i64 = sqlx::query_scalar("PRAGMA user_version")
+            .fetch_one(&mut *tx)
             .await?;
-        sqlx::raw_sql(include_str!("host.sql"))
-            .execute(&pool)
+        if version > VERSION {
+            let why = "A newer Orchard has used this data, and this one could damage it. Nothing \
+                       was changed. Start the newer Orchard instead.";
+            return Err(Error::Configuration(why.into()));
+        }
+        // Also for this version. One from before there were numbers can have used the data since.
+        tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
             .await?;
-        Ok(Self(pool))
+        tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
+        let number = format!("PRAGMA user_version = {VERSION}");
+        tx.execute(&*number).await?;
+        tx.commit().await
+    }
+
+    /// Nobody has looked since the last Host. What a source said counts again once it says it
+    /// again. Only for a Host that starts and has the data for itself, or it would take this away
+    /// from the one that runs.
+    pub async fn forget_reads(&self) -> Result<()> {
+        sqlx::query("UPDATE words SET fresh=0 WHERE fresh=1 AND source<>'owner'")
+            .execute(&self.0)
+            .await?;
+        Ok(())
     }
 
     pub async fn close(self) {
