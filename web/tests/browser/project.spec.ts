@@ -225,7 +225,9 @@ test("a task keeps its older checks until the owner takes the new ones, also bes
   await orchard.open("projects/prj-orchard/settings");
   await page.getByLabel("Command of check 2").fill("cargo test --workspace");
   await saving(page).click();
-  await page.getByRole("link", { name: "Refuse late saves from a stopped worker" }).last().click();
+  const list = page.getByRole("main").getByText(/keep older checks/);
+  await list.click();
+  await page.getByRole("main").getByRole("link", { name: "Refuse late saves from a stopped worker" }).click();
   const now = structuredClone(project(orchard).checks);
   const group = page.getByRole("group", { name: "Older checks" });
   await expect(group).toContainText("Of this taskRepository checks: mise exec -- node scripts/check.mjsRecovery journey: cargo test --locked --test recovery");
@@ -253,8 +255,8 @@ More.`, "Lead");
 
   // If the list changes under the tap, the owner reads it first.
   await page.goto(`${orchard.url}#/projects/prj-orchard/settings`);
-  const link = page.getByRole("link", { name: mock.world.projects[0]!.olderChecks![0]!.title }).last();
-  await link.click();
+  await list.click();
+  await page.getByRole("main").getByRole("link", { name: mock.world.projects[0]!.olderChecks![0]!.title }).click();
   await expect(group).toBeVisible();
   project(orchard).checks = [{ name: "Other", command: ["true"] }];
   mock.changed([], ["prj-orchard"]);

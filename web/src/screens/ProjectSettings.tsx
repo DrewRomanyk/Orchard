@@ -89,12 +89,13 @@ function Form({ project }: { project: Project }) {
           </div>
         )}
         {project.olderChecks && (
-          <div>
-            <p>{project.olderChecks.length === 1 ? "This task keeps" : "These tasks keep"} older checks, from the first approval. You can take these for each of them there:</p>
-            <ul className="pl-4.5">
+          <details>
+            <Summary>{project.olderChecks.length === 1 ? "One task keeps" : `${project.olderChecks.length} tasks keep`} older checks</Summary>
+            <p className="pl-5.5">A task has the checks from its first approval. To take the project’s present ones for a task, open it.</p>
+            <ul className="pt-1 pb-1 pl-10">
               {project.olderChecks.map((o) => <li key={o.taskId}><a className="text-primary" href={href(["tasks", o.taskId], { show: "checks" })}><Inert text={o.title} /></a></li>)}
             </ul>
-          </div>
+          </details>
         )}
         {now.checks.length === 0 && <p>None. Results will have no checks to back them up.</p>}
         <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-3">
