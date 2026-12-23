@@ -12,7 +12,7 @@
     "says": "extensions/another/extension.json is missing." },
   { "why": "a pack that is not named after the bundle", "file": "bundle.json", "rule": true, "change": { "name": "other-tools" },
     "says": "packs/example-tools-incidents/pack.json must be named 'other-tools' or start with 'other-tools-'." },
-  { "why": "a runner, for which there is no manifest yet", "file": "bundle.json", "rule": true, "change": { "runners": ["night-shift"] },
+  { "why": "a runner, which the Host cannot start yet", "file": "bundle.json", "rule": true, "change": { "runners": ["night-shift"] },
     "says": "bundle.json lists a runner, and this Orchard cannot attach runners yet." },
 
   { "why": "an icon of its own", "file": "kind", "change": { "icon": "./flame.svg" } },

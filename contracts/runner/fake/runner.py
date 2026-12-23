@@ -248,10 +248,12 @@ class Runner:
 
 
 def serve(runner):
-    for line in sys.stdin:
-        ask = json.loads(line)
-        print(json.dumps({"call": ask["call"], **runner.reply(ask)}), flush=True)
+    """One process for each call, so nothing stays in its head."""
+    ask = json.loads(sys.stdin.readline())
+    print(json.dumps({"call": ask["call"], **runner.reply(ask)}), flush=True)
 
 
 if __name__ == "__main__":
-    serve(Runner(Product(sys.argv[1], mortal=True)))
+    # The cases name the folder of the product. A plugin gets it as its manifest says.
+    folder = sys.argv[1] if sys.argv[1:] else os.environ["FAKE_PRODUCT"]
+    serve(Runner(Product(folder, mortal=True)))

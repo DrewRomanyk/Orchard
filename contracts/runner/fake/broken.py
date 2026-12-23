@@ -1,5 +1,7 @@
 """Runners that each break one rule, to show that a case notices: `broken.py NAME FOLDER`."""
+import atexit
 import json
+import os
 import sys
 import time
 from contextlib import nullcontext
@@ -219,6 +221,29 @@ class Shares_the_tools(Runner):
 class Hangs(Runner):
     def look(self, ask):
         time.sleep(60)
+
+
+class Keeps_its_notes_in_its_head(Runner):
+    def note(self, ask, notes):
+        self.kept = notes
+
+    def notes(self, ask):
+        try:
+            return self.kept
+        except AttributeError:
+            raise Unfit("It never heard of this run.") from None
+
+
+class Says_more_than_its_answer(Runner):
+    def reply(self, ask):
+        print("There is an update.")
+        return super().reply(ask)
+
+
+class Fails_after_its_answer(Runner):
+    def reply(self, ask):
+        atexit.register(os._exit, 1)
+        return super().reply(ask)
 
 
 class Says_all_the_right_words(Runner):

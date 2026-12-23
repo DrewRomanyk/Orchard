@@ -1,5 +1,8 @@
 //! Rust reads the same lines as every other language, and refuses the same ones.
 
+#[path = "runner_contract/bridge.rs"]
+mod bridge;
+
 use std::{
     collections::VecDeque,
     fs,
