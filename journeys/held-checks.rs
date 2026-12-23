@@ -153,7 +153,8 @@ fn a_check_leaves_nothing_to_the_next_one() {
     }
 }
 
-/// The Host and both halves of the leash end by force, so only the next Host can clean up.
+/// The Host and both halves of the leash end by force. On a Mac only the next Host can clean up.
+/// On Linux the kernel ends the check with its leash.
 #[test]
 fn a_restarted_host_ends_an_old_check_before_a_new_one_starts() {
     let name = unique("survivor");
@@ -174,7 +175,11 @@ fn a_restarted_host_ends_an_old_check_before_a_new_one_starts() {
     kill(&format!("-{leash}"));
     host.signal("-KILL");
     host.died();
-    assert_eq!(escaped(&name), old, "it was not away");
+    if cfg!(target_os = "linux") {
+        wait_for("it ends with its leash", || escaped(&name).is_empty());
+    } else {
+        assert_eq!(escaped(&name), old, "it was not away");
+    }
 
     let host = Orchard::start(&story.place);
     assert!(!escaped(&name).contains(&old[0]), "it outlived the restart");
