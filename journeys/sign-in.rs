@@ -1145,7 +1145,7 @@ async fn the_program_shows_links_only_where_it_may_and_keeps_no_code() {
     let mut stderr = BufReader::new(quiet.child.stderr.take().unwrap()).lines();
     let why = timeout(Duration::from_secs(5), stderr.next_line()).await;
     let why = why.expect("it does not explain itself").unwrap().unwrap();
-    assert!(why.contains("--print-link"), "{why}");
+    assert!(why.contains("' link --data '"), "{why}");
     quiet
         .child
         .stdin
@@ -1156,6 +1156,50 @@ async fn the_program_shows_links_only_where_it_may_and_keeps_no_code() {
         .unwrap();
     let more = timeout(Duration::from_millis(500), quiet.lines.next_line()).await;
     assert!(more.is_err(), "{more:?}");
+}
+
+/// As for a service, which has no terminal.
+#[tokio::test]
+async fn another_terminal_gets_a_link_to_the_orchard_that_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("orchard");
+    let link = |more: &[&str]| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_orchard"));
+        command.args(["link", "--data"]).arg(&data).args(more);
+        let ended = command.env("PATH", "/usr/bin:/bin").output().unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        let (out, errors) = (text(ended.stdout), text(ended.stderr));
+        assert_eq!(ended.status.success(), errors.is_empty(), "{errors}");
+        let code = out
+            .split_once("/#code=")
+            .map(|(_, rest)| rest[..32].to_owned());
+        code.ok_or(errors)
+    };
+    let why = link(&["--print-link"]).unwrap_err();
+    assert!(why.contains("No Orchard runs with"), "{why}");
+
+    let mut serve = Serve::start(&data, &[]);
+    let line = serve.line_with("Orchard runs at").await;
+    let port = line.rsplit_once(':').unwrap().1.parse().unwrap();
+    serve.line_with("It keeps its data in").await;
+    let mut stderr = BufReader::new(serve.child.stderr.take().unwrap()).lines();
+    stderr.next_line().await.unwrap();
+
+    let why = link(&[]).unwrap_err();
+    assert!(why.contains("not a terminal"), "{why}");
+    let first = link(&["--print-link"]).unwrap();
+    let second = link(&["--print-link"]).unwrap();
+    assert_eq!(sign_in_at(port, &first).await, 401);
+    assert_eq!(sign_in_at(port, &second).await, 200);
+    assert_eq!(sign_in_at(port, &second).await, 401);
+
+    // Nothing of it comes out of the Host itself.
+    serve.child.kill().await.unwrap();
+    while let Some(line) = serve.lines.next_line().await.unwrap() {
+        assert!(!line.contains("code="), "{line}");
+    }
+    let why = link(&["--print-link"]).unwrap_err();
+    assert!(why.contains("No Orchard runs with"), "{why}");
 }
 
 #[test]

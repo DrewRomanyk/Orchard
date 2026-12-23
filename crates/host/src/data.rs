@@ -8,7 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::HostKey;
+use crate::{Door, HostKey, link};
+pub(crate) use private::{open_file, replace};
 
 /// A program that a Host was just starting when it died is still a copy of it for a moment, and
 /// holds the lock too. That is not another Orchard.
@@ -88,6 +89,13 @@ impl DataFolder {
         Ok(key)
     }
 
+    /// Lets links in from other terminals of the same person. See [`crate::link`].
+    pub fn accept_links(&self, door: &Door, port: u16) -> io::Result<()> {
+        let private = self.path.join("private");
+        door.also_accept(private.clone());
+        link::announce(&private, port)
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -105,7 +113,7 @@ fn outside_repositories(path: &Path) -> io::Result<()> {
     }
 }
 
-fn refused(why: String) -> io::Error {
+pub(crate) fn refused(why: String) -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, why)
 }
 

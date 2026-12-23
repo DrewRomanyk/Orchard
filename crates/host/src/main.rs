@@ -10,6 +10,7 @@ use std::{
 use orchard_host::{
     Door, Files, Host, Limits, RunFile, Settings, bridge,
     data::DataFolder,
+    link,
     orchard::{Demo, Options, Orchard},
     own_name,
     types::Refusal,
@@ -32,6 +33,10 @@ Usage:
       --bundle       uses this private bundle. Can be repeated. None of its programs run yet.
       --print-link   shows the link even if the output is not a terminal
 
+  orchard link [--data <folder>] [--print-link]
+      Show a new link to sign in to the Orchard that already runs, for example as a service.
+      Only for the person who runs it.
+
   orchard check-bundle <folder>
       Say whether a private bundle fits this Orchard. Changes and starts nothing.
 
@@ -49,14 +54,17 @@ fn main() -> ExitCode {
     let mut args = env::args().skip(1).peekable();
     let command = args.next();
     // Only for the commands that people type. The others pass on what follows as it is.
-    let help = matches!(command.as_deref(), Some("serve" | "check-bundle" | "mcp"))
-        && args.peek().is_some_and(|word| asks_for_help(word));
+    let help = matches!(
+        command.as_deref(),
+        Some("serve" | "link" | "check-bundle" | "mcp")
+    ) && args.peek().is_some_and(|word| asks_for_help(word));
     let outcome = match command.as_deref() {
         _ if help => {
             println!("{USAGE}");
             Ok(())
         }
         Some("serve") => Serve::from_args(args).and_then(serve),
+        Some("link") => another_link(args),
         Some("check-bundle") => check_bundle(args),
         Some("mcp") => mcp(args),
         // Orchard starts these itself.
@@ -88,6 +96,8 @@ fn main() -> ExitCode {
 enum Stop {
     Usage(String),
     Failed(String),
+    /// About a link alone. Orchard itself may run.
+    NoLink(String),
     /// About a bundle alone. Orchard itself can run.
     Misfit(String),
 }
@@ -97,6 +107,7 @@ impl fmt::Display for Stop {
         match self {
             Self::Usage(why) => write!(f, "{why}\n\n{USAGE}"),
             Self::Failed(why) => write!(f, "Orchard cannot run. {why}"),
+            Self::NoLink(why) => write!(f, "There is no link. {why}"),
             Self::Misfit(why) => write!(f, "The bundle does not fit. {why}"),
         }
     }
@@ -246,14 +257,18 @@ async fn host(
         }
         None => println!("It keeps its data in {}", data.path().display()),
     }
+    data.accept_links(&host.door(), host.port())?;
     orchard.tell_bundles();
     if serve.print_link || io::stdout().is_terminal() {
         offer_links(host.door(), host.port());
     } else {
+        let own = Some(data.path()) != DataFolder::standard().as_deref();
+        let own = own.then(|| format!(" --data '{}'", data.path().display()));
         eprintln!(
-            "The sign-in link is not shown, because this output is not a terminal. Whoever can \
-             read the output, such as a log file, could sign in with it. Run Orchard in a \
-             terminal, or add --print-link if only you can read the output."
+            "The sign-in link is not shown, because this output is not a terminal and others may \
+             read it. For a link, run this in a terminal: '{}' link{}",
+            env::current_exe()?.display(),
+            own.unwrap_or_default()
         );
     }
     let answered = host.run(stop).await;
@@ -314,12 +329,39 @@ fn offer_links(door: Arc<Door>, port: u16) {
 }
 
 fn show_link(door: &Door, port: u16) {
-    println!(
-        "\nSign in: http://{}/#code={}",
-        own_name(port),
-        door.new_code()
-    );
+    print_link(port, &door.new_code());
     println!("It works once, for 10 minutes. Press Enter for a new link.");
+}
+
+fn print_link(port: u16, code: &str) {
+    println!("\nSign in: http://{}/#code={code}", own_name(port));
+}
+
+fn another_link(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
+    let mut data = DataFolder::standard();
+    let mut may_show = io::stdout().is_terminal();
+    while let Some(flag) = args.next() {
+        match flag.as_str() {
+            "--data" => {
+                let missing = || Stop::Usage("--data needs a value.".into());
+                data = Some(args.next().ok_or_else(missing)?.into());
+            }
+            "--print-link" => may_show = true,
+            _ => return Err(Stop::Usage(format!("Orchard does not know {flag}."))),
+        }
+    }
+    let data = data.ok_or_else(|| Stop::Usage("There is no home folder, so say --data.".into()))?;
+    if !may_show {
+        return Err(Stop::NoLink(
+            "This output is not a terminal, and whoever reads it could sign in. With ssh, add -t. \
+             If only you can read it, add --print-link."
+                .into(),
+        ));
+    }
+    let (port, code) = link::ask(&data).map_err(|error| Stop::NoLink(error.to_string()))?;
+    print_link(port, &code);
+    println!("It works once, for 10 minutes.");
+    Ok(())
 }
 
 /// The same rules as at the start, for the tests of a private repository.
