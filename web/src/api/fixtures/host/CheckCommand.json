@@ -5,5 +5,13 @@
       "test"
     ],
     "name": "test"
+  },
+  {
+    "command": [
+      "npm",
+      "test"
+    ],
+    "loopback": true,
+    "name": "test"
   }
 ]

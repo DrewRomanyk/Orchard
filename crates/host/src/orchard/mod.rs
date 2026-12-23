@@ -20,6 +20,7 @@ mod projects;
 mod repair;
 mod runs;
 mod show;
+mod trials;
 mod worker;
 
 use std::{
@@ -92,6 +93,7 @@ pub struct Parts {
     owner_turn: tokio::sync::Mutex<()>,
     live: runs::Live,
     checks: checks::Checks,
+    trials: trials::Trials,
     heads: Mutex<HashMap<String, projects::Head>>,
     looked: Mutex<HashMap<String, Arc<tokio::sync::Mutex<merges::Looked>>>>,
     /// Git locks a file while it makes a copy or reads a branch, and refuses a second one.
@@ -200,6 +202,7 @@ impl Orchard {
             owner_turn: tokio::sync::Mutex::default(),
             live: runs::Live::default(),
             checks: checks::Checks::default(),
+            trials: trials::Trials::default(),
             heads: Mutex::default(),
             looked: Mutex::default(),
             copies: tokio::sync::Mutex::default(),

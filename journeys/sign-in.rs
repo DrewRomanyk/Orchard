@@ -477,7 +477,7 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 44] = [
+const DOES: [(&str, &str); 50] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
@@ -506,6 +506,11 @@ const DOES: [(&str, &str); 44] = [
     ),
     ("GET /api/phases/:id/changes", "changes x c1"),
     ("POST /api/projects", "Drew add_project 1"),
+    ("GET /api/projects/:id/trials", "trials x"),
+    ("POST /api/projects/:id/settings", "Drew change_project x 1"),
+    ("POST /api/projects/:id/trials", "Drew try_check x 1"),
+    ("POST /api/projects/:id/trials/stop", "Drew stop_trial x 1"),
+    ("POST /api/tasks/:id/checks", "Drew renew_checks x 1"),
     ("POST /api/projects/:id/tasks", "Drew add_task x 1"),
     ("POST /api/projects/:id/lead", "Drew set_lead x 1"),
     ("POST /api/projects/:id/lead/stop", "Drew stop_lead x 1"),
@@ -534,6 +539,7 @@ const DOES: [(&str, &str); 44] = [
     ("POST /api/tasks/:id/points", "Drew say_point x 1"),
     ("POST /api/tasks/:id/drop", "Drew drop_task x 1"),
     ("POST /api/tasks/:id/take-up", "Drew take_up x 1"),
+    ("POST /api/phases/:id/checks/stop", "Drew stop_check x 1"),
     ("POST /api/requests/:id/answer", "Drew answer x 1"),
     ("POST /api/requests/:id/take", "Drew take x 1"),
     ("POST /api/requests/:id/ask-lead", "Drew ask_lead x 1"),
@@ -558,7 +564,7 @@ fn body_of(route: &str, about: &str) -> String {
     let named = about.split('→').next().unwrap().trim();
     let body = if let Some(fields) = named.strip_prefix('{') {
         let all = json!({"generation": 1, "version": 1, "publication": 1, "text": "n",
-            "outdates": "r1", "commit": "c1", "accountId": "codex", "resultId": "r1"});
+            "outdates": "r1", "commit": "c1", "accountId": "codex", "resultId": "r1", "trialId": "1"});
         let fields = fields.trim_end_matches('}').split(", ");
         let mut body: Value = fields
             .map(|f| f.trim_end_matches('?'))
@@ -592,6 +598,7 @@ fn sample_of(answer: &str) -> Value {
         "Pack" => json!(samples::pack()),
         "Bundle" => json!(samples::bundle()),
         "Feedback" => json!(samples::feedback()),
+        "Trial" => json!(samples::trial(orchard_host::types::CheckState::Pass)),
         other => panic!("no sample of {other}"),
     };
     if answer.ends_with("[]") {

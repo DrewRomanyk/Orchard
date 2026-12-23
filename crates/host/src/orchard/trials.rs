@@ -1,0 +1,141 @@
+//! Tries a command before the owner makes it a check: on the newest commit of the branch that work
+//! starts from, in the same room as a real check. Nothing of it is stored, and it is never the
+//! result of a task.
+
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+use orchard_store::ProjectCheck;
+
+use super::{Orchard, Reply, checks::Outcome, lock, nothing_here, owner::outdated, show};
+use crate::types::{Changed, CheckState, Problem, Refusal, Trial, TryCheck};
+
+/// Older ones are forgotten.
+const KEPT: usize = 32;
+
+/// The last trials of each project, newest first.
+#[derive(Default)]
+pub struct Trials(Mutex<HashMap<String, Vec<One>>>);
+
+struct One {
+    trial: Trial,
+    stop: Arc<AtomicBool>,
+}
+
+impl Orchard {
+    pub(super) fn trials_of(&self, project: &str) -> Vec<Trial> {
+        let trials = lock(&self.trials.0);
+        let of = trials.get(project).into_iter().flatten();
+        of.map(|one| one.trial.clone()).collect()
+    }
+
+    /// Starts one and returns at once. A repeat of the tap starts nothing.
+    pub(super) fn begin_trial(&self, project: &str, body: TryCheck) -> Reply<()> {
+        let id = body.request_id.as_str().to_owned();
+        let stop = Arc::new(AtomicBool::new(false));
+        let trial = Trial {
+            id: id.clone(),
+            check: body.check.clone(),
+            base: body.base.trim().into(),
+            state: CheckState::Running,
+            commit: None,
+            output: None,
+        };
+        let base = trial.base.clone();
+        {
+            let mut trials = lock(&self.trials.0);
+            let trials = trials.entry(project.into()).or_default();
+            if trials.iter().any(|one| one.trial.id == id) {
+                return Ok(());
+            }
+            if trials.first().map(|one| &one.trial.id) != body.newest.as_ref() {
+                return Err(outdated("Another command was tried since."));
+            }
+            if trials.iter().any(|one| is_running(&one.trial)) {
+                let why = "Another command is being tried in this project. Wait for it or stop it.";
+                return Err(Refusal::new(Problem::Blocked, why));
+            }
+            trials.truncate(KEPT - 1);
+            let stop = stop.clone();
+            trials.insert(0, One { trial, stop });
+        }
+        self.tell_trials(project);
+        let (project, check) = (project.to_owned(), show::stored_check(body.check));
+        self.spawn(|orchard| async move {
+            let ended = orchard.run_trial(&project, &id, base, check, stop.clone());
+            let ended = ended.await;
+            // Closing sets it too, but then nobody is there to read this.
+            let by_owner = stop.load(Ordering::SeqCst);
+            let (state, output) = match ended.map(|ended| ended.told(by_owner, "")) {
+                Ok(Some((state, output))) => (show::check_state(state), output),
+                Ok(None) => return,
+                Err(refusal) => (CheckState::Unknown, refusal.message),
+            };
+            orchard.set_trial(&project, &id, |trial| {
+                trial.state = state;
+                trial.output = Some(output).filter(|output| !output.is_empty());
+            });
+        });
+        Ok(())
+    }
+
+    /// The owner stops the trial on screen.
+    pub(super) fn stop_trial(&self, project: &str, id: &str) -> Reply<()> {
+        let trials = lock(&self.trials.0);
+        let one = trials.get(project).into_iter().flatten();
+        let one = one.into_iter().find(|one| one.trial.id == id);
+        let one = one.ok_or_else(|| nothing_here("trial"))?;
+        one.stop.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    async fn run_trial(
+        &self,
+        project: &str,
+        id: &str,
+        base: String,
+        check: ProjectCheck,
+        stop: Arc<AtomicBool>,
+    ) -> Reply<Outcome> {
+        let view = self.project_view(project).await?;
+        let commit = self.newest_of(&view, base).await?;
+        self.set_trial(project, id, |trial| trial.commit = Some(commit.clone()));
+        let mut closing = self.closing.subscribe();
+        let running = self.run_check(project, &commit, check, stop.clone());
+        tokio::pin!(running);
+        tokio::select! {
+            ended = &mut running => return ended,
+            _ = closing.wait_for(|closing| *closing) => stop.store(true, Ordering::SeqCst),
+        }
+        running.await
+    }
+
+    fn set_trial(&self, project: &str, id: &str, set: impl FnOnce(&mut Trial)) {
+        let mut trials = lock(&self.trials.0);
+        let one = trials.get_mut(project).into_iter().flatten();
+        if let Some(one) = one.into_iter().find(|one| one.trial.id == id) {
+            set(&mut one.trial);
+        }
+        drop(trials);
+        self.tell_trials(project);
+    }
+
+    /// The store knows nothing about trials, so it cannot tell the page.
+    fn tell_trials(&self, project: &str) {
+        if let Some(outside) = self.outside.get() {
+            outside.feed.changed(Changed {
+                tasks: vec![],
+                projects: vec![project.into()],
+            });
+        }
+    }
+}
+
+fn is_running(trial: &Trial) -> bool {
+    trial.state == CheckState::Running
+}

@@ -1244,7 +1244,11 @@ fn an_approval_names_the_newest_revision_that_was_on_screen() {
 
 /// A tap that says something else than what is there now, in one field at a time.
 fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
+    let commands = right
+        .and_then(|right| right.get(0)?.get("command"))
+        .is_some();
     let one = match field {
+        "checks" | "was" if commands => json!({ "name": "Another", "command": ["true"] }),
         "waiting" => json!("m99"),
         "outdates" | "undoes" | "earlier" | "results" | "resultId" => json!("r99"),
         "waitedForBy" => json!("t99"),
@@ -1267,6 +1271,20 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         // Leaving it out says that the page showed none.
         Value::String(text) if text == "not_set" => vec![json!("left")],
         Value::String(text) => vec![json!(format!("{text}0")), Value::Null],
+        // The settings of a project are one field with several in it.
+        Value::Object(settings) if settings.contains_key("base") => {
+            let mut wrong = vec![Value::Null];
+            for (name, value) in settings {
+                let another = match value.is_array() {
+                    true => json!([]),
+                    false => json!("another"),
+                };
+                let mut other = right.clone();
+                other[name] = another;
+                wrong.push(other);
+            }
+            wrong
+        }
         Value::Object(_) => vec![Value::Null],
         Value::Array(all) => {
             let mut more = all.clone();
@@ -1279,6 +1297,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
                 let mut other = object.clone();
                 let number = ["version", "generation", "number", "attempt"];
                 match number.iter().find(|name| object.get(name).is_some()) {
+                    _ if commands => other["loopback"] = json!(true),
                     Some(name) => other[name] = json!(object[name].as_i64().unwrap() + 1),
                     None => other["state"] = "[]".into(),
                 }
@@ -1455,6 +1474,23 @@ finish
     });
     let project = taps.tap("POST /api/projects", "/api/projects", &new);
     let project = format!("/api/projects/{}", text(&project["id"]));
+    let had = &new["checks"];
+    let checks = json!([{ "name": "Has a README", "command": ["test", "-e", "README.md"] }]);
+    let was = json!({ "name": "Bells", "base": "main", "checks": had });
+    let settings = json!({ "name": "Bells", "base": "main", "checks": checks, "was": was });
+    let mut trial =
+        json!({ "check": { "name": "Slow", "command": ["sleep", "600"] }, "base": "main" });
+    let trials = format!("{project}/trials");
+    let quick = json!({ "check": { "name": "Quick", "command": ["true"] }, "base": "main" });
+    let quick = &orchard.tap(&trials, &quick)[0]["id"];
+    while orchard.get(&trials)[0]["state"] == "running" {
+        sleep(Duration::from_millis(30));
+    }
+    trial["newest"] = quick.clone();
+    let trial = &taps.tap("POST /api/projects/:id/trials", &trials, &trial)[0];
+    let stop = json!({ "trialId": trial["id"] });
+    let path = format!("{trials}/stop");
+    taps.tap("POST /api/projects/:id/trials/stop", &path, &stop);
     let budget = json!({ "budget": "no_limit", "was": "not_set" });
     let path = "/api/accounts/stand-in/budget";
     taps.tap("POST /api/accounts/:id/budget", path, &budget);
@@ -1462,18 +1498,32 @@ finish
     let set_lead = "POST /api/projects/:id/lead";
     let path = format!("{project}/lead");
     taps.tap(set_lead, &path, &lead);
-    let new = json!({
+    let task = json!({
         "title": "Quiet hours", "outcome": "Nothing rings.", "workflow": BUILD_A_CHANGE,
         "fingerprint": orchard.fingerprint(BUILD_A_CHANGE), "design": DESIGN,
     });
+    for (field, most) in [("title", 200), ("design", 100_000)] {
+        let mut long = task.clone();
+        long[field] = "a".repeat(most + 1).into();
+        let (status, why) = orchard.refused(&format!("{project}/tasks"), &long);
+        assert!(
+            status == 400 && why.contains(&format!("At most {most}")),
+            "{why}"
+        );
+    }
     let path = format!("{project}/tasks");
-    let task = taps.tap("POST /api/projects/:id/tasks", &path, &new);
+    let task = taps.tap("POST /api/projects/:id/tasks", &path, &task);
     let id = text(&task["id"]).to_owned();
     let path = format!("/api/tasks/{id}/design");
     let edit = json!({ "text": "## Scope\n\nBells.\n", "after": 1 });
     let task = taps.tap("POST /api/tasks/:id/design", &path, &edit);
     let path = format!("/api/tasks/{id}/approve");
     taps.tap("POST /api/tasks/:id/approve", &path, &approval(&task));
+    let path = format!("{project}/settings");
+    taps.tap("POST /api/projects/:id/settings", &path, &settings);
+    let path = format!("/api/tasks/{id}/checks");
+    let renew = json!({ "checks": checks, "was": had });
+    taps.tap("POST /api/tasks/:id/checks", &path, &renew);
 
     let (path, body) = start(&orchard.task(&id), BUILD);
     taps.tap("POST /api/phases/:id/start", &path, &body);
@@ -1529,6 +1579,15 @@ finish
     let path = at(implement, "checks");
     taps.tap("POST /api/phases/:id/checks", &path, &again);
     let task = orchard.until_checked(&id, BUILD);
+    // It has ended, which is all that this tap is for.
+    let implement = phase(&task, BUILD);
+    let check = &implement["checks"][0];
+    let stop = json!({
+        "commit": check["commit"], "name": check["name"], "attempt": check["attempt"],
+    });
+    let path = at(implement, "checks/stop");
+    let task = taps.tap("POST /api/phases/:id/checks/stop", &path, &stop);
+    assert_eq!(phase(&task, BUILD)["checks"][0]["state"], "pass");
     let (path, body) = decide(&task, BUILD, "accept");
     let task = taps.tap("POST /api/phases/:id/result", &path, &body);
     let implement = phase(&task, BUILD);

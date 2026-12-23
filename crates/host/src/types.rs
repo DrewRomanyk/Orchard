@@ -10,6 +10,12 @@ mod page;
 /// Made by the Host. Times are ISO 8601 in UTC.
 pub type Id = String;
 
+/// How long the title of a new task can be, counted like the `length` of a string in the page.
+pub const LONGEST_TITLE: usize = 200;
+
+/// The same for a design. An older one that is longer can still be corrected, but not grow.
+pub const LONGEST_DESIGN: usize = 100_000;
+
 /// What the Host sends. Absent values are left out, because the contract has no `null`.
 macro_rules! sent {
     ($($(#[$note:meta])* struct $name:ident {
@@ -157,6 +163,28 @@ sent! {
         ;
         /// Absent means every question goes to the owner.
         lead: Lead,
+        /// Tasks under way that keep the checks from their first approval, because the
+        /// project's changed since. Absent if there are none.
+        older_checks: Vec<OlderChecks>,
+    }
+
+    struct OlderChecks {
+        task_id: Id,
+        title: String,
+        /// These count for the task, and not `Project.checks`.
+        checks: Vec<CheckCommand>,
+    }
+
+    /// A command that the owner tried before making it a check. Orchard forgets it when it stops.
+    struct Trial {
+        id: Id,
+        check: CheckCommand,
+        /// The branch it ran on, and below its newest commit once that is known.
+        base: String,
+        state: CheckState,
+        ;
+        commit: String,
+        output: String,
     }
 
     /// Where a folder's branches really are. A `.git` file or link can name any repository.
@@ -452,6 +480,8 @@ sent! {
         /// Goes up every time it runs on this commit.
         attempt: i64,
         ;
+        /// Since when it runs. Absent for one that waits or has ended.
+        started_at: String,
         /// The end of its output, bounded. Inert text from the worker's own code.
         output: String,
     }
@@ -592,7 +622,8 @@ sent! {
         id: Id,
         name: String,
         kind: AccountKind,
-        /// False with `why` when the tool is missing or signed out.
+        /// False with `why` when the tool is missing, signed out or at its usage limit. The
+        /// Host still takes a start at a limit if the owner taps it. No Lead starts by itself.
         available: bool,
         /// Plain words shown before Start: what it can reach and who pays.
         reach: String,
@@ -603,6 +634,15 @@ sent! {
         starts: Starts,
         ;
         why: String,
+/// Present if only its usage limit is in the way, so the owner may try anyway.
+        limit: UsageLimit,
+    }
+
+    struct UsageLimit {
+        /// When it probably resets.
+        until: String,
+        /// The tool named no time, so this is an hour after the run that hit it.
+        guessed: bool,
     }
 
     struct Pack {
@@ -722,12 +762,16 @@ sent! {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 #[serde(deny_unknown_fields)]
 pub struct CheckCommand {
     pub name: String,
     /// Program and arguments. Never a shell string.
     pub command: Vec<String>,
+    /// It may use this computer's own network. Then it can reach every program that listens
+    /// there. If it listens on all addresses itself, other computers can reach it on a Mac.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loopback: Option<bool>,
 }
 
 /// Made by the client for one tap, or by the bridge for one tool call.
@@ -768,6 +812,39 @@ received! {
         base: String,
         checks: Vec<CheckCommand>,
     }
+
+    struct ChangeProject {
+        request_id: RequestId,
+        name: String,
+        base: String,
+        /// Tasks whose design was approved before keep the checks they have.
+        checks: Vec<CheckCommand>,
+        /// The settings on screen before the change.
+        was: SettingsShown,
+    }
+
+    struct SettingsShown { name: String, base: String, checks: Vec<CheckCommand>, }
+
+    /// Lets the project's present checks count for a task that keeps older ones.
+    struct RenewChecks {
+        request_id: RequestId,
+        /// `Project.checks` as on screen.
+        checks: Vec<CheckCommand>,
+        /// `OlderChecks.checks` as on screen.
+        was: Vec<CheckCommand>,
+    }
+
+    /// Not a change, so a repeat after a restart of Orchard runs it again.
+    struct TryCheck {
+        request_id: RequestId,
+        check: CheckCommand,
+        /// The branch to try it on, which can be one that is not saved yet.
+        base: String,
+        /// The newest trial on screen. Absent if there is none.
+        newest: Option<Id>,
+    }
+
+    struct StopTrial { request_id: RequestId, trial_id: Id, }
 
     struct SetLead {
         request_id: RequestId,
@@ -1018,6 +1095,15 @@ received! {
         /// The newest save, and what every required check said about it.
         commit: String,
         checks: Vec<SeenCheck>,
+    }
+
+    /// Stops this one check. The project's others go on. The owner can run it again later.
+    struct StopCheck {
+        request_id: RequestId,
+        /// The save it runs on.
+        commit: String,
+        name: String,
+        attempt: i64,
     }
 
     /// Goes to who is shown. Refused if someone else would get the owner's words now.

@@ -319,8 +319,12 @@ fn explain(error: io::Error, address: &str, port: u16) -> io::Error {
     if error.kind() != io::ErrorKind::AddrInUse {
         return error;
     }
-    let why =
-        format!("Another program already uses {address}:{port}. Stop it or choose another --port.");
+    let why = format!(
+        "Another program already uses {address}:{port}. It may be another Orchard, then open \
+         http://{} or stop it. To run this one as well, add --port 0 for a free port and --data \
+         with a folder of its own.",
+        own_name(port)
+    );
     io::Error::new(error.kind(), why)
 }
 
@@ -357,4 +361,21 @@ async fn talk(
     }
     connection.as_mut().graceful_shutdown();
     let _ = connection.await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_taken_port_says_what_to_do() {
+        let first = Doors::open(0).await.unwrap();
+        let port = first.v4.local_addr().unwrap().port();
+        let taken = Doors::open(port).await.err().unwrap();
+        assert_eq!(taken.kind(), io::ErrorKind::AddrInUse);
+        let said = taken.to_string();
+        for part in ["another Orchard", &own_name(port), "--port 0", "--data"] {
+            assert!(said.contains(part), "{said}");
+        }
+    }
 }

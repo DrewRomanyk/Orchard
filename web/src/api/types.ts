@@ -25,6 +25,10 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/repository?folder=x          Repository  To look at before connecting that folder
  * GET    /api/projects/:id/tasks           TaskSummary[]
  * POST   /api/projects/:id/tasks NewTask → Task
+ * POST   /api/projects/:id/settings ChangeProject → Project
+ * GET    /api/projects/:id/trials          Trial[], newest first. The event stream names the project when one changes.
+ * POST   /api/projects/:id/trials TryCheck → Trial[]  Runs that command as a check would, and answers before it ends
+ * POST   /api/projects/:id/trials/stop {trialId} → Trial[]
  * GET    /api/tasks                        TaskSummary[]   Those of every project
  * GET    /api/tasks/:id                    Task
  * GET    /api/initiatives                  InitiativeSummary[], oldest first
@@ -42,6 +46,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/tasks/:id/design/:revision   DesignRevision
  * POST   /api/tasks/:id/design   NewRevision → Task
  * POST   /api/tasks/:id/approve  Approval → Task
+ * POST   /api/tasks/:id/checks   RenewChecks → Task    The project's present checks count for it from now on
  * POST   /api/phases/:id/start   Start → Task
  * POST   /api/phases/:id/continue Continue → Task
  * POST   /api/phases/:id/stop    {generation} → Task
@@ -49,6 +54,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/phases/:id/result  ResultDecision → Task
  * POST   /api/phases/:id/reopen  Reopen → Task
  * POST   /api/phases/:id/checks  RunChecks → Task    Runs the checks again on that commit
+ * POST   /api/phases/:id/checks/stop StopCheck → Task   Stops one that runs. It ends a moment later.
  * POST   /api/phases/:id/branch  AddBranch → Task     Tries again now to add that accepted result, and no other
  * GET    /api/phases/:id/log               LogLine[]   The newest 500, oldest first. See below.
  * GET    /api/phases/:id/changes?of=x      Changes     x is one exact commit or set-aside ref. Never "the latest".

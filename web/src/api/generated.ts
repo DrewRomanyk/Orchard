@@ -1,11 +1,18 @@
 // Written from crates/host/src/types.rs. Do not edit it here. The top of crates/host/src/types/page.rs
 // says how to write it again.
 
+/** What the Host refuses is longer than this, by `length`. Say it before the tap. */
+export const LONGEST_TITLE = 200;
+export const LONGEST_DESIGN = 100000;
+
 export type Account = {
   id: string,
   name: string,
   kind: AccountKind,
-  /** False with `why` when the tool is missing or signed out. */
+  /**
+   * False with `why` when the tool is missing, signed out or at its usage limit. The
+   * Host still takes a start at a limit if the owner taps it. No Lead starts by itself.
+   */
   available: boolean,
   /** Plain words shown before Start: what it can reach and who pays. */
   reach: string,
@@ -15,6 +22,8 @@ export type Account = {
   /** "ask" means this account never starts by itself, not even as a Lead. */
   starts: Starts,
   why?: string,
+  /** Present if only its usage limit is in the way, so the owner may try anyway. */
+  limit?: UsageLimit,
 };
 
 export type AccountKind = "stand_in" | "codex" | "antigravity" | "claude";
@@ -133,6 +142,16 @@ export type ChangeInitiative = {
   wantedBy?: string,
 };
 
+export type ChangeProject = {
+  requestId: string,
+  name: string,
+  base: string,
+  /** Tasks whose design was approved before keep the checks they have. */
+  checks: Array<CheckCommand>,
+  /** The settings on screen before the change. */
+  was: SettingsShown,
+};
+
 export type Changed = {
   /** Load these again. An empty list means load everything again. */
   tasks: Array<string>,
@@ -157,6 +176,8 @@ export type Check = {
   commit: string,
   /** Goes up every time it runs on this commit. */
   attempt: number,
+  /** Since when it runs. Absent for one that waits or has ended. */
+  startedAt?: string,
   /** The end of its output, bounded. Inert text from the worker's own code. */
   output?: string,
 };
@@ -165,6 +186,11 @@ export type CheckCommand = {
   name: string,
   /** Program and arguments. Never a shell string. */
   command: Array<string>,
+  /**
+   * It may use this computer's own network. Then it can reach every program that listens
+   * there. If it listens on all addresses itself, other computers can reach it on a Mac.
+   */
+  loopback?: boolean,
 };
 
 export type CheckState = "waiting" | "running" | "pass" | "fail" | "cancelled" | "skipped" | "unknown";
@@ -592,6 +618,13 @@ export type Note = {
   outdates?: string,
 };
 
+export type OlderChecks = {
+  taskId: string,
+  title: string,
+  /** These count for the task, and not `Project.checks`. */
+  checks: Array<CheckCommand>,
+};
+
 export type OpenInitiative = {
   requestId: string,
   version: number,
@@ -725,6 +758,11 @@ export type Project = {
   openTasks: number,
   /** Absent means every question goes to the owner. */
   lead?: Lead,
+  /**
+   * Tasks under way that keep the checks from their first approval, because the
+   * project's changed since. Absent if there are none.
+   */
+  olderChecks?: Array<OlderChecks>,
 };
 
 export type Publication = {
@@ -738,6 +776,15 @@ export type Publication = {
 export type Refusal = {
   error: Problem,
   message: string,
+};
+
+/** Lets the project's present checks count for a task that keeps older ones. */
+export type RenewChecks = {
+  requestId: string,
+  /** `Project.checks` as on screen. */
+  checks: Array<CheckCommand>,
+  /** `OlderChecks.checks` as on screen. */
+  was: Array<CheckCommand>,
 };
 
 export type Reopen = {
@@ -921,6 +968,12 @@ export type SetPlan = {
   waits: Array<NewWait>,
 };
 
+export type SettingsShown = {
+  name: string,
+  base: string,
+  checks: Array<CheckCommand>,
+};
+
 /** Not a tap, so it has no `requestId`. */
 export type SignIn = {
   code: string,
@@ -954,6 +1007,20 @@ export type StepKind = "designing" | "phase" | "merging";
 export type Stop = {
   requestId: string,
   generation: number,
+};
+
+/** Stops this one check. The project's others go on. The owner can run it again later. */
+export type StopCheck = {
+  requestId: string,
+  /** The save it runs on. */
+  commit: string,
+  name: string,
+  attempt: number,
+};
+
+export type StopTrial = {
+  requestId: string,
+  trialId: string,
 };
 
 export type Take = {
@@ -1028,6 +1095,34 @@ export type TaskSummary = {
   /** The tasks that wait for this one and are not finished. */
   waitedForBy: Array<string>,
   initiativeId?: string,
+};
+
+/** A command that the owner tried before making it a check. Orchard forgets it when it stops. */
+export type Trial = {
+  id: string,
+  check: CheckCommand,
+  /** The branch it ran on, and below its newest commit once that is known. */
+  base: string,
+  state: CheckState,
+  commit?: string,
+  output?: string,
+};
+
+/** Not a change, so a repeat after a restart of Orchard runs it again. */
+export type TryCheck = {
+  requestId: string,
+  check: CheckCommand,
+  /** The branch to try it on, which can be one that is not saved yet. */
+  base: string,
+  /** The newest trial on screen. Absent if there is none. */
+  newest?: string,
+};
+
+export type UsageLimit = {
+  /** When it probably resets. */
+  until: string,
+  /** The tool named no time, so this is an hour after the run that hit it. */
+  guessed: boolean,
 };
 
 export type Verdict = "accept" | "send_back";

@@ -214,6 +214,30 @@ async fn another_program_that_opens_the_data_changes_nothing() -> Result<()> {
     Ok(())
 }
 
+/// Before number 4, a merge that was only read again moved its task up. The old rule goes.
+#[tokio::test]
+async fn data_from_before_gets_the_new_rule_about_reading_again() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let before = "DROP TRIGGER words_read;
+        DROP TRIGGER words_update;
+        CREATE TRIGGER words_update AFTER UPDATE OF fresh, on_for ON words BEGIN
+            INSERT INTO changes (space, task) VALUES (new.space, new.task);
+        END;
+        PRAGMA user_version = 3;";
+    sqlx::raw_sql(before).execute(&desk.raw).await?;
+    desk.restart().await?;
+    let task = desk.ready("A").await?;
+    desk.accept_all(&task).await?;
+    desk.merged(&task, true).await?;
+    let times = "UPDATE changes SET at='2026-01-01' WHERE task<>''";
+    sqlx::query(times).execute(&desk.raw).await?;
+    desk.restart().await?;
+    desk.merged(&task, true).await?;
+    let lines = desk.store.task_lines("home", None).await?;
+    assert_eq!(lines[0].updated_at, "2026-01-01");
+    Ok(())
+}
+
 /// Every version before this one ignores the number, so it only helps from now on.
 #[tokio::test]
 async fn data_of_a_newer_orchard_is_left_alone() -> Result<()> {
