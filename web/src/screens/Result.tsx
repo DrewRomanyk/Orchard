@@ -1,6 +1,6 @@
 import { useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { Check, Phase, PhaseResult, Project, ResultDecision, SeenCheck, Task } from "../api/types.ts";
+import type { Check, Phase, PhaseResult, ResultDecision, SeenCheck, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Textarea } from "../components/textarea.tsx";
@@ -13,16 +13,12 @@ import { Delivery } from "./Delivery.tsx";
 import { approved, designChanged } from "./facts.ts";
 import type { TaskView } from "./Task.tsx";
 
-export const NO_PROJECT = "Orchard could not load which checks this project needs, so nobody can tell whether one is missing.";
-
 /**
- * Every check the project asks for, on one exact commit. One without a result counts as not run.
- * Nothing if the project is not known, which is not the same as a project without checks.
+ * Every check that counts for this task, on one exact commit. One without a result there counts as not run.
+ * The project can have other ones by now, so its own list says nothing about a task.
  */
-export function checksFor(commit: string, phase: Phase, project: Project | undefined): Check[] | undefined {
-  return project?.checks.map(({ name }) =>
-    phase.checks.find((c) => c.name === name && c.commit === commit) ?? { name, state: "waiting", commit, attempt: 0 });
-}
+export const checksFor = (commit: string, phase: Phase): Check[] =>
+  phase.checks.map((c) => (c.commit === commit ? c : { name: c.name, state: "waiting", commit, attempt: 0 }));
 
 /** How a check ended. One that ran more than once on this commit says so. */
 export const ended = ({ state, attempt }: Pick<Check, "state" | "attempt">) => checkWord[state] + (attempt > 1 ? `, run ${attempt}` : "");
@@ -51,8 +47,8 @@ function doubt(checks: Check[]): string | undefined {
 }
 
 export function Result({ result, phase, view }: { result: PhaseResult; phase: Phase; view: TaskView }) {
-  const { task, project } = view;
-  const checks = checksFor(result.commit, phase, project);
+  const { task } = view;
+  const checks = checksFor(result.commit, phase);
   const current = task.design.publication?.number === result.publication;
   const overtaken = ["working", "stopped", "continue"].includes(phase.status);
   const claims = phase.evidence.length;
@@ -74,11 +70,11 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
         : <p className="text-muted-foreground">The worker names no gaps.</p>}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
         <p className="font-semibold">Checks Orchard ran on this commit</p>
-        {!checks ? <p className="note">{NO_PROJECT}</p> : checks.length ? (
+        {checks.length ? (
           <ul className="list-none divide-y divide-border border-y border-border">
             {checks.map((c) => <li key={c.name} className="py-1.75"><CheckLine check={c} /></li>)}
           </ul>
-        ) : <p className="text-muted-foreground">This project has no checks, so nothing but the worker’s word supports this result.</p>}
+        ) : <p className="text-muted-foreground">This task has no checks, so nothing but the worker’s word supports this result.</p>}
       </div>
       <p className="flex flex-wrap gap-2">
         <Button variant="outline" onClick={() => view.show("changes", { of: result.commit })}>See changed files</Button>
@@ -117,12 +113,12 @@ function checksChanged(was: States, now: States): string {
   })) || "the order of the checks";
 }
 
-/** Whether checks only went on or passed. Any other end is news, and so is a check that ran again. */
+/** Whether checks only went on or passed. One that still waits, now with its number, went on. Any other end is news, and so is a check that ran again. */
 function onlyPassed(was: States, now: States): boolean {
   return was.length === now.length && was.every((a, n) => {
     const b = now[n]!;
     const goesOn = a.state === "waiting" ? b.attempt - a.attempt <= 1 : a.state === "running" && b.attempt === a.attempt;
-    return same(a, b) || (a.name === b.name && goesOn && (b.state === "running" || b.state === "pass"));
+    return same(a, b) || (a.name === b.name && goesOn && (b.state === "running" || b.state === "pass" || b.state === a.state));
   });
 }
 

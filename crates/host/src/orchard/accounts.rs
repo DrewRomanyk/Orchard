@@ -12,7 +12,10 @@ use orchard_runner::{Adapter, Antigravity, Claude, Codex, StandIn, WhyNot};
 use orchard_store::{AccountView, Reach};
 
 use super::{fault, sentence, show};
-use crate::types::{Account, AccountKind, KeptAnswer, Starts, UsageLimit};
+use crate::{
+    data::temporary_around,
+    types::{Account, AccountKind, KeptAnswer, Starts, UsageLimit},
+};
 
 /// Tools change rarely, and asking one takes up to half a minute.
 const FRESH: Duration = Duration::from_secs(60);
@@ -85,6 +88,8 @@ enum How {
         program: String,
         path: String,
     },
+    /// It is here, but would not be kept out of Orchard's own folder. This says what to do.
+    Refused(String),
     Script {
         program: PathBuf,
         scripts: PathBuf,
@@ -108,17 +113,21 @@ impl Tools {
         Self::with(vec![Tool::stand_in(program, scripts)])
     }
 
-    /// `path` is where to look for them. `stand_in` adds that one, with its program and scripts.
-    pub fn new(path: &str, stand_in: Option<(&Path, &Path)>) -> Self {
+    /// `path` is where to look for them, and `data` is Orchard's own folder. `stand_in` adds that
+    /// one, with its program and scripts.
+    pub fn new(path: &str, data: &Path, stand_in: Option<(&Path, &Path)>) -> Self {
+        let temporary = temporary_around(data);
         // Asking a tool that is not on this path could start another copy of it.
         let installed = |program: &str, adapter: Arc<dyn Adapter>| {
             let mut folders = std::env::split_paths(path);
-            match folders.any(|folder| folder.join(program).is_file()) {
-                true => How::Installed(adapter),
-                false => How::Missing {
+            let found = folders.any(|folder| folder.join(program).is_file());
+            match &temporary {
+                _ if !found => How::Missing {
                     program: program.into(),
                     path: path.into(),
                 },
+                Some(temporary) => How::Refused(in_temporary(data, temporary)),
+                None => How::Installed(adapter),
             }
         };
         let mut known = vec![
@@ -265,7 +274,7 @@ impl Tools {
     ) -> Option<Arc<dyn Adapter>> {
         match &self.find(id)?.how {
             How::Installed(adapter) => Some(adapter.clone()),
-            How::Missing { .. } => None,
+            How::Missing { .. } | How::Refused(_) => None,
             How::Script { program, scripts } => {
                 let (task, phase) = (show::slug(task, 60), show::slug(phase, 60));
                 let answered = answer.map(|answer| show::slug(answer, 60));
@@ -440,6 +449,10 @@ impl Tool {
                 text: not_found(self.name, program, path),
                 passing: false,
             }),
+            How::Refused(why) => Some(WhyNot {
+                text: why.clone(),
+                passing: false,
+            }),
             How::Script { .. } => None,
         };
         let mut known = lock(&self.answer);
@@ -447,6 +460,16 @@ impl Tool {
         *known = std::mem::take(&mut *known).after(found, at);
         known.shown() != was
     }
+}
+
+fn in_temporary(data: &Path, temporary: &Path) -> String {
+    format!(
+        "Orchard keeps its data in {}. That is in the temporary folder {}, and workers may write to \
+         such folders. One that could write into Orchard's own folder could sign in as you. Start \
+         Orchard with --data and a folder somewhere else.",
+        data.display(),
+        temporary.display()
+    )
 }
 
 /// Orchard's `PATH` can be shorter than the one in a terminal, so this names every folder.
@@ -481,10 +504,14 @@ mod tests {
     #[test]
     fn the_stand_in_exists_only_when_asked_for() {
         let ids = |tools: &Tools| tools.all().map(|t| t.0.to_owned()).collect::<Vec<_>>();
-        let plain = Tools::new("/nowhere", None);
+        let plain = Tools::new("/nowhere", Path::new("/nowhere"), None);
         assert_eq!(ids(&plain), ["codex", "antigravity", "claude"]);
         assert!(plain.why_not(STAND_IN).is_some());
-        let demo = Tools::new("/nowhere", Some((Path::new("/orchard"), Path::new("/s"))));
+        let demo = Tools::new(
+            "/nowhere",
+            Path::new("/nowhere"),
+            Some((Path::new("/orchard"), Path::new("/s"))),
+        );
         assert_eq!(demo.why_not(STAND_IN), None);
         let demo = Tools::of_demo(Path::new("/orchard"), Path::new("/s"));
         assert_eq!(ids(&demo), [STAND_IN]);
@@ -492,7 +519,7 @@ mod tests {
 
     #[test]
     fn only_a_claude_plan_is_never_balanced() {
-        let tools = Tools::new("/nowhere", None);
+        let tools = Tools::new("/nowhere", Path::new("/nowhere"), None);
         let balanced = tools.all().filter(|tool| tool.3).map(|tool| tool.0);
         assert_eq!(balanced.collect::<Vec<_>>(), ["codex", "antigravity"]);
     }
@@ -526,7 +553,7 @@ mod tests {
             ("2026-12-27T09:30:00Z", true)
         );
         // Trying anyway cannot help against this, so nothing offers it.
-        let tools = Tools::new("/nowhere", None);
+        let tools = Tools::new("/nowhere", Path::new("/nowhere"), None);
         assert!(tools.ask("codex", Ask::Often, AT));
         let missing = shown(&tools, "codex");
         assert!(missing.why.unwrap().contains("was not found"));
@@ -535,7 +562,7 @@ mod tests {
 
     #[test]
     fn a_tool_that_is_missing_says_so_once_it_was_asked() {
-        let tools = Tools::new("/nowhere", None);
+        let tools = Tools::new("/nowhere", Path::new("/nowhere"), None);
         assert!(tools.why_not("codex").unwrap().contains("still asking"));
         assert!(tools.asking("codex") && !tools.asking("nobody"));
         assert!(tools.ask("codex", Ask::Often, AT));
@@ -546,6 +573,25 @@ mod tests {
         let why = not_found("Codex", "codex", "/a:/b::/a");
         assert!(why.contains("in /a, /b. "), "{why}");
         assert!(not_found("Codex", "codex", "").contains("PATH is empty"));
+    }
+
+    #[test]
+    fn no_real_tool_starts_while_the_data_is_in_a_temporary_folder() {
+        let open = tempfile::tempdir().unwrap();
+        // A name is enough: such a tool is not even asked.
+        std::fs::write(open.path().join("agy"), "").unwrap();
+        let path = open.path().to_str().unwrap();
+        let script = Some((Path::new("/orchard"), Path::new("/scripts")));
+        let tools = Tools::new(path, open.path(), script);
+        assert!(tools.ask("antigravity", Ask::Often, AT));
+        let why = tools.why_not("antigravity").unwrap();
+        assert!(why.contains(path), "{why}");
+        assert!(why.ends_with("a folder somewhere else."), "{why}");
+        assert_eq!(tools.why_not_start("antigravity"), Some(why));
+        assert!(tools.adapter("antigravity", "t", "p", None).is_none());
+        assert_eq!(tools.why_not(STAND_IN), None, "it only follows a script");
+        let tools = Tools::new(path, Path::new("/nowhere"), script);
+        assert!(tools.adapter("antigravity", "t", "p", None).is_some());
     }
 
     /// Says what it is told to, and counts how many ask at a time.
@@ -586,7 +632,7 @@ mod tests {
 
     fn told() -> (Tools, Arc<Told>) {
         let told = Arc::new(Told::default());
-        let mut tools = Tools::new("/nowhere", None);
+        let mut tools = Tools::new("/nowhere", Path::new("/nowhere"), None);
         tools.known.truncate(1);
         tools.known[0].how = How::Installed(told.clone());
         (tools, told)

@@ -35,7 +35,7 @@ export function SignIn({ ended }: { ended?: "itself" | "elsewhere" | undefined }
         <div role="alert">{problem && <p className="note bad"><Inert text={problem} /></p>}</div>
         <button className="btn go" aria-disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
       </form>
-      <p className="quiet">No code left? Press Enter in that terminal for a new one.</p>
+      <p className="quiet">No code left? Press Enter in that terminal for a new one, or run <code>orchard link</code> in another.</p>
     </main>
   );
 }

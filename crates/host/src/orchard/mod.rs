@@ -192,7 +192,7 @@ impl Orchard {
         let stand_in = stand_in.map(|scripts| (&*options.program, scripts));
         let tools = match stand_in.filter(|_| options.demo.is_some()) {
             Some((program, scripts)) => Tools::of_demo(program, scripts),
-            None => Tools::new(&options.path, stand_in),
+            None => Tools::new(&options.path, &options.data, stand_in),
         };
         for (id, name, plan, balanced) in tools.all() {
             store.know_account(SPACE, id, name, plan, balanced).await?;

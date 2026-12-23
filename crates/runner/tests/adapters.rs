@@ -889,6 +889,9 @@ fn claude_code_may_not_change_or_read_what_steers_it() {
     let claude = Claude::installed("");
     let launch = claude.prepare(&assignment).unwrap();
     let settings = fs::read(root.join("private/run-1/claude-settings.json")).unwrap();
+    let written = String::from_utf8_lossy(&settings).into_owned();
+    let closed = format!(r#""denyWrite":["{}/private","#, root.display());
+    assert!(written.contains(&closed), "{written}");
     let settings: Value = serde_json::from_slice(&settings).unwrap();
     let has = |list: &Value, text: String| list.as_array().unwrap().contains(&Value::from(text));
     let work = root.join("work");
