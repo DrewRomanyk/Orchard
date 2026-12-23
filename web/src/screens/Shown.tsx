@@ -1,6 +1,9 @@
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Phase, RunChecks, SeenCheck, Task } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
+import { Close } from "../components/icons.tsx";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/tabs.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Quote, Wait, When } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
@@ -14,59 +17,43 @@ import type { TaskView } from "./Task.tsx";
 
 export type Show = "design" | "changes" | "checks" | "log";
 
-const TABS: [Show, string][] = [["design", "Design"], ["changes", "Changes"], ["checks", "Checks"], ["log", "Log"]];
+export const SHOWS: Record<Show, string> = { design: "Design", changes: "Changes", checks: "Checks", log: "Log" };
 
-export function Inspector({ view, phase, show, revision, of, covers, close }: {
-  view: TaskView; phase: Phase | undefined; show: Show; revision: number | undefined; of: string | undefined;
-  covers: boolean; close: () => void;
+/** One of the four things to look at, in the page or beside it. Its heading gets the focus when a link opened it. */
+export function Shown({ id, view, phase, show, revision, of }: {
+  id: "shown" | "beside"; view: TaskView; phase: Phase | undefined; show: Show; revision: number | undefined; of: string | undefined;
 }) {
-  const heading = useRef<HTMLHeadingElement>(null);
-  const top = useRef<HTMLDivElement>(null);
-  const frame = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (covers) heading.current?.focus({ preventScroll: true });
-  }, [covers]);
-  useEffect(() => {
-    top.current?.scrollTo(0, 0);
-  }, [show, of]);
-  const about = show === "design" ? "Design" : `${phase?.name ?? "Phase"}: ${TABS.find(([key]) => key === show)![1].toLowerCase()}`;
   return (
-    <aside className={covers ? "inspector covers" : "inspector"} aria-labelledby="inspector" ref={frame}
-      onKeyDown={(e) => {
-        if (covers && e.key === "Escape") close();
-        if (covers && e.key === "Tab") keepInside(frame.current!, e);
-      }}>
-      <div className="inspector-top">
-        {covers && <button type="button" className="btn plain" onClick={close}>Back to the task</button>}
-        <h2 id="inspector" ref={heading} tabIndex={-1} className="unseen"><Inert text={about} /></h2>
-        <div className="tabs" role="group" aria-label="Show">
-          {TABS.map(([key, name]) => (
-            <button key={key} type="button" aria-pressed={key === show} onClick={() => view.show(key)}>
-              {name}{key === "checks" && <span className="longer"> and evidence</span>}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="inspector-body" ref={top} tabIndex={0} role="region" aria-labelledby="inspector">
-        {show === "design" ? <DesignView task={view.task} accounts={view.accounts} revision={revision} show={view.show} />
-          : !phase?.run ? <p>No worker has started {phase ? <Inert text={phase.name} /> : "this phase"} yet, so there is nothing here.</p>
-          : show === "changes" ? <Changes phase={phase} of={of} show={view.show} />
-          : show === "checks" ? <Checks phase={phase} view={view} />
-          : <PhaseLog phase={phase} />}
-      </div>
-    </aside>
+    <div className="shown">
+      <h2 id={id} tabIndex={-1} className="unseen scroll-mt-16"><Inert text={show === "design" ? "Design" : `${phase?.name ?? "Phase"}: ${SHOWS[show].toLowerCase()}`} /></h2>
+      {show === "design" ? <DesignView task={view.task} accounts={view.accounts} revision={revision} show={view.show} heading={id} />
+        : !phase?.run ? <p>No worker has started {phase ? <Inert text={phase.name} /> : "this phase"} yet, so there is nothing here.</p>
+        : show === "changes" ? <Changes phase={phase} of={of} show={view.show} />
+        : show === "checks" ? <Checks phase={phase} view={view} />
+        : <PhaseLog phase={phase} />}
+    </div>
   );
 }
 
-/** The inspector covers a phone, so the focus goes round inside it instead of to what it hides. */
-function keepInside(frame: HTMLElement, event: KeyboardEvent): void {
-  const stops = [...frame.querySelectorAll<HTMLElement>("button, a[href], input, select, textarea, summary, [tabindex='0']")]
-    .filter((el) => el.checkVisibility() && !el.matches(":disabled"));
-  const at = stops.indexOf(document.activeElement as HTMLElement);
-  const leaving = event.shiftKey ? at <= 0 : at === stops.length - 1;
-  if (!leaving) return;
-  event.preventDefault();
-  stops.at(event.shiftKey ? -1 : 0)?.focus();
+/** What stands beside the task on a wide screen, so that the owner can decide with it in sight. It never repeats the tab in the page. */
+export function Beside({ show, without, choose, close, children }: { show: Show; without: Show | undefined; choose: (show: Show) => void; close: () => void; children: ReactNode }) {
+  const top = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    top.current?.scrollTo(0, 0);
+  }, [show]);
+  return (
+    <aside aria-labelledby="beside" className="sticky top-(--over,0px) flex h-[calc(100dvh-var(--over,0px))] min-w-0 flex-col border-l border-border bg-popover">
+      <Tabs value={show} onValueChange={(next: Show) => choose(next)} className="flex min-h-0 flex-1 flex-col">
+        <div className="flex items-end gap-2 border-b border-border pt-2 pr-3 pl-5 font-sans">
+          <TabsList aria-label="Beside the task" className="flex-1 border-0">
+            {(Object.keys(SHOWS) as Show[]).filter((key) => key !== without).map((key) => <TabsTrigger key={key} value={key}>{SHOWS[key]}</TabsTrigger>)}
+          </TabsList>
+          <Button variant="ghost" size="icon" aria-label="Close what is beside the task" className="mb-1" onClick={close}><Close /></Button>
+        </div>
+        <TabsContent key={show} value={show} ref={top} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-4 pb-14 focus-visible:-outline-offset-3">{children}</TabsContent>
+      </Tabs>
+    </aside>
+  );
 }
 
 /** Files of one exact commit or set-aside ref. The answer says itself what it compares, and that is what is shown. */

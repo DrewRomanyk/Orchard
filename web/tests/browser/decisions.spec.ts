@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
-import { audit, expect, readWorkerLog, sidebar, test } from "./orchard.ts";
+import { audit, expect, opened, overview, readWorkerLog, sidebar, test } from "./orchard.ts";
 
 // What the owner read is what gets sent. In every case here something changes between reading a
 // decision and finishing the tap.
@@ -225,7 +225,7 @@ const CASES: Record<string, Case> = {
     then: { ready: (page) => page.getByRole("button", { name: "Use it here" }).click() }, sends: { resultId: "res-other" },
   },
   "run the checks": {
-    at: "tasks/t-late?show=checks", button: "Run the checks again", change: newResult, within: (page) => page.getByRole("complementary"), says: /save/, sends: {},
+    at: "tasks/t-late?show=checks", button: "Run the checks again", change: newResult, within: (page) => page.getByRole("tabpanel"), says: /save/, sends: {},
   },
   "leave a note": {
     at: "tasks/t-pays?phase=t-pays-review",
@@ -605,7 +605,7 @@ test("without the project nobody can tell which checks are missing, so nothing i
 
 test("files are never shown under another commit", async ({ page, orchard }) => {
   await orchard.open("tasks/t-late?show=changes");
-  const inspector = page.getByRole("complementary");
+  const inspector = page.getByRole("tabpanel");
   await expect(inspector).toContainText("crates/store/src/saves.rs");
   await expect(inspector).toContainText("From 3934f32 to a41f09c");
   let release = () => {};
@@ -630,7 +630,7 @@ test("changes named by an address stay the ones it names", async ({ page, orchar
   orchard.mock.world.changes.set("a41f09c2be70", orchard.mock.world.changes.get("t-late-build")!);
   newResult(orchard);
   orchard.mock.changed();
-  const inspector = page.getByRole("complementary");
+  const inspector = opened(page);
   await expect(inspector).toContainText("This is not the newest save");
   await expect(inspector).toContainText("From 3934f32 to a41f09c");
   await inspector.getByRole("button", { name: /^See save 7/ }).click();
@@ -738,7 +738,7 @@ test("a design shows every word an approval covers", async ({ page, orchard }) =
   orchard.mock.addRevision(orchard.mock.task("t-logs"), source, "Sam");
   await orchard.open("tasks/t-logs?show=design");
   await page.getByRole("button", { name: "All of r2" }).click();
-  const inspector = page.getByRole("complementary");
+  const inspector = page.getByRole("tabpanel");
   await expect(inspector.locator(".doc")).toContainText("``` RELEASE TO PUBLIC");
   await expect(inspector.locator(".doc")).toContainText("hidden label");
   await page.getByRole("button", { name: "Exact text" }).click();
@@ -769,9 +769,9 @@ test("a link to a revision opens it and keeps the unsaved edit", async ({ page, 
   await orchard.open("tasks/t-replay?show=design");
   await page.getByRole("button", { name: "Edit the design" }).click();
   await page.getByRole("textbox", { name: "Design" }).fill("NOT APPROVED");
-  if (!wide()) await page.getByRole("button", { name: "Back to the task" }).click();
+  await overview(page);
   await page.getByRole("article").getByRole("button", { name: "r3", exact: true }).click();
-  const inspector = page.getByRole("complementary");
+  const inspector = opened(page);
   await expect(inspector).toContainText("Approved r3");
   await expect(inspector).toContainText("The journey stops the program at five points");
   await inspector.getByRole("button", { name: "Go on with my edit" }).click();
@@ -935,22 +935,16 @@ test("a question and its record button fit on a laptop screen", async ({ page, o
   await expect(card.getByRole("heading")).toBeInViewport({ ratio: 1 });
 });
 
-test("on a phone the focus stays inside the inspector", async ({ page, orchard }) => {
-  test.skip(wide(), "The inspector covers nothing here.");
-  await orchard.open("tasks/t-aside");
-  await page.getByRole("article").getByRole("button", { name: "r2", exact: true }).click();
-  const bar = page.locator("header", { has: page.getByRole("button", { name: /^Open the sidebar/ }) });
-  await expect(bar).toHaveJSProperty("inert", true);
-  const inside = () => page.evaluate(() => document.activeElement?.closest(".inspector") !== null && document.activeElement !== document.body);
+test("the keyboard never reaches the overview while another tab hides it", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-aside?show=design");
+  await expect(page.getByRole("tabpanel")).toContainText("Approved r2");
+  const hidden = () => page.evaluate(() => document.activeElement?.closest("[hidden], [inert]") !== null);
   for (const key of ["Shift+Tab", "Tab"]) {
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 24; i++) {
       await page.keyboard.press(key);
-      expect(await inside(), `${key} ${i}`).toBe(true);
+      expect(await hidden(), `${key} ${i}`).toBe(false);
     }
   }
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("complementary")).toHaveCount(0);
-  await expect(bar).toHaveJSProperty("inert", false);
 });
 
 test("questions and results come first, and one task stays together", async ({ page, orchard }) => {
@@ -971,7 +965,7 @@ test("questions and results come first, and one task stays together", async ({ p
 test("a log from another day keeps its columns apart", async ({ page, orchard }) => {
   for (const line of orchard.mock.world.logs.get("t-drafts-build")!) line.at = "2026-11-28T22:44:00Z";
   await orchard.open("tasks/t-drafts?show=log");
-  const row = page.getByRole("complementary").getByRole("listitem").first();
+  const row = page.getByRole("tabpanel").getByRole("listitem").first();
   await expect(row.locator("time")).toContainText("Nov");
   const time = (await row.locator("time").boundingBox())!;
   const kind = (await row.locator("b").boundingBox())!;

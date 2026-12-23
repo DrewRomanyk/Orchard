@@ -22,6 +22,7 @@ export function TabsTrigger({ className, ...props }: Styled<TabsPrimitive.Tab.Pr
   );
 }
 
+/** The one that was left is inert at once, but would stay in sight until the next frame. */
 export function TabsContent({ className, ...props }: Styled<TabsPrimitive.Panel.Props>) {
-  return <TabsPrimitive.Panel data-slot="tabs-content" className={cn("pt-3.5", className)} {...props} />;
+  return <TabsPrimitive.Panel data-slot="tabs-content" className={cn("pt-3.5 inert:hidden", className)} {...props} />;
 }

@@ -36,8 +36,6 @@ for (const [which, addresses] of Object.entries(ADDRESSES)) {
       await test.step(address || "no address", async () => {
         const opens = async () => {
           await expect(page.locator("h1")).toHaveText(heading);
-          // On a phone the inspector covers the bar that opens the sidebar.
-          if (test.info().project.name === "phone" && address.includes("show=")) return;
           await expect((await sidebar(page)).locator("[aria-current]")).toHaveText(place ? [new RegExp(`^${place}`)] : []);
         };
         await page.goto(orchard.url + address);
@@ -115,18 +113,29 @@ test("a code opened later is gone from the address before the page is drawn for 
   expect(page.url()).toBe(orchard.url);
 });
 
-test("after loading the page again, Back still closes the inspector", async ({ page, orchard }) => {
-  test.skip(test.info().project.name === "desktop", "The inspector stands beside the task here.");
+test("after loading the page again, Back still leads from a tab to the overview", async ({ page, orchard }) => {
   await orchard.open("tasks/t-late");
-  await page.getByRole("article").getByRole("button", { name: "See changed files" }).click();
-  await expect(page.getByRole("complementary")).toBeVisible();
+  const tab = (name: string) => page.getByRole("tab", { name, selected: true });
+  await page.getByRole("tab", { name: "Changes" }).click();
+  await expect(tab("Changes")).toBeVisible();
   const steps = await page.evaluate(() => history.length);
   await page.reload();
-  await page.getByRole("button", { name: "Back to the task" }).click();
-  await expect(page.getByRole("complementary")).toHaveCount(0);
+  await page.getByRole("tab", { name: "Overview" }).click();
+  await expect(tab("Overview")).toBeVisible();
   await page.goForward();
-  await expect(page.getByRole("complementary")).toBeVisible();
+  await expect(tab("Changes")).toBeVisible();
   expect(await page.evaluate(() => history.length)).toBe(steps);
+});
+
+test("the overview opens for the phase that was chosen in another tab", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-pays");
+  await page.getByRole("tab", { name: "Changes" }).click();
+  await page.getByRole("button", { name: /^Build/ }).click();
+  await expect(page.getByRole("tab", { name: "Changes", selected: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Build: changes" })).toBeAttached();
+  await page.getByRole("tab", { name: "Overview" }).click();
+  await expect(page.getByRole("button", { name: /^Build/ })).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("article", { name: "Result of Build" })).toBeVisible();
 });
 
 test("opening another phase leaves the page where it is", async ({ page, orchard }) => {
@@ -149,7 +158,7 @@ test("a query before the # changes nothing", async ({ page, orchard }) => {
   page.on("request", (request) => { if (/changes|design/.test(request.url())) asked.push(request.url().slice(orchard.url.length - 1)); });
   const changes = "#/tasks/t-late?show=changes&of=a41f09c2be70";
   const rightChanges = async () => {
-    await expect(page.getByRole("complementary")).toContainText("crates/store/src/saves.rs");
+    await expect(page.getByRole("tabpanel")).toContainText("crates/store/src/saves.rs");
     expect(new Set(asked.splice(0))).toEqual(new Set(["/api/phases/t-late-build/changes?of=a41f09c2be70"]));
     expect(page.url()).toBe(orchard.url + changes);
   };
@@ -163,9 +172,9 @@ test("a query before the # changes nothing", async ({ page, orchard }) => {
   await rightChanges();
 
   await page.goto(`${orchard.url}?via=test#/tasks/t-late?show=design`);
-  await expect(page.getByRole("complementary").getByRole("button", { name: "Design", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("tab", { name: "Design", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.reload();
-  await expect(page.getByRole("complementary").getByRole("button", { name: "Design", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("tab", { name: "Design", exact: true })).toHaveAttribute("aria-selected", "true");
 });
 
 for (const [where, address, heading] of [

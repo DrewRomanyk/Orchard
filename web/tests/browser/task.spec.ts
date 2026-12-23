@@ -58,3 +58,61 @@ for (const twice of [false, true]) {
     if (!twice) await audit(page);
   });
 }
+
+test("what a link opens stands beside the task on a wide screen, and never twice", async ({ page, orchard }) => {
+  test.skip(!wide(), "There is no room on a phone.");
+  await orchard.open("tasks/t-late");
+  const beside = page.getByRole("complementary");
+  await expect(beside).toHaveCount(0);
+  const link = page.getByRole("button", { name: "See changed files" });
+  await link.click();
+  await expect(beside).toContainText("crates/store/src/saves.rs");
+  await expect(page.getByRole("heading", { name: "Build: changes" })).toBeFocused();
+  await expect(page.getByRole("tabpanel", { name: "Overview" })).toBeVisible();
+  await beside.getByRole("tab", { name: "Log" }).click();
+  await expect(beside).toContainText("Oldest line first");
+
+  // The same thing as a tab of the page takes it away from beside it.
+  await page.getByRole("tablist", { name: "About this task" }).getByRole("tab", { name: "Log" }).click();
+  await expect(beside).toHaveCount(0);
+  await page.getByRole("button", { name: "Open something beside the task" }).click();
+  await expect(beside.getByRole("tab", { selected: true })).toHaveText("Changes");
+  await expect(beside.getByRole("tab", { name: "Log" })).toHaveCount(0);
+  await page.reload();
+  await expect(beside.getByRole("tab", { selected: true })).toHaveText("Changes");
+
+  await beside.getByRole("button", { name: "Close what is beside the task" }).click();
+  await expect(beside).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Open something beside the task" })).toBeFocused();
+  await page.getByRole("tab", { name: "Overview" }).click();
+  await link.click();
+  await beside.getByRole("button", { name: "Close what is beside the task" }).click();
+  await expect(link).toBeFocused();
+});
+
+test("what the owner chose and wrote in the overview is still there after another tab", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs");
+  await page.getByRole("radio", { name: /Codex/ }).check();
+  await page.getByRole("tab", { name: "Design" }).click();
+  await expect(page.getByRole("tabpanel")).toContainText("Approved r1");
+  await page.goBack();
+  await expect(page.getByRole("radio", { name: /Codex/ })).toBeChecked();
+  await expect(page.getByRole("button", { name: "Start on Codex" })).toBeEnabled();
+});
+
+test("tabs work with the arrow keys, and the chosen one is in sight with large text", async ({ page, orchard }) => {
+  await (await page.context().newCDPSession(page)).send("Page.setFontSizes", { fontSizes: { standard: 32, fixed: 26 } });
+  await orchard.open("tasks/t-late?show=log");
+  const tab = (name: string) => page.getByRole("tab", { name });
+  // Seen from the row, which can be scrolled sideways.
+  await expect.poll(() => tab("Log").evaluate((el) => {
+    const [row, one] = [el.parentElement!.getBoundingClientRect(), el.getBoundingClientRect()];
+    return one.left >= row.left - 1 && one.right <= row.right + 1;
+  })).toBe(true);
+  await tab("Log").focus({ timeout: 1000 });
+  await page.keyboard.press("ArrowLeft");
+  await expect(tab("Checks")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(tab("Checks")).toHaveAttribute("aria-selected", "true");
+  await expect(tab("Checks")).toBeFocused();
+});

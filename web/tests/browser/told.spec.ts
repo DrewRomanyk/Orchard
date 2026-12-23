@@ -1,4 +1,4 @@
-import { expect, readWorkerLog, test } from "./orchard.ts";
+import { expect, opened, overview, readWorkerLog, test } from "./orchard.ts";
 
 // What the page says is what happened, also when it went wrong.
 
@@ -108,10 +108,11 @@ test("a long log opens at its end, goes back on request, and counts as read only
   orchard.mock.world.logs.set("t-drafts-build", Array.from({ length: 1301 }, (_, i) => ({ n: i + 1, at, kind: "said" as const, text: `Line ${i + 1}.` })));
   await orchard.open("tasks/t-drafts");
   const next = page.getByRole("region", { name: "Continue Build" });
-  const looked = next.getByRole("checkbox", { name: "I looked at what the last worker did" });
+  // On a phone it is behind the log meanwhile.
+  const looked = page.getByRole("checkbox", { name: "I looked at what the last worker did", includeHidden: true });
   await expect(looked).toBeDisabled();
   await next.getByRole("button", { name: "Open its log" }).click();
-  const log = page.getByRole("complementary");
+  const log = opened(page);
   await expect(log.getByText("Line 1301.", { exact: true })).toBeAttached();
   await expect(looked).toBeDisabled();
   await log.getByRole("button", { name: "Show 500 of 1001 earlier lines" }).click();
@@ -123,7 +124,7 @@ test("a long log opens at its end, goes back on request, and counts as read only
   await expect(looked).toBeDisabled();
   await log.getByRole("button", { name: "Go to the end" }).click();
   await expect(log.getByText("The log of worker 1 ends here.")).toBeInViewport();
-  if (!wide()) await page.getByRole("button", { name: "Back to the task" }).click();
+  await overview(page);
   await looked.check();
 });
 

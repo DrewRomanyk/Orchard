@@ -20,8 +20,9 @@ type Mode = "changes" | "all" | "exact";
 /** A browser draws this many lines at once without a pause. More of them wait for a tap. */
 const MOST = 2000;
 
-export function DesignView({ task, accounts, revision, show }: {
-  task: Task; accounts: Account[] | undefined; revision: number | undefined; show: TaskView["show"];
+/** `heading` is the ID of the heading above it, which gets the focus after a change. */
+export function DesignView({ task, accounts, revision, show, heading }: {
+  task: Task; accounts: Account[] | undefined; revision: number | undefined; show: TaskView["show"]; heading: string;
 }) {
   const { design } = task;
   const { latest, publication, edit } = design;
@@ -50,11 +51,11 @@ export function DesignView({ task, accounts, revision, show }: {
   const write = () => {
     if (!draft) setDraft({ after: latest.number, text: latest.text });
     show("design");
-    focusOn("inspector");
+    focusOn(heading);
   };
 
   if (draft && revision === undefined) {
-    return <Editor task={task} draft={draft} setDraft={setDraft} saved={read} />;
+    return <Editor task={task} draft={draft} setDraft={setDraft} saved={read} heading={heading} />;
   }
 
   const lines = text === undefined ? 0 : text.split("\n").length;
@@ -117,7 +118,7 @@ export function DesignView({ task, accounts, revision, show }: {
           <button type="button" className="btn plain" onClick={() => setFull(shown)}>Show all of it</button>
         </div>
       )}
-      {isLatest && !approved && <Approve key={shown} task={task} accounts={accounts} shown={shown} off={off} />}
+      {isLatest && !approved && <Approve key={shown} task={task} accounts={accounts} shown={shown} off={off} heading={heading} />}
       {isLatest && !draft && <p><button type="button" className="btn plain" onClick={write}>Edit the design</button></p>}
     </>
   );
@@ -128,8 +129,8 @@ function nameOf(n: number, approved: number | undefined, newest: number): string
   return `r${n}${marks.length ? ` (${marks.join(", ")})` : ""}`;
 }
 
-function Approve({ task, accounts, shown: revision, off }: {
-  task: Task; accounts: Account[] | undefined; shown: number; off: string | false;
+function Approve({ task, accounts, shown: revision, off, heading }: {
+  task: Task; accounts: Account[] | undefined; shown: number; off: string | false; heading: string;
 }) {
   const change = useChange("design");
   const { publication, edit, latest } = task.design;
@@ -165,7 +166,7 @@ function Approve({ task, accounts, shown: revision, off }: {
         void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
           revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, closes: was.closes.map(({ id, version }) => ({ id, version })),
           stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id),
-        }, { say: `Approved r${was.revision}. Nothing has started.`, shows: paths.read.task(task.id), focus: "inspector" })}>Approve r{revision}</Act>
+        }, { say: `Approved r${was.revision}. Nothing has started.`, shows: paths.read.task(task.id), focus: heading })}>Approve r{revision}</Act>
       <p className="quiet">Approving starts nothing.</p>
     </section>
   );
@@ -185,8 +186,8 @@ function Compared({ rows }: { rows: Row[] }) {
   );
 }
 
-function Editor({ task, draft, setDraft, saved }: {
-  task: Task; draft: Draft; setDraft: (draft: Draft | undefined) => void; saved: (revision: number) => void;
+function Editor({ task, draft, setDraft, saved, heading }: {
+  heading: string; task: Task; draft: Draft; setDraft: (draft: Draft | undefined) => void; saved: (revision: number) => void;
 }) {
   const host = useHost();
   const key = `design ${task.id}`;
@@ -214,7 +215,7 @@ function Editor({ task, draft, setDraft, saved }: {
       <div className="btns">
         <Act look="go" change={change} shown={shown} off={same ? "Nothing changed yet." : behind && "First look at the newer revision above."}
           onAct={(was) => void change.send<Task, NewRevision>(paths.task(task.id) + "/design", { text: draft.text, after: was.after }, {
-            say: "Saved as a new revision. It is not approved yet.", shows: paths.read.task(task.id), sent: key, focus: "inspector",
+            say: "Saved as a new revision. It is not approved yet.", shows: paths.read.task(task.id), sent: key, focus: heading,
             // Whatever the owner typed meanwhile goes on from the revision that was just saved.
             done: (next) => {
               const more = host.draft<Draft>(key);
