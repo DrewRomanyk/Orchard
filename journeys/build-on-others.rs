@@ -557,6 +557,8 @@ fn what_was_approved_starts_only_on_the_sign_in_that_was_approved() {
     says("echo Logged in using an API key");
     orchard.accept(&alarms, "Implement", true);
     refused(&orchard, &alarms);
+    // Whatever else goes on here could wake it too, so let that end first.
+    sleep(Duration::from_secs(2));
 
     says("echo Logged in using ChatGPT");
     assert_eq!(ask(&orchard)["available"], true);
