@@ -139,6 +139,8 @@ test("the overview opens for the phase that was chosen in another tab", async ({
 });
 
 test("opening another phase leaves the page where it is", async ({ page, orchard }) => {
+  // Small enough that there is something to scroll.
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 500 });
   await orchard.open("tasks/t-pays");
   const build = page.getByRole("button", { name: /^Build/ });
   await expect(build).toHaveAttribute("aria-expanded", "false");
