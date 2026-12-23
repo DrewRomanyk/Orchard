@@ -18,7 +18,11 @@ pub use extension::{Extension, Item, Request, load_extensions};
 pub use pack::{Pack, Phase, Skill, Snapshot, Workflow, load_packs};
 pub use run::{CHECK_CHANGED, Job, Observation, Problem, Report, Why};
 
-use std::{collections::BTreeSet, fmt, path::PathBuf};
+use std::{
+    collections::BTreeSet,
+    fmt,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 
@@ -27,6 +31,21 @@ use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 pub struct Invalid {
     pub path: PathBuf,
     pub why: String,
+}
+
+impl Invalid {
+    /// The reason can repeat words of the file, which JSON lets hide a control character. It is
+    /// shown in a terminal and on the page, so such characters become visible here.
+    fn new(path: &Path, why: &str) -> Self {
+        let shown = |c: char| match is_unsafe(c) {
+            true => c.escape_unicode().to_string(),
+            false => c.into(),
+        };
+        Self {
+            path: path.into(),
+            why: why.chars().map(shown).collect(),
+        }
+    }
 }
 
 impl fmt::Display for Invalid {

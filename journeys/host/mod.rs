@@ -168,6 +168,7 @@ impl OwnerDesk for Desk {
         show inbox() -> Inbox = Inbox { items: vec![] };
         show accounts() -> Vec<Account> = vec![samples::an_account()];
         show packs() -> Vec<Pack> = vec![samples::pack()];
+        show bundles() -> Vec<Bundle> = vec![samples::bundle()];
 
         read repository(folder: &str) -> Repository = samples::repository();
         read project_tasks(project: &str) -> Vec<TaskSummary> = vec![samples::summary()];

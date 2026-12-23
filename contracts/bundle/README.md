@@ -1,6 +1,6 @@
 # Bundle, format 1
 
-A bundle is a folder that adds things to Orchard from outside its repository. It holds what a private setup needs and cannot publish. Proposed. **Orchard does not load one yet.** [Decision 010](../../docs/decisions/010-private-extensions.md) has the reasons, and [Check your own needs](needs.md) is a table to fill in. The [example](example/bundle.json) is fictional.
+A bundle is a folder that adds things to Orchard from outside its repository. It holds what a private setup needs and cannot publish. `orchard serve --bundle <folder>` attaches one, and several if repeated. **So far only its packs count. Orchard checks the other parts, says that they come later and starts none of the programs.** The formats stay a proposal until a private setup has compared them with its needs. [Decision 010](../../docs/decisions/010-private-extensions.md) has the reasons, and [Check your own needs](needs.md) is a table to fill in. The [example](example/bundle.json) is fictional.
 
 ```text
 example/
@@ -72,10 +72,20 @@ A bundle fits as a whole or not at all, and Orchard says why in one sentence. Th
 
 > bundle.json has format 2, and this Orchard reads format 1. Update Orchard, or go back to an older version of the bundle.
 
-[refused.json](refused.json) lists what must be refused, by a schema or by a [rule](../../scripts/bundle_rules.py) about how the files fit each other. To check a bundle of your own, today and later in its own tests, run this in Orchard's folder:
+[refused.json](refused.json) lists what must be refused, by a schema or by a [rule](../../scripts/bundle_rules.py) about how the files fit each other. Orchard starts all the same, without that bundle. Names of files in the bundle are never links. The bundle's own folder may be reached through one, and Orchard shows the real path.
+
+**To check a bundle of your own,** in its own tests or before an update, run this from any folder. It uses the [rules of the start](../../crates/packs/src/bundle.rs), changes nothing and starts no program. It exits with 0 if the bundle fits.
 
 ```sh
-mise exec -- uv run --python 3.13.12 scripts/bundle_rules.py path/to/your/bundle
+path/to/orchard/target/release/orchard check-bundle path/to/your/bundle
 ```
 
-It does not look at the text of skills and designs, or at links on the disk. The [loader for packs](../../crates/packs/src/pack.rs) does that. It runs no program.
+Without a built Orchard, the script does nearly the same. It does not look at the text of skills and designs, or at links on the disk.
+
+```sh
+uv run --python 3.13 path/to/orchard/scripts/bundle_rules.py path/to/your/bundle
+```
+
+## Begin your own
+
+Copy the [example](example/bundle.json) into a new repository, outside of Orchard's. Take away `extensions`, `kinds` and `connectors` with their folders until you need them. Give the bundle your own name in `bundle.json`, and rename the pack, its folder and its entry to match. Then check it.

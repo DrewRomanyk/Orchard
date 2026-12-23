@@ -4,10 +4,10 @@
 # ///
 """Says why a bundle does not fit contracts/bundle, in one sentence.
 
-A schema sees one file. The rest here is about how the files fit each other. Until Orchard loads
-bundles, a private setup can check itself with this:
+A schema sees one file. The rest here is about how the files fit each other. The rules that count
+are in crates/packs/src/bundle.rs, and `orchard check-bundle` uses them. This one needs no build:
 
-    mise exec -- uv run --python 3.13.12 scripts/bundle_rules.py <folder>
+    uv run --python 3.13 scripts/bundle_rules.py <folder>
 """
 import json
 import math

@@ -564,6 +564,7 @@ fn sample_of(answer: &str) -> Value {
         "HelpRequest" => json!(samples::request()),
         "Account" => json!(samples::an_account()),
         "Pack" => json!(samples::pack()),
+        "Bundle" => json!(samples::bundle()),
         "Feedback" => json!(samples::feedback()),
         other => panic!("no sample of {other}"),
     };

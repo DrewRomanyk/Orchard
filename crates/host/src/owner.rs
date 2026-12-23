@@ -88,6 +88,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/tasks/{id}", task, id),
         show!("/api/accounts", accounts),
         show!("/api/packs", packs),
+        show!("/api/bundles", bundles),
         read(
             "/api/repository",
             async |State(app): Host<D>, Query(Folder { folder }): Query<Folder>| {

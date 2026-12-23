@@ -88,6 +88,8 @@ fn main() -> ExitCode {
 enum Stop {
     Usage(String),
     Failed(String),
+    /// About a bundle alone. Orchard itself can run.
+    Misfit(String),
 }
 
 impl fmt::Display for Stop {
@@ -95,6 +97,7 @@ impl fmt::Display for Stop {
         match self {
             Self::Usage(why) => write!(f, "{why}\n\n{USAGE}"),
             Self::Failed(why) => write!(f, "Orchard cannot run. {why}"),
+            Self::Misfit(why) => write!(f, "The bundle does not fit. {why}"),
         }
     }
 }
@@ -316,6 +319,19 @@ fn show_link(door: &Door, port: u16) {
         door.new_code()
     );
     println!("It works once, for 10 minutes. Press Enter for a new link.");
+}
+
+/// The same rules as at the start, for the tests of a private repository.
+fn check_bundle(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
+    let (Some(folder), None) = (args.next(), args.next()) else {
+        return Err(Stop::Usage(
+            "`orchard check-bundle` needs the folder of one bundle.".into(),
+        ));
+    };
+    let bundle =
+        orchard_packs::load_bundle(folder.as_ref()).map_err(|refused| Stop::Misfit(refused.why))?;
+    println!("{} {} fits this Orchard.", bundle.name, bundle.version);
+    Ok(())
 }
 
 fn mcp(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {

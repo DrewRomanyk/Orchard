@@ -7,6 +7,7 @@
   { "why": "a part this Orchard does not know", "file": "bundle.json", "change": { "themes": ["dark"] },
     "says": "bundle.json has the field 'themes', which this Orchard does not know. It is a mistake, or the bundle needs a newer Orchard." },
   { "why": "a setting for everybody's safety", "file": "bundle.json", "change": { "settings": { "sandbox": "off" } } },
+  { "why": "a field that writes into the terminal", "file": "bundle.json", "change": { "\u001b[2J\u202eko": true } },
   { "why": "its own yes", "file": "bundle.json", "change": { "allowed": true } },
   { "why": "a listed part that is not there", "file": "bundle.json", "rule": true, "change": { "extensions": ["another"] },
     "says": "extensions/another/extension.json is missing." },
@@ -20,6 +21,8 @@
     { "id": "size", "label": "Size", "type": "choice", "options": ["Big", "big"] }
   ] } },
   { "why": "an icon of its own", "file": "kind", "change": { "icon": "./flame.svg" } },
+  { "why": "an icon that writes into the terminal", "file": "kind", "change": { "icon": "\u001b[2J" } },
+  { "why": "a card that writes into the terminal", "file": "kind", "change": { "card": ["\u001b[2J"] } },
   { "why": "a page of its own", "file": "kind", "change": { "html": "<b>Incident</b>" } },
   { "why": "one stage, which is none", "file": "kind", "change": { "stages": ["Open"] } },
   { "why": "a type that Orchard cannot draw", "file": "kind", "change": { "fields": [{ "id": "map", "label": "Map", "type": "html" }], "card": [] } },
@@ -61,6 +64,9 @@
     "says": "connectors/incident-desk/login is missing." },
   { "why": "a kind without its bundle", "file": "connector.json", "change": { "reads": [
     { "kind": "incident", "links": ["https://incidents.example.test/i/"] }
+  ] } },
+  { "why": "a kind that writes into the terminal", "file": "connector.json", "change": { "reads": [
+    { "kind": "example-tools/\u001b[2J", "links": ["https://incidents.example.test/i/"] }
   ] } },
   { "why": "a kind the bundle does not have", "file": "connector.json", "rule": true, "change": { "reads": [
     { "kind": "example-tools/ticket", "links": ["https://incidents.example.test/i/"] }

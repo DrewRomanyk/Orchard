@@ -89,6 +89,11 @@ impl Place {
         self.path("repo")
     }
 
+    /// Each folder in here is attached as a bundle.
+    pub fn bundles(&self) -> PathBuf {
+        self.path("bundles")
+    }
+
     pub fn data(&self) -> PathBuf {
         self.path("data")
     }
@@ -265,6 +270,13 @@ impl Orchard {
         // Packs of the owner's own, if a case wrote any.
         if packs.is_dir() {
             own.extend(["--packs".as_ref(), packs.as_os_str()]);
+        }
+        // And private bundles, each in a folder of its own.
+        let bundles = fs::read_dir(place.bundles()).into_iter().flatten();
+        let mut bundles: Vec<_> = bundles.map(|entry| entry.unwrap().path()).collect();
+        bundles.sort();
+        for bundle in &bundles {
+            own.extend(["--bundle".as_ref(), bundle.as_os_str()]);
         }
         Self::serve(&own, point)
     }

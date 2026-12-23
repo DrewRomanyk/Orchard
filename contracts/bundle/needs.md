@@ -4,7 +4,7 @@ For somebody who wants to use Orchard with private tools and does not know this 
 
 **What Orchard is.** A program on your own computer, with a page in the browser. You describe a task, approve its design, and an agent such as Claude Code or Codex works on it in a private copy of your repository. Orchard keeps the designs, questions, checks and evidence. It never lets an agent approve or accept anything.
 
-**What this is about.** You keep one private folder, a *bundle*, in a repository of your own. Orchard stays unchanged, and both are updated separately. **This is a proposal, and Orchard loads no bundle yet.** Only a pack can be used from a private folder today, with `orchard serve --packs <folder>`.
+**What this is about.** You keep one private folder, a *bundle*, in a repository of your own. Orchard stays unchanged, and both are updated separately. **Today only the packs of a bundle count,** with `orchard serve --bundle <folder>`. The rest is a proposal.
 
 | Part | What it does | Example |
 |---|---|---|

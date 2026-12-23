@@ -13,7 +13,7 @@ use orchard_store::{
 };
 
 use super::{
-    Orchard, Reply, SPACE, blocking, brief, fault, nothing_here, places,
+    Orchard, Reply, SPACE, blocking, brief, bundles, fault, nothing_here, places,
     projects::{check_new, real_folder, repository_of},
     runner,
     runs::Why,
@@ -391,6 +391,11 @@ impl OwnerDesk for Orchard {
         let own = self.own_pack()?;
         let packs = Self::packs(self);
         Ok(packs.iter().map(|pack| show::pack(pack, &own)).collect())
+    }
+
+    async fn bundles(&self) -> Reply<Vec<Bundle>> {
+        let loaded = Self::bundles(self, &self.packs_alone());
+        Ok(bundles::shown(loaded))
     }
 
     async fn repository(&self, folder: &str) -> Reply<Repository> {

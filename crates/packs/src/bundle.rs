@@ -199,10 +199,7 @@ pub fn load_bundle(folder: &Path) -> Result<Bundle, Invalid> {
 }
 
 fn invalid(path: &Path, why: String) -> Invalid {
-    Invalid {
-        path: path.into(),
-        why,
-    }
+    Invalid::new(path, &why)
 }
 
 fn read_bundle(folder: &Folder) -> Result<Bundle, String> {

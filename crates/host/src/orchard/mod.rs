@@ -6,6 +6,7 @@
 
 mod accounts;
 mod brief;
+mod bundles;
 mod checks;
 mod demo;
 mod fault;

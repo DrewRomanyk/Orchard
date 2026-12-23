@@ -1,6 +1,6 @@
 # 010 · Private extensions
 
-**Proposed on 2026-12-23, and nothing of it is built.** What works today is a single private pack, with `orchard serve --packs <folder>`. It waits for the list of gaps from a private setup. The formats are in [the contract](../../contracts/bundle/README.md), and [a table](../../contracts/bundle/needs.md) helps to compare them with one's own needs.
+**Proposed on 2026-12-23.** Built are steps 1 and 2 [below](#steps): a bundle can be attached, and its packs count. The rest waits for the list of gaps from a private setup. The formats are in [the contract](../../contracts/bundle/README.md), and [a table](../../contracts/bundle/needs.md) helps to compare them with one's own needs.
 
 ## Why
 
@@ -86,7 +86,7 @@ Until that sandbox is there, the rule is the one for extensions: run only what y
 ## Steps
 
 1. This proposal, the contract and a check that a private repository can run now.
-2. `--bundle`, with the packs in it. Text only, so no switch is needed.
+2. `--bundle`, with the packs in it, and `orchard check-bundle`. Text only, so no switch is needed. The other parts are checked and shown as coming later.
 3. Kinds, links and connectors that read: the sandbox, the page with the switches, and `uses`.
 4. Extensions, runners and `set_exposure`, each with the contract it waits for.
 

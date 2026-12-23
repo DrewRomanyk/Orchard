@@ -258,6 +258,14 @@ impl Orchard {
     /// Read again every time, so an edited pack counts for the next task. One that is broken is
     /// left out, and the terminal says why.
     pub(super) fn packs(&self) -> Vec<Pack> {
+        let mut packs = self.packs_alone();
+        let bundles = self.bundles(&packs).ready;
+        packs.extend(bundles.into_iter().flat_map(|bundle| bundle.packs));
+        packs
+    }
+
+    /// Those that no bundle brings.
+    pub(super) fn packs_alone(&self) -> Vec<Pack> {
         let folders = self.options.packs.iter().flat_map(|place| {
             if place.join("pack.json").is_file() {
                 return vec![place.clone()];

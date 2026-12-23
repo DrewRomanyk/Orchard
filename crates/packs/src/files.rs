@@ -125,8 +125,5 @@ fn told(error: &io::Error) -> String {
 }
 
 fn invalid(path: &Path, why: impl Into<String>) -> Invalid {
-    Invalid {
-        path: path.into(),
-        why: why.into(),
-    }
+    Invalid::new(path, &why.into())
 }

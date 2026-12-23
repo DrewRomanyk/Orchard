@@ -550,7 +550,8 @@ fn a_bundle_is_refused_for_everything_the_contract_lists() {
         };
         let why = bundle_refusal(|bundle| change(bundle, file, &case["change"]));
         assert_ne!(why, "it loaded", "{}", case["why"]);
-        assert!(why.ends_with('.') && !why.contains('\n'), "{why}");
+        let hidden = |c: char| c.is_control() || c == '\u{202e}';
+        assert!(why.ends_with('.') && !why.contains(hidden), "{why:?}");
         if let Some(says) = case["says"].as_str() {
             assert_eq!(why, says, "{}", case["why"]);
         }
