@@ -532,7 +532,7 @@ esac
     );
     // The tool runs outside its sandbox, and mise there would run what a worker wrote.
     let given = std::fs::read_to_string(home.join("given")).unwrap();
-    assert!(given.contains("mise.toml"), "{given}");
+    assert!(given.lines().any(|line| line == "mise.toml"), "{given}");
     assert!(!given.contains("MISE_"), "{given}");
     assert!(orchard.stop().success());
 }

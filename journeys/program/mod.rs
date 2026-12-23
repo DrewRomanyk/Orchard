@@ -134,8 +134,8 @@ impl Place {
         let file = self.path("another-file");
         fs::write(&file, text).unwrap();
         let blob = self.git(&["hash-object", "-w", file.to_str().unwrap()]);
-        let entry = format!("100644 blob {}\t{name}\n", blob.trim());
-        let tree = self.git(&["ls-tree", "main"]) + &entry;
+        let entry = format!("\n100644 blob {}\t{name}\n", blob.trim());
+        let tree = self.git(&["ls-tree", "main"]).trim_end().to_owned() + &entry;
         fs::write(&index, tree).unwrap();
         let made = Command::new("git")
             .arg("mktree")
