@@ -125,7 +125,7 @@ Built so far: pnpm, and the reminder to read the brief again after a summary.
 - **The [third mock](proposals/ui/README.md) is good enough to start building.** Drew's comments on it go into a fourth.
 - **The Lead leads and delegates,** following the engineering pack: one brief for each builder, each in a worktree with a pull request into `next`, and a different model for the review. The Lead merges into `next`. `main` waits for Drew.
 - **The owner completes an initiative** with a tap, after its last task was accepted and the Lead compared the result with the goal.
-- **Proposed, not agreed yet: waiting is for a point, not for a whole task.** Building waits until the other task is merged, designing waits for nothing, and the Lead can plan it differently. See [issue 12](https://github.com/DrewRomanyk/Orchard/issues/12).
+- **Waiting is for a point, not for a whole task.** Building waits until the other task is merged, designing waits for nothing, and the Lead can plan it differently. See [issue 12](https://github.com/DrewRomanyk/Orchard/issues/12).
 - **The first Linux system is Ubuntu 24.04.5 with git 2.54.** So Orchard may refuse git older than 2.43.
 - **An interrupted worker keeps its place.**
 - **Questions that a tool asks by itself go to the Lead first too,** where the runner can carry them. Permissions stay with the owner.
