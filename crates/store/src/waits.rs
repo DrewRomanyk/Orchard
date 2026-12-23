@@ -8,7 +8,7 @@ use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store, Worker,
-    board::{Board, Known, New, settle},
+    board::{Board, Known, New, settle, tick},
     commands::{Refusal, Tap, Tapped},
     leads::may_act,
     tasks::project_of,
@@ -37,6 +37,8 @@ pub struct NewWait<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Impossible {
     Wait(Refused<String>),
+    /// A flag has a name. Leave it out if there is none.
+    EmptyFlag,
     /// These tasks wait for a point that only the flag gives.
     FlagNeeded(Vec<String>),
 }
@@ -141,6 +143,9 @@ async fn set(
     if known.version != plan.version {
         return Ok(Planned::Outdated);
     }
+    if plan.flag.is_some_and(|flag| flag.trim().is_empty()) {
+        return Ok(Planned::Impossible(Impossible::EmptyFlag));
+    }
     let next = plan.waits.iter().map(|wait| Wait {
         step: wait.step,
         on: wait.on.to_owned(),
@@ -156,16 +161,23 @@ async fn set(
         return Ok(Planned::OwnerDecides);
     }
     let new_flag = known.flag.as_deref() != plan.flag;
+    let flag_at = if new_flag {
+        Some(tick(tx).await?)
+    } else {
+        known.flag_at
+    };
     let flag_by_owner = if new_flag {
         by == By::Owner
     } else {
         known.flag_by_owner
     };
     sqlx::query(
-        "UPDATE plans SET version=version+1, flag=?, flag_by_owner=? WHERE space=? AND task=?",
+        "UPDATE plans SET version=version+1, flag=?, flag_by_owner=?, flag_at=?
+        WHERE space=? AND task=?",
     )
     .bind(plan.flag)
     .bind(flag_by_owner)
+    .bind(flag_at)
     .bind(space)
     .bind(task)
     .execute(&mut *tx)

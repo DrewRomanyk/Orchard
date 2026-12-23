@@ -73,8 +73,9 @@ Each revision of a design remembers, for every task it waits for, which revision
 - **A change and what follows from it are saved together:** the news, the point announced from now on, whether each waiting step is free, and since when the task is done. So a crash loses no news and says none twice.
 - **One clock orders everything.** It gives milliseconds, never goes back and never gives the same time twice. So the number of a word is also the time at which the answer changed.
 - **Another answer is another row.** The same answer only renews when it was read, and what it was read from.
-- **Every start of Orchard marks what it read before as unread.** A word of the owner stays.
+- **Every start of the Host marks what it read before as unread.** A word of the owner stays. Another program that opens the data changes nothing.
 - **The repository's no is saved only if it had the commit before.** The store checks that, so the Host can report just what it read.
+- **The data has a number, and the upgrade is one transaction.** An Orchard that finds a higher number than its own changes nothing and says that the newer one has to be started. Every version before this one ignores the number, so it helps only from now on. There is no backup copy.
 - **Data from before this opens as it is.** Its tasks wait for nothing and have no flag. What they had reached by then is not news.
 
 ## What this costs

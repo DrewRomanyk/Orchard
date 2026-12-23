@@ -6,7 +6,7 @@ use orchard_core::{
 use serde::{Serialize, de::DeserializeOwned};
 use sqlx::{Error, Result, Row, SqliteConnection, sqlite::SqliteRow};
 
-use crate::board::Board;
+use crate::board::{Board, Look};
 
 const POINTS: [(Point, &str); 6] = [
     (Point::DesignApproved, "design_approved"),
@@ -115,14 +115,16 @@ impl PhaseFacts {
             Some(task) => Board::if_waiting(tx, space, Some(task)).await?,
             None => None,
         };
-        Self::from(&row, board.as_ref()).map(Some)
+        let words = board.as_ref().map(Board::words).unwrap_or_default();
+        let look = board.as_ref().map(|board| board.look(&words));
+        Self::from(&row, look.as_ref()).map(Some)
     }
 
-    /// `board` has the task, unless that waits for nothing.
-    pub fn from(row: &SqliteRow, board: Option<&Board>) -> Result<Self> {
+    /// `look` has the task, unless that waits for nothing.
+    pub fn from(row: &SqliteRow, look: Option<&Look<'_>>) -> Result<Self> {
         let task: Option<String> = row.try_get("task")?;
         let position: i64 = row.try_get("position")?;
-        let holds = |board: &Board| task.as_deref().is_some_and(|t| board.holds(t, position));
+        let holds = |look: &Look<'_>| task.as_deref().is_some_and(|t| look.holds(t, position));
         let publication: i64 = row.try_get("publication")?;
         let base: Option<String> = row.try_get("base")?;
         let generation = row.try_get::<Option<i64>, _>("generation")?.unwrap_or(0);
@@ -131,7 +133,7 @@ impl PhaseFacts {
         let facts = Facts {
             approved: publication > 0,
             previous_done: position <= 1 || base.is_some(),
-            held: board.is_some_and(holds),
+            held: look.is_some_and(holds),
             // Nothing stores yet which other design one was written against.
             read_again: false,
             worker: if generation == 0 {

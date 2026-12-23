@@ -44,6 +44,9 @@ pub struct Word<'a> {
     pub at: i64,
     /// The source can still be read. Always true for the owner.
     pub fresh: bool,
+    /// It was last read before the task got the flag that it has now. Until it is read again, it
+    /// says nothing about this flag, also if the name is the same.
+    pub old: bool,
 }
 
 /// What is known about a task that others wait for.
@@ -122,11 +125,11 @@ impl<'a> Task<'a> {
     }
 
     /// Whether everything that was said still adds up to `point`, also if nobody can be read now.
-    /// Of a flag that is new, only what can be read counts.
+    /// Of a flag that is new, only what was read since counts.
     /// This starts nothing. It only tells a source that fails from something that was undone.
     pub(crate) fn stands(&self, point: Point) -> bool {
         let fresh = |word: &Word<'a>| Word {
-            fresh: word.fresh || !self.new_flag || word.point == Point::Merged,
+            fresh: word.fresh || word.point == Point::Merged || !(self.new_flag || word.old),
             ..*word
         };
         let words: Vec<_> = self.words.iter().map(fresh).collect();
@@ -448,6 +451,7 @@ mod tests {
                             flag: task.flag.filter(|_| point != Point::Merged),
                             at,
                             fresh: true,
+                            old: false,
                         };
                         if source == Source::Owner {
                             let now = Task {
@@ -649,6 +653,7 @@ mod tests {
             flag: None,
             at: 1,
             fresh: true,
+            old: false,
         };
         let task = Task {
             result: Some("r1"),

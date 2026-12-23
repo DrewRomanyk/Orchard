@@ -75,6 +75,46 @@ async fn a_step_starts_only_once_all_it_waits_for_is_there() -> Result<()> {
     Ok(())
 }
 
+/// Such as a command that only reads, or a second Host that finds the first one and ends.
+#[tokio::test]
+async fn another_program_that_opens_the_data_changes_nothing() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (older, update) = (desk.ready("A").await?, desk.ready("B").await?);
+    done(desk.set(&update, None, &[on(&older)]).await?.unwrap());
+    desk.accept_all(&older).await?;
+    desk.merged(&older, true).await?;
+    let before = desk.store.plans("home").await?;
+    Store::open(&desk.file).await?.close().await;
+    assert_eq!(desk.store.plans("home").await?, before);
+    assert_eq!(desk.phases(&update).await?[0].1, Status::Ready);
+    Ok(())
+}
+
+/// Every version before this one ignores the number, so it only helps from now on.
+#[tokio::test]
+async fn data_of_a_newer_orchard_is_left_alone() -> Result<()> {
+    let desk = Desk::open().await?;
+    let version = sqlx::query_scalar("PRAGMA user_version");
+    let version: i64 = version.fetch_one(&desk.raw).await?;
+    assert!(version > 0);
+    let newer = format!(
+        "PRAGMA user_version = {}; DROP TABLE news_tasks",
+        version + 1
+    );
+    sqlx::raw_sql(&newer).execute(&desk.raw).await?;
+    let Err(why) = Store::open(&desk.file).await else {
+        panic!("it opened")
+    };
+    let why = why.to_string();
+    assert!(why.contains("A newer Orchard"), "{why}");
+    let left = desk.added().await?;
+    assert!(
+        left.iter().all(|one| !one.contains("news_tasks")),
+        "it changed the data"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_plan_is_kept_with_its_reasons_and_who_set_it() -> Result<()> {
     let mut desk = Desk::open().await?;
@@ -135,6 +175,13 @@ async fn a_plan_is_kept_with_its_reasons_and_who_set_it() -> Result<()> {
     done(desk.set(&d, None, &approved).await?.unwrap());
     done(desk.set(&d, None, &[on(&c)]).await?.unwrap());
     assert_eq!(desk.news(&mut seen).await?, [""; 0]);
+
+    for empty in ["", " "] {
+        assert_eq!(
+            desk.set(&b, Some(empty), &[]).await?,
+            Err(Impossible::EmptyFlag)
+        );
+    }
 
     // What the rules refuse leaves the old plan.
     let missing = Err(Impossible::Wait(Refused::NoSuchTask("t99".into())));
@@ -446,6 +493,10 @@ async fn an_answer_keeps_its_time_until_it_changes() -> Result<()> {
             ..on_for("all")
         },
         repository(&task, "r99", true),
+        Report {
+            points: &[(Point::FlagSome, true), (Point::FlagSome, false)],
+            ..on_for("all")
+        },
         Report {
             space: "work",
             ..repository(&task, &result, true)
@@ -953,6 +1004,9 @@ impl Desk {
             let drop = format!("DROP {one}");
             sqlx::query(&drop).execute(&self.raw).await?;
         }
+        sqlx::query("PRAGMA user_version = 0")
+            .execute(&self.raw)
+            .await?;
         Ok(())
     }
 
@@ -986,20 +1040,32 @@ async fn data_from_before_opens_unchanged_also_after_a_stop_in_the_middle() -> R
     desk.take_back(&taken_back).await?;
     let before = desk.store.tasks("home").await?;
 
-    // Each statement of the upgrade takes effect as a whole, so it can stop only between two.
     let added = desk.added().await?;
-    assert_eq!(
-        added.len(),
-        ADDED.len() + 2,
-        "two of the tables have an index"
-    );
-    for stop in 0..=added.len() {
+    let version = "SELECT user_version FROM pragma_user_version";
+    let now: i64 = sqlx::query_scalar(version).fetch_one(&desk.raw).await?;
+    let mut stops = [0, 0];
+    for pauses in 0..400 {
         desk.as_before().await?;
-        for statement in &added[..stop] {
-            sqlx::query(statement).execute(&desk.raw).await?;
+        let opened = cut_short(pauses, Store::open(&desk.file))
+            .await
+            .transpose()?;
+        // The upgrade is there as a whole or not at all.
+        let there = desk.added().await?;
+        let number: i64 = sqlx::query_scalar(version).fetch_one(&desk.raw).await?;
+        let whole = number == now;
+        assert!(whole || number == 0, "{number} after {pauses} pauses");
+        assert_eq!(
+            there,
+            if whole { &added[..] } else { &[] },
+            "after {pauses} pauses"
+        );
+        stops[usize::from(whole)] += 1;
+        let ended = opened.is_some();
+        if let Some(opened) = opened {
+            opened.close().await;
         }
         desk.restart().await?;
-        assert_eq!(desk.added().await?, added, "stopped after {stop}");
+        assert_eq!(desk.added().await?, added);
         let expected = [
             (&designed, None),
             (&approved, Some("design_approved")),
@@ -1014,9 +1080,13 @@ async fn data_from_before_opens_unchanged_also_after_a_stop_in_the_middle() -> R
                     .fetch_one(&desk.raw)
                     .await?;
             let expected = (announced.map(str::to_owned), 0);
-            assert_eq!(plan, expected, "stopped after {stop}");
+            assert_eq!(plan, expected, "after {pauses} pauses");
+        }
+        if ended {
+            break;
         }
     }
+    assert!(stops[0] > 3 && stops[1] > 0, "{stops:?}");
 
     assert_eq!(desk.store.tasks("home").await?, before);
     let mut seen = 0;

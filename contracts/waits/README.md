@@ -72,7 +72,7 @@ A point **stands** if somebody said yes to it and nobody a no that counts, also 
 
 - It is not done any more, until that is read again with the flag of now.
 - The furthest announced point goes back to at most `merged`. No news says that the old flag was taken back.
-- What was said about a flag of this name before counts for this only if it can be read now.
+- What was said about a flag of this name before counts for this only once it is read again. That stays so also if the task is dropped before that.
 - A step that this frees or holds back is news, also without news about the task itself: “Implement of “Update now” waits again.”
 
 **A dropped task is not done.** If its merge is confirmed later, that frees others, and the task stays dropped until the owner takes it up.

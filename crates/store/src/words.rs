@@ -33,7 +33,8 @@ pub enum Taken {
     New,
     /// It said the same before. Only when it was last read is new.
     Same,
-    /// No such result of this task, or nothing that this source can know. Nothing changed.
+    /// No such result of this task, nothing that this source can know, or two answers about one
+    /// point. Nothing changed.
     Refused,
 }
 
@@ -63,8 +64,10 @@ impl Store {
             Source::Owner => false,
         };
         let flags = |point| point == Point::Merged || report.flag.is_some();
-        let mut points = report.points.iter();
-        if !points.all(|(point, _)| known(*point) && flags(*point)) {
+        let mut points = report.points.iter().map(|(point, _)| *point);
+        let twice = (points.clone().enumerate())
+            .any(|(at, point)| report.points[..at].iter().any(|(other, _)| *other == point));
+        if twice || !points.all(|point| known(point) && flags(point)) {
             return Ok(Taken::Refused);
         }
         let mut tx = self.write().await?;
@@ -81,8 +84,8 @@ impl Store {
             return Ok(Taken::Refused);
         }
         let board = Board::read(&mut tx, space).await?;
-        let heard = &board.find(task).ok_or(sqlx::Error::RowNotFound)?.heard;
-        let words: Vec<_> = heard.iter().map(Heard::word).collect();
+        let known = board.find(task).ok_or(sqlx::Error::RowNotFound)?;
+        let (heard, words) = (&known.heard, known.words());
         let now = tick(&mut tx).await?;
         let mut taken = Taken::Same;
         for (point, reached) in report.points {
@@ -95,6 +98,7 @@ impl Store {
                 flag,
                 at: now,
                 fresh: true,
+                old: false,
             };
             let before = |old: &&Heard| {
                 let old = old.word();
@@ -184,7 +188,7 @@ impl Store {
         let Some(known) = board.find(task) else {
             return Ok(Ok(Refusal::Missing.into()));
         };
-        let words: Vec<_> = known.heard.iter().map(Heard::word).collect();
+        let words = known.words();
         let newest = words.iter().map(|word| word.at).max().unwrap_or(0);
         let now = known.task(&words);
         if (now.result, now.flag, newest) != (says.result, says.flag, says.newest) {
@@ -207,6 +211,7 @@ impl Store {
                 flag: now.flag.filter(|_| point != Point::Merged),
                 at,
                 fresh: true,
+                old: false,
             };
             save(
                 &mut tx,

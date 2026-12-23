@@ -690,7 +690,8 @@ CREATE TABLE IF NOT EXISTS clock (
 ) STRICT;
 
 -- What a task's plan says beside its design, and what was said about the task so far. `version`
--- goes up with every new flag or list of waits. `announced` is the furthest point in the news.
+-- goes up with every new flag or list of waits. `flag_at` is when the flag last changed. What a
+-- source said about one of the same name before that counts once it is read again. `announced` is the furthest point in the news.
 -- `free` is what was last said about `step`, and only counts while the task has waits. `done` is
 -- since when it is done. Only `settle` writes the last four.
 CREATE TABLE IF NOT EXISTS plans (
@@ -699,6 +700,7 @@ CREATE TABLE IF NOT EXISTS plans (
     version INTEGER NOT NULL DEFAULT 0,
     flag TEXT CHECK (flag <> ''),
     flag_by_owner INTEGER NOT NULL DEFAULT 0 CHECK (flag_by_owner IN (0, 1)),
+    flag_at INTEGER,
     announced TEXT,
     step TEXT,
     free INTEGER NOT NULL DEFAULT 0 CHECK (free IN (0, 1)),
