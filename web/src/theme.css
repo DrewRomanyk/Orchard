@@ -7,28 +7,33 @@
 @import "tailwindcss/preflight.css" layer(base);
 @import "tailwindcss/utilities.css" layer(utilities);
 
-@theme {
+/* What a theme changes. The values are further down, one list for each theme. */
+@theme inline {
   --color-*: initial;
-  --color-background: light-dark(#ffffff, #14201b);
-  --color-foreground: light-dark(#172a25, #edf5f0);
-  --color-muted: light-dark(#eff5f0, #0d1612);
-  --color-muted-foreground: light-dark(#53665f, #a9bdb4);
-  --color-popover: light-dark(#ffffff, #1a2923);
-  --color-hover: light-dark(#f7faf7, #1a2923);
-  --color-border: light-dark(#d3dfd8, #2f4038);
-  --color-input: light-dark(#7a8d84, #758c80);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-popover: var(--popover);
+  --color-hover: var(--hover);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent: var(--accent);
+  --color-ring: var(--ring);
+}
+
+/* The same in every theme. Most of these colors mean something. */
+@theme {
   --color-shade: light-dark(rgb(23 42 37 / .3), rgb(0 0 0 / .55));
 
-  --color-primary: light-dark(#116645, #8ee3b3);
-  --color-primary-foreground: light-dark(#ffffff, #0b2419);
-  --color-accent: light-dark(#e2f3e9, #244a39);
-  --color-ring: light-dark(#116645, #8ee3b3);
   --color-destructive: light-dark(#a4312a, #ffaca4);
   --color-destructive-soft: light-dark(#fcebe9, #40211f);
 
   --color-needs: light-dark(#885218, #ffcb88);
   --color-needs-soft: light-dark(#fff2da, #392c1e);
-  --color-needs-mark: light-dark(#cc7a1f, #f5b462);
+  --color-needs-mark: light-dark(#be7018, #f5b462);
   --color-working: light-dark(#245fa3, #90bff5);
   --color-working-soft: light-dark(#e3eefa, #1d3048);
   --color-done: light-dark(#26704b, #83d3a8);
@@ -72,8 +77,51 @@
   :root[data-scheme="light"] { color-scheme: light; }
   :root[data-scheme="dark"] { color-scheme: dark; }
 
-  body { background: var(--color-background); color: var(--color-foreground); font-size: var(--text-base); line-height: var(--text-base--line-height); font-variant-numeric: tabular-nums; }
-  :focus-visible { outline: 2px solid var(--color-ring); outline-offset: 2px; }
+  /* A theme tints every surface and keeps the contrasts of Orchard's own, which a test compares. The list
+     counts for whatever carries its name, so a sample can show a theme that is not chosen. */
+  :root, [data-theme] {
+    --background: light-dark(#ffffff, #14201b);
+    --foreground: light-dark(#172a25, #edf5f0);
+    --muted: light-dark(#eff5f0, #0d1612);
+    --muted-foreground: light-dark(#53665f, #a9bdb4);
+    --popover: light-dark(#ffffff, #1a2923);
+    --hover: light-dark(#f7faf7, #1a2923);
+    --border: light-dark(#d3dfd8, #2f4038);
+    --input: light-dark(#7a8d84, #758c80);
+    --primary: light-dark(#116645, #8ee3b3);
+    --primary-foreground: light-dark(#ffffff, #0b2419);
+    --accent: light-dark(#e2f3e9, #244a39);
+    --ring: var(--primary);
+  }
+  [data-theme="lake"] {
+    --background: light-dark(#f5fbfe, #0f2026);
+    --foreground: light-dark(#0e2730, #ebf5f9);
+    --muted: light-dark(#dbf1fa, #06171d);
+    --muted-foreground: light-dark(#46606a, #a4bcc7);
+    --popover: light-dark(#ffffff, #132831);
+    --hover: light-dark(#eaf5fa, #132831);
+    --border: light-dark(#c3dce6, #25404b);
+    --input: light-dark(#678592, #6c8b98);
+    --primary: light-dark(#005f6a, #89dfec);
+    --primary-foreground: light-dark(#ffffff, #05232d);
+    --accent: light-dark(#d4f4fa, #1b494f);
+  }
+  [data-theme="stone"] {
+    --background: light-dark(#fcf9f7, #1f1d1b);
+    --foreground: light-dark(#27231f, #f6f2ef);
+    --muted: light-dark(#f2ece5, #151412);
+    --muted-foreground: light-dark(#625b54, #beb8b1);
+    --popover: light-dark(#ffffff, #282523);
+    --hover: light-dark(#f7f3ee, #282523);
+    --border: light-dark(#ded6ce, #3f3b37);
+    --input: light-dark(#878077, #8b867f);
+    --primary: light-dark(#423b33, #e8e1d9);
+    --primary-foreground: light-dark(#ffffff, #221f1c);
+    --accent: light-dark(#f3efea, #46433f);
+  }
+
+  body { background: var(--background); color: var(--foreground); font-size: var(--text-base); line-height: var(--text-base--line-height); font-variant-numeric: tabular-nums; }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 
   /* Base UI scrolls long lists itself. It would add this in a style element, which the Host's policy refuses. */
   .base-ui-disable-scrollbar { scrollbar-width: none; }
