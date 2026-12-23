@@ -208,7 +208,10 @@ async fn a_dropped_task_stops_keeps_its_work_and_can_be_taken_up() -> Result<()>
         )
         .await?;
     assert_eq!(twice, Tapped::Refused(Refusal::Outdated));
-    assert_eq!(desk.news(&mut seen).await?, ["“A” was dropped."]);
+    assert_eq!(
+        desk.news(&mut seen).await?,
+        ["“A” was dropped. Choose what Implement of “B” waits for instead."]
+    );
     let says = desk.plan(&waiter).await?.says.unwrap();
     assert!(
         says.contains("was dropped, so that will not happen"),
@@ -527,10 +530,18 @@ async fn completing_drops_what_was_shown_and_ends_when_all_has_stopped() -> Resu
     for (task, stage) in stages {
         assert_eq!(desk.plan(task).await?.stage, stage);
     }
-    // No news that one inside waits again, and none about what is merged, because it stays merged.
+    // No news that one inside waits again. What is merged is news only because one elsewhere waits
+    // for more than that.
     let news: Vec<NewsView> = desk.store.news("home", seen).await?;
     let says: Vec<_> = news.iter().map(|news| &*news.says).collect();
-    assert_eq!(says, ["“Runs” was dropped.", "“New” was dropped."]);
+    assert_eq!(
+        says,
+        [
+            "“Rolling” was dropped. Choose what Implement of “Elsewhere” waits for instead.",
+            "“Runs” was dropped.",
+            "“New” was dropped."
+        ]
+    );
     Ok(())
 }
 

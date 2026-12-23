@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use orchard_core::{
-    point::{self, Point, Reading, Source, Stage, Word},
-    wait::{self, Affected, Flag, Listed, Step, Wait, holding, sentence, turned},
+    point::{self, News, Point, Reading, Source, Stage, Word},
+    wait::{self, Affected, Flag, Listed, Step, Wait, holding, in_vain, sentence, turned},
 };
 use sqlx::{Error, Result, Row, SqliteConnection};
 
@@ -470,7 +470,7 @@ impl<'a> Look<'a> {
     }
 
     /// What the change of `known` means for it and for each task that waits for it.
-    fn settle(&self, known: &Known, new_waits: bool, now: i64) -> Settled {
+    fn settle(&self, known: &Known, new: New, now: i64) -> Settled {
         let task = self.find(&known.id).expect("it is on this board");
         let (announced, news) = task.news(known.said.announced);
         let mut all = BTreeMap::new();
@@ -489,7 +489,7 @@ impl<'a> Look<'a> {
             let list = waiter.list();
             let at = self.step(waiter);
             let said = all.entry(waiter.id.clone()).or_insert(waiter.said);
-            if at != said.step || (own && new_waits) {
+            if at != said.step || (own && new.waits) {
                 let reads = |on: &String, point| self.reads(on, point);
                 said.free = at.is_some_and(|step| holding(&list, step, reads).is_empty());
                 said.step = at;
@@ -498,6 +498,17 @@ impl<'a> Look<'a> {
                 steps.push((waiter, at.expect("only a step turns"), free));
             }
         }
+        let never = self
+            .board
+            .tasks
+            .iter()
+            .filter(|_| new.dropped)
+            .filter_map(|waiter| {
+                let step = in_vain(&waiter.list(), self.step(waiter), (&known.id, &task))?;
+                Some((waiter, step))
+            });
+        let never: Vec<_> = never.collect();
+        let news = news.or((!never.is_empty()).then_some(News::DROPPED));
         if news.is_none() && steps.is_empty() {
             return Settled {
                 said: all,
@@ -514,9 +525,18 @@ impl<'a> Look<'a> {
             },
         });
         let affected: Vec<_> = affected.collect();
-        let says = wait::news(news.map(|news| (&*known.title, news)), &affected);
+        let vain = never
+            .iter()
+            .map(|(waiter, step)| (waiter.name_of(*step), &*waiter.title));
+        let vain: Vec<_> = vain.collect();
+        let says = wait::news(news.map(|news| (&*known.title, news)), &affected, &vain);
         let about = news.map(|_| known.id.clone());
-        let waiters = steps.iter().map(|(waiter, ..)| waiter.id.clone());
+        let mut waiters: Vec<_> = steps.iter().map(|(waiter, ..)| waiter.id.clone()).collect();
+        for (waiter, _) in never {
+            if !waiters.contains(&waiter.id) {
+                waiters.push(waiter.id.clone());
+            }
+        }
         Settled {
             said: all,
             news: Some((says, about.into_iter().chain(waiters).collect())),
@@ -530,6 +550,16 @@ pub(crate) struct New {
     /// The flag was added, renamed or removed.
     pub flag: bool,
     pub waits: bool,
+    /// The task was dropped.
+    pub dropped: bool,
+}
+
+impl New {
+    pub const DROPPED: Self = Self {
+        flag: false,
+        waits: false,
+        dropped: true,
+    };
 }
 
 /// Work out what the change of `task` means, and save it with the news. Every change of an
@@ -549,7 +579,7 @@ pub(crate) async fn settle(
         ..board.look(&words)
     };
     let known = board.find(task).ok_or(Error::RowNotFound)?;
-    let Settled { said, news } = look.settle(known, new.waits, now);
+    let Settled { said, news } = look.settle(known, new, now);
     for (id, said) in &said {
         // The task itself is written also without a difference, which tells the clients of it.
         if id != task && board.find(id).is_some_and(|before| before.said == *said) {

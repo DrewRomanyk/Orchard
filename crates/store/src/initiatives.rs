@@ -276,7 +276,7 @@ impl Store {
             cut_off.extend(cancel(&mut tx, tap, task, at, "", Some(id)).await?);
         }
         for task in &drops {
-            settle(&mut tx, space, task, New::default()).await?;
+            settle(&mut tx, space, task, New::DROPPED).await?;
         }
         sqlx::query(
             "UPDATE initiatives SET version=version+1, confirmed=?, confirmed_by=?

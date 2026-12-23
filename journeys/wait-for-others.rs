@@ -14,7 +14,7 @@ use orchard_core::{
 };
 use orchard_store::{
     Impossible, NewWait, Plan, Planned, Refusal, Report, Says, Speaker, Store, Taken, Tapped,
-    Worker,
+    WaitView, Worker,
 };
 use serde_json::Value;
 use sqlx::Result;
@@ -793,8 +793,11 @@ impl<'a> Play<'a> {
         let id = &self.ids[name];
         let was = self.tasks.insert(name.into(), task.clone());
         let was = was.unwrap_or(Value::Null);
-        assert_eq!(task["approved"], true, "{name}");
-        if was["approved"] != true {
+        assert!(
+            was["approved"] != true || task["approved"] == true,
+            "{name}"
+        );
+        if was["approved"] != true && task["approved"] == true {
             self.desk.approve(id).await?;
         }
         if was["flag"] != task["flag"] {
@@ -1213,7 +1216,15 @@ async fn orders(seeds: std::ops::Range<u64>) -> Result<(usize, usize)> {
                     .filter(|was| was.0 == step && was.2 == version);
                 let flipped = same.is_some_and(|was| was.1 != free);
                 let named = news.iter().any(|news| news.tasks.contains(&id));
-                assert!(id == task || flipped == named, "{about}: {id} {news:?}");
+                // Dropping a task is also news for a step that now waits in vain.
+                let never =
+                    |wait: &WaitView| wait.wait.on == task && wait.reads == Reading::Dropped;
+                let now_dropped = plan.dropped.is_none() && plans[&task].dropped.is_some();
+                let vain = now_dropped && step.is_some() && plans[&id].waits.iter().any(never);
+                assert!(
+                    id == task || (flipped || vain) == named,
+                    "{about}: {id} {news:?}"
+                );
                 turned += usize::from(flipped);
             }
             for wait in &plans[&watcher].waits {
