@@ -8,19 +8,20 @@ It is Node 22.13 or newer without packages, like the [extensions](../../extensio
 
 | Call | In T3 Code |
 |---|---|
-| `describe` | Lists Codex and Antigravity, and Claude as not allowed yet. Deletes projects whose run Orchard has forgotten. |
+| `describe` | Lists Codex and Antigravity, and Claude as not allowed yet. Tidies up projects whose run Orchard has forgotten. |
 | `prepare` | Makes a project on the run's folder and a thread without a message. That starts nothing. Gives the project Orchard's tools. |
 | `go` | Sends the message into that thread, once |
 | `look` | Reads the thread. Before it says `over`, it archives the thread and looks again. |
 | `answer` | Answers one open question with one of its options |
-| `stop` | Archives the thread and all others in the project, ends programs that are left, and says `detached` |
+| `stop` | Archives the thread and all others in the project, ends programs that are left, and says `detached`. Of a run that never started it deletes the project and says `nothing`. |
 
-- **One project for each run,** because T3 Code works only in a project's own folder and gives tools to a whole project. It goes when the folder with the run's notes is gone.
+- **One project for each run,** because T3 Code works only in a project's own folder and gives tools to a whole project. It goes when the folder with the run's notes was deleted.
+- **A folder that is only out of sight costs nothing.** The plugin acts only if the folder's parent is still the same one and can be read. So Orchard has to leave the parent in place when it deletes the notes. A thread that is still open is closed first, and its project goes at a later `describe`.
 - **Only this run's thread gets the tools.** A line of shell compares `T3CODE_THREAD_ID` before it starts them. T3 Code's settings hold the path of the token's file, never the token.
 - **An archived thread is closed for good.** It takes no message, also none that is still on its way, and T3 Code does not go on with it after a restart.
-- **T3 Code may go on by itself** with a run that is not over, after a restart, a limit, or when a helper of the agent is done. It stays the same run with the same turn, and the log says so. While T3 Code waits for a helper or a command in the background, the run is `working`, also if the agent stopped talking.
+- **T3 Code may go on by itself** with a run that is not over, after a restart, a limit, or when a helper of the agent is done. It stays the same run with the same turn, and the log says so. While T3 Code waits for a helper or a command in the background, the run is `working`, also if the agent stopped talking. The log names the helper.
 - **A stop is no success while T3 Code is away.** Orchard asks again. A `look` that finds a stopped run still open closes it too.
-- **Programs that are left** are found by `T3CODE_THREAD_ID` in their environment, and ended. macOS hides the environment of its own programs, such as `sh` and `sleep`. So the answer is `detached` and never `nothing`.
+- **Programs that are left** are found by `T3CODE_THREAD_ID` in their environment, and ended. macOS hides the environment of its own programs, such as `sh` and `sleep`. So once `go` began, the answer is `detached` and never `nothing`.
 
 ## Before the first real run
 

@@ -308,11 +308,125 @@ class Cases(unittest.TestCase):
         self.assertEqual(now["state"]["end"], {"is": "completed"})
         self.assertIn("Now it is done.", [one["text"] for one in now["lines"]])
         self.assertIn("problem", [one["kind"] for one in now["lines"]])
+        self.assertTrue(any(
+            one["text"].startswith("Started a helper: rests") for one in now["lines"]
+        ), "The log names what it waits for")
         self.assertEqual(run.bench.starts(), 1)
         run.end()
         self.stays_ended(run)
 
+    # A run that never started.
+
+    def projects(self, run):
+        folder = run.demands["place"]["folder"]
+        told = run.product().call("t3_project_list")["projects"]
+        return [one for one in told if one["workspaceRoot"] == folder]
+
+    def test_nothing_is_left_of_a_run_that_never_started(self):
+        run = self.run_of("works")
+        run.prepare()
+        run.bench.cut()
+        self.assertEqual(run.ask("stop")["because"], "unreachable")
+        run.bench.mend()
+        self.assertEqual(run.ask("stop")["left"], "nothing")
+        self.assertEqual(self.projects(run), [])
+        self.assertEqual(run.look()["state"]["end"], {"is": "interrupted"})
+        run.bench.cut()  # What is final needs nobody to say it again.
+        self.assertEqual(run.ask("stop")["left"], "nothing")
+        run.bench.mend()
+        self.assertEqual(run.ask("go")["is"], "refused")
+        self.assertEqual(run.prepare()["is"], "refused")
+        self.stays_ended(run, starts=0)
+
+    def test_nothing_is_left_wherever_prepare_died(self):
+        for moment in range(1, 40):
+            run = self.run_of("works")
+            run.bench.die_after(moment)
+            try:
+                run.prepare()
+                return self.assertGreater(moment, 12)
+            except Died:
+                there = (run.files / "notes.json").exists()
+                told = run.ask("stop")
+            with self.subTest(moment=moment):
+                self.assertEqual(told["left"], "nothing" if there else "unknown")
+                self.assertEqual(self.projects(run), [])
+
+    def test_a_go_that_began_is_never_nothing(self):
+        seen = set()
+        for moment in range(1, 10):
+            run = self.run_of("works")
+            run.prepare()
+            run.bench.die_after(moment)
+            try:
+                run.ask("go")
+                break
+            except Died:
+                went = run.notes().get("went", False)
+                told = run.ask("stop")
+            self.assertEqual(told.get("because", told["left"]), "detached" if went else "nothing")
+            self.assertEqual(run.bench.running(), 0)
+            seen.add(went)
+        self.assertEqual(seen, {True, False})
+
+    def test_notes_that_are_missing_or_torn_prove_nothing(self):
+        for harm in ("missing", "torn"):
+            with self.subTest(harm=harm):
+                run = self.run_of("works")
+                run.prepare()
+                notes = run.files / "notes.json"
+                notes.write_bytes(notes.read_bytes()[:-9]) if harm == "torn" else notes.unlink()
+                self.assertEqual(run.ask("stop")["left"], "unknown")
+                self.assertEqual(len(self.projects(run)), 1)
+
+    def test_a_thread_that_somebody_used_before_the_start_is_no_longer_ours_to_start(self):
+        run = self.run_of("works")
+        run.prepare()
+        thread, words = run.notes()["thread"], run.bench.agents["works"]
+        run.product().call("t3_thread_send", threadId=thread, message=words)
+        self.assertEqual((run.bench.starts(), run.ask("go")["is"]), (1, "refused"))
+        told = run.close()
+        self.assertEqual((told["left"], told["because"]), ("unknown", "detached"))
+        self.stays_ended(run)
+
     # Tidying up.
+
+    def test_a_folder_that_is_only_out_of_sight_costs_no_run_its_project(self):
+        run = self.run_of("works").begin()
+        run.bench.settle()
+        private, away = run.files.parent, run.files.parent.with_name("elsewhere")
+
+        def nothing_happens(what):
+            for _ in range(2):
+                run.ask("describe", run=None)
+            self.assertEqual((len(self.projects(run)), run.bench.running()), (1, 1), what)
+            self.assertFalse(run.thread()["thread"]["archived"], what)
+
+        thread = run.notes()["thread"]
+        run.notes = lambda: {"thread": thread}
+        private.rename(away)
+        nothing_happens("The disk is not there, or the data was moved")
+        private.mkdir()
+        nothing_happens("An empty place for a disk, or other data")
+        private.rmdir()
+        away.rename(private)
+        private.chmod(0)
+        try:
+            nothing_happens("Nobody may read it")
+        finally:
+            private.chmod(0o700)
+        self.assertEqual(run.until("working", "over")["state"]["is"], "working")
+        run.end()
+
+    def test_a_run_that_lost_its_notes_is_closed_before_its_project_goes(self):
+        run = self.run_of("delegates").begin()
+        until(lambda: len(run.bench.noted("asked T3")) == 2, 40, "two helpers")
+        shutil.rmtree(run.files)
+        run.ask("describe", run=None)
+        self.assertEqual(len(self.projects(run)), 1, "It was still at work")
+        for _ in range(4):
+            run.ask("describe", run=None)
+        self.assertEqual((self.projects(run), run.bench.running()), ([], 0))
 
     def test_a_project_goes_with_the_notes_of_its_run_and_no_other(self):
         run = self.run_of("finishes").begin()

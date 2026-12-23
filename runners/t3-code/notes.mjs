@@ -4,7 +4,7 @@ import {
   renameSync, rmSync, statSync, writeSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 /** These notes say nothing about this run, so nothing may be done because of them. */
@@ -125,6 +125,20 @@ export class Lasting {
     if (!folder || !existsSync(folder)) return [];
     return readdirSync(folder).filter((name) => name.endsWith(".json"))
       .map((name) => JSON.parse(readFileSync(join(folder, name), "utf8")))
-      .filter((project) => !existsSync(project.files));
+      .filter(({ files, parent }) => isGone(files, parent));
+  }
+}
+
+/** Tells one folder from another one at the same place. */
+export const identity = (folder) => statSync(folder).ino;
+
+/** Thrown away, and not only out of sight. A disk that is not there, or data that was moved or
+ * restored, leaves no parent, one that cannot be read, or another one. */
+function isGone(path, parent) {
+  try {
+    const folder = dirname(path);
+    return identity(folder) === parent && !readdirSync(folder).includes(basename(path));
+  } catch {
+    return false;
   }
 }

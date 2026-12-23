@@ -2,13 +2,14 @@
 //
 // All it knows about a run is in that run's notes, so it can die at any moment. What it is about
 // to do, it writes down first. One process at a time reads the notes, decides, writes and acts.
+import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
 import { end } from "./leftovers.mjs";
 import { cut, endOf, isOpen, MOST_READ, permission, question, take } from "./log.mjs";
-import { alone, Busy, hash, Lasting, Notes, Unfit } from "./notes.mjs";
+import { alone, Busy, hash, identity, Lasting, Notes, Unfit } from "./notes.mjs";
 import manifest from "./runner.json" with { type: "json" };
 import { Away, Declined, installation, providers, server, T3 } from "./t3.mjs";
 
@@ -173,7 +174,10 @@ class Runner {
     const { folder, tools: { program, args } } = ask.place;
     if (!notes) file.add(now, { demands: ask, installation: installation() });
     const title = `Orchard: ${cut(ask.title, 80) ?? "a run"} (${hash(ask.run).slice(0, 6)})`;
-    const project = { files: ask.files, folder, title, installation: now.installation };
+    const project = {
+      files: ask.files, parent: identity(dirname(ask.files)), folder, title,
+      installation: now.installation,
+    };
     if (!now.project) {
       this.lasting.keep(ask.run, project);
       file.add(now, { project: await this.project(t3, project) });
@@ -187,6 +191,7 @@ class Runner {
       });
       file.add(now, { thread: threadId });
     }
+    this.lasting.keep(ask.run, { ...project, id: now.project, thread: now.thread });
     await t3.call("t3_mcp_server_update", {
       projectId: now.project, name: "orchard",
       server: { command: "/bin/sh", args: ["-c", LAUNCHER, now.thread, program, ...args] },
@@ -213,6 +218,10 @@ class Runner {
     }
     const t3 = this.t3(notes.installation);
     await this.selection(t3, notes.demands);
+    const now = await this.see(t3, notes);
+    if (!now || now.archived || now.last) {
+      throw new Unfit("Somebody used or closed its thread in T3 Code before the start.");
+    }
     file.add(notes, { went: true });
     try {
       await t3.call("t3_thread_send", {
@@ -248,7 +257,7 @@ class Runner {
   async look(ask, file) {
     const notes = file.read();
     if (!notes.went && !notes.closed) return this.seen(notes, { is: "prepared" });
-    if (!notes.thread) return this.over(notes, { is: "interrupted" }, null);
+    if (notes.nothing || !notes.thread) return this.over(notes, { is: "interrupted" });
     const t3 = this.t3(notes.installation);
     let now = await this.see(t3, notes);
     if (!notes.over) {
@@ -266,7 +275,7 @@ class Runner {
       const end = this.end(notes, now);
       file.add(notes, { over: { end, until: now?.items.at(-1)?.position ?? -1 } });
     }
-    return now ? this.log(t3, ask, notes, now) : this.over(notes, notes.over.end, null);
+    return now ? this.log(t3, ask, notes, now) : this.over(notes, notes.over.end);
   }
 
   /** The thread as it is now, with its newest items. Null if somebody deleted it. */
@@ -432,10 +441,15 @@ class Runner {
 
   async stop(ask, file) {
     const notes = file.read();
+    if (notes.nothing) return { left: "nothing" };
     if (!notes.closed) file.add(notes, { closed: true });
     const t3 = this.t3(notes.installation);
-    if (!notes.thread) await this.drop(t3, this.lasting.project(ask.run));
-    else await this.shut(t3, file, notes, await this.see(t3, notes));
+    // Going is written down before it is tried, so without that note no start is on its way.
+    if (!notes.went && await this.undo(t3, notes, this.lasting.project(ask.run))) {
+      file.add(notes, { nothing: true });
+      return { left: "nothing" };
+    }
+    if (notes.thread) await this.shut(t3, file, notes, await this.see(t3, notes));
     const threads = await this.helpers(t3, file, notes);
     const left = await end([notes.thread, ...threads].filter(Boolean));
     if (left.length) {
@@ -449,12 +463,30 @@ class Runner {
     };
   }
 
+  /** Takes back what was prepared. True if nothing ever ran in it and all of it is gone. */
+  async undo(t3, notes, made) {
+    if (notes.thread) {
+      let now = await this.see(t3, notes);
+      if (now && !now.last && !now.archived) {
+        await this.archive(t3, notes.thread);
+        now = await this.see(t3, notes);
+      }
+      // Somebody can have used the thread in T3 Code.
+      if (now && (now.last || !now.archived)) return false;
+    }
+    const project = made && await this.find(t3, made);
+    if (!project) return true;
+    if ((await this.open(t3, project.id)).some((one) => one.latestRunId)) return false;
+    await t3.call("t3_project_delete", { projectId: project.id, force: true });
+    return !await this.find(t3, made);
+  }
+
   /** An agent can start threads of its own next to its own one. They belong to the run. */
   async helpers(t3, file, notes) {
     const threads = new Set(notes.helpers);
     if (!notes.project) return [];
     for (const until = Date.now() + ENDS_WITHIN; ;) {
-      const open = await this.open(t3, notes.project);
+      const open = (await this.open(t3, notes.project)).map((one) => one.threadId);
       if (!open.length) return [...threads];
       for (const threadId of open) threads.add(threadId);
       file.add(notes, { helpers: [...threads] });
@@ -470,7 +502,7 @@ class Runner {
   async open(t3, projectId) {
     try {
       const which = { projectId, includeSubagents: true, limit: 100 };
-      return (await t3.call("t3_thread_list", which)).threads.map((one) => one.threadId);
+      return (await t3.call("t3_thread_list", which)).threads;
     } catch (error) {
       // Only a project that is gone has none. Any other refusal says nothing about them.
       const { projects } = await t3.call("t3_project_list");
@@ -481,22 +513,42 @@ class Runner {
 
   // Tidying up.
 
+  /** The files of a run are gone, so nobody can follow or stop it any more. */
   async sweep(t3) {
-    for (const project of this.lasting.orphans().slice(0, 5)) {
-      if (project.installation === installation()) await this.drop(t3, project);
+    const here = installation();
+    const orphans = this.lasting.orphans().filter((made) => made.installation === here);
+    for (const made of orphans.slice(0, 5)) {
+      try {
+        await this.tidy(t3, made);
+      } catch (error) {
+        // One that T3 Code refuses keeps no account from being offered.
+        if (!(error instanceof Declined)) throw error;
+      }
     }
   }
 
-  /** Deletes only what this plugin made. If its ID was not noted in time, the title tells. */
-  async drop(t3, project) {
-    if (!project) return;
-    const { run, folder, title, id } = project;
-    const { projects } = await t3.call("t3_project_list");
-    const own = projects.find((one) => one.workspaceRoot === folder);
-    if (own && (id ? own.id === id : own.title === title)) {
-      await t3.call("t3_project_delete", { projectId: own.id, force: true });
+  /** What is not closed yet is only closed. The project then goes at the next start. */
+  async tidy(t3, made) {
+    const project = await this.find(t3, made);
+    if (project) {
+      const open = await this.open(t3, project.id);
+      for (const { threadId } of open) {
+        if (await this.archive(t3, threadId)) {
+          await t3.call("t3_thread_interrupt", { threadId, stop: true });
+        }
+      }
+      const now = made.thread && !open.length ? await this.see(t3, made) : null;
+      if (open.length || (now && (!now.archived || (now.last && isOpen(now.last))))) return;
+      await t3.call("t3_project_delete", { projectId: project.id, force: true });
     }
-    this.lasting.forget(run);
+    this.lasting.forget(made.run);
+  }
+
+  /** Only what this plugin made. If its ID was not noted in time, the title tells. */
+  async find(t3, { folder, title, id }) {
+    const { projects } = await t3.call("t3_project_list");
+    return projects.find((one) => one.workspaceRoot === folder
+      && (id ? one.id === id : one.title === title));
   }
 }
 

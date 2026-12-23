@@ -39,6 +39,8 @@ function meaning(item, first) {
       const tool = json(item.text)?.toolName ?? text;
       return [tool.startsWith("orchard.") ? "orchard" : "ran", item.text || text];
     }
+    // T3 Code wakes the agent when this one is done, so the log names what it waits for.
+    case "subagent": return ["ran", `Started a helper: ${text}`];
     // They are shown as a state, or say nothing about the work.
     case "approval_request": case "user_input_request": case "checkpoint": case "reasoning":
       return [];
