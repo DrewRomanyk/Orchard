@@ -1,6 +1,8 @@
 //! Real processes and real kills. The program that plays the Host is this test file itself,
 //! started again with a role, so that it can be killed at each point.
 
+mod common;
+
 use std::{
     env, fs,
     io::{BufRead, BufReader, Write},
@@ -12,6 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use common::few_processes;
 use orchard_runner::{
     Adapter, Assignment, Codex, Ended, Ending, Event, Exit, Failure, GuardCommand, Launch,
     LineKind, LogLine, McpCommand, Name, Recorded, Run, RunFolder, Seen, StandIn, State, Stream,
@@ -339,20 +342,7 @@ fn an_own_limit_is_never_loosened() {
 
 #[test]
 fn too_few_processes_for_an_agent_are_told_plainly() {
-    // Enough for the guard itself, and far too few for an agent.
-    let id = String::from_utf8(Command::new("id").arg("-u").output().unwrap().stdout).unwrap();
-    // Linux counts every thread.
-    let all = if cfg!(target_os = "linux") {
-        "-AL"
-    } else {
-        "-A"
-    };
-    let list = Command::new("/bin/ps").args([all, "-o", "ruid="]).output();
-    let list = String::from_utf8(list.unwrap().stdout).unwrap();
-    let running = list.lines().filter(|user| user.trim() == id.trim()).count();
-    let most = running + 150;
-    let own = format!("{{ ulimit -S -u {most} 2>/dev/null || ulimit -S -p {most}; }}");
-    let (_, ended) = with_own_limits(&Stage::new(), &own);
+    let (_, ended) = with_own_limits(&Stage::new(), &few_processes());
     let ending = format!("{:?}", ended.ending);
     assert!(ending.contains("too few processes are left"), "{ending}");
 }

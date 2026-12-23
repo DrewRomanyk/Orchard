@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig, type UserConfig } from "vite";
+import { look } from "./scripts/look.ts";
 import { tailwind } from "./scripts/tailwind.ts";
 
 // Where the Host says it runs. It answers only to exactly this name, which not every system can
@@ -14,6 +15,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
   return {
     ...(parts ? { root: path("components"), publicDir: path("public") } : {}),
     plugins: [
+      ...(parts ? [] : [look()]),
       tailwind([path("src"), ...(parts || command === "serve" ? [path("components")] : [])]),
       // The mock is a development server. It is not part of the page, so no build can include it.
       ...(mode === "mock" && command === "serve" ? [(await import("./mock/vite.ts")).mock()] : []),
@@ -21,6 +23,8 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     esbuild: { jsx: "automatic" },
     build: {
       target: "es2022", modulePreload: false, assetsInlineLimit: 0,
+      // It comes from this computer, so one file is as good as several.
+      chunkSizeWarningLimit: 1000,
       ...(parts ? { outDir: path(".components"), emptyOutDir: true } : {}),
       // Base UI marks its files for frameworks that draw on a server. The mark means nothing here.
       rollupOptions: { onwarn: (warning, warn) => { if (warning.code !== "MODULE_LEVEL_DIRECTIVE") warn(warning); } },

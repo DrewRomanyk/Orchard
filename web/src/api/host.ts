@@ -60,6 +60,17 @@ interface Options {
 }
 
 const NOTHING: Loaded<never> = {};
+
+/**
+ * Several reads that only make sense together. It has a value once all of them have one. Until then it
+ * says what a refused one says, also while others are on their way, and otherwise nothing.
+ */
+export function together<T extends object>(reads: { [Name in keyof T]: Loaded<T[Name]> }): Loaded<T> {
+  const all = Object.entries(reads) as [string, Loaded<unknown>][];
+  const refusal = all.find(([, { value, refusal }]) => value === undefined && refusal)?.[1].refusal;
+  if (refusal) return { refusal };
+  return all.some(([, { value }]) => value === undefined) ? NOTHING : { value: Object.fromEntries(all.map(([name, { value }]) => [name, value])) as T };
+}
 const isLog = (path: string) => path.endsWith("/log");
 
 /**
@@ -119,11 +130,10 @@ export class Host {
     return ((path !== undefined && this.#entries.get(path)?.loaded) || NOTHING) as Loaded<T>;
   }
 
-  /** Keeps a path loaded for as long as something shows it. */
+  /** Keeps a path loaded for as long as something shows it. What is on screen already is up to date. */
   watch(path: string): () => void {
     const entry = this.#entry(path);
-    entry.users++;
-    void this.#load(path, entry);
+    if (entry.users++ === 0 || (entry.loaded.value === undefined && !entry.loading)) void this.#load(path, entry);
     return () => void entry.users--;
   }
 

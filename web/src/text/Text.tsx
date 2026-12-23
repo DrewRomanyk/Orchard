@@ -1,5 +1,6 @@
 import { memo, useId, type ReactNode } from "react";
-import { blocks, inline, pieces } from "./inert.ts";
+import { cn } from "cn";
+import { blocks, inline, pieces, plain } from "./inert.ts";
 
 function Marks({ text }: { text: string }): ReactNode {
   return pieces(text).map((p, i) =>
@@ -13,6 +14,11 @@ function Marks({ text }: { text: string }): ReactNode {
 export const Inert = memo(function Inert({ text }: { text: string }) {
   return <span className="inert" dir="auto"><Marks text={text} /></span>;
 });
+
+/** A name on one line, cut off at its end in the direction it is read. */
+export function OneLine({ text, className }: { text: string; className?: string }) {
+  return <span title={plain(text)} className={cn("min-w-0 [&_.inert]:block [&_.inert]:truncate [&_.inert]:text-left", className)}><Inert text={text} /></span>;
+}
 
 /** Words of a worker or the Lead. The frame and its label are Orchard's, so nothing inside can pass for either. */
 export function Said({ by, children }: { by: string; children: ReactNode }) {

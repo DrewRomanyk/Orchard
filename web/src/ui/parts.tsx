@@ -163,7 +163,7 @@ export function Missing({ title, why }: { title: string; why?: string }) {
     <div className="page">
       <Title name="Not found">{title}</Title>
       {why && <p><Inert text={why} /></p>}
-      <p><a href={NEEDS_YOU}>Go to the Inbox</a></p>
+      <p><a href={NEEDS_YOU}>Go to what needs you</a></p>
     </div>
   );
 }

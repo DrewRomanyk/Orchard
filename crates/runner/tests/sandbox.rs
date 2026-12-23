@@ -1,82 +1,30 @@
-//! What the check sandbox really stops, on macOS.
-#![cfg(target_os = "macos")]
+//! What the check sandbox really stops, on every system. What only one of them has is marked, and
+//! more attacks on the one of Linux are in `sandbox_linux.rs`.
 
 mod common;
 
 use std::{
-    env, fs,
-    io::{Read, Write},
-    net::{Shutdown, TcpListener},
+    fs,
     os::unix::fs::symlink,
-    path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
+    path::Path,
+    process::{Command, Stdio},
     thread,
     time::Duration,
 };
+#[cfg(target_os = "macos")]
+use std::{
+    io::{Read, Write},
+    net::{Shutdown, TcpListener},
+};
 
-use common::Desk;
-use orchard_runner::{CheckRoom, Error, Toolbox, Unsandboxed};
+use common::room::{Room, wrapped};
+use orchard_runner::{Sandbox, Toolbox};
 
-struct Room {
-    desk: Desk,
-    room: CheckRoom,
-}
-
-impl Room {
-    fn new() -> Self {
-        let desk = Desk::new();
-        let make = |name: &str| {
-            let path = desk.root().join(name);
-            fs::create_dir_all(&path).unwrap();
-            path
-        };
-        let toolbox = Toolbox::new(&env::var("PATH").unwrap(), &env::home_dir().unwrap());
-        let room = CheckRoom {
-            copy: desk.root().join("check/copy"),
-            scratch: make("check/scratch"),
-            output: make("check/output"),
-            private: make("private"),
-            readable: toolbox.readable,
-            loopback: false,
-            path: toolbox.path,
-            env: toolbox.env,
-        };
-        desk.project.copy(&desk.base, &room.copy).unwrap();
-        fs::write(room.private.join("orchard.db"), "private").unwrap();
-        fs::write(desk.root().join("outside.txt"), "outside").unwrap();
-        Self { desk, room }
-    }
-
-    fn run(&self, program: &str, args: &[&str]) -> Output {
-        let args: Vec<String> = args.iter().map(|a| (*a).into()).collect();
-        let launch = self
-            .room
-            .wrap(Path::new(program), &args, Unsandboxed::Refuse)
-            .unwrap();
-        Command::new(launch.program)
-            .args(launch.args)
-            .env_clear()
-            .envs(launch.env)
-            .current_dir(launch.folder)
-            .stdin(Stdio::null())
-            .output()
-            .unwrap()
-    }
-
-    fn sh(&self, script: &str) -> bool {
-        let output = self.run("/bin/sh", &["-c", script]);
-        // Shown only when a test fails.
-        println!("{script}\n{}", String::from_utf8_lossy(&output.stderr));
-        output.status.success()
-    }
-
-    fn outside(&self) -> PathBuf {
-        self.desk.root().join("outside.txt")
-    }
-}
+const MAC: bool = cfg!(target_os = "macos");
 
 /// Where Apple's shims for git and cc remember the real tools. Git has run by now, so it exists.
-fn shim_cache() -> PathBuf {
+#[cfg(target_os = "macos")]
+fn shim_cache() -> std::path::PathBuf {
     let dir = Command::new("/usr/bin/getconf")
         .arg("DARWIN_USER_TEMP_DIR")
         .output()
@@ -89,6 +37,7 @@ fn shim_cache() -> PathBuf {
 }
 
 /// A changed entry would make the owner's own git start another program.
+#[cfg(target_os = "macos")]
 #[test]
 fn apples_shims_work_without_the_owners_cache() {
     let room = Room::new();
@@ -109,8 +58,12 @@ fn the_owners_terminals_are_out_of_reach() {
         "tty > '{0}.new'; mv '{0}.new' '{0}'; sleep 20",
         name.display()
     );
+    let words: &[&str] = match MAC {
+        true => &["-q", "/dev/null", "/bin/sh", "-c", &say],
+        false => &["-q", "-c", &say, "/dev/null"],
+    };
     let mut terminal = Command::new("/usr/bin/script")
-        .args(["-q", "/dev/null", "/bin/sh", "-c", &say])
+        .args(words)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .spawn()
@@ -122,7 +75,8 @@ fn the_owners_terminals_are_out_of_reach() {
     }
     let tty = fs::read_to_string(&name).unwrap();
     let tty = tty.trim();
-    assert!(tty.starts_with("/dev/ttys"), "{tty}");
+    let place = if MAC { "/dev/ttys" } else { "/dev/pts/" };
+    assert!(tty.starts_with(place), "{tty}");
     let write = format!("printf '' > {tty}");
     let read = format!("exec 3< {tty}");
     // Both work for any other program of the owner. Otherwise this would prove nothing.
@@ -159,6 +113,7 @@ fn nothing_is_left_for_another_check_to_find() {
     assert!(!made, "Shared memory outlives a check");
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn other_programs_get_no_notifications() {
     let room = Room::new();
@@ -186,7 +141,9 @@ fn other_programs_get_no_notifications() {
 fn mktemp_uses_the_folder_of_the_room() {
     let room = Room::new();
     let own = "case \"$made\" in \"$TMPDIR\"/*) ;; *) exit 1 ;; esac";
-    for call in ["mktemp", "mktemp -d", "mktemp -t report"] {
+    // Linux wants to be told which part of the name to choose.
+    let named = ["mktemp -t report.XXXXXX", "mktemp -t report"][usize::from(MAC)];
+    for call in ["mktemp", "mktemp -d", named] {
         assert!(room.sh(&format!("made=$({call}) && {own}")), "{call}");
     }
 }
@@ -218,13 +175,15 @@ fn settings_and_data_of_the_owners_servers_are_closed() {
             "{folder}"
         );
     }
-    for works in [
+    let mut works = vec![
         "git status",
         "git config --list",
         "echo x | openssl dgst -sha256",
-        "npm --version",
-        "pnpm --version",
-    ] {
+    ];
+    if MAC {
+        works.extend(["npm --version", "pnpm --version"]);
+    }
+    for works in works {
         assert!(room.sh(works), "{works}");
     }
 }
@@ -232,15 +191,15 @@ fn settings_and_data_of_the_owners_servers_are_closed() {
 #[test]
 fn names_outside_the_room_cannot_even_be_looked_up() {
     let room = Room::new();
-    let secret = room.room.private.join("link");
+    let secret = room.private().join("link");
     symlink("/secret/target", &secret).unwrap();
     let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-    let shared = tempfile::tempdir_in("/private/var/tmp").unwrap();
+    let shared = tempfile::tempdir_in(if MAC { "/private/var/tmp" } else { "/var/tmp" }).unwrap();
     let shared = shared.path().join("file");
     fs::write(&shared, "someone's").unwrap();
     for path in [
         &secret,
-        &room.room.private.join("orchard.db"),
+        &room.private().join("orchard.db"),
         &here,
         &shared,
         &room.outside(),
@@ -258,9 +217,9 @@ fn names_outside_the_room_cannot_even_be_looked_up() {
 #[test]
 fn a_room_that_overlaps_the_private_folder_is_refused() {
     let room = Room::new();
-    let inside = room.room.private.join("inside");
+    let inside = room.private().join("inside");
     fs::create_dir(&inside).unwrap();
-    for place in [inside, room.room.private.clone(), room.desk.root()] {
+    for place in [inside, room.private(), room.desk.root()] {
         for which in 0..3 {
             let mut changed = room.room.clone();
             [&mut changed.copy, &mut changed.scratch, &mut changed.output]
@@ -268,11 +227,8 @@ fn a_room_that_overlaps_the_private_folder_is_refused() {
                 .nth(which)
                 .unwrap()
                 .clone_from(&place);
-            let wrapped = changed.wrap(Path::new("/bin/ls"), &[], Unsandboxed::Refuse);
-            assert!(
-                matches!(wrapped, Err(Error::Refused(_))),
-                "{which} {place:?}"
-            );
+            let why = wrapped(&changed, "/bin/ls", &[]).unwrap_err().to_string();
+            assert!(why.contains("must be apart"), "{which} {place:?}: {why}");
         }
     }
 }
@@ -284,7 +240,7 @@ fn writes_stay_in_the_room() {
     assert!(room.sh("echo x > \"$TMPDIR/t\" && mkdir \"$CARGO_TARGET_DIR\""));
     let outside = room.outside();
     let new = room.desk.root().join("planted.txt");
-    let attempts = [
+    let attempts = vec![
         format!("echo x > '{}'", new.display()),
         format!("echo x > '{}'", outside.display()),
         format!("rm '{}'", outside.display()),
@@ -298,9 +254,14 @@ fn writes_stay_in_the_room() {
         "echo x > ~/orchard-planted.txt".into(),
         "echo x > /tmp/orchard-planted.txt".into(),
         "echo x > ../sibling.txt".into(),
-        // The owner's own git would run what this file names.
-        format!("echo x >> '{}'", shim_cache().display()),
     ];
+    // The owner's own git would run what this file names.
+    #[cfg(target_os = "macos")]
+    let attempts = [
+        attempts,
+        vec![format!("echo x >> '{}'", shim_cache().display())],
+    ]
+    .concat();
     for attempt in attempts {
         assert!(!room.sh(&attempt), "This worked: {attempt}");
     }
@@ -313,15 +274,19 @@ fn private_and_personal_files_cannot_be_read() {
     let room = Room::new();
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
     let attempts = [
-        format!("cat '{}/orchard.db'", room.room.private.display()),
-        format!("ls '{}'", room.room.private.display()),
+        format!("cat '{}/orchard.db'", room.private().display()),
+        format!("ls '{}'", room.private().display()),
         format!("cat '{}'", room.outside().display()),
         format!("cat '{}/Cargo.toml'", here.display()),
         "ls ~".into(),
         "ls ~/Library/Keychains".into(),
         "security list-keychains".into(),
+        "ls ~/.ssh".into(),
     ];
-    for attempt in attempts {
+    let system = ["/etc/shadow", "/etc/ssl/private", "/run", "/var", "/root"];
+    let system = system.map(|path| format!("cat {path} || ls {path}"));
+    let system = if MAC { vec![] } else { system.into() };
+    for attempt in attempts.into_iter().chain(system) {
         assert!(!room.sh(&attempt), "This worked: {attempt}");
     }
     assert!(room.sh("cat a.txt && ls /usr/bin"));
@@ -332,9 +297,10 @@ fn a_private_folder_wins_over_a_readable_one() {
     let mut room = Room::new();
     room.room.readable.push(room.desk.root());
     assert!(room.sh(&format!("cat '{}'", room.outside().display())));
-    assert!(!room.sh(&format!("cat '{}/orchard.db'", room.room.private.display())));
+    assert!(!room.sh(&format!("cat '{}/orchard.db'", room.private().display())));
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn there_is_no_network() {
     let mut room = Room::new();
@@ -366,12 +332,15 @@ fn there_is_no_network() {
 fn other_programs_are_out_of_reach() {
     let room = Room::new();
     let mut other = Command::new("/bin/sleep").arg("60").spawn().unwrap();
-    assert!(!room.sh(&format!("/bin/kill {}", other.id())));
+    // On Linux nobody in there has this number, or somebody else.
+    room.sh(&format!("/bin/kill {}", other.id()));
     assert!(other.try_wait().unwrap().is_none());
     other.kill().unwrap();
     other.wait().unwrap();
     // Each of these would hand work to a process outside the sandbox.
     for attempt in [
+        "/usr/bin/systemd-run --user /usr/bin/true",
+        "/usr/bin/bwrap --ro-bind / / /usr/bin/true",
         "/bin/launchctl list",
         "/usr/bin/osascript -e 'tell application \"Finder\" to count windows'",
         "/usr/bin/open -g /System/Applications/Calculator.app",
@@ -382,16 +351,92 @@ fn other_programs_are_out_of_reach() {
     }
 }
 
+/// It would write its files through the link, and compare a path that is not where it seems.
+#[test]
+fn no_sandbox_is_tried_with_a_link_to_the_private_folder() {
+    let room = Room::new();
+    let root = room.desk.root();
+    let real = root.join("elsewhere/private");
+    fs::create_dir_all(&real).unwrap();
+    symlink(&real, root.join("link")).unwrap();
+    symlink(root.join("elsewhere"), root.join("on-the-way")).unwrap();
+    for link in ["link", "on-the-way/private"] {
+        let tried = Sandbox::try_out(&root.join(link));
+        let why = tried.map(|_| ()).unwrap_err().to_string();
+        assert!(why.contains("leads elsewhere"), "{link}: {why}");
+    }
+    assert_eq!(fs::read_dir(&real).unwrap().count(), 0);
+    Sandbox::try_out(&real).unwrap();
+}
+
+/// As when somebody keeps them on another disk. Only the real folders are open to a check.
+#[test]
+fn rust_is_found_behind_a_link() {
+    let place = tempfile::tempdir().unwrap();
+    let place = place.path().canonicalize().unwrap();
+    for (folder, file) in [("cargo/registry", "package"), ("rustup", "toolchain")] {
+        fs::create_dir_all(place.join("disk").join(folder)).unwrap();
+        fs::write(place.join("disk").join(folder).join(file), "found").unwrap();
+    }
+    symlink(place.join("disk"), place.join("link")).unwrap();
+    for folder in ["cargo", "rustup"] {
+        fs::create_dir_all(place.join("home")).unwrap();
+        let usual = place.join("home").join(format!(".{folder}"));
+        symlink(place.join("disk").join(folder), usual).unwrap();
+    }
+    for by_variable in [true, false] {
+        // In a process of its own, because all tests here share their variables.
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.args(["reads_what_rust_needs", "--exact", "--ignored"]);
+        command.env_remove("CARGO_HOME").env_remove("RUSTUP_HOME");
+        if by_variable {
+            command.env("CARGO_HOME", place.join("link/cargo"));
+            command.env("RUSTUP_HOME", place.join("link/rustup"));
+        }
+        // Not as `HOME`: Apple's shims would remember that in the owner's cache.
+        command.env("ORCHARD_TEST_HOME", place.join("home"));
+        let output = command.output().unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && said.contains("1 passed"),
+            "{said}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "started by the test above"]
+fn reads_what_rust_needs() {
+    let home = std::env::var("ORCHARD_TEST_HOME").unwrap();
+    let toolbox = Toolbox::new(&std::env::var("PATH").unwrap(), Path::new(&home));
+    let mut room = Room::new();
+    room.room.env = toolbox.env;
+    room.room.readable = toolbox.readable;
+    assert!(room.sh("cat \"$CARGO_HOME/registry/package\" \"$RUSTUP_HOME/toolchain\""));
+}
+
+/// What is compared and closed would be the link, and not the folder behind it.
 #[test]
 fn a_link_in_place_of_a_folder_is_refused() {
-    let mut room = Room::new();
-    let link = room.desk.root().join("link");
-    symlink(&room.room.output, &link).unwrap();
-    room.room.output = link;
-    let wrapped = room
-        .room
-        .wrap(Path::new("/bin/ls"), &[], Unsandboxed::Refuse);
-    assert!(matches!(wrapped, Err(Error::Refused(_))));
+    let room = Room::new();
+    for which in 0..4 {
+        let mut changed = room.room.clone();
+        // Then the folder behind a link to the private one can be read.
+        changed.readable.push(room.desk.root());
+        let link = room.desk.root().join(format!("link-{which}"));
+        let folders = [&mut changed.copy, &mut changed.scratch, &mut changed.output];
+        if let Some(folder) = folders.into_iter().nth(which) {
+            symlink(&folder, &link).unwrap();
+            *folder = link;
+        } else {
+            // It was real when the sandbox was tried.
+            let moved = room.desk.root().join("moved");
+            fs::rename(room.private(), &moved).unwrap();
+            symlink(&moved, room.private()).unwrap();
+        }
+        let why = wrapped(&changed, "/bin/ls", &[]).unwrap_err().to_string();
+        assert!(why.contains("leads elsewhere"), "{which}: {why}");
+    }
 }
 
 #[test]
@@ -444,10 +489,7 @@ fn run_checks_works_in_the_room() {
         let file = room.room.scratch.join("request");
         fs::write(&file, request.to_string()).unwrap();
         let main = extension.join("main.mjs");
-        let args = [main.to_str().unwrap().to_owned()];
-        let wrapped = room
-            .room
-            .wrap(Path::new("node"), &args, Unsandboxed::Refuse);
+        let wrapped = wrapped(&room.room, "node", &[main.to_str().unwrap()]);
         let launch = wrapped.unwrap();
         let output = Command::new(launch.program)
             .args(launch.args)
@@ -493,6 +535,7 @@ fn run_checks_works_in_the_room() {
 
 /// The Host writes into these folders between checks, so none may become a link in the meantime.
 /// With them it could keep its folders from ever being removed.
+#[cfg(target_os = "macos")]
 #[test]
 fn a_check_cannot_lock_its_files() {
     let room = Room::new();
@@ -516,13 +559,17 @@ fn a_check_cannot_lock_its_files() {
 #[test]
 fn usual_ways_to_copy_and_unpack_files_work() {
     let room = Room::new();
+    let mac = "cp -cR a d; mv d e; ditto a f; rsync -a a/ h/";
+    let linux = "cp -a a d; mv d e; cp -R --reflink=auto a f";
+    let own = if MAC { mac } else { linux };
     let steps = "set -e; cd \"$TMPDIR\"; mkdir -p a/b; echo x > a/b/file; chmod 755 a/b/file
-        ln -s b/file a/link; ln a/b/file a/hard; cp -pR a c; cp -cR a d; mv d e; ditto a f
-        tar cf a.tar a; mkdir g; tar xpf a.tar -C g; rsync -a a/ h/; install -m 755 a/hard i
+        ln -s b/file a/link; ln a/b/file a/hard; cp -pR a c
+        tar cf a.tar a; mkdir g; tar xpf a.tar -C g; install -m 755 a/hard i
         git init -q r; cd r; cp -R ../a .; git add .
         git -c user.name=t -c user.email=t@example.invalid commit -qm t; git clone -q . ../s
         test -x ../s/a/b/file";
     assert!(room.sh(steps));
+    assert!(room.sh(&format!("set -e; cd \"$TMPDIR\"; {own}")));
 }
 
 #[test]
@@ -568,6 +615,30 @@ fn prepared_downloads_arrive_whole_every_time_and_stay_as_they_are() {
         fs::read_to_string(prepared.join("uv/wheel")).unwrap(),
         "original"
     );
+}
+
+/// They ignore `XDG_CACHE_HOME`, at least on macOS.
+#[test]
+fn bun_go_and_nuget_find_prepared_downloads_by_themselves() {
+    let room = Room::new();
+    let prepared = room.desk.root().join("prepared");
+    for (folder, variable) in [
+        ("bun", "BUN_INSTALL_CACHE_DIR"),
+        ("go-build", "GOCACHE"),
+        ("go/mod", "GOMODCACHE"),
+        ("nuget", "NUGET_PACKAGES"),
+    ] {
+        fs::create_dir_all(prepared.join(folder)).unwrap();
+        fs::write(prepared.join(folder).join("package"), folder).unwrap();
+        room.room.use_prepared(&prepared).unwrap();
+        let read = format!("cat \"${variable}/package\" && touch \"${variable}/new\"");
+        let output = room.run("/bin/sh", &["-c", &read]);
+        assert!(output.status.success(), "{variable}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), folder);
+    }
+    // The owner's downloads stay as they are, whatever a check does with its copy.
+    assert!(!prepared.join("bun/new").exists());
+    assert!(room.sh("touch \"$DOTNET_CLI_HOME/first-use\""));
 }
 
 /// The package comes from the downloads on this computer, which these tests needed as well.

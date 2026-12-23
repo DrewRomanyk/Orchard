@@ -8,7 +8,7 @@ An agent can run on a plan or on an API key. Only plans work so far.
 
 ## Try it
 
-**Only macOS is supported now.** Checks and stand-ins run in a sandbox that comes with macOS, and there is no other one yet. We tried it on macOS 27 with Apple silicon and Chrome.
+**macOS is what we use.** We tried it on macOS 27 with Apple silicon and Chrome. On Linux its tests pass in a virtual machine and in a container, but nobody has worked with it there yet. Checks run in a sandbox that comes with macOS. Linux needs [bubblewrap](crates/runner/README.md#linux) for it.
 
 You need
 
@@ -41,7 +41,7 @@ Open the link it prints. The link works once. A made-up project fills with work 
 4. **Write a task, approve its design and start the first phase.** Nothing starts before you tap, unless you allow a project's Lead to start by itself for a question.
 5. **Accept the result.** The branch `orchard/<task>-<phase>` is then in your repository. Nothing else there changes: not your files, your branches or your settings.
 
-A check runs in a fresh copy of the exact commit, without a network and without your files. Everything it needs has to be installed or [prepared](docs/first-tasks/README.md#prepare-the-downloads-once) before. Each check builds from nothing, so nothing that one leaves behind can reach the next.
+A check runs in a fresh copy of the exact commit, without a network and without your files. Everything it needs has to be installed or [prepared](docs/prepare-downloads.md) before. Each check builds from nothing, so nothing that one leaves behind can reach the next.
 
 ### What to expect from each account
 
@@ -55,7 +55,7 @@ Every tool sends what it reads to its provider, and runs with your own sign-in. 
 
 ### Not built yet
 
-- Linux, Windows and use from a phone or another computer
+- Windows and use from a phone or another computer
 - An installer, updates, and moving the data of an older version. If the format changes, start with a new data folder.
 - GitHub, pull requests, comments and deploys
 - More than one person, or accounts with an API key
@@ -67,7 +67,7 @@ Every tool sends what it reads to its provider, and runs with your own sign-in. 
 mise exec -- ./scripts/check
 ```
 
-This runs the locked contract tests, the skill package check, Rust formatting, lint and tests, and the page's types, unit tests and build. It uses temporary folders, no account and no network once the packages are there. Some tests start sandboxes, so it runs only on macOS and not inside another sandbox. The [journey index](journeys/README.md) lists individual commands, and [first tasks](docs/first-tasks/README.md) has the checks for building Orchard in Orchard.
+This runs the locked contract tests, the skill package check, Rust formatting, lint and tests, and the page's types, unit tests and build. It uses temporary folders, no account and no network once the packages are there. Some tests start sandboxes, so it does not run inside another one. The whole of it ran only on macOS so far. The [journey index](journeys/README.md) lists individual commands, and [first tasks](docs/first-tasks/README.md) has the checks for building Orchard in Orchard.
 
 [Language servers](docs/language-servers.md) help an agent find its way in the code. They are optional.
 
