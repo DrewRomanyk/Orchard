@@ -81,8 +81,4 @@
   @media (prefers-reduced-motion: reduce) {
     *, ::before, ::after { animation-duration: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; }
   }
-  /* Colors are replaced there, so the row one is on needs a frame. */
-  @media (forced-colors: active) {
-    [data-highlighted] { outline: 2px solid Highlight; outline-offset: -2px; }
-  }
 }

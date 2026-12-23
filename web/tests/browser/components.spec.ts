@@ -43,6 +43,38 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
+/** The frame around the row one is on, and how far it stands out from what is behind the rows. */
+const frame = (page: Page) => page.locator("[role][data-highlighted]").evaluate((row) => {
+  const light = (color: string) => {
+    const [r, g, b] = color.match(/[\d.]+/g)!.slice(0, 3).map((v) => (Number(v) / 255 <= 0.04045 ? Number(v) / 255 / 12.92 : ((Number(v) / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  };
+  const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(row);
+  const behind = getComputedStyle(row.closest("[data-slot$=content]")!).backgroundColor;
+  const [a, b] = [light(outlineColor), light(behind)].sort((x, y) => y - x);
+  return { style: outlineStyle, width: parseFloat(outlineWidth), contrast: (a! + 0.05) / (b! + 0.05) };
+});
+
+for (const media of [{ colorScheme: "light" }, { colorScheme: "dark" }, { forcedColors: "active" }] as const) {
+  for (const name of ["menu", "menu with choices", "select", "search"]) {
+    test(`one sees which row of a ${name} one is on, ${Object.values(media)[0]}`, async ({ page }) => {
+      await page.emulateMedia(media);
+      const what = await OPEN[name]!(page);
+      await expect(what).toHaveCSS("opacity", "1");
+      for (const key of ["ArrowDown", "ArrowDown", "ArrowUp"]) {
+        await page.keyboard.press(key);
+        const { style, width, contrast } = await frame(page);
+        expect({ style, width }).toEqual({ style: "solid", width: 2 });
+        expect(contrast).toBeGreaterThanOrEqual(3);
+      }
+      const others = await what.locator("[role^=menuitem], [role=option]").evaluateAll((rows) =>
+        rows.filter((row) => !row.hasAttribute("data-highlighted")).map((row) => getComputedStyle(row).outlineStyle));
+      expect(new Set(others)).toEqual(new Set(["none"]));
+      if (!("forcedColors" in media)) await audit(page);
+    });
+  }
+}
+
 test("a menu works by keyboard and gives the focus back", async ({ page }) => {
   const trigger = page.getByRole("button", { name: "Task", exact: true });
   await trigger.focus();
@@ -145,7 +177,8 @@ test("tabs, folds and tooltips work by keyboard", async ({ page }) => {
   await page.getByRole("button", { name: "Below" }).focus();
   await page.keyboard.press("Shift+Tab");
   await expect(page.getByRole("button", { name: "Find a task" })).toBeFocused();
-  await expect(page.locator("[data-slot=tooltip-content]")).toHaveText("Find a task");
+  // The one before may still be fading out.
+  await expect(page.locator("[data-slot=tooltip-content][data-open]")).toHaveText("Find a task");
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-slot=tooltip-content]")).toHaveCount(0);
 });

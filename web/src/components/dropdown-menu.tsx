@@ -38,7 +38,7 @@ export function DropdownMenuItem({
   return (
     <MenuPrimitive.Item
       data-slot="dropdown-menu-item"
-      className={cn(row, variant === "destructive" && "text-destructive data-highlighted:bg-destructive-soft", className)}
+      className={cn(row, variant === "destructive" && "text-destructive data-highlighted:bg-destructive-soft data-highlighted:outline-destructive", className)}
       {...props}
     />
   );
