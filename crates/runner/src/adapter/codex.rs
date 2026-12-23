@@ -1,5 +1,6 @@
 use std::{
     fs,
+    io::Read,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -8,8 +9,8 @@ use serde_json::Value;
 
 use super::{
     Adapter, Assignment, Availability, Ending, Exit, Kind, LineKind, LogLine, Reader, Stream,
-    Trouble, at, check, environment, failure, for_commands, installed, instructions_stay_inside,
-    probe, ran, text,
+    Trouble, WhyNot, at, check, environment, failure, for_commands, installed,
+    instructions_stay_inside, probe, ran, text,
 };
 use crate::{
     error::{Result, refused},
@@ -71,10 +72,10 @@ impl Codex {
             (":root".to_owned(), "deny"),
             (":minimal".to_owned(), "read"),
             (":slash_tmp".to_owned(), "deny"),
-            // Codex starts itself in the sandbox to read and change files.
-            (text(program), "read"),
-            (text(&assignment.private), "deny"),
         ];
+        // Codex starts itself in the sandbox to read and change files.
+        rules.extend(itself(program).iter().map(|p| (text(p), "read")));
+        rules.push((text(&assignment.private), "deny"));
         rules.extend(assignment.readable.iter().map(|p| (text(p), "read")));
         let rules: Vec<String> = rules
             .iter()
@@ -110,6 +111,42 @@ impl Codex {
     }
 }
 
+/// What Codex needs to start itself again. From npm and pnpm, `codex` is a script that starts a
+/// program from another package beside it. Only these packages are named, by their real paths.
+fn itself(program: &Path) -> Vec<PathBuf> {
+    let mut all = vec![program.to_owned()];
+    let script = started_by(program).unwrap_or_else(|| program.to_owned());
+    if !script.ends_with("@openai/codex/bin/codex.js") {
+        return all;
+    }
+    let beside = script
+        .ancestors()
+        .nth(3)
+        .and_then(|at| fs::read_dir(at).ok());
+    let mut packages: Vec<_> = beside
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|package| {
+            let name = package.file_name();
+            name == "codex" || name.to_string_lossy().starts_with("codex-")
+        })
+        .filter_map(|package| fs::canonicalize(package.path()).ok())
+        .collect();
+    packages.sort();
+    all.extend(packages);
+    all
+}
+
+/// pnpm makes no link but a small script, and its last line names what it starts.
+fn started_by(program: &Path) -> Option<PathBuf> {
+    let mut text = String::new();
+    let file = fs::File::open(program).ok()?;
+    file.take(64 * 1024).read_to_string(&mut text).ok()?;
+    let target = text.lines().last()?.strip_prefix("# cmd-shim-target=")?;
+    fs::canonicalize(target).ok()
+}
+
 /// A JSON string is also a TOML string, apart from one character that `check` refuses in paths.
 fn quoted(text: &str) -> String {
     Value::from(text.replace('\u{7f}', "")).to_string()
@@ -122,20 +159,26 @@ impl Adapter for Codex {
 
     fn available(&self) -> Availability {
         let Some(version) = probe::version(&self.program) else {
-            return Availability::no(None, "Codex is not installed");
+            return Availability {
+                version: None,
+                why_not: Some(WhyNot::no_version(&self.program, "Codex")),
+            };
         };
         let limit = Duration::from_secs(10);
         let status = probe::ask(&self.program, &["login", "status"], OWN, limit);
         let why_not = match status.map(|a| (a.success, a.out + &a.err)) {
-            None => Some("Codex did not say whether it is signed in"),
-            Some((false, _)) => Some("Codex is signed out. Run codex login."),
+            None => Some(WhyNot::slow("Codex")),
+            Some((false, said)) if said.contains("Not logged in") => {
+                Some(WhyNot::definite("Codex is signed out. Run codex login"))
+            }
+            Some((false, _)) => Some(WhyNot::passing("Codex did not say whether it is signed in")),
             Some((true, said)) if said.contains("using ChatGPT") => None,
             // An API key would bill someone other than the plan the owner was shown.
-            Some(_) => Some("Codex is not signed in with ChatGPT"),
+            Some(_) => Some(WhyNot::definite("Codex is not signed in with ChatGPT")),
         };
         Availability {
             version: Some(version),
-            why_not: why_not.map(Into::into),
+            why_not,
         }
     }
 

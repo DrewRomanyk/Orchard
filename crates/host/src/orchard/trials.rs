@@ -12,7 +12,9 @@ use std::{
 
 use orchard_store::ProjectCheck;
 
-use super::{Orchard, Reply, checks::Outcome, lock, nothing_here, owner::outdated, show};
+use super::{
+    Orchard, Reply, checks::Outcome, lock, nothing_here, owner::outdated, owner::sent_before, show,
+};
 use crate::types::{Changed, CheckState, Problem, Refusal, Trial, TryCheck};
 
 /// Older ones are forgotten.
@@ -50,8 +52,9 @@ impl Orchard {
         {
             let mut trials = lock(&self.trials.0);
             let trials = trials.entry(project.into()).or_default();
-            if trials.iter().any(|one| one.trial.id == id) {
-                return Ok(());
+            if let Some(one) = trials.iter().find(|one| one.trial.id == id) {
+                let same = one.trial.check == trial.check && one.trial.base == trial.base;
+                return same.then_some(()).ok_or_else(sent_before);
             }
             if trials.first().map(|one| &one.trial.id) != body.newest.as_ref() {
                 return Err(outdated("Another command was tried since."));
