@@ -680,10 +680,11 @@ impl Orchard {
             .await?;
         }
         self.note_kept(worker).await?;
-        let used: [PathBuf; 3] = [
+        let used: [PathBuf; 4] = [
             self.places.scratch(worker),
             self.places.readable(worker),
             self.places.runs().join(places::run_name(worker)),
+            self.places.plugin_notes().join(places::run_name(worker)),
         ];
         blocking(move || {
             used.iter()

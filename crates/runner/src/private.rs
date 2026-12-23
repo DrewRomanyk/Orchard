@@ -41,11 +41,6 @@ impl RunFolder {
         self.dir.join("guard")
     }
 
-    /// For what a plugin notes down about the run. The token is not in it.
-    pub fn notes(&self) -> Result<PathBuf> {
-        self.folder("notes")
-    }
-
     /// Writes the run's token where `orchard mcp` reads it. Give that program the path only.
     pub fn write_token(&self, token: &str) -> Result<PathBuf> {
         self.write("secret/token", token.as_bytes())

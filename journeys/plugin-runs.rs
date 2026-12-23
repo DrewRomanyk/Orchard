@@ -78,11 +78,11 @@ impl Story {
     fn give_to_the_fake(&self, agent: Option<&str>) {
         let root = self.place.path("");
         fs::create_dir(root.join("product")).unwrap();
-        fs::create_dir(root.join("plugin-data")).unwrap();
-        let only_owner = fs::Permissions::from_mode(0o700);
-        fs::set_permissions(root.join("plugin-data"), only_owner).unwrap();
+        for folder in [root.join("plugin-data"), self.notes()] {
+            fs::create_dir(&folder).unwrap();
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        }
         fs::write(root.join("plugin-data/sign-in"), "secret").unwrap();
-        fs::create_dir(self.notes()).unwrap();
 
         let data = self.place.data();
         let ask = |request: Value| {
@@ -123,8 +123,8 @@ impl Story {
     }
 
     fn notes(&self) -> PathBuf {
-        let runs = self.place.data().join("private/runs");
-        runs.join(&self.name).join("notes")
+        let all = self.place.data().join("private/plugin-notes");
+        all.join(&self.name)
     }
 
     /// The next Host, in this process, so that a plugin can be attached.
@@ -194,7 +194,7 @@ impl Story {
             self.rows("SELECT CAST(stopped AS TEXT) FROM workers"),
             ["0"]
         );
-        for folder in ["work", "scratch", "private/runs"] {
+        for folder in ["work", "scratch", "private/runs", "private/plugin-notes"] {
             let folder = self.place.data().join(folder).join(&self.name);
             assert!(folder.is_dir(), "{} is gone", folder.display());
         }
@@ -202,8 +202,8 @@ impl Story {
 
     /// It is over, its edits are kept, its folders are gone, and the owner can go on.
     async fn is_settled(&self, host: InProcess) {
-        let folder = self.place.data().join("private/runs").join(&self.name);
-        self.until("settled", || !folder.exists()).await;
+        self.until("settled", || !self.notes().exists()).await;
+        assert!(self.notes().parent().unwrap().is_dir());
         assert!(host.close(Duration::from_secs(20)).await);
         let place = &self.place;
         std::thread::scope(|scope| {

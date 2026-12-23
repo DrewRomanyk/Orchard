@@ -9,7 +9,6 @@ use std::{
 };
 
 use orchard_runner::{
-    RunFolder,
     contract::{
         Answer, Ask, Because, Bridge, FullPath, Id, Left, Limit, Look, Looked, Missing, NoAnswer,
         Request, Run, Runner, Strict,
@@ -149,13 +148,12 @@ impl Orchard {
     /// Closes a run until the plugin says that nothing of it is left, and then fetches its last
     /// lines. If its agent was never let go, one try to clear up is enough.
     pub(super) async fn end_through_plugin(&self, worker: &Worker, run: &PluginRun) -> Reply<()> {
-        let folder = RunFolder::open(
-            &self.places.runs(),
-            &places::name(&places::run_name(worker))?,
-        )?;
+        let notes = self.places.plugin_notes().join(places::run_name(worker));
+        let made = notes.clone();
+        blocking(move || crate::data::private_folder(&made)).await??;
         let ask = Run {
             run: own(&*run.run)?,
-            files: own::<FullPath>(folder.notes()?.to_string_lossy())?,
+            files: own::<FullPath>(notes.to_string_lossy())?,
         };
         let mut told = HashSet::new();
         let mut pause = FIRST_PAUSE;

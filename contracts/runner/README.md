@@ -6,7 +6,7 @@ A runner starts agents for Orchard and says what it sees of them. Omnigent, T3 C
 
 ## The calls
 
-[Requests](request.schema.json) and [answers](answer.schema.json) are JSON, one line each. Every call about a run carries `run`, an identity that Orchard never gives out twice, and `files`, a folder on Orchard's disk for the runner's own notes. A runner can die at any time, and a new one goes on from these two alone.
+[Requests](request.schema.json) and [answers](answer.schema.json) are JSON, one line each. Every call about a run carries `run`, an identity that Orchard never gives out twice, and `files`, a folder on Orchard's disk for the runner's own notes. It goes when the run is settled, and the folder around it stays the same one for good. A runner can die at any time, and a new one goes on from these two alone.
 
 | Call | Does | Answers | No answer means |
 |---|---|---|---|
