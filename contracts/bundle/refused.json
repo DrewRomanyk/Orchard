@@ -15,6 +15,10 @@
   { "why": "a runner, for which there is no manifest yet", "file": "bundle.json", "rule": true, "change": { "runners": ["night-shift"] },
     "says": "bundle.json lists a runner, and this Orchard cannot attach runners yet." },
 
+  { "why": "two stages that differ only in capitals", "file": "kind", "rule": true, "change": { "stages": ["Open", "open"] } },
+  { "why": "two options that differ only in capitals", "file": "kind", "rule": true, "change": { "card": [], "fields": [
+    { "id": "size", "label": "Size", "type": "choice", "options": ["Big", "big"] }
+  ] } },
   { "why": "an icon of its own", "file": "kind", "change": { "icon": "./flame.svg" } },
   { "why": "a page of its own", "file": "kind", "change": { "html": "<b>Incident</b>" } },
   { "why": "one stage, which is none", "file": "kind", "change": { "stages": ["Open"] } },
@@ -51,6 +55,10 @@
   { "why": "an address without protection", "file": "connector.json", "change": { "reads": [
     { "kind": "example-tools/incident", "links": ["http://incidents.example.test/"] }
   ] } },
+  { "why": "a program that is not there", "file": "connector.json", "rule": true, "change": { "command": ["node", "./absent.mjs"] },
+    "says": "connectors/incident-desk/absent.mjs is missing." },
+  { "why": "a program for the token that is not there", "file": "connector.json", "rule": true, "change": { "token": { "read": ["./login"] } },
+    "says": "connectors/incident-desk/login is missing." },
   { "why": "a kind without its bundle", "file": "connector.json", "change": { "reads": [
     { "kind": "incident", "links": ["https://incidents.example.test/i/"] }
   ] } },

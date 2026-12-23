@@ -48,8 +48,9 @@ def manifest(folder, path, fits):
     """The format comes first. Otherwise a newer file would be called broken instead of newer."""
     try:
         found = json.loads((folder / path).read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        raise Misfit(f"{path} is missing.") from None
+    except (FileNotFoundError, NotADirectoryError):
+        help = " Give the folder that holds it." if path == "bundle.json" else ""
+        raise Misfit(f"{path} is missing.{help}") from None
     except ValueError as error:
         raise Misfit(f"{path} cannot be read: {error}.") from None
     if not isinstance(found, dict):
@@ -86,6 +87,22 @@ def distinct(path, fields):
     return ids
 
 
+def differ(path, names):
+    """Nobody should have to tell two names apart by their capitals."""
+    seen = set()
+    for name in names:
+        if name.lower() in seen:
+            raise Misfit(f"{path} has {name!r} twice.")
+        seen.add(name.lower())
+
+
+def programs(folder, at, *commands):
+    for command in commands:
+        for part in command:
+            if part.startswith("./") and not (folder / at / part).is_file():
+                raise Misfit(f"{at}/{part.removeprefix('./')} is missing.")
+
+
 def load(folder):
     """The bundle and its kinds by their full names. It fits as a whole or not at all."""
     bundle = manifest(folder, "bundle.json", BUNDLE)
@@ -100,7 +117,9 @@ def load(folder):
             manifest(folder, f"packs/{name}/workflows/{recipe}/workflow.json", WORKFLOW)
     for name in bundle.get("extensions", []):
         path = f"extensions/{name}/extension.json"
-        same(path, manifest(folder, path, EXTENSION), name)
+        extension = manifest(folder, path, EXTENSION)
+        same(path, extension, name)
+        programs(folder, f"extensions/{name}", extension["command"])
     kinds = {}
     for name in bundle.get("kinds", []):
         path = f"kinds/{name}.json"
@@ -108,6 +127,8 @@ def load(folder):
         ids = distinct(path, kind["fields"])
         for field in kind["fields"]:
             distinct(path, field.get("columns", []))
+            differ(path, field.get("options", []))
+        differ(path, kind.get("stages", []))
         missing = [name for name in kind.get("card", []) if name not in ids]
         if missing:
             raise Misfit(f"{path} puts {missing[0]!r} on the card, which is not one of its fields.")
@@ -116,6 +137,8 @@ def load(folder):
         path = f"connectors/{name}/connector.json"
         connector = manifest(folder, path, CONNECTOR)
         same(path, connector, name)
+        tokens = [command[:1] for command in connector.get("token", {}).values()]
+        programs(folder, f"connectors/{name}", connector["command"], *tokens)
         for reads in connector["reads"]:
             if "/" in reads["kind"] and reads["kind"] not in kinds:
                 raise Misfit(f"{path} reads {reads['kind']!r}, which this bundle does not list.")

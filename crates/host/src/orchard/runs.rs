@@ -750,6 +750,7 @@ async fn a_refused_call_still_reached_orchard() {
         data: dir.path().into(),
         program: PathBuf::new(),
         packs: vec![],
+        bundles: vec![],
         own_pack: PathBuf::new(),
         run_checks: PathBuf::new(),
         path: String::new(),

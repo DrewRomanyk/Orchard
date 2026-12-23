@@ -1,11 +1,11 @@
-//! Real folders, starting from the example in `contracts/pack`.
+//! Real folders, starting from the examples in `contracts/pack` and `contracts/bundle`.
 
 use std::{
     fs,
     path::{Path, PathBuf},
 };
 
-use orchard_packs::{Pack, Snapshot, load_packs};
+use orchard_packs::{Pack, Part, Snapshot, load_bundle, load_bundles, load_packs};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -483,4 +483,184 @@ fn a_workflow_is_written_the_way_the_client_reads_it() {
             .contains("## Scope")
     );
     assert_eq!(workflow["phases"][0]["readOnly"], false);
+}
+
+const PACK: &str = "packs/example-tools-incidents";
+const DESK: &str = "connectors/incident-desk";
+
+/// The example bundle, in a folder outside of the repository.
+fn example_bundle() -> TempDir {
+    let folder = TempDir::new().unwrap();
+    let from = repository().join("contracts/bundle/example");
+    copy(&from, &folder.path().join("private"));
+    folder
+}
+
+fn bundle_refusal(break_it: impl FnOnce(&Path)) -> String {
+    let folder = example_bundle();
+    let bundle = folder.path().join("private");
+    break_it(&bundle);
+    match load_bundle(&bundle) {
+        Ok(_) => "it loaded".into(),
+        Err(invalid) => {
+            assert_eq!(invalid.path, bundle.canonicalize().unwrap());
+            invalid.why
+        }
+    }
+}
+
+#[test]
+fn a_bundle_brings_its_packs_and_names_what_does_nothing_yet() {
+    let folder = example_bundle();
+    // A private repository also holds other files.
+    fs::write(folder.path().join("private/README.md"), "Ours").unwrap();
+    let bundle = load_bundle(&folder.path().join("private")).unwrap();
+    assert_eq!(bundle.name, "example-tools");
+    let [pack] = &bundle.packs[..] else {
+        panic!("expected one pack");
+    };
+    let own = pack.snapshot("example-tools-incidents/look-back").unwrap();
+    assert_eq!(own.workflow.phases.len(), 3);
+    assert!(own.skills[0].text.contains("in UTC"));
+    let later: Vec<_> = (bundle.later.iter())
+        .map(|later| (later.part, &*later.name))
+        .collect();
+    assert_eq!(
+        later,
+        [
+            (Part::Extension, "runbook-check"),
+            (Part::Kind, "example-tools/incident"),
+            (Part::Connector, "incident-desk"),
+        ]
+    );
+}
+
+#[test]
+fn a_bundle_is_refused_for_everything_the_contract_lists() {
+    let cases = fs::read_to_string(repository().join("contracts/bundle/refused.json")).unwrap();
+    let cases: Vec<Value> = serde_json::from_str(&cases).unwrap();
+    let mut tried = 0;
+    for case in cases {
+        let file = match case["file"].as_str().unwrap() {
+            // What a connector prints. Orchard runs none yet, so only the script checks it.
+            "seen" => continue,
+            "kind" => "kinds/incident.json",
+            "connector.json" => "connectors/incident-desk/connector.json",
+            name => name,
+        };
+        let why = bundle_refusal(|bundle| change(bundle, file, &case["change"]));
+        assert_ne!(why, "it loaded", "{}", case["why"]);
+        assert!(why.ends_with('.') && !why.contains('\n'), "{why}");
+        if let Some(says) = case["says"].as_str() {
+            assert_eq!(why, says, "{}", case["why"]);
+        }
+        tried += 1;
+    }
+    assert!(tried > 30);
+}
+
+#[test]
+fn a_bundle_says_what_is_wrong_inside_its_parts() {
+    let newer = json!({"format": 2, "colors": []});
+    for (expected, break_it) in [
+        (
+            "bundle.json is missing. Give the folder that holds it.",
+            &(|b: &Path| fs::remove_file(b.join("bundle.json")).unwrap()) as &dyn Fn(&Path),
+        ),
+        ("bundle.json does not fit: must be one JSON object.", &|b| {
+            fs::write(b.join("bundle.json"), "[]").unwrap();
+        }),
+        (
+            "pack.json has format 2, and this Orchard reads format 1.",
+            &|b| {
+                change(&b.join(PACK), "pack.json", &newer);
+            },
+        ),
+        ("extension.json has format 2, and", &|b| {
+            change(
+                &b.join("extensions/runbook-check"),
+                "extension.json",
+                &newer,
+            );
+        }),
+        ("pack.json has the field 'colors', which this", &|b| {
+            change(&b.join(PACK), "pack.json", &json!({"colors": []}));
+        }),
+        (
+            "skills/write-timeline/SKILL.md does not fit: has a control",
+            &|b| {
+                let skill = b.join(PACK).join("skills/write-timeline/SKILL.md");
+                fs::write(skill, "Read \u{202e}siht").unwrap();
+            },
+        ),
+        ("runbook-check/main.mjs is missing.", &|b| {
+            fs::remove_file(b.join("extensions/runbook-check/main.mjs")).unwrap();
+        }),
+    ] {
+        let why = bundle_refusal(break_it);
+        assert!(why.contains(expected), "{expected}: {why}");
+    }
+    let absent = load_bundle(Path::new("/nowhere/at-all")).unwrap_err();
+    assert_eq!(
+        absent.to_string(),
+        "/nowhere/at-all: There is no such folder."
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_in_a_bundle_leads_out_of_it() {
+    let folder = example_bundle();
+    let outside = folder.path().join("private");
+    for part in [
+        PACK,
+        "kinds/incident.json",
+        DESK,
+        "connectors",
+        "bundle.json",
+    ] {
+        let why = bundle_refusal(|bundle| {
+            let path = bundle.join(part);
+            fs::rename(&path, bundle.join("moved")).unwrap();
+            std::os::unix::fs::symlink(outside.join(part), path).unwrap();
+        });
+        assert!(
+            why.contains(&format!("{part} does not fit: is a link")),
+            "{why}"
+        );
+    }
+    // The owner chose the folder itself, so it may be reached through one.
+    let link = folder.path().join("link");
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    let loaded = load_bundle(&link).unwrap();
+    assert_eq!(loaded.folder, outside.canonicalize().unwrap());
+}
+
+#[test]
+fn a_name_that_is_taken_refuses_the_whole_bundle() {
+    let (first, second) = (example_bundle(), example_bundle());
+    let folders = [&first, &second].map(|folder| folder.path().join("private"));
+    let loaded = load_bundles(&folders, &[]);
+    assert_eq!(loaded.ready.len(), 1);
+    assert_eq!(
+        loaded.refused[0].why,
+        "Another bundle is already called 'example-tools'. Attach only one of them."
+    );
+    let taken = [Pack::load(&folders[0].join(PACK)).unwrap()];
+    let loaded = load_bundles(&folders[..1], &taken);
+    assert_eq!(loaded.ready, []);
+    assert!(
+        loaded.refused[0]
+            .why
+            .starts_with("Another pack is already called")
+    );
+    // A longer name of one bundle can be the name of a pack in another.
+    change(
+        &folders[1],
+        "bundle.json",
+        &json!({"name": "example-tools-incidents", "kinds": [], "connectors": []}),
+    );
+    assert_eq!(load_bundle(&folders[1]).unwrap().packs.len(), 1);
+    let loaded = load_bundles(&folders, &[]);
+    assert_eq!((loaded.ready.len(), loaded.refused.len()), (1, 1));
 }

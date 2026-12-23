@@ -71,7 +71,10 @@ impl Extension {
     }
 
     pub fn load(folder: &Path) -> Result<Self, Invalid> {
-        let folder = Folder::open(folder)?;
+        Self::read(Folder::open(folder)?)
+    }
+
+    pub(crate) fn read(folder: Folder) -> Result<Self, Invalid> {
         let file: ExtensionFile = object(&folder.text("extension.json")?)
             .and_then(|file| check_extension(&file).map(|()| file))
             .map_err(|why| folder.invalid("extension.json", why))?;
@@ -91,12 +94,16 @@ impl Extension {
 
     /// The command with the extension's own files in full. Checked again before every run.
     pub(crate) fn program(&self) -> Result<Vec<OsString>, Invalid> {
-        let part = |part: &String| match part.strip_prefix("./") {
-            Some(inside) => self.folder.file(inside).map(Into::into),
-            None => Ok(part.into()),
-        };
-        self.command.iter().map(part).collect()
+        program(&self.folder, &self.command)
     }
+}
+
+pub(crate) fn program(folder: &Folder, command: &[String]) -> Result<Vec<OsString>, Invalid> {
+    let part = |part: &String| match part.strip_prefix("./") {
+        Some(inside) => folder.file(inside).map(Into::into),
+        None => Ok(part.into()),
+    };
+    command.iter().map(part).collect()
 }
 
 impl Request {
@@ -141,7 +148,7 @@ fn check_extension(file: &ExtensionFile) -> Checked {
     })
 }
 
-fn check_command(command: &[String]) -> Checked {
+pub(crate) fn check_command(command: &[String]) -> Checked {
     ensure((1..=16).contains(&command.len()), || {
         "command must have 1 to 16 parts".into()
     })?;
@@ -155,7 +162,7 @@ fn check_command(command: &[String]) -> Checked {
     Ok(())
 }
 
-fn check_kind(field: &str, kind: &str) -> Checked {
+pub(crate) fn check_kind(field: &str, kind: &str) -> Checked {
     let allowed = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_';
     let fits = kind.len() <= 64 && kind.starts_with(|c: char| c.is_ascii_lowercase());
     ensure(fits && kind.bytes().all(allowed), || {

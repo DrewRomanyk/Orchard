@@ -60,6 +60,8 @@ pub struct Options {
     pub program: PathBuf,
     /// Each is a pack or a folder of packs.
     pub packs: Vec<PathBuf>,
+    /// Private folders that the owner attached. A pack in one is text, and nothing else counts yet.
+    pub bundles: Vec<PathBuf>,
     /// The pack that comes with Orchard. How to work in a run is only ever read from here.
     pub own_pack: PathBuf,
     /// The folder of the `run-checks` extension.

@@ -2,8 +2,10 @@
 //!
 //! A pack only distributes text. An extension is a program with no authority: it reports, and
 //! the Host decides what a report means. The formats are in `contracts/pack` and
-//! `contracts/extension`.
+//! `contracts/extension`. A bundle, in `contracts/bundle`, brings such parts from a private
+//! folder. Only its packs are used so far.
 
+mod bundle;
 mod extension;
 mod files;
 mod group;
@@ -11,6 +13,7 @@ mod open;
 mod pack;
 mod run;
 
+pub use bundle::{Bundle, Later, Part, load_bundle, load_bundles};
 pub use extension::{Extension, Item, Request, load_extensions};
 pub use pack::{Pack, Phase, Skill, Snapshot, Workflow, load_packs};
 pub use run::{CHECK_CHANGED, Job, Observation, Problem, Report, Why};
