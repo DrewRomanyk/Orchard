@@ -230,17 +230,10 @@ impl Orchard {
         let cursor = self.store.changes(SPACE, None).await?.cursor;
         self.spawn(|orchard| orchard.tell(cursor));
         self.spawn(Self::look_after);
-        let projects = self.store.projects(SPACE).await?;
-        for project in &projects {
+        self.spawn(|orchard| async move { orchard.ask_tools().await });
+        for project in self.store.projects(SPACE).await? {
             self.check(&project.id);
         }
-        self.spawn(|orchard| async move {
-            orchard.ask_tools().await;
-            // Questions that came while an earlier Host still ended its Lead.
-            for project in projects {
-                orchard.wake_lead(&project.id).await;
-            }
-        });
         Ok(())
     }
 

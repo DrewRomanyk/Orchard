@@ -125,7 +125,7 @@ impl Orchard {
         }
         self.live.remove(&run.worker);
         self.changed();
-        // Before that, `begin` wakes every Lead.
+        // Questions can have come for a Lead meanwhile. A start itself begins no worker.
         if self.outside.get().is_some() {
             self.after_run(&run.worker).await;
         }
