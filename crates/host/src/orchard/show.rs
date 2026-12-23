@@ -852,7 +852,7 @@ pub fn other_name(branch: &str, result: &str) -> String {
 
 /// Everything that waits for the owner or goes on without them, newest first. Nothing about a
 /// task that was dropped.
-pub fn inbox(tasks: &[store::TaskSummary], around: &Around) -> Inbox {
+pub fn inbox(tasks: &[store::TaskSummary], around: &Around) -> Vec<InboxItem> {
     let tasks = tasks.iter().filter(|task| task.plan.dropped.is_none());
     let mut items: Vec<_> = tasks.clone().flat_map(|task| about(task, around)).collect();
     for given in around.owed.iter().filter(|given| !given.problem.is_empty()) {
@@ -870,7 +870,7 @@ pub fn inbox(tasks: &[store::TaskSummary], around: &Around) -> Inbox {
         });
     }
     items.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
-    Inbox { items }
+    items
 }
 
 fn item(task: &store::TaskSummary) -> InboxItem {

@@ -1960,7 +1960,7 @@ fn completing_stops_the_work_and_says_when_it_is_over() {
     let mut change = new.clone();
     change["version"] = orchard.get(&it)["version"].clone();
     let (_, why) = orchard.refused(&it, &change);
-    assert_eq!(why, "This initiative is complete. Open it again first.");
+    assert_eq!(why, "“Nights” is complete. Open it again first.");
     assert_eq!(phase(&task, BUILD)["save"]["note"], "Half");
 }
 
@@ -2115,6 +2115,13 @@ fn a_host_that_starts_trusts_no_old_reading_and_no_newer_data() {
     let fresh = |orchard: &Orchard| orchard.task(&task)["plan"]["words"][0]["fresh"].clone();
     runtime.block_on(report());
     assert_eq!(fresh(&orchard), true);
+    // It is all that its initiative has, so the owner is asked whether that is complete.
+    let new = json!({ "name": "Nights", "goal": "Quiet.", "reachedWhen": "Nothing rings." });
+    let made = orchard.tap(&format!("/api/projects/{project}/initiatives"), &new);
+    assert_eq!(orchard.get("/api/inbox")["initiatives"], 0);
+    let to = json!({ "initiativeId": made["id"] });
+    orchard.tap(&format!("/api/tasks/{task}/initiative"), &to);
+    assert_eq!(orchard.get("/api/inbox")["initiatives"], 1);
     orchard.stop();
     let orchard = Orchard::start(&place);
     assert_eq!(fresh(&orchard), false);

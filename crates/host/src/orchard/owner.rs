@@ -97,10 +97,10 @@ fn refused(why: No) -> Refusal {
             Problem::Blocked,
             "This task was dropped. Take it up again first.",
         ),
-        No::InitiativeComplete => (
-            Problem::Blocked,
-            "This initiative is complete. Open it again first.",
-        ),
+        No::InitiativeComplete(name) => {
+            let words = format!("“{name}” is complete. Open it again first.");
+            return Refusal::new(Problem::Blocked, words);
+        }
     };
     Refusal::new(problem, words)
 }
@@ -323,8 +323,12 @@ impl Orchard {
 
 impl OwnerDesk for Orchard {
     async fn inbox(&self) -> Reply<Inbox> {
-        let tasks = self.store.tasks(SPACE).await?;
-        Ok(show::inbox(&tasks, &self.around(None).await?))
+        let (tasks, asking) = self.store.inbox(SPACE).await?;
+        let items = show::inbox(&tasks, &self.around(None).await?);
+        Ok(Inbox {
+            items,
+            initiatives: asking,
+        })
     }
 
     async fn projects(&self) -> Reply<Vec<Project>> {

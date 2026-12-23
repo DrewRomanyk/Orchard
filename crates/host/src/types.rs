@@ -576,7 +576,12 @@ sent! {
         ; phase_id: Id, request_id: Id,
     }
 
-    struct Inbox { items: Vec<InboxItem>, }
+    struct Inbox {
+        items: Vec<InboxItem>,
+        /// How many initiatives ask whether they are complete. They need the owner like the items
+        /// under `needs_you`, but belong to no task. `GET /api/initiatives` has them as `asks`.
+        initiatives: i64,
+    }
 
     struct Account {
         id: Id,

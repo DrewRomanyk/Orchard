@@ -122,7 +122,13 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         inbox_item(Section::NeedsYou, kind, true)
     }));
     add("InboxItem", items.iter().map(json).collect());
-    add("Inbox", vec![json(&Inbox { items })]);
+    add(
+        "Inbox",
+        vec![json(&Inbox {
+            items,
+            initiatives: 1,
+        })],
+    );
     let mut accounts = all(AccountKind::ALL, |k| {
         account(k, Budget::Left, Starts::Ask, true)
     });

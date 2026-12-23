@@ -267,7 +267,7 @@ export class Mock {
       return all.filter((l) => l.n < Number(query.get("before") ?? Infinity)).slice(-LOG_PAGE);
     };
     if (kind === "repository") return this.#repository(query.get("folder") ?? "");
-    if (kind === "inbox") return { items: this.inbox() };
+    if (kind === "inbox") return { items: this.inbox(), initiatives: 0 };
     if (kind === "accounts") return w.accounts;
     if (kind === "packs") return w.packs;
     if (kind === "initiatives" && !id) return [];

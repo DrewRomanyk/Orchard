@@ -86,6 +86,10 @@ impl Desk {
         let one = self.store.initiative("home", initiative).await?.unwrap();
         // The list says the same, without the warning.
         let all = self.store.initiatives("home").await?;
+        // The inbox counts those that ask, from the tasks it has read anyway.
+        let asks = all.iter().filter(|one| one.standing == Standing::Asks);
+        let inbox = self.store.inbox("home").await?;
+        assert_eq!(usize::try_from(inbox.1), Ok(asks.count()));
         let listed = all.into_iter().find(|listed| listed.id == initiative);
         let warning = one.warning.clone();
         assert_eq!(
@@ -600,14 +604,14 @@ async fn a_complete_initiative_stays_so_until_the_owner_opens_it() -> Result<()>
     done(desk.complete(&it).await?);
 
     let store = &desk.store;
-    let closed = Refusal::InitiativeComplete;
+    let closed = Refusal::InitiativeComplete(AIM.name.into());
     let other = desk.ready("C").await?;
     let moved = store.move_task(tap(), &other, None, Some(&it)).await?;
-    assert_eq!(moved, Tapped::Refused(closed));
+    assert_eq!(moved, Tapped::Refused(closed.clone()));
     let moved = store.move_task(tap(), &task, Some(&it), None).await?;
-    assert_eq!(moved, Tapped::Refused(closed));
+    assert_eq!(moved, Tapped::Refused(closed.clone()));
     let changed = store.change_initiative(tap(), &it, 2, AIM).await?;
-    assert_eq!(changed, Tapped::Refused(closed));
+    assert_eq!(changed, Tapped::Refused(closed.clone()));
     assert_eq!(
         desk.complete(&it).await?,
         Tapped::Refused(Refusal::Outdated)
@@ -734,7 +738,7 @@ async fn a_task_that_comes_in_while_it_is_completed_is_never_left_open() -> Resu
         };
         let view = desk.shows(&it).await?;
         match (completed?, came?) {
-            (Tapped::Done(_), Tapped::Refused(Refusal::InitiativeComplete)) => {
+            (Tapped::Done(_), Tapped::Refused(Refusal::InitiativeComplete(_))) => {
                 assert_eq!((view.standing, view.tasks.len()), (Standing::Completed, 1));
                 both[0] += 1;
             }
@@ -1279,13 +1283,13 @@ async fn nobody_changes_a_finished_task_of_a_complete_initiative() -> Result<()>
         flag: Some("surprise"),
         waits: &[],
     };
-    let closed = Refusal::InitiativeComplete;
+    let closed = Refusal::InitiativeComplete(AIM.name.into());
     let planned = store.plan(&lead.worker, &task, flag).await?;
-    assert_eq!(planned, Planned::Refused(closed));
+    assert_eq!(planned, Planned::Refused(closed.clone()));
     let planned = store.set_plan(tap(), &task, flag).await?;
-    assert_eq!(planned, Ok(Tapped::Refused(closed)));
+    assert_eq!(planned, Ok(Tapped::Refused(closed.clone())));
     let revised = store.revise(tap(), &task, "Another", 1).await?;
-    assert_eq!(revised, Tapped::Refused(closed));
+    assert_eq!(revised, Tapped::Refused(closed.clone()));
     assert_eq!(desk.plan(&task).await?.stage, Stage::Done);
     desk.open_again(&it).await?;
     assert_eq!(

@@ -372,6 +372,11 @@ export type HelpState = "open" | "answered" | "closed";
 
 export type Inbox = {
   items: Array<InboxItem>,
+  /**
+   * How many initiatives ask whether they are complete. They need the owner like the items
+   * under `needs_you`, but belong to no task. `GET /api/initiatives` has them as `asks`.
+   */
+  initiatives: number,
 };
 
 export type InboxItem = {

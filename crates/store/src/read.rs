@@ -17,7 +17,7 @@ use crate::{
     Store,
     board::{Board, Look, PlanView},
     checks::CheckState,
-    initiatives::members,
+    initiatives::{asking, members},
     leads::Lead,
     projects::{budget_named, kind_named},
     requests::{Receipt, Wording, kind_of},
@@ -514,6 +514,15 @@ impl Store {
         let mut tasks = summaries(&mut tx, space, None).await?;
         tasks.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(b.id.cmp(&a.id)));
         Ok(tasks)
+    }
+
+    /// The same with how many initiatives ask the owner whether they are complete, from one moment.
+    /// The tasks say all that this needs, so it reads only the initiatives beside them.
+    pub async fn inbox(&self, space: &str) -> Result<(Vec<TaskSummary>, i64)> {
+        let mut tx = self.0.begin().await?;
+        let tasks = summaries(&mut tx, space, None).await?;
+        let asking = asking(&mut tx, space, &tasks).await?;
+        Ok((tasks, asking))
     }
 
     pub async fn task(&self, space: &str, task: &str) -> Result<Option<TaskView>> {

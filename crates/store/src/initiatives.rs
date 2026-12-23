@@ -10,8 +10,8 @@ use orchard_core::{
 use sqlx::{Result, Row, SqliteConnection};
 
 use crate::{
-    Store, Worker,
-    board::{Board, Known, New, settle, tick},
+    Store, TaskSummary, Worker,
+    board::{Board, Dropped, Known, New, settle, tick},
     commands::{Refusal, Tap, Tapped, Touches},
     drops::cancel,
     tasks::project_of,
@@ -140,7 +140,7 @@ impl Store {
             return Ok(Refusal::Missing.into());
         };
         if found.confirmed {
-            return Ok(Refusal::InitiativeComplete.into());
+            return Ok(Refusal::InitiativeComplete(found.name).into());
         }
         if found.version != version {
             return Ok(Refusal::Outdated.into());
@@ -196,7 +196,7 @@ impl Store {
                 return Ok(Refusal::Missing.into());
             };
             if found.confirmed {
-                return Ok(Refusal::InitiativeComplete.into());
+                return Ok(Refusal::InitiativeComplete(found.name).into());
             }
         }
         sqlx::query("DELETE FROM members WHERE space=? AND task=?")
@@ -352,17 +352,9 @@ impl Store {
             let by: Option<String> = row.try_get("confirmed_by")?;
             let running = running(&mut tx, space, &id).await?;
             let tasks: Vec<_> = of(&board, &members, &id).collect();
-            let known = tasks.iter().map(|known| match look.stage(known) {
-                Stage::Open | Stage::OnItsWay => Task::Open,
-                Stage::Done => Task::Done {
-                    at: known.done().expect("a done task has a time"),
-                },
-                Stage::Dropped => Task::Dropped {
-                    at: (known.dropped.as_ref())
-                        .expect("a dropped task has a time")
-                        .at,
-                },
-            });
+            let known = tasks
+                .iter()
+                .map(|known| ends(look.stage(known), known.done(), known.dropped.as_ref()));
             let standing = standing(Facts {
                 confirmed: confirmed.is_some(),
                 running: running.len(),
@@ -409,7 +401,52 @@ impl Aim<'_> {
     }
 }
 
+/// A task as the rules for an initiative see it.
+fn ends(stage: Stage, done: Option<i64>, dropped: Option<&Dropped>) -> Task {
+    match stage {
+        Stage::Open | Stage::OnItsWay => Task::Open,
+        Stage::Done => Task::Done {
+            at: done.expect("a done task has a time"),
+        },
+        Stage::Dropped => Task::Dropped {
+            at: dropped.expect("a dropped task has a time").at,
+        },
+    }
+}
+
+/// How many initiatives ask whether they are complete. `tasks` are all of the space.
+pub(crate) async fn asking(
+    tx: &mut SqliteConnection,
+    space: &str,
+    tasks: &[TaskSummary],
+) -> Result<i64> {
+    let open: Vec<(String, Option<i64>)> = sqlx::query_as(
+        "SELECT id, opened_again FROM initiatives WHERE space=? AND confirmed IS NULL",
+    )
+    .bind(space)
+    .fetch_all(tx)
+    .await?;
+    let mut known: BTreeMap<&str, Vec<Task>> = BTreeMap::new();
+    for task in tasks {
+        if let Some(initiative) = &task.initiative {
+            let plan = &task.plan;
+            let ends = ends(plan.stage, plan.done, plan.dropped.as_ref());
+            known.entry(initiative).or_default().push(ends);
+        }
+    }
+    let asks = open.iter().filter(|(id, opened_again)| {
+        let facts = Facts {
+            opened_again: *opened_again,
+            tasks: known.get(&**id).map_or(&[], |tasks| tasks),
+            ..Facts::default()
+        };
+        standing(facts) == Standing::Asks
+    });
+    Ok(i64::try_from(asks.count()).unwrap_or(i64::MAX))
+}
+
 struct Found {
+    name: String,
     project: String,
     version: i64,
     confirmed: bool,
@@ -417,15 +454,16 @@ struct Found {
 
 impl Found {
     async fn read(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<Option<Self>> {
-        let row: Option<(String, i64, bool)> = sqlx::query_as(
-            "SELECT project, version, confirmed IS NOT NULL FROM initiatives
+        let row: Option<(String, String, i64, bool)> = sqlx::query_as(
+            "SELECT name, project, version, confirmed IS NOT NULL FROM initiatives
             WHERE space=? AND id=?",
         )
         .bind(space)
         .bind(id)
         .fetch_optional(tx)
         .await?;
-        Ok(row.map(|(project, version, confirmed)| Self {
+        Ok(row.map(|(name, project, version, confirmed)| Self {
+            name,
             project,
             version,
             confirmed,
