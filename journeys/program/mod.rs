@@ -334,11 +334,18 @@ impl Orchard {
         command.envs(variable);
         let mut program = command.spawn().unwrap();
         let mut lines = BufReader::new(program.stdout.take().unwrap()).lines();
+        let mut before = Vec::new();
         let link = lines.find_map(|line| {
             let line = line.unwrap();
-            line.strip_prefix("Sign in: http://").map(str::to_owned)
+            let link = line.strip_prefix("Sign in: http://").map(str::to_owned);
+            before.push(line);
+            link
         });
-        let link = link.expect("Orchard shows a link");
+        // What it said on standard error is among the output of the tests.
+        let link = link.unwrap_or_else(|| {
+            let ended = program.wait().unwrap();
+            panic!("Orchard ended without a link: {ended}. It had said: {before:?}")
+        });
         let (name, code) = link.split_once("/#code=").unwrap();
         std::thread::spawn(move || lines.for_each(drop));
         let mut orchard = Self {
