@@ -532,7 +532,7 @@ async fn completing_drops_what_was_shown_and_ends_when_all_has_stopped() -> Resu
     }
     // No news that one inside waits again. What is merged is news only because one elsewhere waits
     // for more than that.
-    let news: Vec<NewsView> = desk.store.news("home", seen).await?;
+    let news: Vec<NewsView> = desk.store.news_after("home", seen, 1000).await?;
     let says: Vec<_> = news.iter().map(|news| &*news.says).collect();
     assert_eq!(
         says,

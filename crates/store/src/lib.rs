@@ -21,7 +21,7 @@ mod words;
 mod workers;
 
 pub use actions::{Act, Outcome as ActionOutcome};
-pub use board::{NewsView, PlanView, Speaker, WaitView, WordView};
+pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState};
 pub use commands::{Refusal, Tap, Tapped};
 pub use comments::Who;

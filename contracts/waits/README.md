@@ -1,6 +1,6 @@
 # What a task waits for, format 1
 
-Proposal. The reasons are in [decision 009](../../docs/decisions/009-waiting.md). The [store](../../crates/store/src/waits.rs) keeps it. No page and no tool offers it yet.
+Proposal. The reasons are in [decision 009](../../docs/decisions/009-waiting.md). The [store](../../crates/store/src/waits.rs) keeps it. The Host shows it with each task, and the news at `GET /api/news`. Nobody can set it there yet.
 
 **One step of a task waits for one point of another task.** Never a task for a task. The two can be in different projects and need no initiative.
 

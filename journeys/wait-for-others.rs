@@ -14,7 +14,7 @@ use orchard_core::{
 };
 use orchard_store::{
     Impossible, NewWait, Plan, Planned, Refusal, Report, Says, Speaker, Store, Taken, Tapped,
-    WaitView, Worker,
+    TaskSummary, WaitView, Worker,
 };
 use serde_json::Value;
 use sqlx::Result;
@@ -1203,10 +1203,14 @@ async fn orders(seeds: std::ops::Range<u64>) -> Result<(usize, usize)> {
             }
 
             let about = format!("seed {seed}, turn {turn}");
-            let news = desk.store.news("home", seen).await?;
+            let news = desk.store.news_after("home", seen, 1000).await?;
             seen = news.last().map_or(seen, |last| last.seq);
             assert!(news.len() <= 1, "{about}: {news:?}");
             let plans = desk.store.plans("home").await?;
+            // The list reads less than a single task does, and says the same.
+            let all = desk.store.tasks("home").await?;
+            let lines: Vec<_> = all.iter().map(TaskSummary::line).collect();
+            assert_eq!(desk.store.task_lines("home", None).await?, lines, "{about}");
             for (id, (step, free, version)) in desk.turns().await? {
                 if step.is_some() {
                     assert_eq!(free, plans[&id].says.is_none(), "{about}: {id}");

@@ -348,7 +348,11 @@ impl Store {
                     at: known.done().expect("a done task has a time"),
                 },
                 Stage::Dropped => Task::Dropped {
-                    at: known.dropped.expect("a dropped task has a time"),
+                    at: known
+                        .dropped
+                        .as_ref()
+                        .expect("a dropped task has a time")
+                        .at,
                 },
             });
             let standing = standing(Facts {
@@ -454,7 +458,10 @@ pub(crate) async fn open_for(
 }
 
 /// The initiative of each task that has one.
-async fn members(tx: &mut SqliteConnection, space: &str) -> Result<BTreeMap<String, String>> {
+pub(crate) async fn members(
+    tx: &mut SqliteConnection,
+    space: &str,
+) -> Result<BTreeMap<String, String>> {
     let rows: Vec<(String, String)> =
         sqlx::query_as("SELECT task, initiative FROM members WHERE space=?")
             .bind(space)
@@ -505,9 +512,11 @@ async fn states(tx: &mut SqliteConnection, space: &str, board: &Board) -> Result
     .bind(space)
     .fetch_all(tx)
     .await?;
+    let words = board.words();
+    let look = board.look(&words);
     let mut states = States::new();
     for row in &rows {
-        let facts = PhaseFacts::from(row, Some(board))?;
+        let facts = PhaseFacts::from(row, Some(&look))?;
         let state = (
             row.try_get("phase")?,
             format!("{:?}", facts.status),

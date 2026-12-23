@@ -12,6 +12,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use orchard_core::{point::Point, wait::Step};
+use orchard_store::{Aim, Dropping, NewWait, Plan, Store, Tap, Tapped};
 use program::*;
 use serde_json::{Value, json};
 
@@ -1616,4 +1618,145 @@ fn a_pack_cannot_pass_for_orchards_own_or_mix_two_phases() {
     for branch in branches {
         place.git(&["rev-parse", "--verify", &format!("refs/heads/{branch}")]);
     }
+}
+
+/// Nothing on the page sets these yet, so the store does it here, as another program would.
+#[test]
+fn a_waiting_task_says_what_for_in_every_place() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let [older, update, idle] = ["Open older data", "Update now", "Remove the old charts"]
+        .map(|title| orchard.add_task(&project, title));
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let database = place.data().join("private/orchard.db");
+    let store = runtime.block_on(Store::open(&database)).unwrap();
+    let tap = |request| Tap {
+        space: "home",
+        owner: "Drew",
+        request,
+    };
+    let aim = Aim {
+        name: "Move to the new version",
+        goal: "Nobody loses data.",
+        reached_when: "An old folder opens.",
+        wanted_by: Some("2027-01-30"),
+    };
+    let made = store.create_initiative(tap("i"), &project, aim);
+    let Tapped::Done(initiative) = runtime.block_on(made).unwrap() else {
+        panic!("no initiative")
+    };
+    for task in [&older, &update, &idle] {
+        let moved = store.move_task(tap(task), task, None, Some(&initiative));
+        assert_eq!(runtime.block_on(moved).unwrap(), Tapped::Done(()));
+    }
+    let wait = |step, until| NewWait {
+        step,
+        on: &older,
+        until,
+        why: "It opens older data",
+    };
+    let waits = [
+        wait(Step::Phase(1), Point::DesignApproved),
+        wait(Step::Phase(1), Point::Accepted),
+    ];
+    let plan = Plan {
+        version: 0,
+        flag: Some("update-now"),
+        waits: &waits[1..],
+    };
+    let set = runtime.block_on(store.set_plan(tap("plan"), &update, plan));
+    assert_eq!(set.unwrap(), Ok(Tapped::Done(1)));
+
+    let says = "Implement waits until “Open older data” is accepted.";
+    let line = |id: &str| {
+        let tasks = orchard.get(&format!("/api/projects/{project}/tasks"));
+        let mut tasks = tasks.as_array().unwrap().iter();
+        tasks.find(|task| task["id"] == *id).unwrap().clone()
+    };
+    let waiting = line(&update);
+    assert_eq!(waiting["waits"], json!([{ "on": older, "says": says }]));
+    assert_eq!(waiting["stage"], "open");
+    assert_eq!(waiting["initiativeId"], json!(initiative));
+    assert_eq!(line(&older)["waitedForBy"], json!([update]));
+    let task = orchard.task(&update);
+    for (name, value) in waiting.as_object().unwrap() {
+        assert_eq!(&task[name], value, "{name}: the list says the same");
+    }
+    assert_eq!(task["plan"]["says"], says);
+    assert_eq!(task["plan"]["flag"], "update-now");
+    let expected = json!([{
+        "on": older, "step": "phase", "phase": "Implement", "until": "accepted",
+        "reads": "not_yet", "why": "It opens older data", "byOwner": true, "says": says,
+    }]);
+    assert_eq!(task["plan"]["waits"], expected);
+    let implement = phase(&task, BUILD);
+    assert_eq!(
+        (&implement["status"], &implement["blockedBy"]),
+        (&json!("blocked"), &json!(says))
+    );
+    assert_eq!(implement["wentAhead"], false);
+
+    // The Inbox offers no start that would be refused, and nothing of a dropped task.
+    let offered = |task: &str| {
+        let inbox = orchard.get("/api/inbox");
+        let items = inbox["items"].as_array().unwrap();
+        items.iter().any(|item| item["taskId"] == *task)
+    };
+    assert_eq!(
+        [&older, &update, &idle].map(|id| offered(id)),
+        [true, false, true]
+    );
+    let (path, mut body) = start(&orchard.task(&older), BUILD);
+    body["baseCommit"] = implement["baseCommit"].clone();
+    let path = path.replace(
+        text(&phase(&orchard.task(&older), BUILD)["id"]),
+        text(&implement["id"]),
+    );
+    let (status, why) = orchard.refused(&path, &body);
+    assert_eq!(
+        (status, &*why),
+        (422, "This phase still waits for another task.")
+    );
+
+    let all = orchard.get("/api/initiatives");
+    assert_eq!(all[0]["tasks"], json!([older, update, idle]));
+    assert_eq!(
+        (&all[0]["state"], &all[0]["wantedBy"]),
+        (&json!("under_way"), &json!("2027-01-30"))
+    );
+    assert_eq!(all[0].get("warning"), None, "the list stays small");
+    let one = orchard.get(&format!("/api/initiatives/{initiative}"));
+    let open = one["warning"]["open"].as_array().unwrap();
+    assert_eq!(open.len(), 3);
+    assert_eq!(open[0]["taskId"], json!(older));
+    let kept = "“Open older data” is cancelled. Its work so far is kept.";
+    assert_eq!(open[0]["says"], kept);
+    assert_eq!(orchard.try_get("/api/initiatives/i99").unwrap().0, 404);
+
+    let waited = [update.clone()];
+    let shown = Dropping {
+        publication: 1,
+        waited_for_by: &waited,
+        note: "We start again",
+        ..Dropping::default()
+    };
+    let dropped = store.drop_task(tap("drop"), &older, shown);
+    assert_eq!(runtime.block_on(dropped).unwrap(), Tapped::Done(vec![]));
+    let news = orchard.get("/api/news");
+    let news = news.as_array().unwrap();
+    assert_eq!(news.len(), 4, "{news:?}");
+    let last =
+        "“Open older data” was dropped. Choose what Implement of “Update now” waits for instead.";
+    assert_eq!(news[3]["text"], last);
+    assert_eq!(news[3]["tasks"], json!([older, update]));
+    let part = |rest: String| orchard.get(&format!("/api/news?{rest}"));
+    assert_eq!(part(format!("after={}", news[2]["n"])), json!([news[3]]));
+    assert_eq!(part(format!("before={}", news[1]["n"])), json!([news[0]]));
+    let gone = orchard.task(&older);
+    assert_eq!(gone["stage"], "dropped");
+    assert_eq!(gone["plan"]["dropped"]["note"], "We start again");
+    assert!(!offered(&older));
+    let open = &orchard.get("/api/projects")[0]["openTasks"];
+    assert_eq!(open, 2);
 }

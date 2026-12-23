@@ -18,7 +18,7 @@ impl Refusal {
     }
 }
 
-/// Which lines of a log are wanted. The newest ones if nothing is said.
+/// Which lines of a log or of the news are wanted. The newest ones if nothing is said.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct LogPart {
     pub after: Option<i64>,
@@ -50,6 +50,9 @@ desk! {
         repository(folder: &str) -> Repository;
         project_tasks(project: &str) -> Vec<TaskSummary>;
         task(task: &str) -> Task;
+        initiatives() -> Vec<InitiativeSummary>;
+        initiative(initiative: &str) -> Initiative;
+        news(part: LogPart) -> Vec<NewsLine>;
         design_revision(task: &str, revision: i64) -> DesignRevision;
         phase_log(phase: &str, part: LogPart) -> Vec<LogLine>;
         /// `of` is one exact commit or one ref of unfinished edits.

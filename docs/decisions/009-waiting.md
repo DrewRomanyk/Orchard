@@ -85,6 +85,7 @@ Each revision of a design remembers, for every task it waits for, which revision
 - A result that is taken back after its merge holds up the next steps of every task that waited for the merge, until the new result is merged.
 - Four small things are stored for each task: what was announced last, the step it was at then, whether that was called free, and since when it is done.
 - Each change reads what is known about every task of the space. That keeps one place with the rules, and the queries stay the same few however many tasks there are.
+- The list of all tasks has a read of its own, because the page asks for it at each change. It takes no run, result or question.
 - The rules in core write these sentences themselves, because the contract tests their exact words. Moving them to the Host would need a type for each part and a second set of tests.
 - If the plan names no flag, Orchard takes it that there is none, and done means merged.
 - A circle is refused even if one of its waits is already reached, because a reached point can be undone.
