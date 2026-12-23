@@ -359,6 +359,9 @@ impl Board {
 
     /// Whether another task holds this phase back now.
     pub fn holds(&self, task: &str, position: i64) -> bool {
+        if self.find(task).is_none_or(|known| known.waits.is_empty()) {
+            return false;
+        }
         let words = self.words();
         let look = Look {
             board: self,
