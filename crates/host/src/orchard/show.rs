@@ -512,19 +512,43 @@ pub fn log_line(line: store::LogLine) -> LogLine {
     }
 }
 
-pub fn project(project: &store::ProjectView, needs_review: bool) -> Project {
-    let checks = project.checks.iter().map(|check| CheckCommand {
+fn check_command(check: &store::ProjectCheck) -> CheckCommand {
+    CheckCommand {
         name: check.name.clone(),
         command: check.command.clone(),
+        loopback: check.loopback.then_some(true),
+    }
+}
+
+pub fn stored_check(check: CheckCommand) -> store::ProjectCheck {
+    store::ProjectCheck {
+        name: check.name,
+        command: check.command,
+        loopback: check.loopback.unwrap_or(false),
+    }
+}
+
+pub fn stored_checks(checks: Vec<CheckCommand>) -> Vec<store::ProjectCheck> {
+    checks.into_iter().map(stored_check).collect()
+}
+
+pub fn project(project: &store::ProjectView, needs_review: bool) -> Project {
+    let checks = |checks: &[store::ProjectCheck]| checks.iter().map(check_command).collect();
+    let older = project.older.iter().map(|older| OlderChecks {
+        task_id: older.task.clone(),
+        title: older.title.clone(),
+        checks: checks(&older.checks),
     });
+    let older: Vec<_> = older.collect();
     Project {
         id: project.id.clone(),
         name: project.name.clone(),
         repo: project.repo.clone(),
         git: project.git.clone(),
         base: project.base.clone(),
-        checks: checks.collect(),
+        checks: checks(&project.checks),
         open_tasks: project.open_tasks,
+        older_checks: Some(older).filter(|older| !older.is_empty()),
         lead: project.lead.as_ref().map(|lead| Lead {
             account_id: lead.account.clone(),
             starts_itself: lead.starts_itself,

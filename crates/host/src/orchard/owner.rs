@@ -9,7 +9,7 @@ use orchard_core::{Budget as Spending, handoff::Blocked, phase::Blocker, questio
 use orchard_runner::Commit;
 use orchard_store::{
     self as store, Approve, Choice, Decide, LeadShown, NewPhase, Order, ProjectView, Receiver,
-    Refusal as No, Shown, Tap, Tapped, TaskView, Undoes,
+    Refusal as No, Settings, Shown, Tap, Tapped, TaskView, Undoes,
 };
 
 use super::{
@@ -49,7 +49,7 @@ fn did<T>(tapped: Tapped<T>) -> Reply<Did<T>> {
     }
 }
 
-fn outdated(what: &str) -> Refusal {
+pub fn outdated(what: &str) -> Refusal {
     Refusal::new(Problem::Outdated, format!("{what} Look at it again."))
 }
 
@@ -431,10 +431,7 @@ impl OwnerDesk for Orchard {
         if !self.store.was_made(tap).await? {
             self.not_connected_yet(&new.git, base).await?;
         }
-        let checks = new.checks.into_iter();
-        let checks: Vec<_> = checks
-            .map(|check| (check.name, check.command).into())
-            .collect();
+        let checks = show::stored_checks(new.checks);
         let project = store::NewProject {
             name: new.name.trim(),
             repo: &path,
@@ -447,6 +444,81 @@ impl OwnerDesk for Orchard {
         };
         self.changed();
         self.full_project(&id).await
+    }
+
+    async fn change_project(
+        &self,
+        owner: &str,
+        project: &str,
+        change: ChangeProject,
+    ) -> Reply<Project> {
+        let tap = tap(owner, &change.request_id);
+        check_new(&change.name, &change.checks)?;
+        let (name, base) = (change.name.trim(), change.base.trim());
+        if !self.store.was_made(tap).await? {
+            let view = self.project_view(project).await?;
+            if base != view.base {
+                self.not_connected_yet(&view.git, base).await?;
+                // This can take long, so no other tap waits for it.
+                let (repo, git) = (view.repo.into(), view.git.into());
+                self.try_repository(repo, git, base.into()).await?;
+            }
+        }
+        let _turn = self.owner_turn.lock().await;
+        if !self.store.was_made(tap).await? {
+            let view = self.project_view(project).await?;
+            if base != view.base {
+                self.not_connected_yet(&view.git, base).await?;
+            }
+        }
+        let (checks, had) = (
+            show::stored_checks(change.checks),
+            show::stored_checks(change.was.checks),
+        );
+        let new = Settings {
+            name,
+            base,
+            checks: &checks,
+        };
+        let was = Settings {
+            name: &change.was.name,
+            base: &change.was.base,
+            checks: &had,
+        };
+        did(self.store.change_project(tap, project, new, was).await?)?;
+        self.forget_head(project);
+        self.changed();
+        self.full_project(project).await
+    }
+
+    async fn renew_checks(&self, owner: &str, task: &str, renew: RenewChecks) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &renew.request_id);
+        let (checks, was) = (
+            show::stored_checks(renew.checks),
+            show::stored_checks(renew.was),
+        );
+        did(self.store.renew_checks(tap, task, &checks, &was).await?)?;
+        self.changed();
+        self.check(&self.task_view(task).await?.summary.project);
+        self.full_task(task).await
+    }
+
+    async fn trials(&self, project: &str) -> Reply<Vec<Trial>> {
+        self.project_view(project).await?;
+        Ok(self.trials_of(project))
+    }
+
+    async fn try_check(&self, _: &str, project: &str, body: TryCheck) -> Reply<Vec<Trial>> {
+        check_new("A trial", std::slice::from_ref(&body.check))?;
+        self.project_view(project).await?;
+        self.begin_trial(project, body)?;
+        Ok(self.trials_of(project))
+    }
+
+    async fn stop_trial(&self, _: &str, project: &str, stop: StopTrial) -> Reply<Vec<Trial>> {
+        Self::stop_trial(self, project, &stop.trial_id)?;
+        Ok(self.trials_of(project))
     }
 
     async fn set_lead(&self, owner: &str, project: &str, set: SetLead) -> Reply<Project> {

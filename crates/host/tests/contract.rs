@@ -52,7 +52,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
             .collect(),
     );
     add("Lead", all(LeadStatus::ALL, |status| json(&lead(status))));
-    add("CheckCommand", vec![json(&project(None).checks[0])]);
+    add(
+        "CheckCommand",
+        vec![json(&project(None).checks[0]), json(&with_loopback())],
+    );
+    add("OlderChecks", vec![json(&older_checks())]);
+    add("Trial", all(CheckState::ALL, |state| json(&trial(state))));
     add("TaskSummary", vec![json(&summary())]);
     let full = task(full_design(), vec![phase(), full_phase()], vec![request()]);
     add(
@@ -192,10 +197,12 @@ const PARTS: &[&str] = &[
     "PhaseLine",
     "RevisionLine",
     "SetAside",
+    "SettingsShown",
     "Skill",
     "WorkflowPhase",
     "SignIn",
     "Stop",
+    "StopTrial",
     "Take",
 ];
 
@@ -252,6 +259,9 @@ fn the_host_reads_what_the_client_sends() {
         assert_eq!(&keys(&body), all, "{name}");
         match name {
             "NewProject" => reads::<NewProject>(name, &body, required),
+            "ChangeProject" => reads::<ChangeProject>(name, &body, required),
+            "RenewChecks" => reads::<RenewChecks>(name, &body, required),
+            "TryCheck" => reads::<TryCheck>(name, &body, required),
             "SetLead" => reads::<SetLead>(name, &body, required),
             "NewTask" => reads::<NewTask>(name, &body, required),
             "NewRevision" => reads::<NewRevision>(name, &body, required),

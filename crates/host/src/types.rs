@@ -135,6 +135,28 @@ sent! {
         ;
         /// Absent means every question goes to the owner.
         lead: Lead,
+        /// Tasks under way that keep the checks from when their design was approved, because the
+        /// project's changed since. Absent if there are none.
+        older_checks: Vec<OlderChecks>,
+    }
+
+    struct OlderChecks {
+        task_id: Id,
+        title: String,
+        /// These count for the task, and not `Project.checks`.
+        checks: Vec<CheckCommand>,
+    }
+
+    /// A command that the owner tried before making it a check. Orchard forgets it when it stops.
+    struct Trial {
+        id: Id,
+        check: CheckCommand,
+        /// The branch it ran on, and below its newest commit once that is known.
+        base: String,
+        state: CheckState,
+        ;
+        commit: String,
+        output: String,
     }
 
     /// Where a folder's branches really are. A `.git` file or link can name any repository.
@@ -531,12 +553,16 @@ sent! {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 #[serde(deny_unknown_fields)]
 pub struct CheckCommand {
     pub name: String,
     /// Program and arguments. Never a shell string.
     pub command: Vec<String>,
+    /// It may use this computer's own network. Then it can reach every program that listens
+    /// there. If it listens on all addresses itself, other computers can reach it on a Mac.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loopback: Option<bool>,
 }
 
 /// Made by the client for one tap, or by the bridge for one tool call.
@@ -577,6 +603,39 @@ received! {
         base: String,
         checks: Vec<CheckCommand>,
     }
+
+    struct ChangeProject {
+        request_id: RequestId,
+        name: String,
+        base: String,
+        /// Tasks whose design is approved keep the checks they have.
+        checks: Vec<CheckCommand>,
+        /// The settings on screen before the change.
+        was: SettingsShown,
+    }
+
+    struct SettingsShown { name: String, base: String, checks: Vec<CheckCommand>, }
+
+    /// Lets the project's present checks count for a task that keeps older ones.
+    struct RenewChecks {
+        request_id: RequestId,
+        /// `Project.checks` as on screen.
+        checks: Vec<CheckCommand>,
+        /// `OlderChecks.checks` as on screen.
+        was: Vec<CheckCommand>,
+    }
+
+    /// Not a change, so a repeat after a restart of Orchard runs it again.
+    struct TryCheck {
+        request_id: RequestId,
+        check: CheckCommand,
+        /// The branch to try it on, which can be one that is not saved yet.
+        base: String,
+        /// The newest trial on screen. Absent if there is none.
+        newest: Option<Id>,
+    }
+
+    struct StopTrial { request_id: RequestId, trial_id: Id, }
 
     struct SetLead {
         request_id: RequestId,

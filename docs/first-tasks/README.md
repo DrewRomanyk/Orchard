@@ -19,7 +19,7 @@ Give Orchard's own project these checks.
 | Skill pack | `uv run --python 3.13.12 --no-project scripts/pack-engineering.py --check` |
 | Format | `cargo fmt --all -- --check` |
 | Lint | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -F unsafe-code` |
-| Rust tests, 14 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test packs --test recover-approval --test survive-handoff --test keep-pr-moving --test answer-once --test told-once --test change-checks` |
+| Rust tests, 15 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test packs --test recover-approval --test survive-handoff --test keep-pr-moving --test answer-once --test told-once --test change-checks` |
 | Web, without a browser | `node web/scripts/check.mjs` |
 
 **A pass here is not the whole suite.** A check runs in a sandbox without a network. These files cannot pass there, so the command above does not start them. None of them is skipped in silence: started there, each one fails.
@@ -37,6 +37,7 @@ Give Orchard's own project these checks.
 | `what-is-told` | The same |
 | `killed-host` | The same, and `ps` |
 | `held-checks` | The same, and `ps` |
+| `project-settings` | The same |
 | `right-repository` | The same |
 | `real` | A real agent tool. Only started by hand. |
 | `self_check` | The network, and to start a sandbox. Only started by hand. |

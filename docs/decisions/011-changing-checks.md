@@ -14,6 +14,14 @@ An owner mistypes a check, or a project gets a new one. By then some tasks are u
 
 **Only the owner changes any of this.** A Lead or a worker has no tool for it. They can propose a change with a question or feedback.
 
+## This computer's own network
+
+The owner can let one check use it, because many test tools talk to themselves over a local port. It is set for each check and not for the project, so a linter never gets it. Such a check can reach every program that listens on this computer. On a Mac, other computers can also reach one that listens on all addresses, because the sandbox cannot tell these apart. The internet stays closed.
+
+## Trying a command
+
+A command can be tried before it is saved, in the same sandbox as a real check and on the newest commit of the branch in the form. A project runs one trial at a time. Nothing of it is stored, so it is gone when Orchard stops, and it is never the result of a task.
+
 ## Not chosen
 
 - *The new checks count for everything at once.* That is less to explain, but a result that waits for the owner would lose its passes, and an accepted one would show checks that nobody saw.
