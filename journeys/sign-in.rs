@@ -477,11 +477,12 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 30] = [
+const DOES: [(&str, &str); 31] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
     ("GET /api/packs", ""),
+    ("GET /api/bundles", ""),
     ("GET /api/repository", "repository c1"),
     ("GET /api/projects/:id/tasks", "project_tasks x"),
     (
