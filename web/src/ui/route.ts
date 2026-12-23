@@ -1,61 +1,51 @@
-import { useSyncExternalStore } from "react";
+import { createHashHistory, type AnyRouter, type RouterHistory } from "@tanstack/react-router";
 
-// Addresses live after the "#", so the Host only has to serve one page.
+// Addresses live after the "#", so the Host only has to serve one page. The router reads them and
+// draws the page for them (routes.tsx). Here is what it does not know about: the one-time code, addresses
+// typed by hand, and the link by which the owner left a page.
 
-export interface Route {
-  path: string[];
-  params: URLSearchParams;
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    /** The address before this one. */
+    from?: string;
+    /** A step that Back should undo, such as opening the inspector on a phone. */
+    opened?: boolean;
+  }
 }
 
 export type Params = Record<string, string | number | undefined>;
 
-export function href(path: string[], params: Params = {}): string {
+export const readQuery = (query: string): Record<string, string> => Object.fromEntries(new URLSearchParams(query));
+
+export function writeQuery(params: Params): string {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) if (value !== undefined) query.set(key, String(value));
-  const tail = query.toString();
-  return "#/" + path.map(encodeURIComponent).join("/") + (tail ? "?" + tail : "");
+  const text = query.toString();
+  return text && "?" + text;
 }
 
-export function parse(hash: string): Route {
-  const [path = "", query = ""] = hash.replace(/^#\/?/, "").split("?", 2);
+export function href(path: string[], params: Params = {}): string {
+  return "#/" + path.map(encodeURIComponent).join("/") + writeQuery(params);
+}
+
+export const NEEDS_YOU = href(["needs-you"]);
+
+/** The page of what needs the owner is also at the addresses it had before. */
+const same = (address: string) => (["", "#", "#/", "#/inbox"].includes(address) ? NEEDS_YOU : address);
+
+/** An address as the router can read it. It refuses one with a "%" that stands for nothing. */
+export function mend(hash: string): string {
+  if (hash === "" || hash === "#") return "";
+  const [path = "", ...query] = hash.slice(1).replaceAll("#", "%23").split("?");
   const parts = path.split("/").filter(Boolean).map((part) => {
     try {
-      return decodeURIComponent(part);
-    } catch {
+      decodeURIComponent(part);
       return part;
+    } catch {
+      return part.replaceAll("%", "%25");
     }
   });
-  return { path: parts, params: new URLSearchParams(query) };
-}
-
-const listeners = new Set<() => void>();
-let current = { hash: "", route: parse("") };
-
-function snapshot(): Route {
-  if (current.hash !== location.hash) current = { hash: location.hash, route: parse(location.hash) };
-  return current.route;
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  addEventListener("popstate", listener);
-  addEventListener("hashchange", listener);
-  return () => {
-    listeners.delete(listener);
-    removeEventListener("popstate", listener);
-    removeEventListener("hashchange", listener);
-  };
-}
-
-export const useRoute = () => useSyncExternalStore(subscribe, snapshot);
-
-/** What one step in the browser's history remembers. */
-interface Step {
-  key: string;
-  /** The address before this one. */
-  from: string;
-  /** A step that Back should undo, such as opening the inspector on a phone. */
-  opened?: boolean;
+  return "#/" + parts.join("/") + (query.length ? "?" + query.join("?") : "");
 }
 
 /** Where the owner was on a page, and which link they left it by. */
@@ -66,54 +56,85 @@ interface Spot {
 }
 
 const spots = new Map<string, Spot>();
-let step: Step | undefined;
+let steps: RouterHistory;
+let router: AnyRouter;
 let link: HTMLAnchorElement | undefined;
 let goal: Spot | undefined;
+let stop = () => {};
 
-const clean = (hash: string) => (hash === "" ? "#/" : hash);
-const newStep = (more: Partial<Step> = {}): Step => ({ key: crypto.randomUUID(), from: clean(current.hash), ...more });
+const current = () => "#" + steps.location.href;
 
 function leave(): void {
-  if (!step) return;
-  const href = link?.isConnected ? link.getAttribute("href") : null;
-  spots.set(step.key, { y: scrollY, ...(href ? { link: href, top: link!.getBoundingClientRect().top } : {}) });
+  stop();
+  goal = undefined;
+  const to = link?.isConnected ? link.getAttribute("href") : null;
+  spots.set(steps.location.state.__TSR_key!, { y: scrollY, ...(to ? { link: to, top: link!.getBoundingClientRect().top } : {}) });
   link = undefined;
 }
 
-/** Remembers places in lists. Call it once, before the page is drawn. */
-export function follow(): void {
+/** Changes the entry the browser is at without a word to the router, which listens to `history.replaceState`. */
+const rewrite = (state: unknown, hash: string) =>
+  History.prototype.replaceState.call(history, state, "", location.pathname + location.search + hash);
+
+/** Puts the address in order before anything else can see it. A one-time code is taken out and handed over. */
+function arrive(state: unknown): string | undefined {
+  const code = /^#code=(.+)$/.exec(location.hash)?.[1];
+  rewrite(state, code === undefined ? mend(location.hash) : "");
+  if (code === undefined) return undefined;
+  try {
+    return decodeURIComponent(code);
+  } catch {
+    return code;
+  }
+}
+
+/** Reads the first address. `later` gets a code that is opened while the page is already there. */
+export function openHistory(later: (code: string) => void): { code: string | undefined; history: RouterHistory } {
   history.scrollRestoration = "manual";
-  snapshot();
-  step = (history.state as Step | null) ?? newStep();
-  history.replaceState(step, "");
+  const code = arrive(history.state?.__TSR_key ? history.state : null);
   addEventListener("click", (event) => {
     link = (event.target as Element | null)?.closest<HTMLAnchorElement>("a[href]") ?? undefined;
   }, true);
+  // This comes before the router, which starts to listen below.
   addEventListener("popstate", () => {
     leave();
-    const known = history.state as Step | null;
-    if (known?.key) {
-      step = known;
-      goal = spots.get(known.key);
-    } else {
-      step = newStep();
-      history.replaceState(step, "");
-      goal = undefined;
-      scrollTo(0, 0);
-    }
-  });
+    const known: string | undefined = history.state?.__TSR_key;
+    const key = known ?? crypto.randomUUID();
+    // A plain link or an address typed by hand makes an entry without the router's marks.
+    const late = arrive(known ? history.state : { key, __TSR_key: key, __TSR_index: steps.location.state.__TSR_index + 1, from: current() });
+    if (known) goal = spots.get(known);
+    if (late) later(late);
+  }, true);
+  steps = createHashHistory();
+  const { push, replace } = steps;
+  steps.push = (path, state, options) => {
+    leave();
+    push(path, { ...state, from: current() }, options);
+  };
+  steps.replace = (path, state, options) => {
+    const { from } = steps.location.state;
+    replace(path, { ...state, ...(from === undefined ? {} : { from }) }, options);
+  };
+  return { code, history: steps };
 }
 
-/** After Back, puts the page where it was once it has loaded, unless the owner is already doing something. */
-export function returnToSpot(): (() => void) | undefined {
+/** Gives the owner their place back whenever Back or Forward has drawn a page. The router starts every other page at its top. */
+export function follow(theRouter: AnyRouter): void {
+  router = theRouter;
+  router.subscribe("onRendered", returnToSpot);
+}
+
+/** Waits until the page has loaded, and does nothing if the owner is already doing something. */
+function returnToSpot(): void {
   const spot = goal;
   goal = undefined;
-  if (!spot) return undefined;
+  if (!spot) return;
   const until = Date.now() + 3000;
   let frame = 0;
-  const stop = () => {
+  const signs = ["wheel", "pointerdown", "keydown"];
+  stop = () => {
     cancelAnimationFrame(frame);
-    for (const what of ["wheel", "pointerdown", "keydown"]) removeEventListener(what, stop, true);
+    for (const sign of signs) removeEventListener(sign, stop, true);
   };
   const look = () => {
     if (document.querySelector("#main [aria-busy=true]") && Date.now() < until) {
@@ -127,45 +148,27 @@ export function returnToSpot(): (() => void) | undefined {
     scrollBy(0, row.getBoundingClientRect().top - spot.top!);
     row.focus({ preventScroll: true });
   };
-  for (const what of ["wheel", "pointerdown", "keydown"]) addEventListener(what, stop, true);
-  frame = requestAnimationFrame(look);
-  return stop;
+  for (const sign of signs) addEventListener(sign, stop, true);
+  look();
 }
 
 /** `opened` marks a step that Back should undo. */
 export function go(to: string, how: { replace?: boolean; opened?: boolean } = {}): void {
-  if (how.replace) {
-    step = { ...(step ?? newStep()), ...(how.opened === undefined ? {} : { opened: how.opened }) };
-    history.replaceState(step, "", to);
-  } else {
-    leave();
-    step = newStep(how.opened ? { opened: true } : {});
-    history.pushState(step, "", to);
-    if (!how.opened) scrollTo(0, 0);
-  }
-  for (const listener of listeners) listener();
+  const opened = how.opened === undefined ? {} : { opened: how.opened };
+  void router.navigate({
+    href: to.slice(1), replace: how.replace ?? false, resetScroll: !how.replace && !how.opened,
+    state: (was) => (how.replace ? { ...was, ...opened } : opened),
+  });
 }
 
 /** Undoes an opening step, or goes to `otherwise` if this page was reached by a link. */
 export function back(otherwise: string): void {
-  if (step?.opened) history.back();
+  if (steps.location.state.opened) steps.back();
   else go(otherwise, { replace: true });
 }
 
 /** Goes back if the owner came from there, so that their place is kept. */
 export function returnTo(to: string): void {
-  if (step?.from === clean(to)) history.back();
+  if (steps.location.state.from !== undefined && same(steps.location.state.from) === same(to)) steps.back();
   else go(to);
-}
-
-/** A one-time code in the address is taken out before anything else can see it. */
-export function takeCode(): string | undefined {
-  const code = /^#code=(.+)$/.exec(location.hash)?.[1];
-  if (code === undefined) return undefined;
-  history.replaceState(null, "", location.pathname + location.search);
-  try {
-    return decodeURIComponent(code);
-  } catch {
-    return code;
-  }
 }

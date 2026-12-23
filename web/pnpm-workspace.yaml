@@ -1,3 +1,10 @@
 # esbuild's script only makes its start faster. The program itself comes as a package of its own.
 allowBuilds:
   esbuild: false
+# The router asks for it to tell search engines from people when a server draws the page. Ours never does,
+# and its license (Unlicense) is not on our list.
+overrides:
+  isbot: "-"
+permissions:
+  "@tanstack/react-router":
+    skills: false

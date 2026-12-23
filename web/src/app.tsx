@@ -1,25 +1,20 @@
+import { Outlet, RouterProvider, useRouterState, type AnyRouter } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Host } from "./api/host.ts";
 import { read } from "./api/paths.ts";
-import { AccountsPage } from "./screens/Accounts.tsx";
-import { InboxPage } from "./screens/Inbox.tsx";
-import { NewTaskPage } from "./screens/NewTask.tsx";
-import { PacksPage } from "./screens/Packs.tsx";
-import { NewProjectPage, ProjectPage, ProjectsPage } from "./screens/Projects.tsx";
 import { SignIn } from "./screens/SignIn.tsx";
-import { TaskPage } from "./screens/Task.tsx";
 import { Inert } from "./text/Text.tsx";
-import { Place, Title } from "./ui/parts.tsx";
-import { href, returnToSpot, useRoute, type Route } from "./ui/route.ts";
+import { Place } from "./ui/parts.tsx";
+import { href, NEEDS_YOU } from "./ui/route.ts";
 import { FRAME, Troubles } from "./ui/trouble.ts";
 import { HostContext, VoiceContext, useDemo, useHost, useRead, useStatus, type Voice } from "./ui/use.ts";
 import { clock } from "./ui/words.ts";
 
-export function App({ host }: { host: Host }) {
-  return <HostContext value={host}><Gate /></HostContext>;
+export function App({ host, router }: { host: Host; router: AnyRouter }) {
+  return <HostContext value={host}><Gate router={router} /></HostContext>;
 }
 
-function Gate() {
+function Gate({ router }: { router: AnyRouter }) {
   const { phase } = useStatus();
   if (phase.kind === "opening") return <p className="alone quiet">Opening Orchard…</p>;
   if (phase.kind === "unreachable") {
@@ -33,20 +28,20 @@ function Gate() {
     );
   }
   if (phase.kind === "signed_out") return <SignIn ended={phase.ended} />;
-  return <Shell key={phase.session} owner={phase.owner} />;
+  return <RouterProvider key={phase.session} router={router} />;
 }
 
-function Shell({ owner }: { owner: string }) {
+/** What stands around every page. */
+export function Shell() {
   const [said, setSaid] = useState({ text: "", n: 0 });
   const voice = useMemo<Voice>(() => ({ say: (text) => setSaid((last) => ({ text, n: last.n + 1 })), troubles: new Troubles() }), []);
   const host = useHost();
-  const route = useRoute();
+  const { phase } = useStatus();
+  const place = useRouterState({ select: (state) => (state.resolvedLocation ?? state.location).pathname });
   const inbox = useRead(read.inbox).value;
   const needs = inbox?.items.filter((item) => item.section === "needs_you").length;
-  const at = route.path[0] ?? "inbox";
-  const place = route.path.join("/");
+  const at = place.split("/")[1] || "needs-you";
   useEffect(() => () => voice.troubles.set(undefined), [place, voice]);
-  useEffect(() => returnToSpot(), [route]);
   const here = (names: string[]) => (names.includes(at) ? "page" : undefined);
 
   return (
@@ -57,9 +52,9 @@ function Shell({ owner }: { owner: string }) {
       }}>Skip to the page</a>
       <div className="shell">
         <header className="rail">
-          <a className="brand" href={href([])}>Orchard</a>
+          <a className="brand" href={NEEDS_YOU}>Orchard</a>
           <nav aria-label="Orchard">
-            <a href={href([])} aria-current={here(["inbox"])}>
+            <a href={NEEDS_YOU} aria-current={here(["needs-you", "inbox"])}>
               Inbox {needs ? <span className="badge"><span className="unseen">, needs you: </span>{needs}</span> : null}
             </a>
             <a href={href(["projects"])} aria-current={here(["projects", "tasks"])}>Projects</a>
@@ -67,14 +62,14 @@ function Shell({ owner }: { owner: string }) {
             <a href={href(["packs"])} aria-current={here(["packs"])}>Packs</a>
           </nav>
           <p className="who">
-            <span className="quiet">Signed in as <Inert text={owner} /></span>
+            <span className="quiet">Signed in as <Inert text={phase.kind === "signed_in" ? phase.owner : ""} /></span>
             <button type="button" className="link" onClick={() => void host.signOut()}>Sign out</button>
           </p>
         </header>
         <div className="stage">
           <Offline />
           <Demo />
-          <main id="main" tabIndex={-1}><Page route={route} /></main>
+          <main id="main" tabIndex={-1}><Outlet /></main>
         </div>
       </div>
       <div className="warning"><Place id={FRAME} /></div>
@@ -117,23 +112,4 @@ function Demo() {
       <b>This is a demo.</b> Stand-ins follow scripts and no model is asked. Everything here is gone when Orchard stops.
     </p>
   ) : null;
-}
-
-function Page({ route }: { route: Route }) {
-  const [area = "inbox", id, more] = route.path;
-  if (area === "inbox") return <InboxPage />;
-  if (area === "accounts") return <AccountsPage />;
-  if (area === "packs") return <PacksPage />;
-  if (area === "projects") {
-    if (!id) return <ProjectsPage />;
-    if (id === "new" && !more) return <NewProjectPage />;
-    return more === "new" ? <NewTaskPage key={id} projectId={id} /> : <ProjectPage key={id} id={id} />;
-  }
-  if (area === "tasks" && id) return <TaskPage key={id} id={id} params={route.params} />;
-  return (
-    <div className="page">
-      <Title name="Not found">There is nothing at this address</Title>
-      <p><a href={href([])}>Go to the Inbox</a></p>
-    </div>
-  );
 }

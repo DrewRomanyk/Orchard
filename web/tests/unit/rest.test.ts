@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { eventReader } from "../../src/api/events.ts";
 import * as paths from "../../src/api/paths.ts";
 import { compare, condense } from "../../src/ui/lines.ts";
-import { href, parse } from "../../src/ui/route.ts";
+import { href, mend, readQuery, writeQuery } from "../../src/ui/route.ts";
 import { splitCommand } from "../../src/ui/words.ts";
 
 test("events are read the same however the bytes are cut", () => {
@@ -47,10 +47,14 @@ test("a command becomes a program and its arguments", () => {
 });
 
 test("addresses survive odd IDs and cannot leave their place", () => {
-  const route = parse(href(["tasks", "a/b?c#d"], { phase: "x&y=z" }));
-  assert.deepEqual(route.path, ["tasks", "a/b?c#d"]);
-  assert.equal(route.params.get("phase"), "x&y=z");
-  assert.deepEqual(parse("#/tasks/%").path, ["tasks", "%"]);
+  const address = href(["tasks", "a/b?c#d"], { phase: "x&y=z", show: undefined });
+  assert.equal(address, "#/tasks/a%2Fb%3Fc%23d?phase=x%26y%3Dz");
+  assert.equal(mend(address), address);
+  assert.equal(mend("#/tasks/%"), "#/tasks/%25");
+  assert.equal(mend("#projects//a#b/"), "#/projects/a%23b");
+  assert.equal(mend(""), "");
+  assert.deepEqual(readQuery("?rev=3&phase=x%26y"), { rev: "3", phase: "x&y" });
+  assert.equal(writeQuery({ rev: "3", of: undefined }), "?rev=3");
   for (const id of ["..", ".", "", "../session"]) {
     const url = new URL(paths.task(id), "http://orchard");
     assert.match(url.pathname, /^\/api\/tasks\/[^/]+$/, id);
