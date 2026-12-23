@@ -1,8 +1,8 @@
 //! Reads packs and extensions from folders the caller names, and runs an extension.
 //!
 //! A pack only distributes text. An extension is a program with no authority: it reports, and
-//! the Host decides what a report means. The formats are in `contracts/pack` and
-//! `contracts/extension`.
+//! the Host decides what a report means. A runner's folder only says how to start its program.
+//! The formats are in `contracts/pack`, `contracts/extension` and `contracts/runner`.
 
 mod extension;
 mod files;
@@ -10,10 +10,12 @@ mod group;
 mod open;
 mod pack;
 mod run;
+mod runner;
 
 pub use extension::{Extension, Item, Request, load_extensions};
 pub use pack::{Pack, Phase, Skill, Snapshot, Workflow, load_packs};
 pub use run::{CHECK_CHANGED, Job, Observation, Problem, Report, Why};
+pub use runner::{RunnerPlugin, load_runners};
 
 use std::{collections::BTreeSet, fmt, path::PathBuf};
 

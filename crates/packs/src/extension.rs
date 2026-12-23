@@ -91,12 +91,16 @@ impl Extension {
 
     /// The command with the extension's own files in full. Checked again before every run.
     pub(crate) fn program(&self) -> Result<Vec<OsString>, Invalid> {
-        let part = |part: &String| match part.strip_prefix("./") {
-            Some(inside) => self.folder.file(inside).map(Into::into),
-            None => Ok(part.into()),
-        };
-        self.command.iter().map(part).collect()
+        command(&self.folder, &self.command)
     }
+}
+
+pub(crate) fn command(folder: &Folder, parts: &[String]) -> Result<Vec<OsString>, Invalid> {
+    let part = |part: &String| match part.strip_prefix("./") {
+        Some(inside) => folder.file(inside).map(Into::into),
+        None => Ok(part.into()),
+    };
+    parts.iter().map(part).collect()
 }
 
 impl Request {
@@ -141,7 +145,7 @@ fn check_extension(file: &ExtensionFile) -> Checked {
     })
 }
 
-fn check_command(command: &[String]) -> Checked {
+pub(crate) fn check_command(command: &[String]) -> Checked {
     ensure((1..=16).contains(&command.len()), || {
         "command must have 1 to 16 parts".into()
     })?;

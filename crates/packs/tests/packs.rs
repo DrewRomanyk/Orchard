@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use orchard_packs::{Pack, Snapshot, load_packs};
+use orchard_packs::{Pack, RunnerPlugin, Snapshot, load_packs, load_runners};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -483,4 +483,40 @@ fn a_workflow_is_written_the_way_the_client_reads_it() {
             .contains("## Scope")
     );
     assert_eq!(workflow["phases"][0]["readOnly"], false);
+}
+
+#[test]
+fn a_runner_says_how_it_is_started_and_nothing_more() {
+    let contract = repository().join("contracts/runner");
+    let fake = contract.join("fake");
+    let plugin = RunnerPlugin::load(&fake).unwrap();
+    let script = fake.canonicalize().unwrap().join("runner.py");
+    assert_eq!(
+        plugin.command().unwrap(),
+        ["python3".into(), "-B".into(), script.into_os_string()]
+    );
+    let own = |name: &str| (name == "FAKE_PRODUCT").then(|| "/product".to_owned());
+    let both = [("FAKE_PRODUCT", "/product"), ("PATH", "/bin:/usr/bin")];
+    let both = both.map(|(name, value)| (name.to_owned(), value.to_owned()));
+    assert_eq!(plugin.env("/bin:.:bin::/usr/bin", own).unwrap(), both);
+    assert_eq!(plugin.env("/bin:/usr/bin", |_| None).unwrap(), both[1..]);
+    assert!(plugin.env("bin", own).is_err());
+
+    let folder = TempDir::new().unwrap();
+    let copied = folder.path().join("fake");
+    let read = fs::read_to_string(contract.join("refused-plugins.json")).unwrap();
+    let cases: Vec<Value> = serde_json::from_str(&read).unwrap();
+    for case in cases {
+        copy(&fake, &copied);
+        change(&copied, "runner.json", &case["change"]);
+        assert!(RunnerPlugin::load(&copied).is_err(), "{}", case["why"]);
+    }
+    copy(&fake, &copied);
+    let loaded = load_runners(&[fake, copied.clone()]);
+    assert_eq!((loaded.ready.len(), loaded.refused.len()), (1, 1));
+    fs::remove_file(copied.join("runner.py")).unwrap();
+    assert!(
+        RunnerPlugin::load(&copied).is_err(),
+        "its program is missing"
+    );
 }

@@ -1,0 +1,17 @@
+[
+  {"why": "a program outside the folder", "change": {"command": ["../runner"]}},
+  {"why": "a program by full path", "change": {"command": ["/bin/sh"]}},
+  {"why": "a shell string", "change": {"command": "python3 runner.py"}},
+  {"why": "no program", "change": {"command": []}},
+  {"why": "a newer format", "change": {"format": 2}},
+  {"why": "a name that is a path", "change": {"name": "../fake"}},
+  {"why": "a description that reads backwards", "change": {"description": "Starts \u202eagents"}},
+  {"why": "a value for a variable", "change": {"environment": ["HOME=/"]}},
+  {"why": "every variable", "change": {"environment": ["*"]}},
+  {"why": "its own idea of PATH", "change": {"environment": ["PATH"]}},
+  {"why": "one variable twice", "change": {"environment": ["HOME", "HOME"]}},
+  {"why": "one variable without a list", "change": {"environment": "HOME"}},
+  {"why": "no word about variables", "change": {"environment": null}},
+  {"why": "a grant", "change": {"mayStart": true}},
+  {"why": "an account that nobody asked it about", "change": {"accounts": ["codex-1"]}}
+]

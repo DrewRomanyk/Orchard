@@ -324,6 +324,14 @@ class ContractTests(unittest.TestCase):
             "report": (report, load("extension", "example/report.json")),
         })
 
+    def test_runner_plugins(self):
+        plugin, example = validator("runner", "plugin.schema.json"), load("runner", "fake/runner.json")
+        plugin.validate(example)
+        self.assert_strict(plugin, example, optional=())
+        for case in load("runner", "refused-plugins.json"):
+            with self.subTest(why=case["why"]):
+                self.assertFalse(plugin.is_valid({**example, **case["change"]}))
+
     def test_runner_examples(self):
         """What is said fits the schemas, the rules and what was said before."""
         files = [

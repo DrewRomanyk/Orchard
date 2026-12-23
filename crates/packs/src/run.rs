@@ -203,7 +203,9 @@ impl Extension {
         ensure(job.folder.is_dir(), || {
             format!("{} is not a folder", job.folder.display())
         })?;
-        let path = search_path(job.env)?;
+        let path = job.env.iter().rev().find(|(name, _)| name == "PATH");
+        let (_, path) = path.ok_or("the job sets no PATH")?;
+        let path = search_path(path)?;
         let mut group = Group::start(
             Command::new(&program[0])
                 .args(&program[1..])
@@ -234,11 +236,9 @@ impl Extension {
     }
 }
 
-/// The PATH of the job without entries relative to the working directory. Through one of those
+/// This `PATH` without entries relative to the working directory. Through one of those
 /// the files under observation could supply the program.
-fn search_path(env: &[(String, String)]) -> Result<String, String> {
-    let path = env.iter().rev().find(|(name, _)| name == "PATH");
-    let (_, path) = path.ok_or("the job sets no PATH")?;
+pub(crate) fn search_path(path: &str) -> Result<String, String> {
     let absolute = path.split(':').filter(|entry| entry.starts_with('/'));
     let absolute: Vec<_> = absolute.collect();
     ensure(!absolute.is_empty(), || {
