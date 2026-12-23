@@ -42,6 +42,10 @@ async fn a_step_starts_only_once_all_it_waits_for_is_there() -> Result<()> {
         says.as_deref(),
         Some("Implement waits until “Open older data” is merged.")
     );
+    // Each wait by itself, and nothing about what is there already.
+    let each = desk.plan(&update).await?.waits.into_iter();
+    let each: Vec<_> = each.map(|wait| wait.says).collect();
+    assert_eq!(each, [says, None]);
 
     desk.accept_all(&older).await?;
     assert_eq!(
@@ -1060,6 +1064,15 @@ async fn data_from_before_opens_unchanged_also_after_a_stop_in_the_middle() -> R
         news,
         ["“Begun” is merged. That frees Implement of “Approved”."]
     );
+
+    // The page reads them in parts, from either end.
+    let all = desk.store.news_after("home", 0, 1000).await?;
+    let after = desk.store.news_after("home", all[0].seq, 2);
+    assert_eq!(after.await?, all[1..3]);
+    let before = desk.store.news_before("home", Some(all[3].seq), 2);
+    assert_eq!(before.await?, all[1..3]);
+    let newest = desk.store.news_before("home", None, 2);
+    assert_eq!(newest.await?, all[all.len() - 2..]);
     Ok(())
 }
 
@@ -1217,6 +1230,12 @@ async fn orders(seeds: std::ops::Range<u64>) -> Result<(usize, usize)> {
             let all = desk.store.tasks("home").await?;
             let lines: Vec<_> = all.iter().map(TaskSummary::line).collect();
             assert_eq!(desk.store.task_lines("home", None).await?, lines, "{about}");
+            for plan in plans.values() {
+                let missing: Vec<_> = plan.waits.iter().filter_map(|w| w.says.as_ref()).collect();
+                if let (Some(says), [only]) = (&plan.says, &missing[..]) {
+                    assert_eq!(says, *only, "{about}: one wait says what the step says");
+                }
+            }
             for (id, (step, free, version)) in desk.turns().await? {
                 if step.is_some() {
                     assert_eq!(free, plans[&id].says.is_none(), "{about}: {id}");
