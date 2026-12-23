@@ -37,6 +37,10 @@ export class Mock {
   code = "orchard-demo";
   /** False makes every connection drop, as if the Host had stopped. */
   up = true;
+  /** True takes every connection and never answers, like a forwarded port whose other end is asleep. */
+  silent = false;
+  /** What a later build changes in the page. */
+  build = (html: string) => html;
   /** What a tool says when the owner asks it again. Without it, nothing is new. */
   toolSays: Partial<Account> = {};
   /** The tools do not answer in time, so nothing starts on one with an older answer. */
