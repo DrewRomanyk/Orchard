@@ -113,7 +113,7 @@ Built so far: pnpm, and the reminder to read the brief again after a summary.
 - **A Claude Lead that Drew started may start any workers,** also Claude. A project or initiative limits how many tasks run at once.
 - **pnpm, not npm.** It was pinned at first, removed while there was no JavaScript package, and is back now.
 - **The backlog is in [GitHub issues](https://github.com/DrewRomanyk/Orchard/issues).** The repository is private and stays so until Drew says otherwise. `main` and `next` are pushed.
-- **Packages Drew allowed:** shadcn/ui, TanStack Router, `@pierre/diffs`, `ts-rs` and `dist`. Others are fine if they are well kept and save us code.
+- **Packages Drew allowed:** shadcn/ui, `@pierre/diffs`, `ts-rs` and `dist`. Others are fine if they are well kept and save us code. TanStack Router was allowed and tried, but our own small router needs less code ([pull request 41](https://github.com/DrewRomanyk/Orchard/pull/41)).
 - **Decision 3: interrupt, do not stop.** A worker should get the new design and go on. [Issue 5](https://github.com/DrewRomanyk/Orchard/issues/5).
 - **Decision 5: a question should not end a run** while other work is left. [Issue 6](https://github.com/DrewRomanyk/Orchard/issues/6).
 - **Decision 6: fine for now,** and to be figured out, with the Lead looking for the cause. [Issue 11](https://github.com/DrewRomanyk/Orchard/issues/11).
@@ -127,6 +127,10 @@ Built so far: pnpm, and the reminder to read the brief again after a summary.
 - **The owner completes an initiative** with a tap, after the Lead compared the result with the goal. Not while something is open: a warning names each open task, and confirming it cancels them and stops their workers.
 - **Waiting is for a point, not for a whole task.** Building waits until the other task is merged, designing waits for nothing, and the Lead can plan it differently. See [issue 12](https://github.com/DrewRomanyk/Orchard/issues/12).
 - **The first Linux system is Ubuntu 24.04.5 with git 2.54.** So Orchard may refuse git older than 2.43.
+- **An initiative asks by itself whether it is complete only once nothing is open.** It belongs to one project. Its tasks may wait for tasks elsewhere.
+- **A new task is a prompt to the Lead.** The Lead asks, then proposes a plan with what it changes for other tasks. The task exists after Drew accepts.
+- **The Lead may propose one change to many tasks,** also dropping some. One tap accepts exactly the list shown. There is no standing permission.
+- **From the phone Drew talks and asks what waits.** Decisions stay on the computer at first ([issue 47](https://github.com/DrewRomanyk/Orchard/issues/47)).
 - **An interrupted worker keeps its place** and asks after 30 minutes, or sooner if another task needs the place.
 - **Allowing something once covers exactly the command shown.**
 - **Questions that a tool asks by itself go to the Lead first too,** where the runner can carry them. Permissions stay with the owner.
