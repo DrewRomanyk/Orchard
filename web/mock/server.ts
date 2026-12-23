@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   Account, Answer, Approval, AskLead, Changed, Changes, Check, Continue, HelpRequest, InboxItem, InitiativeSummary, LogLine, Message, NewProject, NewRevision,
-  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StopCheck, Task, TaskSummary,
+  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StopCheck, Task, TaskSummary, ToolAnswer,
 } from "../src/api/types.ts";
 import { NEWEST, alone, editOf, story, type World } from "./story.ts";
 
@@ -42,6 +42,10 @@ export class Mock {
   /** What a later build changes in the page. */
   build = (html: string) => html;
   initiatives: InitiativeSummary[] = [];
+  /** What a tool says when the owner asks it again. Without it, nothing is new. */
+  toolSays: Partial<Account> = {};
+  /** The tools do not answer in time, so nothing starts on one with an older answer. */
+  toolsHang = false;
   /** Drops every connection after its change was made, so the answer never arrives. */
   loseAnswers = false;
   /** Folders that belong to a repository somewhere else. */
@@ -319,6 +323,11 @@ export class Mock {
       if (!repeat) more === "stop" ? this.#stopLead(project, body) : this.#setLead(project, body);
       return project;
     }
+    if (kind === "accounts" && part === "ask") {
+      const account = Object.assign(this.#account(id), this.toolsHang ? {} : this.toolSays);
+      this.changed();
+      return { account, at: iso(), answered: !this.toolsHang } satisfies ToolAnswer;
+    }
     if (kind === "accounts" && part === "budget") {
       const account = this.#account(id);
       const { budget, was } = body as SetBudget;
@@ -557,6 +566,7 @@ export class Mock {
       }
       const account = this.#account(b.accountId);
       if (!account.available && !account.limit) throw new Refused("blocked", account.why ?? "This account is not available.");
+      if (account.kept && this.toolsHang) throw new Refused("blocked", `${account.name} is too slow at the moment. That can pass, so try again.`);
       if (phase.run) phase.history.unshift(phase.run);
       if (phase.result?.decision?.kind !== "accepted") delete phase.result;
       phase.run = { generation: b.generation + 1, accountId: account.id, startedAt: iso(), publication, revision: task.design.publication!.revision };
