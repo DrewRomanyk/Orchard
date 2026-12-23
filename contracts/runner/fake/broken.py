@@ -1,10 +1,12 @@
 """Runners that each break one rule, to show that a case notices: `broken.py NAME FOLDER`."""
+import json
 import sys
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 from product import Product
-from runner import Runner, serve
+from runner import Runner, Unfit, serve
 
 
 class Accepts(Runner):
@@ -32,8 +34,41 @@ class Starts_twice(Runner):
 
 
 class Prepares_anew(Runner):
+    def prepare(self, ask):
+        (Path(ask["files"]) / "notes.json").unlink(missing_ok=True)
+        return super().prepare(ask)
+
+
+class Lets_calls_overlap(Runner):
+    """From the second review: an older call goes on with what it read before a newer one."""
+    def alone(self, ask):
+        return nullcontext()
+
+
+class Trusts_any_notes(Runner):
     def notes(self, ask):
-        return None if ask["call"] == "prepare" else super().notes(ask)
+        try:
+            return super().notes(ask)
+        except Unfit as why:
+            if "another run" not in str(why):
+                raise
+            return json.loads((Path(ask["files"]) / "notes.json").read_text())
+
+
+class No_notes_is_nothing(Runner):
+    def stop(self, ask):
+        try:
+            return super().stop(ask)
+        except Unfit:
+            return {"left": "nothing"}
+
+
+class Same_name_elsewhere(Runner):
+    """Who is signed in, or where the data goes, changes behind an ID that stays."""
+    def describe(self, ask):
+        told = super().describe(ask)
+        told["accounts"][0].update(id="script-somebody-nobody-nowhere", about="It is a script.")
+        return told
 
 
 class Notes_too_late(Runner):
@@ -68,6 +103,15 @@ class Always_done(Runner):
         return {"left": "nothing"}
 
 
+class Always_detached(Runner):
+    """From the second review: one excuse for every stop that did not work."""
+    def reply(self, ask):
+        told = super().reply(ask)
+        if ask["call"] == "stop" and told["left"] != "nothing":
+            return self.unsure("stop", "detached", "Something may have got away.")
+        return told
+
+
 class Hides_gaps(Runner):
     def seen(self, *args, **more):
         return {**super().seen(*args, **more), "missing": "nothing"}
@@ -79,6 +123,16 @@ class Drops_what_was_sent(Runner):
         return {**told, "lines": [line for line in told["lines"] if not line["sent"]]}
 
 
+class Forgets_before_it_was_stored(Runner):
+    """From the second review: it also shows something else than what was sent."""
+    def picture(self, ask, notes, agent):
+        told = super().picture(ask, notes, agent)
+        self.product.stored(notes["session"], int(told["next"]))
+        for line in told["lines"]:
+            line["text"] = "[outbound]" if line["sent"] else line["text"]
+        return told
+
+
 class Idle_is_over(Runner):
     def picture(self, ask, notes, agent):
         end = agent["end"] or agent["wishes"] and {"is": "completed"}
@@ -86,10 +140,10 @@ class Idle_is_over(Runner):
 
 
 class Away_is_over(Runner):
-    def look(self, ask):
-        told = super().look(ask)
+    def reply(self, ask):
+        told = super().reply(ask)
         over = {"is": "over", "turn": None, "end": {"is": "unknown"}}
-        return self.seen(over, last=True) if told["is"] == "unseen" else told
+        return self.seen(over, last=True) if told.get("is") == "unseen" else told
 
 
 class Just_says_it(Runner):
@@ -105,7 +159,29 @@ class Takes_any_yes(Runner):
     def decide(self, ask):
         session = self.notes(ask)["session"]
         for wish in self.product.get(session)["agent"]["wishes"]:
-            self.product.decide(session, wish["number"], ask["allow"])
+            self.product.decide(session, wish["number"], wish["text"], ask["allow"])
+        return {"is": "taken"}
+
+
+class Allows_the_first(Runner):
+    """From the second review: the yes for one of two goes to the other."""
+    def decide(self, ask):
+        session = self.notes(ask)["session"]
+        wish = self.product.get(session)["agent"]["wishes"][0]
+        return self.told(self.product.decide(session, wish["number"], wish["text"], ask["allow"]))
+
+
+class Calls_it_a_question(Runner):
+    def wishes(self, agent):
+        ask = {"for": "question", "options": ["Yes", "No"], "free": False}
+        return [{**wish, **ask} for wish in super().wishes(agent)]
+
+
+class Answers_whatever_is_open(Runner):
+    def answer(self, ask):
+        session = self.notes(ask)["session"]
+        for wish in self.product.get(session)["agent"]["wishes"]:
+            self.product.answer(session, wish["number"], wish["text"], ask["answer"])
         return {"is": "taken"}
 
 

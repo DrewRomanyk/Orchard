@@ -31,28 +31,42 @@ SIZED = {
 }
 
 # Each broken runner in contracts/runner/fake, and the case that has to notice.
+SAME_PROFILE = "who_signs_in_who_pays_and_where_it_goes_are_looked_at_again_at_the_start"
 CAUGHT = {
     "Accepts": "what_it_cannot_promise_is_refused_before_the_start",
     "Eager": "one_run_is_prepared_for_one_thing_and_starts_nothing",
     "Prepares_anew": "one_run_starts_once_whatever_is_repeated",
     "Starts_twice": "one_run_starts_once_whatever_is_repeated",
     "Says_all_the_right_words": "one_run_starts_once_whatever_is_repeated",
-    "Rechecks_nothing": "who_pays_is_looked_at_again_at_the_start",
+    "Rechecks_nothing": SAME_PROFILE,
+    "Same_name_elsewhere": SAME_PROFILE,
+    "Trusts_any_notes": "notes_that_do_not_fit_lead_nowhere",
+    "No_notes_is_nothing": "notes_that_do_not_fit_lead_nowhere",
     "Shares_the_tools": "only_this_agent_gets_the_tools_and_nobody_the_token",
     "Shows_the_token": "only_this_agent_gets_the_tools_and_nobody_the_token",
     "Stops_only_now": "a_start_that_comes_late_cannot_follow_a_stop",
     "Notes_too_late": "it_may_die_before_and_after_every_effect",
     "Forgets_what_got_away": "it_may_die_before_and_after_every_effect",
     "Always_done": "what_is_left_is_told_until_it_is_gone",
+    "Always_detached": "what_is_left_is_told_until_it_is_gone",
     "Away_is_over": "lost_contact_is_not_the_end",
     "Hides_gaps": "every_line_arrives_or_the_gap_is_told",
     "Drops_what_was_sent": "every_line_arrives_or_the_gap_is_told",
+    "Forgets_before_it_was_stored": "every_line_arrives_or_the_gap_is_told",
     "Zero_is_unknown": "what_nobody_reported_is_unknown_and_not_zero",
     "Idle_is_over": "waiting_is_not_the_end_and_a_yes_counts_for_what_was_shown",
     "Takes_any_yes": "waiting_is_not_the_end_and_a_yes_counts_for_what_was_shown",
+    "Calls_it_a_question": "waiting_is_not_the_end_and_a_yes_counts_for_what_was_shown",
+    "Allows_the_first": "a_yes_to_one_of_two_allows_that_one_and_only_once",
+    "Answers_whatever_is_open": "an_answer_belongs_to_the_question_that_was_shown_and_counts_once",
     "Just_says_it": "a_hint_answers_no_question",
     "Hangs": "each_end_says_how",
 }
+# One mistake, and each order in which it does harm.
+OVERLAPS = [
+    "a_slow_prepare_replaces_no_newer_one", "a_slow_go_starts_no_second_agent",
+    "a_slow_stop_forgets_nothing_that_a_newer_one_found",
+]
 
 
 def load(contract, filename):
@@ -241,7 +255,7 @@ class ContractTests(unittest.TestCase):
                 self.assertIsNone(asked)
 
     def test_runner_refusals(self):
-        """Every listed change to the first exchange of its kind in the example breaks it."""
+        """Every listed change to one exchange of the example breaks it."""
         lines = [
             step.get("orchard") or step["runner"] for step in load("runner", "example.json")["steps"]
             if step.keys() & {"orchard", "runner"}
@@ -249,39 +263,52 @@ class ContractTests(unittest.TestCase):
         pairs = list(zip(lines[::2], lines[1::2]))
         for case in load("runner", "refused.json"):
             (side,) = {"request", "answer"} & case.keys()
-            place = next(n for n, pair in enumerate(pairs) if pair[0]["call"] == case[side])
-            request, answer = pairs[place]
-            changed = {"request": request, "answer": answer}
+            found = [n for n, pair in enumerate(pairs) if pair[0]["call"] == case[side]]
+            # Again means that all of it was said, and then the last one once more with a change.
+            place = found[-1] if case.get("again") else found[0]
+            changed = dict(zip(("request", "answer"), pairs[place]))
             changed[side] = {**changed[side], **case["change"]}
             fits = REQUEST.is_valid(changed["request"]) and ANSWER.is_valid(changed["answer"])
             with self.subTest(why=case["why"]):
                 self.assertEqual(fits, case.get("rule", False), "only a rule can refuse it")
+                talk = Talk()
+                for before in pairs[:place + case.get("again", 0)]:
+                    talk.exchange(*before)
                 if fits:
-                    talk = Talk()
-                    for before in pairs[:place]:
-                        talk.exchange(*before)
                     with self.assertRaises(Contradiction):
                         talk.exchange(changed["request"], changed["answer"])
 
-    def test_a_runner_that_breaks_a_rule_is_caught(self):
-        """Without this, a case that can never fail would look like a proof."""
+    def play(self, pairs):
+        """Runs one case with one version of the fake runner each, a few at the same time."""
         fake = runner_cases.load(FAKE)
-        broken = importlib.import_module("broken")
-        self.assertEqual(sorted(CAUGHT), sorted(broken.BROKEN), "each needs a case")
 
-        def play(name):
-            bench = type("Broken", (fake,), {"broken": name, "patience": 2})
+        def one(pair):
+            program, case = pair
+            bench = type("Changed", (fake,), {"program": program, "patience": 3})
             result = unittest.TestResult()
-            type("Case", (RunnerCases,), {"bench": bench})(f"test_{CAUGHT[name]}").run(result)
-            return result
+            type("Case", (RunnerCases,), {"bench": bench})(f"test_{case}").run(result)
+            return *pair, result
 
         with ThreadPoolExecutor(4) as pool:
-            results = dict(zip(CAUGHT, pool.map(play, CAUGHT)))
-        for name, result in results.items():
-            with self.subTest(broken=name, case=CAUGHT[name]):
+            return list(pool.map(one, pairs))
+
+    def test_a_runner_that_breaks_a_rule_is_caught(self):
+        """Without this, a case that can never fail would look like a proof."""
+        runner_cases.load(FAKE)
+        broken = set(importlib.import_module("broken").BROKEN)
+        pairs = [*CAUGHT.items(), *(("Lets_calls_overlap", case) for case in OVERLAPS)]
+        self.assertEqual({name for name, _ in pairs}, broken, "each needs a case")
+        for (_, name), case, result in self.play([(["broken.py", n], c) for n, c in pairs]):
+            with self.subTest(broken=name, case=case):
                 self.assertEqual((bool(result.failures), result.errors, result.skipped), (True, [], []))
                 slow = any("does not answer" in why for _, why in result.failures)
                 self.assertEqual(slow, name == "Hangs", "A slow computer proves nothing")
+
+    def test_an_honest_runner_with_a_limit_passes(self):
+        cases = unittest.TestLoader().getTestCaseNames(RunnerCases)
+        for _, case, result in self.play([(["limited.py"], c.removeprefix("test_")) for c in cases]):
+            with self.subTest(case=case):
+                self.assertEqual((result.failures, result.errors, result.skipped), ([], [], []))
 
 
 if __name__ == "__main__":

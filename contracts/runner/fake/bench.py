@@ -9,20 +9,20 @@ from runner_cases import Bench as Base  # noqa: E402
 
 
 class Bench(Base):
-    account = "script"
+    account = "script-somebody-nobody-nowhere"
     agents = {name: name for name in (
         "works", "finishes", "crashes", "limited", "leaves", "detaches", "talks", "floods",
-        "asks", "wonders",
+        "asks", "asks_both", "wonders",
     )}
-    broken = None
+    program = ["runner.py"]
 
     def __init__(self, folder):
         super().__init__(folder)
         self.product = Product(folder)
 
     def command(self):
-        how = ["broken.py", self.broken] if self.broken else ["runner.py"]
-        return [sys.executable, "-B", str(HERE / how[0]), *how[1:], str(self.folder)]
+        name, *more = self.program
+        return [sys.executable, "-B", str(HERE / name), *more, str(self.folder)]
 
     def set(self, **fields):
         self.product.change(lambda all_: all_.update(fields))
@@ -44,6 +44,17 @@ class Bench(Base):
     def allowed(self):
         return self.product.read()["allowed"]
 
+    def answers(self):
+        return self.product.read()["answers"]
+
+    def sent(self, confirmed=False):
+        (agent,) = self.agents_now()
+        lines = [line for line in agent["lines"] if line["sent"]]
+        return [line["text"] for line in lines if line["stored"] or not confirmed]
+
+    def confirmed(self):
+        return self.sent(confirmed=True)
+
     def agent_has_tools(self):
         sessions = self.product.read()["sessions"].values()
         return any(session["agent"] and session["tools"] for session in sessions)
@@ -52,8 +63,8 @@ class Bench(Base):
         session = self.product.open()
         return bool(self.product.get(session)["tools"] or self.product.read()["shared"])
 
-    def change_payer(self):
-        self.set(pays="api_key")
+    def change(self, what):
+        self.set(**{what: "api_key" if what == "pays" else "other"})
 
     def hold(self):
         self.set(hold=True)
@@ -74,6 +85,16 @@ class Bench(Base):
                 for one in session["agent"]["programs"].values() if session["agent"] else ():
                     one["stubborn"] = False
         self.product.change(act)
+
+    def freeze(self):
+        """The next effect of the runner stands still until thaw."""
+        self.product.freeze.touch()
+
+    def is_frozen(self):
+        return self.product.frozen.exists()
+
+    def thaw(self):
+        self.product.frozen.unlink()
 
     def die_after(self, moments):
         self.product.fuse.write_text(str(moments))

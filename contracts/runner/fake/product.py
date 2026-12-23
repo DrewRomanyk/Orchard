@@ -1,15 +1,27 @@
 """The product behind the fake runner: sessions, agents and their programs, all in one file.
 
 It is the only witness of what really happened. The cases ask it, and never the runner. It can be
-out of reach, deliver a start late, and end the runner's own process before or after any effect.
+out of reach, deliver a start late, and end the runner's own process before or after any effect,
+or let it stand still there.
 """
 import json
 import os
+import time
+import uuid
 from pathlib import Path
 
 # So many ordinary lines, and lines about something that was sent, does it keep.
 KEPT, KEPT_SENT = 5, 10
-READ, PUBLISH = "Run: cargo fetch", "Run: cargo publish"
+READ = {"for": "permission", "text": "Run: cargo fetch"}
+PUBLISH = {"for": "permission", "text": "Run: cargo publish"}
+WHICH = {
+    "for": "question", "text": "Which one?", "options": ["The left one", "The right one"],
+    "free": False,
+}
+# What each agent waits for at once, and what it wants one by one after that.
+WANTS = {
+    "asks": ([READ], [PUBLISH]), "asks_both": ([READ, PUBLISH], [PUBLISH]), "wonders": ([WHICH], []),
+}
 
 # What each agent says and does before it ends or waits. `sent` marks something it sent out.
 SAID = {
@@ -34,11 +46,13 @@ class Away(Exception):
 class Product:
     def __init__(self, folder, mortal=False):
         self.file, self.fuse = Path(folder) / "product.json", Path(folder) / "fuse"
+        self.freeze, self.frozen = Path(folder) / "freeze", Path(folder) / "frozen"
         self.mortal = mortal
         if not self.file.exists():
             self.write({
-                "sessions": {}, "queue": [], "hold": False, "away": False, "pays": "nobody",
-                "starts": 0, "hints": 0, "allowed": [], "shared": None,
+                "id": uuid.uuid4().hex, "who": "somebody", "pays": "nobody", "to": "nowhere",
+                "sessions": {}, "queue": [], "hold": False, "away": False,
+                "starts": 0, "hints": 0, "allowed": [], "answers": [], "shared": None,
             })
 
     def read(self):
@@ -50,7 +64,11 @@ class Product:
         new.replace(self.file)
 
     def edge(self):
-        """One moment at which the runner can die. The fuse counts them down."""
+        """One moment at which the runner can die or stand still. The fuse counts them down."""
+        if self.mortal and self.freeze.exists():
+            self.freeze.replace(self.frozen)
+            while self.frozen.exists():
+                time.sleep(0.01)
         if self.mortal and self.fuse.exists():
             left = int(self.fuse.read_text()) - 1
             self.fuse.write_text(str(left))
@@ -127,7 +145,7 @@ class Product:
     def hint(self, session, turn):
         def act(all_):
             agent = all_["sessions"][session]["agent"]
-            if agent["end"] or agent["wishes"] or agent["turn"] != turn:
+            if not agent or agent["end"] or agent["wishes"] or agent["turn"] != turn:
                 return False
             all_["hints"] += 1
             return True
@@ -142,21 +160,39 @@ class Product:
             agent["programs"]["agent"]["alive"] = True
         self.change(act)
 
-    def decide(self, session, number, allow):
+    def decide(self, session, number, text, allow):
         def act(all_):
-            agent = all_["sessions"][session]["agent"]
-            if number not in [wish["number"] for wish in agent["wishes"]]:
-                return False
-            wish = agent["wishes"].pop(0)
-            if allow:
-                all_["allowed"].append(wish["text"])
-            if wish["text"] == READ:
-                agent["wishes"].append({"number": 2, "for": "permission", "text": PUBLISH})
-            else:
-                agent["end"] = {"is": "completed"}
-                agent["programs"]["agent"]["alive"] = False
-            return True
+            taken = self.settle(all_["sessions"][session]["agent"], "permission", number, text)
+            if taken and allow:
+                all_["allowed"].append(text)
+            return bool(taken)
         return self.change(act)
+
+    def answer(self, session, number, text, answer):
+        def act(all_):
+            taken = self.settle(
+                all_["sessions"][session]["agent"], "question", number, text, answer,
+            )
+            if taken:
+                all_["answers"].append([text, answer])
+            return bool(taken)
+        return self.change(act)
+
+    def settle(self, agent, kind, number, text, answer=None):
+        """Looks and takes in one step, so only exactly this open one can be settled, and once."""
+        for wish in agent["wishes"] if agent else []:
+            if (wish["for"], wish["number"], wish["text"]) == (kind, number, text):
+                if answer not in wish.get("options", [None]):
+                    return None
+                agent["wishes"].remove(wish)
+                if agent["then"]:
+                    agent["asked"] += 1
+                    agent["wishes"].append({"number": agent["asked"], **agent["then"].pop(0)})
+                elif not agent["wishes"]:
+                    agent["end"] = {"is": "completed"}
+                    agent["programs"]["agent"]["alive"] = False
+                return wish
+        return None
 
     # What happens by itself.
 
@@ -175,15 +211,15 @@ class Product:
         lost = sum(line["sent"] for line in lines) > KEPT_SENT
         if lost:
             end = {"is": "failed", "because": "unknown", "detail": "Its log was full."}
-        wish = {"asks": ("permission", READ), "wonders": ("question", "Which one?")}.get(script)
+        wishes, then = WANTS.get(script, ([], []))
         programs = {"agent": {"alive": end is None, "stubborn": False}}
         if script in ("leaves", "detaches"):
             programs["agent"]["alive"] = True
             programs["helper"] = {"alive": True, "stubborn": script == "leaves"}
         return {
             "turn": "turn-1", "end": end, "programs": programs, "lost": lost,
-            "wishes": [{"number": 1, "for": wish[0], "text": wish[1]}] if wish else [],
-            "count": len(lines),
+            "wishes": [{"number": n, **wish} for n, wish in enumerate(wishes, 1)],
+            "then": then, "asked": len(wishes), "count": len(lines),
             "lines": [
                 line for line in lines
                 if line["sent"] and not lost or line["n"] > len(lines) - KEPT

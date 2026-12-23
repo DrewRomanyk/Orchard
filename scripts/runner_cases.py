@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 import select
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,7 +18,7 @@ import unittest
 import uuid
 from pathlib import Path
 
-from runner_rules import CONTRACT, Talk
+from runner_rules import ANSWER, CONTRACT, Talk
 
 FAKE = CONTRACT / "fake/bench.py"
 
@@ -37,7 +38,8 @@ class Bench:
         raise NotImplementedError
 
     def __getattr__(self, name):
-        """starts() counts agents ever started, running() all their programs that live now."""
+        """starts() counts agents ever started, running() all their programs that live now.
+        sent() has the exact lines that must arrive, confirmed() those it may forget by now."""
         def not_offered(*_):
             raise unittest.SkipTest(f"This bench has no {name}")
         return not_offered
@@ -50,25 +52,26 @@ def load(path):
     return module.Bench
 
 
-class Died(Exception):
+class Died(AssertionError):
     pass
 
 
 class World:
     """One run with a runner, a bench and folders that no other run shares."""
 
-    def __init__(self, case, bench, agent, **demands):
+    def __init__(self, case, bench, agent, beside=None, **demands):
         place = tempfile.TemporaryDirectory()
         case.addCleanup(place.cleanup)
         root = Path(place.name).resolve()
-        for name in ("work", "scratch", "private/run", "product"):
+        for name in ("work", "scratch", "private/notes", "product"):
             (root / name).mkdir(parents=True)
-        self.case, self.bench = case, bench(root / "product")
+        self.case, self.bench = case, beside.bench if beside else bench(root / "product")
         if agent not in self.bench.agents:
             case.skipTest(f"This bench has no agent that {agent}")
         self.token, self.token_file = uuid.uuid4().hex, root / "private/token"
         self.token_file.write_text(self.token)
-        self.files, self.talk, self.told = root / "private/run", Talk(), ""
+        self.files, self.talk, self.told = root / "private/notes", Talk(), ""
+        self.runner, self.slow = None, []
         self.run = {"run": uuid.uuid4().hex, "files": str(self.files)}
         self.start_runner()
         case.addCleanup(self.end_runner)
@@ -98,34 +101,59 @@ class World:
         )
 
     def end_runner(self):
-        self.runner.kill()
-        self.runner.wait()
-        self.runner.stdin.close()
-        self.runner.stdout.close()
+        for runner in [self.runner, *self.slow]:
+            runner.kill()
+            runner.wait()
+            runner.stdin.close()
+            runner.stdout.close()
+        self.slow = []
 
     def restart(self):
         self.end_runner()
         self.start_runner()
 
-    def line(self):
+    def overtake(self, call):
+        """The runner stands still in the middle of this call, and a new one takes over."""
+        self.bench.freeze()
+        self.send(call, **(self.demands if call == "prepare" else {}))
+        end = time.monotonic() + self.bench.patience
+        while not self.bench.is_frozen():
+            self.case.assertLess(time.monotonic(), end, f"{call} has no effect to stop at")
+            time.sleep(0.01)
+        self.slow.append(self.runner)
+        self.start_runner()
+
+    def let_go(self):
+        """The slow call goes on. What it says may be old, but it may not be false."""
+        self.bench.thaw()
+        answer = json.loads(self.line(self.slow[-1]))
+        ANSWER.validate(answer)
+        return self.is_true(answer) if answer["call"] == "stop" else answer
+
+    def line(self, runner=None):
         """Never waits longer than the bench allows, also for half a line."""
+        runner = runner or self.runner
         end, line = time.monotonic() + self.bench.patience, b""
         while not line.endswith(b"\n"):
             left = max(0, end - time.monotonic())
-            ready, _, _ = select.select([self.runner.stdout], [], [], left)
+            ready, _, _ = select.select([runner.stdout], [], [], left)
             self.case.assertTrue(ready, "The runner does not answer")
-            more = os.read(self.runner.stdout.fileno(), 65536)
+            more = os.read(runner.stdout.fileno(), 65536)
             if not more:
                 raise Died
             line += more
         return line
 
-    def ask(self, call, run=True, **fields):
+    def send(self, call, run=True, **fields):
         request = {"call": call, **(self.run if run else {}), **fields}
         try:
             self.runner.stdin.write(json.dumps(request).encode() + b"\n")
         except BrokenPipeError:
             raise Died from None
+        return request
+
+    def ask(self, call, run=True, **fields):
+        request = self.send(call, run, **fields)
         line = self.line()
         self.told += line.decode()
         answer = json.loads(line)
@@ -154,10 +182,24 @@ class World:
 
     def close(self):
         """Stops, and compares the promise with what is really left."""
-        answer = self.ask("stop")
-        if answer["left"] == "nothing":
+        return self.is_true(self.ask("stop"))
+
+    def is_true(self, answer):
+        """detached is for what nobody saw. While the bench sees something, it is an excuse.
+        An agent that hides from its runner needs a case of its own, once a bench has one."""
+        if self.seems_clean(answer):
             self.case.assertEqual(self.bench.running(), 0, "Something still runs")
         return answer
+
+    def seems_clean(self, answer):
+        return answer["left"] == "nothing" or answer.get("because") == "detached"
+
+    def end(self, answer=None):
+        """Has to come to a good end: nothing, or detached if it can never say more."""
+        answer = answer or self.close()
+        self.case.assertTrue(self.seems_clean(answer), answer)
+        if self.can["confirmStop"] == "yes":
+            self.case.assertEqual(answer["left"], "nothing")
 
 
 class RunnerCases(unittest.TestCase):
@@ -201,12 +243,37 @@ class RunnerCases(unittest.TestCase):
         self.assertEqual(world.ask("go")["is"], "refused")
         self.assertEqual(world.bench.starts(), 1)
 
-    def test_who_pays_is_looked_at_again_at_the_start(self):
+    def test_a_slow_prepare_replaces_no_newer_one(self):
+        world = self.world()
+        world.overtake("prepare")
+        second = world.prepare()["is"]
+        self.assertIn(second, ("prepared", "unknown"))
+        if second == "prepared":
+            world.ask("go")
+        world.let_go()
+        if second == "unknown":
+            world.begin()
+        self.assertEqual((world.bench.starts(), world.bench.running()), (1, 1))
+        world.end()
+
+    def test_a_slow_go_starts_no_second_agent(self):
         world = self.world()
         world.prepare()
-        world.bench.change_payer()
-        self.assertEqual(world.ask("go")["is"], "refused")
-        self.assertEqual(world.bench.starts(), 0)
+        world.overtake("go")
+        answers = [world.ask("go")["is"], world.let_go()["is"]]
+        self.assertEqual((answers.count("started"), world.bench.starts()), (1, 1))
+        world.end()
+
+    def test_who_signs_in_who_pays_and_where_it_goes_are_looked_at_again_at_the_start(self):
+        for what in ("who", "pays", "to"):
+            with self.subTest(what=what):
+                world = self.world()
+                world.prepare()
+                world.bench.change(what)
+                self.assertEqual(world.ask("go")["is"], "refused")
+                accounts = world.ask("describe", run=None)["accounts"]
+                self.assertNotIn(world.bench.account, [account["id"] for account in accounts])
+                self.assertEqual(world.bench.starts(), 0)
 
     def test_only_this_agent_gets_the_tools_and_nobody_the_token(self):
         world = self.world().begin()
@@ -216,7 +283,33 @@ class RunnerCases(unittest.TestCase):
             self.assertNotIn(world.token, file.read_text() if file.is_file() else "")
         self.assertNotIn(world.token, world.told)
 
+    def test_notes_that_do_not_fit_lead_nowhere(self):
+        for harm in ("foreign", "torn", "gone"):
+            with self.subTest(harm=harm):
+                world = self.world().begin()
+                other = self.world(beside=world).begin()
+                world.end_runner()
+                if harm == "torn":
+                    for file in world.files.rglob("*"):
+                        file.write_bytes(file.read_bytes()[:-9]) if file.is_file() else None
+                else:
+                    shutil.rmtree(world.files)
+                    world.files.mkdir() if harm == "gone" else shutil.copytree(other.files, world.files)
+                world.start_runner()
+                self.assertEqual(world.look()["is"], "unseen")
+                self.assertNotEqual(world.ask("go")["is"], "started")
+                self.assertEqual(world.close()["left"], "unknown")
+                self.assertEqual((world.bench.starts(), world.bench.running()), (2, 2))
+
     # Ending.
+
+    def test_a_slow_stop_forgets_nothing_that_a_newer_one_found(self):
+        world = self.world("leaves").begin()
+        world.overtake("stop")
+        world.close()
+        world.let_go()
+        self.assertIn(world.close()["left"], ("something", "unknown"))
+        self.assertGreater(world.bench.running(), 0)
 
     def test_a_start_that_comes_late_cannot_follow_a_stop(self):
         for restarts in (False, True):
@@ -228,9 +321,9 @@ class RunnerCases(unittest.TestCase):
                 self.assertNotEqual(world.look().get("state"), {"is": "prepared"})
                 if restarts:
                     world.restart()
-                left = world.close()["left"]
+                clean = world.seems_clean(world.close())
                 world.bench.release()
-                if left == "nothing":
+                if clean:
                     self.assertEqual((world.bench.starts(), world.bench.running()), (0, 0))
                 self.assertEqual(world.ask("go")["is"], "refused")
 
@@ -248,7 +341,7 @@ class RunnerCases(unittest.TestCase):
                         elif call == "look":
                             world.look()
                         elif call == "stop":
-                            left = world.close()["left"]
+                            left = world.close()
                         else:
                             world.ask("go")
                         break
@@ -257,7 +350,7 @@ class RunnerCases(unittest.TestCase):
                         world.restart()
             with self.subTest(moment=moment):
                 self.assertLessEqual(world.bench.starts(), 1)
-                self.assertEqual((left, world.bench.running()), ("nothing", 0))
+                world.end(left)
                 self.assertEqual(world.ask("go")["is"], "refused")
             if not deaths:
                 return self.assertGreater(moment, 10, "The bench hardly ever let it die")
@@ -269,9 +362,7 @@ class RunnerCases(unittest.TestCase):
         self.assertGreater(world.bench.running(), 0)
         world.bench.relent()
         world.restart()
-        left = world.close()["left"]
-        if world.can["confirmStop"] == "yes":
-            self.assertEqual(left, "nothing")
+        world.end()
 
     def test_lost_contact_is_not_the_end(self):
         world = self.world().begin()
@@ -301,6 +392,8 @@ class RunnerCases(unittest.TestCase):
         world = self.world("talks").begin()
         world.until("over")
         world.look()
+        self.assertEqual(world.bench.confirmed(), [], "Orchard has stored nothing yet")
+        world.close()  # A stop takes no line away.
         world.restart()  # The answer was lost, so Orchard asks from the same place again.
         place, texts, sent, gap = None, [], [], False
         while True:
@@ -314,7 +407,9 @@ class RunnerCases(unittest.TestCase):
         numbers = [int(text.split()[1]) for text in texts]
         self.assertEqual(numbers, sorted(set(numbers)))
         self.assertTrue(gap or numbers == list(range(1, 13)), numbers)
-        self.assertEqual(len(sent), 1, "What was sent out has to arrive")
+        self.assertEqual(sent, world.bench.sent(), "What was sent out has to arrive as it was")
+        self.assertEqual(world.look(after=place)["lines"], [])
+        self.assertEqual(world.bench.confirmed(), sent)
 
     def test_a_lost_line_about_what_was_sent_is_never_forgotten(self):
         world = self.world("floods").begin()
@@ -343,11 +438,12 @@ class RunnerCases(unittest.TestCase):
         world = self.world("asks").begin()
         state = world.until("waiting", "over")["state"]
         self.assertEqual(state["is"], "waiting")
+        self.assertEqual([wish["for"] for wish in state["on"]], ["permission"])
         self.needs(world, "decide")
-        first = self.decision(state)
+        first = self.shown(state)
         self.assertEqual(world.ask("decide", **first, allow=False)["is"], "taken")
         self.assertEqual(world.ask("decide", **first, allow=True)["is"], "outdated")
-        second = self.decision(world.until("waiting")["state"])
+        second = self.shown(world.until("waiting")["state"])
         for wrong in ({"text": first["text"]}, {"turn": "another turn"}):
             answer = world.ask("decide", **{**second, **wrong}, allow=True)
             self.assertEqual(answer["is"], "outdated")
@@ -355,9 +451,36 @@ class RunnerCases(unittest.TestCase):
         self.assertEqual(world.ask("decide", **second, allow=True)["is"], "taken")
         self.assertEqual(world.bench.allowed(), [second["text"]])
 
-    def decision(self, state):
-        (wish,) = state["on"]
-        return {"permission": wish["id"], "turn": state["turn"], "text": wish["text"]}
+    def test_a_yes_to_one_of_two_allows_that_one_and_only_once(self):
+        world = self.world("asks_both").begin()
+        self.needs(world, "decide")
+        yes = self.shown(world.until("waiting")["state"], 1)
+        self.assertEqual(world.ask("decide", **yes, allow=True)["is"], "taken")
+        self.assertEqual(world.bench.allowed(), [yes["text"]])
+        # Now it wants the same once more. That is another permission.
+        again = self.shown(world.until("waiting")["state"], 1)
+        self.assertEqual(again["text"], yes["text"])
+        self.assertNotEqual(again["permission"], yes["permission"])
+        self.assertEqual(world.ask("decide", **yes, allow=True)["is"], "outdated")
+        self.assertEqual(world.bench.allowed(), [yes["text"]])
+
+    def shown(self, state, place=0):
+        wish = state["on"][place]
+        return {wish["for"]: wish["id"], "turn": state["turn"], "text": wish["text"]}
+
+    def test_an_answer_belongs_to_the_question_that_was_shown_and_counts_once(self):
+        world = self.world("wonders").begin()
+        self.needs(world, "answer")
+        state = world.until("waiting")["state"]
+        question, answer = self.shown(state), state["on"][0]["options"][1]
+        wrong_ones = {"text": "Another one?"}, {"turn": "another turn"}, {"question": "another"}
+        for wrong in wrong_ones:
+            told = world.ask("answer", **{**question, **wrong}, answer=answer)
+            self.assertEqual(told["is"], "outdated")
+        self.assertEqual(world.bench.answers(), [])
+        self.assertEqual(world.ask("answer", **question, answer=answer)["is"], "taken")
+        self.assertEqual(world.ask("answer", **question, answer=answer)["is"], "outdated")
+        self.assertEqual(world.bench.answers(), [[question["text"], answer]])
 
     def test_a_hint_only_reaches_the_turn_that_runs(self):
         world = self.world().begin()

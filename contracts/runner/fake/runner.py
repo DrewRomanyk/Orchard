@@ -1,41 +1,109 @@
 """A runner for the fake product. It shows the smallest plugin that keeps the contract.
 
 All it knows about a run is in one file of notes, so it can die at any moment. What it is about to
-do, it writes down first.
+do, it writes down first. One process at a time reads the notes, decides, writes and acts.
 """
+import fcntl
 import json
+import os
 import sys
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from product import Away, Product
 
+# How long a call waits for another one of the same run, in seconds.
+PATIENCE = 0.3
 CAN = {
     "ownTools": "yes", "cleanSetup": "yes", "ownerSetup": "no", "sandbox": "unknown",
     "model": "yes", "effort": "no", "seesSent": "yes", "confirmStop": "yes",
 }
 
 
+class Busy(Exception):
+    pass
+
+
+class Unfit(Exception):
+    """These notes say nothing about this run, so nothing may be done because of them."""
+
+
 class Runner:
     def __init__(self, product):
         self.product = product
 
+    def reply(self, ask):
+        call = ask["call"]
+        if call == "describe":
+            return self.describe(ask)
+        try:
+            with self.alone(ask):
+                return getattr(self, call)(ask)
+        except Unfit as why:
+            if call in ("prepare", "go"):
+                return {"is": "refused", "why": str(why)}
+            return self.unsure(call, "other", str(why))
+        except Busy:
+            return self.unsure(call, "other", "Another call for this run is still at work.")
+        except Away:
+            return self.unsure(call, "unreachable", "The product does not answer.")
+
+    def unsure(self, call, because, why):
+        if call == "stop":
+            return {"left": "unknown", "because": because, "why": why}
+        return {"is": "unseen" if call == "look" else "unknown", "why": why}
+
+    @contextmanager
+    def alone(self, ask):
+        """The system frees the lock when its process ends, and no sooner."""
+        end = time.monotonic() + PATIENCE
+        with (Path(ask["files"]) / "lock").open("a") as file:
+            while True:
+                try:
+                    fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() > end:
+                        raise Busy from None
+                    time.sleep(0.01)
+            yield
+
     def notes(self, ask):
         file = Path(ask["files"]) / "notes.json"
-        return json.loads(file.read_text()) if file.exists() else None
+        if not file.exists():
+            raise Unfit("There are no notes about this run.")
+        try:
+            notes = json.loads(file.read_text())
+            whose = notes["run"], notes["product"]
+        except (ValueError, KeyError, TypeError):
+            raise Unfit("The notes about this run cannot be read.") from None
+        if whose != (ask["run"], self.product.read()["id"]):
+            raise Unfit("These notes belong to another run or another product.")
+        return notes
 
     def note(self, ask, notes):
+        """It is on the disk before the next step, also if the power fails."""
         file = Path(ask["files"]) / "notes.json"
         self.product.edge()
-        file.with_suffix(".new").write_text(json.dumps(notes))
+        with file.with_suffix(".new").open("w") as new:
+            json.dump({**notes, "run": ask["run"], "product": self.product.read()["id"]}, new)
+            new.flush()
+            os.fsync(new.fileno())
         file.with_suffix(".new").replace(file)
+        folder = os.open(file.parent, os.O_RDONLY)
+        os.fsync(folder)
+        os.close(folder)
         self.product.edge()
 
     def describe(self, _):
+        now = self.product.read()
         account = {
-            "id": "script", "name": "Script", "version": None,
-            "pays": self.product.read()["pays"], "reach": "orchard_only",
-            "about": "It is a script and sends nothing.", "ready": {"is": "yes"},
-            "can": CAN, "calls": ["hint", "decide"],
+            # Whoever signs in, pays or gets the data is part of the ID, so a change is a new one.
+            "id": f"script-{now['who']}-{now['pays']}-{now['to']}", "name": "Script",
+            "version": None, "pays": now["pays"], "reach": "orchard_only",
+            "about": f"It is a script. What it reads goes {now['to']}.", "ready": {"is": "yes"},
+            "can": CAN, "calls": ["hint", "decide", "answer"],
         }
         return {"format": 1, "name": "Fake", "version": "1", "accounts": [account]}
 
@@ -54,7 +122,8 @@ class Runner:
         return None if ask["account"] == account["id"] else "There is no such account."
 
     def prepare(self, ask):
-        why, notes = self.why_not(ask), self.notes(ask)
+        known = (Path(ask["files"]) / "notes.json").exists()
+        why, notes = self.why_not(ask), self.notes(ask) if known else None
         if notes and notes["demands"] != ask:
             why = "This run was prepared for something else."
         if why:
@@ -68,16 +137,13 @@ class Runner:
 
     def go(self, ask):
         notes = self.notes(ask)
-        if not notes or notes["went"] or notes["closed"]:
+        if notes["went"] or notes["closed"]:
             return {"is": "refused", "why": "It cannot start, or not again."}
         demands = notes["demands"]
         if why := self.why_not(demands):
             return {"is": "refused", "why": why}
         self.note(ask, {**notes, "went": True})
-        try:
-            self.start(notes["session"], demands)
-        except Away:
-            return {"is": "unknown", "why": "The product does not answer."}
+        self.start(notes["session"], demands)
         return {"is": "started"}
 
     def start(self, session, demands):
@@ -85,14 +151,9 @@ class Runner:
 
     def look(self, ask):
         notes = self.notes(ask)
-        if not notes:
-            return {"is": "unseen", "why": "There are no notes about this run."}
-        try:
-            agent = self.product.get(notes["session"])["agent"]
-            if agent:
-                return self.picture(ask, notes, agent)
-        except Away:
-            return {"is": "unseen", "why": "The product does not answer."}
+        agent = self.product.get(notes["session"])["agent"]
+        if agent:
+            return self.picture(ask, notes, agent)
         if notes["closed"]:
             return self.seen({"is": "over", "turn": None, "end": {"is": "interrupted"}}, last=True)
         if notes["went"]:
@@ -117,8 +178,10 @@ class Runner:
         )
 
     def wishes(self, agent):
+        """The product says which kind each one is. If it did not, all would be permissions."""
         return [
-            {"id": f"{agent['turn']}-{wish['number']}", "for": wish["for"], "text": wish["text"]}
+            {"id": f"{agent['turn']}-{wish['number']}"}
+            | {name: wish[name] for name in wish if name != "number"}
             for wish in agent["wishes"]
         ]
 
@@ -134,52 +197,45 @@ class Runner:
 
     def stop(self, ask):
         notes = self.notes(ask)
-        if not notes:
-            return self.unsure("other", "There are no notes about this run.")
         session = notes["session"]
         self.note(ask, {**notes, "closed": True})
-        try:
-            self.product.close(session)
-            # Written down before anything ends, because afterwards nothing leads to it.
-            seen = sorted({*notes["seen"], *self.product.programs(session)})
-            self.note(ask, {**notes, "closed": True, "seen": seen})
-            for program in seen:
-                self.product.kill(session, program)
-            left = [one for one in seen if self.product.is_alive(session, one)]
-        except Away:
-            return self.unsure("unreachable", "The product does not answer.")
+        self.product.close(session)
+        # Written down before anything ends, because afterwards nothing leads to it.
+        seen = sorted({*notes["seen"], *self.product.programs(session)})
+        self.note(ask, {**notes, "closed": True, "seen": seen})
+        for program in seen:
+            self.product.kill(session, program)
+        left = [one for one in seen if self.product.is_alive(session, one)]
         if left:
             return {"left": "something", "why": f"Still running: {', '.join(left)}."}
         return {"left": "nothing"}
 
-    def unsure(self, because, why):
-        return {"left": "unknown", "because": because, "why": why}
-
     def hint(self, ask):
-        try:
-            taken = self.product.hint(self.notes(ask)["session"], ask["turn"])
-        except Away:
-            return {"is": "unknown", "why": "The product does not answer."}
-        return {"is": "taken" if taken else "outdated"}
+        return self.told(self.product.hint(self.notes(ask)["session"], ask["turn"]))
 
     def decide(self, ask):
+        return self.settle(ask, "permission", self.product.decide, ask["allow"])
+
+    def answer(self, ask):
+        return self.settle(ask, "question", self.product.answer, ask["answer"])
+
+    def settle(self, ask, kind, act, how):
+        """Only exactly the one that was shown. The product looks again when it takes it."""
         session = self.notes(ask)["session"]
-        wish = {"id": ask["permission"], "for": "permission", "text": ask["text"]}
-        try:
-            agent = self.product.get(session)["agent"]
-            taken = ask["turn"] == agent["turn"] and wish in self.wishes(agent)
-            number = int(ask["permission"].rsplit("-", 1)[-1]) if taken else 0
-            taken = taken and self.product.decide(session, number, ask["allow"])
-        except Away:
-            return {"is": "unknown", "why": "The product does not answer."}
+        agent = self.product.get(session)["agent"]
+        for wish in self.wishes(agent) if agent and agent["turn"] == ask["turn"] else ():
+            if (wish["id"], wish["for"], wish["text"]) == (ask[kind], kind, ask["text"]):
+                return self.told(act(session, int(wish["id"].rsplit("-", 1)[-1]), wish["text"], how))
+        return self.told(False)
+
+    def told(self, taken):
         return {"is": "taken" if taken else "outdated"}
 
 
 def serve(runner):
     for line in sys.stdin:
         ask = json.loads(line)
-        answer = getattr(runner, ask["call"])(ask)
-        print(json.dumps({"call": ask["call"], **answer}), flush=True)
+        print(json.dumps({"call": ask["call"], **runner.reply(ask)}), flush=True)
 
 
 if __name__ == "__main__":

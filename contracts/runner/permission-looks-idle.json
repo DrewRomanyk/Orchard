@@ -1,20 +1,20 @@
 {
   "why": "The product says idle while its agent waits for a permission. Seen with Omnigent 0.27.0.",
   "steps": [
-    {"orchard": {"call": "prepare", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52", "title": "Say how long is left · Build", "account": "codex", "pays": "chatgpt_plan", "reach": "own_logins", "setup": "owner", "sandbox": false, "model": null, "effort": "low", "place": {"is": "local", "folder": "/orchard/work/p12-3", "scratch": "/orchard/scratch/p12-3", "readable": [], "private": "/orchard/private", "tools": {"program": "/opt/orchard/orchard", "args": ["mcp", "--run", "/orchard/private/runs/7b1e6c52/secret/token"], "names": ["get_brief", "take_messages", "save_progress", "request_help", "finish_phase"]}}, "message": "You are an Orchard worker with one phase of one task. Call get_brief first."}},
+    {"orchard": {"call": "prepare", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52/notes", "title": "Say how long is left · Build", "account": "codex-1", "pays": "chatgpt_plan", "reach": "own_logins", "setup": "owner", "sandbox": false, "model": null, "effort": "low", "place": {"is": "local", "folder": "/orchard/work/p12-3", "scratch": "/orchard/scratch/p12-3", "readable": [], "private": "/orchard/private", "tools": {"program": "/opt/orchard/orchard", "args": ["mcp", "--run", "/orchard/private/runs/7b1e6c52/secret/token"], "names": ["get_brief", "take_messages", "save_progress", "request_help", "finish_phase"]}}, "message": "You are an Orchard worker with one phase of one task. Call get_brief first."}},
     {"runner": {"call": "prepare", "is": "prepared"}},
-    {"orchard": {"call": "go", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52"}},
+    {"orchard": {"call": "go", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52/notes"}},
     {"runner": {"call": "go", "is": "started"}},
     {"then": "The product answers status idle and waiting false. Its list of open permissions has one entry, so the plugin does not say over."},
-    {"orchard": {"call": "look", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52", "after": null, "wait": 1000}},
+    {"orchard": {"call": "look", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52/notes", "after": null, "wait": 1000}},
     {"runner": {"call": "look", "is": "seen", "thread": "session-81", "state": {"is": "waiting", "turn": "turn-1", "on": [{"id": "turn-1-ask-7", "for": "permission", "text": "Run: cargo fetch"}]}, "facts": {"model": null, "effort": null, "tokens": null, "context": null, "agents": null, "commands": null}, "lines": [], "missing": "nothing", "next": "item-0", "last": false}},
     {"then": "Orchard shows the permission. Without this, the run would end as failed, with: It ended its turn without a result or a question."},
-    {"orchard": {"call": "decide", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52", "permission": "turn-1-ask-7", "turn": "turn-1", "text": "Run: cargo fetch", "allow": false}},
+    {"orchard": {"call": "decide", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52/notes", "permission": "turn-1-ask-7", "turn": "turn-1", "text": "Run: cargo fetch", "allow": false}},
     {"runner": {"call": "decide", "is": "taken"}},
-    {"orchard": {"call": "look", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52", "after": "item-0", "wait": 1000}},
+    {"orchard": {"call": "look", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52/notes", "after": "item-0", "wait": 1000}},
     {"runner": {"call": "look", "is": "seen", "thread": "session-81", "state": {"is": "waiting", "turn": "turn-1", "on": [{"id": "turn-1-ask-8", "for": "permission", "text": "Run: cargo publish"}]}, "facts": {"model": null, "effort": null, "tokens": null, "context": null, "agents": null, "commands": null}, "lines": [{"kind": "said", "text": "Then I publish without it.", "sent": false}], "missing": "nothing", "next": "item-1", "last": false}},
     {"then": "Now the owner's yes to the first one arrives late from another window."},
-    {"orchard": {"call": "decide", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52", "permission": "turn-1-ask-7", "turn": "turn-1", "text": "Run: cargo fetch", "allow": true}},
+    {"orchard": {"call": "decide", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52/notes", "permission": "turn-1-ask-7", "turn": "turn-1", "text": "Run: cargo fetch", "allow": true}},
     {"runner": {"call": "decide", "is": "outdated"}},
     {"then": "It allowed nothing. The new permission has an ID and a text of its own."}
   ]

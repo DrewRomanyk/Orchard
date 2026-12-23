@@ -31,7 +31,7 @@
       "additionalProperties": false,
       "required": ["id", "name", "version", "pays", "reach", "about", "ready", "can", "calls"],
       "properties": {
-        "id": { "description": "Stands for one sign-in. Another sign-in is another account.", "$ref": "#/$defs/id" },
+        "id": { "description": "Stands for one fixed profile in this installation: who is signed in, who pays and where the data goes. If one of them changes, it is another account with another ID, and the owner confirms it again.", "$ref": "#/$defs/id" },
         "name": { "$ref": "#/$defs/id" },
         "version": { "description": "Of the agent tool.", "oneOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
         "pays": { "description": "What the runner believes. The owner confirms it.", "$ref": "#/$defs/pays" },
@@ -73,7 +73,7 @@
           "type": "array",
           "uniqueItems": true,
           "maxItems": 50,
-          "items": {"type": "string", "pattern": "^[a-z_]{1,64}$"}
+          "items": {"type": "string", "pattern": "^[a-z_]{1,64}(?![\\s\\S])"}
         }
       }
     },
@@ -122,7 +122,7 @@
           "properties": {
             "is": { "const": "waiting" },
             "turn": { "$ref": "#/$defs/turn" },
-            "on": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "$ref": "#/$defs/wish" } }
+            "on": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "oneOf": [{ "$ref": "#/$defs/permission" }, { "$ref": "#/$defs/question" }] } }
           }
         },
         {
@@ -135,15 +135,29 @@
       ]
     },
     "turn": { "description": "The present turn. Null if the product does not name it. Then it takes no hint.", "oneOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
-    "wish": {
+    "permission": {
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "for", "text"],
       "properties": {
         "id": { "description": "Belongs to one action of one turn. Never used again.", "$ref": "#/$defs/id" },
-        "for": { "description": "decide settles a permission. A question is answered in the product's own window.", "enum": ["permission", "question"] },
+        "for": { "description": "Also if the runner cannot tell a permission from a question.", "const": "permission" },
         "text": { "$ref": "#/$defs/ask" }
       }
+    },
+    "question": {
+      "description": "Asked by the product itself. It never lets the agent do something that needs a permission.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "for", "text", "options", "free"],
+      "properties": {
+        "id": { "description": "Belongs to one question of one turn. Never used again.", "$ref": "#/$defs/id" },
+        "for": { "const": "question" },
+        "text": { "$ref": "#/$defs/ask" },
+        "options": { "description": "Each with its explanation, as it is shown. The answer repeats one exactly.", "type": "array", "uniqueItems": true, "maxItems": 20, "items": { "$ref": "#/$defs/ask" } },
+        "free": { "description": "It also takes own words.", "type": "boolean" }
+      },
+      "anyOf": [{ "properties": { "free": { "const": true } } }, { "properties": { "options": { "minItems": 1 } } }]
     },
     "end": {
       "oneOf": [
@@ -254,8 +268,8 @@
       "additionalProperties": false,
       "required": ["call", "is"],
       "properties": {
-        "call": { "enum": ["hint", "decide"] },
-        "is": { "description": "taken: the product took it for exactly this turn or permission. outdated: that is over, and nothing happened.", "enum": ["taken", "outdated"] }
+        "call": { "enum": ["hint", "decide", "answer"] },
+        "is": { "description": "taken: the product took it for exactly this turn, permission or question. outdated: that is over or was another one, and nothing happened.", "enum": ["taken", "outdated"] }
       }
     },
     "refused": {
@@ -266,11 +280,11 @@
       "properties": {"call": {"enum": ["prepare", "go"]}, "is": {"const": "refused"}, "why": {"type": "string", "maxLength": 1000, "pattern": "\\S"}}
     },
     "unknown": {
-      "description": "It may have happened.",
+      "description": "It may have happened, or another call for this run is still at work.",
       "type": "object",
       "additionalProperties": false,
       "required": ["call", "is", "why"],
-      "properties": {"call": {"enum": ["go", "hint", "decide"]}, "is": {"const": "unknown"}, "why": {"type": "string", "maxLength": 1000, "pattern": "\\S"}}
+      "properties": {"call": {"enum": ["prepare", "go", "hint", "decide", "answer"]}, "is": {"const": "unknown"}, "why": {"type": "string", "maxLength": 1000, "pattern": "\\S"}}
     },
     "id": {
       "description": "One line without spaces around it. Both sides use the same limit.",
