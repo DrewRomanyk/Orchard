@@ -254,6 +254,16 @@ fn a_call_that_is_over_leaves_no_program_behind() {
     });
     shell.is_gone();
 
+    // It left the group that is ended with it.
+    fs::remove_file(shell.file("id")).unwrap();
+    let hides = r#"exec python3 -c 'import os, time
+os.setpgid(0, os.getpgid(os.getppid()))
+print(os.getpid(), file=open("id", "w"), flush=True)
+time.sleep(30)'"#;
+    let limit = Limit::new(Duration::from_secs(3));
+    assert_eq!(shell.stop_within(hides, &limit), Err(NoAnswer::TimeUp));
+    shell.is_gone();
+
     // It answered, and what it left still holds its output open.
     let leaves = format!("sleep 300 & echo $! > id; {NOTHING}");
     assert_eq!(shell.stop(&leaves), Ok(Answer::Stop(Left::Nothing)));

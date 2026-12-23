@@ -163,7 +163,7 @@ The owner wants T3 Code to run the agents soon. So the Lead moved a run through 
 | a | The bridge, the manifest and its loader, with the fake as the first plugin. **Done.** | |
 | b | The store has a table for runs of a plugin: identity, plugin, "`go` was recorded" and the last confirmed line. A run without a row is one of the built-in runner, so no old row changes. | |
 | c | The Host ends, stops and repairs such a run through the contract | b |
-| d | The Host loads plugins and offers their accounts, which the owner confirms. It makes each plugin's folder, and the owner can start its sign-in from the page. It still starts no run. | a |
+| d | The Host loads plugins and offers their accounts, which the owner confirms. It makes each plugin's folder for good, and the owner can start its sign-in from the page. It asks the folder with the program again before each call, and keeps workers from writing there. It still starts no run. | a |
 | e | The Host starts such a run and follows it, with the time limit of a built-in one. A product may wait for good for something that the agent left running, and the owner sees what it waits for. First whole run, with the fake. | c, d |
 | f | The owner can accept a risk with a tap | c |
 | g | The plugin for T3 Code | a |

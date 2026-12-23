@@ -16,6 +16,7 @@ use std::{
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     fs::{OFlags, fcntl_getfl, fcntl_setfl},
+    io::Errno,
     process::{Pid, Signal, WaitId, WaitIdOptions, geteuid, kill_process_group, waitid},
 };
 
@@ -31,6 +32,9 @@ const LOG: usize = 2000;
 
 /// A runner that is a program of its own. It is started anew for each call, so calls never wait
 /// behind each other, and when one is over nothing in its process group can still act.
+///
+/// Whoever holds it trusts the files behind `command`. So no worker may write to a plugin's folder,
+/// and the Host makes a new one of these before each call, from what the plugin's folder says then.
 #[derive(Debug, Clone)]
 pub struct Bridge {
     /// The program with its arguments, never a shell string.
@@ -164,12 +168,14 @@ impl Call {
     fn has_ended(&self) -> bool {
         let look = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
         let found = waitid(WaitId::Pid(Pid::from_child(&self.child)), look);
-        !matches!(found, Ok(None))
+        !matches!(found, Ok(None) | Err(Errno::INTR))
     }
 
     /// Ends all of it for good. Its number is only safe to signal until its status is collected.
     fn end(&mut self) -> io::Result<ExitStatus> {
         self.end_group();
+        // It can have left its group, and then the wait would have no end.
+        let _ = self.child.kill();
         self.collected = true;
         self.child.wait()
     }
