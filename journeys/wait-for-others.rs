@@ -469,6 +469,16 @@ async fn a_plan_is_kept_with_its_reasons_and_who_set_it() -> Result<()> {
     assert_eq!(desk.set(&a, None, &[]).await?, needed);
     done(desk.set(&a, Some("other-charts"), &[]).await?.unwrap());
 
+    // Another list begins with what is true then, and that is no news. Later turns are.
+    let d = desk.ready("D").await?;
+    done(desk.set(&d, None, &[on(&c)]).await?.unwrap());
+    let mut seen = 0;
+    desk.news(&mut seen).await?;
+    let approved = [until(&c, Point::DesignApproved)];
+    done(desk.set(&d, None, &approved).await?.unwrap());
+    done(desk.set(&d, None, &[on(&c)]).await?.unwrap());
+    assert_eq!(desk.news(&mut seen).await?, [""; 0]);
+
     // What the rules refuse leaves the old plan.
     let missing = Err(Impossible::Wait(Refused::NoSuchTask("t99".into())));
     assert_eq!(desk.set(&b, None, &[on("t99")]).await?, missing);
@@ -625,6 +635,40 @@ async fn the_lead_makes_it_stricter_and_only_the_owner_looser() -> Result<()> {
         Planned::OwnerDecides
     );
 
+    // The same for the flag: it stays with whoever named it, whatever else changes.
+    let d = desk.task("D").await?;
+    let flag = |version, flag, waits| Plan {
+        flag: Some(flag),
+        ..plan(version, waits)
+    };
+    assert_eq!(
+        store.plan(&lead, &d, flag(0, "old", &[])).await?,
+        Planned::Set(1)
+    );
+    done(
+        store
+            .set_plan(tap(), &d, flag(1, "old", &merged))
+            .await?
+            .unwrap(),
+    );
+    assert_eq!(
+        store.plan(&lead, &d, flag(2, "new", &merged)).await?,
+        Planned::Set(3)
+    );
+    done(
+        store
+            .set_plan(tap(), &d, flag(3, "own", &merged))
+            .await?
+            .unwrap(),
+    );
+    let stricter = [until(&a, Point::Done)];
+    assert_eq!(
+        store.plan(&lead, &d, flag(4, "own", &stricter)).await?,
+        Planned::Set(5)
+    );
+    let renamed = store.plan(&lead, &d, flag(5, "new", &stricter)).await?;
+    assert_eq!(renamed, Planned::OwnerDecides);
+
     // A task's worker is no Lead, and a Lead has only its own project.
     let worker = done(desk.start(&a, 0).await?).worker;
     assert_eq!(
@@ -683,6 +727,14 @@ async fn an_answer_keeps_its_time_until_it_changes() -> Result<()> {
     desk.restart().await?;
     assert_eq!(desk.merged(&task, false).await?, Taken::New);
     let plan = desk.plan(&task).await?;
+    // The computer's clock is an hour behind from now on. The order stays right.
+    let ahead = "UPDATE clock SET last=last+3600000";
+    sqlx::query(ahead).execute(&desk.raw).await?;
+    done(desk.say(&task, Point::Merged, false).await?.unwrap());
+    done(desk.say(&task, Point::Merged, true).await?.unwrap());
+    let late = desk.plan(&task).await?.words;
+    let (no, yes) = (&late[3], late.iter().rfind(|word| word.reached).unwrap());
+    assert!(no.at > plan.words[2].at + 3_600_000 && yes.at > no.at);
     assert_eq!(plan.words.len(), 3);
     let own = &plan.words[2];
     assert_eq!(
@@ -757,6 +809,42 @@ async fn an_answer_keeps_its_time_until_it_changes() -> Result<()> {
 }
 
 #[tokio::test]
+async fn only_what_cannot_be_read_stops_counting() -> Result<()> {
+    let desk = Desk::open().await?;
+    let mut tasks = Vec::new();
+    for title in ["A", "B"] {
+        let task = desk.ready(title).await?;
+        done(desk.set(&task, Some("new-charts"), &[]).await?.unwrap());
+        let result = desk.accept_all(&task).await?;
+        desk.merged(&task, true).await?;
+        for name in ["flags", "pulls"] {
+            let report = Report {
+                source: Source::Connector(name),
+                flag: Some("new-charts"),
+                points: &[(Point::FlagSome, true)],
+                ..repository(&task, &result, true)
+            };
+            desk.store.report(report).await?;
+        }
+        tasks.push(task);
+    }
+    let fresh = async || -> Result<Vec<Vec<bool>>> {
+        let plans = desk.store.plans("home").await?;
+        let words = |task| plans[task].words.iter().map(|word| word.fresh).collect();
+        Ok(tasks.iter().map(words).collect())
+    };
+    desk.unreadable(Source::Repository, Some(&tasks[0])).await?;
+    assert_eq!(fresh().await?, [[false, true, true], [true, true, true]]);
+    desk.unreadable(FLAGS, None).await?;
+    assert_eq!(fresh().await?, [[false, false, true], [true, false, true]]);
+    let other = new_project(&desk.store).await?;
+    let pulls = Source::Connector("pulls");
+    desk.store.cannot_read("home", pulls, &other, None).await?;
+    assert_eq!(fresh().await?, [[false, false, true], [true, false, true]]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_owner_speaks_about_what_is_on_screen() -> Result<()> {
     let desk = Desk::open().await?;
     let task = desk.ready("Charts").await?;
@@ -810,8 +898,9 @@ async fn the_owner_speaks_about_what_is_on_screen() -> Result<()> {
     assert_eq!(plan.stage, Stage::Done);
 
     // It is done since then, whoever looks again and whatever cannot be read.
-    desk.merged(&task, true).await?;
     desk.unreadable(Source::Repository, None).await?;
+    assert_eq!(desk.plan(&task).await?.done, plan.done);
+    assert_eq!(desk.merged(&task, true).await?, Taken::New);
     assert_eq!(desk.plan(&task).await?.done, plan.done);
     done(desk.say(&task, Point::FlagEveryone, false).await?.unwrap());
     assert_eq!(desk.plan(&task).await?.done, None);
@@ -843,6 +932,10 @@ async fn clients_hear_of_a_change_in_what_a_task_waits_for() -> Result<()> {
     let before = cursor().await?;
     desk.unreadable(Source::Repository, Some(&a)).await?;
     assert_eq!(told(before).await?, both);
+    let before = cursor().await?;
+    done(desk.say(&a, Point::Merged, false).await?.unwrap());
+    assert_eq!(told(before).await?, both);
+    // The same again changes nothing else, but the page lists each word.
     let before = cursor().await?;
     done(desk.say(&a, Point::Merged, false).await?.unwrap());
     assert_eq!(told(before).await?, both);
