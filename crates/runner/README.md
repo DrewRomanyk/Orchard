@@ -54,7 +54,7 @@ The `orchard` program needs four subcommands: `limited` calls `orchard_runner::l
 - Each call of the trait gets a `Limit` and can end with `NoAnswer`, which is a fault and never an honest `unknown`. Nothing here needs an async runtime.
 - `Talk` holds the rules between lines. One that does not fit is refused and changes nothing. Call `sends` before you send a request, because answers can overlap. Call `forget` when a run is settled. An answer that comes after that is passed over. The Host still has to check by itself who may start, answer or decide something.
 - The tests read the same [examples and refusals](../../contracts/runner) as `scripts/check-contracts.py`. Change a rule there first. Both sides then show what is missing.
-- `Bridge` speaks with a runner that is a separate program, one process for each call. It wants the whole command, folder and environment. `orchard-packs` reads them from the plugin's `runner.json`, and only the Host joins the two.
+- `Bridge` speaks with a runner that is a separate program, one process for each call. It wants the whole command, folder and environment, which `orchard-packs` reads from the plugin's `runner.json`, and the folder that the plugin keeps for good. Only the Host joins them.
 - `Ask` is for a runner that takes a request as it is, such as `Bridge`. It is then a `Runner` by itself. `Strict` puts `Talk` around any runner, so an answer that contradicts an earlier one never gets through.
 - `FullPath` compares names only. Whoever opens a folder looks for links on the disk.
 

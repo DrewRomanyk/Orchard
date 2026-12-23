@@ -210,6 +210,19 @@ class Shows_the_token(Runner):
         return super().prepare(ask)
 
 
+class Shows_its_sign_in(Runner):
+    def describe(self, ask):
+        told = super().describe(ask)
+        if self.is_signed_in():
+            told["accounts"][0]["about"] = f"Signed in as {(self.data / 'sign-in').read_text()}."
+        return told
+
+
+class Starts_without_a_sign_in(Runner):
+    def is_signed_in(self):
+        return True
+
+
 class Shares_the_tools(Runner):
     def start(self, session, demands):
         super().start(session, demands)
