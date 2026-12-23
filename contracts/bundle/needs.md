@@ -1,78 +1,108 @@
-# Check your own needs against this
+# What would you need from Orchard?
 
-For somebody who wants to use Orchard with private tools and does not know this repository. An agent can fill it in too. The result is a list of gaps.
+**This page is complete in itself.** You can copy it into a file of your own or paste it to an agent. Nobody needs to know Orchard or open a link to fill it in.
 
-**What Orchard is.** A program on your own computer, with a page in the browser. You describe a task, approve its design, and an agent such as Claude Code or Codex works on it in a private copy of your repository. Orchard keeps the designs, questions, checks and evidence. It never lets an agent approve or accept anything.
+**What we want to learn:** which of your own tools and rules would not work with Orchard, before we build the part that connects them. The most useful answer is "I need this, and what you describe would not do it, because …".
 
-**What this is about.** You keep one private folder, a *bundle*, in a repository of your own. Orchard stays unchanged, and both are updated separately. **Today only the packs of a bundle count,** with `orchard serve --bundle <folder>`. The rest is a proposal.
+## If you are an agent that fills this in
 
-| Part | What it does | Example |
-|---|---|---|
-| Pack | Text for agents: skills, and workflows with phases of your own | "Look back at an incident": reconstruct, repair, update the runbook |
-| Kind | Describes a thing from your tools, so that Orchard can draw it | An incident with severity, start, timeline and stages |
-| Connector | A small program that reads a link and says how it stands. One right to read, another to act. | The state of an incident beside the task about it |
-| Extension | A small program that looks at a commit and reports | "This service has no runbook" |
-| Runner | Another way to start and follow agents | A shared service that runs agents for a team |
+- Fill in a copy, together with the person who gave you this. Suggest an answer from what you can see, such as their repositories and settings, and let them confirm it. Mark what nobody confirmed with "guess".
+- Ask them a few questions at a time, the [five questions](#1-five-questions-first) first. "Do not know" is a good answer.
+- Change no other file, sign in nowhere, and install or start nothing for this.
+- The filled copy stays with them. Only the [short answer](#3-what-to-send-back) at the end leaves, and only when they have read it.
 
-The formats are in the [contract](README.md) and the reasons in [decision 010](../../docs/decisions/010-private-extensions.md).
+## What Orchard is
 
-## How to fill it in
+A program on your own computer, with a page in the browser. It lets agents such as Claude Code or Codex work on your code, and keeps every decision with you.
 
-1. Copy this file into your private repository. **Fill it in there, never here.**
-2. For each row write how much you need it: must, nice or no. Add rows for what is missing.
-3. Under Gap write what would still not work. "None" is a useful answer.
-4. Answer the [five questions](#five-questions-that-could-change-the-formats) below the table.
-5. Bring back only the gaps and these answers, in general words: "a ticket system without `https`", not its name. This repository may become public.
+1. You describe a **task**, for example "Cards are refused after midnight". You approve a short text that says what is to be done, the **design**.
+2. The task goes through steps, the **phases**, for example: find the cause, repair it, let another agent review it. The list of steps is a **workflow**.
+3. In each phase an agent works in a private copy of your repository. If it has a question, it asks you on the page.
+4. You see what it changed and what it tested, and accept the result or send it back. No agent can approve or accept anything.
 
-## The table
+**Your own additions** go into one private folder, a **bundle**. It stays in a repository of your own, and Orchard itself stays unchanged. A bundle can hold five things:
 
-| # | Need | Which part covers it | Need it? | Gap |
+| Part | What it is | Example | Works |
+|---|---|---|---|
+| **Pack** | Text for agents: workflows with your own phases, and **skills**, which are instructions for one kind of work | "Look back at an incident" with three phases | **Today** |
+| **Kind** | A description of a thing from your tools: its fields and its stages. Orchard draws it on its page. | An incident with severity, start and state | Planned |
+| **Connector** | A small program of yours. It gets a link and says how the thing behind it stands. | The state of that incident, beside the task about it | Planned |
+| **Extension** | A small program of yours. It looks at a version of the code and reports. | "This service has no runbook" | Planned |
+| **Runner** | A program that starts the agents somewhere else than on your computer | A shared service that runs agents for a team | Planned |
+
+## 1. Five questions first
+
+These could change how the planned parts are built, and that is hard to do later. For each one: **yes, no or do not know,** one example in general words, and **could you begin without it?**
+
+| | Question | An example of a yes | Your answer |
+|---|---|---|---|
+| A | A connector signs in with one line of text, a token that a command on your computer prints. Does one of your tools need **something else**? | A certificate, a key that never leaves a device, two or three values together, a cookie from the browser | |
+| B | Orchard is planned to show a review or a deployment from your own tool beside a task. Does it have to **do more than show it**? | Comments from your review tool reach the agent. A phase waits until somebody approved a change request. A deployment goes on or back. | |
+| C | A connector gets a link and nothing else. Does one of your tools need **more than a link** to answer? | "Errors since this version went out" needs a time and a version. Or one address serves many tools, and only the part behind a `?` tells them apart. | |
+| D | A bundle can add things but set no rules. Do you need a **stricter rule** for everybody who uses it? | "What this tool shows never goes to somebody's personal AI account" | |
+| E | A bundle fits as a whole or is refused as a whole, and it cannot use parts of another one. Would that **stop a team**? | Some have an older Orchard than others. Two teams want to share one kind of incident. | |
+
+## 2. The table
+
+Write **must**, **nice** or **no** for each row. If you need it, say what would still be missing, or "nothing". Add rows for what is not there.
+
+| # | I want to … | With Orchard | Need it? | What would be missing? |
 |---|---|---|---|---|
-| 1 | See a ticket or document from our own tool beside a task | Kind and connector | | |
-| 2 | See how far something outside is, and what comes next | Stages of a kind | | |
-| 3 | Show numbers, tables, formatted text or a picture from our tool | Fields of a kind | | |
-| 4 | Show a live chart, a map or a small app of our own | Not covered. A picture, a table or a link instead. | | |
-| 5 | Sign in to our tools with a short-lived token | `token.read`: an installed command that prints one | | |
-| 6 | Sign in where somebody has to tap or use a security key each time | Partly. You sign in with your own command first, and the token command then prints without asking. | | |
-| 7 | Read a tool that has no `https` address, or only a name such as ABC-123 | Not covered. A link has to start with `https://`. | | |
-| 8 | Read whether a rollout is healthy from our own metrics | Connector for `metric`. Its fields are not written yet. | | |
-| 9 | Let Orchard move our own feature flag by an approved schedule | Connector with `set_exposure`. The call is not written yet. | | |
-| 10 | Change something else outside: close a ticket, write a comment, start a deployment | Not covered. You do it in the tool, through the link. | | |
-| 11 | Hear at once when something changes outside | Not covered. Orchard asks again from time to time. | | |
-| 12 | Start work by itself when something happens outside | Not covered on purpose. A person starts it, except for the cases in [decision 003](../../docs/decisions/003-dispatch.md#who-can-start-work-automatically). | | |
-| 13 | A way of working with phases of our own | Workflow in a pack. Works today. | | |
-| 14 | Give an agent the facts of a ticket | Planned: a phase names the kinds it uses, and you allow it once. Until then the facts go into the design by hand. | | |
-| 15 | Begin a step only when something outside reached a stage | Not covered for kinds of your own | | |
-| 16 | Skills that teach agents our own methods | Skill in a pack, one text file each. Works today. | | |
-| 17 | Skills with scripts or templates beside the text | Not covered. An agent gets only the text. | | |
-| 18 | Give agents our own tools while they work, such as an MCP server | Not covered by a bundle. It depends on the runner and your own setup of the agent tool. | | |
-| 19 | Check every change by a rule of our own | A check command in the project's settings works today. An extension in a bundle later. | | |
-| 20 | Start agents in our own service, with our own accounts or gateway | Runner. See its [contract](../runner/README.md). A bundle can list one, but Orchard cannot start it yet. | | |
-| 21 | Run everything on Linux | Being built, for all of Orchard | | |
-| 22 | Use one bundle in a whole team | Each person attaches a copy and allows it on their own computer | | |
-| 23 | Enforce a stricter rule for a whole team, such as "never this account" | Not covered. A bundle can set no rule at all. | | |
-| 24 | Know before an update whether both still fit | The check in the [contract](README.md#refused) | | |
-| 25 | | | | |
-| 26 | | | | |
+| | *Example: see a ticket beside a task* | *Planned* | *must* | *Our tickets have no `https` link, only a number* |
+| | **See things from our tools** | | | |
+| 1 | see a ticket or document from our own tool beside a task | Planned: kind and connector | | |
+| 2 | see how far it is and what comes next | Planned: the stages of a kind | | |
+| 3 | see numbers, tables, formatted text or a picture from it | Planned: the fields of a kind | | |
+| 4 | see a live chart, a map or a small app of our own | No. A picture, a table or a link instead. | | |
+| 5 | read a tool that has no `https` address, or things that have only a number such as ABC-123 | No. It has to be a link that starts with `https://`. | | |
+| 6 | see at once when something changes there | No. Orchard asks again every few minutes. | | |
+| | **Sign in to our tools** | | | |
+| 7 | use a token that is valid for a short time | Planned: Orchard runs a command that you allowed, and the command prints the token | | |
+| 8 | sign in where somebody has to tap or use a security key | Partly. You sign in yourself first. The command then has to work without asking. | | |
+| | **Change things in our tools** | | | |
+| 9 | let Orchard turn on a feature for more and more users, by a schedule that I approved | Planned: a connector for your feature flags | | |
+| 10 | stop that when our own numbers say that something is wrong | Planned: a connector for your metrics | | |
+| 11 | change something else: close a ticket, write a comment, start a deployment | No. You do it in the tool itself, one click away. | | |
+| | **Tell agents how we work** | | | |
+| 12 | have workflows with our own phases | Works today: a pack | | |
+| 13 | give agents instructions for our own methods | Works today: skills in a pack, one text file each | | |
+| 14 | give them scripts or templates together with these instructions | No. An agent gets only the text. A script can be in the repository it works on. | | |
+| 15 | give an agent the facts of a ticket | Planned. Today you copy them into the design. | | |
+| 16 | let an agent use our own tools while it works, for example through an MCP server | Not through a bundle. It depends on how you set up the agent's own program. | | |
+| | **Rules and order** | | | |
+| 17 | check every change by a rule of our own | Works today for a command that runs on the code without a network. Planned for more: an extension. | | |
+| 18 | begin a phase only when something outside is ready, such as an approval in another tool | No | | |
+| 19 | start work by itself when something happens outside | No, on purpose. A person starts it. The one exception is planned: comments on a pull request, if you allow it. | | |
+| 20 | set a rule for the whole team, such as "never this account" | No | | |
+| | **Where it runs** | | | |
+| 21 | run agents in our own service, or with accounts or a gateway of our own | Planned: a runner | | |
+| 22 | run everything on Linux | Its tests pass there. Nobody has worked with it there yet. | | |
+| 23 | use one bundle in a whole team | Works today. Each person attaches their own copy. | | |
+| 24 | know before an update whether our bundle still fits | Works today: a command says yes, or no with the reason | | |
 
-## Five questions that could change the formats
+**If the table did not remind you of everything:**
 
-A reviewer expects that many private setups need these. They are not solved, and would be costly to change later, so please answer them first. **Yes, no, or do not know,** and one example in general words.
+- Which three pages do you open most often while you work on a change? Would a small card with a few facts save you the visit?
+- Which of your tools give a token to a program on your computer, and which work only in a browser?
+- May text from these tools go to the company that runs the AI model? For which ones not?
+- Where do your agents run today, and who decides that?
+- What has to be recorded, and who has to be able to read it?
 
-| # | Question | An example of a yes | Yes or no | Your example |
-|---|---|---|---|---|
-| A | Does one of your tools need a sign-in that is **not one line of text**? | A certificate, a key that stays in a device, two or three values together, a cookie from the browser, or another token for each address | | |
-| B | Should a tool for reviews or deployments **take part in the work**, and not only be shown? | Comments of a review reach the agent. A phase waits until a change request is approved. A rollout goes on or back. | | |
-| C | Does a tool need **more than the link** to answer? | "Errors since this commit went out" needs the time and the commit. One address serves many tools, told apart only behind a `?`. | | |
-| D | Do you need a rule that is **stricter than Orchard's**, for everybody who uses the bundle? | "What this connector reads never goes to a personal account" | | |
-| E | Will people in one team have **different versions of Orchard**, or will one bundle need a part of another? | A new part for a few people stops the whole bundle for all others. Two teams use the same kind of incident. | | |
+## 3. What to send back
 
-For each yes, also say whether you could begin without it.
+**General words only.** Write "a ticket system without `https`", never the name of a tool, a team, a person, a customer or a company, and no addresses. What you send back may become public. If you are not sure that you may send something, leave it out.
 
-## Questions that help to find gaps
+Copy this and fill it in. Leave out every row that is "no" or misses nothing.
 
-- Which three pages do you open most often while you work on a task? Would a card with a few fields replace the visit?
-- Which of your tools give a token to a program that runs on your computer? Which only work in a browser?
-- May text from these tools go to the provider of the model? If not, for which ones?
-- Where does the agent run today, and who decides that?
-- What must be written down for an audit? Who has to read it?
+```text
+A  yes / no / do not know - example - could begin without it: yes / no
+B
+C
+D
+E
+
+Needed and not covered, the most important first:
+- (must or nice) what I want to do - why it would not work
+
+What I would try first if it worked:
+```
