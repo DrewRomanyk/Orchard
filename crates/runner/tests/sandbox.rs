@@ -36,15 +36,17 @@ fn shim_cache() -> std::path::PathBuf {
         .unwrap()
 }
 
+/// A changed entry would make the owner's own git start another program.
 #[cfg(target_os = "macos")]
 #[test]
-fn the_shim_cache_is_readable_but_not_writable() {
+fn apples_shims_work_without_the_owners_cache() {
     let room = Room::new();
     let cache = shim_cache();
-    assert!(room.sh(&format!("cat '{}' > /dev/null", cache.display())));
-    let before = fs::metadata(&cache).unwrap().len();
+    let before = fs::read(&cache).unwrap();
+    assert!(!room.sh(&format!("cat '{}'", cache.display())));
     assert!(!room.sh(&format!("printf '' >> '{}'", cache.display())));
-    assert_eq!(fs::metadata(&cache).unwrap().len(), before);
+    assert!(room.sh("/usr/bin/git --version && /usr/bin/cc --version"));
+    assert_eq!(fs::read(&cache).unwrap(), before);
 }
 
 /// A terminal like the one the owner types a sign-in code or a password into.
@@ -131,6 +133,17 @@ fn other_programs_get_no_notifications() {
         .status();
     assert!(sent.unwrap().success());
     assert!(waiting.wait().unwrap().success());
+}
+
+/// macOS's `mktemp` prefers the owner's temporary folder to `TMPDIR` as long as it can find it, and
+/// many projects' scripts call it.
+#[test]
+fn mktemp_uses_the_folder_of_the_room() {
+    let room = Room::new();
+    let own = "case \"$made\" in \"$TMPDIR\"/*) ;; *) exit 1 ;; esac";
+    for call in ["mktemp", "mktemp -d", "mktemp -t report"] {
+        assert!(room.sh(&format!("made=$({call}) && {own}")), "{call}");
+    }
 }
 
 /// A test may start Node with a `PATH` and nothing else, so `OPENSSL_CONF` does not reach it.
@@ -336,6 +349,65 @@ fn other_programs_are_out_of_reach() {
     }
 }
 
+/// It would write its files through the link, and compare a path that is not where it seems.
+#[test]
+fn no_sandbox_is_tried_with_a_link_to_the_private_folder() {
+    let room = Room::new();
+    let root = room.desk.root();
+    let real = root.join("elsewhere/private");
+    fs::create_dir_all(&real).unwrap();
+    symlink(&real, root.join("link")).unwrap();
+    symlink(root.join("elsewhere"), root.join("on-the-way")).unwrap();
+    for link in ["link", "on-the-way/private"] {
+        let tried = Sandbox::try_out(&root.join(link));
+        let why = tried.map(|_| ()).unwrap_err().to_string();
+        assert!(why.contains("leads elsewhere"), "{link}: {why}");
+    }
+    assert_eq!(fs::read_dir(&real).unwrap().count(), 0);
+    Sandbox::try_out(&real).unwrap();
+}
+
+/// As when somebody keeps them on another disk. Only the real folders are open to a check.
+#[test]
+fn rust_is_found_behind_a_link() {
+    let place = tempfile::tempdir().unwrap();
+    let place = place.path().canonicalize().unwrap();
+    for (folder, file) in [("cargo/registry", "package"), ("rustup", "toolchain")] {
+        fs::create_dir_all(place.join("disk").join(folder)).unwrap();
+        fs::write(place.join("disk").join(folder).join(file), "found").unwrap();
+    }
+    symlink(place.join("disk"), place.join("link")).unwrap();
+    let home = place.join("home");
+    fs::create_dir(&home).unwrap();
+    symlink(place.join("disk/cargo"), home.join(".cargo")).unwrap();
+    symlink(place.join("disk/rustup"), home.join(".rustup")).unwrap();
+    for by_variable in [true, false] {
+        // In a process of its own, because all tests here share their variables.
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.args(["reads_what_rust_needs", "--exact", "--ignored"]);
+        command.env_remove("CARGO_HOME").env_remove("RUSTUP_HOME");
+        if by_variable {
+            command.env("CARGO_HOME", place.join("link/cargo"));
+            command.env("RUSTUP_HOME", place.join("link/rustup"));
+        } else {
+            command.env("HOME", &home);
+        }
+        let output = command.output().unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && said.contains("1 passed"),
+            "{said}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "started by the test above"]
+fn reads_what_rust_needs() {
+    let room = Room::new();
+    assert!(room.sh("cat \"${CARGO_HOME:-$HOME/.cargo}/registry/package\" \"${RUSTUP_HOME:-$HOME/.rustup}/toolchain\""));
+}
+
 /// What is compared and closed would be the link, and not the folder behind it.
 #[test]
 fn a_link_in_place_of_a_folder_is_refused() {
@@ -350,8 +422,10 @@ fn a_link_in_place_of_a_folder_is_refused() {
             symlink(&folder, &link).unwrap();
             *folder = link;
         } else {
-            symlink(room.private(), &link).unwrap();
-            changed.sandbox = Sandbox::try_out(&link).unwrap();
+            // It was real when the sandbox was tried.
+            let moved = room.desk.root().join("moved");
+            fs::rename(room.private(), &moved).unwrap();
+            symlink(&moved, room.private()).unwrap();
         }
         let why = wrapped(&changed, "/bin/ls", &[]).unwrap_err().to_string();
         assert!(why.contains("leads elsewhere"), "{which}: {why}");

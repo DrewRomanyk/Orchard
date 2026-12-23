@@ -103,10 +103,11 @@ const PROFILE: &str = r#"(version 1)
 (allow process-info* signal (target same-sandbox))
 (allow sysctl-read)
 (allow system-socket (require-all (socket-domain AF_SYSTEM) (socket-protocol 2)))
-(allow mach-lookup
-  (global-name "com.apple.system.opendirectoryd.libinfo")
-  (global-name "com.apple.system.opendirectoryd.membership")
-  (global-name "com.apple.bsd.dirhelper"))
+(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))
+; Not opendirectoryd.membership and not com.apple.bsd.dirhelper. With either, macOS can name the
+; owner's temporary folder. mktemp prefers that one to TMPDIR and then fails, because it is closed.
+; Apple's shims for git and cc keep their cache in TMPDIR too, so the first direct start of one in
+; a check takes seconds.
 (allow file-read*)
 ; Files of people and of other programs. Not even their names or sizes.
 (deny file-read* (subpath (param "HOME")) (subpath "/Users") (subpath "/Volumes")
@@ -120,9 +121,6 @@ const PROFILE: &str = r#"(version 1)
 (allow file-ioctl file-write-data file-read* (literal "/dev/null") (literal "/dev/zero")
   (literal "/dev/random") (literal "/dev/urandom") (literal "/dev/dtracehelper")
   (regex #"^/dev/fd/"))
-; Apple's shims for git and cc look up the real tool here. Without it each start takes a second.
-; Never writable: a changed entry would make the owner's own git start another program.
-(allow file-read* (regex #"^/private/var/folders/[^/]+/[^/]+/T/xcrun_db$"))
 "#;
 
 const OWN_FOLDERS: &str = r#"(allow file-read* file-write*
