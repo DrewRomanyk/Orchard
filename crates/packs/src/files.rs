@@ -78,6 +78,38 @@ impl Folder {
         Ok(text)
     }
 
+    /// Every file with its place in here, in one order, as long as they are not too many or too
+    /// large. A link is refused. What Git keeps for itself is left out.
+    pub fn all(&self, most: usize, mut bytes: usize) -> Result<Vec<(PathBuf, Vec<u8>)>, Invalid> {
+        let mut files = vec![];
+        let mut folders = vec![(PathBuf::new(), self.root.clone())];
+        while let Some((inside, folder)) = folders.pop() {
+            let wrong =
+                |place: &Path, error: io::Error| invalid(&self.path.join(place), told(&error));
+            let names = open::names(&folder).map_err(|error| wrong(&inside, error))?;
+            for name in names.into_iter().filter(|name| name != ".git") {
+                let place = inside.join(&name);
+                if let Ok(next) = open::folder(&folder, &name) {
+                    folders.push((place, Arc::new(next)));
+                } else {
+                    let mut found = vec![];
+                    let file = open::file(&folder, &name).map_err(|error| wrong(&place, error))?;
+                    let read = file.take(bytes as u64 + 1).read_to_end(&mut found);
+                    read.map_err(|error| wrong(&place, error))?;
+                    let left = bytes.checked_sub(found.len());
+                    bytes =
+                        left.ok_or_else(|| self.invalid("", "holds too much to look through"))?;
+                    files.push((place, found));
+                }
+                if files.len() + folders.len() > most {
+                    return Err(self.invalid("", format!("holds more than {most} files")));
+                }
+            }
+        }
+        files.sort();
+        Ok(files)
+    }
+
     /// Refuse a file the caller would otherwise drop without a word. Hidden files are ignored.
     pub fn holds_only(&self, inside: &str, names: &[&str]) -> Result<(), Invalid> {
         let folder = self.reach(inside, open::folder)?;

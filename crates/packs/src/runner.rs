@@ -15,6 +15,9 @@ use crate::{
 };
 
 const FILE: &str = "runner.json";
+/// So many files and bytes a plugin may have. Orchard reads all of them before each start.
+const FILES: usize = 1000;
+const BYTES: usize = 10 * 1024 * 1024;
 
 /// A program that starts agents, as `contracts/runner` describes it. Loading one runs nothing.
 /// Unlike an extension it can need the owner's sign-ins, so the owner has to agree to it first.
@@ -84,6 +87,11 @@ impl RunnerPlugin {
     /// can write to the folder.
     pub fn command(&self) -> Result<Vec<OsString>, Invalid> {
         command(&self.folder, &self.command)
+    }
+
+    /// Everything in its folder, to tell whether that is still what somebody looked at.
+    pub fn files(&self) -> Result<Vec<(PathBuf, Vec<u8>)>, Invalid> {
+        self.folder.all(FILES, BYTES)
     }
 
     /// What the owner runs by hand to sign it in, if it has such a program.

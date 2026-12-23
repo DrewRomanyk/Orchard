@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use orchard_packs::visible;
 use orchard_runner::{
     contract::{
         Answer, Ask, Because, Bridge, FullPath, Id, Left, Limit, Look, Looked, Missing, NoAnswer,
@@ -17,9 +18,12 @@ use orchard_runner::{
     plain,
 };
 use orchard_store::{LogKind, PluginRun, Worker};
-use tokio::time::{Instant, sleep};
+use tokio::{
+    sync::watch,
+    time::{Instant, sleep},
+};
 
-use super::{Orchard, Reply, blocking, lock, places, runs::log_kind};
+use super::{Orchard, Reply, attached::NOT_AGREED, blocking, lock, places, runs::log_kind};
 use crate::types::{Problem, Refusal};
 
 /// How long one call may take.
@@ -44,11 +48,35 @@ impl Ask for Plugin {
 
 /// Each by the ID under which it is attached. The store has the same one with each run.
 #[derive(Default)]
-pub(super) struct Plugins(Mutex<HashMap<String, Arc<Strict<Plugin>>>>);
+pub(super) struct Plugins {
+    all: Mutex<HashMap<String, Arc<Strict<Plugin>>>>,
+    /// Runs that only end once the owner agreed to their plugin, each with its ID.
+    held: Mutex<HashSet<(String, Worker)>>,
+    /// The owner did something that a run can wait for.
+    news: watch::Sender<()>,
+}
 
 impl Plugins {
     pub(super) fn get(&self, id: &str) -> Option<Arc<Strict<Plugin>>> {
-        lock(&self.0).get(id).cloned()
+        lock(&self.all).get(id).cloned()
+    }
+
+    /// Whoever waits to close a run tries again now.
+    pub(super) fn look_again(&self) {
+        self.news.send_replace(());
+    }
+
+    pub(super) fn holds_agent(&self, id: &str) -> bool {
+        lock(&self.held).iter().any(|(plugin, _)| plugin == id)
+    }
+
+    /// Returns whether that is news.
+    fn holds(&self, id: &str, worker: &Worker, is_held: bool) -> bool {
+        let one = (id.to_owned(), worker.clone());
+        match is_held {
+            true => lock(&self.held).insert(one),
+            false => lock(&self.held).remove(&one),
+        }
     }
 }
 
@@ -64,6 +92,7 @@ impl Drop for GivesUp {
 /// Why nobody may take the place of a run yet.
 enum NotYet {
     NotAttached,
+    NotAgreed,
     Silent(NoAnswer),
     Left(Left),
     /// It said that nothing is left, and then that the agent works.
@@ -75,6 +104,7 @@ impl NotYet {
     fn kind(&self) -> &'static str {
         match self {
             Self::NotAttached => "not attached",
+            Self::NotAgreed => "not agreed",
             Self::Silent(_) => "silent",
             Self::TakenBack => "taken back",
             Self::Left(Left::Nothing) => "nothing",
@@ -95,6 +125,13 @@ impl NotYet {
                     "Only the plugin {plugin} can say whether something of this agent still \
                      runs, and it is not attached. No other worker starts here until it says \
                      that nothing does."
+                );
+            }
+            Self::NotAgreed => {
+                return format!(
+                    "The plugin {plugin} has changed, so it waits for your agreement on the \
+                     Accounts page. Before that Orchard does not run it and cannot stop this \
+                     agent, which may still be working. No other worker starts here meanwhile."
                 );
             }
             Self::Silent(fault) => (
@@ -138,7 +175,7 @@ impl NotYet {
 }
 
 fn its_words(why: &str) -> String {
-    format!("It says: {}", said(why))
+    format!("It says: {}", super::sentence(&said(why)))
 }
 
 /// Tells each kind of reason once, and one from before again if it stays. So the last reason in
@@ -189,19 +226,23 @@ impl Tail {
 pub(super) fn fault_in_words(fault: &NoAnswer) -> String {
     match fault {
         NoAnswer::TimeUp => "It took too long.".into(),
-        NoAnswer::Died(why) => said(why),
-        NoAnswer::Unreadable(why) => format!("Orchard cannot read its answer. {}", said(why)),
+        NoAnswer::Died(why) => super::sentence(&said(why)),
+        NoAnswer::Unreadable(why) => format!(
+            "Orchard cannot read its answer. {}",
+            super::sentence(&said(why))
+        ),
         NoAnswer::Contradiction(why) => {
-            format!("It said something that does not fit: {}", said(why))
+            let why = super::sentence(&said(why));
+            format!("It said something that does not fit: {why}")
         }
     }
 }
 
-/// In one line, so that no part of it looks like Orchard's own words.
-fn said(why: &str) -> String {
-    let why = plain(why.as_bytes(), 1000);
-    let words: Vec<_> = why.split_whitespace().collect();
-    super::sentence(&words.join(" "))
+/// What a plugin says, in one line and with everything spelled out that would stay unseen. So no
+/// part of it looks like Orchard's own words.
+pub(super) fn said(text: &str) -> String {
+    let words: Vec<_> = text.split_whitespace().collect();
+    plain(visible(&words.join(" ")).as_bytes(), 1000)
 }
 
 fn own<T: TryFrom<String, Error: Display>>(text: impl Into<String>) -> Reply<T> {
@@ -217,7 +258,7 @@ impl Orchard {
         start: impl Fn() -> Result<Bridge, String> + Send + Sync + 'static,
     ) {
         let plugin = Arc::new(Strict::new(Plugin(Box::new(start))));
-        lock(&self.plugins.0).insert(id.into(), plugin);
+        lock(&self.plugins.all).insert(id.into(), plugin);
     }
 
     /// Closes a run until the plugin says that nothing of it is left, and then fetches its last
@@ -239,6 +280,7 @@ impl Orchard {
         let mut reasons = Reasons::default();
         let mut pause = FIRST_PAUSE;
         let mut closing = self.closing.subscribe();
+        let mut news = self.plugins.news.subscribe();
         loop {
             let mut left = match self.plugins.get(&run.plugin) {
                 None => NotYet::NotAttached,
@@ -247,10 +289,15 @@ impl Orchard {
                     let stop = move |limit: &Limit| plugin.stop(&ask, limit);
                     match self.call(STOP, stop).await? {
                         Ok(left) => NotYet::Left(left),
+                        Err(NoAnswer::Died(why)) if why == NOT_AGREED => NotYet::NotAgreed,
                         Err(fault) => NotYet::Silent(fault),
                     }
                 }
             };
+            let is_held = run.let_go && matches!(left, NotYet::NotAgreed);
+            if self.plugins.holds(&run.plugin, worker, is_held) {
+                self.everything_changed();
+            }
             let nothing = matches!(left, NotYet::Left(Left::Nothing));
             if nothing
                 && run.let_go
@@ -272,6 +319,7 @@ impl Orchard {
             }
             tokio::select! {
                 () = sleep(pause) => {}
+                _ = news.changed() => continue,
                 _ = closing.wait_for(|closing| *closing) => return Err(closed()),
             }
             pause = (pause * 2).min(LONGEST_PAUSE);

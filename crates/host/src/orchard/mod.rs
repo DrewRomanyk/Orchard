@@ -93,7 +93,7 @@ pub struct Parts {
     tools: Tools,
     programs: programs::Programs,
     plugins: plugins::Plugins,
-    attached: Vec<attached::Attached>,
+    attached: Vec<Arc<attached::Attached>>,
     refused_plugins: Vec<orchard_packs::Invalid>,
     confirmed: Mutex<Vec<PluginAccount>>,
     /// One change of the owner at a time, so what the Host compared still holds when the store
@@ -230,7 +230,8 @@ impl Orchard {
             closing: watch::Sender::new(false),
         }));
         for one in &orchard.attached {
-            orchard.attach(&one.id, one.starts(&orchard.options.path));
+            let started = one.clone();
+            orchard.attach(&one.id, move || started.start());
         }
         orchard.read_confirmed().await?;
         Ok(orchard)

@@ -155,21 +155,23 @@ CREATE TABLE IF NOT EXISTS plugin_runs (
     FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation)
 ) STRICT;
 
--- A program that starts agents, as the owner attached it. The ID belongs to the folder, so another
--- plugin with the same name never gets the sign-in that is kept under it. `agreed` stands for what
--- the owner saw that it runs and gets. It is never started with anything else.
+-- A program that starts agents, as the owner attached it. The ID belongs to the folder and the name
+-- together, so another plugin never gets the sign-in that is kept under it. `agreed` is what the
+-- owner saw that it is, runs and gets, as JSON. It is never started as anything else.
 CREATE TABLE IF NOT EXISTS plugins (
     space TEXT NOT NULL,
     id TEXT NOT NULL CHECK (id <> ''),
     folder TEXT NOT NULL CHECK (folder <> ''),
+    name TEXT NOT NULL,
     agreed TEXT,
     agreed_at TEXT CHECK ((agreed IS NULL) = (agreed_at IS NULL)),
     PRIMARY KEY (space, id),
-    UNIQUE (space, folder)
+    UNIQUE (space, folder, name)
 ) STRICT;
 
 -- What the owner confirmed. `theirs` is the plugin's own ID for who is signed in, who pays and
--- where the data goes. If one of these changes it is another account.
+-- where the data goes. If one of these changes it is another account. `shown` is all that the plugin
+-- said about it then, as JSON, so that a change is noticed.
 CREATE TABLE IF NOT EXISTS plugin_accounts (
     space TEXT NOT NULL,
     account TEXT NOT NULL,
@@ -177,6 +179,7 @@ CREATE TABLE IF NOT EXISTS plugin_accounts (
     theirs TEXT NOT NULL CHECK (theirs <> ''),
     pays TEXT NOT NULL,
     reach TEXT NOT NULL,
+    shown TEXT NOT NULL,
     confirmed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     PRIMARY KEY (space, account),
     UNIQUE (space, plugin, theirs),

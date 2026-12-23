@@ -32,7 +32,7 @@ pub struct PluginRun {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KnownPlugin {
     pub id: String,
-    /// Stands for what the owner agreed that it runs and gets.
+    /// What the owner agreed that it is, runs and gets. The Host reads it.
     pub agreed: Option<String>,
     pub agreed_at: Option<String>,
 }
@@ -48,6 +48,8 @@ pub struct Offered<'a> {
     pub kind: AccountKind,
     pub pays: &'a str,
     pub reach: &'a str,
+    /// All that the plugin says about it. The Host reads it.
+    pub shown: &'a str,
 }
 
 /// An account of a plugin that the owner confirmed.
@@ -59,19 +61,23 @@ pub struct PluginAccount {
     pub theirs: String,
     pub pays: String,
     pub reach: String,
+    pub shown: String,
     pub confirmed_at: String,
 }
 
 impl Store {
-    /// The plugin in `folder`. Its ID is made up from `name` the first time and stays.
+    /// The plugin called `name` in `folder`. Another name there is another plugin. Its ID is made up
+    /// from `name` the first time and stays.
     pub async fn know_plugin(&self, space: &str, name: &str, folder: &str) -> Result<KnownPlugin> {
         let mut tx = self.write().await?;
-        let known: Option<(String, Option<String>, Option<String>)> =
-            sqlx::query_as("SELECT id,agreed,agreed_at FROM plugins WHERE space=? AND folder=?")
-                .bind(space)
-                .bind(folder)
-                .fetch_optional(&mut *tx)
-                .await?;
+        let known: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT id,agreed,agreed_at FROM plugins WHERE space=? AND folder=? AND name=?",
+        )
+        .bind(space)
+        .bind(folder)
+        .bind(name)
+        .fetch_optional(&mut *tx)
+        .await?;
         if let Some((id, agreed, agreed_at)) = known {
             return Ok(KnownPlugin {
                 id,
@@ -84,10 +90,11 @@ impl Store {
             .fetch_all(&mut *tx)
             .await?;
         let id = free(name, |id| ids.iter().any(|taken| taken == id));
-        sqlx::query("INSERT INTO plugins(space,id,folder) VALUES (?,?,?)")
+        sqlx::query("INSERT INTO plugins(space,id,folder,name) VALUES (?,?,?,?)")
             .bind(space)
             .bind(&id)
             .bind(folder)
+            .bind(name)
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
@@ -129,7 +136,8 @@ impl Store {
     }
 
     /// The owner confirmed exactly this. Returns Orchard's ID of the account. It never starts by
-    /// itself and has no budget at first.
+    /// itself and has no budget at first. If the plugin says something else about it since, they
+    /// can confirm it again, and the ID stays.
     pub async fn confirm_account(
         &self,
         tap: Tap<'_>,
@@ -142,42 +150,56 @@ impl Store {
             kind,
             pays,
             reach,
+            shown,
         } = offered;
         let kind = kind_name(kind);
-        let what = json(&("confirm", plugin, theirs, name, kind, pays, reach));
+        let what = json(&("confirm", plugin, theirs, name, kind, pays, reach, shown));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
-        let known: Option<String> = sqlx::query_scalar(
-            "SELECT account FROM plugin_accounts WHERE space=? AND plugin=? AND theirs=?",
+        let known: Option<(String, String)> = sqlx::query_as(
+            "SELECT account,shown FROM plugin_accounts WHERE space=? AND plugin=? AND theirs=?",
         )
         .bind(tap.space)
         .bind(plugin)
         .bind(theirs)
         .fetch_optional(&mut *tx)
         .await?;
-        if known.is_some() {
+        if known.as_ref().is_some_and(|(_, before)| before == shown) {
             return Ok(Refusal::Outdated.into());
         }
-        let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM accounts WHERE space=?")
-            .bind(tap.space)
-            .fetch_all(&mut *tx)
-            .await?;
-        // So it never takes the ID of a tool that Orchard starts itself.
-        let id = free(&format!("plugin-{plugin}"), |id| {
-            ids.iter().any(|taken| taken == id)
+        let others: Vec<(String, String)> =
+            sqlx::query_as("SELECT id,name FROM accounts WHERE space=?")
+                .bind(tap.space)
+                .fetch_all(&mut *tx)
+                .await?;
+        let id = known.map(|(id, _)| id).unwrap_or_else(|| {
+            // So it never takes the ID of a tool that Orchard starts itself.
+            free(&format!("plugin-{plugin}"), |id| {
+                others.iter().any(|(taken, _)| taken == id)
+            })
         });
-        sqlx::query("INSERT INTO accounts(space,id,name,kind,balanced) VALUES (?,?,?,?,0)")
-            .bind(tap.space)
-            .bind(&id)
-            .bind(name)
-            .bind(kind)
-            .execute(&mut *tx)
-            .await?;
+        // Two sign-ins of one product can have one name, and the owner has to tell them apart.
+        let name = free(name, |name| {
+            let mut others = others.iter();
+            others.any(|(other, taken)| *other != id && taken == name)
+        });
         sqlx::query(
-            "INSERT INTO plugin_accounts(space,account,plugin,theirs,pays,reach)
-            VALUES (?,?,?,?,?,?)",
+            "INSERT INTO accounts(space,id,name,kind,balanced) VALUES (?,?,?,?,0)
+            ON CONFLICT(space,id) DO UPDATE SET name=excluded.name, kind=excluded.kind",
+        )
+        .bind(tap.space)
+        .bind(&id)
+        .bind(name)
+        .bind(kind)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO plugin_accounts(space,account,plugin,theirs,pays,reach,shown)
+            VALUES (?,?,?,?,?,?,?)
+            ON CONFLICT(space,account) DO UPDATE SET pays=excluded.pays, reach=excluded.reach,
+                shown=excluded.shown, confirmed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",
         )
         .bind(tap.space)
         .bind(&id)
@@ -185,6 +207,7 @@ impl Store {
         .bind(theirs)
         .bind(pays)
         .bind(reach)
+        .bind(shown)
         .execute(&mut *tx)
         .await?;
         tap.record(&mut tx, &what, &id, None).await?;
@@ -194,26 +217,25 @@ impl Store {
 
     /// Every account of a plugin that the owner confirmed.
     pub async fn plugin_accounts(&self, space: &str) -> Result<Vec<PluginAccount>> {
-        type Row = (String, String, String, String, String, String);
+        type Row = (String, String, String, String, String, String, String);
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT account,plugin,theirs,pays,reach,confirmed_at FROM plugin_accounts
+            "SELECT account,plugin,theirs,pays,reach,shown,confirmed_at FROM plugin_accounts
             WHERE space=? ORDER BY account",
         )
         .bind(space)
         .fetch_all(&self.0)
         .await?;
-        let accounts =
-            rows.into_iter()
-                .map(
-                    |(account, plugin, theirs, pays, reach, confirmed_at)| PluginAccount {
-                        account,
-                        plugin,
-                        theirs,
-                        pays,
-                        reach,
-                        confirmed_at,
-                    },
-                );
+        let accounts = rows.into_iter().map(
+            |(account, plugin, theirs, pays, reach, shown, confirmed_at)| PluginAccount {
+                account,
+                plugin,
+                theirs,
+                pays,
+                reach,
+                shown,
+                confirmed_at,
+            },
+        );
         Ok(accounts.collect())
     }
 

@@ -701,14 +701,16 @@ sent! {
     }
 
     /// A program that starts agents, which the owner attached when they started Orchard. It runs only
-    /// after the owner saw its `command` and `environment` and agreed. If one of these changes, they
-    /// are asked again.
+    /// after the owner saw all of this and agreed. If its version, a file in its folder, the command
+    /// or the environment changes, it stops and they are asked again.
     struct Plugin {
         id: Id,
         name: String,
         version: String,
         /// Its own words, like every `about` below.
         description: String,
+        /// Show this before the owner agrees, and not as a small note.
+        reach: String,
         /// Absolute real path.
         folder: String,
         /// Where it keeps its sign-in. An update leaves this alone.
@@ -717,8 +719,13 @@ sent! {
         command: String,
         /// The names of the owner's variables that it gets. It inherits nothing else.
         environment: Vec<String>,
-        /// Stands for these two. `AgreeToPlugin` sends it back.
+        /// Stands for all of it. `AgreeToPlugin` sends it back.
         needs: String,
+        /// What is different from what the owner agreed to before, one sentence each.
+        changed: Vec<String>,
+        /// Only it can end an agent that may still be working, and it does not run before the owner
+        /// agrees. Show it under "Needs you".
+        holds_agent: bool,
         accounts: Vec<PluginAccount>,
         ;
         agreed_at: String,
@@ -742,7 +749,7 @@ sent! {
         about: String,
         /// What else to know before confirming it, in Orchard's words.
         notes: Vec<String>,
-        /// Stands for all of the above. `ConfirmAccount` sends it back.
+        /// Stands for all of the above but the versions. `ConfirmAccount` sends it back.
         shown: String,
         ;
         /// The version of the tool that is the agent.
@@ -752,6 +759,8 @@ sent! {
         /// Set once it is confirmed: its ID among all accounts.
         account: Id,
         confirmed_at: String,
+        /// What is different from what the owner confirmed. They can confirm it again.
+        changed: String,
     }
 
     struct BundlePart { part: PartKind, name: String, description: String, }
