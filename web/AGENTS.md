@@ -1,6 +1,6 @@
 # Web client
 
-The page people use. It shows what the Host says and asks the Host to change things. It has no authority and keeps nothing after the session ends.
+The page people use. It shows what the Host says and asks the Host to change things. It has no authority. After the session ends it keeps only how the owner wants it to look.
 
 ## Nested Context
 
@@ -28,11 +28,12 @@ Run these in `web`, each after `mise exec --`.
 - Put a `Place` beside anything that can be refused. The refusal appears there and takes the focus.
 - Draw every text Orchard did not write with `Inert`, or `Doc` for a design. Use `plain` where only a string fits. Never set HTML, and never turn such text into a link. Frame a worker's or the Lead's words with `Said`, or `Quote` inside a sentence. They are never a card's title.
 - Ask for changes by one exact commit or set-aside ref, and check that the answer names the same one.
+- What the owner chose for the look is in [`settings.ts`](src/ui/settings.ts), the only place that keeps anything in the browser. The Host has no place for it yet. Write a time with `When` or `useClock`, so 12 or 24 hours counts everywhere; a unit test looks for other ways.
 - Words for states live in [`words.ts`](src/ui/words.ts). People do not know "generation" or "publication". Say worker, approval and revision.
 - The Host serves the page with a strict content policy. No inline styles or scripts, no `style` props, and nothing from another address.
 - [`routes.tsx`](src/routes.tsx) lists every address and what it opens. An address is a promise, so never take one away; `routes.spec.ts` opens them all. They live after the `#`, because the Host serves one page. What is chosen or open inside a page stands in its query, so Back and a bookmark find it. [`route.ts`](src/ui/route.ts) is our own small router: it reads the address, takes out a one-time code, and brings the owner back to the row they left. Write a link as `href([...])`, change the page with `go`, and never call `history.pushState` elsewhere. We tried TanStack Router and took it out: its history, scrolling and hash addresses needed as much code of ours beside it.
 - New parts of the page use [`components`](src/components), copied from shadcn/ui on Base UI and fitted to Orchard. Add one only when something uses it, and show it with all its states in [`components/main.tsx`](components/main.tsx). A build never contains that page. Leave out `lucide-react`, `cmdk` and `tw-animate-css`, which shadcn/ui would add: we have our own icons, `CommandDialog` and transitions.
-- Colors, type, corners and shadows come from [`theme.css`](src/theme.css), and nothing else exists as a class. Green is Orchard and what one can do, amber only means that something needs the owner, blue is being worked on. Each color holds its light and its dark value, so no component needs `dark:`. `data-scheme` on `<html>` chooses one. `touch:` is for fingers and small screens.
+- Colors, type, corners and shadows come from [`theme.css`](src/theme.css), and nothing else exists as a class. Green is Orchard and what one can do, amber only means that something needs the owner, blue is being worked on. Each color holds its light and its dark value, so no component needs `dark:`. `data-scheme` on `<html>` chooses one. `data-theme` chooses a theme, which has its own list of surfaces, lines and what one can do. Colors that mean something are the same in each, and `theme.test.ts` compares every contrast with Orchard's own. `touch:` is for fingers and small screens.
 - [`styles.css`](src/styles.css) is the look of the present screens. It lies in a layer below the classes of the components, so both can stand on one page. Delete its rules together with the screens they are for.
 - [`mock`](mock) runs in a server, never in the page. [`fixtures`](src/api/fixtures) are sample answers that only tests and the type check read. Name each after its type, such as `task-stopped.json`. The Host's contract test writes the ones in `fixtures/host`; never edit those.
 - Packages need a permissive license. A test checks every package that is installed. This is why Vite stays on 7 (Vite 8 brings in `lightningcss`, MPL-2.0), why [`tailwind.ts`](scripts/tailwind.ts) stands in for Tailwind's own plugin, which brings it in too, and why the accessibility check in [`orchard.ts`](tests/browser/orchard.ts) is our own.

@@ -1,0 +1,27 @@
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { test } from "node:test";
+import { known } from "../../src/ui/settings.ts";
+import { clock } from "../../src/ui/words.ts";
+
+test("only a choice that is known is taken from what the browser kept", () => {
+  assert.deepEqual(known('{"scheme":"dark","theme":"lake","hours":12,"more":1}'), { scheme: "dark", theme: "lake", hours: 12 });
+  for (const odd of [null, "", "null", "[]", '"dark"', '{"scheme":"system","theme":"sea","hours":"24"}', "{"]) assert.deepEqual(known(odd), {}, String(odd));
+});
+
+test("a time is written in 12 or 24 hours, also around midnight and noon", () => {
+  const at = (h: number) => new Date(2026, 6, 25, h, 5);
+  const write = (hours: 12 | 24) => [0, 9, 12, 23].map((h) => clock(at(h), hours, at(1)).replace(/\s/g, " ").toLowerCase());
+  assert.deepEqual(write(24), ["00:05", "09:05", "12:05", "23:05"]);
+  assert.deepEqual(write(12), ["12:05 am", "9:05 am", "12:05 pm", "11:05 pm"]);
+  assert.match(clock(at(23), 24, new Date(2026, 6, 26)), /25.*, 23:05$/);
+});
+
+test("no other place writes a time by itself or keeps something in the browser", () => {
+  const src = new URL("../../src/", import.meta.url);
+  const using = (what: RegExp) => readdirSync(src, { recursive: true, encoding: "utf8" })
+    .filter((file) => /\.tsx?$/.test(file) && what.test(readFileSync(new URL(file, src), "utf8"))).sort();
+  assert.deepEqual(using(/toLocale(Time|Date)?String|Intl\.|getHours/), ["ui/words.ts"]);
+  assert.deepEqual(using(/\bclock\(.*|import .*\bclock\b/).filter((file) => /import .*\bclock\b/.test(readFileSync(new URL(file, src), "utf8"))), ["screens/Settings.tsx", "ui/settings.ts"]);
+  assert.deepEqual(using(/localStorage|sessionStorage|indexedDB/), ["ui/settings.ts"]);
+});

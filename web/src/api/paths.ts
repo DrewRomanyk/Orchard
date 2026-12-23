@@ -22,6 +22,7 @@ export const read = {
   accounts: "/api/accounts" as Read<Account[]>,
   packs: "/api/packs" as Read<Pack[]>,
   tasks: (id: Id) => `${project(id)}/tasks` as Read<TaskSummary[]>,
+  allTasks: "/api/tasks" as Read<TaskSummary[]>,
   task: (id: Id) => task(id) as Read<Task>,
   initiatives: "/api/initiatives" as Read<InitiativeSummary[]>,
   initiative: (id: Id) => `/api/initiatives/${segment(id)}` as Read<Initiative>,

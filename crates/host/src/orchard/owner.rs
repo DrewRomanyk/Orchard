@@ -339,6 +339,11 @@ impl OwnerDesk for Orchard {
         Ok(tasks.iter().map(show::summary).collect())
     }
 
+    async fn tasks(&self) -> Reply<Vec<TaskSummary>> {
+        let tasks = self.store.task_lines(SPACE, None).await?;
+        Ok(tasks.iter().map(show::summary).collect())
+    }
+
     async fn task(&self, task: &str) -> Reply<Task> {
         self.full_task(task).await
     }

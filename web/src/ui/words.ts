@@ -108,10 +108,16 @@ export function list(items: string[]): string {
 
 export const count = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
-export function clock(at: string | Date, now = new Date()): string {
+/** How this browser's language writes the time. */
+export const usualHours = (): 12 | 24 =>
+  (new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hourCycle?.startsWith("h1") ? 12 : 24);
+
+/** A component takes `useClock` instead, which knows what the owner chose. */
+export function clock(at: string | Date, hours: 12 | 24 = usualHours(), now = new Date()): string {
   const date = new Date(at);
   if (Number.isNaN(date.getTime())) return "at an unknown time";
-  const time = date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const time = date.toLocaleTimeString(undefined, hours === 12
+    ? { hour: "numeric", minute: "2-digit", hourCycle: "h12" } : { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   if (date.toDateString() === now.toDateString()) return time;
   const day = date.toLocaleDateString(undefined, { day: "numeric", month: "short" });
   return `${day}, ${time}`;

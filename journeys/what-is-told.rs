@@ -1670,7 +1670,9 @@ fn a_waiting_task_says_what_for_in_every_place() {
 
     let says = "Implement waits until “Open older data” is accepted.";
     let line = |id: &str| {
-        let tasks = orchard.get(&format!("/api/projects/{project}/tasks"));
+        let tasks = orchard.get("/api/tasks");
+        let own = orchard.get(&format!("/api/projects/{project}/tasks"));
+        assert_eq!(tasks, own, "there is only this project");
         let mut tasks = tasks.as_array().unwrap().iter();
         tasks.find(|task| task["id"] == *id).unwrap().clone()
     };

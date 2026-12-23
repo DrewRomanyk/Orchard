@@ -25,6 +25,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/repository?folder=x          Repository  To look at before connecting that folder
  * GET    /api/projects/:id/tasks           TaskSummary[]
  * POST   /api/projects/:id/tasks NewTask → Task
+ * GET    /api/tasks                        TaskSummary[]   Those of every project
  * GET    /api/tasks/:id                    Task
  * GET    /api/initiatives                  InitiativeSummary[], oldest first
  * GET    /api/initiatives/:id              Initiative  Also what completing it now would mean

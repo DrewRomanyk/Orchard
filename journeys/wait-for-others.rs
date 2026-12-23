@@ -61,7 +61,13 @@ async fn a_step_starts_only_once_all_it_waits_for_is_there() -> Result<()> {
     let handed = done(desk.start(&update, 0).await?);
 
     // Nothing stops a worker, but it cannot be continued.
+    let ahead = async || -> Result<bool> {
+        let view = desk.store.task("home", &update).await?.unwrap();
+        Ok(view.phases[0].went_ahead)
+    };
+    assert!(!ahead().await?);
     done(desk.say(&older, Point::Merged, false).await?.unwrap());
+    assert!(ahead().await?);
     assert_eq!(desk.phases(&update).await?[0].1, Status::Working);
     desk.store.fence(&handed.worker).await?;
     desk.store.confirm_stopped(&handed.worker).await?;
