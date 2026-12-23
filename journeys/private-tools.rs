@@ -55,7 +55,7 @@ fn work_that_began_with_a_private_workflow_goes_on_without_it() {
     let bundle = attach(&place);
     let read = "call get_brief {}\ncall save_progress {\"note\": \"Read\"}\n\
                 call finish_phase {\"summary\": \"The certificate ran out.\", \"gaps\": []}\nfinish\n";
-    place.script("default", read);
+    place.script("default", "hang\n");
     let host = Orchard::start(&place);
 
     // The page can show what counts, and that the rest does nothing yet.
@@ -99,13 +99,23 @@ fn work_that_began_with_a_private_workflow_goes_on_without_it() {
     assert_eq!(phases(&host.task(&task)), before);
 
     // The workers still get the private skill, and the next phase what the first one found.
-    host.start_phase(&task, FIRST);
-    let done = host.until_status(&task, FIRST, "result");
-    let told = host.log_text(phase(&done, FIRST));
-    assert!(told.contains("Mark what you concluded"), "{told}");
+    let view = host.start_phase(&task, FIRST);
+    let tool = |name, given| call(&place, phase(&view, FIRST), name, &given).unwrap();
+    let brief = tool("get_brief", json!({}));
     // Orchard's own words come first, and each skill says whose it is.
-    let from = |pack: &str| told.find(&format!("\"pack\": \"{pack}\"")).expect(&told);
-    assert!(from("orchard") < from("example-tools-incidents"), "{told}");
+    let [own, private] = &brief["skills"].as_array().unwrap()[..] else {
+        panic!("two skills: {brief}");
+    };
+    let from = |skill: &Value| (skill["pack"].clone(), skill["name"].clone());
+    assert_eq!(from(own), (json!("orchard"), json!("work-on-orchard")));
+    let whose = (json!("example-tools-incidents"), json!("write-timeline"));
+    assert_eq!(from(private), whose);
+    assert!(text(&private["text"]).contains("Mark what you concluded"));
+    tool("save_progress", json!({ "note": "Read" }));
+    let found = json!({ "summary": "The certificate ran out.", "gaps": [] });
+    tool("finish_phase", found);
+    host.until_status(&task, FIRST, "result");
+    place.script("default", read);
     host.accept(&task, FIRST, false);
     host.start_phase(&task, SECOND);
     let done = host.until_status(&task, SECOND, "result");

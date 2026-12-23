@@ -6,8 +6,6 @@ mod taps;
 
 use std::{
     fs,
-    io::{Read, Write},
-    net::TcpStream,
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -804,38 +802,6 @@ hang
         told,
         [format!("{passed}\n\nThe end of its output:\nFixed\n")]
     );
-}
-
-/// Calls a tool as the agent of a phase's newest worker would. The agent itself hangs.
-fn call(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<Value, String> {
-    let (id, generation) = (text(&phase["id"]), &phase["run"]["generation"]);
-    let run = format!("private/runs/{id}-{generation}/secret/token");
-    let path = place.data().join(run);
-    let began = Instant::now();
-    while !path.is_file() {
-        assert!(began.elapsed().as_secs() < 20, "no run");
-        sleep(Duration::from_millis(30));
-    }
-    let run = orchard_host::RunFile::read(&path).unwrap();
-    let (host, token, body) = (run.host, &run.token, given.to_string());
-    let request = format!(
-        "POST /worker/tools/{tool} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n\
-         X-Orchard-Call: {}\r\nX-Orchard-Nonce: 0123456789abcdef\r\n\
-         Content-Type: application/json\r\nConnection: close\r\n\
-         Content-Length: {}\r\n\r\n{body}",
-        new_id(),
-        body.len()
-    );
-    let mut stream = TcpStream::connect(host).unwrap();
-    stream.write_all(request.as_bytes()).unwrap();
-    let mut answer = String::new();
-    stream.read_to_string(&mut answer).unwrap();
-    let (_, answer) = answer.split_once("\r\n\r\n").unwrap();
-    let answer: Value = serde_json::from_str(answer).unwrap();
-    match answer["text"].as_str() {
-        Some(told) => Ok(serde_json::from_str(told.rsplit_once("\n\n").unwrap().0).unwrap()),
-        None => Err(text(&answer["message"]).into()),
-    }
 }
 
 /// The second reviewer must not read the first review. Whoever resolves the two has to know who
