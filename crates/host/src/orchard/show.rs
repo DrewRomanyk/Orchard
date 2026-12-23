@@ -194,7 +194,7 @@ fn phase(
                 commit: commit.clone(),
                 attempt: check.attempt,
                 started_at: (around.running.as_ref())
-                    .filter(|now| now.is(commit, &check.name, check.attempt))
+                    .filter(|now| check.counts && now.is(commit, &check.name, check.attempt))
                     .map(|now| now.since.clone()),
                 output: some(&check.output),
             })

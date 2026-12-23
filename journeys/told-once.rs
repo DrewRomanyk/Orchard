@@ -667,6 +667,12 @@ async fn an_account_is_at_its_limit_until_time_or_a_later_run_says_otherwise() -
         "{}",
         guess.until
     );
+    // No tool means a year with five digits, and the accounts have to stay readable.
+    set("UPDATE runs SET limited_until=253402300800 WHERE limited_until=0").await?;
+    assert_eq!(limit().await?.unwrap(), guess);
+    set("UPDATE runs SET limited_until=9223372036854775807 WHERE limited_until>0").await?;
+    assert_eq!(limit().await?.unwrap(), guess);
+    set("UPDATE runs SET limited_until=0 WHERE limited_until>0").await?;
     set("UPDATE runs SET ended_at='2020-01-01T00:00:00.000Z' WHERE limited_until=0").await?;
     assert_eq!(limit().await?, None);
     Ok(())

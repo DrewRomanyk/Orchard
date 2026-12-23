@@ -105,6 +105,56 @@ fn states(task: &Value) -> Vec<(&str, &str)> {
     states.collect()
 }
 
+/// Neither changed anything yet, so both are on the commit where they began.
+#[test]
+fn a_task_never_shows_or_stops_the_check_of_another_one() {
+    let settings = Settings::new(&json!([check("Door", "true")]));
+    let host = &settings.orchard;
+    let nothing = "call finish_phase {\"summary\": \"As it was\", \"gaps\": []}\nfinish\n";
+    settings.place.script("implement", nothing);
+    let project = settings.path.rsplit('/').next().unwrap();
+    let first = host.add_task(project, "First");
+    host.start_phase(&first, BUILD);
+    host.until_status(&first, BUILD, "result");
+    assert_eq!(
+        states(&host.until_checked(&first, BUILD)),
+        [("Door", "pass")]
+    );
+
+    settings.save(&json!([check("Door", "sleep 600")]));
+    let second = host.add_task(project, "Second");
+    host.start_phase(&second, BUILD);
+    host.until_status(&second, BUILD, "result");
+    let runs = |task: &Value| phase(task, BUILD)["checks"][0]["startedAt"].is_string();
+    host.until(&second, BUILD, |phase| {
+        phase["checks"][0]["startedAt"].is_string()
+    });
+    let (one, two) = (host.task(&first), host.task(&second));
+    let check = |task: &Value| phase(task, BUILD)["checks"][0].clone();
+    assert_eq!(check(&one)["commit"], check(&two)["commit"]);
+    assert_eq!(check(&one)["attempt"], check(&two)["attempt"]);
+    assert_eq!(states(&one), [("Door", "waiting")]);
+    assert!(!runs(&one), "{:#}", check(&one));
+
+    let stop = |task: &Value| {
+        let (id, check) = (text(&phase(task, BUILD)["id"]).to_owned(), check(task));
+        let body = json!({
+            "commit": check["commit"], "name": check["name"], "attempt": check["attempt"],
+        });
+        (format!("/api/phases/{id}/checks/stop"), body)
+    };
+    let (path, body) = stop(&one);
+    assert_eq!(host.refused(&path, &body).0, 409);
+    sleep(Duration::from_secs(1));
+    assert!(runs(&host.task(&second)), "it goes on");
+    let (path, body) = stop(&two);
+    host.tap(&path, &body);
+    assert_eq!(
+        states(&host.until_checked(&second, BUILD)),
+        [("Door", "cancelled")]
+    );
+}
+
 #[test]
 fn a_command_is_tried_like_a_check_and_leaves_nothing() {
     let settings = Settings::new(&json!([]));

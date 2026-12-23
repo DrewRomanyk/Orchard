@@ -4,7 +4,7 @@ Decided on 2026-12-23 while building [issue 70](https://github.com/DrewRomanyk/O
 
 An owner mistypes a check, or a project gets a new one. By then some tasks are under way and some results are accepted.
 
-**A task keeps the checks from when its design was approved.** The owner approved that design together with what would test it, so another list does not slip in. The project's settings name every task that keeps an older list. One tap brings a task to the present checks, and it carries both lists as they were on screen. A task without an approved design has the project's present checks.
+**A task keeps the checks from its first approval.** The owner approved the design together with what would test it, so another list does not slip in, also not when a corrected design is approved. The project's settings name every task that keeps an older list. One tap brings a task to the present checks, and it carries both lists as they were on screen. A task without an approved design has the project's present checks.
 
 **A result counts only for the command that gave it.** Results belong to a commit and the name of a check. If the command under that name changes, the old pass says nothing about the new one, so the check waits and runs again. The same holds if a check may reach this computer's own network from now on.
 

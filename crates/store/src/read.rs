@@ -240,6 +240,9 @@ pub struct CheckView {
     /// How often it ran on this save.
     pub attempt: i64,
     pub output: String,
+    /// It is this one that runs or ran last. False if another task has another command under this
+    /// name on the same commit, and for what an accepted result keeps.
+    pub counts: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -381,15 +384,17 @@ pub struct Changes {
     pub projects: Vec<String>,
 }
 
-/// The accounts that are at their usage limit now.
+/// The accounts that are at their usage limit now. A time after the year 9999 has no name in
+/// SQLite, so it counts like none.
 pub(crate) async fn limits(
     from: impl sqlx::SqliteExecutor<'_>,
     space: &str,
 ) -> Result<HashMap<String, AtLimit>> {
     let rows: Vec<(String, String, String, bool)> = sqlx::query_as(
-        "WITH hits AS (SELECT account, detail, ended_at, limited_until<=?2 AS guessed,
-            iif(limited_until>?2, limited_until, unixepoch(ended_at)+3600) AS until
-            FROM runs WHERE space=?1 AND limited_until IS NOT NULL)
+        "WITH named AS (SELECT *, limited_until<=?2 OR datetime(limited_until,'unixepoch') IS NULL
+            AS guessed FROM runs WHERE space=?1 AND limited_until IS NOT NULL),
+        hits AS (SELECT account, detail, ended_at, guessed,
+            iif(guessed, unixepoch(ended_at)+3600, limited_until) AS until FROM named)
         SELECT account, detail, strftime('%Y-%m-%dT%H:%M:%SZ',until,'unixepoch'), guessed
         FROM hits h WHERE unixepoch()<until
         AND NOT EXISTS (SELECT 1 FROM runs n WHERE n.space=?1 AND n.account=h.account
@@ -1142,12 +1147,12 @@ const CHECKS: &str = "WITH kept AS (SELECT r.phase, c.key AS place, c.value AS i
         FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
         JOIN result_checks k ON k.space=r.space AND k.result=r.id, json_each(k.checks) c
         WHERE r.space=?1 AND p.task=?2 AND r.decision='accepted' AND r.superseded=0)
-    SELECT phase, place, name, state, attempt, output FROM check_states s
+    SELECT phase, place, name, state, attempt, output, counts FROM check_states s
     WHERE space=?1 AND task=?2 AND NOT EXISTS (SELECT 1 FROM results r
         JOIN result_checks k ON k.space=r.space AND k.result=r.id
         WHERE r.space=s.space AND r.phase=s.phase AND r.decision='accepted' AND r.superseded=0)
     UNION ALL SELECT phase, place, json_extract(item,'$[0]'), json_extract(item,'$[1]'),
-        json_extract(item,'$[2]'), json_extract(item,'$[3]') FROM kept
+        json_extract(item,'$[2]'), json_extract(item,'$[3]'), 0 FROM kept
     ORDER BY place";
 
 const EVIDENCE: &str = "SELECT e.*, s.files, f.files IS s.files AND EXISTS (
@@ -1267,6 +1272,7 @@ impl CheckView {
             state: CheckState::named(row.try_get("state")?),
             attempt: row.try_get("attempt")?,
             output: row.try_get("output")?,
+            counts: row.try_get("counts")?,
         })
     }
 }

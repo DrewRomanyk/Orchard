@@ -852,8 +852,9 @@ impl OwnerDesk for Orchard {
             ));
         };
         let waits = [store::CheckState::Waiting, store::CheckState::Running].contains(&now.state);
-        // One that has ended is what the owner wanted, also when the tap comes twice.
-        if waits && !self.stop_running(&view.summary.project, &stop) {
+        // One that has ended is what the owner wanted, also when the tap comes twice. Another task
+        // can run another command under this name, and that one is not on this screen.
+        if waits && !(now.counts && self.stop_running(&view.summary.project, &stop)) {
             return Err(outdated(
                 "This check does not run at this moment. Look at it again.",
             ));

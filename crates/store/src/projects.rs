@@ -154,9 +154,9 @@ impl Store {
 
     /// The owner changes a project's settings. `was` is what the screen showed.
     ///
-    /// New checks count for every design that is approved from now on. A task whose design is
-    /// approved keeps the ones it has until [`Store::renew_checks`], and an accepted result keeps
-    /// the checks it was accepted with.
+    /// New checks count for every task whose design is approved for the first time from now on. The
+    /// others keep the ones from their first approval until [`Store::renew_checks`], also if a
+    /// design is approved again. An accepted result keeps the checks it was accepted with.
     pub async fn change_project(
         &self,
         tap: Tap<'_>,

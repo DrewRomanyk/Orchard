@@ -110,7 +110,7 @@ export type ChangeProject = {
   requestId: string,
   name: string,
   base: string,
-  /** Tasks whose design is approved keep the checks they have. */
+  /** Tasks whose design was approved before keep the checks they have. */
   checks: Array<CheckCommand>,
   /** The settings on screen before the change. */
   was: SettingsShown,
@@ -561,7 +561,7 @@ export type Project = {
   /** Absent means every question goes to the owner. */
   lead?: Lead,
   /**
-   * Tasks under way that keep the checks from when their design was approved, because the
+   * Tasks under way that keep the checks from their first approval, because the
    * project's changed since. Absent if there are none.
    */
   olderChecks?: Array<OlderChecks>,
