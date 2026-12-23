@@ -140,10 +140,12 @@ async fn a_merge_that_only_the_owner_knows_is_marked_for_whoever_builds_on_it() 
     assert!(!marked().await?, "it is not merged at all");
     done(desk.say(&a, Point::Merged, true).await?.unwrap());
     assert!(marked().await?);
-    desk.merged(&a, true).await?;
-    assert!(!marked().await?);
     done(desk.set(&b, None, &waits[1..]).await?.unwrap());
     assert!(!marked().await?, "nobody has to merge that");
+    done(desk.set(&b, None, &waits[..1]).await?.unwrap());
+    assert!(marked().await?);
+    desk.merged(&a, true).await?;
+    assert!(!marked().await?);
     Ok(())
 }
 

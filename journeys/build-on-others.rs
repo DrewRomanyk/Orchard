@@ -208,3 +208,41 @@ fn what_the_repository_takes_back_or_cannot_show_holds_a_start() {
     until("it starts", || try_start() == 200);
     orchard.until_status(&bells, "Implement", "result");
 }
+
+/// Two projects. While the first repository is gone, nobody can tell whether the merge still holds.
+#[test]
+fn a_start_waits_while_the_repository_of_the_other_project_is_gone() {
+    let (place, other) = (Place::new(), Place::new());
+    scripts(&place);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let alarms = orchard.add_task(&project, "Alarms");
+    let project = orchard.add_project_with(&other, &json!([]));
+    let bells = orchard.add_task(&project, "Bells");
+    waits_for(&orchard, &bells, &alarms);
+    orchard.accept_all(&alarms);
+    let branch = branch_of(&orchard, &place, &alarms);
+    place.git(&["merge", "--quiet", "--no-ff", "-m", "Alarms", &branch]);
+
+    // A start from another commit than the one on screen looks, and is refused in any case.
+    let look = || {
+        let (path, mut body) = start(&orchard.task(&bells), "Implement");
+        body["baseCommit"] = "0".repeat(40).into();
+        orchard.refused(&path, &body);
+        orchard.task(&bells)["plan"]["waits"][0]["reads"].clone()
+    };
+    assert_eq!(look(), "reached");
+    let told = orchard.get("/api/news");
+    let away = place.path("away");
+    std::fs::rename(place.repo(), &away).unwrap();
+    let (path, body) = start(&orchard.task(&bells), "Implement");
+    let (_, why) = orchard.refused(&path, &body);
+    assert_eq!(why, "This phase still waits for another task.");
+    assert_eq!(look(), "unknown");
+
+    // The next look sees it again. None of this is news.
+    std::fs::rename(&away, place.repo()).unwrap();
+    assert_eq!(look(), "reached");
+    assert_eq!(orchard.get("/api/news"), told);
+    orchard.start_phase(&bells, "Implement");
+}
