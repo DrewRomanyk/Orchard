@@ -6,7 +6,7 @@ for (const colorScheme of ["light", "dark"] as const) {
   test(`the settings can be read, named and touched, ${colorScheme}`, async ({ page, orchard }) => {
     await page.emulateMedia({ colorScheme });
     await orchard.open("settings");
-    await expect(page.getByRole("radiogroup")).toHaveCount(2);
+    await expect(page.getByRole("radiogroup")).toHaveCount(3);
     await audit(page);
   });
 }
@@ -37,6 +37,57 @@ test("light or dark is chosen by keyboard, and stays after signing out", async (
   await expect(page.locator("h1")).toHaveText("Sign in with your one-time code");
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
 });
+
+test("a theme tints the whole page, light and dark, and amber stays what it was", async ({ page, orchard }) => {
+  await orchard.open("settings");
+  const themes = page.getByRole("radiogroup", { name: "Theme" });
+  await expect(themes.getByRole("radio", { name: "Orchard" })).toBeChecked();
+  const look = () => page.evaluate(() => {
+    const probe = document.createElement("i");
+    document.body.append(probe);
+    const color = (value: string) => { probe.style.color = value; return getComputedStyle(probe).color; };
+    const all = ["--background", "--muted", "--popover", "--border", "--primary"].map((name) => color(`var(${name})`));
+    const [old, needs] = [["--ground", "--line", "--green"].map((name) => color(`var(${name})`)), ["--ochre", "--sand", "--good"].map((name) => color(`var(${name})`))];
+    probe.remove();
+    return { page: getComputedStyle(document.body).backgroundColor, all, old, needs, samples: [...document.querySelectorAll("[data-theme] > span")].map((one) => getComputedStyle(one).backgroundColor) };
+  });
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await themes.getByRole("radio", { name: "Orchard" }).check();
+    const before = await look();
+    // Each sample shows its own theme, whichever is chosen.
+    expect(new Set(before.samples).size).toBe(6);
+    for (const [name, place] of [["Lake", 1], ["Stone", 2]] as const) {
+      await themes.getByRole("radio", { name }).check();
+      const now = await look();
+      expect(now.page).not.toBe(before.page);
+      expect(now.page).toBe(now.samples[place * 2 + 1]);
+      for (const part of ["all", "old"] as const) now[part].forEach((color, i) => expect(color === "rgb(255, 255, 255)" || color !== before[part][i]).toBe(true));
+      expect(now.needs).toEqual(before.needs);
+      expect(now.samples).toEqual(before.samples);
+    }
+  }
+  await page.reload();
+  await expect(themes.getByRole("radio", { name: "Stone" })).toBeChecked();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "stone");
+});
+
+for (const theme of ["Lake", "Stone"]) {
+  for (const colorScheme of ["light", "dark"] as const) {
+    test(`the pages can be read in ${theme}, ${colorScheme}`, async ({ page, orchard }) => {
+      await page.emulateMedia({ colorScheme });
+      await orchard.open("settings");
+      await page.getByRole("radio", { name: theme }).check();
+      for (const address of ["settings", "needs-you", "projects/prj-orchard", "tasks/t-late?show=changes", "tasks/t-aside", "tasks/t-replay?show=design"]) {
+        await page.goto(`${orchard.url}#/${address}`);
+        await expect(page.locator("#main [aria-busy=true]")).toHaveCount(0);
+        await expect(page.locator("#main h1")).toBeVisible();
+        await audit(page);
+      }
+    });
+  }
+}
 
 test("12 or 24 hours counts for every time, also in another tab", async ({ page, orchard }) => {
   await orchard.open("needs-you");
