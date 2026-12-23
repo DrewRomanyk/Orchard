@@ -13,8 +13,8 @@ use orchard_core::{
     wait::{Refused, Step, Wait},
 };
 use orchard_store::{
-    Impossible, NewWait, Plan, Planned, Refusal, Report, Says, Speaker, Store, Taken, Tapped,
-    TaskSummary, WaitView, Worker,
+    Ending, Impossible, LeadShown, LeadStarted, NewWait, Plan, Planned, Progress, Refusal, Report,
+    Saving, Says, Speaker, Store, Taken, Tapped, TaskSummary, WaitView, Worker,
 };
 use serde_json::Value;
 use sqlx::Result;
@@ -161,6 +161,83 @@ async fn another_program_that_opens_the_data_changes_nothing() -> Result<()> {
     Store::open(&desk.file).await?.close().await;
     assert_eq!(desk.store.plans("home").await?, before);
     assert_eq!(desk.phases(&update).await?[0].1, Status::Ready);
+    Ok(())
+}
+
+/// A Lead hears what happened since its last finished run. A run that dies heard nothing.
+#[tokio::test]
+async fn news_is_told_to_the_lead_once_and_never_starts_it() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    // The same happens in another project.
+    let own = desk.project;
+    desk.project = new_project(&desk.store).await?;
+    desk.accept_all(&desk.ready("Elsewhere").await?).await?;
+    desk.project = own;
+    let mut read = 0;
+    assert!(!desk.news(&mut read).await?.is_empty());
+
+    let store = &desk.store;
+    done(store.set_balanced(tap(), "codex", true, false).await?);
+    let lead = store.set_lead(tap(), &desk.project, Some("codex"), true, None, None);
+    done(lead.await?);
+    let asks = desk.ready("Asks").await?;
+    let (a, b) = (desk.ready("A").await?, desk.ready("B").await?);
+    done(desk.set(&b, None, &[on(&a)]).await?.unwrap());
+    desk.accept_all(&a).await?;
+    desk.merged(&a, true).await?;
+    let order = order();
+    let start = || store.start_lead("home", &desk.project, "base", order.policy, order.reach);
+    assert_eq!(start().await?, LeadStarted::NothingWaits);
+
+    let news = async |lead: &Worker, limit| -> Result<(Vec<String>, i64)> {
+        let (news, left_out) = store.news_for_lead(lead, limit).await?.expect("it runs");
+        Ok((news.into_iter().map(|one| one.says).collect(), left_out))
+    };
+    let all = desk.news(&mut read).await?;
+    let last = all.last().unwrap();
+    assert_eq!(last, "“A” is merged. That frees Implement of “B”.");
+    assert!(all.len() > 1);
+    let question = desk.ask(&asks).await?;
+    let LeadStarted::New(first) = start().await? else {
+        panic!("no Lead")
+    };
+    store.lease(&first.worker, order.policy).await?;
+    let older = all.len() as i64 - 1;
+    assert_eq!(news(&first.worker, 1).await?, (vec![last.clone()], older));
+    assert_eq!(news(&first.worker, 30).await?, (all.clone(), 0), "again");
+    store.end_run(&first.worker, Ending::Lost, "", None).await?;
+    store.confirm_stopped(&first.worker).await?;
+    assert_eq!(store.news_for_lead(&first.worker, 30).await?, None);
+
+    // The owner has the question now and asks the Lead again.
+    let ask = async |generation| -> Result<Worker> {
+        let version = store.request("home", &question).await?.unwrap().version;
+        let shown = LeadShown {
+            generation,
+            reviewed: true,
+            ..LeadShown::default()
+        };
+        let asked = store.ask_lead(tap(), &question, version, shown, "base", order);
+        let run = done(asked.await?).expect("a new run").worker;
+        store.lease(&run, order.policy).await?;
+        Ok(run)
+    };
+    let second = ask(1).await?;
+    assert_eq!(news(&second, 30).await?, (all, 0), "the first one died");
+    desk.merged(&a, false).await?;
+    let saving = Saving {
+        after: 0,
+        files: "notes",
+        note: "",
+        handled: &[],
+    };
+    let saved = store.finish_lead(&second, saving).await?;
+    assert_eq!(saved, Progress::Saved(1));
+    store.confirm_stopped(&second).await?;
+
+    // What came after its last look is for the next one.
+    let undone = "“A” is not merged any more. Implement of “B” waits again.";
+    assert_eq!(news(&ask(2).await?, 30).await?, (vec![undone.into()], 0));
     Ok(())
 }
 

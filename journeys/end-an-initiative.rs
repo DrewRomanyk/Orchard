@@ -13,12 +13,11 @@ use orchard_core::{
     initiative::Standing,
     phase::Status,
     point::{Point, Source, Stage},
-    question::Kind,
 };
 use orchard_store::{
-    Aim, Answered, Approve, Asked, Asking, Choice, Completing, Dropping, Ending, InitiativeView,
-    LeadShown, LeadStarted, Moved, NewsView, Plan, Planned, Receiver, Refusal, Replaced, Report,
-    Saving, Shown, Store, TakingUp, Tap, Tapped, Told, Undoes, WarningView, Wording, Worker,
+    Aim, Answered, Approve, Choice, Completing, Dropping, Ending, InitiativeView, LeadShown,
+    LeadStarted, Moved, NewsView, Plan, Planned, Receiver, Refusal, Replaced, Report, Shown, Store,
+    TakingUp, Tap, Tapped, Told, Undoes, WarningView, Worker,
 };
 use sqlx::Result;
 
@@ -928,38 +927,10 @@ impl Desk {
         }
         Ok(rows)
     }
-
-    /// The phase's worker asks. The question goes to the Lead.
-    async fn ask(&self, task: &str) -> Result<String> {
-        let worker = done(self.start(task, 0).await?).worker;
-        let asking = Asking {
-            kind: Kind::Clarification,
-            blocking: true,
-            requested_scope: None,
-            section: None,
-            wording: Wording {
-                ask: "Where?".into(),
-                options: vec![("Here".into(), "One file".into())],
-                ..Wording::default()
-            },
-        };
-        let saving = Saving {
-            after: 0,
-            files: "base",
-            note: "",
-            handled: &[],
-        };
-        let asked = self.store.ask(&worker, saving, &asking, order().policy);
-        let Asked::New(question) = asked.await? else {
-            panic!("no question")
-        };
-        self.store.confirm_stopped(&worker).await?;
-        Ok(question)
-    }
 }
 
 /// What can still happen while a task is dropped, and why.
-const STILL: [(&str, &str); 50] = [
+const STILL: [(&str, &str); 51] = [
     ("was_made", "only reads"),
     ("take_up", "ends it"),
     ("say", "a word about what is outside"),
@@ -980,6 +951,7 @@ const STILL: [(&str, &str); 50] = [
     ("choose", "about people"),
     ("unchoose", "about people"),
     ("finish_lead", "about the Lead's own run"),
+    ("news_for_lead", "about the Lead's own run"),
     ("act", "needs a worker that is not cut off"),
     ("ask", "needs a worker that is not cut off"),
     ("attach", "needs a worker that is not cut off"),

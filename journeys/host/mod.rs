@@ -304,6 +304,8 @@ impl WorkerDesk for Desk {
                 })
                 .collect(),
             questions: vec![],
+            news: vec![],
+            news_left_out: 0,
         })
     }
 

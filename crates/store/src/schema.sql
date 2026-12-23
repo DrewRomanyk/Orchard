@@ -795,6 +795,18 @@ CREATE TABLE IF NOT EXISTS news_tasks (
     FOREIGN KEY (space, task) REFERENCES tasks (space, id)
 ) STRICT;
 
+-- The last piece of news that a run of a Lead was given. The next run gets what is newer than the last
+-- one of a run that finished.
+CREATE TABLE IF NOT EXISTS lead_news (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    PRIMARY KEY (space, phase, generation),
+    FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation),
+    FOREIGN KEY (seq) REFERENCES news (seq)
+) STRICT;
+
 -- What a task has reached shows on every task that waits for it too.
 CREATE TRIGGER IF NOT EXISTS plans_update AFTER UPDATE ON plans BEGIN
     INSERT INTO changes (space, task) SELECT DISTINCT space, task FROM waits

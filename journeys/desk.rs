@@ -13,12 +13,13 @@ use orchard_core::{
     AccountKind, Budget, RoutePolicy,
     phase::Status,
     point::{NotTheirs, Point, Source},
+    question::Kind,
     wait::Step,
 };
 use orchard_store::{
-    Approve, Decide, Dropping, Finished, Handed, Impossible, NewPhase, NewProject, NewTask,
-    NewWait, Order, Plan, PlanView, Reach, Report, Saving, Says, Shown, Store, Taken, TakingUp,
-    Tap, Tapped, Undoes, Verdict, Worker,
+    Approve, Asked, Asking, Decide, Dropping, Finished, Handed, Impossible, NewPhase, NewProject,
+    NewTask, NewWait, Order, Plan, PlanView, Reach, Report, Saving, Says, Shown, Store, Taken,
+    TakingUp, Tap, Tapped, Undoes, Verdict, Wording, Worker,
 };
 use sqlx::Result;
 
@@ -212,6 +213,34 @@ impl Desk {
             waiting: &waiting,
         };
         self.store.resume(tap(), phase, shown, order).await
+    }
+
+    /// The phase's worker asks. The question goes to the Lead.
+    pub async fn ask(&self, task: &str) -> Result<String> {
+        let worker = done(self.start(task, 0).await?).worker;
+        let asking = Asking {
+            kind: Kind::Clarification,
+            blocking: true,
+            requested_scope: None,
+            section: None,
+            wording: Wording {
+                ask: "Where?".into(),
+                options: vec![("Here".into(), "One file".into())],
+                ..Wording::default()
+            },
+        };
+        let saving = Saving {
+            after: 0,
+            files: "base",
+            note: "",
+            handled: &[],
+        };
+        let asked = self.store.ask(&worker, saving, &asking, order().policy);
+        let Asked::New(question) = asked.await? else {
+            panic!("no question")
+        };
+        self.store.confirm_stopped(&worker).await?;
+        Ok(question)
     }
 
     /// Run the phase and accept what it leaves. Gives the result.

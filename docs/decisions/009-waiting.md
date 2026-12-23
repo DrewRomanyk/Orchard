@@ -73,6 +73,7 @@ Each revision of a design remembers, for every task it waits for, which revision
 ## What is kept
 
 - **A change and what follows from it are saved together:** the news, the point announced from now on, whether each waiting step is free, and since when the task is done. So a crash loses no news and says none twice.
+- **A Lead hears news once a run of it finished.** Which news a run was given is stored for that run. If it dies, the next one gets the same again. News is no reason to start a Lead, because [decision 003](003-dispatch.md#who-can-start-work-automatically) allows only a question to do that.
 - **One clock orders everything.** It gives milliseconds, never goes back and never gives the same time twice. So the number of a word is also the time at which the answer changed.
 - **Another answer is another row.** The same answer only renews when it was read, and what it was read from.
 - **Every start of the Host marks what it read before as unread.** A word of the owner stays. Another program that opens the data changes nothing.

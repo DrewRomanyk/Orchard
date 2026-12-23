@@ -58,7 +58,7 @@ pub struct Store(SqlitePool);
 
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`Store::upgrade`].
-const VERSION: i64 = 3;
+const VERSION: i64 = 4;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {

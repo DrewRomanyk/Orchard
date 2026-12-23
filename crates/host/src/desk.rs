@@ -18,6 +18,10 @@ impl Refusal {
     }
 }
 
+fn is_zero(n: &i64) -> bool {
+    *n == 0
+}
+
 /// Which lines of a log or of the news are wanted. The newest ones if nothing is said.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct LogPart {
@@ -251,6 +255,12 @@ told! {
         /// Only for a Lead.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         questions: Vec<Question>,
+        /// Only for a Lead. What happened to the tasks of its project since its last finished run.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        news: Vec<NewsLine>,
+        /// How many older ones are left out.
+        #[serde(skip_serializing_if = "is_zero")]
+        news_left_out: i64,
     }
 
     struct Handed {
