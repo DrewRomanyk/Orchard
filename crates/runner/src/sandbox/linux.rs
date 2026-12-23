@@ -188,8 +188,8 @@ fn none_found(setting: &dyn Fn(&str) -> Option<String>) -> String {
 
 const APPARMOR: &str = "kernel/apparmor_restrict_unprivileged_userns";
 
-const NO_PROFILE: &str = "An administrator has to install it and switch on its profile once, which \
-    is for /usr/bin/bwrap only: sudo apt install bubblewrap apparmor-profiles && sudo install -m 644 \
+const NO_PROFILE: &str = "An administrator has to install it if it is missing, and switch on its \
+    profile once, which is for /usr/bin/bwrap only: sudo apt install bubblewrap apparmor-profiles && sudo install -m 644 \
     /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/ && sudo \
     apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict";
 
