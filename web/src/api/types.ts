@@ -70,7 +70,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/projects/:id/feedback        Feedback[], newest first
  * GET    /api/accounts                     Account[]
  * POST   /api/accounts/:id/budget SetBudget → Account
- * POST   /api/accounts/:id/ask   AskTool → Account   Asks the tool now. Takes up to half a minute.
+ * POST   /api/accounts/:id/ask   AskTool → ToolAnswer  Asks the tool now. Takes up to half a minute.
  * GET    /api/packs                        Pack[]      Also those of bundles
  * GET    /api/packs/:pack/skills/:skill   SkillText
  * GET    /api/bundles                      Bundles     Also packs that were refused

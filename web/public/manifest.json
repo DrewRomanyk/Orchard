@@ -1,0 +1,9 @@
+{
+  "id": "/",
+  "name": "Orchard",
+  "description": "What your workers do, and what needs you",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

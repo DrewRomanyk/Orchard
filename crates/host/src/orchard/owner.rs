@@ -3,7 +3,7 @@
 //! The store compares what was on screen and makes the change. What it does not compare yet is
 //! compared here first, and `owner_turn` keeps other changes of the owner out in between.
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, time::Instant};
 
 use orchard_core::{Budget as Spending, handoff::Blocked, phase::Blocker, question::Refused};
 use orchard_runner::Commit;
@@ -1073,10 +1073,15 @@ impl OwnerDesk for Orchard {
         Ok(self.tools.show(&self.account(account).await?))
     }
 
-    async fn ask_tool(&self, _: &str, account: &str, _: AskTool) -> Reply<Account> {
-        let view = self.account(account).await?;
+    async fn ask_tool(&self, _: &str, account: &str, _: AskTool) -> Reply<ToolAnswer> {
+        let (view, at) = (self.account(account).await?, self.store.now().await?);
+        let called = Instant::now();
         self.ask_in_time(account).await;
-        Ok(self.tools.show(&view))
+        Ok(ToolAnswer {
+            account: self.tools.show(&view),
+            at,
+            answered: self.tools.answered_since(account, called),
+        })
     }
 
     async fn add_initiative(

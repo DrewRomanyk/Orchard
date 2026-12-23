@@ -257,6 +257,8 @@ fn a_token_or_the_task_never_shows_in_arguments_or_environment() {
         assert!(!visible.contains("whole task"), "{:?}", tool.kind());
         let input = fs::read_to_string(launch.stdin.unwrap()).unwrap();
         assert!(input.contains("whole task"));
+        let warned = tool.kind() == orchard_runner::Kind::Codex && cfg!(target_os = "linux");
+        assert_eq!(input.contains("report EPERM"), warned, "{input}");
         // Keys would change who pays. Nothing outside this list may pass by accident.
         let allowed = [
             "HOME",
@@ -889,6 +891,9 @@ fn claude_code_may_not_change_or_read_what_steers_it() {
     let claude = Claude::installed("");
     let launch = claude.prepare(&assignment).unwrap();
     let settings = fs::read(root.join("private/run-1/claude-settings.json")).unwrap();
+    let written = String::from_utf8_lossy(&settings).into_owned();
+    let closed = format!(r#""denyWrite":["{}/private","#, root.display());
+    assert!(written.contains(&closed), "{written}");
     let settings: Value = serde_json::from_slice(&settings).unwrap();
     let has = |list: &Value, text: String| list.as_array().unwrap().contains(&Value::from(text));
     let work = root.join("work");

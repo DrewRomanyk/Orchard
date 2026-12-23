@@ -538,14 +538,15 @@ fn by_itself(task: &Value, account: &str, names: &[&str]) -> (String, Value) {
 /// approved it, and that can cost money. Once they are signed in again, it goes on without them.
 #[test]
 fn what_was_approved_starts_only_on_the_sign_in_that_was_approved() {
-    let place = Place::new();
+    let place = Place::lasting();
     scripts(&place);
     let says = made_up_codex(&place);
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
     let budget = json!({ "budget": "no_limit", "was": "not_set" });
     orchard.tap("/api/accounts/codex/budget", &budget);
-    let ask = |orchard: &Orchard| orchard.tap("/api/accounts/codex/ask", &json!({}));
+    let ask =
+        |orchard: &Orchard| orchard.tap("/api/accounts/codex/ask", &json!({}))["account"].clone();
     let run = |orchard: &Orchard, task: &str| phase(&orchard.task(task), "Verify")["run"].clone();
     let stuck = |orchard: &Orchard, task: &str| {
         let starts = orchard.task(task)["startsItself"].clone();
@@ -648,7 +649,7 @@ fn what_a_tap_refuses_does_not_start_by_itself() {
 /// data does not say who that is.
 #[test]
 fn what_was_approved_does_not_start_for_somebody_else() {
-    let place = Place::new();
+    let place = Place::lasting();
     scripts(&place);
     let says = made_up(&place, "claude");
     let is = |who: &str| {
@@ -662,7 +663,7 @@ fn what_was_approved_does_not_start_for_somebody_else() {
     let project = orchard.add_project_with(&place, &json!([]));
     let budget = json!({ "budget": "no_limit", "was": "not_set" });
     orchard.tap("/api/accounts/claude/budget", &budget);
-    let shown = orchard.tap("/api/accounts/claude/ask", &json!({}));
+    let shown = orchard.tap("/api/accounts/claude/ask", &json!({}))["account"].clone();
     assert_eq!(shown["available"], true, "{shown}");
     let task = orchard.add_task(&project, "Alarms");
     orchard.start_phase(&task, "Implement");
@@ -690,13 +691,13 @@ fn what_was_approved_does_not_start_for_somebody_else() {
 /// starts, also after a tap.
 #[test]
 fn no_agent_starts_on_a_sign_in_that_changed_while_it_was_prepared() {
-    let place = Place::new();
+    let place = Place::lasting();
     scripts(&place);
     let says = made_up_codex(&place);
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
     let task = orchard.add_task(&project, "Alarms");
-    let shown = orchard.tap("/api/accounts/codex/ask", &json!({}));
+    let shown = orchard.tap("/api/accounts/codex/ask", &json!({}))["account"].clone();
     assert_eq!(shown["available"], true, "{shown}");
     let (path, mut body) = start(&orchard.task(&task), "Implement");
     body["accountId"] = "codex".into();
@@ -720,7 +721,7 @@ fn no_agent_starts_on_a_sign_in_that_changed_while_it_was_prepared() {
 /// that, before anything of the run has begun.
 #[test]
 fn no_agent_starts_for_whoever_signed_in_after_the_store_looked() {
-    let place = Place::new();
+    let place = Place::lasting();
     scripts(&place);
     let says = made_up(&place, "claude");
     let ran = place.path("ran");
@@ -736,7 +737,7 @@ fn no_agent_starts_for_whoever_signed_in_after_the_store_looked() {
     let project = orchard.add_project_with(&place, &json!([]));
     let budget = json!({ "budget": "no_limit", "was": "not_set" });
     orchard.tap("/api/accounts/claude/budget", &budget);
-    let ask = || orchard.tap("/api/accounts/claude/ask", &json!({}));
+    let ask = || orchard.tap("/api/accounts/claude/ask", &json!({}))["account"].clone();
     assert_eq!(ask()["available"], true);
     let task = orchard.add_task(&project, "Alarms");
     let (path, body) = by_itself(&orchard.task(&task), "claude", &["Implement"]);
@@ -760,13 +761,13 @@ fn no_agent_starts_for_whoever_signed_in_after_the_store_looked() {
 /// counts.
 #[test]
 fn a_stop_counts_until_the_agent_starts() {
-    let place = Place::new();
+    let place = Place::lasting();
     scripts(&place);
     let _says = made_up_codex(&place);
     let (orchard, hold) = Orchard::start_and_hold_at(&place, "asked again|agent runs");
     let project = orchard.add_project_with(&place, &json!([]));
     let task = orchard.add_task(&project, "Alarms");
-    let shown = orchard.tap("/api/accounts/codex/ask", &json!({}));
+    let shown = orchard.tap("/api/accounts/codex/ask", &json!({}))["account"].clone();
     assert_eq!(shown["available"], true, "{shown}");
     let (path, mut body) = start(&orchard.task(&task), "Implement");
     body["accountId"] = "codex".into();

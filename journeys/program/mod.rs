@@ -2,6 +2,9 @@
 //! Agents are stand-ins: real processes that follow a script.
 #![allow(dead_code)] // Each journey uses its own part of this.
 
+#[path = "../lasting.rs"]
+mod lasting;
+
 use std::{
     collections::BTreeMap,
     env,
@@ -35,9 +38,16 @@ pub struct Place {
 
 impl Place {
     pub fn new() -> Self {
-        let place = Self {
-            dir: tempfile::tempdir().unwrap(),
-        };
+        Self::at(tempfile::tempdir().unwrap())
+    }
+
+    /// Where Orchard also starts real tools, or programs that take their place.
+    pub fn lasting() -> Self {
+        Self::at(lasting::lasting_folder(""))
+    }
+
+    pub fn at(dir: TempDir) -> Self {
+        let place = Self { dir };
         fs::create_dir_all(place.repo()).unwrap();
         fs::create_dir_all(place.scripts()).unwrap();
         place.script("default", "crash 3");
@@ -303,7 +313,8 @@ pub fn made_up(place: &Place, name: &str) -> impl Fn(&str) + use<> {
     fs::create_dir_all(&tools).unwrap();
     let tool = tools.join(name);
     let script = format!(
-        "#!/bin/sh\n[ \"$*\" = --version ] && exec echo {name} 1.2.3\n\
+        "#!/bin/sh\ntouch \"$(dirname \"$0\")/ran\"\n\
+         [ \"$*\" = --version ] && exec echo {name} 1.2.3\n\
          . \"$(dirname \"$0\")/{name}-says\"\n"
     );
     fs::write(&tool, script).unwrap();
