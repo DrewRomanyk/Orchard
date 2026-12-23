@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Host } from "./api/host.ts";
+import { Notices } from "./frame/Notices.tsx";
 import { Search, useSearchKey } from "./frame/Search.tsx";
 import { newTaskIn, Sidebar, useFolds, useWork, type Here } from "./frame/Sidebar.tsx";
 import { TopBar } from "./frame/TopBar.tsx";
@@ -70,6 +71,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <Search open={searching} setOpen={setSearching} work={work} target={target} />
       <div className="warning"><Place id={FRAME} /></div>
       <Needs count={work.needs} say={voice.say} />
+      <Notices items={work.inbox?.items} />
       <p className="unseen" role="status" key={said.n % 2}>{said.text}</p>
     </VoiceContext>
   );

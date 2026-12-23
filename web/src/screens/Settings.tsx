@@ -1,10 +1,11 @@
-import { useId, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Button } from "../components/button.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Title } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
+import { askToNotify, showFirst, usePermission } from "../ui/teller.ts";
 import { useHost, useStatus } from "../ui/use.ts";
 import { clock, usualHours } from "../ui/words.ts";
 
@@ -22,6 +23,40 @@ function Sample({ theme }: { theme: string }) {
         <span className="h-1.5 w-3 rounded-[2px] bg-primary" />
       </span>
     </span>
+  );
+}
+
+const NOTIFY = { off: "Off", all: "With what it is", bare: "Only that something waits" };
+
+/** Off until the owner chooses otherwise here. Then the browser asks them, and its answer counts. */
+function Notifications() {
+  const { notify } = useSettings();
+  const allowed = usePermission();
+  const [asked, setAsked] = useState<NotificationPermission>();
+  const value = allowed === "granted" ? notify ?? "off" : "off";
+  const pick = async (next: keyof typeof NOTIFY) => {
+    if (next === "off") {
+      setAsked(undefined);
+      return choose({ notify: undefined });
+    }
+    const answer = await askToNotify();
+    setAsked(value === "off" ? answer : undefined);
+    if (answer !== "granted") return;
+    choose({ notify: next });
+    if (value === "off") await showFirst();
+  };
+  const hint = allowed === "missing" ? "This browser cannot show any for Orchard."
+    : allowed === "denied" ? "This browser refuses them. Allow notifications for Orchard in the browser’s settings for this page, then choose again."
+    : asked === "default" ? "The browser has no answer from you yet. Choose again, and allow them when it asks."
+    : asked === "granted" && value !== "off" ? "A first one should be there now. If it is not, allow notifications of your browser or of the app Orchard in the settings of your computer."
+    : undefined;
+  return (
+    <Setting name="Notifications" about="When something new needs you while you look at something else. They come only as long as a window or tab with Orchard is open. Kept in this browser.">
+      {(names) => (<>
+        {allowed !== "missing" && <Segmented {...names} options={NOTIFY} value={value} onValueChange={(next) => void pick(next)} />}
+        <p role="status" className="basis-full text-sm empty:hidden">{hint}</p>
+      </>)}
+    </Setting>
   );
 }
 
@@ -51,6 +86,7 @@ export function SettingsPage() {
         <Setting name="Time" about="Everywhere in Orchard. Kept in this browser.">
           {(names) => <Segmented {...names} options={hourChoices()} value={`${hours ?? usualHours()}`} onValueChange={(next) => choose({ hours: next === "12" ? 12 : 24 })} />}
         </Setting>
+        <Notifications />
         <section aria-labelledby="more" className="grid gap-0.5 py-3.5">
           <h2 id="more" className="text-base font-semibold">More</h2>
           <ul className="flex list-none flex-wrap gap-x-5">
