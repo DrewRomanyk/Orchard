@@ -191,8 +191,14 @@ struct Process {
 }
 
 /// Every process on the computer that has not ended, what Linux calls this start of it, and how
-/// many of the owner's have ended without being collected.
-pub(crate) struct Table(HashMap<u32, Process>, String, u64);
+/// many of the owner's have ended without being collected. Last, whether the system hides one of
+/// the owner's. What is visible can still be ended then, but that nothing is left cannot be told.
+pub(crate) struct Table(
+    HashMap<u32, Process>,
+    String,
+    u64,
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code))] bool,
+);
 
 impl Table {
     /// Not from `ps`, which works out the start from the clock. When the clock is set, every
@@ -203,6 +209,7 @@ impl Table {
         let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
         let mut table = HashMap::new();
         let mut ended = 0;
+        let mut hidden = false;
         for entry in std::fs::read_dir("/proc")? {
             let name = entry?.file_name();
             let Some(pid) = name.to_str().and_then(|name| name.parse().ok()) else {
@@ -220,15 +227,13 @@ impl Table {
                 Err(error)
                     if error.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error())
                         || error.kind() == io::ErrorKind::NotFound => {}
-                // The system may hide what belongs to someone else. Without one of the owner's
-                // the list would be incomplete.
-                Err(error)
-                    if error.kind() == io::ErrorKind::PermissionDenied
-                        && user_of(pid).ok() != Some(own) => {}
+                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                    hidden |= user_of(pid).ok() == Some(own);
+                }
                 Err(error) => return Err(error),
             }
         }
-        Ok(Self(table, boot.trim().into(), ended))
+        Ok(Self(table, boot.trim().into(), ended, hidden))
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -249,7 +254,12 @@ impl Table {
         }
         let text = String::from_utf8_lossy(&output.stdout);
         let processes = text.lines().filter_map(parse).collect();
-        Ok(Self(processes, String::new(), 0))
+        Ok(Self(processes, String::new(), 0, false))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn is_incomplete(&self) -> bool {
+        self.3
     }
 
     /// Tells one start of the computer from the next. The first process starts with it, or with
@@ -604,10 +614,10 @@ mod tests {
 
     #[test]
     fn a_restart_is_noticed_where_the_first_process_is_hidden() {
-        let hidden = |boot: &str| Table(HashMap::new(), boot.into(), 0);
+        let hidden = |boot: &str| Table(HashMap::new(), boot.into(), 0, false);
         assert_ne!(hidden("one").boot(), hidden("two").boot());
         let first = parse_stat(&stat("S", 1), "one").unwrap();
-        let seen = Table(HashMap::from([(1, first)]), "one".into(), 0);
+        let seen = Table(HashMap::from([(1, first)]), "one".into(), 0, false);
         // A container has its own first process, and starts again without the computer.
         assert_eq!(seen.boot(), "4321 one");
         assert!(!Table::read().unwrap().1.is_empty());
@@ -644,7 +654,7 @@ mod tests {
             };
             (*id, process)
         });
-        Table(of.collect(), "one".into(), 0)
+        Table(of.collect(), "one".into(), 0, false)
     }
 
     #[test]
@@ -761,6 +771,7 @@ mod tests {
             lines.iter().filter_map(|l| parse(l)).collect(),
             String::new(),
             0,
+            false,
         );
         assert_eq!((table.0.len(), table.tasks()), (3, 2));
         assert_eq!(table.started(20), Some("Wed Dec 23 07:54:01 2026"));

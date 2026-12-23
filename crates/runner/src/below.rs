@@ -243,7 +243,7 @@ pub(crate) fn finish(
         let mut may = strangers(&table, &recorded.started, &record.above);
         may.retain(|id| !stopped.left.contains(id));
         stopped.left.extend(may);
-        stopped.confirmed = stopped.left.is_empty();
+        stopped.confirmed = stopped.left.is_empty() && !table.is_incomplete();
         if !stopped.confirmed {
             break;
         }
