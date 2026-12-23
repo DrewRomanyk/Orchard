@@ -2,6 +2,7 @@
 
 use std::{
     fs,
+    os::unix::fs::{DirBuilderExt, PermissionsExt, symlink},
     path::{Path, PathBuf},
     process::Command,
     thread,
@@ -20,6 +21,12 @@ use crate::{folder, request, said, soon};
 /// Far less than any program here sleeps, and far more than a call needs.
 const SOON: Duration = Duration::from_secs(20);
 
+fn private(folder: &Path) -> PathBuf {
+    let made = fs::DirBuilder::new().mode(0o700).create(folder);
+    made.unwrap();
+    folder.canonicalize().unwrap()
+}
+
 fn path() -> String {
     std::env::var("PATH").unwrap()
 }
@@ -37,6 +44,8 @@ impl Fake {
             fs::create_dir_all(place.path().join(name)).unwrap();
         }
         fs::write(place.path().join("private/token"), "secret").unwrap();
+        let data = private(&place.path().join("data"));
+        fs::write(data.join("sign-in"), "secret").unwrap();
         let runner = Self::connect(place.path());
         Self { place, runner }
     }
@@ -49,6 +58,7 @@ impl Fake {
             command: vec!["python3".into(), "-B".into(), script.into()],
             folder: fake,
             env: vec![("PATH".into(), path()), ("FAKE_PRODUCT".into(), product)],
+            data: place.join("data").canonicalize().unwrap(),
         })
     }
 
@@ -152,7 +162,9 @@ struct Shell(TempDir);
 
 impl Shell {
     fn new() -> Self {
-        Self(tempfile::tempdir().unwrap())
+        let shell = Self(tempfile::tempdir().unwrap());
+        private(&shell.file("data"));
+        shell
     }
 
     fn file(&self, name: &str) -> PathBuf {
@@ -164,6 +176,7 @@ impl Shell {
             command: vec!["/bin/sh".into(), "-c".into(), script.into()],
             folder: self.0.path().into(),
             env: vec![("PATH".into(), path()), ("OWN".into(), "word".into())],
+            data: self.file("data").canonicalize().unwrap(),
         }
     }
 
@@ -195,6 +208,30 @@ impl Shell {
 }
 
 const NOTHING: &str = r#"echo '{"call":"stop","left":"nothing"}'"#;
+
+#[test]
+fn the_rules_hold_nobody_up_while_a_call_is_under_way() {
+    let shell = Shell::new();
+    let runner = Strict::new(shell.bridge(&format!(
+        r#"read line; case $line in *'"call":"stop"'*) {NOTHING};; *) echo > looks; sleep 300;; esac"#
+    )));
+    let (stop, _) = said(&json!("stop"), &Value::Null);
+    let Request::Stop(run) = request(&stop) else {
+        panic!("It is another call");
+    };
+    let limit = soon();
+    thread::scope(|scope| {
+        let waits = scope.spawn(|| runner.look(&look(&run, None, 1000), &limit));
+        while !shell.file("looks").exists() {
+            assert!(!waits.is_finished(), "It never looked");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(runner.stop(&run, &soon()), Ok(Left::Nothing));
+        assert!(!waits.is_finished(), "The stop waited for the look");
+        limit.give_up();
+        assert_eq!(waits.join().unwrap(), Err(NoAnswer::TimeUp));
+    });
+}
 
 #[test]
 fn a_call_that_is_over_leaves_no_program_behind() {
@@ -288,11 +325,53 @@ fn a_program_gets_its_request_whole_and_nothing_else() {
         .filter(|name| !["PWD", "SHLVL", "_"].contains(name));
     let mut names: Vec<_> = names.collect();
     names.sort_unstable();
-    assert_eq!(names, ["OWN", "PATH"]);
+    assert_eq!(names, ["ORCHARD_PLUGIN_DATA", "OWN", "PATH"]);
 
     // One that does not read it at all holds nobody up.
     let told = shell.bridge(prepared).ask(&ask, &soon());
     assert_eq!(told, Ok(Answer::Prepare(Prepared::Prepared)));
+}
+
+#[test]
+fn a_program_starts_only_with_a_folder_that_is_its_own() {
+    let shell = Shell::new();
+    let mut bridge = shell.bridge(&format!("echo > \"$ORCHARD_PLUGIN_DATA/was\"; {NOTHING}"));
+    // Nobody can lead it elsewhere.
+    bridge
+        .env
+        .push(("ORCHARD_PLUGIN_DATA".into(), "/nowhere".into()));
+    let (stop, _) = said(&json!("stop"), &Value::Null);
+    let stop = request(&stop);
+    let data = bridge.data.clone();
+    assert_eq!(
+        bridge.ask(&stop, &soon()),
+        Ok(Answer::Stop(Left::Nothing)),
+        "{data:?}"
+    );
+    fs::remove_file(data.join("was")).unwrap();
+
+    let refuses = |bridge: &Bridge| {
+        let told = bridge.ask(&stop, &soon());
+        assert!(matches!(told, Err(NoAnswer::Died(_))), "{told:?}");
+        assert!(!data.join("was").exists());
+    };
+    let at = |folder: PathBuf| Bridge {
+        data: folder,
+        ..bridge.clone()
+    };
+    let root = data.parent().unwrap();
+    symlink(&data, root.join("link")).unwrap();
+    symlink(root, root.join("up")).unwrap();
+    fs::write(root.join("file"), "").unwrap();
+    fs::set_permissions(root.join("file"), fs::Permissions::from_mode(0o600)).unwrap();
+    for name in ["missing", "link", "up/data", "file"] {
+        refuses(&at(root.join(name)));
+    }
+    refuses(&at("data".into()));
+    for mode in [0o750, 0o701] {
+        fs::set_permissions(&data, fs::Permissions::from_mode(mode)).unwrap();
+        refuses(&bridge);
+    }
 }
 
 #[test]

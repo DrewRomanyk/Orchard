@@ -9,6 +9,8 @@
   {"why": "a value for a variable", "change": {"environment": ["HOME=/"]}},
   {"why": "every variable", "change": {"environment": ["*"]}},
   {"why": "its own idea of PATH", "change": {"environment": ["PATH"]}},
+  {"why": "its own idea of its folder", "change": {"environment": ["ORCHARD_PLUGIN_DATA"]}},
+  {"why": "another name of Orchard's", "change": {"environment": ["HOME", "ORCHARD_TOKEN"]}},
   {"why": "one variable twice", "change": {"environment": ["HOME", "HOME"]}},
   {"why": "one variable without a list", "change": {"environment": "HOME"}},
   {"why": "no word about variables", "change": {"environment": null}},

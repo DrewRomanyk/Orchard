@@ -21,11 +21,11 @@
       }
     },
     "environment": {
-      "description": "The variables of the owner's own environment that it gets, by name. The owner sees them before it runs for the first time. It gets PATH in any case, and nothing else.",
+      "description": "The variables of the owner's own environment that it gets, by name. The owner sees them before it runs for the first time. It gets PATH and ORCHARD_PLUGIN_DATA in any case, and nothing else.",
       "type": "array",
       "maxItems": 16,
       "uniqueItems": true,
-      "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$", "not": { "const": "PATH" } }
+      "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$", "not": { "pattern": "^(PATH$|ORCHARD_)" } }
     }
   },
   "$defs": {

@@ -2,12 +2,13 @@
 
 use std::{
     ffi::OsString,
+    fs,
     io::{self, Read, Write},
     os::{
         fd::{AsFd, BorrowedFd},
-        unix::process::CommandExt,
+        unix::{fs::MetadataExt, process::CommandExt},
     },
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
     time::Duration,
 };
@@ -15,7 +16,7 @@ use std::{
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     fs::{OFlags, fcntl_getfl, fcntl_setfl},
-    process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid},
+    process::{Pid, Signal, WaitId, WaitIdOptions, geteuid, kill_process_group, waitid},
 };
 
 use super::{Answer, Ask, LONGEST_LINE, Limit, NoAnswer, Request};
@@ -23,6 +24,8 @@ use crate::{group::spawning, text::plain};
 
 /// How long it takes at most to notice that a call was given up or that its program ended.
 const TICK: Duration = Duration::from_millis(20);
+/// Names `Bridge::data` to the program.
+const DATA: &str = "ORCHARD_PLUGIN_DATA";
 /// How much of the end of standard error is kept.
 const LOG: usize = 2000;
 
@@ -33,8 +36,11 @@ pub struct Bridge {
     /// The program with its arguments, never a shell string.
     pub command: Vec<OsString>,
     pub folder: PathBuf,
-    /// All of its environment. Nothing is inherited.
+    /// All of its environment, beside the folder below. Nothing is inherited.
     pub env: Vec<(String, String)>,
+    /// The plugin's own folder for good. It can hold a sign-in, so nothing starts if somebody else
+    /// can open it, or if it is not really there.
+    pub data: PathBuf,
 }
 
 impl Ask for Bridge {
@@ -85,12 +91,14 @@ impl Call {
             .command
             .split_first()
             .ok_or_else(|| io::Error::other("It names no program."))?;
+        check_data(&bridge.data)?;
         let child = spawning(
             Command::new(program)
                 .args(args)
                 .current_dir(&bridge.folder)
                 .env_clear()
                 .envs(bridge.env.iter().map(|(name, value)| (name, value)))
+                .env(DATA, &bridge.data)
                 .process_group(0)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -120,6 +128,7 @@ impl Call {
             // Asked before the last look at its output, so nothing that it wrote is missed.
             let ended = self.has_ended();
             if ended {
+                // Else what it left could go on writing, and there would never be a last look.
                 self.end_group();
             }
             let news = take(&mut output, &mut said) | take(&mut log, &mut self.log);
@@ -158,16 +167,29 @@ impl Call {
         !matches!(found, Ok(None))
     }
 
-    /// Ends all of it for good. Nothing may signal its group after this.
+    /// Ends all of it for good. Its number is only safe to signal until its status is collected.
     fn end(&mut self) -> io::Result<ExitStatus> {
         self.end_group();
         self.collected = true;
         self.child.wait()
     }
 
-    /// Only before its status is collected. Fails if nothing but the ended program is left.
+    /// Fails if nothing but the ended program is left.
     fn end_group(&self) {
         let _ = kill_process_group(Pid::from_child(&self.child), Signal::KILL);
+    }
+}
+
+/// A folder at its full path without links, that only the owner's account can open.
+fn check_data(folder: &Path) -> io::Result<()> {
+    let about = fs::symlink_metadata(folder)?;
+    let plain = about.is_dir() && folder.is_absolute() && folder.canonicalize()? == folder;
+    let own = about.uid() == geteuid().as_raw() && about.mode() & 0o077 == 0;
+    match plain && own {
+        true => Ok(()),
+        false => Err(io::Error::other(
+            "The plugin's folder is a link, or others can open it.",
+        )),
     }
 }
 

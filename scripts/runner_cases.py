@@ -32,7 +32,8 @@ class Bench:
     agents = {}
 
     def __init__(self, folder):
-        self.folder = folder
+        # A bench makes the second one, and puts there what the runner needs from the beginning.
+        self.folder, self.data = folder, folder / "plugin-data"
 
     def command(self):
         raise NotImplementedError
@@ -40,6 +41,7 @@ class Bench:
     def __getattr__(self, name):
         """starts() counts agents ever started, running() all their programs that live now.
         sent() has the exact lines that must arrive, confirmed() those it may forget by now.
+        secret() is what the runner signs in with.
         restart_product() cuts off what runs, and lets the product go on as it does by itself."""
         def not_offered(*_):
             raise unittest.SkipTest(f"This bench has no {name}")
@@ -99,6 +101,7 @@ class World:
     def start_runner(self):
         self.runner = subprocess.Popen(
             self.bench.command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
+            env={**os.environ, "ORCHARD_PLUGIN_DATA": str(self.bench.data)},
         )
 
     def end_runner(self):
@@ -286,6 +289,26 @@ class RunnerCases(unittest.TestCase):
         for file in world.files.rglob("*"):
             self.assertNotIn(world.token, file.read_text() if file.is_file() else "")
         self.assertNotIn(world.token, world.told)
+
+    def test_nobody_sees_what_it_signs_in_with(self):
+        world = self.world().begin()
+        secret = world.bench.secret()
+        world.look()
+        world.close()
+        for file in world.files.rglob("*"):
+            self.assertNotIn(secret, file.read_text() if file.is_file() else "")
+        self.assertNotIn(secret, world.told)
+
+    def test_signed_out_nothing_starts(self):
+        world, other = self.world(), self.world()
+        world.prepare()
+        for one in (world, other):
+            one.bench.sign_out()
+            accounts = one.ask("describe", run=None)["accounts"]
+            self.assertFalse([one for one in accounts if one["ready"]["is"] == "yes"])
+        self.assertEqual(world.ask("go")["is"], "refused")
+        self.assertEqual(other.prepare()["is"], "refused")
+        self.assertEqual((world.bench.starts(), other.bench.starts()), (0, 0))
 
     def test_notes_that_do_not_fit_lead_nowhere(self):
         for harm in ("foreign", "torn", "gone"):
