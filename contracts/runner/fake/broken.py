@@ -1,5 +1,7 @@
 """Runners that each break one rule, to show that a case notices: `broken.py NAME FOLDER`."""
+import atexit
 import json
+import os
 import sys
 import time
 from contextlib import nullcontext
@@ -236,7 +238,16 @@ class Hangs(Runner):
 
 class Over_but_open(Runner):
     def shut(self, ask, notes):
-        return self.product.get(notes["session"])["agent"]
+        return notes
+
+
+class Takes_its_notes_for_the_product(Runner):
+    """From the third review: what it is about to do counts as done."""
+    def shut(self, ask, notes):
+        notes = {**notes, "closed": True, "shut": True}
+        self.note(ask, notes)
+        self.product.close(notes["session"])
+        return notes
 
 
 class Never_says_that_it_goes_on(Runner):
@@ -262,6 +273,29 @@ class Helps_it_go_on(Runner):
 class Thinks_it_was_stopped(Runner):
     def stop(self, ask):
         return {"left": "nothing"} if self.notes(ask)["closed"] else super().stop(ask)
+
+
+class Keeps_its_notes_in_its_head(Runner):
+    def note(self, ask, notes):
+        self.kept = notes
+
+    def notes(self, ask):
+        try:
+            return self.kept
+        except AttributeError:
+            raise Unfit("It never heard of this run.") from None
+
+
+class Says_more_than_its_answer(Runner):
+    def reply(self, ask):
+        print("There is an update.")
+        return super().reply(ask)
+
+
+class Fails_after_its_answer(Runner):
+    def reply(self, ask):
+        atexit.register(os._exit, 1)
+        return super().reply(ask)
 
 
 class Says_all_the_right_words(Runner):

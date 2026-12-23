@@ -7,10 +7,9 @@ use serde::Deserialize;
 
 use crate::{
     Checked, Invalid, Loaded, check_format, check_line, check_list, check_name, check_version,
-    ensure,
     extension::{check_command, command},
     files::Folder,
-    load_all, object,
+    load_all, object_of_this_format,
     run::search_path,
 };
 
@@ -47,7 +46,7 @@ pub fn load_runners(folders: &[PathBuf]) -> Loaded<RunnerPlugin> {
 impl RunnerPlugin {
     pub fn load(folder: &Path) -> Result<Self, Invalid> {
         let folder = Folder::open(folder)?;
-        let file: RunnerFile = object(&folder.text(FILE)?)
+        let file: RunnerFile = object_of_this_format(&folder.text(FILE)?)
             .and_then(|file| check(&file).map(|()| file))
             .map_err(|why| folder.invalid(FILE, why))?;
         let plugin = Self {
@@ -67,7 +66,8 @@ impl RunnerPlugin {
     }
 
     /// The program with its arguments, and its own files in full. Ask again before each start,
-    /// because this looks whether they are still there.
+    /// because this looks whether they are still there. It is no protection against somebody who
+    /// can write to the folder.
     pub fn command(&self) -> Result<Vec<OsString>, Invalid> {
         command(&self.folder, &self.command)
     }
@@ -99,10 +99,10 @@ fn check(file: &RunnerFile) -> Checked {
         let taken = *name == "PATH" || name.starts_with("ORCHARD_");
         starts && name.len() <= 64 && name.bytes().all(allowed) && !taken
     };
-    let wrong = file.environment.iter().find(|name| !fits(name));
-    ensure(wrong.is_none(), || {
-        format!(
+    match file.environment.iter().find(|name| !fits(name)) {
+        Some(wrong) => Err(format!(
             "environment names {wrong:?}. Only names such as HOME, never PATH or one of Orchard's own"
-        )
-    })
+        )),
+        None => Ok(()),
+    }
 }

@@ -12,7 +12,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, ValidationError
 
 sys.dont_write_bytecode = True
 import bundle_rules  # noqa: E402
@@ -78,12 +78,22 @@ CAUGHT = {
     "Helps_it_go_on": GOES_ON,
     "Over_but_open": "what_is_over_never_goes_on",
     "Thinks_it_was_stopped": "a_stop_ends_what_went_on_while_nobody_could_reach_it",
+    "Keeps_its_notes_in_its_head": "one_run_starts_once_whatever_is_repeated",
+    "Says_more_than_its_answer": "each_end_says_how",
+    "Fails_after_its_answer": "each_end_says_how",
 }
 # One mistake, and each order in which it does harm.
-OVERLAPS = [
-    "a_slow_prepare_replaces_no_newer_one", "a_slow_go_starts_no_second_agent",
-    "a_slow_stop_forgets_nothing_that_a_newer_one_found",
-]
+IN_EACH_ORDER = {
+    "Lets_calls_overlap": [
+        "a_slow_prepare_replaces_no_newer_one", "a_slow_go_starts_no_second_agent",
+        "a_slow_stop_forgets_nothing_that_a_newer_one_found",
+    ],
+    "Takes_its_notes_for_the_product": [
+        "a_stop_that_never_arrived_makes_nothing_over",
+        "a_stop_that_never_arrived_does_not_hold_back_a_late_start",
+        "a_death_on_the_way_to_over_makes_nothing_over",
+    ],
+}
 
 
 def load(contract, filename):
@@ -341,8 +351,8 @@ class ContractTests(unittest.TestCase):
         plugin.validate(example)
         self.assert_strict(plugin, example, optional=())
         for case in load("runner", "refused-plugins.json"):
-            with self.subTest(why=case["why"]):
-                self.assertFalse(plugin.is_valid({**example, **case["change"]}))
+            with self.subTest(why=case["why"]), self.assertRaises((Contradiction, ValidationError)):
+                plugin.validate(read(json.dumps({**example, **case["change"]}).encode()))
 
     def test_the_example_bundle_fits(self):
         example = CONTRACTS / "bundle/example"
@@ -603,7 +613,7 @@ class ContractTests(unittest.TestCase):
         """Without this, a case that can never fail would look like a proof."""
         runner_cases.load(FAKE)
         broken = set(importlib.import_module("broken").BROKEN)
-        pairs = [*CAUGHT.items(), *(("Lets_calls_overlap", case) for case in OVERLAPS)]
+        pairs = [*CAUGHT.items(), *((name, case) for name, cases in IN_EACH_ORDER.items() for case in cases)]
         self.assertEqual({name for name, _ in pairs}, broken, "each needs a case")
         for (_, name), case, result in self.play([(["broken.py", n], c) for n, c in pairs]):
             with self.subTest(broken=name, case=case):

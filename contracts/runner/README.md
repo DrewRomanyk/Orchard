@@ -6,7 +6,7 @@ A runner starts agents for Orchard and says what it sees of them. Omnigent, T3 C
 
 ## The calls
 
-[Requests](request.schema.json) and [answers](answer.schema.json) are JSON, one per line, in the same order. Every call about a run carries `run`, an identity that Orchard never gives out twice, and `files`, a folder on Orchard's disk for the runner's own notes. A runner can die at any time, and a new one goes on from these two alone.
+[Requests](request.schema.json) and [answers](answer.schema.json) are JSON, one line each. Every call about a run carries `run`, an identity that Orchard never gives out twice, and `files`, a folder on Orchard's disk for the runner's own notes. A runner can die at any time, and a new one goes on from these two alone.
 
 | Call | Does | Answers | No answer means |
 |---|---|---|---|
@@ -34,7 +34,7 @@ An account lists the optional calls it takes, and Orchard sends no others. Withi
 - **`nothing` is final.** Nothing of the run is running, waiting or on its way, and nothing of it can ever start again, also when `go` was never confirmed. `prepare` and `go` are refused from then on. Anything less is `something` or `unknown`, with a reason. Helpers and commands that the agent started belong to the run.
 - **Only this run's agent gets Orchard's tools.** The runner passes on the path of the token's file and never opens, copies or shows the file.
 - **Only Orchard starts.** A runner never repeats, resumes or replaces a run by itself.
-- **There is one exception.** A product may go on by itself with a run that is not over: after an interruption, such as a restart of its own, or when something ends that the agent itself started and waited for. It stays the same run, with one turn, the same tools and never more than one agent at a time. `describe` says so in `goesOn`, for the owner to see before the first run, and a line of the kind `problem` says when it happened. Before a runner says `over` or `nothing`, it makes sure that the product can no longer do this, and then looks again.
+- **There is one exception.** A product may go on by itself with a run that is not over: after an interruption, such as a restart of its own, or when something ends that the agent itself started and waited for. It stays the same run, with one turn, the same tools and never more than one agent at a time. `describe` says so in `goesOn`, for the owner to see before the first run, and a line of the kind `problem` says when it happened. Before a runner says `over` or `nothing`, it makes sure that the product can no longer do this, and then looks again. Its own note that it is about to close the run proves nothing. Only what the product confirmed counts, also after a crash or a `stop` that did not get through.
 - **A permission or question has an ID of its own** for one action of one turn. `decide` and `answer` repeat the text that was shown, and the turn if it is known by now. They count once. A run may ask for a million characters in all, because Orchard never forgets an ID while the run is open. A `hint` carries no words, starts no turn and answers nothing.
 - **A permission never comes as a question.** Only the owner decides one, but the project's Lead may answer a question. A runner that cannot tell them apart says `permission`.
 
@@ -66,13 +66,14 @@ A folder with a [runner.json](plugin.schema.json) names the program. [The fake's
 - **Its process group ends with the call.** Orchard kills what is left when the answer is there or the time is up. A plugin that starts something that has to go on, asks its product to do it.
 - **Nothing is inherited.** It gets `PATH`, `ORCHARD_PLUGIN_DATA` and the variables that `environment` names. The owner sees these names before it runs for the first time. Names that start with `ORCHARD_` cannot be asked for. It works in its own folder, not in the project's.
 - **It has one folder for good.** `ORCHARD_PLUGIN_DATA` is its full path. It is there before the first call, only the owner's account can open it, and an update of the plugin keeps it. Here belong a sign-in and a list of what the plugin made in its product. The plugin's own sign-in program gets it the same way. Nothing from a sign-in may appear in an answer, a log or the notes of a run. `files` stay what they are, and go when the run is settled.
+- **No worker may write to the folder with the plugin's program,** because whoever can change the program acts as the owner. Orchard looks before each start that its files are there and are no links. That is no protection against somebody who can write there.
 - **Standard error is for people.** Orchard shows the end of it when a call fails. Write no secrets there.
 
 ## Examples and cases
 
 [A whole run](example.json), [a lost start](lost-start.json), [missing lines](missed-lines.json), [a wait that looks idle](permission-looks-idle.json), [lost contact](lost-contact.json), [a start that is heard late](late-start.json) and [a turn that gets its name later](named-later.json). [refused.json](refused.json), [refused-stories.json](refused-stories.json) and [refused-lines.json](refused-lines.json) list what must be refused, by a schema or by the [rules](../../scripts/runner_rules.py) about how a line is written and fits the others. The sentences under `then` are not checked yet.
 
-[runner_cases.py](../../scripts/runner_cases.py) drives any runner as a separate program. What really happened comes from a [bench](fake/bench.py) beside it, never from the runner. The [fake](fake/runner.py) passes, also [with an honest limit](fake/limited.py). [Versions that each break one rule](fake/broken.py) must be caught.
+[runner_cases.py](../../scripts/runner_cases.py) drives any runner as Orchard does, with a new process for each call. What really happened comes from a [bench](fake/bench.py) beside it, never from the runner. The [fake](fake/runner.py) passes, also [with an honest limit](fake/limited.py). [Versions that each break one rule](fake/broken.py) must be caught.
 
 ```sh
 ORCHARD_RUNNER_BENCH=path/bench.py mise exec -- uv run --python 3.13.12 --locked scripts/check-contracts.py RunnerCases
