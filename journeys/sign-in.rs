@@ -491,6 +491,7 @@ const DOES: [(&str, &str); 31] = [
     ),
     ("GET /api/projects/:id/lead/notes", "lead_notes x"),
     ("GET /api/projects/:id/feedback", "feedback x"),
+    ("GET /api/tasks", ""),
     ("GET /api/tasks/:id", "task x"),
     ("GET /api/tasks/:id/design/:revision", "design_revision x 1"),
     (

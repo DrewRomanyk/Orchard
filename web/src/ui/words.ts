@@ -1,4 +1,4 @@
-import type { Account, Check, HelpRequest, LogLine, Message, Phase, PhaseStatus, Run } from "../api/types.ts";
+import type { Account, Check, HelpRequest, InboxItem, LogLine, Message, Phase, PhaseStatus, Run } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 
 // Everything Orchard says about a state, in one place, so it uses the same words everywhere.
@@ -12,6 +12,21 @@ export const phaseWord: Record<PhaseStatus, string> = {
   continue: "Ready to continue",
   result: "Result ready",
   done: "Done",
+};
+
+/** What a task is at, or what it needs. */
+export const stateWord: Record<InboxItem["kind"], string> = {
+  question: "Question",
+  result: "Result ready",
+  stopped: "Stopped",
+  continue: "Ready to continue",
+  approve_design: "Design to approve",
+  start: "Ready to start",
+  working: "Working",
+  waiting: "Waiting",
+  lead_answered: "The Lead answered",
+  done: "Done",
+  branch: "Not in your repository",
 };
 
 /** What the status means for the owner: act, watch, wait or nothing. */
@@ -108,10 +123,16 @@ export function list(items: string[]): string {
 
 export const count = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
-export function clock(at: string | Date, now = new Date()): string {
+/** How this browser's language writes the time. */
+export const usualHours = (): 12 | 24 =>
+  (new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hourCycle?.startsWith("h1") ? 12 : 24);
+
+/** A component takes `useClock` instead, which knows what the owner chose. */
+export function clock(at: string | Date, hours: 12 | 24 = usualHours(), now = new Date()): string {
   const date = new Date(at);
   if (Number.isNaN(date.getTime())) return "at an unknown time";
-  const time = date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const time = date.toLocaleTimeString(undefined, hours === 12
+    ? { hour: "numeric", minute: "2-digit", hourCycle: "h12" } : { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   if (date.toDateString() === now.toDateString()) return time;
   const day = date.toLocaleDateString(undefined, { day: "numeric", month: "short" });
   return `${day}, ${time}`;

@@ -23,6 +23,7 @@ export const read = {
   packs: "/api/packs" as Read<Pack[]>,
   bundles: "/api/bundles" as Read<Bundle[]>,
   tasks: (id: Id) => `${project(id)}/tasks` as Read<TaskSummary[]>,
+  allTasks: "/api/tasks" as Read<TaskSummary[]>,
   task: (id: Id) => task(id) as Read<Task>,
   revision: (id: Id, n: number) => `${task(id)}/design/${n}` as Read<DesignRevision>,
   log: (id: Id) => `${phase(id)}/log` as Read<LogLine[]>,

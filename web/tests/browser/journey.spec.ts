@@ -23,10 +23,12 @@ test("a code in the address signs in and leaves no trace", async ({ page, orchar
   expect(page.url()).not.toContain("code");
 });
 
-test("the Inbox puts what needs you first", async ({ page, orchard }) => {
+test("the page of what needs you puts that first, and then what the Lead takes care of", async ({ page, orchard }) => {
   await orchard.open();
-  await expect(page.getByRole("heading", { level: 2 })).toHaveText([/^Needs you/, /^Working/, /^Waiting/, /^Settled/]);
-  await expect(page).toHaveTitle("(8) Inbox · Orchard");
+  await expect(page.getByRole("table", { name: "Needs you" }).getByRole("rowheader")).toHaveCount(8);
+  await expect(page.locator("main table").first()).toHaveAccessibleName("Needs you");
+  await expect(page.getByRole("heading", { level: 2 })).toHaveText(["What the Lead takes care of"]);
+  await expect(page).toHaveTitle("(8) Needs you · Orchard");
 });
 
 test("answer a question in two steps, and nothing starts", async ({ page, orchard }) => {
@@ -102,11 +104,11 @@ test("an answer is refused when the design was approved elsewhere, and the refus
 
 test("a question the Lead answers can be read and corrected", async ({ page, orchard }) => {
   await orchard.open();
-  const waiting = page.getByRole("region", { name: /^Waiting/ });
+  const waiting = page.getByRole("region", { name: "What the Lead takes care of" });
   await expect(waiting).toContainText("The Lead is looking at it");
   await expect(waiting.getByRole("button", { name: "Answer it myself" })).toBeVisible();
   orchard.mock.leadAnswers("req-cut", "cut-2", "Design r1, Acceptance 2: “at most 60 characters”.");
-  const settled = page.getByRole("region", { name: /^Settled/ }).getByRole("listitem").filter({ hasText: "May a long title" });
+  const settled = page.getByRole("region", { name: "What the Lead takes care of" }).getByRole("row").filter({ hasText: "May a long title" });
   await expect(settled).toContainText("The Lead answered");
   await expect(settled).toContainText("Based on: “Design r1, Acceptance 2");
   await expect(settled).not.toContainText(/your decision/i);
@@ -123,7 +125,7 @@ test("a question the Lead answers can be read and corrected", async ({ page, orc
 test("a question the Lead passes up shows both wordings", async ({ page, orchard }) => {
   await orchard.open();
   orchard.mock.leadPassesUp("req-cut", { leadNote: "The design allows both.", ask: "Where should a long branch name be cut?" });
-  await page.getByRole("region", { name: /^Needs you/ }).getByRole("link", { name: "Where should a long branch name be cut?" }).click();
+  await page.getByRole("table", { name: "Needs you" }).getByRole("link", { name: "Where should a long branch name be cut?" }).click();
   const card = page.getByRole("article", { name: "Where should a long branch name be cut?" });
   await expect(card).toContainText("The Lead says: “The design allows both.”");
   await expect(card).toContainText("The Lead reworded this question.");
@@ -178,10 +180,10 @@ test("the worker's own words stand open under a warning, and can be answered ins
   expect(orchard.sent()[0]!.body).toMatchObject({ version: 2, wording: 1, responseId: "keep-1c" });
 });
 
-test("the Inbox shows all of what the Lead answered", async ({ page, orchard }) => {
+test("what needs you also shows all of what the Lead answered", async ({ page, orchard }) => {
   await orchard.open();
   orchard.mock.leadAnswers("req-cut", "cut-2", "Design r1, Acceptance 2.", "Also delete the old names while you are there.");
-  const settled = page.getByRole("region", { name: /^Settled/ }).getByRole("listitem").filter({ hasText: "May a long title" });
+  const settled = page.getByRole("region", { name: "What the Lead takes care of" }).getByRole("row").filter({ hasText: "May a long title" });
   await expect(settled).toContainText("Its note: “Also delete the old names while you are there.”");
 });
 
@@ -200,7 +202,8 @@ test("take a question from the Lead, or hand one to a Lead that waits", async ({
 
 test("approve exactly the revision on screen after a protected edit", async ({ page, orchard }) => {
   await orchard.open();
-  await page.getByRole("link", { name: "r4 changes Acceptance." }).click();
+  const row = page.getByRole("row").filter({ hasText: "r4 changes Acceptance." });
+  await row.getByRole("link", { name: "Read and approve the design Replay an approval after a restart" }).click();
   const approve = page.getByRole("region", { name: "Approve r4" });
   await expect(page.getByRole("complementary")).toContainText("A protected section changed: Acceptance.");
   await expect(page.getByRole("complementary")).toContainText("Also changed: Details.");
@@ -484,7 +487,7 @@ test("a question can be answered with the keyboard alone", async ({ page, orchar
     const el = document.activeElement as HTMLElement;
     return new RegExp(source!).test([el.textContent, ...((el as HTMLInputElement).labels ?? [])].map((x) => (typeof x === "string" ? x : x?.textContent)).join(" "));
   }, [name.source]);
-  await press("Tab", at(/^How long should set-aside/));
+  await press("Tab", at(/^Question: How long should set-aside/));
   const outline = await page.evaluate(() => getComputedStyle(document.activeElement!, "::after").outlineStyle);
   expect(outline).toBe("solid");
   await page.keyboard.press("Enter");
@@ -549,7 +552,7 @@ test("an account runs without a limit only when you say so", async ({ page, orch
 });
 
 const SCREENS = {
-  "lists and forms": ["", "projects", "projects/new", "projects/prj-orchard", "projects/prj-orchard/new", "accounts", "packs", "nowhere"],
+  "lists and forms": ["", "work", "work?state=needs", "projects", "projects/new", "projects/prj-orchard", "projects/prj-orchard/new", "accounts", "packs", "nowhere"],
   tasks: ["t-aside", "t-late", "t-drafts", "t-logs", "t-names", "t-pays"].map((t) => `tasks/${t}`),
   "more tasks": ["t-guide", "t-council", "t-index?phase=t-index-build&question=req-sort"].map((t) => `tasks/${t}`),
   inspector: [...["design", "changes", "checks", "log"].map((s) => `tasks/t-late?show=${s}`), "tasks/t-replay?show=design"],
@@ -566,7 +569,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
         await page.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true)));
         await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
-        await test.step(screen || "inbox", () => audit(page));
+        await test.step(screen || "what needs you", () => audit(page));
       }
       expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
     });
