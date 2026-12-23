@@ -513,9 +513,9 @@ pub fn log_line(line: store::LogLine) -> LogLine {
 }
 
 pub fn project(project: &store::ProjectView, needs_review: bool) -> Project {
-    let checks = project.checks.iter().map(|(name, command)| CheckCommand {
-        name: name.clone(),
-        command: command.clone(),
+    let checks = project.checks.iter().map(|check| CheckCommand {
+        name: check.name.clone(),
+        command: check.command.clone(),
     });
     Project {
         id: project.id.clone(),

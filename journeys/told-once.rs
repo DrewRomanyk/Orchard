@@ -89,7 +89,7 @@ impl Desk {
             repo: "/repo",
             git: "/repo/.git",
             base: "main",
-            checks: &[("test".into(), vec!["true".into()])],
+            checks: &[("test".into(), vec!["true".into()]).into()],
         };
         let project = done(one.create_project(tap(), project).await?);
         let phase = |name, read_only| NewPhase {

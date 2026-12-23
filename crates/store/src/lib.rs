@@ -16,7 +16,7 @@ mod values;
 mod workers;
 
 pub use actions::{Act, Outcome as ActionOutcome};
-pub use checks::{CheckOn, CheckState};
+pub use checks::{CheckOn, CheckState, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
 pub use comments::Who;
 pub use events::{Change, CheckResult, Head, Recorded, Saved, Snapshot, Watch};
@@ -25,7 +25,7 @@ pub use host::{
     Standing,
 };
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
-pub use projects::NewProject;
+pub use projects::{NewProject, Settings};
 pub use read::*;
 pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
 pub use results::{
