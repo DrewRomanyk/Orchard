@@ -73,6 +73,9 @@ fn refused(why: No) -> Refusal {
         No::PhaseBlocked(Blocker::PreviousPhase) => {
             (Problem::Blocked, "Accept the phase before this one first.")
         }
+        No::PhaseBlocked(Blocker::OtherTask) => {
+            (Problem::Blocked, "This phase still waits for another task.")
+        }
         No::Answer(why) => return not_answered(why),
         No::Handoff(why) => (Problem::Blocked, show::blocked(why)),
         No::ChecksNotPassed => (

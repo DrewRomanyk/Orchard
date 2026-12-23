@@ -23,6 +23,8 @@ pub struct Facts {
     pub approved: bool,
     /// Every earlier phase has an accepted result.
     pub previous_done: bool,
+    /// Something this phase waits for in another task is not reached. See [`crate::wait`].
+    pub held: bool,
     pub worker: Worker,
     pub open_question: bool,
     /// An answer, a note, a new design or a new starting commit waits for the next worker.
@@ -34,6 +36,7 @@ pub struct Facts {
 pub enum Blocker {
     NotApproved,
     PreviousPhase,
+    OtherTask,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +53,12 @@ pub enum Status {
     Done,
 }
 
+/// A phase starts when everything before it is reached: the approved design, the phase before it
+/// and what it waits for in other tasks. Going on after a worker ended is a start too.
+///
+/// The first two are undone only after the phase was stopped. Another task can undo what it
+/// reached at any time, so that never hides what a worker does or left to decide.
+///
 /// A question comes before a result, because its answer can change what the owner accepts.
 pub fn status(facts: Facts) -> Status {
     if facts.outcome == Outcome::Accepted {
@@ -64,40 +73,40 @@ pub fn status(facts: Facts) -> Status {
         Status::Result
     } else {
         match facts.worker {
-            Worker::Never => Status::Ready,
             Worker::Active => Status::Working,
+            Worker::Never | Worker::Ended if facts.held => Status::Blocked(Blocker::OtherTask),
+            Worker::Never => Status::Ready,
             Worker::Ended if facts.news => Status::Continue,
             Worker::Ended => Status::Stopped,
         }
     }
 }
 
+/// Whether it began, is not accepted yet, and now waits for something in another task. That was
+/// undone or added since. Nothing stops for it, so the owner has to see it.
+pub fn went_ahead(facts: Facts) -> bool {
+    facts.held && facts.worker != Worker::Never && facts.outcome != Outcome::Accepted
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const YES_NO: [bool; 2] = [false, true];
-
     fn all() -> Vec<Facts> {
         let mut all = Vec::new();
-        for approved in YES_NO {
-            for previous_done in YES_NO {
-                for worker in [Worker::Never, Worker::Active, Worker::Ended] {
-                    for open_question in YES_NO {
-                        for news in YES_NO {
-                            for outcome in [Outcome::Nothing, Outcome::Proposed, Outcome::Accepted]
-                            {
-                                all.push(Facts {
-                                    approved,
-                                    previous_done,
-                                    worker,
-                                    open_question,
-                                    news,
-                                    outcome,
-                                });
-                            }
-                        }
-                    }
+        for flags in 0..32 {
+            let yes = |bit: u8| flags >> bit & 1 == 1;
+            for worker in [Worker::Never, Worker::Active, Worker::Ended] {
+                for outcome in [Outcome::Nothing, Outcome::Proposed, Outcome::Accepted] {
+                    all.push(Facts {
+                        approved: yes(0),
+                        previous_done: yes(1),
+                        held: yes(2),
+                        worker,
+                        open_question: yes(3),
+                        news: yes(4),
+                        outcome,
+                    });
                 }
             }
         }
@@ -107,22 +116,25 @@ mod tests {
     /// Checked against what each status promises, written without the order `status` uses.
     #[test]
     fn every_combination_of_facts_has_the_status_it_promises() {
-        assert_eq!(all().len(), 144);
+        assert_eq!(all().len(), 288);
         for facts in all() {
             let accepted = facts.outcome == Outcome::Accepted;
             let can_run = facts.approved && facts.previous_done && !accepted;
             let proposed = facts.outcome == Outcome::Proposed;
             let quiet = can_run && !facts.open_question && !proposed;
-            let ended = quiet && facts.worker == Worker::Ended;
+            let ended = quiet && facts.worker == Worker::Ended && !facts.held;
+            let never = quiet && facts.worker == Worker::Never && !facts.held;
+            let held = quiet && facts.worker != Worker::Active && facts.held;
             let not_approved = !accepted && !facts.approved;
             let waits = !accepted && facts.approved && !facts.previous_done;
             let promises = [
                 (Status::Done, accepted),
                 (Status::Blocked(Blocker::NotApproved), not_approved),
                 (Status::Blocked(Blocker::PreviousPhase), waits),
+                (Status::Blocked(Blocker::OtherTask), held),
                 (Status::Asks, can_run && facts.open_question),
                 (Status::Result, can_run && !facts.open_question && proposed),
-                (Status::Ready, quiet && facts.worker == Worker::Never),
+                (Status::Ready, never),
                 (Status::Working, quiet && facts.worker == Worker::Active),
                 (Status::Continue, ended && facts.news),
                 (Status::Stopped, ended && !facts.news),
@@ -130,6 +142,23 @@ mod tests {
             let kept: Vec<_> = promises.iter().filter(|(_, holds)| *holds).collect();
             assert_eq!(kept.len(), 1, "{facts:?}");
             assert_eq!(status(facts), kept[0].0, "{facts:?}");
+        }
+    }
+
+    #[test]
+    fn a_wait_changes_only_whether_something_can_start() {
+        for facts in all().into_iter().filter(|facts| facts.held) {
+            let free = status(Facts {
+                held: false,
+                ..facts
+            });
+            let starts = [Status::Ready, Status::Continue, Status::Stopped].contains(&free);
+            let expected = if starts {
+                Status::Blocked(Blocker::OtherTask)
+            } else {
+                free
+            };
+            assert_eq!(status(facts), expected, "{facts:?}");
         }
     }
 }
