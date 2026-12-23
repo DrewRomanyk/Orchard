@@ -22,6 +22,8 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     build: {
       target: "es2022", modulePreload: false, assetsInlineLimit: 0,
       ...(parts ? { outDir: path(".components"), emptyOutDir: true } : {}),
+      // Base UI marks its files for frameworks that draw on a server. The mark means nothing here.
+      rollupOptions: { onwarn: (warning, warn) => { if (warning.code !== "MODULE_LEVEL_DIRECTIVE") warn(warning); } },
     },
     server: {
       host: "127.0.0.1",
