@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from "react";
 import { OneLine } from "../text/Text.tsx";
 import { Autocomplete } from "@base-ui/react/autocomplete";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./dialog.tsx";
-import { Search } from "./icons.tsx";
+import { Button } from "./button.tsx";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "./dialog.tsx";
+import { Close, Search } from "./icons.tsx";
 import { heading, row } from "./popup.ts";
 
 export interface Found {
@@ -35,7 +36,7 @@ interface Searching {
 
 /**
  * The search over everything. The arrow keys move through the rows while the focus stays in the field,
- * Enter picks and Escape closes.
+ * Enter picks, and Escape or the button beside the field closes.
  *
  * shadcn/ui takes `cmdk` for this, which brings a second set of primitives with it. Base UI has the same.
  */
@@ -76,7 +77,7 @@ function Inside({ title, placeholder, groups, empty, onPick }: Searching) {
       onValueChange={(next, { reason }) => { if (reason !== "item-press") setQuery(next); }}
       itemToStringValue={(item: Found) => item.label}
     >
-      <div className="flex items-center gap-2.5 border-b border-border px-3.5">
+      <div className="flex items-center gap-2.5 border-b border-border pr-2 pl-3.5">
         <Search className="size-4 shrink-0 text-muted-foreground" />
         <Autocomplete.Input
           data-slot="command-input"
@@ -86,11 +87,12 @@ function Inside({ title, placeholder, groups, empty, onPick }: Searching) {
           placeholder={placeholder}
           className="min-h-11 w-full border-0 bg-transparent p-0 text-lg outline-none placeholder:text-muted-foreground touch:text-field"
         />
+        <DialogClose render={<Button variant="ghost" size="icon" aria-label="Close search" />}><Close /></DialogClose>
       </div>
       <Autocomplete.Empty>
         <div className="px-3.5 py-6 text-center text-muted-foreground">{empty}</div>
       </Autocomplete.Empty>
-      <Autocomplete.List data-slot="command-list" className="min-h-0 scroll-py-1 overflow-y-auto p-1 empty:hidden">
+      <Autocomplete.List aria-label="Results" data-slot="command-list" className="min-h-0 scroll-py-1 overflow-y-auto p-1 empty:hidden">
         {(group: FoundGroup) => (
           <Autocomplete.Group key={group.label} items={group.items}>
             <Autocomplete.GroupLabel className={heading}>{group.label}</Autocomplete.GroupLabel>

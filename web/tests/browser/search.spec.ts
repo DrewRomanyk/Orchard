@@ -44,7 +44,7 @@ test("a task is found by its words and its project, and opened by keyboard", asy
   await expect(field).toHaveValue("");
 });
 
-test("Escape gives the focus back, and the keys work while one is typing", async ({ page, orchard }) => {
+test("Escape and the close button give the focus back, and the keys work while one is typing", async ({ page, orchard }) => {
   await orchard.open("projects/prj-orchard/new");
   const outcome = page.getByLabel("Outcome");
   await outcome.fill("Nothing rings");
@@ -57,6 +57,10 @@ test("Escape gives the focus back, and the keys work while one is typing", async
   await page.keyboard.press("ControlOrMeta+k");
   await expect(search(page)).toHaveCount(0);
   await expect(outcome).toHaveValue("Nothing rings");
+  await expect(outcome).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.getByRole("button", { name: "Close search" }).click();
+  await expect(search(page)).toHaveCount(0);
   await expect(outcome).toBeFocused();
   if (!phone()) {
     await page.getByRole("button", { name: "Search" }).click();

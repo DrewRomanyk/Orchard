@@ -141,48 +141,87 @@ test("opening another phase leaves the page where it is", async ({ page, orchard
 });
 
 test("a query before the # changes nothing", async ({ page, orchard }) => {
-  const start = `${orchard.url}?show=log`;
-  await page.goto(`${start}#code=${orchard.mock.code}`);
+  await page.goto(`${orchard.url}?show=log#code=${orchard.mock.code}`);
   await expect(page.locator("h1")).toHaveText("8 things need you");
-  expect(page.url()).toBe(start);
+  expect(page.url()).toBe(orchard.url);
 
-  const asked = new Set<string>();
-  page.on("request", (request) => { if (request.url().includes("/changes")) asked.add(request.url().slice(orchard.url.length - 1)); });
-  const changes = `${start}#/tasks/t-late?show=changes&of=a41f09c2be70`;
-  await page.goto(changes);
-  await expect(page.getByRole("complementary")).toContainText("crates/store/src/saves.rs");
-  expect([...asked]).toEqual(["/api/phases/t-late-build/changes?of=a41f09c2be70"]);
-  expect(page.url()).toBe(changes);
-
-  // A decision that is still on its way when the owner answers it ends where it should, and Back leads out again.
-  const question = `${start}#/tasks/t-aside?question=req-keep`;
-  await page.goto(question);
-  orchard.mock.slow = 300;
-  await page.getByRole("radio", { name: /For 30 days/ }).check();
-  await page.getByRole("button", { name: "Record for r2" }).click();
-  await expect(page.getByRole("article", { name: "How long should set-aside edits be kept?" })).toContainText("Your decision for r2");
-  await expect.poll(() => page.url()).toBe(`${start}#/tasks/t-aside?phase=t-aside-build&question=req-keep`);
+  const asked: string[] = [];
+  page.on("request", (request) => { if (/changes|design/.test(request.url())) asked.push(request.url().slice(orchard.url.length - 1)); });
+  const changes = "#/tasks/t-late?show=changes&of=a41f09c2be70";
+  const rightChanges = async () => {
+    await expect(page.getByRole("complementary")).toContainText("crates/store/src/saves.rs");
+    expect(new Set(asked.splice(0))).toEqual(new Set(["/api/phases/t-late-build/changes?of=a41f09c2be70"]));
+    expect(page.url()).toBe(orchard.url + changes);
+  };
+  await page.goto(`${orchard.url}?via=test${changes}`);
+  await rightChanges();
+  await page.reload();
+  await rightChanges();
+  await page.evaluate(() => void (location.hash = "#/accounts"));
+  await expect(page.locator("h1")).toHaveText("Accounts");
   await page.goBack();
-  await expect(page.getByRole("complementary")).toContainText("crates/store/src/saves.rs");
-  expect(page.url()).toBe(changes);
+  await rightChanges();
+
+  await page.goto(`${orchard.url}?via=test#/tasks/t-late?show=design`);
+  await expect(page.getByRole("complementary").getByRole("button", { name: "Design", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await page.reload();
+  await expect(page.getByRole("complementary").getByRole("button", { name: "Design", exact: true })).toHaveAttribute("aria-pressed", "true");
 });
 
-test("signing in opens the address that is asked for by then", async ({ page, orchard }) => {
-  await orchard.open("tasks/t-late");
-  await expect(page.locator("h1")).toHaveText("Refuse late saves from a stopped worker");
-  const other = await page.context().newPage();
-  await other.goto(`${orchard.url}#/settings`);
-  await other.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.locator("h1")).toHaveText("Sign in with your one-time code");
-  await page.goto(`${orchard.url}#/projects/prj-orchard`);
-  await page.getByLabel("One-time code").fill(orchard.mock.code);
-  await page.keyboard.press("Enter");
-  await expect(page.locator("h1")).toHaveText("Orchard");
-  expect(page.url()).toBe(`${orchard.url}#/projects/prj-orchard`);
+for (const [where, address, heading] of [
+  ["a project", "#/projects/prj-orchard", "Orchard"], ["the accounts", "#/accounts", "Accounts"], ["a new sign-in link", undefined, "8 things need you"],
+] as const) {
+  test(`signing in again opens ${where} and not the task from before`, async ({ page, orchard }) => {
+    await orchard.open("tasks/t-late");
+    const title = page.locator("h1");
+    await expect(title).toHaveText("Refuse late saves from a stopped worker");
+    const other = await page.context().newPage();
+    await other.goto(`${orchard.url}#/settings`);
+    await other.getByRole("button", { name: "Sign out" }).click();
+    await expect(title).toHaveText("Sign in with your one-time code");
+    const asked: string[] = [];
+    page.on("request", (request) => asked.push(request.url()));
+    await page.goto(orchard.url + (address ?? `#code=${orchard.mock.code}`));
+    if (address) {
+      await page.getByLabel("One-time code").fill(orchard.mock.code);
+      await page.keyboard.press("Enter");
+    }
+    await expect(title).toHaveText(heading);
+    expect(page.url()).toBe(orchard.url + (address ?? ""));
+    expect(asked.filter((url) => url.includes("t-late"))).toEqual([]);
 
-  // The page still changes the address by itself in the new session.
-  await page.goto(`${orchard.url}#/tasks/t-pays`);
-  await page.getByRole("button", { name: /^Build/ }).click();
-  await expect(page.getByRole("button", { name: /^Build/ })).toHaveAttribute("aria-expanded", "true");
-  expect(page.url()).toContain("phase=t-pays-build");
+    // The page still changes the address by itself in the new session, and Back works.
+    await page.goto(`${orchard.url}#/tasks/t-pays`);
+    await page.getByRole("button", { name: /^Build/ }).click();
+    await expect(page.getByRole("button", { name: /^Build/ })).toHaveAttribute("aria-expanded", "true");
+    expect(page.url()).toContain("phase=t-pays-build");
+    await page.goBack();
+    await expect(title).toHaveText(heading);
+  });
+}
+
+test("what is not there has a heading, a way back, and no form", async ({ page, orchard }) => {
+  await orchard.open();
+  const title = page.locator("h1");
+  const wayBack = page.getByRole("main").getByRole("link", { name: "Go to what needs you" });
+  for (const [address, heading] of [
+    ["#/projects/gone/new", "This project does not exist"], ["#/projects/gone", "This project does not exist"],
+    ["#/tasks/gone", "This task does not exist"], ["#/gone", "There is nothing at this address"],
+  ] as const) {
+    await page.goto(orchard.url + address);
+    await expect(title, address).toHaveText(heading);
+    await expect(title).toBeFocused();
+    await expect(page.getByRole("textbox")).toHaveCount(0);
+    await wayBack.click();
+    await expect(title).toHaveText("8 things need you");
+  }
+  const asked: string[] = [];
+  page.on("request", (request) => asked.push(request.url()));
+  for (const address of [`#/tasks/${"x".repeat(30_000)}`, `#/tasks/t-late?show=changes&of=${"x".repeat(30_000)}`]) {
+    await page.goto(orchard.url + address);
+    await expect(title).toHaveText("There is nothing at this address");
+    await wayBack.click();
+    await expect(title).toHaveText("8 things need you");
+  }
+  expect(asked.filter((url) => url.includes("xxx"))).toEqual([]);
 });

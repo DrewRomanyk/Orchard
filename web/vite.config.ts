@@ -21,8 +21,10 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     esbuild: { jsx: "automatic" },
     build: {
       target: "es2022", modulePreload: false, assetsInlineLimit: 0,
+      // It comes from this computer, so one file is as good as several.
+      chunkSizeWarningLimit: 1000,
       ...(parts ? { outDir: path(".components"), emptyOutDir: true } : {}),
-      // The router marks its files for frameworks that draw on a server. The mark means nothing here.
+      // Base UI marks its files for frameworks that draw on a server. The mark means nothing here.
       rollupOptions: { onwarn: (warning, warn) => { if (warning.code !== "MODULE_LEVEL_DIRECTIVE") warn(warning); } },
     },
     server: {
