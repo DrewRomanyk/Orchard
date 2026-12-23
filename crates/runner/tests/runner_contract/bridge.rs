@@ -1,0 +1,317 @@
+//! The contract with a program of its own: the fake runner, and small ones that go wrong.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    thread,
+    time::{Duration, Instant},
+};
+
+use orchard_runner::contract::{
+    Answer, Ask, Bridge, End, Id, LONGEST_LINE, Left, Limit, Look, Looked, NoAnswer, Prepare,
+    Prepared, Request, Run, Runner, Settled, Started, State, Strict,
+};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+use crate::{folder, request, said, soon};
+
+/// Far less than any program here sleeps, and far more than a call needs.
+const SOON: Duration = Duration::from_secs(20);
+
+fn path() -> String {
+    std::env::var("PATH").unwrap()
+}
+
+/// The fake runner, started as `fake/runner.json` says, with a product and folders of its own.
+struct Fake {
+    place: TempDir,
+    runner: Strict<Bridge>,
+}
+
+impl Fake {
+    fn new() -> Self {
+        let place = tempfile::tempdir().unwrap();
+        for name in ["private/notes", "product", "work", "scratch"] {
+            fs::create_dir_all(place.path().join(name)).unwrap();
+        }
+        fs::write(place.path().join("private/token"), "secret").unwrap();
+        let runner = Self::connect(place.path());
+        Self { place, runner }
+    }
+
+    fn connect(place: &Path) -> Strict<Bridge> {
+        let fake = folder().join("fake").canonicalize().unwrap();
+        let script = fake.join("runner.py");
+        let product = place.join("product").to_str().unwrap().to_owned();
+        Strict::new(Bridge {
+            command: vec!["python3".into(), "-B".into(), script.into()],
+            folder: fake,
+            env: vec![("PATH".into(), path()), ("FAKE_PRODUCT".into(), product)],
+        })
+    }
+
+    fn ready(&self, agent: &str) -> Prepare {
+        let account = self.runner.describe(&soon()).unwrap().accounts[0].clone();
+        let root = self.place.path().canonicalize().unwrap();
+        let at = |name: &str| root.join(name).to_str().unwrap().to_owned();
+        let place = json!({"is": "local", "folder": at("work"), "scratch": at("scratch"),
+            "readable": [], "private": at("private"), "tools": {"program": "/usr/bin/true",
+            "args": ["mcp", at("private/token")], "names": ["get_brief"]}});
+        let (line, _) = said(
+            &json!("prepare"),
+            &json!({"request": {"files": at("private/notes"), "account": account.id,
+                "pays": account.pays, "reach": account.reach, "setup": "clean",
+                "effort": null, "place": place, "message": agent}}),
+        );
+        let Request::Prepare(ask) = request(&line) else {
+            panic!("It is another call");
+        };
+        *ask
+    }
+
+    fn product(&self) -> Value {
+        let file = self.place.path().join("product/product.json");
+        serde_json::from_slice(&fs::read(file).unwrap()).unwrap()
+    }
+}
+
+fn run_of(ask: &Prepare) -> Run {
+    Run {
+        run: ask.run.clone(),
+        files: ask.files.clone(),
+    }
+}
+
+fn look(run: &Run, after: Option<Id>, wait: u16) -> Look {
+    Look {
+        run: run.run.clone(),
+        files: run.files.clone(),
+        after,
+        wait: wait.try_into().unwrap(),
+    }
+}
+
+#[test]
+fn a_whole_run_goes_through_a_program() {
+    let fake = Fake::new();
+    let ask = fake.ready("finishes");
+    let run = run_of(&ask);
+    let runner = &fake.runner;
+    assert_eq!(runner.prepare(&ask, &soon()), Ok(Prepared::Prepared));
+    assert_eq!(runner.go(&run, &soon()), Ok(Started::Started));
+    // Another Host knows nothing of what was said before, and the run goes on.
+    let runner = Fake::connect(fake.place.path());
+    let Ok(Looked::Seen(seen)) = runner.look(&look(&run, None, 1000), &soon()) else {
+        panic!("Nothing was seen");
+    };
+    let ended = matches!(&seen.state, State::Over { end, .. } if *end == End::Completed);
+    assert!(ended && seen.last, "{seen:?}");
+    let last = runner.look(&look(&run, Some(seen.next), 0), &soon());
+    assert!(matches!(last, Ok(Looked::Seen(seen)) if seen.lines.is_empty()));
+    assert_eq!(runner.stop(&run, &soon()), Ok(Left::Nothing));
+    let again = runner.prepare(&ask, &soon());
+    assert!(matches!(again, Ok(Prepared::Refused { .. })), "{again:?}");
+    assert_eq!(fake.product()["starts"], 1);
+    runner.forget(&run.run);
+}
+
+#[test]
+fn a_stop_does_not_wait_behind_a_look() {
+    let fake = Fake::new();
+    let ask = fake.ready("works");
+    let run = run_of(&ask);
+    let runner = &fake.runner;
+    runner.prepare(&ask, &soon()).unwrap();
+    runner.go(&run, &soon()).unwrap();
+    let Ok(Looked::Seen(seen)) = runner.look(&look(&run, None, 0), &soon()) else {
+        panic!("Nothing was seen");
+    };
+    // Without news a look waits. Many of them, so that the stop surely meets one.
+    let looks = Limit::new(Duration::from_secs(60));
+    thread::scope(|scope| {
+        let waits = scope.spawn(|| {
+            let ask = look(&run, Some(seen.next.clone()), 1000);
+            loop {
+                match runner.look(&ask, &looks) {
+                    Ok(Looked::Seen(seen)) if !matches!(seen.state, State::Over { .. }) => {}
+                    other => return other,
+                }
+            }
+        });
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(runner.stop(&run, &soon()), Ok(Left::Nothing));
+        let last = waits.join().unwrap();
+        assert!(matches!(last, Ok(Looked::Seen(_))), "{last:?}");
+    });
+}
+
+/// A runner that is a few lines of shell, in a folder of its own.
+struct Shell(TempDir);
+
+impl Shell {
+    fn new() -> Self {
+        Self(tempfile::tempdir().unwrap())
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.0.path().join(name)
+    }
+
+    fn bridge(&self, script: &str) -> Bridge {
+        Bridge {
+            command: vec!["/bin/sh".into(), "-c".into(), script.into()],
+            folder: self.0.path().into(),
+            env: vec![("PATH".into(), path()), ("OWN".into(), "word".into())],
+        }
+    }
+
+    fn stop(&self, script: &str) -> Result<Answer, NoAnswer> {
+        self.stop_within(script, &soon())
+    }
+
+    fn stop_within(&self, script: &str, limit: &Limit) -> Result<Answer, NoAnswer> {
+        let (stop, _) = said(&json!("stop"), &Value::Null);
+        let start = Instant::now();
+        let told = self.bridge(script).ask(&request(&stop), limit);
+        assert!(start.elapsed() < SOON, "It waited for {script}");
+        told
+    }
+
+    /// The process whose ID the script wrote down is gone, or will be in a moment.
+    fn is_gone(&self) {
+        let id = fs::read_to_string(self.file("id")).unwrap();
+        let end = Instant::now() + SOON;
+        let lives = || {
+            let kill = Command::new("/bin/kill").args(["-0", id.trim()]).output();
+            kill.unwrap().status.success()
+        };
+        while lives() {
+            assert!(Instant::now() < end, "{id} still runs");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+const NOTHING: &str = r#"echo '{"call":"stop","left":"nothing"}'"#;
+
+#[test]
+fn a_call_that_is_over_leaves_no_program_behind() {
+    let shell = Shell::new();
+    let hangs = "sleep 300 & echo $! > id; wait";
+    let limit = Limit::new(Duration::from_secs(2));
+    assert_eq!(shell.stop_within(hangs, &limit), Err(NoAnswer::TimeUp));
+    shell.is_gone();
+
+    fs::remove_file(shell.file("id")).unwrap();
+    let limit = soon();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            while !fs::read_to_string(shell.file("id")).is_ok_and(|id| id.ends_with('\n')) {
+                thread::sleep(Duration::from_millis(5));
+            }
+            limit.give_up();
+        });
+        assert_eq!(shell.stop_within(hangs, &limit), Err(NoAnswer::TimeUp));
+    });
+    shell.is_gone();
+
+    // It answered, and what it left still holds its output open.
+    let leaves = format!("sleep 300 & echo $! > id; {NOTHING}");
+    assert_eq!(shell.stop(&leaves), Ok(Answer::Stop(Left::Nothing)));
+    shell.is_gone();
+}
+
+#[test]
+fn a_program_that_fails_gave_no_answer() {
+    let shell = Shell::new();
+    let died = |script: &str, says: &str| match shell.stop(script) {
+        Err(NoAnswer::Died(why)) => assert!(why.contains(says), "{script}: {why}"),
+        other => panic!("{script}: {other:?}"),
+    };
+    died("echo 'No sign-in.' >&2; exit 3", "3. No sign-in.");
+    died(&format!("{NOTHING}; exit 1"), "1");
+    died("kill -9 $$", "9");
+    died("true", "without an answer");
+    // Only the end of what it said, and nothing that steers a terminal.
+    died("printf 'a%5000s\\033[2J' end >&2; exit 1", "end[2J");
+    let mut nowhere = shell.bridge("");
+    nowhere.command = vec![shell.file("missing").into()];
+    let told = nowhere.describe(&soon());
+    assert!(matches!(told, Err(NoAnswer::Died(_))), "{told:?}");
+}
+
+#[test]
+fn only_one_whole_line_is_an_answer() {
+    let shell = Shell::new();
+    let endless = format!("head -c {} /dev/zero; sleep 300", LONGEST_LINE + 2);
+    for script in [
+        &format!("{NOTHING}; {NOTHING}"),
+        &format!("{NOTHING}; printf x"),
+        r#"printf '{"call":"stop","left":"nothing"}'"#,
+        "echo 'Update available!'",
+        "echo",
+        &endless,
+    ] {
+        let told = shell.stop(script);
+        assert!(
+            matches!(told, Err(NoAnswer::Unreadable(_))),
+            "{script}: {told:?}"
+        );
+    }
+}
+
+#[test]
+fn a_program_gets_its_request_whole_and_nothing_else() {
+    let shell = Shell::new();
+    // More than a pipe holds at once.
+    let message = "🌳".repeat(20_000);
+    let (line, _) = said(&json!("prepare"), &json!({"request": {"message": message}}));
+    let ask = request(&line);
+    let prepared = r#"echo '{"call":"prepare","is":"prepared"}'"#;
+    let told = shell
+        .bridge(&format!("env > env; cat > line; {prepared}"))
+        .ask(&ask, &soon());
+    assert_eq!(told, Ok(Answer::Prepare(Prepared::Prepared)));
+    let sent = fs::read(shell.file("line")).unwrap();
+    assert_eq!(sent.iter().filter(|byte| **byte == b'\n').count(), 1);
+    assert_eq!(Request::read(&sent[..sent.len() - 1]), Ok(ask.clone()));
+    let env = fs::read_to_string(shell.file("env")).unwrap();
+    let names = env.lines().filter_map(|line| line.split_once('='));
+    let names = names
+        .map(|(name, _)| name)
+        .filter(|name| !["PWD", "SHLVL", "_"].contains(name));
+    let mut names: Vec<_> = names.collect();
+    names.sort_unstable();
+    assert_eq!(names, ["OWN", "PATH"]);
+
+    // One that does not read it at all holds nobody up.
+    let told = shell.bridge(prepared).ask(&ask, &soon());
+    assert_eq!(told, Ok(Answer::Prepare(Prepared::Prepared)));
+}
+
+#[test]
+fn an_answer_that_contradicts_an_earlier_one_does_not_get_through() {
+    let shell = Shell::new();
+    let answers = r#"read line; case $line in
+        *'"call":"stop"'*) echo '{"call":"stop","left":"nothing"}';;
+        *) echo '{"call":"go","is":"started"}';; esac"#;
+    let runner = Strict::new(shell.bridge(answers));
+    let (stop, _) = said(&json!("stop"), &Value::Null);
+    let Request::Stop(run) = request(&stop) else {
+        panic!("It is another call");
+    };
+    assert_eq!(runner.stop(&run, &soon()), Ok(Left::Nothing));
+    let contradicts = |told| matches!(told, Err(NoAnswer::Contradiction(_)));
+    assert!(contradicts(runner.go(&run, &soon()).map(drop)));
+    // Without the rules it still has to answer what it was asked.
+    let bridge = shell.bridge(answers);
+    assert_eq!(bridge.go(&run, &soon()), Ok(Started::Started));
+    let (hint, _) = said(&json!("hint"), &Value::Null);
+    let Request::Hint(hint) = request(&hint) else {
+        panic!("It is another call");
+    };
+    let told: Result<Settled, _> = bridge.hint(&hint, &soon());
+    assert!(contradicts(told.map(drop)));
+}

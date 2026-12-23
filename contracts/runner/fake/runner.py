@@ -254,4 +254,6 @@ def serve(runner):
 
 
 if __name__ == "__main__":
-    serve(Runner(Product(sys.argv[1], mortal=True)))
+    # The cases name the folder of the product. A plugin gets it as its manifest says.
+    folder = sys.argv[1] if sys.argv[1:] else os.environ["FAKE_PRODUCT"]
+    serve(Runner(Product(folder, mortal=True)))
