@@ -34,7 +34,7 @@
         "model": { "description": "Null means the tool's own default.", "oneOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
         "effort": { "description": "Null means the tool's own default.", "enum": ["low", "medium", "high", null] },
         "place": { "description": "Where the agent works. Another kind can follow, for another computer. A plugin gets it only if it said that it takes it.", "oneOf": [{ "$ref": "#/$defs/local" }] },
-        "message": {"description": "The first message. It says to read the brief through Orchard's tools.", "type": "string", "maxLength": 20000, "pattern": "\\S"}
+        "message": {"description": "The first message. It says to read the brief through Orchard's tools.", "type": "string", "maxLength": 20000, "pattern": "[^\\u0000-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"}
       }
     },
     "local": {
@@ -48,7 +48,7 @@
         "readable": { "description": "What it may read besides.", "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/path" } },
         "private": { "description": "Orchard's own folder, with files in it. No command of the agent may read it.", "$ref": "#/$defs/path" },
         "tools": {
-          "description": "The MCP server with Orchard's tools. Only this run's agent may get it. One argument is the path of the file with the token, inside private and outside files. The runner passes the path on and never opens the file.",
+          "description": "The MCP server with Orchard's tools. Only this run's agent may get it. One argument is the path of the file with the token, inside private and outside files. No other argument is in private, and each that starts with a slash is written as a path. The runner passes the path on and never opens the file.",
           "type": "object",
           "additionalProperties": false,
           "required": ["program", "args", "names"],
@@ -78,7 +78,7 @@
           "description": "The last next whose lines Orchard has stored. Null asks from the start. The runner may now forget what came before it.",
           "oneOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }]
         },
-        "wait": { "description": "Milliseconds to wait for news. Any news ends the wait.", "type": "integer", "minimum": 0, "maximum": 1000 }
+        "wait": { "description": "Milliseconds to wait for news. Any news ends the wait. The runner holds nothing while it waits, so a stop gets through.", "type": "integer", "minimum": 0, "maximum": 1000 }
       }
     },
     "stop": {
@@ -132,7 +132,7 @@
       "description": "One line without spaces around it. Both sides use the same limit.",
       "type": "string",
       "maxLength": 200,
-      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[^\\u0000-\\u001f]+$"
+      "pattern": "^[^\\u0000-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]([^\\u0000-\\u001f]*[^\\u0000-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff])?(?![\\s\\S])"
     },
     "run": {"description": "Orchard makes it up for one worker. No other run anywhere ever gets the same one.", "type": "string", "pattern": "^[a-z0-9-]{16,100}(?![\\s\\S])"},
     "path": {
@@ -141,7 +141,7 @@
       "maxLength": 4000,
       "pattern": "^(/(?!\\.{1,2}(/|(?![\\s\\S])))[^/\\u0000-\\u001f]+)+(?![\\s\\S])"
     },
-    "ask": {"description": "What exactly the agent wants to do, or its question.", "type": "string", "maxLength": 4000, "pattern": "\\S"},
+    "ask": {"description": "What exactly the agent wants to do, or its question.", "type": "string", "maxLength": 4000, "pattern": "[^\\u0000-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"},
     "pays": { "enum": ["claude_plan", "chatgpt_plan", "google_plan", "api_key", "nobody", "unknown"] },
     "reach": {
       "description": "orchard_only means that everything it does outside its folder goes through Orchard's tools. own_logins means that it could use the owner's own.",

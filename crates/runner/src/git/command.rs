@@ -29,6 +29,8 @@ const SETTINGS: &[(&str, &str)] = &[
     ("core.excludesFile", "/dev/null"),
     // A Mac finds `a` under `A`. Names are compared as they are spelled instead.
     ("core.ignoreCase", "false"),
+    // Nor can a save hold a name that a Mac takes for `.git`, wherever it is made.
+    ("core.protectHFS", "true"),
     ("core.autocrlf", "false"),
     ("core.safecrlf", "false"),
     ("core.sparseCheckout", "false"),
@@ -48,6 +50,26 @@ const SETTINGS: &[(&str, &str)] = &[
     ("protocol.allow", "never"),
     ("protocol.file.allow", "always"),
 ];
+
+/// Before 2.41 git does not know `GIT_ATTR_SOURCE` and says nothing. The files of a project could
+/// then change what is saved. The extension stack-watch needs `show-ref --exists` from 2.43, and
+/// one number is easier to keep than two.
+const OLDEST: (u32, u32) = (2, 43);
+
+/// Refuses a git that is too old, by what `git version` prints.
+fn new_enough(version: &str) -> Result<()> {
+    let number = version.split_whitespace().nth(2).unwrap_or_default();
+    let mut parts = number.split('.').map(|part| part.parse().unwrap_or(0));
+    let found = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+    if found >= OLDEST {
+        return Ok(());
+    }
+    let (major, minor) = OLDEST;
+    let found = plain(version.trim().as_bytes(), 100);
+    refused(format!(
+        "Orchard needs git {major}.{minor} or newer, and this is {found:?}"
+    ))
+}
 
 /// For what works on files Orchard has already, which ends by itself.
 const NO_LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
@@ -94,6 +116,11 @@ impl Git {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         Self { command, settings }
+    }
+
+    /// Ask before anything is made. The folder does not have to exist.
+    pub fn check_version(self) -> Result<()> {
+        new_enough(&self.arg("version").word(b"")?)
     }
 
     pub fn env(mut self, key: &str, value: impl AsRef<OsStr>) -> Self {
@@ -193,6 +220,27 @@ impl Git {
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn a_git_that_would_ignore_a_setting_is_refused() {
+        for good in [
+            "git version 2.43.0",
+            "git version 2.54.0 (Apple Git-157)",
+            "git version 3.0",
+        ] {
+            new_enough(good).unwrap();
+        }
+        for old in [
+            "git version 2.42.9",
+            "git version 2.39.5",
+            "git version 1.99",
+            "git",
+            "",
+        ] {
+            let why = new_enough(old).unwrap_err().to_string();
+            assert!(why.contains("needs git 2.43"), "{old}: {why}");
+        }
+    }
 
     #[test]
     fn a_git_that_never_ends_is_ended() {
