@@ -65,8 +65,10 @@ pub enum Reading {
     NoFlag,
 }
 
+/// An initiative is complete only if each of its tasks is [`Stage::Done`] or [`Stage::Dropped`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
+    /// Not accepted yet.
     Open,
     /// Accepted, but not merged or not on for everyone, as far as anybody said.
     OnItsWay,

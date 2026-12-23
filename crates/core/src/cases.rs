@@ -1,11 +1,11 @@
 //! The rules answer every case that the contracts list.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde_json::Value;
 
 use crate::{
-    initiative::{self, Refused as NotComplete, Standing, complete, standing},
+    initiative::{self, Refused as NotComplete, Standing, complete, standing, what_stays},
     phase::{self, Blocker, Outcome, Status, Worker, went_ahead},
     point::{Point, Reading, Source, Stage, Task, Word},
     wait::{
@@ -92,30 +92,38 @@ fn waits(value: &Value) -> Vec<Wait<String>> {
     value.as_array().unwrap().iter().map(wait).collect()
 }
 
+fn words(case: &Value) -> Vec<Word<'_>> {
+    let words = case["words"].as_array().unwrap().iter().map(|word| Word {
+        source: match text(word, "by") {
+            "repository" => Source::Repository,
+            "owner" => Source::Owner,
+            name => Source::Connector(name),
+        },
+        point: point(text(word, "point")),
+        reached: word["yes"].as_bool().unwrap(),
+        result: text(word, "result"),
+        flag: word["flag"].as_str(),
+        at: word["at"].as_i64().unwrap(),
+        fresh: word["fresh"].as_bool().unwrap_or(true),
+    });
+    words.collect()
+}
+
+fn task<'a>(case: &'a Value, words: &'a [Word<'a>]) -> Task<'a> {
+    Task {
+        approved: yes(&case["task"]["approved"]),
+        result: case["task"]["result"].as_str(),
+        flag: case["task"]["flag"].as_str(),
+        dropped: yes(&case["task"]["dropped"]),
+        words,
+    }
+}
+
 #[test]
 fn a_point_is_reached_when_somebody_who_can_know_says_so() {
     for case in waits_cases("said") {
-        let words = case["words"].as_array().unwrap().iter().map(|word| Word {
-            source: match text(word, "by") {
-                "repository" => Source::Repository,
-                "owner" => Source::Owner,
-                name => Source::Connector(name),
-            },
-            point: point(text(word, "point")),
-            reached: word["yes"].as_bool().unwrap(),
-            result: text(word, "result"),
-            flag: word["flag"].as_str(),
-            at: word["at"].as_i64().unwrap(),
-            fresh: word["fresh"].as_bool().unwrap_or(true),
-        });
-        let words: Vec<_> = words.collect();
-        let task = Task {
-            approved: yes(&case["task"]["approved"]),
-            result: case["task"]["result"].as_str(),
-            flag: case["task"]["flag"].as_str(),
-            dropped: yes(&case["task"]["dropped"]),
-            words: &words,
-        };
+        let words = words(&case);
+        let task = task(&case, &words);
         for (name, expected) in case["reads"].as_object().unwrap() {
             let expected = reading(expected.as_str().unwrap());
             assert_eq!(
@@ -292,27 +300,50 @@ fn an_initiative_asks_and_only_the_owner_completes_it() {
             "under_way" => Standing::UnderWay,
             "asks" => Standing::Asks,
             "open_again" => Standing::OpenAgain,
+            "completing" => Standing::Completing,
             "completed" => Standing::Completed,
             other => panic!("no standing {other}"),
         };
-        let again = case["openedAgain"].as_i64();
-        let is = standing(yes(&case["completed"]), again, &tasks);
+        let is = standing(initiative::Facts {
+            confirmed: yes(&case["confirmed"]),
+            running: usize::from(case["running"] == 1),
+            opened_again: case["openedAgain"].as_i64(),
+            tasks: &tasks,
+        });
         assert_eq!(is, expected, "{}", case["name"]);
     }
     for case in cases(INITIATIVES, "completing") {
-        let set = |field: &str| -> BTreeSet<String> {
-            let ids = case[field].as_array().unwrap().iter();
-            ids.map(|id| id.as_str().unwrap().into()).collect()
+        let tasks = |field: &str| -> BTreeMap<String, String> {
+            let tasks = case[field].as_object().unwrap().iter();
+            tasks
+                .map(|(id, state)| (id.clone(), state.as_str().unwrap().into()))
+                .collect()
         };
-        let (open, named) = (set("open"), set("named"));
-        let drops = || set("drops");
+        let (open, named) = (tasks("open"), tasks("named"));
         let expected = match text(&case, "answer") {
-            "completes" => Ok(drops()),
-            "outdated" => Err(NotComplete::Outdated),
+            "confirmed" => {
+                let drops = case["drops"].as_array().unwrap().iter();
+                Ok(drops.map(|id| id.as_str().unwrap()).collect())
+            }
+            "ask_again" => Err(NotComplete::AskAgain),
             "already" => Err(NotComplete::Already),
             other => panic!("no answer {other}"),
         };
-        let is = complete(yes(&case["completed"]), &open, &named);
-        assert_eq!(is.cloned(), expected, "{}", case["name"]);
+        let is = complete(yes(&case["confirmed"]), &open, &named);
+        let is = is.map(|drops| drops.into_iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(is, expected, "{}", case["name"]);
+    }
+}
+
+#[test]
+fn the_warning_says_what_stays() {
+    for case in cases(INITIATIVES, "stays") {
+        let words = words(&case);
+        let says = what_stays(
+            "Draw with the new engine",
+            &task(&case, &words),
+            case["flagIsOnFor"].as_str(),
+        );
+        assert_eq!(says, text(&case, "says"), "{}", case["name"]);
     }
 }
