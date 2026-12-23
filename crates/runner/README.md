@@ -189,7 +189,7 @@ A check is code that an agent wrote, so it counts as hostile. `CheckRoom::leashe
 
 | Cause | Next step |
 |---|---|
-| Bubblewrap is missing | `sudo apt install bubblewrap` or `sudo dnf install bubblewrap` |
+| Bubblewrap is missing | `sudo apt install bubblewrap` or `sudo dnf install bubblewrap`. On Ubuntu 24.04 the three commands below at once. |
 | AppArmor forbids it, as on Ubuntu 24.04 as it comes | The three commands below |
 | User namespaces are switched off | `echo user.max_user_namespaces=10000 \| sudo tee /etc/sysctl.d/60-orchard.conf && sudo sysctl --system`, or the same with `kernel.unprivileged_userns_clone=1`. Orchard says which. |
 | A container forbids it | Whoever starts the container has to allow user namespaces. Podman does by default, Docker does not. |
