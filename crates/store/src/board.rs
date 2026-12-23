@@ -748,6 +748,8 @@ pub(crate) struct New {
     pub dropped: bool,
     /// What it says about the task itself is old and no news.
     pub quiet: bool,
+    /// Only something that was known before can be read again.
+    pub again: bool,
 }
 
 impl New {
@@ -756,6 +758,7 @@ impl New {
         waits: false,
         dropped: true,
         quiet: false,
+        again: false,
     };
 }
 
@@ -788,7 +791,7 @@ pub(crate) async fn settle(
     for (id, said) in &all {
         // The tasks themselves are written also without a difference, which tells the clients.
         let same = board.find(id).is_some_and(|before| before.said == *said);
-        if same && !tasks.contains(&&**id) {
+        if same && (new.again || !tasks.contains(&&**id)) {
             continue;
         }
         sqlx::query(

@@ -89,6 +89,11 @@ async fn a_step_starts_only_once_all_it_waits_for_is_there() -> Result<()> {
 #[tokio::test]
 async fn the_first_look_tells_of_old_merges_in_one_line() -> Result<()> {
     let desk = Desk::open().await?;
+    // A new project has nothing from before.
+    assert!(desk.store.has_looked("home", &desk.project).await?);
+    sqlx::query("DELETE FROM first_looks")
+        .execute(&desk.raw)
+        .await?;
     let (a, b) = (desk.ready("A").await?, desk.ready("B").await?);
     let (c, waiter) = (desk.ready("C").await?, desk.ready("Waiter").await?);
     done(desk.set(&waiter, None, &[on(&a)]).await?.unwrap());
@@ -125,6 +130,51 @@ async fn the_first_look_tells_of_old_merges_in_one_line() -> Result<()> {
     assert!(store.has_looked("home", &desk.project).await?);
     desk.merged(&c, true).await?;
     assert_eq!(desk.news(&mut seen).await?, ["“C” is merged."]);
+    Ok(())
+}
+
+/// The Host reads the repository again after every start. That is one write for all of them, and only
+/// what changed is more than that.
+#[tokio::test]
+async fn reading_the_same_again_moves_no_task_and_says_nothing() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let (a, b) = (desk.ready("A").await?, desk.ready("B").await?);
+    let (c, waiter) = (desk.ready("C").await?, desk.ready("Waiter").await?);
+    done(desk.set(&waiter, None, &[on(&a)]).await?.unwrap());
+    let mut results = Vec::new();
+    for task in [&a, &b, &c] {
+        results.push(desk.accept_all(task).await?);
+    }
+    desk.merged(&a, true).await?;
+    desk.merged(&b, true).await?;
+    let times = "UPDATE changes SET at='2026-01-01' WHERE task<>''";
+    sqlx::query(times).execute(&desk.raw).await?;
+    desk.restart().await?;
+    assert_eq!(
+        desk.phases(&waiter).await?[0].1,
+        Status::Blocked(Blocker::OtherTask)
+    );
+    let mut seen = 0;
+    desk.news(&mut seen).await?;
+    let cursor = desk.store.changes("home", None).await?.cursor;
+
+    // A as before, B not any more, and C was never merged.
+    let says = [(&a, true), (&b, false), (&c, false)];
+    let reports = says.iter().zip(&results);
+    let reports = reports.map(|((task, reached), result)| repository(task, result, *reached));
+    let others = desk.store.read_again(reports.collect()).await?;
+    let others: Vec<_> = others.iter().map(|one| one.task).collect();
+    assert_eq!(others, [&*b]);
+    assert_eq!(desk.phases(&waiter).await?[0].1, Status::Ready);
+    assert_eq!(desk.news(&mut seen).await?, Vec::<String>::new());
+    let mut told = desk.store.changes("home", Some(cursor)).await?.tasks;
+    told.sort();
+    let mut both = [a.clone(), waiter.clone()];
+    both.sort();
+    assert_eq!(told, both, "the pages hear of it");
+    for task in desk.store.task_lines("home", None).await? {
+        assert_eq!(task.updated_at, "2026-01-01", "{}", task.title);
+    }
     Ok(())
 }
 

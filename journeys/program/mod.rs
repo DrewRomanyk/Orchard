@@ -89,6 +89,11 @@ impl Place {
         self.path("repo")
     }
 
+    /// Each folder in here is attached as a bundle.
+    pub fn bundles(&self) -> PathBuf {
+        self.path("bundles")
+    }
+
     pub fn data(&self) -> PathBuf {
         self.path("data")
     }
@@ -100,6 +105,22 @@ impl Place {
     /// What every agent of a phase does, such as `implement`, or `<task>.implement`.
     pub fn script(&self, name: &str, steps: &str) {
         fs::write(self.scripts().join(format!("{name}.txt")), steps).unwrap();
+    }
+
+    /// Orchard's git runs this part of a shell script first. `$git` is the real one.
+    pub fn before_git(&self, script: &str) {
+        let path = path();
+        let mut real = env::split_paths(&path).map(|folder| folder.join("git"));
+        let real = real.find(|git| git.is_file()).unwrap();
+        fs::create_dir_all(self.path("tools")).unwrap();
+        let new = self.path("tools/new");
+        let all = format!(
+            "#!/bin/sh\ngit={}\n{script}\nexec $git \"$@\"\n",
+            real.display()
+        );
+        fs::write(&new, all).unwrap();
+        fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::rename(new, self.path("tools/git")).unwrap();
     }
 
     /// Git in the owner's repository, as the owner would use it.
@@ -266,15 +287,25 @@ impl Orchard {
         if packs.is_dir() {
             own.extend(["--packs".as_ref(), packs.as_os_str()]);
         }
-        Self::serve(&own, point)
+        // And private bundles, each in a folder of its own.
+        let bundles = fs::read_dir(place.bundles()).into_iter().flatten();
+        let mut bundles: Vec<_> = bundles.map(|entry| entry.unwrap().path()).collect();
+        bundles.sort();
+        for bundle in &bundles {
+            own.extend(["--bundle".as_ref(), bundle.as_os_str()]);
+        }
+        // Programs that take the place of real ones.
+        let tools = place.path("tools");
+        let path = format!("{}:{}", tools.display(), path());
+        Self::serve(&own, point, &path)
     }
 
     /// A made-up project in a folder of its own, for a first look.
     pub fn demo() -> Self {
-        Self::serve(&["--demo".as_ref()], None)
+        Self::serve(&["--demo".as_ref()], None, &path())
     }
 
-    fn serve(more: &[&OsStr], point: Option<&str>) -> Self {
+    fn serve(more: &[&OsStr], point: Option<&str>, path: &str) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_orchard"));
         command
             .args(["serve", "--port", "0", "--print-link", "--web", "/nowhere"])
@@ -286,7 +317,7 @@ impl Orchard {
                     .iter()
                     .filter_map(|name| Some((name, env::var_os(name)?))),
             )
-            .env("PATH", path())
+            .env("PATH", path)
             .env("USER", "Drew")
             .stdin(Stdio::null())
             .stdout(Stdio::piped());
@@ -726,4 +757,36 @@ pub fn answer(task: &Value, question: &Value) -> (String, Value) {
     body["responseId"] = question["options"][0]["responseId"].clone();
     let id = text(&question["id"]);
     (format!("/api/requests/{id}/answer"), body)
+}
+
+/// Calls a tool as the agent of a phase's newest worker would. The agent itself hangs.
+pub fn call(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<Value, String> {
+    let (id, generation) = (text(&phase["id"]), &phase["run"]["generation"]);
+    let run = format!("private/runs/{id}-{generation}/secret/token");
+    let path = place.data().join(run);
+    let began = Instant::now();
+    while !path.is_file() {
+        assert!(began.elapsed().as_secs() < 20, "no run");
+        sleep(Duration::from_millis(30));
+    }
+    let run = orchard_host::RunFile::read(&path).unwrap();
+    let (host, token, body) = (run.host, &run.token, given.to_string());
+    let request = format!(
+        "POST /worker/tools/{tool} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n\
+         X-Orchard-Call: {}\r\nX-Orchard-Nonce: 0123456789abcdef\r\n\
+         Content-Type: application/json\r\nConnection: close\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        new_id(),
+        body.len()
+    );
+    let mut stream = TcpStream::connect(host).unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    let (_, answer) = answer.split_once("\r\n\r\n").unwrap();
+    let answer: Value = serde_json::from_str(answer).unwrap();
+    match answer["text"].as_str() {
+        Some(told) => Ok(serde_json::from_str(told.rsplit_once("\n\n").unwrap().0).unwrap()),
+        None => Err(text(&answer["message"]).into()),
+    }
 }

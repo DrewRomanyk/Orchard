@@ -111,6 +111,10 @@ impl Store {
             // It leaves out dropped tasks since then. A view holds no data.
             tx.execute("DROP VIEW IF EXISTS lead_queue").await?;
         }
+        if version < 3 {
+            // It moved a task up whenever its merge was read again.
+            tx.execute("DROP TRIGGER IF EXISTS words_update").await?;
+        }
         // Also for this version. One from before there were numbers can have used the data since.
         tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
             .await?;

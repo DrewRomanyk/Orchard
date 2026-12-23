@@ -61,17 +61,33 @@ mod unix {
 
     fn at(parent: &Handle, name: &OsStr, flags: OFlags) -> io::Result<File> {
         let flags = flags | OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
-        openat(parent, name, flags, Mode::empty())
-            .map(File::from)
-            .map_err(|error| {
-                // Systems name this refusal differently. Only the message depends on it.
-                match statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
-                    Ok(found) if FileType::from_raw_mode(found.st_mode).is_symlink() => {
-                        io::Error::other(LINK)
-                    }
-                    _ => error.into(),
+        let opened = openat(parent, name, flags, Mode::empty()).map(File::from);
+        let opened = opened.map_err(|error| {
+            // Systems name this refusal differently. Only the message depends on it.
+            match statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
+                Ok(found) if FileType::from_raw_mode(found.st_mode).is_symlink() => {
+                    io::Error::other(LINK)
                 }
-            })
+                _ => error.into(),
+            }
+        })?;
+        written_so(parent, name)?;
+        Ok(opened)
+    }
+
+    /// A disk that ignores capitals would open a file that is missing on another computer.
+    fn written_so(parent: &Handle, name: &OsStr) -> io::Result<()> {
+        let names = names(parent)?;
+        if names.iter().any(|found| found == name) {
+            return Ok(());
+        }
+        let wanted = name.to_string_lossy().to_lowercase();
+        let found = names.iter().map(|found| found.to_string_lossy());
+        let mut found = found.filter(|found| found.to_lowercase() == wanted);
+        Err(match found.next() {
+            Some(found) => io::Error::other(format!("is written {found:?} on the disk")),
+            None => io::ErrorKind::NotFound.into(),
+        })
     }
 }
 

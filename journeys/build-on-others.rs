@@ -233,6 +233,8 @@ fn a_start_waits_while_the_repository_of_the_other_project_is_gone() {
     };
     assert_eq!(look(), "reached");
     let told = orchard.get("/api/news");
+    let first = "“Alarms” is merged. That frees Implement of “Bells”.";
+    assert_eq!(texts(&told).last(), Some(&first), "also the first one");
     let away = place.path("away");
     std::fs::rename(place.repo(), &away).unwrap();
     let (path, body) = start(&orchard.task(&bells), "Implement");
@@ -243,6 +245,140 @@ fn a_start_waits_while_the_repository_of_the_other_project_is_gone() {
     // The next look sees it again. None of this is news.
     std::fs::rename(&away, place.repo()).unwrap();
     assert_eq!(look(), "reached");
+
+    // The owner cuts the history off, and the merge is behind the cut. Then they get it back.
+    let all = place.path("all");
+    let all = all.to_str().unwrap();
+    place.git(&["commit", "--quiet", "--allow-empty", "-m", "Later"]);
+    place.git(&["clone", "--quiet", "--bare", ".", all]);
+    let from = format!("file://{all}");
+    place.git(&["fetch", "--quiet", "--depth=1", &from, "main"]);
+    assert_eq!(look(), "unknown");
+    place.git(&["fetch", "--quiet", "--unshallow", &from, "main"]);
+    assert_eq!(look(), "reached");
     assert_eq!(orchard.get("/api/news"), told);
     orchard.start_phase(&bells, "Implement");
+}
+
+/// Orchard's own copy was made again, so it has only what the base branch leads to.
+#[test]
+fn a_commit_that_is_gone_hides_no_other_merge() {
+    let place = Place::new();
+    scripts(&place);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let [alarms, chimes] = ["Alarms", "Chimes"].map(|title| orchard.add_task(&project, title));
+    for task in [&alarms, &chimes] {
+        orchard.accept_all(task);
+    }
+    let branch = branch_of(&orchard, &place, &alarms);
+    branch_of(&orchard, &place, &chimes);
+    place.git(&["merge", "--quiet", "--no-ff", "-m", "Alarms", &branch]);
+    orchard.stop();
+    let copy = format!("private/projects/{project}.git");
+    std::fs::remove_dir_all(place.data().join(copy)).unwrap();
+    let orchard = Orchard::start(&place);
+    until("the merge is seen", || {
+        orchard.task(&alarms)["stage"] == "done"
+    });
+    assert_eq!(orchard.task(&chimes)["stage"], "on_its_way");
+}
+
+/// Git takes as long as it likes to read one of two repositories.
+#[test]
+fn a_slow_repository_holds_up_only_what_waits_for_it() {
+    let (place, other) = (Place::new(), Place::new());
+    scripts(&place);
+    scripts(&other);
+    place.before_git("");
+    let orchard = Orchard::start(&place);
+    let slow = orchard.add_project_with(&place, &json!([]));
+    let alarms = orchard.add_task(&slow, "Alarms");
+    let quick = orchard.add_project_with(&other, &json!([]));
+    let [bells, chimes, doors] =
+        ["Bells", "Chimes", "Doors"].map(|title| orchard.add_task(&quick, title));
+    waits_for(&orchard, &chimes, &bells);
+    waits_for(&orchard, &doors, &alarms);
+    orchard.accept_all(&bells);
+    orchard.accept_all(&alarms);
+    let branch = branch_of(&orchard, &other, &bells);
+    other.git(&["merge", "--quiet", "--no-ff", "-m", "Bells", &branch]);
+
+    let marker = place.path("slow");
+    std::fs::write(&marker, "").unwrap();
+    place.before_git(&format!(
+        "case \"$GIT_DIR $*\" in *{slow}*--update-shallow*)
+            while [ -e {} ]; do sleep 0.1; done;;
+        esac",
+        marker.display()
+    ));
+    // This one asks the slow repository, and goes on asking after it was refused.
+    let (path, body) = start(&orchard.task(&doors), "Implement");
+    let began = Instant::now();
+    let (_, why) = orchard.refused(&path, &body);
+    assert!(
+        why.starts_with("The repository of Bells did not answer within 10"),
+        "{why}"
+    );
+    assert!(began.elapsed() < Duration::from_secs(20));
+    let began = Instant::now();
+    until("Chimes starts", || {
+        let (path, body) = start(&orchard.task(&chimes), "Implement");
+        orchard.try_tap(&path, &body).unwrap().0 == 200
+    });
+    assert!(
+        began.elapsed() < Duration::from_secs(9),
+        "{:?}",
+        began.elapsed()
+    );
+
+    std::fs::remove_file(marker).unwrap();
+    let branch = branch_of(&orchard, &place, &alarms);
+    place.git(&["merge", "--quiet", "--no-ff", "-m", "Alarms", &branch]);
+    until("Doors starts", || {
+        let (path, body) = start(&orchard.task(&doors), "Implement");
+        orchard.try_tap(&path, &body).unwrap().0 == 200
+    });
+}
+
+/// The merge comes while the tap is on its way. A worker must not start without that code.
+#[test]
+fn a_merge_during_a_start_makes_its_commit_an_older_one() {
+    let place = Place::new();
+    scripts(&place);
+    place.before_git("");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let [alarms, bells] = ["Alarms", "Bells"].map(|title| orchard.add_task(&project, title));
+    waits_for(&orchard, &bells, &alarms);
+    orchard.accept_all(&alarms);
+    let branch = branch_of(&orchard, &place, &alarms);
+    let (path, body) = start(&orchard.task(&bells), "Implement");
+    let marker = place.path("merge");
+    std::fs::write(&marker, "").unwrap();
+    // The first one that reads the branch still gets the older commit.
+    place.before_git(&format!(
+        "case \"$*\" in *--update-shallow*)
+            if rm {} 2>/dev/null; then
+                $git \"$@\"
+                status=$?
+                env -i PATH=$PATH $git -C {} -c user.name=D -c user.email=d@localhost \\
+                    merge --quiet --no-ff -m Alarms {branch} >&2
+                exit $status
+            fi;;
+        esac",
+        marker.display(),
+        place.repo().display(),
+    ));
+    let (_, why) = orchard.refused(&path, &body);
+    assert!(!marker.exists());
+    assert!(
+        why.contains("commit this would start from") || why.contains("still waits"),
+        "{why}"
+    );
+    assert!(phase(&orchard.task(&bells), "Implement")["run"].is_null());
+    until("it starts with the merge", || {
+        let (path, body) = start(&orchard.task(&bells), "Implement");
+        orchard.try_tap(&path, &body).unwrap().0 == 200
+    });
 }

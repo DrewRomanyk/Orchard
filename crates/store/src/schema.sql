@@ -821,11 +821,19 @@ WHEN old.done IS NOT new.done BEGIN
         WHERE space = new.space AND id = new.task;
 END;
 
-CREATE TRIGGER IF NOT EXISTS words_update AFTER UPDATE OF fresh, on_for ON words
-WHEN old.fresh <> new.fresh OR old.on_for IS NOT new.on_for BEGIN
+CREATE TRIGGER IF NOT EXISTS words_update AFTER UPDATE OF on_for ON words
+WHEN old.on_for IS NOT new.on_for BEGIN
     INSERT INTO changes (space, task) SELECT DISTINCT space, task FROM waits
         WHERE space = new.space AND other = new.task;
     INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+-- Whether it can be read now shows too, but nothing happened to the task, so it keeps its time.
+CREATE TRIGGER IF NOT EXISTS words_read AFTER UPDATE OF fresh ON words
+WHEN old.fresh <> new.fresh BEGIN
+    INSERT INTO changes (space, task, at) SELECT space, task, at FROM changes
+        WHERE space = new.space AND project = '' AND (task = new.task OR task IN
+            (SELECT task FROM waits WHERE space = new.space AND other = new.task));
 END;
 
 -- An initiative belongs to one project. `confirmed` is when the owner said that it is complete. It
