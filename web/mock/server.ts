@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
-  Account, Answer, Approval, AskLead, Changed, Changes, Check, Continue, HelpRequest, InboxItem, LogLine, Message, NewProject, NewRevision,
-  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StopCheck, Task, TaskSummary,
+  Account, Answer, Approval, AskLead, ChangeProject, Changed, Changes, Check, Continue, HelpRequest, InboxItem, LogLine, Message, NewProject, NewRevision,
+  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StopCheck, StopTrial, Task, TaskSummary, Trial, TryCheck,
 } from "../src/api/types.ts";
 import { NEWEST, alone, editOf, story, type World } from "./story.ts";
 
@@ -54,6 +54,7 @@ export class Mock {
   readonly #live: boolean;
   /** How each check ends the next time it runs. */
   readonly #ends = new Map<string, Pick<Check, "state" | "output">>();
+  readonly #trials = new Map<string, Trial[]>();
   #sessions = new Map<string, string>();
   /** Every change made, with the ID of what it created. */
   #seen = new Map<string, string>();
@@ -279,6 +280,7 @@ export class Mock {
       if (!id) return w.projects;
       this.project(id);
       if (part === "tasks") return summaries(w.tasks.filter((t) => t.projectId === id));
+      if (part === "trials") return this.trials(id);
       if (part === "feedback") return w.feedback.get(id) ?? [];
       if (part === "lead" && more === "log") return lines(`lead ${id}`);
       if (part === "lead" && more === "notes") return { of: "now", from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: 0 } satisfies Changes;
@@ -309,6 +311,15 @@ export class Mock {
     const [kind, id = "", part, more] = path;
     if (kind === "projects" && !id) return repeat ? this.project(repeat) : this.#newProject(body);
     if (kind === "projects" && part === "tasks") return repeat ? this.#full(this.task(repeat)) : this.#newTask(id, body);
+    if (kind === "projects" && part === "settings") {
+      const project = this.project(id);
+      if (!repeat) this.#changeProject(project, body);
+      return project;
+    }
+    if (kind === "projects" && part === "trials") {
+      if (!repeat) more === "stop" ? this.#stopTrial(id, body) : this.#tryCheck(id, body);
+      return this.trials(id);
+    }
     if (kind === "projects" && part === "lead") {
       const project = this.project(id);
       if (!repeat) more === "stop" ? this.#stopLead(project, body) : this.#setLead(project, body);
@@ -518,6 +529,53 @@ export class Mock {
       for (const r of task.requests) if (r.state === "open" && r.with === "lead") r.with = "owner";
     }
     this.changed([], [project.id]);
+  }
+
+  #changeProject(project: Project, { name, base, checks, was }: ChangeProject): void {
+    const { name: hadName, base: hadBase, checks: had } = project;
+    if (JSON.stringify({ name: hadName, base: hadBase, checks: had }) !== JSON.stringify(was)) throw outdated("The settings were changed after this was shown.");
+    if (base === "nowhere") throw new Refused("invalid", `There is no branch ${base}.`);
+    if (JSON.stringify(checks) !== JSON.stringify(had)) {
+      const keeps = (task: Task) => task.projectId === project.id && task.design.publication && task.phaseDetails.some((p) => p.status !== "done");
+      const older = project.olderChecks ?? [];
+      const all = [...older, ...this.world.tasks.filter((t) => keeps(t) && !older.some((o) => o.taskId === t.id)).map((t) => ({ taskId: t.id, title: t.title, checks: had }))]
+        .filter((o) => JSON.stringify(o.checks) !== JSON.stringify(checks));
+      delete project.olderChecks;
+      if (all.length) project.olderChecks = all;
+    }
+    Object.assign(project, { name, base, checks });
+    this.changed([], [project.id]);
+  }
+
+  /** What was tried in a project, newest first. */
+  trials(id: string): Trial[] {
+    this.project(id);
+    if (!this.#trials.has(id)) this.#trials.set(id, []);
+    return this.#trials.get(id)!;
+  }
+
+  #tryCheck(id: string, { requestId, check, base, newest }: TryCheck): void {
+    const all = this.trials(id);
+    if (all.some((t) => t.id === requestId)) return;
+    if (all[0]?.id !== newest) throw outdated("Another command was tried since.");
+    if (all.some((t) => t.state === "running")) throw new Refused("blocked", "Another command is being tried in this project. Wait for it or stop it.");
+    const trial: Trial = { id: requestId, check, base, state: "running", ...(base !== "nowhere" && { commit: NEWEST }) };
+    all.unshift(trial);
+    this.changed([], [id]);
+    this.#later(4, () => this.endTrial(id, base === "nowhere" ? { state: "unknown", output: `There is no branch ${base}.` } : { state: "pass", output: "ok" }));
+  }
+
+  #stopTrial(id: string, { trialId }: StopTrial): void {
+    found(this.trials(id).find((t) => t.id === trialId));
+    this.#later(2, () => this.endTrial(id, { state: "cancelled", output: STOPPED }));
+  }
+
+  /** Ends what is being tried, if anything is. */
+  endTrial(id: string, how: Pick<Trial, "state" | "output">): void {
+    const trial = this.trials(id).find((t) => t.state === "running");
+    if (!trial) return;
+    Object.assign(trial, how);
+    this.changed([], [id]);
   }
 
   #setLead(project: Project, body: SetLead): void {
