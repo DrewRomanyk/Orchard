@@ -870,12 +870,14 @@ async fn phase_summaries(
     .fetch_all(&mut *tx)
     .await?;
     let board = Board::if_waiting(tx, space, task).await?;
+    let words = board.as_ref().map(Board::words).unwrap_or_default();
+    let look = board.as_ref().map(|board| board.look(&words));
     let mut tasks: BTreeMap<String, Vec<PhaseSummary>> = BTreeMap::new();
     for row in &rows {
         let id: String = row.try_get("phase")?;
         let phase = PhaseSummary {
             name: row.try_get("name")?,
-            status: PhaseFacts::from(row, board.as_ref())?.status,
+            status: PhaseFacts::from(row, look.as_ref())?.status,
             run: runs.remove(&id),
             result: results.remove(&id),
             id,
@@ -1099,8 +1101,10 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
     .fetch_all(&mut *tx)
     .await?;
     let board = Board::if_waiting(tx, space, Some(task)).await?;
+    let words = board.as_ref().map(Board::words).unwrap_or_default();
+    let look = board.as_ref().map(|board| board.look(&words));
     let phases = rows.iter().map(|row| {
-        let facts = PhaseFacts::from(row, board.as_ref())?;
+        let facts = PhaseFacts::from(row, look.as_ref())?;
         let id: String = row.try_get("phase")?;
         let old = match row.try_get("fenced")? {
             Some(true) => Some(fenced(row)?),

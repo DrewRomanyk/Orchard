@@ -156,6 +156,7 @@ impl Heard {
             flag: view.flag.as_deref(),
             at: view.at,
             fresh: view.fresh,
+            old: false,
         }
     }
 }
@@ -170,6 +171,7 @@ pub(crate) struct Known {
     pub version: i64,
     pub flag: Option<String>,
     pub flag_by_owner: bool,
+    pub flag_at: Option<i64>,
     said: Said,
     /// Each with its reason.
     pub waits: Vec<(Listed<String>, String)>,
@@ -209,13 +211,18 @@ impl Known {
         }
     }
 
+    /// Everything that was said about it, in the form that the rules take.
+    pub fn words(&self) -> Vec<Word<'_>> {
+        let words = self.heard.iter().map(|heard| Word {
+            old: Some(heard.view.read_at) < self.flag_at,
+            ..heard.word()
+        });
+        words.collect()
+    }
+
     pub fn list(&self) -> Vec<Wait<String>> {
         let waits = self.waits.iter();
         waits.map(|(listed, _)| listed.wait.clone()).collect()
-    }
-
-    pub fn waits_for(&self, other: &str) -> bool {
-        self.waits.iter().any(|(listed, _)| listed.wait.on == other)
     }
 
     fn name_of(&self, step: Step) -> &str {
@@ -230,6 +237,10 @@ impl Known {
 /// Every task of a space from one moment, oldest first.
 pub(crate) struct Board {
     pub tasks: Vec<Known>,
+    /// Where each of them is.
+    places: BTreeMap<String, usize>,
+    /// Those that wait for each task, oldest first.
+    waiting: BTreeMap<String, Vec<usize>>,
 }
 
 impl Board {
@@ -256,6 +267,7 @@ impl Board {
                 version: row.try_get("version")?,
                 flag: row.try_get("flag")?,
                 flag_by_owner: row.try_get("flag_by_owner")?,
+                flag_at: row.try_get("flag_at")?,
                 said: Said {
                     announced: announced.map(point_named).transpose()?,
                     step: step.map(step_named).transpose()?,
@@ -267,10 +279,10 @@ impl Board {
             })
         });
         let tasks = tasks.collect::<Result<Vec<_>>>()?;
-        let mut board = Self { tasks };
-        let places = board.tasks.iter().enumerate();
+        let places = tasks.iter().enumerate();
         let places: BTreeMap<_, _> = places.map(|(at, known)| (known.id.clone(), at)).collect();
         let place = |id: &str| places.get(id).copied().ok_or(Error::RowNotFound);
+        let mut tasks = tasks;
 
         let phases: Vec<(String, String, Option<String>, bool)> = sqlx::query_as(
             "SELECT p.task, p.name, r.id, EXISTS (SELECT 1 FROM workers w
@@ -283,7 +295,7 @@ impl Board {
         .fetch_all(&mut *tx)
         .await?;
         for (task, name, accepted, begun) in phases {
-            board.tasks[place(&task)?].phases.push(Phase {
+            tasks[place(&task)?].phases.push(Phase {
                 name,
                 accepted,
                 begun,
@@ -304,7 +316,7 @@ impl Board {
                 until: point_named(&until)?,
             };
             let listed = Listed { wait, by_owner };
-            board.tasks[place(&task)?].waits.push((listed, why));
+            tasks[place(&task)?].waits.push((listed, why));
         }
 
         let words = sqlx::query("SELECT * FROM words WHERE space=? ORDER BY id")
@@ -330,11 +342,25 @@ impl Board {
                 proof: row.try_get("proof")?,
             };
             let id = row.try_get("id")?;
-            board.tasks[place(row.try_get("task")?)?]
+            tasks[place(row.try_get("task")?)?]
                 .heard
                 .push(Heard { id, view });
         }
-        Ok(board)
+        let mut waiting: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (at, known) in tasks.iter().enumerate() {
+            for (listed, _) in &known.waits {
+                let waiters = waiting.entry(listed.wait.on.clone()).or_default();
+                // Two waits for the same task come right after each other here.
+                if waiters.last() != Some(&at) {
+                    waiters.push(at);
+                }
+            }
+        }
+        Ok(Self {
+            tasks,
+            places,
+            waiting,
+        })
     }
 
     /// `None` if no task, or not this one, waits for anything. Most do not.
@@ -358,15 +384,19 @@ impl Board {
     }
 
     pub fn find(&self, task: &str) -> Option<&Known> {
-        self.tasks.iter().find(|known| known.id == task)
+        self.places.get(task).map(|at| &self.tasks[*at])
+    }
+
+    /// The tasks that wait for this one, also those that are finished.
+    fn waiting_for<'a>(&'a self, task: &str) -> impl Iterator<Item = &'a Known> + use<'a> {
+        let places = self.waiting.get(task).into_iter().flatten();
+        places.map(|at| &self.tasks[*at])
     }
 
     /// The words of each task, for [`Board::look`].
     pub fn words(&self) -> BTreeMap<&str, Vec<Word<'_>>> {
         let tasks = self.tasks.iter();
-        tasks
-            .map(|known| (&*known.id, known.heard.iter().map(Heard::word).collect()))
-            .collect()
+        tasks.map(|known| (&*known.id, known.words())).collect()
     }
 
     pub fn look<'a>(&'a self, words: &'a BTreeMap<&'a str, Vec<Word<'a>>>) -> Look<'a> {
@@ -376,28 +406,6 @@ impl Board {
             new_flag: None,
         }
     }
-
-    /// Whether another task holds this phase back now.
-    pub fn holds(&self, task: &str, position: i64) -> bool {
-        if self.find(task).is_none_or(|known| known.waits.is_empty()) {
-            return false;
-        }
-        let words = self.words();
-        let look = self.look(&words);
-        let (Some(known), Ok(position)) = (self.find(task), u32::try_from(position)) else {
-            return false;
-        };
-        let reads = |on: &String, point| look.reads(on, point);
-        !holding(&known.list(), Step::Phase(position), reads).is_empty()
-    }
-}
-
-/// What a change of one task means.
-struct Settled {
-    /// What was said from now on, for each task that this is about.
-    said: BTreeMap<String, Said>,
-    /// The text and the tasks that it names.
-    news: Option<(String, Vec<String>)>,
 }
 
 /// The board as the rules see it.
@@ -428,10 +436,23 @@ impl<'a> Look<'a> {
         Step::of(&self.find(&known.id)?, accepted)
     }
 
+    /// Whether another task holds this phase back now.
+    pub fn holds(&self, task: &str, position: i64) -> bool {
+        let known = self
+            .board
+            .find(task)
+            .filter(|known| !known.waits.is_empty());
+        let (Some(known), Ok(position)) = (known, u32::try_from(position)) else {
+            return false;
+        };
+        let reads = |on: &String, point| self.reads(on, point);
+        !holding(&known.list(), Step::Phase(position), reads).is_empty()
+    }
+
     /// The tasks that wait for this one and are not finished.
     pub fn waiters(&self, task: &str) -> impl Iterator<Item = &'a Known> {
-        let all = self.board.tasks.iter();
-        all.filter(move |known| known.waits_for(task) && self.step(known).is_some())
+        let all = self.board.waiting_for(task);
+        all.filter(|known| self.step(known).is_some())
     }
 
     pub fn stage(&self, known: &Known) -> Stage {
@@ -470,22 +491,25 @@ impl<'a> Look<'a> {
     }
 
     /// What the change of `known` means for it and for each task that waits for it.
-    fn settle(&self, known: &Known, new_waits: bool, now: i64) -> Settled {
+    /// `all` is what was said until now, where it is not on the board any more, and gets what is
+    /// said from now on.
+    fn settle(
+        &self,
+        known: &Known,
+        new_waits: bool,
+        now: i64,
+        all: &mut BTreeMap<String, Said>,
+    ) -> Option<(String, Vec<String>)> {
         let task = self.find(&known.id).expect("it is on this board");
-        let (announced, news) = task.news(known.said.announced);
-        let mut all = BTreeMap::new();
-        let own = Said {
-            announced,
-            done: task.done(known.said.done, now),
-            ..known.said
-        };
-        all.insert(known.id.clone(), own);
+        let own = all.entry(known.id.clone()).or_insert(known.said);
+        let (announced, news) = task.news(own.announced);
+        own.announced = announced;
+        own.done = task.done(own.done, now);
         let mut steps = Vec::new();
-        for waiter in &self.board.tasks {
+        // Its own step can be another one now.
+        let own = Some(known).filter(|known| !known.waits.is_empty());
+        for waiter in own.into_iter().chain(self.board.waiting_for(&known.id)) {
             let own = waiter.id == known.id;
-            if waiter.waits.is_empty() || !(own || waiter.waits_for(&known.id)) {
-                continue;
-            }
             let list = waiter.list();
             let at = self.step(waiter);
             let said = all.entry(waiter.id.clone()).or_insert(waiter.said);
@@ -499,10 +523,7 @@ impl<'a> Look<'a> {
             }
         }
         if news.is_none() && steps.is_empty() {
-            return Settled {
-                said: all,
-                news: None,
-            };
+            return None;
         }
         let affected = steps.iter().map(|(waiter, step, free)| Affected {
             step: waiter.name_of(*step),
@@ -517,10 +538,7 @@ impl<'a> Look<'a> {
         let says = wait::news(news.map(|news| (&*known.title, news)), &affected);
         let about = news.map(|_| known.id.clone());
         let waiters = steps.iter().map(|(waiter, ..)| waiter.id.clone());
-        Settled {
-            said: all,
-            news: Some((says, about.into_iter().chain(waiters).collect())),
-        }
+        Some((says, about.into_iter().chain(waiters).collect()))
     }
 }
 
@@ -535,24 +553,47 @@ pub(crate) struct New {
 /// Work out what the change of `task` means, and save it with the news. Every change of an
 /// approval, an accepted result, a word, a flag or a wait ends with this, and so does dropping a
 /// task and taking it up. It runs once for each and in the same transaction. So a crash loses no news and says none twice.
+///
+/// Several tasks are for one change of all of them, such as completing an initiative.
 pub(crate) async fn settle(
     tx: &mut SqliteConnection,
     space: &str,
-    task: &str,
+    tasks: &[&str],
     new: New,
 ) -> Result<()> {
     let now = tick(tx).await?;
     let board = Board::read(tx, space).await?;
     let words = board.words();
-    let look = Look {
-        new_flag: Some(task).filter(|_| new.flag),
-        ..board.look(&words)
-    };
-    let known = board.find(task).ok_or(Error::RowNotFound)?;
-    let Settled { said, news } = look.settle(known, new.waits, now);
-    for (id, said) in &said {
-        // The task itself is written also without a difference, which tells the clients of it.
-        if id != task && board.find(id).is_some_and(|before| before.said == *said) {
+    let mut all = BTreeMap::new();
+    for task in tasks {
+        let look = Look {
+            new_flag: Some(*task).filter(|_| new.flag),
+            ..board.look(&words)
+        };
+        let known = board.find(task).ok_or(Error::RowNotFound)?;
+        let Some((says, about)) = look.settle(known, new.waits, now, &mut all) else {
+            continue;
+        };
+        let seq: i64 =
+            sqlx::query_scalar("INSERT INTO news(space,says,at) VALUES (?,?,?) RETURNING seq")
+                .bind(space)
+                .bind(says)
+                .bind(now)
+                .fetch_one(&mut *tx)
+                .await?;
+        for id in about {
+            sqlx::query("INSERT INTO news_tasks(seq,space,task) VALUES (?,?,?)")
+                .bind(seq)
+                .bind(space)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    for (id, said) in &all {
+        // The tasks themselves are written also without a difference, which tells the clients.
+        let same = board.find(id).is_some_and(|before| before.said == *said);
+        if same && !tasks.contains(&&**id) {
             continue;
         }
         sqlx::query(
@@ -566,24 +607,6 @@ pub(crate) async fn settle(
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    }
-    let Some((says, about)) = news else {
-        return Ok(());
-    };
-    let seq: i64 =
-        sqlx::query_scalar("INSERT INTO news(space,says,at) VALUES (?,?,?) RETURNING seq")
-            .bind(space)
-            .bind(says)
-            .bind(now)
-            .fetch_one(&mut *tx)
-            .await?;
-    for id in about {
-        sqlx::query("INSERT INTO news_tasks(seq,space,task) VALUES (?,?,?)")
-            .bind(seq)
-            .bind(space)
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
     }
     Ok(())
 }

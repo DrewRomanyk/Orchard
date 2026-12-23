@@ -5,7 +5,7 @@ use sqlx::{Result, SqliteConnection};
 use crate::{
     Store, Worker,
     board::{Board, New, settle, tick},
-    commands::{Refusal, Tap, Tapped},
+    commands::{Refusal, Tap, Tapped, Touches},
     initiatives::open_for,
     tasks::project_of,
     values::json,
@@ -52,7 +52,7 @@ impl Store {
             (&stops, &waited, note),
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
         }
         let board = Board::read(&mut tx, space).await?;
@@ -81,7 +81,7 @@ impl Store {
         }
         let at = tick(&mut tx).await?;
         let cut_off = cancel(&mut tx, tap, task, at, note, None).await?;
-        settle(&mut tx, space, task, New::default()).await?;
+        settle(&mut tx, space, &[task], New::default()).await?;
         let project = project_of(&mut tx, space, task).await?;
         tap.record(&mut tx, &what, task, project.as_deref()).await?;
         tx.commit().await?;
@@ -104,7 +104,7 @@ impl Store {
             shown.opens,
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
         let board = Board::read(&mut tx, space).await?;
@@ -128,7 +128,7 @@ impl Store {
         .bind(task)
         .execute(&mut *tx)
         .await?;
-        settle(&mut tx, space, task, New::default()).await?;
+        settle(&mut tx, space, &[task], New::default()).await?;
         let project = project_of(&mut tx, space, task).await?;
         tap.record(&mut tx, &what, task, project.as_deref()).await?;
         tx.commit().await?;
@@ -180,14 +180,4 @@ pub(crate) async fn cancel(
         generation,
     });
     Ok(cut_off.collect())
-}
-
-pub(crate) async fn is_dropped(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<bool> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM drops WHERE space=? AND task=? AND taken_up IS NULL)",
-    )
-    .bind(space)
-    .bind(task)
-    .fetch_one(tx)
-    .await
 }

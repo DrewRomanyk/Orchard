@@ -5,14 +5,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
     initiative::{Facts, Standing, Task, Warning, complete, could_not_check, standing, what_stays},
-    point::{Point, Reading, Stage},
+    point::{self, Point, Reading, Stage},
 };
 use sqlx::{Result, Row, SqliteConnection};
 
 use crate::{
     Store, Worker,
     board::{Board, Known, New, settle, tick},
-    commands::{Refusal, Tap, Tapped},
+    commands::{Refusal, Tap, Tapped, Touches},
     drops::cancel,
     tasks::project_of,
     values::{PhaseFacts, json, new_id},
@@ -92,7 +92,7 @@ impl Store {
     ) -> Result<Tapped<String>> {
         let what = json(&("initiative", project, aim.fields()));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
         let exists: bool =
@@ -133,7 +133,7 @@ impl Store {
     ) -> Result<Tapped<i64>> {
         let what = json(&("aim", id, version, aim.fields()));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
         let Some(found) = Found::read(&mut tx, tap.space, id).await? else {
@@ -175,7 +175,7 @@ impl Store {
         let space = tap.space;
         let what = json(&("move", task, was, to));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
         }
         let Some(project) = project_of(&mut tx, space, task).await? else {
@@ -236,7 +236,7 @@ impl Store {
             (&results, shown.open, shown.unchecked, &waited),
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
         let Some(found) = Found::read(&mut tx, space, id).await? else {
@@ -244,7 +244,7 @@ impl Store {
         };
         let board = Board::read(&mut tx, space).await?;
         let members = members(&mut tx, space).await?;
-        let states = states(&mut tx, space, &board).await?;
+        let states = states(&mut tx, space, &board, Some(id)).await?;
         let now = warning(&mut tx, &board, &members, &states, id).await?;
         let states = |told: &BTreeMap<String, Told>| -> BTreeMap<String, String> {
             let told = told.iter();
@@ -275,9 +275,8 @@ impl Store {
         for task in &drops {
             cut_off.extend(cancel(&mut tx, tap, task, at, "", Some(id)).await?);
         }
-        for task in &drops {
-            settle(&mut tx, space, task, New::default()).await?;
-        }
+        let dropped: Vec<_> = drops.iter().map(|task| &***task).collect();
+        settle(&mut tx, space, &dropped, New::default()).await?;
         sqlx::query(
             "UPDATE initiatives SET version=version+1, confirmed=?, confirmed_by=?
             WHERE space=? AND id=?",
@@ -304,7 +303,7 @@ impl Store {
     ) -> Result<Tapped<i64>> {
         let what = json(&("open", id, version));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
         let Some(found) = Found::read(&mut tx, tap.space, id).await? else {
@@ -332,7 +331,7 @@ impl Store {
         }
         let board = Board::read(&mut tx, space).await?;
         let members = members(&mut tx, space).await?;
-        let states = states(&mut tx, space, &board).await?;
+        let states = states(&mut tx, space, &board, None).await?;
         let mut views = Vec::new();
         for row in &rows {
             let id: String = row.try_get("id")?;
@@ -368,7 +367,11 @@ impl Store {
                 confirmed: confirmed.zip(by),
                 tasks: tasks.iter().map(|known| known.id.clone()).collect(),
                 running,
-                warning: warning(&mut tx, &board, &members, &states, &id).await?,
+                // Nobody can complete it twice.
+                warning: match confirmed {
+                    Some(_) => WarningView::default(),
+                    None => warning(&mut tx, &board, &members, &states, &id).await?,
+                },
                 id,
             });
         }
@@ -497,17 +500,25 @@ async fn running(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<Vec
 /// What the phases of each task are doing.
 type States = BTreeMap<String, Vec<(String, String, i64)>>;
 
-async fn states(tx: &mut SqliteConnection, space: &str, board: &Board) -> Result<States> {
+async fn states(
+    tx: &mut SqliteConnection,
+    space: &str,
+    board: &Board,
+    initiative: Option<&str>,
+) -> Result<States> {
     let rows = sqlx::query(
-        "SELECT * FROM phase_facts WHERE space=? AND task IN (SELECT task FROM members
-            WHERE space=?1) ORDER BY position",
+        "SELECT * FROM phase_facts WHERE space=?1 AND task IN (SELECT task FROM members
+            WHERE space=?1 AND (?2 IS NULL OR initiative=?2)) ORDER BY position",
     )
     .bind(space)
+    .bind(initiative)
     .fetch_all(tx)
     .await?;
+    let words = board.words();
+    let look = board.look(&words);
     let mut states = States::new();
     for row in &rows {
-        let facts = PhaseFacts::from(row, Some(board))?;
+        let facts = PhaseFacts::from(row, Some(&look))?;
         let state = (
             row.try_get("phase")?,
             format!("{:?}", facts.status),
@@ -538,15 +549,15 @@ async fn warning(
         }
         match stage {
             Stage::Open | Stage::OnItsWay => {
-                let on_for = on_for(known);
+                let on_for = on_for(known, &task);
                 let seen = [Point::Merged, Point::FlagSome, Point::FlagEveryone];
                 let seen = seen.map(|point| format!("{:?}", task.reads(point)));
+                let says = what_stays(&known.title, &task, on_for);
+                // The sentence too, so the owner confirms what they read.
                 let state = json(&(
                     (known.publication, known.result(), states.get(&known.id)),
-                    (seen, known.flag.as_deref(), on_for),
-                    task.earlier_merge(),
+                    (seen, known.flag.as_deref(), &says),
                 ));
-                let says = what_stays(&known.title, &task, on_for);
                 warning.open.insert(known.id.clone(), Told { state, says });
                 let outside = look.waiters(&known.id);
                 let outside =
@@ -572,17 +583,25 @@ async fn warning(
     Ok(warning)
 }
 
-/// How far the flag of now is on, as a connector that can be read says.
-fn on_for(known: &Known) -> Option<&str> {
-    let words = known.heard.iter().rev().map(|heard| &heard.view);
-    let mut on = words.filter(|word| {
+/// How far the flag of now is on, if a connector that can be read says so. Nothing if it is off or
+/// on for everyone, because the points say that.
+fn on_for<'a>(known: &'a Known, task: &point::Task<'_>) -> Option<&'a str> {
+    let some = task.said(Point::FlagSome) == Reading::Reached;
+    if !some || task.said(Point::FlagEveryone) == Reading::Reached {
+        return None;
+    }
+    let words = known.heard.iter().map(|heard| &heard.view).filter(|word| {
         word.point == Point::FlagSome
-            && word.reached
-            && word.fresh
             && word.flag == known.flag
             && Some(&*word.result) == known.result()
     });
-    on.find_map(|word| word.on_for.as_deref())
+    // Only the newest word of each counts, and of those the one that was read last.
+    let newest = words.clone().filter(|word| {
+        let mut others = words.clone().filter(|other| other.by == word.by);
+        others.all(|other| other.at <= word.at)
+    });
+    let on = newest.filter(|word| word.reached && word.fresh && word.on_for.is_some());
+    on.max_by_key(|word| word.read_at)?.on_for.as_deref()
 }
 
 /// When everything was last read that a done task rests on and that cannot be read now.

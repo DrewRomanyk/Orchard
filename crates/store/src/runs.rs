@@ -3,7 +3,7 @@ use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store,
-    commands::{Refusal, Tap, Tapped},
+    commands::{Refusal, Tap, Tapped, Touches},
     leads::{Which, hand_up},
     values::{PhaseFacts, first, json, one_line},
     workers::Worker,
@@ -115,7 +115,7 @@ impl Store {
     pub async fn stop(&self, tap: Tap<'_>, phase: &str, generation: i64) -> Result<Tapped<Worker>> {
         let what = json(&("stop", phase, generation));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
         let Some(facts) = PhaseFacts::read(&mut tx, tap.space, phase).await? else {
