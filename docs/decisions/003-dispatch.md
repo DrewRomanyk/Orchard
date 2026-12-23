@@ -59,7 +59,8 @@ The owner can approve that phases of a task start by themselves, with the approv
 - **It ends** if the design, the account or what the task waits for changes, if the task is dropped, or if the owner takes it back. A stricter wait ends it too. The page says why, and the owner is asked again. Whatever runs already goes on.
 - **It does not cover** a restart after a failure, a question that was answered, a comment from somebody else, or sorting what comes in. On a Claude subscription these still ask.
 - **Money comes first.** Without a budget or No limit, nothing starts by itself.
-- **It starts like a tap on Start.** The base branch and the merges are read again right before. If that fails, the owner reads why, and Orchard tries again every minute.
+- **It starts like a tap on Start.** Both go through [the same checks](../../crates/host/src/orchard/first.rs), so a new check counts for both. The base branch and the merges are read again right before. If something is in the way, the owner reads why, and Orchard tries again every minute.
+- **The tool is asked right before,** always, and has to say that it is ready. The owner approved a plan. If the tool is signed in with an API key by now, or gives no answer, nothing starts. Once the owner is signed in with the plan again, it goes on by itself.
 - **Not built yet:** one tap for a whole list of tasks, and the Lead's tool that proposes such a list. When plugins run agents, a run through one that cannot prove that nothing is left needs its own tap at first.
 
 `core` has the rule in [beforehand](../../crates/core/src/beforehand.rs) and as the trigger `ApprovedStart`.
@@ -68,7 +69,7 @@ The owner can approve that phases of a task start by themselves, with the approv
 
 **Accepted by Drew on 2026-12-21, and on 2026-12-22 without a fixed number of questions. The limit of 10 below is still in the code, see [issue 9](https://github.com/DrewRomanyk/Orchard/issues/9).**
 
-This is a third thing that may start by itself. It needs all of the following. Drew turned it on for that project. The account is not a Claude subscription, which `core` enforces. A budget or No limit is set. The question comes from a worker Drew started, never from an outside event or a shared job. Fewer than 10 questions went to the Lead since Drew last acted on the project. The Lead's last run ended normally and is confirmed stopped. After a usage limit, a failure or a stop, Drew acts first. The Lead cannot start, approve, accept or decide anything.
+This is a third thing that may start by itself. It needs all of the following. Drew turned it on for that project. The account is not a Claude subscription, which `core` enforces. A budget or No limit is set. The question comes from a worker Drew started, never from an outside event or a shared job. Fewer than 10 questions went to the Lead since Drew last acted on the project. The Lead's last run ended normally and is confirmed stopped. After a usage limit, a failure or a stop, Drew acts first. The Lead cannot start, approve, accept or decide anything. [Decision 012](012-who-decides.md) proposes how the owner can let it approve and accept. That is not built.
 
 ### The owner writes to the project Lead
 

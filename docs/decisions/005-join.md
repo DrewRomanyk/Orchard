@@ -12,7 +12,7 @@ Decided while joining the MVP Host, not yet accepted by Drew. The [plan](../prop
 | Accept | Decision in the store, then the branch in the owner's repository, then a record that it is there. Orchard tries again every minute until it is. |
 | Check | Attempt in the store, then new folders and a fresh copy, then everything it started is ended and the folders go, then the result. A new start first ends what an unfinished one left, and then runs it again. |
 
-A start of the Host finishes these for the last one and starts no agent. It listens only after that. A lock on the data folder keeps a second Host away. The [journey](../../journeys/killed-host.rs) kills the Host between all of these.
+A start of the Host finishes these for the last one before it starts any agent. It listens only after that. A lock on the data folder keeps a second Host away. The [journey](../../journeys/killed-host.rs) kills the Host between all of these.
 
 **One change of the owner at a time.** The store compares what was on screen in its own transaction. The Host still takes these one after another, so that a worker the store just made is looked after before anyone can stop it.
 
@@ -46,6 +46,7 @@ A start of the Host finishes these for the last one and starts no agent. It list
 | `POST /api/requests/:id/take` | `version` | |
 | `POST /api/requests/:id/ask-lead` | `version` `accountId` `generation` `working` `waiting` | `reviewed` |
 | `POST /api/accounts/:id/budget` | `was` | `budget` |
+| `POST /api/accounts/:id/ask` | | |
 | `POST /api/projects/:id/initiatives` | | `name` `goal` `reachedWhen` `wantedBy` |
 | `POST /api/initiatives/:id` | `version` | `name` `goal` `reachedWhen` `wantedBy` |
 | `POST /api/initiatives/:id/complete` | `version` `results` `open` `unchecked` `waitedForBy` | |

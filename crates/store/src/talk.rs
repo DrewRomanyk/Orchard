@@ -289,6 +289,16 @@ impl Store {
         Ok(Some((rows.into_iter().map(view).collect(), left_out)))
     }
 
+    /// Whether a message of the owner waits for the Lead's next run on this account.
+    pub async fn is_lead_written_to(
+        &self,
+        space: &str,
+        project: &str,
+        account: &str,
+    ) -> Result<bool> {
+        is_written_to(&self.0, space, project, account).await
+    }
+
     /// The last `limit` messages of a project before one of them, or of all, oldest first.
     pub async fn talk_before(
         &self,
@@ -329,6 +339,23 @@ impl Store {
         .await?;
         Ok(rows.into_iter().map(view).collect())
     }
+}
+
+pub(crate) async fn is_written_to<'a>(
+    data: impl sqlx::SqliteExecutor<'a>,
+    space: &str,
+    project: &str,
+    account: &str,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM lead_messages WHERE space=? AND project=?
+        AND speaker='owner' AND generation IS NULL AND account=?)",
+    )
+    .bind(space)
+    .bind(project)
+    .bind(account)
+    .fetch_one(data)
+    .await
 }
 
 /// From now on this run has every message of the owner that nobody answered.

@@ -11,7 +11,7 @@ export type Account = {
   kind: AccountKind,
   /**
    * False with `why` when the tool is missing, signed out or at its usage limit. The
-   * Host still takes a start at a limit if the owner taps it. No Lead starts by itself.
+   * Host still takes a start at a limit if the owner taps it. Nothing starts by itself then.
    */
   available: boolean,
   /** Plain words shown before Start: what it can reach and who pays. */
@@ -19,9 +19,17 @@ export type Account = {
   pays: string,
   /** Amounts come later. The owner can only choose "not_set" or "no_limit" in the MVP. */
   budget: Budget,
-  /** "ask" means this account never starts by itself, not even as a Lead. */
+  /**
+   * "ask" means that only what the owner approved beforehand starts by itself on this account.
+   * No Lead does.
+   */
   starts: Starts,
   why?: string,
+  /**
+   * Present if the tool was slow or failed when Orchard asked it again. `available` is then
+   * from an older answer, and a start asks the tool once more.
+   */
+  kept?: KeptAnswer,
   /** Present if only its usage limit is in the way, so the owner may try anyway. */
   limit?: UsageLimit,
 };
@@ -110,6 +118,11 @@ export type AskLead = {
   waiting: Array<string>,
   /** The owner looked at what the Lead's last run did. */
   reviewed: boolean,
+};
+
+/** Changes nothing, so there is nothing to compare. */
+export type AskTool = {
+  requestId: string,
 };
 
 export type Budget = "not_set" | "no_limit" | "left" | "spent";
@@ -511,6 +524,13 @@ export type InitiativeSummary = {
   /** When the owner said that it is complete, and who that was. */
   confirmedAt?: string,
   confirmedBy?: string,
+};
+
+export type KeptAnswer = {
+  /** When the tool said last that it can be used. */
+  at: string,
+  /** What went wrong since then. */
+  why: string,
 };
 
 /** Questions go to the project's Lead first. It cannot decide a design or give permission. */

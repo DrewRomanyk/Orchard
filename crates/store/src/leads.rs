@@ -19,7 +19,7 @@ use crate::{
     read::limits,
     requests::{Answered, Choice, Found, Said, Wording, word, wording},
     runs::{Ending, close_run},
-    talk::{gets_talk, owes_answer},
+    talk::{gets_talk, is_written_to, owes_answer},
     values::{PhaseFacts, json},
     workers::{
         Handed, Order, Progress, Reach, Saving, Worker, follow, insert_worker, is_active, review,
@@ -100,15 +100,7 @@ impl Store {
         .fetch_one(&mut *tx)
         .await?;
         // Each message starts one run at most, because the run it starts has it from then on.
-        let written: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM lead_messages WHERE space=? AND project=?
-            AND speaker='owner' AND generation IS NULL AND account=?)",
-        )
-        .bind(space)
-        .bind(project)
-        .bind(&lead.account)
-        .fetch_one(&mut *tx)
-        .await?;
+        let written = is_written_to(&mut *tx, space, project, &lead.account).await?;
         if !waits && !written {
             tx.commit().await?;
             return Ok(match late.questions {
@@ -560,9 +552,10 @@ impl Lead {
         type Run = (i64, String, bool, bool, Option<String>, bool, String);
         let run: Option<Run> = sqlx::query_as(
             "SELECT generation, state,
-            stopped=1 AND (process_group IS NULL OR aside_files IS NOT NULL),
+            stopped=1 AND (let_go=0 OR aside_files IS NOT NULL),
             own_logins=0 OR reviewed_by IS NOT NULL, ending, limited_until IS NOT NULL, account
             FROM workers JOIN runs USING(space,phase,generation)
+            JOIN ran_on USING(space,phase,generation)
             WHERE space=? AND phase=? ORDER BY generation DESC LIMIT 1",
         )
         .bind(space)

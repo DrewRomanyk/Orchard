@@ -637,8 +637,19 @@ impl<'a> Look<'a> {
                 let before = place.checked_sub(1).map(|before| &known.phases[before]);
                 let before = before.filter(|phase| phase.accepted.is_none());
                 let before = before.map(|phase| &*phase.name);
-                let step = &known.phases[place].name;
-                wait::starts(step, &one.name, before, &holding, |id| self.title(id))
+                let phases = one.phases.iter();
+                let mut steps = phases.map(|at| &*known.phases[at.1 as usize - 1].name);
+                let step = steps.next()?;
+                let later: Vec<_> = steps.collect();
+                let title = |id: &String| self.title(id);
+                let says = wait::starts(step, &one.name, before, &holding, &later, title);
+                match one.may_spend {
+                    true => says,
+                    false => format!(
+                        "{says} But first decide what {} may spend. Until then nothing starts.",
+                        one.name
+                    ),
+                }
             }
         };
         Some(StartsView {

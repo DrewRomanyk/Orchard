@@ -14,7 +14,11 @@ use orchard_store::{
 };
 
 use super::{
-    Orchard, Reply, SPACE, blocking, brief, bundles, fault, lock, nothing_here, places, plans,
+    Orchard, Reply, SPACE,
+    accounts::Ask,
+    blocking, brief, bundles, fault,
+    first::{StartedBy, told},
+    lock, nothing_here, places, plans,
     projects::{check_new, real_folder, repository_of},
     runner,
     runs::Why,
@@ -58,12 +62,15 @@ pub fn outdated(what: &str) -> Refusal {
     Refusal::new(Problem::Outdated, format!("{what} Look at it again."))
 }
 
+/// One request ID stands for one tap.
+pub fn sent_before() -> Refusal {
+    let why = "This was already sent with something else in it. Reload the page and try again.";
+    Refusal::new(Problem::Invalid, why)
+}
+
 pub(super) fn refused(why: No) -> Refusal {
     let (problem, words) = match why {
-        No::Conflict => (
-            Problem::Invalid,
-            "This was already sent with something else in it. Reload the page and try again.",
-        ),
+        No::Conflict => return sent_before(),
         No::Missing => return nothing_here("thing any more, or it does not belong here"),
         No::Outdated => return outdated("This has changed since the page showed it."),
         No::NoteNeeded => (
@@ -189,23 +196,13 @@ fn most_for(now: &str) -> usize {
     LONGEST_DESIGN.max(now.encode_utf16().count())
 }
 
-/// The commit the owner saw beside the button has to be where the work starts. `head` is where
-/// the base branch is now, for a first phase.
-fn same_base(view: &TaskView, position: usize, head: Option<String>, shown: &str) -> Reply<()> {
-    let base = view.phases[position].base.clone();
-    let now = base.or(head.filter(|_| position == 0));
-    match now {
-        Some(now) if now == shown => Ok(()),
-        Some(_) => Err(outdated("The commit this would start from has changed.")),
-        None => Err(refused(No::PhaseBlocked(Blocker::PreviousPhase))),
-    }
-}
-
 /// The results the owner saw have to be exactly those that the worker will be told about.
 fn same_earlier(view: &TaskView, position: usize, shown: &[Id]) -> Reply<()> {
-    let snapshot = brief::snapshot(view)?;
-    let told = brief::told_about(view, position, &snapshot).map(|(.., result)| &result.id);
-    if told.collect::<BTreeSet<_>>() == shown.iter().collect() {
+    same_results(&told(view, position)?, shown)
+}
+
+fn same_results(told: &BTreeSet<Id>, shown: &[Id]) -> Reply<()> {
+    if *told == shown.iter().cloned().collect() {
         return Ok(());
     }
     Err(outdated("An earlier phase has another result now."))
@@ -286,10 +283,18 @@ impl Orchard {
         Ok(lead.ok_or_else(|| nothing_here("Lead"))?.phase)
     }
 
+    /// What a start needs to know anew. Each can take as long as an owner waits, so they go on side
+    /// by side, and before any lock.
+    async fn look_and_ask(&self, view: &TaskView, account: &str) -> Reply<()> {
+        let (looked, asked) =
+            tokio::join!(self.look_before_start(view), self.ask_before_start(account));
+        looked.and(asked)
+    }
+
     /// Why this account cannot start anything, before anything else is tried.
     pub(super) async fn usable(&self, account: &str) -> Reply<store::AccountView> {
         let view = self.account(account).await?;
-        match self.tools.why_not(account) {
+        match self.tools.why_not_start(account) {
             Some(why) => Err(Refusal::new(Problem::Blocked, why)),
             None => Ok(view),
         }
@@ -484,7 +489,7 @@ impl OwnerDesk for Orchard {
 
     async fn accounts(&self) -> Reply<Vec<Account>> {
         // The answers of a moment ago will do. New ones reach the page as a change.
-        self.spawn(|orchard| async move { orchard.ask_tools().await });
+        self.ask_tools(Ask::Often);
         let accounts = self.store.accounts(SPACE).await?;
         Ok(accounts.iter().map(|a| self.tools.show(a)).collect())
     }
@@ -687,9 +692,13 @@ impl OwnerDesk for Orchard {
             needs_words("The message", text)?;
             fits("The message", text.trim(), LONGEST_MESSAGE)?;
         }
-        let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &write.request_id);
-        let account = if self.store.was_made(tap).await? {
+        // A Lead at work gets the message whatever its tool says now. Nothing starts.
+        if !write.working && !self.store.was_made(tap).await? {
+            self.ask_before_start(&write.account_id).await?;
+        }
+        let _turn = self.owner_turn.lock().await;
+        let account = if write.working || self.store.was_made(tap).await? {
             self.account(&write.account_id).await?
         } else {
             self.usable(&write.account_id).await?
@@ -771,7 +780,7 @@ impl OwnerDesk for Orchard {
         let stops: Vec<_> = stops.map(|w| (w.phase_id, w.generation)).collect();
         let starts = match &approval.starts_itself {
             Some(starts) => Some(
-                self.by_itself(&starts.account_id, &starts.phase_ids)
+                self.by_itself(tap, &starts.account_id, &starts.phase_ids)
                     .await?,
             ),
             None => None,
@@ -798,13 +807,13 @@ impl OwnerDesk for Orchard {
 
     async fn start_by_itself(&self, owner: &str, task: &str, new: StartByItself) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &new.request_id);
         let shown = StartsByItself {
-            starts: self.by_itself(&new.account_id, &new.phase_ids).await?,
+            starts: self.by_itself(tap, &new.account_id, &new.phase_ids).await?,
             publication: new.publication,
             newest: new.newest,
             plan: new.plan,
         };
-        let tap = tap(owner, &new.request_id);
         did(self.store.start_by_itself(tap, task, shown).await?)?;
         self.changed();
         self.full_task(task).await
@@ -820,32 +829,27 @@ impl OwnerDesk for Orchard {
 
     async fn start(&self, owner: &str, phase: &str, start: Start) -> Reply<Task> {
         let tap = tap(owner, &start.request_id);
-        let (view, position) = self.phase_in_task(phase).await?;
-        // Before the base branch is read. If a merge is found that came after the page, the commit
-        // on it is an older one, and the comparison below says so.
-        if !self.store.was_made(tap).await? {
-            self.look_before_start(&view).await?;
-        }
-        // The base branch is read again, because work starts at the commit beside the button.
-        // That can take long, so no other tap waits for it.
-        let head = if view.phases[position].base.is_none() && !self.store.was_made(tap).await? {
-            let project = self.project_view(&view.summary.project).await?;
-            Some(self.read_head(&project).await?)
-        } else {
+        let head = if self.store.was_made(tap).await? {
             None
+        } else {
+            self.look_before_first(phase, &start.account_id, StartedBy::Tap)
+                .await?
         };
         let _turn = self.owner_turn.lock().await;
-        let (view, position) = self.phase_in_task(phase).await?;
-        let account = if self.store.was_made(tap).await? {
-            self.account(&start.account_id).await?
+        let (task, account) = if self.store.was_made(tap).await? {
+            let task = self.task_of(phase).await?;
+            (task, self.account(&start.account_id).await?)
         } else {
-            let account = self.usable(&start.account_id).await?;
+            let ready = self.ready_to_start(phase, &start.account_id, head).await?;
             if start.generation != 0 {
                 return Err(outdated("This phase has had a worker."));
             }
-            same_base(&view, position, head, &start.base_commit)?;
-            same_earlier(&view, position, &start.earlier)?;
-            account
+            // The owner saw both beside the button.
+            if ready.base != start.base_commit {
+                return Err(outdated("The commit this would start from has changed."));
+            }
+            same_results(&ready.earlier, &start.earlier)?;
+            (ready.view.summary.id, ready.account)
         };
         let order = self.order(&account, start.publication, start.plan);
         let waiting = messages(&start.waiting)?;
@@ -854,15 +858,14 @@ impl OwnerDesk for Orchard {
         if let Did::Now(handed) = did(done.await?)? {
             self.launch(handed.worker, account.id);
         }
-        self.full_task(&view.summary.id).await
+        self.full_task(&task).await
     }
 
     async fn resume(&self, owner: &str, phase: &str, resume: Continue) -> Reply<Task> {
         let tap = tap(owner, &resume.request_id);
-        // This can take long, so no other tap waits for it.
         if !self.store.was_made(tap).await? {
-            self.look_before_start(&self.phase_in_task(phase).await?.0)
-                .await?;
+            let (view, _) = self.phase_in_task(phase).await?;
+            self.look_and_ask(&view, &resume.account_id).await?;
         }
         let _turn = self.owner_turn.lock().await;
         let (view, position) = self.phase_in_task(phase).await?;
@@ -1067,9 +1070,13 @@ impl OwnerDesk for Orchard {
     }
 
     async fn ask_lead(&self, owner: &str, request: &str, ask: AskLead) -> Reply<Task> {
+        let tap = tap(owner, &ask.request_id);
+        // A tap that comes again starts nothing, so nobody has to be ready for it.
+        if !self.store.was_made(tap).await? {
+            self.ask_before_start(&ask.account_id).await?;
+        }
         let _turn = self.owner_turn.lock().await;
         let view = self.request_view(request).await?;
-        let tap = tap(owner, &ask.request_id);
         let account = if self.store.was_made(tap).await? {
             self.account(&ask.account_id).await?
         } else {
@@ -1104,6 +1111,12 @@ impl OwnerDesk for Orchard {
         did(self.store.set_budget(tap, account, budget, was).await?)?;
         self.changed();
         Ok(self.tools.show(&self.account(account).await?))
+    }
+
+    async fn ask_tool(&self, _: &str, account: &str, _: AskTool) -> Reply<Account> {
+        let view = self.account(account).await?;
+        self.ask_in_time(account).await;
+        Ok(self.tools.show(&view))
     }
 
     async fn add_initiative(

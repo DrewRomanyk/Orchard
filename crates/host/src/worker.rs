@@ -22,9 +22,14 @@ pub(crate) fn routes<D: WorkerDesk>() -> Vec<Route<D>> {
     ]
 }
 
-async fn list(Extension(worker): Extension<Worker>) -> Json<Value> {
+async fn list<D: WorkerDesk>(
+    State(app): State<App<D>>,
+    Extension(worker): Extension<Worker>,
+) -> Reply<Json<Value>> {
+    app.desk.list_tools(&worker).await?;
     let own = Tool::ALL.into_iter().filter(|t| t.is_for(worker.role));
-    Json(json!({ "tools": own.map(|tool| tool.listed(worker.role)).collect::<Vec<_>>() }))
+    let own = own.map(|tool| tool.listed(worker.role));
+    Ok(Json(json!({ "tools": own.collect::<Vec<_>>() })))
 }
 
 /// What the model reads, and whether its run is over.

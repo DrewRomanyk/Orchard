@@ -640,7 +640,9 @@ async fn a_lead_writes_to_the_owner_only_when_they_wrote() -> Result<()> {
 #[tokio::test]
 async fn data_from_before_gets_the_new_rule_about_reading_again() -> Result<()> {
     let mut desk = Desk::open().await?;
-    let before = "DROP TRIGGER words_read;
+    let before = "DROP VIEW ran_on;
+        DROP TABLE plugin_runs;
+        DROP TRIGGER words_read;
         DROP TRIGGER words_update;
         CREATE TRIGGER words_update AFTER UPDATE OF fresh, on_for ON words BEGIN
             INSERT INTO changes (space, task) VALUES (new.space, new.task);

@@ -8,13 +8,15 @@ An agent can run on a plan or on an API key. Only plans work so far.
 
 ## Try it
 
-**macOS is what we use.** We tried it on macOS 27 with Apple silicon and Chrome. On Linux its tests pass in a virtual machine and in a container, but nobody has worked with it there yet. Checks run in a sandbox that comes with macOS. Linux needs [bubblewrap](crates/runner/README.md#linux) for it.
+**macOS is what we use.** We tried it on macOS 27 with Apple silicon and Chrome. On Linux its tests pass, and a scripted task went from a fresh Ubuntu 24.04 to an accepted result, but nobody has worked with it there yet. **For Linux, or a machine that you reach by SSH, follow [Start on Linux](docs/start-on-linux.md)**, which comes back here for the build.
 
 You need
 
 - git, which comes with Apple's command line tools: `xcode-select --install`
 - [mise](https://mise.jdx.dev), for example with `brew install mise`. It installs the exact versions of Rust, Node, pnpm and uv from [mise.toml](mise.toml), beside any others you have. Read that file first. Homebrew's mise has to be 2026.12.2 or newer: an older one [cannot check where pnpm comes from](https://github.com/jdx/mise/issues/16409) and refuses to install it.
 - Chrome, or another browser that opens `orchard.localhost` by itself. We did not try Safari.
+
+### Build
 
 Get everything and build it, from this folder. The first time downloads packages and takes a while.
 
@@ -35,10 +37,10 @@ Open the link it prints. The link works once. A made-up project fills with work 
 
 ## Use it on a project of yours
 
-1. **Start it without `--demo`:** `mise exec -- target/release/orchard serve`. Keep this folder, because the program reads its page and packs from here. Orchard keeps its data in `~/Library/Application Support/Orchard`, and `--data` picks another folder.
+1. **Start it without `--demo`:** `mise exec -- target/release/orchard serve`. Keep this folder, because the program reads its page and packs from here. Orchard keeps its data in `~/Library/Application Support/Orchard`, on Linux in `~/.local/share/orchard`, and `--data` picks another folder.
 2. **Look at Accounts.** Orchard asks each agent tool it finds whether it is signed in. That uses no model. Set a budget for those you want to use.
 3. **Add the project:** its folder, the branch that work starts from, and your check commands. If the folder belongs to a repository somewhere else, as with `git worktree`, Orchard names that one and asks again.
-4. **Write a task, approve its design and start the first phase.** Nothing starts before you tap, unless you allow a project's Lead to start by itself for a question.
+4. **Write a task, approve its design and start the first phase.** Nothing starts before you tap, unless you approved beforehand that a phase starts by itself, or allow that to a project's Lead for a question.
 5. **Accept the result.** The branch `orchard/<task>-<phase>` is then in your repository. Nothing else there changes: not your files, your branches or your settings.
 
 A check runs in a fresh copy of the exact commit, without a network and without your files. Everything it needs has to be installed or [prepared](docs/prepare-downloads.md) before. Each check builds from nothing, so nothing that one leaves behind can reach the next.
@@ -49,13 +51,13 @@ A check runs in a fresh copy of the exact commit, without a network and without 
 |---|---|---|
 | Codex | Your ChatGPT plan | Worked in real runs. Commands run in its sandbox, without a network. |
 | Antigravity | Your Google plan | Worked in real runs. Commands can read and write `/tmp`. |
-| Claude Code | Your Claude plan | **Never run through Orchard so far.** Built from its documentation. It never starts by itself, only when you tap. |
+| Claude Code | Your Claude plan | **Never run through Orchard so far.** Built from its documentation. It starts when you tap, or by itself where you approved exactly that beforehand. |
 
 Every tool sends what it reads to its provider, and runs with your own sign-in. The [runner's notes](crates/runner/README.md#what-each-tools-sandbox-stops) say what each sandbox stops and which of that we tested. Use projects whose code you trust.
 
 ### Not built yet
 
-- Windows and use from a phone or another computer
+- Windows, and use from a phone. Another computer reaches Orchard only [through SSH](docs/start-on-linux.md#4-open-it-on-your-laptop).
 - An installer, updates, and moving the data of an older version. If the format changes, start with a new data folder.
 - GitHub, pull requests, comments and deploys
 - More than one person, or accounts with an API key

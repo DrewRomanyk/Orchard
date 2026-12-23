@@ -669,19 +669,30 @@ sent! {
         name: String,
         kind: AccountKind,
         /// False with `why` when the tool is missing, signed out or at its usage limit. The
-        /// Host still takes a start at a limit if the owner taps it. No Lead starts by itself.
+        /// Host still takes a start at a limit if the owner taps it. Nothing starts by itself then.
         available: bool,
         /// Plain words shown before Start: what it can reach and who pays.
         reach: String,
         pays: String,
         /// Amounts come later. The owner can only choose "not_set" or "no_limit" in the MVP.
         budget: Budget,
-        /// "ask" means this account never starts by itself, not even as a Lead.
+        /// "ask" means that only what the owner approved beforehand starts by itself on this account.
+        /// No Lead does.
         starts: Starts,
         ;
         why: String,
-/// Present if only its usage limit is in the way, so the owner may try anyway.
+        /// Present if the tool was slow or failed when Orchard asked it again. `available` is then
+        /// from an older answer, and a start asks the tool once more.
+        kept: KeptAnswer,
+        /// Present if only its usage limit is in the way, so the owner may try anyway.
         limit: UsageLimit,
+    }
+
+    struct KeptAnswer {
+        /// When the tool said last that it can be used.
+        at: String,
+        /// What went wrong since then.
+        why: String,
     }
 
     struct UsageLimit {
@@ -1212,6 +1223,9 @@ received! {
     }
 
     struct Take { request_id: RequestId, version: i64, }
+
+    /// Changes nothing, so there is nothing to compare.
+    struct AskTool { request_id: RequestId, }
 
     struct AskLead {
         request_id: RequestId,

@@ -295,12 +295,14 @@ pub fn sentence<'a, Id: PartialEq>(
 }
 
 /// When a step starts by itself. `after` is the phase before it, if that is not accepted yet.
-/// Such as: Implement starts by itself with Codex once “A” is merged.
+/// Such as: Implement starts by itself with Codex once “A” is merged. `later` are the phases after
+/// it that the owner approved too.
 pub fn starts<'a, Id: PartialEq>(
     step: &str,
     account: &str,
     after: Option<&str>,
     holding: &[(&Wait<Id>, Reading)],
+    later: &[&str],
     title: impl Fn(&Id) -> &'a str,
 ) -> String {
     let after = after.map(|phase| format!("{phase} is accepted"));
@@ -310,7 +312,15 @@ pub fn starts<'a, Id: PartialEq>(
         true => String::new(),
         false => format!(" once {}", and(&parts)),
     };
-    format!("{step} starts by itself with {account}{once}.")
+    let then = match later {
+        [] => String::new(),
+        [one] => format!(" Then {one} does too, as soon as it can."),
+        more => {
+            let more: Vec<_> = more.iter().map(|&one| one.to_owned()).collect();
+            format!(" Then {} do too, each as soon as it can.", and(&more))
+        }
+    };
+    format!("{step} starts by itself with {account}{once}.{then}")
 }
 
 /// Such as “A” and “B” are merged. Of two points of one task it names the later one.
@@ -812,8 +822,25 @@ mod tests {
         let (a, b) = (Wait::on("A"), Wait::on("B"));
         let both = [(&a, Reading::NotYet), (&b, Reading::Unknown)];
         let says = |after: Option<&str>, holding: &[_]| {
-            starts("Verify", "Codex", after, holding, |id: &&'static str| *id)
+            starts(
+                "Verify",
+                "Codex",
+                after,
+                holding,
+                &[],
+                |id: &&'static str| *id,
+            )
         };
+        let and_then = |later: &[&str]| starts("Build", "Codex", None, &[], later, |id: &&str| *id);
+        assert_eq!(
+            and_then(&["Verify"]),
+            "Build starts by itself with Codex. Then Verify does too, as soon as it can."
+        );
+        assert_eq!(
+            and_then(&["Verify", "Review"]),
+            "Build starts by itself with Codex. Then Verify and Review do too, each as soon as it \
+             can."
+        );
         assert_eq!(says(None, &[]), "Verify starts by itself with Codex.");
         assert_eq!(
             says(None, &both),

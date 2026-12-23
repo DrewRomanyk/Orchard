@@ -47,13 +47,34 @@ impl Orchard {
     }
 
     async fn try_wake_lead(&self, project: &str) -> Reply<()> {
-        let _turn = self.owner_turn.lock().await;
-        let Some(lead) = self.project_view(project).await?.lead else {
-            return Ok(());
+        let (lead, ready, _turn) = loop {
+            let Some(asked) = self.project_view(project).await?.lead else {
+                return Ok(());
+            };
+            let written = (self.store).is_lead_written_to(SPACE, project, &asked.account);
+            let written = written.await?;
+            let ready = if written {
+                // The owner chose this account a while ago, and nobody looks now.
+                self.ask_right_now(&asked.account).await.is_ok()
+            } else {
+                // If it may not start by itself, the store says no in any case.
+                !asked.starts_itself || self.ask_before_start(&asked.account).await.is_ok()
+            };
+            let turn = self.owner_turn.lock().await;
+            let Some(lead) = self.project_view(project).await?.lead else {
+                return Ok(());
+            };
+            let now = (self.store).is_lead_written_to(SPACE, project, &lead.account);
+            let now = (&lead.account, lead.starts_itself, now.await?);
+            // The owner can choose another account or write while the tool thinks.
+            if now == (&asked.account, asked.starts_itself, written) {
+                break (lead, ready, turn);
+            }
         };
         let account = self.account(&lead.account).await?;
         let base = self.empty_notes(project).await?;
-        let (policy, reach) = (self.tools.policy(&account), self.tools.reach(&account));
+        let (mut policy, reach) = (self.tools.policy(&account), self.tools.reach(&account));
+        policy.provider_allowed &= ready && self.tools.why_not_start(&account.id).is_none();
         let started = (self.store).start_lead(SPACE, project, &base, policy, reach);
         if let LeadStarted::New(handed) = started.await? {
             fault::point("lead started");
