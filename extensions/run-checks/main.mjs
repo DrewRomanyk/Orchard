@@ -8,6 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { rememberCommit } from "./commit.mjs";
+import { endGroup } from "./group.mjs";
 
 const LONGEST_OUTPUT = 8000;
 const GUARD = fileURLToPath(new URL("./guard.mjs", import.meta.url));
@@ -41,7 +42,7 @@ async function run(command) {
   const closed = once(guard, "close");
   // No message means that the check ended its guard too.
   const [ending] = await Promise.race([once(guard, "message"), once(guard, "exit").then(() => [{}])]);
-  await endGroup(guard.pid);
+  await endGroup(guard.pid, onlyEnded);
   const inTime = await Promise.race([closed.then(() => true), sleep(1000, false, { ref: false })]);
   if (!inTime) throw new Error("The check left a process running that run-checks cannot stop");
   if (ending.message) return { value: "cancelled", output: ending.message };
@@ -70,21 +71,6 @@ function onlyEnded(id) {
     const threads = Number(facts[17]);
     return Number(group) === id && state !== "X" && !(state === "Z" && threads <= 1);
   });
-}
-
-async function endGroup(id) {
-  for (let tries = 0; tries < 500; tries += 1) {
-    try {
-      process.kill(-id, "SIGKILL");
-      if (onlyEnded(id)) return;
-    } catch (error) {
-      if (error.code === "ESRCH") return;
-      // On macOS this means that only ended processes are left, waiting to be collected.
-      if (error.code !== "EPERM") throw error;
-    }
-    await sleep(10);
-  }
-  throw new Error("The check's processes did not end");
 }
 
 const { revision, items } = JSON.parse(readFileSync(0, "utf8"));

@@ -1345,6 +1345,27 @@ fn whatever_is_at_a_path_can_be_removed_without_following_it() {
     mode(&outside, 0o700);
 }
 
+/// A folder that goes to another one needs more rights than one that only gets another name.
+#[test]
+fn a_locked_folder_can_be_moved_elsewhere_as_it_is() {
+    for mode in [0o000, 0o500] {
+        let desk = Desk::new();
+        desk.write("b.txt", "b");
+        let set = |path: &Path, mode| {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        fs::create_dir(desk.folder.join("deep")).unwrap();
+        set(&desk.folder.join("deep"), 0o000);
+        set(&desk.folder, mode);
+        let keep = desk.root().join("kept/run");
+        park(&desk.folder, &keep).unwrap();
+        assert!(!desk.folder.exists());
+        assert_eq!(fs::read_to_string(keep.join("b.txt")).unwrap(), "b");
+        let below = fs::metadata(keep.join("deep")).unwrap().permissions();
+        assert_eq!(below.mode() & 0o777, 0, "It changed something below");
+    }
+}
+
 #[test]
 fn a_folder_that_was_moved_away_before_keeps_its_name() {
     let dir = tempfile::tempdir().unwrap();
@@ -1525,7 +1546,9 @@ fn old_git_role() {
     let Ok(dir) = std::env::var("OLD_GIT_ROLE") else {
         return;
     };
-    let why = refused(Project::open(Path::new(&dir)));
+    let dir = Path::new(&dir);
+    let why = refused(Project::open(dir));
+    assert!(!dir.parent().unwrap().exists(), "It made a folder");
     assert!(why.contains("this is \"git version 2.39.5\""), "{why}");
 }
 
@@ -1539,7 +1562,7 @@ fn a_git_that_is_too_old_is_refused_before_it_does_anything() {
     fs::set_permissions(&old, fs::Permissions::from_mode(0o700)).unwrap();
     let output = Command::new(std::env::current_exe().unwrap())
         .args(["old_git_role", "--exact", "--ignored"])
-        .env("OLD_GIT_ROLE", root.join("project.git"))
+        .env("OLD_GIT_ROLE", root.join("projects/one.git"))
         .env("PATH", &root)
         .output()
         .unwrap();

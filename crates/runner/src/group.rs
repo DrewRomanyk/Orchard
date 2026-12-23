@@ -104,18 +104,20 @@ struct Process {
     parent: u32,
     group: u32,
     started: String,
-    /// How many this is for the system's limit.
+    /// How many this is for the owner's limit. None if it belongs to someone else.
     tasks: u64,
 }
 
-/// Every process on the computer that has not ended.
-pub(crate) struct Table(HashMap<u32, Process>);
+/// Every process on the computer that has not ended, and what Linux calls this start of it.
+pub(crate) struct Table(HashMap<u32, Process>, String);
 
 impl Table {
     /// Not from `ps`, which works out the start from the clock. When the clock is set, every
     /// process seems to have started at another time, and a worker would no longer be recognized.
     #[cfg(target_os = "linux")]
     pub fn read() -> io::Result<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let own = rustix::process::getuid().as_raw();
         let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
         let mut table = HashMap::new();
         for entry in std::fs::read_dir("/proc")? {
@@ -123,10 +125,17 @@ impl Table {
             let Some(pid) = name.to_str().and_then(|name| name.parse().ok()) else {
                 continue;
             };
-            match std::fs::read(format!("/proc/{pid}/stat")) {
-                Ok(stat) => {
+            let of = format!("/proc/{pid}");
+            let facts = std::fs::read(format!("{of}/stat"));
+            match facts.and_then(|stat| Ok((stat, std::fs::metadata(&of)?.uid()))) {
+                Ok((stat, user)) => {
                     let process = parse_stat(&String::from_utf8_lossy(&stat), boot.trim());
-                    table.extend(process.map(|process| (pid, process)));
+                    table.extend(process.map(|mut process| {
+                        if user != own {
+                            process.tasks = 0;
+                        }
+                        (pid, process)
+                    }));
                 }
                 // It ended meanwhile, or it belongs to someone else and the system hides it.
                 Err(error)
@@ -138,14 +147,14 @@ impl Table {
                 Err(error) => return Err(error),
             }
         }
-        Ok(Self(table))
+        Ok(Self(table, boot.trim().into()))
     }
 
     #[cfg(not(target_os = "linux"))]
     pub fn read() -> io::Result<Self> {
         let output = spawning(
             Command::new("/bin/ps")
-                .args(["-A", "-o", "pid=,ppid=,pgid=,stat=,lstart="])
+                .args(["-A", "-o", "pid=,ppid=,pgid=,stat=,ruid=,lstart="])
                 .env_clear()
                 .env("LC_ALL", "C")
                 .env("TZ", "UTC")
@@ -158,10 +167,17 @@ impl Table {
             return Err(io::Error::other("ps could not list processes"));
         }
         let text = String::from_utf8_lossy(&output.stdout);
-        Ok(Self(text.lines().filter_map(parse).collect()))
+        let processes = text.lines().filter_map(parse).collect();
+        Ok(Self(processes, String::new()))
     }
 
-    /// How many the system counts towards its limit.
+    /// Tells one start of the computer from the next. The first process starts with it, or with
+    /// the container. A system can hide that process, and then Linux still has a name.
+    pub fn boot(&self) -> &str {
+        self.started(1).unwrap_or(&self.1)
+    }
+
+    /// How many the system counts towards the owner's limit.
     pub fn tasks(&self) -> u64 {
         self.0.values().map(|p| p.tasks).sum()
     }
@@ -218,6 +234,7 @@ fn parse(line: &str) -> Option<(u32, Process)> {
     let parent = words.next()?.parse().ok()?;
     let group = words.next()?.parse().ok()?;
     let zombie = words.next()?.starts_with('Z');
+    let own = words.next()?.parse() == Ok(rustix::process::getuid().as_raw());
     let started = words.collect::<Vec<_>>().join(" ");
     (!zombie).then_some((
         pid,
@@ -225,7 +242,7 @@ fn parse(line: &str) -> Option<(u32, Process)> {
             parent,
             group,
             started,
-            tasks: 1,
+            tasks: u64::from(own),
         },
     ))
 }
@@ -396,6 +413,17 @@ mod tests {
     }
 
     #[test]
+    fn a_restart_is_noticed_where_the_first_process_is_hidden() {
+        let hidden = |boot: &str| Table(HashMap::new(), boot.into());
+        assert_ne!(hidden("one").boot(), hidden("two").boot());
+        let first = parse_stat(&stat("S", 1), "one").unwrap();
+        let seen = Table(HashMap::from([(1, first)]), "one".into());
+        // A container has its own first process, and starts again without the computer.
+        assert_eq!(seen.boot(), "4321 one");
+        assert!(!Table::read().unwrap().1.is_empty());
+    }
+
+    #[test]
     fn every_thread_counts_as_one() {
         let own = || Table::read().unwrap().0[&std::process::id()].tasks;
         let before = own();
@@ -411,5 +439,17 @@ mod tests {
             drop(done);
             assert!(during >= before + 30, "{before}, then {during}");
         });
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn processes_of_others_do_not_count_for_the_owner() {
+        let table = Table::read().unwrap();
+        assert!(table.tasks() > 0);
+        assert!(table.tasks() < table.0.len() as u64);
     }
 }

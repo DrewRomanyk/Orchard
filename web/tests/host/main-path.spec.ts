@@ -1,74 +1,8 @@
-import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { createInterface } from "node:readline";
-import { fileURLToPath } from "node:url";
-import { expect, test as base } from "@playwright/test";
-
-const PROGRAM = fileURLToPath(new URL("../../../target/debug/orchard", import.meta.url));
-const WEB = fileURLToPath(new URL("../../dist", import.meta.url));
-
-const SCRIPT = `
-call get_brief {}
-write quiet.txt At night nothing rings.
-call request_help {"kind": "decision", "goal": "Know when night is", "situation": "People travel.", "ask": "Which clock counts?", "subjectRevision": "publication-1", "designRef": {"artifactRef": "scope", "revision": "publication-1"}, "blocking": true, "options": [{"label": "The phone's", "consequence": "It follows them."}, {"label": "The one at home", "consequence": "It stays."}], "recommendation": "The phone's", "safeDefault": "Nothing is muted."}
-finish
-
-== run 2
-call take_messages {}
-append quiet.txt The phone decides.
-call finish_phase {"summary": "Quiet at night", "gaps": ["Holidays"], "handled": "$ids"}
-finish
-`;
-
-interface Real { link: string; url: string; repo: string }
-
-/** Each test gets its own Orchard, repository and data. */
-const test = base.extend<{ real: Real }>({
-  real: async ({ page }, use) => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), "orchard-browser-")));
-    const repo = join(dir, "repo");
-    mkdirSync(repo);
-    mkdirSync(join(dir, "scripts"));
-    writeFileSync(join(dir, "scripts/default.txt"), "crash 3\n");
-    writeFileSync(join(dir, "scripts/implement.txt"), SCRIPT);
-    writeFileSync(join(repo, "README.md"), "Bells\n");
-    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Drew", "-c", "user.email=drew@example.com", ...args], { cwd: repo });
-    git("init", "--quiet", "--initial-branch=main");
-    git("add", ".");
-    git("commit", "--quiet", "--message=Bells");
-
-    // A restricted PATH, so Orchard finds none of the owner's own agent tools.
-    const orchard = spawn(PROGRAM, ["serve", "--port", "0", "--print-link", "--web", WEB, "--data", join(dir, "data"), "--stand-in", join(dir, "scripts")], {
-      env: { HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, USER: "Drew", PATH: `${dirname(process.execPath)}:/usr/bin:/bin` },
-      stdio: ["ignore", "pipe", "inherit"],
-    });
-    const ended = new Promise((done) => orchard.once("exit", done));
-    let link = "";
-    for await (const line of createInterface(orchard.stdout)) {
-      link = /^Sign in: (.*)$/.exec(line)?.[1] ?? "";
-      if (link) break;
-    }
-    const url = link.split("#")[0]!;
-    const wrong: string[] = [];
-    page.on("pageerror", (error) => wrong.push(error.message));
-    page.on("console", (message) => {
-      if (/Content Security Policy|React|Warning/i.test(message.text())) wrong.push(message.text());
-    });
-    page.on("response", (response) => {
-      if (response.status() >= 400) wrong.push(`${response.status()} ${response.url()}`);
-    });
-    try {
-      await use({ link, url, repo });
-    } finally {
-      orchard.kill("SIGINT");
-      await ended;
-      rmSync(dir, { recursive: true, force: true });
-    }
-    expect(wrong, "errors, blocked content or refused requests").toEqual([]);
-  },
-});
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect } from "@playwright/test";
+import { test } from "./real.ts";
 
 test("from an empty Orchard to an accepted branch", async ({ page, real }) => {
   const phone = test.info().project.name === "phone";

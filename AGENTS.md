@@ -30,7 +30,8 @@ Build a design-led, portable engineering system. Start from the accepted journey
 ## Start here
 
 - Run `mise exec -- pnpm --dir web install --frozen-lockfile` once, then `mise exec -- node scripts/check.mjs` before handing off. The shell wrapper `./scripts/check` runs the same suite. Inside an Orchard run the full suite cannot pass, so run the commands that the `work-on-orchard` skill names instead. [Journeys](journeys/README.md) index runnable cases.
-- To find who calls a function, ask a [language server](docs/language-servers.md) if you have one. Right after it starts, an empty answer can be wrong.
+- Several agents may share this computer. Run heavy commands (the full check, workspace-wide cargo, browser tests, containers) one at a time through the shared lock: `lockf -k ~/.cache/orchard/heavy.lock <command>`, or `flock` on Linux. Stop only processes whose ID you noted, never by name.
+- To find who calls a function, ask a [language server](docs/language-servers.md) if you have one.
 - [Core](crates/core/src/lib.rs) owns pure rules. [Store](crates/store/src/lib.rs) owns SQLite. See [architecture](docs/decisions/001-boundaries.md) before changing ownership.
 - Read [artifacts](docs/decisions/002-artifacts.md) for task context and [dispatch](docs/decisions/003-dispatch.md) for permissions.
 

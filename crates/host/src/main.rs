@@ -57,6 +57,9 @@ fn main() -> ExitCode {
         // Orchard starts these itself.
         Some("guard") => return orchard_runner::guard::main(),
         Some("stand-in") => return orchard_runner::stand_in::main(),
+        Some(orchard_runner::limits::LIMITED) => {
+            return orchard_runner::limits::main(&args.collect::<Vec<_>>());
+        }
         Some("leash") => return orchard_runner::leash::main(&args.collect::<Vec<_>>()),
         Some(word) if asks_for_help(word) => {
             println!("{USAGE}");

@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "What Orchard asks a runner, format 1",
+  "oneOf": [
+    { "$ref": "#/$defs/describe" },
+    { "$ref": "#/$defs/prepare" },
+    { "$ref": "#/$defs/go" },
+    { "$ref": "#/$defs/look" },
+    { "$ref": "#/$defs/stop" },
+    { "$ref": "#/$defs/hint" },
+    { "$ref": "#/$defs/decide" },
+    { "$ref": "#/$defs/answer" }
+  ],
+  "$defs": {
+    "describe": { "type": "object", "additionalProperties": false, "required": ["call"], "properties": { "call": { "const": "describe" } } },
+    "prepare": {
+      "description": "Every field is a demand. A runner that cannot meet one refuses.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "run", "files", "title", "account", "pays", "reach", "setup", "sandbox", "model", "effort", "place", "message"],
+      "properties": {
+        "call": { "const": "prepare" },
+        "run": { "$ref": "#/$defs/run" },
+        "files": { "$ref": "#/$defs/files" },
+        "title": { "description": "For people who see the run in the product's own window.", "$ref": "#/$defs/id" },
+        "account": { "description": "One of those that describe listed, exactly as the owner confirmed it.", "$ref": "#/$defs/id" },
+        "pays": { "description": "What the owner confirmed for this account.", "$ref": "#/$defs/pays" },
+        "reach": { "description": "What the owner confirmed for this account.", "$ref": "#/$defs/reach" },
+        "setup": {
+          "description": "clean leaves out what could act on its own: the owner's MCP servers, plugins, hooks and permission rules. owner uses all of the owner's setup.",
+          "enum": ["clean", "owner"]
+        },
+        "sandbox": { "description": "True means that commands have no network and cannot read private or the owner's logins. False leaves it to the runner.", "type": "boolean" },
+        "model": { "description": "Null means the tool's own default.", "oneOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
+        "effort": { "description": "Null means the tool's own default.", "enum": ["low", "medium", "high", null] },
+        "place": { "description": "Where the agent works. Another kind can follow, for another computer. A plugin gets it only if it said that it takes it.", "oneOf": [{ "$ref": "#/$defs/local" }] },
+        "message": {"description": "The first message. It says to read the brief through Orchard's tools.", "type": "string", "maxLength": 20000, "pattern": "[^\\u0000-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"}
+      }
+    },
+    "local": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["is", "folder", "scratch", "readable", "private", "tools"],
+      "properties": {
+        "is": { "const": "local" },
+        "folder": { "description": "Made by Orchard for this run alone. The agent works here.", "$ref": "#/$defs/path" },
+        "scratch": { "description": "Temporary files of the agent.", "$ref": "#/$defs/path" },
+        "readable": { "description": "What it may read besides.", "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/path" } },
+        "private": { "description": "Orchard's own folder, with files in it. No command of the agent may read it.", "$ref": "#/$defs/path" },
+        "tools": {
+          "description": "The MCP server with Orchard's tools. Only this run's agent may get it. One argument is the path of the file with the token, inside private and outside files. No other argument is in private, and each that starts with a slash is written as a path. The runner passes the path on and never opens the file.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["program", "args", "names"],
+          "properties": {
+            "program": { "$ref": "#/$defs/path" },
+            "args": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "type": "string", "maxLength": 4000 } },
+            "names": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z_]{1,64}(?![\\s\\S])"}}
+          }
+        }
+      }
+    },
+    "go": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "run", "files"],
+      "properties": { "call": { "const": "go" }, "run": { "$ref": "#/$defs/run" }, "files": { "$ref": "#/$defs/files" } }
+    },
+    "look": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "run", "files", "after", "wait"],
+      "properties": {
+        "call": { "const": "look" },
+        "run": { "$ref": "#/$defs/run" },
+        "files": { "$ref": "#/$defs/files" },
+        "after": {
+          "description": "The last next whose lines Orchard has stored. Null asks from the start. The runner may now forget what came before it.",
+          "oneOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }]
+        },
+        "wait": { "description": "Milliseconds to wait for news. Any news ends the wait. The runner holds nothing while it waits, so a stop gets through.", "type": "integer", "minimum": 0, "maximum": 1000 }
+      }
+    },
+    "stop": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "run", "files"],
+      "properties": { "call": { "const": "stop" }, "run": { "$ref": "#/$defs/run" }, "files": { "$ref": "#/$defs/files" } }
+    },
+    "hint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "run", "files", "turn"],
+      "properties": {
+        "call": { "const": "hint" },
+        "run": { "$ref": "#/$defs/run" },
+        "files": { "$ref": "#/$defs/files" },
+        "turn": { "description": "Only while exactly this turn runs.", "$ref": "#/$defs/id" }
+      }
+    },
+    "decide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "run", "files", "permission", "turn", "text", "allow"],
+      "properties": {
+        "call": { "const": "decide" },
+        "run": { "$ref": "#/$defs/run" },
+        "files": { "$ref": "#/$defs/files" },
+        "permission": { "$ref": "#/$defs/id" },
+        "turn": { "description": "As look gave it.", "oneOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
+        "text": { "description": "Exactly what the owner saw.", "$ref": "#/$defs/ask" },
+        "allow": { "type": "boolean" }
+      }
+    },
+    "answer": {
+      "description": "One answer to one question that the product asked by itself.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "run", "files", "question", "turn", "text", "answer"],
+      "properties": {
+        "call": { "const": "answer" },
+        "run": { "$ref": "#/$defs/run" },
+        "files": { "$ref": "#/$defs/files" },
+        "question": { "$ref": "#/$defs/id" },
+        "turn": { "description": "As look gave it.", "oneOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
+        "text": { "description": "Exactly the question that was answered.", "$ref": "#/$defs/ask" },
+        "answer": { "description": "One of its options, or own words if it takes them.", "$ref": "#/$defs/ask" }
+      }
+    },
+    "files": { "description": "A folder on Orchard's own disk for the runner's notes about this run. Orchard keeps it until the run is settled. The agent may not read it.", "$ref": "#/$defs/path" },
+    "id": {
+      "description": "One line without spaces around it. Both sides use the same limit.",
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "^[^\\u0000-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]([^\\u0000-\\u001f]*[^\\u0000-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff])?(?![\\s\\S])"
+    },
+    "run": {"description": "Orchard makes it up for one worker. No other run anywhere ever gets the same one.", "type": "string", "pattern": "^[a-z0-9-]{16,100}(?![\\s\\S])"},
+    "path": {
+      "description": "Absolute, and written in one way only: no dots, no empty parts, no slash at the end.",
+      "type": "string",
+      "maxLength": 4000,
+      "pattern": "^(/(?!\\.{1,2}(/|(?![\\s\\S])))[^/\\u0000-\\u001f]+)+(?![\\s\\S])"
+    },
+    "ask": {"description": "What exactly the agent wants to do, or its question.", "type": "string", "maxLength": 4000, "pattern": "[^\\u0000-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"},
+    "pays": { "enum": ["claude_plan", "chatgpt_plan", "google_plan", "api_key", "nobody", "unknown"] },
+    "reach": {
+      "description": "orchard_only means that everything it does outside its folder goes through Orchard's tools. own_logins means that it could use the owner's own.",
+      "enum": ["orchard_only", "own_logins", "unknown"]
+    }
+  }
+}

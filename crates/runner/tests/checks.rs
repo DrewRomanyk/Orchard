@@ -353,7 +353,8 @@ fn a_check_and_everything_below_it_has_limits() {
         echo files $(ulimit -f) processes $(ulimit -$p); ulimit -$p unlimited && echo raised";
     let output = bench.check(&attempt, script).output().unwrap();
     let said = said(&output);
-    assert!(said.contains("files 16777216 processes "), "{said}");
+    // The bash of macOS counts in blocks of 1,024 bytes.
+    assert!(said.contains("files 8388608 processes "), "{said}");
     let processes = said.split("processes ").nth(1).unwrap();
     let processes: String = processes.chars().take_while(char::is_ascii_digit).collect();
     let processes: usize = processes.parse().unwrap();

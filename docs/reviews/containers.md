@@ -1,6 +1,8 @@
 # Containers for checks
 
-**Suggestion: Podman, on Mac and Linux.** It starts quickly, and of the two that run on both systems it is the one where a program inside can start a sandbox of its own without switching protections off. Orchard only needs `run`, `--network none` and `-v`, which all three understand, so another one can take its place.
+Drew agreed to Podman on 2026-12-22, as long as it does not get in the way of our goals.
+
+**Podman, on Mac and Linux.** It starts quickly, and of the two that run on both systems it is the one where a program inside can start a sandbox of its own without switching protections off. Orchard only needs `run`, `--network none` and `-v`, which all three understand, so another one can take its place.
 
 Compared by the Lead (Claude Opus 5.6) on 2026-12-22, on a Mac with M1 Max, 32 GB and macOS 27.2. Each got 6 processors and 8 GB. No second model has reviewed this.
 
@@ -51,10 +53,10 @@ Each stops at its first check, so something else may still show behind it.
 
 | Seen | Cause | Now |
 |---|---|---|
-| No agent started | `dash` calls the limit for processes `-p`, not `-u` | Both are tried |
+| No agent started | `dash` calls the limit for processes `-p`, not `-u` | A step of `orchard` sets the limits, without a shell |
 | Leftover processes | They were found and ended. Nothing collected them, because the first program of a container often does not. | `run-checks` and its tests ask what still runs |
 | Other bytes in a copy | Git 2.39 does not know a setting that Orchard relies on, and says nothing | Orchard needs git 2.43 and refuses an older one |
-| A locked folder could not be removed | Before version 6.6, Linux cannot change rights without following a link | It holds the folder first |
+| A locked folder could not be removed or moved | Before version 6.6, Linux cannot change rights without following a link | It holds the folder first |
 | A name that a Mac takes for `.git` was saved | Git only looks for it on a Mac | It always looks |
 | Antigravity's hook refused everything | `jq` was missing | It is in the image, and Orchard says so |
 | Demo and sign-in | The tests expected `TMPDIR` and a git checkout | They need neither |

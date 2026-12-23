@@ -192,9 +192,8 @@ fn around(file: &Path, first: bool, program: &str, args: &[String]) -> io::Resul
     Ok(code(status.filter(|_| ended)))
 }
 
-/// The first process starts with the computer.
 pub(crate) fn boot(table: &Table) -> String {
-    table.started(1).unwrap_or_default().to_owned()
+    table.boot().to_owned()
 }
 
 /// Lets the inner one end the check, which reaches more than any look from outside. More than

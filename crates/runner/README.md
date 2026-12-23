@@ -23,7 +23,7 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 - `Repository::of` says which repository a folder really belongs to. If that is not inside the folder, as with a worktree or a `.git` file that somebody made, `fetch_base` and `accept` refuse. After the owner saw that path, pass it as `Chosen::confirmed`. Both check it again each time.
 - A repository is refused if it borrows objects (`alternates`), keeps its branches as a reftable, or has links anywhere among its branches, objects and worktrees. Looking for them ends at a million files, with the advice to run `git gc`. Each of these could show or change another repository.
 - A save may add 200 MB and 20,000 files to what the project had, and there may be 200 saves in an hour. Reading a base ends after 10 minutes. A folder over the limits can still be moved away with `park`.
-- **Git 2.43 or newer.** `Project::open` refuses an older one. Git before 2.41 does not know `GIT_ATTR_SOURCE` and says nothing, and then a project's `.gitattributes` changed the bytes of a save. Debian 12 and Ubuntu 22.04 come with an older git, Debian 13 and Ubuntu 24.04 do not.
+- **Git 2.43 or newer.** `Project::open` refuses an older one before it makes anything. Before 2.41 git does not know `GIT_ATTR_SOURCE` and says nothing, and then a project's `.gitattributes` changed the bytes of a copy. The extension stack-watch needs `show-ref --exists` from 2.43, and one number is easier to keep than two. Debian 12 and Ubuntu 22.04 come with an older git, Debian 13 and Ubuntu 24.04 do not.
 - `Project::changes` shows at most 500 files and leaves out long patches. A file over 2 MB counts as binary.
 - `.gitattributes` has no effect. LFS files stay pointers, and line endings stay as they are stored.
 
@@ -35,13 +35,26 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 
 `confirmed` means that nothing of the group is left, nor any process seen below it that moved to a group of its own. The second part is a best effort, checked every two seconds and at the stop. A process that detaches itself in between is not found.
 
-Nothing an agent or a check starts may write a file over 8 GB, and at most 1,000 more processes than now may run. The system counts all processes of the owner together, so this is a brake and not a wall. Linux counts every thread as one, so there it is 1,000 more threads.
+Nothing an agent or a check starts may write a file over 8 GB, and at most 1,000 more processes than now may run. The system counts all processes of the owner together, so this is a brake and not a wall. Linux counts every thread as one, so there it is 1,000 more threads. A container does not see what the same account runs outside it, although Linux counts that too.
 
-A small shell script sets both limits and then becomes the program. `/bin/sh` is `bash` on macOS, which calls the second limit `-u`, and `dash` on Debian and Ubuntu, which calls it `-p`. If neither works, nothing starts. Linux could also limit a program that already runs, but it may have started others by then.
+A lower limit that was there already stays. If it leaves too few processes for an agent, nothing starts, and the error says so.
+
+A small step of the `orchard` program sets both limits for itself and then becomes the agent. A shell did this before, but each has other words for a limit, and the one of macOS made 16 GB out of the 8.
 
 On Linux, processes are read from `/proc`. `ps` works out the start of a process from the clock, so after the clock was set, the guard would no longer be recognized and its group would count as gone.
 
-The `orchard` program needs three subcommands: `guard` calls `orchard_runner::guard::main`, `leash` calls `orchard_runner::leash::main` with the rest of its arguments, and `stand-in` calls `orchard_runner::stand_in::main`. The [scripts](scripts) for the stand-in cover finish, ask, crash and hang.
+The `orchard` program needs four subcommands: `limited` calls `orchard_runner::limits::main` with the rest of its arguments, `guard` calls `orchard_runner::guard::main`, `leash` calls `orchard_runner::leash::main` with the rest of its arguments, and `stand-in` calls `orchard_runner::stand_in::main`. The [scripts](scripts) for the stand-in cover finish, ask, crash and hang.
+
+## The runner contract
+
+`contract` holds the types and the trait of the [runner contract](../../contracts/runner/README.md). Nothing uses them yet. [Decision 008](../../docs/decisions/008-runner-contract.md#5-moving-the-built-in-runner) has the steps.
+
+- `Request::read` and `Answer::read` are the only way in for a line. They look at the `format` first, and then compare what they read with what came. So a missing `null`, an unknown key or a key that is there twice is refused at every depth.
+- A text, a number or a list of the wrong size, or a `Set` with something twice, cannot be made at all.
+- Each call of the trait gets a `Limit` and can end with `NoAnswer`, which is a fault and never an honest `unknown`. Nothing here needs an async runtime.
+- `Talk` holds the rules between lines. One that does not fit is refused and changes nothing. Call `sends` before you send a request, because answers can overlap. Call `forget` when a run is settled. An answer that comes after that is passed over. The Host still has to check by itself who may start, answer or decide something.
+- The tests read the same [examples and refusals](../../contracts/runner) as `scripts/check-contracts.py`. Change a rule there first. Both sides then show what is missing.
+- `FullPath` compares names only. Whoever opens a folder looks for links on the disk.
 
 ## What each tool's sandbox stops
 

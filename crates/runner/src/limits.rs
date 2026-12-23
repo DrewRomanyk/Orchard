@@ -1,44 +1,116 @@
-use std::{io, path::Path, process::Command};
+//! What keeps an agent or a check from filling the disk with one file or taking every process the
+//! owner may have. A small step of the `orchard` program, [`main`], sets both limits for itself
+//! and then becomes the agent. The guard cannot do that for itself, because it has to stay without
+//! limits to clean up, and a limit put on a program that already runs would miss what it started.
+//! A shell could be the step, but each has other words for a limit, and some set it only until
+//! somebody raises it again.
 
-use rustix::process::{Resource, getrlimit};
+use std::{
+    io,
+    os::unix::process::CommandExt,
+    path::Path,
+    process::{Command, ExitCode},
+};
+
+use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 
 use crate::group::Table;
 
+/// The first argument for [`main`]. Every program that runs [`crate::guard::main`] or
+/// [`crate::leash::main`] has to know it too.
+pub const LIMITED: &str = "limited";
+
 /// The largest file a worker or a check may write.
-const FILE_BLOCKS: u64 = 8 * 1024 * 1024 * 1024 / 512;
-/// How many more processes than now may run. The system only counts all of the owner's together,
-/// and Linux counts every thread as one.
+const LARGEST_FILE: u64 = 8 * 1024 * 1024 * 1024;
+/// How many more processes than now may run. The system counts all of the owner's together, and
+/// Linux counts every thread as one.
 const MORE_PROCESSES: u64 = 1000;
 /// Left for the owner, and for finding and stopping what runs away.
 const SPARE: u64 = 200;
+/// With less than this an agent would only fail in ways that nobody understands.
+const LEAST: u64 = 100;
 
-/// Sets both limits for good and then becomes the program. A shell does this because Rust can
-/// only do it for its own process, which has to stay without limits to clean up. Linux could also
-/// limit a program that runs already, but by then it may have started others without limits.
-///
-/// In `dash`, the shell of Debian and Ubuntu, `-p` is the number of processes. In `bash`, the
-/// shell of macOS, it is the size of a pipe, which cannot be set, so nothing starts without both.
-const SCRIPT: &str = r#"ulimit -f "$1" && { ulimit -u "$2" 2>/dev/null || ulimit -p "$2"; } &&
-shift 2 && exec "$@""#;
-
-/// The program and its arguments, started so that neither it nor its children can fill the disk
-/// with one file or take every process the owner may have.
-pub fn limited(program: &Path, args: &[String]) -> io::Result<Command> {
-    // The shell's own words for this would be less clear.
-    if program.is_absolute() && !program.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("cannot start {}: there is no such file", program.display()),
-        ));
-    }
-    let running = Table::read()?.tasks();
-    let most = getrlimit(Resource::Nproc).current.unwrap_or(u64::MAX);
-    let processes = (running + MORE_PROCESSES).min(most.saturating_sub(SPARE));
-    let mut command = Command::new("/bin/sh");
+/// The program and its arguments, started so that neither it nor its children can undo the limits.
+pub(crate) fn limited(program: &Path, args: &[String]) -> io::Result<Command> {
+    let file = LARGEST_FILE.min(allowed(Resource::Fsize));
+    let processes = processes(Table::read()?.tasks(), allowed(Resource::Nproc))?;
+    let mut command = Command::new(this_program()?);
     command
-        .args(["-c", SCRIPT, "sh"])
-        .args([FILE_BLOCKS.to_string(), processes.to_string()])
+        .args([LIMITED, &file.to_string(), &processes.to_string()])
         .arg(program)
         .args(args);
     Ok(command)
+}
+
+/// `args` come from [`limited`], after the first one.
+pub fn main(args: &[String]) -> ExitCode {
+    let Err(error) = become_limited(args) else {
+        return ExitCode::FAILURE;
+    };
+    eprintln!("orchard: {error}");
+    ExitCode::from(127)
+}
+
+/// Only comes back if it failed.
+fn become_limited(args: &[String]) -> io::Result<()> {
+    let wrong = || io::Error::other("Orchard starts this itself");
+    let [file, processes, program, args @ ..] = args else {
+        return Err(wrong());
+    };
+    for (resource, most) in [(Resource::Fsize, file), (Resource::Nproc, processes)] {
+        let most = Some(most.parse().map_err(|_| wrong())?);
+        let limit = Rlimit {
+            current: most,
+            maximum: most,
+        };
+        setrlimit(resource, limit)?;
+    }
+    let error = Command::new(program).args(args).exec();
+    let why = format!("cannot start {program}: {error}");
+    Err(io::Error::new(error.kind(), why))
+}
+
+/// What the owner's own limits leave. Orchard never loosens one.
+fn allowed(resource: Resource) -> u64 {
+    let limit = getrlimit(resource);
+    let most = |limit: Option<u64>| limit.unwrap_or(u64::MAX);
+    most(limit.current).min(most(limit.maximum))
+}
+
+fn processes(running: u64, allowed: u64) -> io::Result<u64> {
+    let most = allowed.saturating_sub(SPARE);
+    if most < running + LEAST {
+        return Err(io::Error::other(format!(
+            "too few processes are left for an agent. You may run {allowed}, and {running} run \
+             now. Raise the limit for processes, which most shells call `ulimit -u`"
+        )));
+    }
+    Ok(most.min(running + MORE_PROCESSES))
+}
+
+/// Linux finds the running program even after an update replaced its file.
+fn this_program() -> io::Result<std::path::PathBuf> {
+    match cfg!(target_os = "linux") {
+        true => Ok("/proc/self/exe".into()),
+        false => std::env::current_exe(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_limit_leaves_enough_or_is_told() {
+        assert_eq!(processes(400, u64::MAX).unwrap(), 1400);
+        assert_eq!(processes(400, 1000).unwrap(), 800);
+        assert_eq!(processes(400, 700).unwrap(), 500);
+        for allowed in [0, 200, 400, 699] {
+            let why = processes(400, allowed).unwrap_err().to_string();
+            assert!(
+                why.contains(&format!("may run {allowed}, and 400")),
+                "{why}"
+            );
+        }
+    }
 }

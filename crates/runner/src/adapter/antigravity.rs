@@ -90,6 +90,11 @@ impl Antigravity {
 }
 
 impl Antigravity {
+    /// What keeps any run from working or from being safe, asked again before each one.
+    fn in_the_way(&self) -> Option<&'static str> {
+        hook_is_blind(&HOOK_READERS).or_else(|| self.own_setup())
+    }
+
     /// The owner's own servers, plugins and hooks load in every run and cannot be turned off for
     /// one. Their own rules may allow more than ours, and nothing says which of them win.
     fn own_setup(&self) -> Option<&'static str> {
@@ -146,8 +151,8 @@ impl Adapter for Antigravity {
         };
         Availability {
             version: Some(version),
-            why_not: hook_is_blind(&HOOK_READERS)
-                .or_else(|| self.own_setup())
+            why_not: self
+                .in_the_way()
                 .or_else(|| signed_out(&self.program))
                 .map(Into::into),
         }
@@ -155,8 +160,8 @@ impl Adapter for Antigravity {
 
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
         check(assignment)?;
-        // The owner may have added something since `available`.
-        if let Some(why) = self.own_setup() {
+        // Something may have been added or removed since `available`.
+        if let Some(why) = self.in_the_way() {
             return refused(why);
         }
         customized(&assignment.folder)?;

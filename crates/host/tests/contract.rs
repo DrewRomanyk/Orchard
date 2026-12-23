@@ -1,8 +1,9 @@
-//! The Rust types and `web/src/api/types.ts` describe the same JSON.
+//! The types written for the page describe the JSON that the Host really sends and reads.
 //!
 //! `web/src/api/fixtures/host` has one file of samples for each type the Host sends, and the
-//! client's type check reads them. This makes sure that they are what the Host sends now, and
-//! compares the field names. After a change of the contract, write them again with
+//! page's type check reads them. This makes sure that they are what the Host sends now, and
+//! compares the field names. After a change of the contract, write the types again as
+//! `src/types/page.rs` says, and the samples with
 //! `ORCHARD_WRITE_SAMPLES=1 cargo test -p orchard-host --test contract`.
 
 use std::{
@@ -158,33 +159,45 @@ fn reads<T: DeserializeOwned>(name: &str, full: &Value, required: &BTreeSet<Stri
 /// The names of an interface's fields: all, and the required ones.
 type Fields = (BTreeSet<String>, BTreeSet<String>);
 
-/// Reads the interfaces of `types.ts`, whose format is simple enough for this.
+/// Reads the types with fields in `generated.ts`, which has one field on each line.
 fn interfaces() -> BTreeMap<String, Fields> {
-    let text = include_str!("../../../web/src/api/types.ts");
+    let text = include_str!("../../../web/src/api/generated.ts");
     let mut found: BTreeMap<String, Fields> = BTreeMap::new();
-    let mut open: Option<(String, Fields)> = None;
+    let mut name = "";
     for line in text.lines() {
-        if let Some(rest) = line.strip_prefix("export interface ") {
-            let mut words = rest.split_whitespace();
-            let name = words.next().unwrap();
-            let base = words.nth(1).filter(|_| rest.contains(" extends "));
-            let fields = base.map(|base| found[base].clone()).unwrap_or_default();
-            open = Some((name.into(), fields));
-        } else if line == "}" {
-            found.extend(open.take());
-        } else if let Some((_, (all, required))) = &mut open
-            && let Some((name, _)) = line.strip_prefix("  ").and_then(|l| l.split_once(':'))
-            && name.starts_with(|c: char| c.is_ascii_lowercase())
+        if let Some(rest) = line.strip_prefix("export type ") {
+            name = rest.strip_suffix(" = {").unwrap_or_default();
+        } else if let Some((field, _)) = line.strip_prefix("  ").and_then(|l| l.split_once(':'))
+            && field.starts_with(|c: char| c.is_ascii_lowercase())
         {
-            let optional = name.strip_suffix('?');
-            all.insert(optional.unwrap_or(name).into());
+            let (all, required) = found.entry(name.into()).or_default();
+            let optional = field.strip_suffix('?');
+            all.insert(optional.unwrap_or(field).into());
             if optional.is_none() {
-                required.insert(name.into());
+                required.insert(field.into());
             }
         }
     }
     found
 }
+
+/// Types without samples of their own. They occur inside the others, or are a body of one field.
+const PARTS: &[&str] = &[
+    "Answered",
+    "Corrected",
+    "Decided",
+    "HelpOption",
+    "LeadShown",
+    "Original",
+    "PhaseLine",
+    "RevisionLine",
+    "SetAside",
+    "Skill",
+    "WorkflowPhase",
+    "SignIn",
+    "Stop",
+    "Take",
+];
 
 fn keys(value: &Value) -> BTreeSet<String> {
     value.as_object().unwrap().keys().cloned().collect()
@@ -226,9 +239,9 @@ fn the_host_sends_what_the_client_expects() {
     assert_eq!(there.collect::<BTreeSet<_>>(), files);
     let missing: Vec<_> = interfaces
         .keys()
-        .filter(|n| !covered.contains(n.as_str()))
+        .filter(|n| !covered.contains(n.as_str()) && !PARTS.contains(&n.as_str()))
         .collect();
-    assert_eq!(missing, ["Command", "Receiver"], "Add samples for these");
+    assert!(missing.is_empty(), "Add samples for these: {missing:?}");
 }
 
 #[test]
@@ -254,7 +267,7 @@ fn the_host_reads_what_the_client_sends() {
             "Note" => reads::<Note>(name, &body, required),
             "AddBranch" => reads::<AddBranch>(name, &body, required),
             "RunChecks" => reads::<RunChecks>(name, &body, required),
-            "SeenCheck" => reads::<CheckShown>(name, &body, required),
+            "SeenCheck" => reads::<SeenCheck>(name, &body, required),
             "AskLead" => reads::<AskLead>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),
             other => panic!("{other} is not read"),
