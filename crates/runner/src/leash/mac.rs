@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn a_process_that_ends_while_it_is_asked_about_is_not_in_reach() {
-        let start = || Command::new("/bin/sleep").arg("60").spawn().unwrap();
+        let start = || spawning(Command::new("/bin/sleep").arg("60")).unwrap();
         let (mut stays, mut ends) = (start(), start());
         let pid = Pid::from_child(&stays);
         assert!(stays_in_reach(pid, || test_kill_process(pid).is_ok()));

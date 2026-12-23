@@ -515,6 +515,19 @@ fn the_inner_half_does_nothing_unless_it_is_confined() {
     assert!(said.contains("code 127"), "{said}");
 }
 
+/// Its parent is out of reach, but another process is in the same sandbox and stays.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_inner_half_does_nothing_unless_it_is_alone() {
+    let closed = "(deny file-read* (subpath (param \"CLOSED\")))";
+    let beside = "/bin/sleep 60 > /dev/null 2>&1 & echo $!; exec \"$0\" \"$@\"";
+    let said = unconfined(closed, Some(beside));
+    let sleeper = said.lines().next().unwrap();
+    let ended = Command::new("/bin/kill").arg(sleeper).status().unwrap();
+    assert!(said.contains("something else is in this sandbox"), "{said}");
+    assert!(ended.success(), "It was no longer there");
+}
+
 /// As when a check is stopped, or the Host ends, while the inner half still looks around.
 #[cfg(target_os = "macos")]
 #[test]
