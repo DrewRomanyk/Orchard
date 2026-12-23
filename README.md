@@ -69,6 +69,8 @@ mise exec -- ./scripts/check
 
 This runs the locked contract tests, the skill package check, Rust formatting, lint and tests, and the page's types, unit tests and build. It uses temporary folders, no account and no network once the packages are there. Some tests start sandboxes, so it runs only on macOS and not inside another sandbox. The [journey index](journeys/README.md) lists individual commands, and [first tasks](docs/first-tasks/README.md) has the checks for building Orchard in Orchard.
 
+[Language servers](docs/language-servers.md) help an agent find its way in the code. They are optional.
+
 See the [glossary](docs/glossary.md) for how work, people and execution fit together.
 
 ## Current scope

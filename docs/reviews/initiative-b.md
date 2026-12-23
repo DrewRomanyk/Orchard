@@ -29,14 +29,14 @@ Each case used a disposable Git repository. The second column describes what pas
 ## Toolchain findings
 
 - The simulated Windows failure matched Neon’s finding. Requiring the root instructions also addresses Opus’s concern about empty discovery. This still needs a native Windows run.
-- After B2, the [runner](../../scripts/check.mjs) selects Python 3.13.12 for both uv commands. Local uv offered this version for all matrix architectures. The [mise config](../../mise.toml) requests [Rust components](https://mise.jdx.dev/lang/rust.html) explicitly. Restore pnpm when a JavaScript package needs it. The [workflow](../../.github/workflows/check.yml) limits cancellation to superseded pull request runs. A minimal Rust profile and cancellation on GitHub were risks raised by Neon. Neither failed in a live run here.
+- After B2, the [runner](../../scripts/check.mjs) selects Python 3.13.12 for both uv commands. Local uv offered this version for all matrix architectures. The [mise config](../../mise.toml) requests [Rust components](https://mise.jdx.dev/lang/rust.html) explicitly. Restore pnpm when a JavaScript package needs it. The GitHub workflow, removed on 2026-12-22, limited cancellation to superseded pull request runs. A minimal Rust profile and cancellation on GitHub were risks raised by Neon. Neither failed in a live run here.
 - **Open.** The project has exact tool versions without a mise checksum lock. That leaves a reproducibility gap. The claim that downloads therefore skip verification was too broad. Two attempts to run `mise lock --platform linux-x64,windows-x64,macos-arm64,macos-x64` in a disposable directory with the updated configuration stopped during uv provenance verification. The verbose run reported a failure loading the TUF trust root. Retry with working trust metadata, review the generated entries, and test [locked installation](https://mise.jdx.dev/dev-tools/mise-lock.html) before enforcing it in CI. No verification was disabled.
 
 ## Evidence and limits
 
 - The local manifests cover 68 files, including uncommitted work. B1 SHA-256 was `cba727e61f56fe60c7fa92094bbe5bbbbffe46bb1803a9e26acdb29a17cb47f7`. The B2 repair before this report was `8df155a16a0e28ccd5d5ec50cba3ca7a48cb67c537de5db961d365c850a3aced`. These identify the sorted file checksum lists.
 - On macOS ARM64 with mise 2026.10.25, Node 22.23.4, Rust 1.95.0 and uv 0.10.2, the [suite](../../scripts/check.mjs) passed 12 Rust tests, six contract tests, 14 manifests, 28 routing prompts and the archive check. ShellCheck and actionlint passed locally. The rebuilt ZIP matched the [Initiative A digest](../../packs/engineering/reviews/initiative-a/acceptance.md). The [seven original mutations](../repository-quality.md#first-evidence) still failed for the intended reasons.
-- The [hosted matrix](../../.github/workflows/check.yml) has no run. This checkout has no Git remote. Locally, mise used the matching Homebrew uv after an attestation download failed. A successful local run leaves first-install behavior on the three runners open.
+- The hosted matrix, removed on 2026-12-22, has no run. This checkout has no Git remote. Locally, mise used the matching Homebrew uv after an attestation download failed. A successful local run leaves first-install behavior on the three runners open.
 
 
 ## Was the council worth it?

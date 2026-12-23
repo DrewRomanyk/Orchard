@@ -106,22 +106,22 @@ Built so far: pnpm, and the reminder to read the brief again after a summary.
 - **Decision 1: yes, and without the limit of 10.** The Lead judges when to pass a question or a struggling worker up.
 - **Decision 2: the Lead should handle small edits.** The unreliable comparison has to be solved first.
 - **The first task is fine, but the UI comes first.** Drew finds it not good enough and wants more mocks, with Codex, Claude, T3 Code and Chrome as inspiration. They may change the contracts.
-- **Linux** is needed too.
+- **Linux.** Orchard [builds there](reviews/containers.md#orchard-on-linux). The rest is open.
 - **Agents on an API key count as much as those on a plan.**
 - **Accounts through a gateway** are missing: the adapters leave out the owner's tool settings and pass no such variables. It needs an account type that names the gateway and how to get its token.
-- **A [second UI mock](proposals/ui/README.md) joins what Drew liked in the first three.**
+- **The [third UI mock](proposals/ui/README.md) answers Drew's comments on the second,** which was a good first start.
 - **A Claude Lead that Drew started may start any workers,** also Claude. A project or initiative limits how many tasks run at once.
 - **pnpm, not npm.** It was pinned at first, removed while there was no JavaScript package, and is back now.
-
 - **The backlog is in [GitHub issues](https://github.com/DrewRomanyk/Orchard/issues).** The repository is private and stays so until Drew says otherwise. `main` and `next` are pushed.
 - **Packages Drew allowed:** shadcn/ui, TanStack Router, `@pierre/diffs`, `ts-rs` and `dist`. Others are fine if they are well kept and save us code.
 - **Decision 3: interrupt, do not stop.** A worker should get the new design and go on. [Issue 5](https://github.com/DrewRomanyk/Orchard/issues/5).
 - **Decision 5: a question should not end a run** while other work is left. [Issue 6](https://github.com/DrewRomanyk/Orchard/issues/6).
 - **Decision 6: fine for now,** and to be figured out, with the Lead looking for the cause. [Issue 11](https://github.com/DrewRomanyk/Orchard/issues/11).
-- **Decision 7: try containers.** [Issue 24](https://github.com/DrewRomanyk/Orchard/issues/24).
+- **Decision 7: containers are [compared](reviews/containers.md).** Podman on Mac and Linux is the suggestion. [Issue 24](https://github.com/DrewRomanyk/Orchard/issues/24) builds it.
 - **Omnigent** can run agents on machines that keep no data. Its threads can be read and written from a phone.
-
-**Still open:** decision 4, explained again, and [who runs agents](decisions/006-who-runs-agents.md). No more work on the built-in runner until that is settled.
+- **Who runs agents: agreed,** a [contract with replaceable plugins](decisions/006-who-runs-agents.md). No more work on the built-in runner except to move it behind that contract.
+- **No CI on GitHub.** Agents check their own change, one runner checks `main` afterwards, and a release is a tag on a commit that passed. See [decision 007](decisions/007-checks-and-releases.md).
+- **Decisions 2 to 7 below:** Drew agrees with the answers of 2026-12-22. The list shows what the code does until the issues are built.
 
 ## Decisions for Drew
 
