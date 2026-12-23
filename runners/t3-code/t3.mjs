@@ -42,11 +42,21 @@ function json(text) {
 /** The name of this installation's data. A thread and a sign-in belong to one of them. */
 export const installation = () => read("userdata", "environment-id")?.trim() || null;
 
+/** After a crash the note stays, and somebody else could listen there and get the sign-in. This
+ * also fails for a process of another user. */
+function runs(pid) {
+  try {
+    return Number.isInteger(pid) && pid > 1 && process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+}
+
 /** Where it listens and since when, as it wrote down at its start. */
 export function server() {
-  const { origin, startedAt } = json(read("userdata", "server-runtime.json")) ?? {};
+  const { origin, startedAt, pid } = json(read("userdata", "server-runtime.json")) ?? {};
   const here = ["127.0.0.1", "localhost", "[::1]"].includes(URL.parse(origin)?.hostname);
-  if (!here) throw new Away("T3 Code has not been started on this computer.");
+  if (!here || !runs(pid)) throw new Away("T3 Code does not run on this computer now.");
   return { origin, since: Date.parse(startedAt) || 0 };
 }
 

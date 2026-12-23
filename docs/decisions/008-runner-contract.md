@@ -165,7 +165,7 @@ The owner wants T3 Code to run the agents soon. So the Lead moved a run through 
 | d | The Host loads plugins and offers their accounts, which the owner confirms. It still starts none. | a |
 | e | The Host starts such a run and follows it. First whole run, with the fake. | c, d |
 | f | The owner can accept a risk with a tap | c |
-| g | The plugin for T3 Code | a |
+| g | [The plugin for T3 Code](../../runners/t3-code/README.md). **Written,** tried with a stand-in agent only. | a |
 
 For a while there are two ways to follow a run. But each question has one place that answers it for both:
 

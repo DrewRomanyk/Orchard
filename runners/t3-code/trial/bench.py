@@ -18,6 +18,7 @@ from second import PLUGIN, Second, until  # noqa: E402
 
 SCRIPTS = (
     "works", "finishes", "crashes", "limited", "leaves", "detaches", "talks", "wonders",
+    "delegates", "hands_over",
 )
 NOT_THERE_YET = ["preparing", "queued", "starting"]
 
@@ -92,8 +93,11 @@ class Bench(Base):
 
     def running(self):
         self.settle()
+        return self.alive(self.noted("start", "goes on", "helps", "hides"))
+
+    def alive(self, noted):
         alive = 0
-        for pid in {one["pid"] for one in self.noted("start", "goes on", "helps", "hides")}:
+        for pid in {one["pid"] for one in noted}:
             told = subprocess.run(
                 ["ps", "-p", str(pid), "-o", "stat=,command="], capture_output=True, text=True,
             ).stdout

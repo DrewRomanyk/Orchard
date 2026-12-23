@@ -6,6 +6,7 @@ mise exec -- uv run --python 3.13.12 --with jsonschema runners/t3-code/trial/cas
 import json
 import shutil
 import signal
+import socket
 import sys
 import threading
 import time
@@ -64,8 +65,12 @@ class Cases(unittest.TestCase):
                 run.bench.settle()
                 run.product().end(how)
                 self.assertEqual(run.look()["is"], "unseen")
-                run.product().start()
-                until(lambda run=run: run.bench.noted("goes on"), 20, "the second turn")
+                start = threading.Thread(target=run.product().start)
+                start.start()
+                while not run.bench.noted("goes on"):
+                    now = run.look()  # Also in the moment before T3 Code goes on.
+                    self.assertNotEqual(now.get("state", before["state"])["is"], "over")
+                start.join()
                 now = run.until("working", "over")
                 self.assertEqual(now["state"], before["state"], "It has to stay the same turn")
                 (told,) = [one["text"] for one in now["lines"] if "resumed" in one["text"]]
@@ -221,6 +226,22 @@ class Cases(unittest.TestCase):
                 self.assertEqual(account["ready"]["is"], "unknown")
                 self.assertEqual(run.bench.starts(), 0)
 
+    def test_nobody_else_gets_the_sign_in_where_t3_listened_before(self):
+        run = self.run_of("works")
+        run.prepare()
+        run.product().end()
+        heard = []
+        with socket.create_server(("127.0.0.1", run.product().port)) as other:
+            other.settimeout(2)
+            for call in ("go", "stop"):
+                run.ask(call)
+            try:
+                heard.append(other.accept())
+            except TimeoutError:
+                pass
+        run.product().start()
+        self.assertEqual(heard, [])
+
     def test_the_tools_work_in_this_thread_only_and_the_token_is_nowhere_in_t3(self):
         run = self.run_of("works")
         tools = {**run.demands["place"]["tools"], "program": sys.executable}
@@ -237,6 +258,32 @@ class Cases(unittest.TestCase):
             if file.is_file() and run.token.encode() in file.read_bytes()
         ]
         self.assertEqual(found, [])
+
+    def test_threads_that_the_agent_started_end_with_the_run_and_get_no_tools(self):
+        run = self.run_of("delegates").begin()
+        until(lambda: len(run.bench.noted("asked T3")) == 2, 40, "two helpers")
+        folders = [run.bench.folder / f"helper-{number}" for number in range(2)]
+        for folder in folders:
+            until(lambda folder=folder: run.bench.noted("tools", folder=folder), 20, folder)
+            self.assertNotEqual(run.bench.noted("tools", folder=folder)[-1]["code"], 0)
+        self.assertEqual(len(run.bench.threads()), 3)
+        run.end()
+        self.assertEqual(run.bench.threads(), [])
+        for folder in folders:
+            self.assertEqual(run.bench.alive(run.bench.noted("start", folder=folder)), 0)
+
+    def test_a_run_is_not_over_while_a_helper_of_its_agent_works(self):
+        run = self.run_of("hands_over").begin()
+        until(lambda: run.thread()["recentRuns"][0]["status"] == "completed", 20, "the first turn")
+        now = run.look()
+        self.assertEqual((now["state"]["is"], now["facts"]["agents"]), ("working", 1))
+        now = run.until("over")
+        self.assertEqual(now["state"]["end"], {"is": "completed"})
+        self.assertIn("Now it is done.", [one["text"] for one in now["lines"]])
+        self.assertIn("problem", [one["kind"] for one in now["lines"]])
+        self.assertEqual(run.bench.starts(), 1)
+        run.end()
+        self.stays_ended(run)
 
     # Tidying up.
 

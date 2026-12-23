@@ -1,0 +1,66 @@
+# T3 Code as a runner
+
+This plugin runs one agent in the T3 Code of this computer. It speaks the [runner contract](../../contracts/runner/README.md) and was tried with T3 Code 0.1.17 on a Mac, with a stand-in agent and no model. No real agent has run through it yet.
+
+It is Node 22.13 or newer without packages, like the [extensions](../../extensions/README.md), so there is nothing to build. The lock that ends with its process comes from Node's own SQLite.
+
+## What it does
+
+| Call | In T3 Code |
+|---|---|
+| `describe` | Lists Codex and Antigravity, and Claude as not allowed yet. Deletes projects whose run Orchard has forgotten. |
+| `prepare` | Makes a project on the run's folder and a thread without a message. That starts nothing. Gives the project Orchard's tools. |
+| `go` | Sends the message into that thread, once |
+| `look` | Reads the thread. Before it says `over`, it archives the thread and looks again. |
+| `answer` | Answers one open question with one of its options |
+| `stop` | Archives the thread and all others in the project, ends programs that are left, and says `detached` |
+
+- **One project for each run,** because T3 Code works only in a project's own folder and gives tools to a whole project. It goes when the folder with the run's notes is gone.
+- **Only this run's thread gets the tools.** A line of shell compares `T3CODE_THREAD_ID` before it starts them. T3 Code's settings hold the path of the token's file, never the token.
+- **An archived thread is closed for good.** It takes no message, also none that is still on its way, and T3 Code does not go on with it after a restart.
+- **T3 Code may go on by itself** with a run that is not over, after a restart, a limit, or when a helper of the agent is done. It stays the same run with the same turn, and the log says so. While T3 Code waits for a helper or a command in the background, the run is `working`, also if the agent stopped talking.
+- **A stop is no success while T3 Code is away.** Orchard asks again. A `look` that finds a stopped run still open closes it too.
+- **Programs that are left** are found by `T3CODE_THREAD_ID` in their environment, and ended. macOS hides the environment of its own programs, such as `sh` and `sleep`. So the answer is `detached` and never `nothing`.
+
+## Before the first real run
+
+1. Start T3 Code and sign in to Codex or Antigravity there.
+2. Run this once and approve with **Full access** on the page it names. The folder has to be the one that Orchard gives the plugin.
+
+   ```sh
+   node --disable-warning=ExperimentalWarning runners/t3-code/sign-in.mjs --lasting <folder>
+   ```
+
+   The sign-in reaches every project and thread in T3 Code and lasts 30 days. To take it back, end the session "Orchard" in the settings of T3 Code. A new one harms no run that is under way.
+3. Confirm the account in Orchard. The agent has full access to the computer. T3 Code has no weaker mode in which a run could go on without its app.
+
+"Continue threads after restarts" can stay on.
+
+## What the contract cannot say yet
+
+- **There is no lasting folder.** Neither `runner.json` nor a request names one, so until then the plugin takes `--lasting <folder>` and is not ready without it.
+- **T3 Code does not tell its clients who is signed in.** The plugin reads that from T3 Code's own files in `caches`. They can be some minutes old, and another version may change them. What it does not know there is `unknown`.
+- **Several questions at once** cannot be answered one by one. They show as a `permission` that says to answer in T3 Code. The same holds for a question with several answers.
+- **`readable` and `scratch` cannot be kept to.** An agent with full access reads and writes anywhere.
+- **`goesOn` speaks of an interruption.** T3 Code also wakes an agent when its helper is done. The plugin treats both the same.
+- **`usage_limit` and the other reasons** are read from T3 Code's words, because it gives no code. `resets` is always unknown.
+
+## Tests
+
+They start a second copy of T3 Code with data and a port of its own, and never reach the owner's. `T3_PROGRAM` names the program if it is not `~/.t3/bin/t3`.
+
+```sh
+ORCHARD_RUNNER_BENCH=runners/t3-code/trial/bench.py mise exec -- uv run --python 3.13.12 --locked scripts/check-contracts.py RunnerCases
+mise exec -- uv run --python 3.13.12 --with jsonschema runners/t3-code/trial/cases.py
+mise exec -- node --disable-warning=ExperimentalWarning --test runners/t3-code/trial/log.test.mjs
+```
+
+The full check of this repository does not run them, because they need T3 Code. Five cases of the contract are skipped:
+
+| Case | Why |
+|---|---|
+| `waiting_is_not_the_end…`, `a_yes_to_one_of_two…` | With full access T3 Code asks for no permission, and its tools cannot decide one. `decide` is not offered. |
+| `a_hint_only_reaches…`, `a_hint_answers_no_question` | A message in T3 Code is not bound to a turn and starts one if none runs. `hint` is not offered. |
+| `a_lost_line_about_what_was_sent…` | The plugin cannot see what leaves the computer, and says so in `seesSent`. |
+
+Not tried: Linux, a real Codex or Antigravity through this plugin, and a limit that T3 Code itself resumes. A message from another client stands for that one.

@@ -126,6 +126,50 @@ class Turn:
             time.sleep(0.02)
         self.say("Ready.")
 
+    def ask_t3(self, tool, wanted):
+        """T3 Code gives every agent its own tools, and with them an agent can start others."""
+        (t3,) = [one for one in sessions[self.session]["servers"] if one["name"] == "t3-code"]
+        hello = {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "stand-in", "version": "1"},
+        }
+        call = {"name": "tool_call", "arguments": {"name": tool, "arguments": wanted}}
+        env = {**os.environ, **{each["name"]: each["value"] for each in t3.get("env", [])}}
+        program = subprocess.Popen(
+            [t3["command"], *t3["args"]], env=env, text=True,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        )
+        for number, (method, params) in enumerate((("initialize", hello), ("tools/call", call))):
+            line = {"jsonrpc": "2.0", "id": number, "method": method, "params": params}
+            program.stdin.write(json.dumps(line) + "\n")
+            program.stdin.flush()
+            said = program.stdout.readline()
+        program.kill()
+        self.note("asked T3", tool=tool, said=said[:2000])
+
+    def helper(self, name, script):
+        other = Path(self.folder) / name
+        other.mkdir()
+        return f"{script} @{other}"
+
+    def delegates(self):
+        target = {"providerInstanceId": "standin"}
+        self.ask_t3("delegate_task", {"task": self.helper("helper-0", "works"), "target": target})
+        words = self.helper("helper-1", "works")
+        self.ask_t3("t3_thread_launch", {"title": "A helper", "message": words})
+        self.works()
+
+    def hands_over(self):
+        """It ends its turn while a helper works. T3 Code wakes it when that one is done."""
+        if not self.goes_on:
+            target = {"providerInstanceId": "standin"}
+            words = self.helper("helper-0", "rests")
+            self.ask_t3("delegate_task", {"task": words, "target": target})
+        self.say("Now it is done." if self.goes_on else "A helper does it.")
+
+    def rests(self):
+        time.sleep(4)
+
     def wonders(self):
         told = ask(
             "elicitation/create", sessionId=self.session, mode="form", message="Which one?",

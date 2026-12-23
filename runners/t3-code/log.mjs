@@ -112,7 +112,7 @@ const REASONS = [
   ["usage_limit", /usage.?limit|rate.?limit|quota|limit (was )?reached/i],
   ["signed_out", /not (signed|logged) in|sign in|log ?in|unauthori[sz]ed|not authenticated/i],
   ["permission_denied", /permission denied|not permitted|not allowed/i],
-  ["refusal", /refus(ed|al)/i],
+  ["refusal", /\brefus(ed|al)/i],
   ["connection", /network|connection|timed? ?out|ECONN|ENOTFOUND|unreachable/i],
 ];
 
