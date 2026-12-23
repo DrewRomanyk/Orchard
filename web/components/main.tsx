@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { Button } from "../src/components/button.tsx";
+import { cardVariants } from "../src/components/card.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../src/components/collapsible.tsx";
 import { CommandDialog, type FoundGroup } from "../src/components/command.tsx";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "../src/components/dialog.tsx";
@@ -52,7 +53,7 @@ function Colors() {
       <Swatch className="bg-accent text-primary" name="accent">The row one is on</Swatch>
       <Swatch className="bg-needs-soft text-needs" name="needs">Only: this needs you</Swatch>
       <Swatch className="bg-working-soft text-working" name="working">Is being worked on</Swatch>
-      <Swatch className="text-done" name="done">Is done</Swatch>
+      <Swatch className="bg-done-soft text-done" name="done">Is done, or was added</Swatch>
       <Swatch className="bg-destructive-soft text-destructive" name="destructive">Failed, or takes something away</Swatch>
       <Swatch className="bg-muted text-muted-foreground" name="muted">Beside the point</Swatch>
       <Swatch className="bg-hover" name="hover">Under the pointer</Swatch>
@@ -184,6 +185,15 @@ function Tooltips() {
   );
 }
 
+function Cards() {
+  return (
+    <Part name="Card">
+      <section className={`${cardVariants({ tone: "needs" })} min-w-60 flex-1`}><h3 className="text-lg font-semibold">It waits for you</h3><p>Its edge says so.</p></section>
+      <section className={`${cardVariants()} min-w-60 flex-1`}><h3 className="text-lg font-semibold">It waits for nobody</h3><p>Everything else.</p></section>
+    </Part>
+  );
+}
+
 function TabParts() {
   return (
     <Part name="Tabs">
@@ -256,6 +266,7 @@ function Page() {
         <Searches />
         <Dialogs />
         <Tooltips />
+        <Cards />
         <TabParts />
         <Segments />
         <Folds />

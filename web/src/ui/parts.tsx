@@ -1,5 +1,6 @@
 import { useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Loaded } from "../api/host.ts";
+import { Button, buttonVariants } from "../components/button.tsx";
 import { Inert } from "../text/Text.tsx";
 import { plain } from "../text/inert.ts";
 import { NEEDS_YOU } from "./route.ts";
@@ -7,6 +8,9 @@ import { useClock } from "./settings.ts";
 import type { Shown } from "./shown.ts";
 import { VoiceContext, useHost, useStatus, type Change, type Words } from "./use.ts";
 import { list } from "./words.ts";
+import { cn } from "cn";
+
+const LOOKS = { go: "default", plain: "outline", stop: "destructive" } as const;
 
 /**
  * A button that asks the Host for something, with everything that belongs to it: what changed since
@@ -36,7 +40,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, loo
       {changed.length > 0 && <Changed shown={shown} />}
       <button
         type="button"
-        className={`btn ${look}`}
+        className={cn(buttonVariants({ variant: disabled ? "outline" : LOOKS[look] }), "max-w-full font-sans whitespace-normal transition-none aria-disabled:cursor-not-allowed aria-disabled:border-dashed aria-disabled:bg-transparent aria-disabled:text-muted-foreground")}
         aria-disabled={disabled}
         aria-describedby={reason ? id : undefined}
         // The second tap of a double tap was aimed at whatever was here before.
@@ -58,8 +62,8 @@ function Changed({ shown }: { shown: Shown<object> }) {
   return (
     <div className="changed" role="group" aria-label="What changed">
       <p role="status"><b>Changed while you were here:</b> <Inert text={list(shown.changed)} />. Nothing was sent.</p>
-      <button type="button" className="btn plain" onPointerDown={press} onKeyDown={(event) => event.repeat || press()} onPointerUp={release} onPointerCancel={release} onKeyUp={release} onBlur={() => (pressed.current = undefined)}
-        onClick={() => shown.read(pressed.current ?? shown.round)}>I read what changed</button>
+      <Button variant="outline" onPointerDown={press} onKeyDown={(event) => event.repeat || press()} onPointerUp={release} onPointerCancel={release} onKeyUp={release} onBlur={() => (pressed.current = undefined)}
+        onClick={() => shown.read(pressed.current ?? shown.round)}>I read what changed</Button>
     </div>
   );
 }
@@ -84,7 +88,7 @@ export function Place({ id }: { id: string }) {
     <div className="note bad trouble" role="alert" tabIndex={-1} ref={box}>
       <p><Inert text={trouble.text} /></p>
       <button type="button" className="link" onClick={() => {
-        const next = box.current?.parentElement?.querySelector<HTMLElement>(".btn");
+        const next = box.current?.parentElement?.querySelector<HTMLElement>(".act > button, .btn, [data-slot=button]");
         troubles.set(undefined);
         (next ?? document.getElementById("main"))?.focus({ preventScroll: true });
       }}>Dismiss</button>
@@ -112,8 +116,8 @@ export function OldWords({ words, set }: { words: Words; set: (next: Partial<Wor
       <p>You wrote this for something that changed since. It is not sent unless you use it again:</p>
       <blockquote><Inert text={words.old} /></blockquote>
       <div className="btns">
-        <button type="button" className="btn plain" onClick={() => set({ text: [words.text, words.old].filter(Boolean).join("\n"), old: "" })}>Use it here</button>
-        <button type="button" className="btn plain" onClick={() => set({ old: "" })}>Throw it away</button>
+        <Button variant="outline" onClick={() => set({ text: [words.text, words.old].filter(Boolean).join("\n"), old: "" })}>Use it here</Button>
+        <Button variant="outline" onClick={() => set({ old: "" })}>Throw it away</Button>
       </div>
     </div>
   );

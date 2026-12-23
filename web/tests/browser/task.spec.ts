@@ -1,4 +1,4 @@
-import { audit, expect, test } from "./orchard.ts";
+import { audit, expect, opened, test } from "./orchard.ts";
 
 const wide = () => test.info().project.name === "desktop";
 
@@ -115,4 +115,26 @@ test("tabs work with the arrow keys, and the chosen one is in sight with large t
   await page.keyboard.press("Enter");
   await expect(tab("Checks")).toHaveAttribute("aria-selected", "true");
   await expect(tab("Checks")).toBeFocused();
+});
+
+test("the overview asks for the approval of a design only while one waits, and then leads to it", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-guide");
+  const waits = page.getByRole("region", { name: "The design is not approved yet" });
+  await waits.getByRole("button", { name: "Read r1" }).click();
+  await expect(page.getByRole("tab", { name: "Design", selected: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Design", exact: true })).toBeFocused();
+  // What is approved is what was read, so the decision stands below the text and nowhere else.
+  await page.getByRole("tab", { name: "Overview" }).click();
+  await expect(page.getByRole("button", { name: /^Approve/ })).toHaveCount(0);
+  await page.getByRole("tab", { name: "Design" }).click();
+  await page.getByRole("button", { name: "Approve r1" }).click();
+  await expect(page.getByRole("tabpanel")).toContainText("Approved r1 by Drew");
+  await page.getByRole("tab", { name: "Overview" }).click();
+  await expect(waits).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Design" })).toContainText("Design approved at r1 by Drew");
+
+  await page.goto(`${orchard.url}#/tasks/t-replay`);
+  await expect(page.getByRole("region", { name: "r4 of the design needs your approval" })).toContainText("Work continues on r3 until you approve it.");
+  await page.getByRole("button", { name: "Open r3" }).click();
+  await expect(opened(page)).toContainText("Approved r3");
 });

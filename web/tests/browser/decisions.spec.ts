@@ -737,18 +737,18 @@ test("a design shows every word an approval covers", async ({ page, orchard }) =
   const source = "# Review\n\n```txt hidden label\nSafe\n``` RELEASE TO PUBLIC\n```\nEnd ##";
   orchard.mock.addRevision(orchard.mock.task("t-logs"), source, "Sam");
   await orchard.open("tasks/t-logs?show=design");
-  await page.getByRole("button", { name: "All of r2" }).click();
+  await page.getByRole("radio", { name: "All of r2" }).check();
   const inspector = page.getByRole("tabpanel");
   await expect(inspector.locator(".doc")).toContainText("``` RELEASE TO PUBLIC");
   await expect(inspector.locator(".doc")).toContainText("hidden label");
-  await page.getByRole("button", { name: "Exact text" }).click();
+  await page.getByRole("radio", { name: "Exact text" }).check();
   expect(await inspector.locator("pre.exact").innerText()).toBe(source);
   await expect(page.getByRole("button", { name: "Approve r2" })).toBeVisible();
 });
 
 test("a first design can be read exactly before it is approved", async ({ page, orchard }) => {
   await orchard.open("tasks/t-guide?show=design");
-  await page.getByRole("button", { name: "Exact text" }).click();
+  await page.getByRole("radio", { name: "Exact text" }).check();
   expect(await page.locator("pre.exact").innerText()).toBe(orchard.mock.task("t-guide").design.latest.text);
 });
 

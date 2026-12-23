@@ -1,6 +1,9 @@
 import { useMemo, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Approval, NewRevision, Task } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
+import { cardVariants } from "../components/card.tsx";
+import { Segmented } from "../components/segmented.tsx";
 import { Doc, Inert } from "../text/Text.tsx";
 import { compare, condense, type Row } from "../ui/lines.ts";
 import { Act, Field, More, Place, Wait, When } from "../ui/parts.tsx";
@@ -64,18 +67,19 @@ export function DesignView({ task, accounts, revision, show, heading }: {
   const waits = mode === "changes" ? before : fetched;
   const off = mode === "changes" && !rows ? "Off until both revisions have loaded." : cut && "Show the whole text first.";
   return (
-    <>
-      <div className="design-head">
-        <div>
-          <p className="doc-title"><Inert text={design.title} /></p>
-          <p className="quiet">
-            {approved ? <b className="ok">Approved r{shown}</b> : <b>r{shown}, {isLatest ? "not approved yet" : publication && shown < publication.revision ? "an older revision" : "not the newest"}</b>}
+    <div className="grid max-w-180 grid-cols-[minmax(0,1fr)] gap-4 font-sans text-base">
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0">
+          <p className="text-lg font-semibold"><Inert text={design.title} /></p>
+          <p className="text-sm text-muted-foreground">
+            {approved ? <b className="font-semibold text-done">Approved r{shown}</b>
+              : <b className={`font-semibold ${isLatest ? "text-needs" : ""}`}>r{shown}, {isLatest ? "not approved yet" : publication && shown < publication.revision ? "an older revision" : "not the newest"}</b>}
             {approved ? <> by <Inert text={publication.by} />, <When at={publication.at} /></> : written && <>, written by <Inert text={written.author} />, <When at={written.at} /></>}
           </p>
         </div>
-        <label className="pick">
-          <span className="quiet">Revision</span>
-          <select value={shown} onChange={(e) => read(Number(e.target.value))}>
+        <label className="flex items-center gap-2 text-sm font-normal">
+          <span className="text-muted-foreground">Revision</span>
+          <select value={shown} onChange={(e) => read(Number(e.target.value))} className="min-h-8.5 w-auto min-w-0 rounded-md px-2.5 py-1 font-semibold touch:min-h-touch">
             {[...design.revisions].reverse().map((r) => (
               <option key={r.number} value={r.number}>{nameOf(r.number, publication?.revision, latest.number)}</option>
             ))}
@@ -95,7 +99,7 @@ export function DesignView({ task, accounts, revision, show, heading }: {
         </p>
       )}
       {isLatest && !approved && (
-        <p className={edit?.protectedSections.length ? "note" : "quiet"}>
+        <p className={edit?.protectedSections.length ? "note needs" : "text-sm text-muted-foreground"}>
           {edit && edit.protectedSections.length > 0 && (
             <><b>{edit.protectedSections.length === 1 ? "A protected section" : "Protected sections"} changed: <Inert text={list(edit.protectedSections)} />.</b> Read the change closely. It alters what you agreed to. </>
           )}
@@ -103,24 +107,22 @@ export function DesignView({ task, accounts, revision, show, heading }: {
           You decide <button type="button" className="link" onClick={() => focusOn("approve")}>at the end</button>.
         </p>
       )}
-      <div className="tabs small" role="group" aria-label="How to read it">
-        {since !== undefined && <button type="button" aria-pressed={mode === "changes"} onClick={() => pick("changes")}>What changed since r{since}</button>}
-        <button type="button" aria-pressed={mode === "all"} onClick={() => pick("all")}>All of r{shown}</button>
-        <button type="button" aria-pressed={mode === "exact"} onClick={() => pick("exact")}>Exact text</button>
-      </div>
+      <Segmented aria-label="How to read it" value={mode} onValueChange={pick} className="justify-self-start" options={{
+        ...(since === undefined ? {} : { changes: `What changed since r${since}` }), all: `All of r${shown}`, exact: "Exact text",
+      } as Record<Mode, string>} />
       {mode === "changes" ? (rows ? <Compared rows={cut ? rows.slice(0, MOST) : rows} /> : <Wait of={waits} what={`r${since}`}>{() => null}</Wait>)
         : text === undefined ? <Wait of={waits} what={`r${shown}`}>{() => null}</Wait>
         : mode === "exact" ? <pre className="exact"><Inert text={text} /></pre>
-        : <Doc text={cut ? text.split("\n", MOST).join("\n") : text} top={3} />}
+        : <div className="rounded-lg border border-border px-4 py-3.5 sm:px-5"><Doc text={cut ? text.split("\n", MOST).join("\n") : text} top={3} /></div>}
       {cut && (
         <div className="note">
           <p>{count(total - MOST, "more line")} {total - MOST === 1 ? "is" : "are"} not shown yet.</p>
-          <button type="button" className="btn plain" onClick={() => setFull(shown)}>Show all of it</button>
+          <Button variant="outline" className="mt-2" onClick={() => setFull(shown)}>Show all of it</Button>
         </div>
       )}
       {isLatest && !approved && <Approve key={shown} task={task} accounts={accounts} shown={shown} off={off} heading={heading} />}
-      {isLatest && !draft && <p><button type="button" className="btn plain" onClick={write}>Edit the design</button></p>}
-    </>
+      {isLatest && !draft && <p><Button variant="outline" onClick={write}>Edit the design</Button></p>}
+    </div>
   );
 }
 
@@ -148,17 +150,18 @@ function Approve({ task, accounts, shown: revision, off, heading }: {
     closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated",
   });
   return (
-    <section className="card" aria-label={`Approve r${revision}`} id="approve" tabIndex={-1}>
+    <section className={cardVariants({ tone: "needs" })} aria-label={`Approve r${revision}`} id="approve" tabIndex={-1}>
+      <h3 className="text-lg font-semibold">{publication ? "Is this change right?" : "Is this the right thing to build?"}</h3>
       {closes.length > 0 && (
         <>
           <p>Approving closes {count(closes.length, "open question")} about r{publication?.revision}, without an answer:</p>
-          <ul>{closes.map((r) => <li key={r.id}>{r.ask === undefined ? "A question that has not loaded" : <Inert text={r.ask} />}</li>)}</ul>
+          <ul className="pl-4.5">{closes.map((r) => <li key={r.id}>{r.ask === undefined ? "A question that has not loaded" : <Inert text={r.ask} />}</li>)}</ul>
         </>
       )}
       {running.length > 0 && (
         <>
           <p><b>Approving stops work that is running now:</b></p>
-          <ul>{running.map((p) => <li key={p.id}><Inert text={p.name} /> on <Inert text={accountName(accounts, p.accountId)} />. It waits until you continue it.</li>)}</ul>
+          <ul className="pl-4.5">{running.map((p) => <li key={p.id}><Inert text={p.name} /> on <Inert text={accountName(accounts, p.accountId)} />. It waits until you continue it.</li>)}</ul>
         </>
       )}
       {results.length > 0 && <p>The result of <Inert text={list(results.map((p) => p.name))} /> becomes outdated and can no longer be accepted.</p>}
@@ -167,24 +170,26 @@ function Approve({ task, accounts, shown: revision, off, heading }: {
           revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, closes: was.closes.map(({ id, version }) => ({ id, version })),
           stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id),
         }, { say: `Approved r${was.revision}. Nothing has started.`, shows: paths.read.task(task.id), focus: heading })}>Approve r{revision}</Act>
-      <p className="quiet">Approving starts nothing.</p>
+      <p className="text-sm text-muted-foreground">Approving starts nothing.</p>
     </section>
   );
 }
 
 function Compared({ rows }: { rows: Row[] }) {
   return (
-    <div className="compared">
+    <div className="compared overflow-clip rounded-lg border border-border py-1">
       {rows.map((row, i) => {
-        if (row.kind === "gap") return <p key={i} className="gap">{count(row.lines, "line")} without a change</p>;
+        if (row.kind === "gap") return <p key={i} className="my-1 border-y border-dashed border-border px-3 py-1.5 text-sm text-muted-foreground">{count(row.lines, "line")} without a change</p>;
         const body = <Inert text={row.line.text || " "} />;
-        if (row.line.kind === "added") return <ins key={i}><span className="tag">Added</span>{body}</ins>;
-        if (row.line.kind === "removed") return <del key={i}><span className="tag">Removed</span>{body}</del>;
-        return <div key={i}><span className="tag" />{body}</div>;
+        if (row.line.kind === "added") return <ins key={i} className={`${LINE} bg-done-soft`}><span className="text-xs leading-5 font-semibold text-done">Added</span>{body}</ins>;
+        if (row.line.kind === "removed") return <del key={i} className={`${LINE} bg-destructive-soft`}><span className="text-xs leading-5 font-semibold text-destructive">Removed</span>{body}</del>;
+        return <div key={i} className={LINE}><span className="hidden sm:block" />{body}</div>;
       })}
     </div>
   );
 }
+
+const LINE = "grid grid-cols-[minmax(0,1fr)] px-3 py-0.75 no-underline sm:grid-cols-[4.5rem_minmax(0,1fr)]";
 
 function Editor({ task, draft, setDraft, saved, heading }: {
   heading: string; task: Task; draft: Draft; setDraft: (draft: Draft | undefined) => void; saved: (revision: number) => void;
@@ -200,8 +205,8 @@ function Editor({ task, draft, setDraft, saved, heading }: {
   const start = behind ? before.value?.text : latest.text;
   const same = draft.text === start;
   return (
-    <>
-      <p className="doc-title">Editing r{draft.after}</p>
+    <div className="grid max-w-180 grid-cols-[minmax(0,1fr)] gap-4 font-sans text-base">
+      <p className="text-lg font-semibold">Editing r{draft.after}</p>
       {behind && (
         <div className="note" role="status">
           <p>r{latest.number} was saved while you were editing. Your text below does not include it.</p>
@@ -223,11 +228,11 @@ function Editor({ task, draft, setDraft, saved, heading }: {
             },
             next: (next) => { if (!host.draft(key)) saved(next.design.latest.number); },
           })}>Save as a new revision</Act>
-        <button type="button" className="btn plain" onClick={() => (same || leaving ? setDraft(undefined) : setLeaving(true))}>
+        <Button variant="outline" onClick={() => (same || leaving ? setDraft(undefined) : setLeaving(true))}>
           {leaving && !same ? "Yes, throw my edit away" : same ? "Stop editing" : "Discard my edit"}
-        </button>
+        </Button>
       </div>
-      <p className="quiet">Saving does not approve it. Work continues on the approved revision.</p>
-    </>
+      <p className="text-sm text-muted-foreground">Saving does not approve it. {task.design.publication ? "Work continues on the approved revision." : "No work can start before you approve a revision."}</p>
+    </div>
   );
 }

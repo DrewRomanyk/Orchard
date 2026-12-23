@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Note as NoteBody, Phase, Project, Reopen as ReopenBody, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
+import { cardVariants } from "../components/card.tsx";
 import { SidePanel } from "../components/icons.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/tabs.tsx";
 import { Inert } from "../text/Text.tsx";
@@ -123,19 +124,21 @@ function Loaded({ task, project, accounts, params }: {
           </div>
           {/* It stays while another tab is open, so that nothing the owner chose or wrote in it is lost. */}
           <TabsContent value={OVERVIEW} keepMounted className="grid max-w-180 grid-cols-[minmax(0,1fr)] gap-4">
-            <div className={needsApproval ? "design-line needs" : "design-line"}>
-              <p>
-                {publication ? <><b>Design approved at r{publication.revision}</b> <span className="quiet">by <Inert text={publication.by} />, <When at={publication.at} /></span></> : <b>The design is not approved yet</b>}
-                {edit && <><br />r{latest.number} is newer and needs your approval. Work continues on r{publication?.revision}.</>}
-                {!publication && <><br />No work can start until you approve a revision.</>}
-              </p>
-              {beside !== "design" && (
-                <button type="button" className={needsApproval ? "btn go" : "btn plain"} onClick={() => (needsApproval ? (open("design"), focusOn("shown")) : show("design"))}>
-                  {needsApproval ? `Read r${latest.number}` : "Open the design"}
-                </button>
-              )}
-            </div>
+            {needsApproval && (
+              <section className={cardVariants({ tone: "needs" })} aria-labelledby="design-waits">
+                <h3 id="design-waits" className="text-lg font-semibold">{publication ? `r${latest.number} of the design needs your approval` : "The design is not approved yet"}</h3>
+                <p>{publication ? `Work continues on r${publication.revision} until you approve it.` : "No work can start until you approve a revision."}</p>
+                <Button className="justify-self-start" onClick={() => { open("design"); focusOn("shown"); }}>Read r{latest.number}</Button>
+              </section>
+            )}
             {phase && <Body key={phase.id} phase={phase} view={view} question={params.get("question")} correct={params.has("correct")} />}
+            {publication && (
+              <section className="grid justify-items-start gap-1 border-t border-border pt-4 font-sans text-base" aria-labelledby="design-is">
+                <h3 id="design-is" className="font-semibold">Design</h3>
+                <p>Design approved at r{publication.revision} <span className="text-muted-foreground">by <Inert text={publication.by} />, <When at={publication.at} /></span></p>
+                {beside !== "design" && <Button variant="outline" onClick={() => show("design", edit ? { rev: publication.revision } : {})}>Open r{publication.revision}</Button>}
+              </section>
+            )}
             {project && !project.lead && <p className="quiet">This project has no Lead, so questions come straight to you.</p>}
           </TabsContent>
           {tab && <TabsContent key={tab} value={tab}><Shown id="shown" view={view} phase={phase} show={tab} revision={revision} of={of} /></TabsContent>}
