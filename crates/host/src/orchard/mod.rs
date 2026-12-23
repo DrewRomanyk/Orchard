@@ -93,7 +93,7 @@ pub struct Parts {
     live: runs::Live,
     checks: checks::Checks,
     heads: Mutex<HashMap<String, projects::Head>>,
-    looked: tokio::sync::Mutex<HashMap<String, merges::Looked>>,
+    looked: Mutex<HashMap<String, Arc<tokio::sync::Mutex<merges::Looked>>>>,
     /// Git locks a file while it makes a copy or reads a branch, and refuses a second one.
     copies: tokio::sync::Mutex<HashMap<PathBuf, orchard_runner::Project>>,
     reading_head: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -201,7 +201,7 @@ impl Orchard {
             live: runs::Live::default(),
             checks: checks::Checks::default(),
             heads: Mutex::default(),
-            looked: tokio::sync::Mutex::default(),
+            looked: Mutex::default(),
             copies: tokio::sync::Mutex::default(),
             reading_head: Mutex::default(),
             giving: Mutex::default(),

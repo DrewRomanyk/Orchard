@@ -99,6 +99,7 @@ impl Store {
         let (heard, words) = (&known.heard, known.words());
         let now = tick(&mut tx).await?;
         let mut taken = Taken::Same;
+        let mut again = true;
         for (point, reached) in report.points {
             let flag = report.flag.filter(|_| *point != Point::Merged);
             let word = Word {
@@ -135,6 +136,7 @@ impl Store {
                 continue;
             }
             taken = Taken::New;
+            again = false;
             save(
                 &mut tx,
                 (space, task),
@@ -148,12 +150,66 @@ impl Store {
         if taken == Taken::New {
             let new = New {
                 quiet: report.first,
+                again,
                 ..New::default()
             };
             settle(&mut tx, space, &[task], new).await?;
         }
         tx.commit().await?;
         Ok(taken)
+    }
+
+    /// The repository was read again. Saves at once what says the same as before, and gives the
+    /// others, which need a [`Store::report`] each. Each is about the merge of another task.
+    pub async fn read_again<'a>(&self, reports: Vec<Report<'a>>) -> Result<Vec<Report<'a>>> {
+        let Some(Report { space, .. }) = reports.first().copied() else {
+            return Ok(reports);
+        };
+        let mut tx = self.write().await?;
+        let board = Board::read(&mut tx, space).await?;
+        let now = tick(&mut tx).await?;
+        let (mut others, mut again) = (Vec::new(), Vec::new());
+        for report in reports {
+            let known = board.find(report.task);
+            let known = known.filter(|known| known.result() == Some(report.result));
+            let (Some(known), [(Point::Merged, reached)]) = (known, report.points) else {
+                others.push(report);
+                continue;
+            };
+            let its = |old: &&Heard| {
+                let word = old.word();
+                word.source == Source::Repository && word.result == report.result
+            };
+            let Some(old) = known.heard.iter().filter(its).max_by_key(|old| old.view.at) else {
+                // A no that was never a yes proves nothing.
+                if *reached {
+                    others.push(report);
+                }
+                continue;
+            };
+            if old.view.reached != *reached {
+                others.push(report);
+                continue;
+            }
+            sqlx::query("UPDATE words SET read_at=?, fresh=1, proof=? WHERE id=?")
+                .bind(now)
+                .bind(report.proof)
+                .bind(old.id)
+                .execute(&mut *tx)
+                .await?;
+            if !old.view.fresh {
+                again.push(report.task);
+            }
+        }
+        if !again.is_empty() {
+            let new = New {
+                again: true,
+                ..New::default()
+            };
+            settle(&mut tx, space, &again, new).await?;
+        }
+        tx.commit().await?;
+        Ok(others)
     }
 
     /// The accepted results of a project's tasks, also of dropped ones, because somebody can merge

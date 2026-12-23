@@ -7,6 +7,7 @@ mod plain;
 mod unlock;
 
 use std::{
+    collections::HashSet,
     fmt, fs,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -285,6 +286,41 @@ impl Project {
             Some(1) => Ok(false),
             _ => failed("Orchard's copy of the project does not hold both commits"),
         }
+    }
+
+    /// Whether `head` contains each of them, asked at once. `None` if nobody can tell, because the
+    /// history here is cut off somewhere. One that is not here at all is not in a whole history.
+    pub fn contained(&self, commits: &[Commit], head: &Commit) -> Result<Vec<Option<bool>>> {
+        let lines = |all: &[Commit]| all.iter().map(|one| format!("{one}\n")).collect::<String>();
+        let known = self
+            .git()
+            .args(["cat-file", "--batch-check=%(objecttype)"])
+            .run(lines(commits).as_bytes())?;
+        let known = String::from_utf8_lossy(&known).into_owned();
+        let known: Vec<_> = known.lines().map(|line| line == "commit").collect();
+        if known.len() != commits.len() {
+            return failed("Orchard's copy of the project did not say which commits it holds");
+        }
+        let here = commits.iter().zip(&known).filter(|(_, known)| **known);
+        let here: Vec<_> = here.map(|(commit, _)| commit.clone()).collect();
+        // Of all that they lead to, what `head` does not lead to. Such a commit shows itself.
+        let outside = self
+            .git()
+            .args(["rev-list", "--stdin"])
+            .run(format!("{}^{head}\n", lines(&here)).as_bytes())?;
+        let outside = String::from_utf8_lossy(&outside).into_owned();
+        let outside: HashSet<_> = outside.lines().collect();
+        let no = (!self.is_cut_off()).then_some(false);
+        let each = commits.iter().zip(known).map(|(commit, known)| {
+            let inside = known && !outside.contains(commit.as_str());
+            if inside { Some(true) } else { no }
+        });
+        Ok(each.collect())
+    }
+
+    /// Some history is left out here, as in the repository that it was read from.
+    fn is_cut_off(&self) -> bool {
+        self.dir.join("shallow").exists()
     }
 
     /// A path in the bare copy that no other call uses.
