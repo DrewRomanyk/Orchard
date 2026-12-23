@@ -68,6 +68,15 @@ News is about the step that a task is at, which is the first one that is not fin
 
 A point **stands** if somebody said yes to it and nobody a no that counts, also while they cannot be read. So a source that fails says nothing and changes nothing here, and neither does a restart. If it comes back with the same answer, only what was not said yet is news. If it was all that held a step back, the news is “Nothing holds Implement of “Update now” back any more.”
 
+**What was announced and since when a task is done belong to its result and its flag.** If the flag is added, renamed or removed, both begin anew in the same step:
+
+- It is not done any more, until that is read again with the flag of now.
+- The furthest announced point goes back to at most `merged`. No news says that the old flag was taken back.
+- What was said about a flag of this name before counts for this only if it can be read now.
+- A step that this frees or holds back is news, also without news about the task itself: “Implement of “Update now” waits again.”
+
+**A dropped task is not done.** If its merge is confirmed later, that frees others, and the task stays dropped until the owner takes it up.
+
 ## The taps that a page needs
 
 Each carries what was on screen, as in [decision 005](../../docs/decisions/005-join.md). If any of it differs, nothing happens.

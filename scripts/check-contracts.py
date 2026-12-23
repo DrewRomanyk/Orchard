@@ -203,6 +203,8 @@ class ContractTests(unittest.TestCase):
             said = [word for event in case["events"] for words in event.get("words", {}).values() for word in words]
             with self.subTest(case=case["name"]):
                 self.assertLessEqual({word["point"] for word in said} | set(case["announced"].values()), set(points))
+                stages = {stage for event in case["events"] for stage in event.get("stage", {}).values()}
+                self.assertLessEqual(stages, {case["stage"] for case in cases["said"]})
         for case in cases["waiting"]:
             with self.subTest(case=case["name"]):
                 self.assertLessEqual({point for reads in case["reads"].values() for point in reads}, set(points))
