@@ -98,6 +98,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         ),
         show!("/api/accounts", accounts),
         show!("/api/packs", packs),
+        read(
+            "/api/packs/{pack}/skills/{skill}",
+            async |State(app): Host<D>, Path((pack, skill)): Path<(String, String)>| {
+                app.desk.skill_text(&pack, &skill).await.map(Json)
+            },
+        ),
         show!("/api/bundles", bundles),
         read(
             "/api/repository",

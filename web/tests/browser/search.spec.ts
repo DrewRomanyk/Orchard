@@ -83,7 +83,7 @@ test("settings and new things are found too", async ({ page, orchard }) => {
   await orchard.open("tasks/t-council");
   await expect(title(page)).toHaveText("Say when a council is worth it");
   // One search right after the other: nothing of the last one is left.
-  for (const [words, row, heading] of [["24 hours", "Time in 12 or 24 hours", "Settings"], ["packs", "Packs", "Packs"], ["add task", "New task", "Write a task"]] as const) {
+  for (const [words, row, heading] of [["24 hours", "Time in 12 or 24 hours", "Settings"], ["bundles", "Packs and bundles", "Packs and bundles"], ["add task", "New task", "Write a task"]] as const) {
     await page.keyboard.press("ControlOrMeta+k");
     await page.keyboard.type(words);
     await page.getByRole("option", { name: row }).click();

@@ -125,6 +125,7 @@ fn task_plan(task: &store::TaskSummary) -> TaskPlan {
             },
             why: one.why.clone(),
             by_owner: one.by_owner,
+            not_in_base: one.not_in_base,
             phase,
             says: one.says.clone(),
         }
@@ -775,7 +776,7 @@ pub fn plan(kind: Plan) -> AccountKind {
     }
 }
 
-pub fn pack(pack: &packs::Pack, own: &packs::Pack) -> Pack {
+pub fn pack(pack: &packs::Pack, from: PackFrom, own: &packs::Pack) -> Pack {
     let skills = pack.skills.iter().map(|skill| Skill {
         name: skill.name.clone(),
         description: skill.description.clone(),
@@ -800,6 +801,8 @@ pub fn pack(pack: &packs::Pack, own: &packs::Pack) -> Pack {
             .collect(),
     });
     Pack {
+        from,
+        folder: pack.folder.display().to_string(),
         name: pack.name.clone(),
         version: pack.version.clone(),
         description: pack.description.clone(),

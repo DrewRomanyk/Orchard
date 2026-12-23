@@ -264,10 +264,13 @@ impl Project {
         let hex: String = branch.bytes().map(|b| format!("{b:02x}")).collect();
         let to = format!("refs/orchard/base/{hex}");
         self.beside(&owner, |window| {
+            // The owner's history may have been cut off for a while and be whole again.
+            let whole = self.is_cut_off() && !window.join("shallow").exists();
             let fetched = self
                 .git()
                 .args(FETCH)
                 .arg("--update-shallow")
+                .args(whole.then_some("--unshallow"))
                 .arg("--")
                 .arg(window)
                 .arg(format!("+{from}:{to}"))

@@ -142,9 +142,15 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         account(codex, b, Starts::Balanced, false)
     }));
     add("Account", accounts.iter().map(json).collect());
-    add("Pack", vec![json(&pack())]);
+    add(
+        "Pack",
+        all(PackFrom::ALL, |from| json(&Pack { from, ..pack() })),
+    );
     add("Workflow", vec![json(&pack().workflows[0])]);
-    add("Bundle", vec![json(&bundle()), json(&refused_bundle())]);
+    add("SkillText", vec![json(&skill_text())]);
+    add("Bundles", vec![json(&bundles())]);
+    add("Refused", bundles().refused.iter().map(json).collect());
+    add("Bundle", vec![json(&bundle())]);
     add(
         "BundlePart",
         all(PartKind::ALL, |part| {

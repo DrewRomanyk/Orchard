@@ -455,14 +455,36 @@ impl OwnerDesk for Orchard {
     }
 
     async fn packs(&self) -> Reply<Vec<Pack>> {
-        let (own, packs) = self.all_packs().await?;
-        Ok(packs.iter().map(|pack| show::pack(pack, &own)).collect())
+        let own = self.own_pack().await?;
+        let orchard = self.clone();
+        let (alone, bundles) = blocking(move || orchard.attached()).await?;
+        // By its place, because any pack can call itself anything.
+        let from = |pack: &orchard_packs::Pack| match pack.folder.parent() == own.folder.parent() {
+            true => PackFrom::Orchard,
+            false => PackFrom::Folder,
+        };
+        let alone = alone.ready.iter().map(|pack| (pack, from(pack)));
+        let bundled = bundles.ready.iter().flat_map(|bundle| &bundle.packs);
+        let bundled = bundled.map(|pack| (pack, PackFrom::Bundle));
+        let all = alone.chain(bundled);
+        Ok(all
+            .map(|(pack, from)| show::pack(pack, from, &own))
+            .collect())
     }
 
-    async fn bundles(&self) -> Reply<Vec<Bundle>> {
+    async fn skill_text(&self, pack: &str, skill: &str) -> Reply<SkillText> {
+        let (_, packs) = self.all_packs().await?;
+        let mut packs = packs.into_iter().filter(|one| one.name == pack);
+        let mut skills = packs.next().into_iter().flat_map(|one| one.skills);
+        let found = skills.find(|one| one.name == skill);
+        let found = found.ok_or_else(|| nothing_here("skill"))?;
+        Ok(SkillText { text: found.text })
+    }
+
+    async fn bundles(&self) -> Reply<Bundles> {
         let orchard = self.clone();
-        let loaded = blocking(move || Self::bundles(&orchard, &orchard.packs_alone())).await?;
-        Ok(bundles::shown(loaded))
+        let (alone, bundles) = blocking(move || orchard.attached()).await?;
+        Ok(bundles::shown(alone.refused, bundles))
     }
 
     async fn repository(&self, folder: &str) -> Reply<Repository> {
@@ -700,6 +722,11 @@ impl OwnerDesk for Orchard {
     async fn start(&self, owner: &str, phase: &str, start: Start) -> Reply<Task> {
         let tap = tap(owner, &start.request_id);
         let (view, position) = self.phase_in_task(phase).await?;
+        // Before the base branch is read. If a merge is found that came after the page, the commit
+        // on it is an older one, and the comparison below says so.
+        if !self.store.was_made(tap).await? {
+            self.look_before_start(&view).await?;
+        }
         // The base branch is read again, because work starts at the commit beside the button.
         // That can take long, so no other tap waits for it.
         let head = if view.phases[position].base.is_none() && !self.store.was_made(tap).await? {
@@ -732,8 +759,13 @@ impl OwnerDesk for Orchard {
     }
 
     async fn resume(&self, owner: &str, phase: &str, resume: Continue) -> Reply<Task> {
-        let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &resume.request_id);
+        // This can take long, so no other tap waits for it.
+        if !self.store.was_made(tap).await? {
+            self.look_before_start(&self.phase_in_task(phase).await?.0)
+                .await?;
+        }
+        let _turn = self.owner_turn.lock().await;
         let (view, position) = self.phase_in_task(phase).await?;
         let account = if self.store.was_made(tap).await? {
             self.account(&resume.account_id).await?

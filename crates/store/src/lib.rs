@@ -44,7 +44,7 @@ pub use sessions::Role;
 pub use sqlx::Error;
 pub use tasks::{Approve, NewPhase, NewTask, Published};
 pub use waits::{Impossible, NewWait, Plan, Planned};
-pub use words::{Report, Says, Taken};
+pub use words::{AcceptedCommit, Report, Says, Taken};
 pub use workers::{Batch, Handed, Order, Progress, Reach, Replaced, Saving, Shown, Worker};
 
 use std::path::Path;
@@ -58,7 +58,7 @@ pub struct Store(SqlitePool);
 
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`Store::upgrade`].
-const VERSION: i64 = 3;
+const VERSION: i64 = 4;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -110,6 +110,10 @@ impl Store {
         if version < 2 {
             // It leaves out dropped tasks since then. A view holds no data.
             tx.execute("DROP VIEW IF EXISTS lead_queue").await?;
+        }
+        if version < 4 {
+            // It moved a task up whenever its merge was read again.
+            tx.execute("DROP TRIGGER IF EXISTS words_update").await?;
         }
         // Also for this version. One from before there were numbers can have used the data since.
         tx.execute(sqlx::raw_sql(include_str!("schema.sql")))

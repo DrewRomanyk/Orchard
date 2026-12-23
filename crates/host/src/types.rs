@@ -90,6 +90,9 @@ words! {
     /// - `continue`: an answer, a note or a new design waits for the next worker.
     /// - `result`: a result waits for the owner.
     enum PhaseStatus { Blocked, Ready, Working, Asks, Stopped, Continue, Result, Done, }
+    /// Whose words a pack is made of. `folder` is one that the owner gave with `--packs`.
+    enum PackFrom { Orchard, Bundle, Folder, }
+    enum FolderKind { Bundle, Pack, }
     /// Where a whole task stands. Only `done` and `dropped` are finished.
     ///
     /// - `open`: not every phase is accepted.
@@ -273,6 +276,10 @@ sent! {
         /// It counts as the owner's, so the Lead cannot loosen it. That is also true for a
         /// stricter one that the Lead put in place of one of the owner's.
         by_owner: bool,
+        /// Somebody said that the other task is merged, such as the owner after a squash, and
+        /// Orchard does not see its commit in the base branch. A worker that starts now may not get
+        /// that code, so say it beside Start.
+        not_in_base: bool,
         ;
         /// The name of the phase, if `step` is one.
         phase: String,
@@ -642,6 +649,9 @@ sent! {
     }
 
     struct Pack {
+        from: PackFrom,
+        /// Absolute real path.
+        folder: String,
         name: String,
         version: String,
         description: String,
@@ -651,8 +661,27 @@ sent! {
 
     struct Skill { name: String, description: String, }
 
-    /// A private folder that the owner attached when they started Orchard. It fits as a whole or
-    /// nothing of it counts.
+    /// Apart from `Pack`, which every new task reads. The texts of a large pack are megabytes.
+    struct SkillText {
+        /// The whole `SKILL.md`, as an agent gets it.
+        text: String,
+    }
+
+    struct Bundles {
+        /// These come first, because something is to be done about them.
+        refused: Vec<Refused>,
+        attached: Vec<Bundle>,
+    }
+
+    /// A folder that the owner gave, of which nothing counts.
+    struct Refused {
+        what: FolderKind,
+        folder: String,
+        /// One sentence or two that say what to do.
+        why: String,
+    }
+
+    /// A private folder that the owner attached when they started Orchard.
     struct Bundle {
         /// Absolute real path.
         folder: String,
@@ -660,12 +689,9 @@ sent! {
         packs: Vec<String>,
         /// Listed, but Orchard does nothing with them yet. Say so, or somebody waits for them.
         later: Vec<BundlePart>,
-        ;
         name: String,
         version: String,
         description: String,
-        /// Why nothing of it counts, in one sentence that says what to do. Then there is no name.
-        refused: String,
     }
 
     struct BundlePart { part: PartKind, name: String, description: String, }

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   Account, Answer, Approval, AskLead, Changed, Changes, Continue, HelpRequest, InboxItem, LogLine, Message, NewProject, NewRevision,
-  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, Start, Task, TaskSummary,
+  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, Task, TaskSummary,
 } from "../src/api/types.ts";
 import { NEWEST, alone, editOf, story, type World } from "./story.ts";
 
@@ -269,7 +269,8 @@ export class Mock {
     if (kind === "repository") return this.#repository(query.get("folder") ?? "");
     if (kind === "inbox") return { items: this.inbox(), initiatives: 0 };
     if (kind === "accounts") return w.accounts;
-    if (kind === "packs") return w.packs;
+    if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies SkillText : w.packs;
+    if (kind === "bundles") return w.bundles;
     if (kind === "initiatives" && !id) return [];
     if (kind === "news") return [];
     if (kind === "projects") {

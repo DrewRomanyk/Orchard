@@ -14,11 +14,5 @@
       "example-tools-incidents"
     ],
     "version": "1.0.0"
-  },
-  {
-    "folder": "/Users/drew/example-tools",
-    "later": [],
-    "packs": [],
-    "refused": "bundle.json is missing. Give the folder that holds it."
   }
 ]
