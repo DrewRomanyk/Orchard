@@ -2,8 +2,13 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { basename, dirname, join, posix, resolve } from "node:path";
+import { EVERY_SPEC, whatToCheck } from "./what-to-check.mjs";
 
 const read = (path) => readFileSync(path, "utf8").replaceAll("\r\n", "\n");
+
+const { packages } = JSON.parse(execFileSync("cargo", [
+  "metadata", "--format-version=1", "--locked", "--no-deps",
+]));
 
 const visible = (path) => readdirSync(path, { withFileTypes: true })
   .filter(entry => !entry.name.startsWith("."));
@@ -54,15 +59,12 @@ const REVIEWED = {
 };
 
 function checkBoundaries() {
-  const metadata = JSON.parse(execFileSync("cargo", [
-    "metadata", "--format-version=1", "--locked", "--no-deps",
-  ]));
-  const core = metadata.packages.find(p => p.name === "orchard-core");
+  const core = packages.find(p => p.name === "orchard-core");
   assert(core, "Expected orchard-core in the workspace");
   const runtime = core.dependencies.filter(d => d.kind !== "dev");
   assert.deepEqual(runtime.map(d => d.name), [], "Keep core rules dependency-free");
-  const members = new Map(metadata.packages.map(p => [p.name, dirname(p.manifest_path)]));
-  for (const pkg of metadata.packages) {
+  const members = new Map(packages.map(p => [p.name, dirname(p.manifest_path)]));
+  for (const pkg of packages) {
     assert.deepEqual(pkg.publish, [], pkg.name + " must explicitly disable publishing");
     for (const dep of pkg.dependencies) {
       if (!dep.path && !members.has(dep.name)) continue;
@@ -103,10 +105,7 @@ function checkInside() {
   const commands = checksOnPage(page).join("\n");
   const run = new Set([...commands.matchAll(/--test ([\w-]+)/g)].map(m => m[1]));
   const left = new Set([...text.matchAll(/^\| `([\w-]+)` \|/gm)].map(m => m[1]));
-  const metadata = JSON.parse(execFileSync("cargo", [
-    "metadata", "--format-version=1", "--locked", "--no-deps",
-  ]));
-  const tests = metadata.packages.flatMap(p => p.targets)
+  const tests = packages.flatMap(p => p.targets)
     .filter(t => t.kind.includes("test")).map(t => t.name).sort();
   const wrong = tests.filter(name => run.has(name) === left.has(name));
   assert.deepEqual(wrong, [], page + " has to name each of these once, as run or as left out");
@@ -133,7 +132,51 @@ function checkCommands() {
   assert.deepEqual(told, given, skill + " and " + page + " have to name the same checks");
 }
 
+// `check.mjs --changed` must never leave out what a change can break.
+function checkChoice() {
+  const uses = Object.fromEntries(packages.map(p => [p.name, p.dependencies.filter(d => d.path).map(d => d.name)]));
+  const all = Object.keys(uses).sort();
+  const some = (...names) => names.map(name => "orchard-" + name);
+  const browser = readdirSync("web/tests/browser").filter(name => name.endsWith(".spec.ts"));
+  assert.deepEqual([...browser.map(name => name.split(".")[0]), "host"].sort(), EVERY_SPEC.toSorted());
+  for (const [files, rust, others, specs] of [
+    [[], [], []],
+    [["README.md", "docs/handoff.md", "web/AGENTS.md"], [], []],
+    [["docs/decisions/005-join.md"], some("host"), []],
+    [["crates/store/src/waits.rs"], some("host", "store"), []],
+    [["crates/store/src/host.sql"], some("host", "store"), ["killed"]],
+    [["crates/core/src/cases.rs"], some("core", "host", "packs", "store"), []],
+    [["crates/runner/src/run.rs", "journeys/taps.rs"], some("host", "runner", "store"), ["killed"]],
+    [["contracts/waits/cases.json"], all, ["contracts"]],
+    [["packs/orchard/skills/project-lead/SKILL.md"], some("host", "packs"), ["contracts", "pack"]],
+    [["web/tests/browser/work.spec.ts"], [], ["web"], ["work"]],
+    [["web/src/frame/find.ts"], [], ["web"], EVERY_SPEC],
+    [["web/src/text/inert.ts"], some("host", "packs"), ["web"], EVERY_SPEC],
+    [["web/src/api/generated.ts"], some("host"), ["web"], EVERY_SPEC],
+    ...["Cargo.lock", "mise.toml", "scripts/check.mjs", "web/package.json", "new/thing.txt"]
+      .map(file => [["README.md", file], all, ["contracts", "killed", "pack", "web"], EVERY_SPEC]),
+  ]) {
+    const need = whatToCheck(files, uses);
+    assert.deepEqual(need.rust, rust, files.join());
+    assert.deepEqual(["contracts", "killed", "pack", "web"].filter(name => need[name]), others, files.join());
+    if (specs) assert.deepEqual(need.browser, specs.toSorted(), files.join());
+  }
+  // Rust code that takes in a file from elsewhere has to be tested when that file changes.
+  for (const file of execFileSync("git", ["ls-files", "crates", "journeys"], { encoding: "utf8" }).split("\n")) {
+    if (!file.endsWith(".rs") || !existsSync(file)) continue;
+    const owner = packages.find(p => p.targets.some(t => t.src_path === resolve(file)));
+    // A part that several journeys share belongs to the Host here.
+    const crate = file.startsWith("crates/") ? "orchard-" + file.split("/")[1] : owner?.name ?? "orchard-host";
+    for (const [, path] of read(file).matchAll(/include_(?:str|bytes)!\(\s*(?:concat!\(\s*)?"(\.\.\/[^"]+)"/g)) {
+      const taken = posix.join(posix.dirname(file), path);
+      if (taken.startsWith(file.split("/").slice(0, 2).join("/") + "/")) continue;
+      assert(whatToCheck([taken], uses).rust.includes(crate), `scripts/what-to-check.mjs leaves out ${crate}, but ${file} takes in ${taken}`);
+    }
+  }
+}
+
 checkSkills();
+checkChoice();
 checkCommands();
 checkBoundaries();
 checkDocs();

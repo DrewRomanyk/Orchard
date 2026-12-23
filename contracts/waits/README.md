@@ -48,6 +48,8 @@ Each word about a point outside Orchard is kept with its source, its number, the
 
 A connector adds a source and changes no rule. It reports what it saw and never that a step may start.
 
+**A merge brings its code only to a step that starts from the base branch**, which is the first phase of a task. A later phase starts from the accepted work of the phase before it, and Continue from the last save of its own phase. They may start once the merge is there, but they do not get that code by it. `notInBase` says only whether the repository shows the merge, and does not warn about this yet.
+
 ## What it says
 
 A step that waits says in one sentence what for, and only then what the owner can do about it. If it waits for two points of one task, it names the later one. When a point is reached, the news says what that frees. When one is undone, it says what waits again and what goes on, because it has begun.

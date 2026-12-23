@@ -89,7 +89,7 @@ impl Desk {
             repo: "/repo",
             git: "/repo/.git",
             base: "main",
-            checks: &[("test".into(), vec!["true".into()])],
+            checks: &[("test".into(), vec!["true".into()]).into()],
         };
         let project = done(one.create_project(tap(), project).await?);
         let phase = |name, read_only| NewPhase {
@@ -613,5 +613,69 @@ async fn a_lead_with_its_own_logins_needs_a_look_after_every_bad_end() -> Result
         one.confirm_reviewed(&lead, "Drew").await?;
         assert!(!desk.two.lead_needs_review("home", project).await?);
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_account_is_at_its_limit_until_time_or_a_later_run_says_otherwise() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (one, project) = (&desk.one, &desk.project);
+    let limit = async || {
+        desk.two
+            .accounts("home")
+            .await
+            .map(|all| all[0].limit.clone())
+    };
+    let set = async |sql: &'static str| sqlx::query(sql).execute(&desk.raw).await;
+    done(
+        one.set_lead(tap(), project, Some("codex"), true, None, None)
+            .await?,
+    );
+    let worker = desk.start(0, "base").await?;
+    one.ask(&worker, saving(0, "c1"), &asking(), OPEN).await?;
+    let started = one.start_lead("home", project, "empty", OPEN, Reach::HostOnly);
+    let LeadStarted::New(lead) = started.await? else {
+        panic!("no Lead")
+    };
+    assert_eq!(limit().await?, None);
+    let (said, late) = ("Usage limit reached until then.", 32_503_680_000);
+    one.end_run(&lead.worker, Ending::Failed, said, Some(late))
+        .await?;
+    let known = limit().await?.unwrap();
+    assert_eq!(known.said, said);
+    assert_eq!(
+        (&*known.until, known.guessed),
+        ("3000-01-01T00:00:00Z", false)
+    );
+
+    // A later run that failed as well proves nothing. One that got to a question does.
+    set("UPDATE runs SET started_at='2999-01-01T00:00:00.000Z', ending='failed' WHERE ending='asked'")
+        .await?;
+    assert!(limit().await?.is_some());
+    set("UPDATE runs SET ending='asked' WHERE started_at>'2999'").await?;
+    assert_eq!(limit().await?, None);
+    set("UPDATE runs SET started_at='2020-01-01T00:00:00.000Z' WHERE ending='asked'").await?;
+    assert!(limit().await?.is_some());
+
+    set("UPDATE runs SET limited_until=1 WHERE limited_until IS NOT NULL").await?;
+    assert_eq!(limit().await?, None, "it has reset");
+    // Nobody said when. It cannot stay like that for ever.
+    set("UPDATE runs SET limited_until=0 WHERE limited_until IS NOT NULL").await?;
+    set("UPDATE runs SET ended_at=strftime('%Y-%m-%dT%H:00:00.000Z','now') WHERE limited_until=0")
+        .await?;
+    let guess = limit().await?.unwrap();
+    assert!(
+        guess.guessed && guess.until.ends_with(":00:00Z"),
+        "{}",
+        guess.until
+    );
+    // No tool means a year with five digits, and the accounts have to stay readable.
+    set("UPDATE runs SET limited_until=253402300800 WHERE limited_until=0").await?;
+    assert_eq!(limit().await?.unwrap(), guess);
+    set("UPDATE runs SET limited_until=9223372036854775807 WHERE limited_until>0").await?;
+    assert_eq!(limit().await?.unwrap(), guess);
+    set("UPDATE runs SET limited_until=0 WHERE limited_until>0").await?;
+    set("UPDATE runs SET ended_at='2020-01-01T00:00:00.000Z' WHERE limited_until=0").await?;
+    assert_eq!(limit().await?, None);
     Ok(())
 }

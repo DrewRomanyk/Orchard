@@ -44,43 +44,59 @@
     "budget": "not_set",
     "id": "codex",
     "kind": "codex",
+    "limit": {
+      "guessed": false,
+      "until": "2026-12-27T09:30:00Z"
+    },
     "name": "Codex",
     "pays": "Your plan",
     "reach": "Its worktree",
     "starts": "balanced",
-    "why": "It is signed out."
+    "why": "Usage limit reached until 09:30."
   },
   {
     "available": false,
     "budget": "no_limit",
     "id": "codex",
     "kind": "codex",
+    "limit": {
+      "guessed": false,
+      "until": "2026-12-27T09:30:00Z"
+    },
     "name": "Codex",
     "pays": "Your plan",
     "reach": "Its worktree",
     "starts": "balanced",
-    "why": "It is signed out."
+    "why": "Usage limit reached until 09:30."
   },
   {
     "available": false,
     "budget": "left",
     "id": "codex",
     "kind": "codex",
+    "limit": {
+      "guessed": false,
+      "until": "2026-12-27T09:30:00Z"
+    },
     "name": "Codex",
     "pays": "Your plan",
     "reach": "Its worktree",
     "starts": "balanced",
-    "why": "It is signed out."
+    "why": "Usage limit reached until 09:30."
   },
   {
     "available": false,
     "budget": "spent",
     "id": "codex",
     "kind": "codex",
+    "limit": {
+      "guessed": false,
+      "until": "2026-12-27T09:30:00Z"
+    },
     "name": "Codex",
     "pays": "Your plan",
     "reach": "Its worktree",
     "starts": "balanced",
-    "why": "It is signed out."
+    "why": "Usage limit reached until 09:30."
   }
 ]

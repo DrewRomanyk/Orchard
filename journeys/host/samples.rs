@@ -206,6 +206,7 @@ pub fn checks() -> Vec<Check> {
         state,
         commit: s("c1"),
         attempt: 2,
+        started_at: (state == CheckState::Running).then(|| s("2026-07-14T09:00:00Z")),
         output: (state != CheckState::Waiting).then(|| s("ok")),
     })
 }
@@ -288,6 +289,7 @@ pub fn wait(reads: PointRead) -> Wait {
         reads,
         why: s("It uses the same clock."),
         by_owner: true,
+        not_in_base: false,
         phase: None,
         says: None,
     }
@@ -443,9 +445,39 @@ pub fn project(lead: Option<Lead>) -> Project {
         checks: vec![CheckCommand {
             name: s("test"),
             command: vec![s("cargo"), s("test")],
+            loopback: None,
         }],
         open_tasks: 1,
+        older_checks: lead.as_ref().map(|_| vec![older_checks()]),
         lead,
+    }
+}
+
+pub fn older_checks() -> OlderChecks {
+    OlderChecks {
+        task_id: s("t-1"),
+        title: s("Quiet hours"),
+        checks: vec![with_loopback()],
+    }
+}
+
+pub fn with_loopback() -> CheckCommand {
+    CheckCommand {
+        name: s("test"),
+        command: vec![s("npm"), s("test")],
+        loopback: Some(true),
+    }
+}
+
+pub fn trial(state: CheckState) -> Trial {
+    let ended = state != CheckState::Running;
+    Trial {
+        id: s("1"),
+        check: with_loopback(),
+        base: s("main"),
+        state,
+        commit: ended.then(|| s("c1")),
+        output: ended.then(|| s("Done.")),
     }
 }
 
@@ -500,7 +532,11 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         pays: s("Your plan"),
         budget,
         starts,
-        why: (!available).then(|| s("It is signed out.")),
+        why: (!available).then(|| s("Usage limit reached until 09:30.")),
+        limit: (!available).then(|| UsageLimit {
+            until: s("2026-12-27T09:30:00Z"),
+            guessed: false,
+        }),
     }
 }
 
@@ -513,27 +549,31 @@ pub fn bundle() -> Bundle {
             name: s("incident-desk"),
             description: s("Reads incidents from the incident desk."),
         }],
-        name: Some(s("example-tools")),
-        version: Some(s("1.0.0")),
-        description: Some(s("A fictional bundle.")),
-        refused: None,
+        name: s("example-tools"),
+        version: s("1.0.0"),
+        description: s("A fictional bundle."),
     }
 }
 
-pub fn refused_bundle() -> Bundle {
-    Bundle {
-        packs: vec![],
-        later: vec![],
-        name: None,
-        version: None,
-        description: None,
-        refused: Some(s("bundle.json is missing. Give the folder that holds it.")),
-        ..bundle()
+pub fn refused(what: FolderKind) -> Refused {
+    Refused {
+        what,
+        folder: s("/Users/drew/unfinished"),
+        why: s("bundle.json is missing. Give the folder that holds it."),
+    }
+}
+
+pub fn bundles() -> Bundles {
+    Bundles {
+        refused: all(FolderKind::ALL, refused),
+        attached: vec![bundle()],
     }
 }
 
 pub fn pack() -> Pack {
     Pack {
+        from: PackFrom::Orchard,
+        folder: s("/Users/drew/orchard/packs/engineering"),
         name: s("engineering"),
         version: s("0.1.0"),
         description: s("Skills"),
@@ -559,6 +599,12 @@ pub fn pack() -> Pack {
     }
 }
 
+pub fn skill_text() -> SkillText {
+    SkillText {
+        text: s("# Review"),
+    }
+}
+
 pub fn all<T: Copy, U>(words: &[T], make: impl Fn(T) -> U) -> Vec<U> {
     words.iter().map(|word| make(*word)).collect()
 }
@@ -578,6 +624,21 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "NewProject",
             json!({"requestId": "1", "name": "n", "repo": "/r", "git": "/r/.git", "base": "main",
             "checks": [{"name": "test", "command": ["true"]}]}),
+        ),
+        (
+            "ChangeProject",
+            json!({"requestId": "1", "name": "n", "base": "next",
+            "checks": [{"name": "test", "command": ["true"], "loopback": true}],
+            "was": {"name": "m", "base": "main", "checks": []}}),
+        ),
+        (
+            "RenewChecks",
+            json!({"requestId": "1", "checks": [{"name": "test", "command": ["true"]}], "was": []}),
+        ),
+        (
+            "TryCheck",
+            json!({"requestId": "1", "check": {"name": "test", "command": ["true"]}, "base": "main",
+            "newest": "1"}),
         ),
         (
             "SetLead",
@@ -682,6 +743,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "RunChecks",
             json!({"requestId": "1", "commit": "c", "checks": [{"name": "test", "state": "fail", "attempt": 2}]}),
+        ),
+        (
+            "StopCheck",
+            json!({"requestId": "1", "commit": "c", "name": "test", "attempt": 2}),
         ),
         (
             "SeenCheck",

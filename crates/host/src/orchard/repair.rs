@@ -68,8 +68,9 @@ impl Orchard {
                     Ok(true) => {}
                     Ok(false) => eprintln!(
                         "Something of a check that ran when Orchard was killed may still be \
-                         running. It has no folder and no network any more. If your computer \
-                         stays busy, restart it."
+                         running. Its folders are removed. If that check was allowed to use this \
+                         computer's own network, it can still reach programs that listen there. \
+                         Restart your computer to end it."
                     ),
                     // No other check ever uses it.
                     Err(error) => eprintln!("A folder of an old check is still there: {error}"),

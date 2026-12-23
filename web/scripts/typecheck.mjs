@@ -10,7 +10,7 @@ const web = fileURLToPath(new URL("../", import.meta.url));
 /** A sample is named after its type, with an optional ending: `task-stopped.json` is a `Task`. */
 const TYPES = {
   session: "Session", inbox: "Inbox", projects: "Project[]", project: "Project", tasks: "TaskSummary[]", task: "Task",
-  revision: "DesignRevision", accounts: "Account[]", account: "Account", packs: "Pack[]", log: "LogLine[]",
+  revision: "DesignRevision", accounts: "Account[]", account: "Account", packs: "Pack[]", bundles: "Bundles", log: "LogLine[]",
   changes: "Changes", refusal: "Refusal", changed: "Changed",
 };
 

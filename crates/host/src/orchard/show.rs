@@ -15,7 +15,7 @@ use orchard_core::{
 use orchard_packs as packs;
 use orchard_store as store;
 
-use super::brief;
+use super::{brief, checks::Now};
 use crate::types::*;
 
 /// What a view needs beside the store's answer.
@@ -28,6 +28,8 @@ pub struct Around {
     pub owed: Vec<store::Owed>,
     /// The branches that got the last accepted work of a phase, by phase.
     pub given: BTreeMap<String, String>,
+    /// The check that runs in the project now.
+    pub running: Option<Now>,
     /// Folders that were moved aside as they were, by phase and generation.
     pub kept: BTreeMap<(String, i64), String>,
 }
@@ -123,6 +125,7 @@ fn task_plan(task: &store::TaskSummary) -> TaskPlan {
             },
             why: one.why.clone(),
             by_owner: one.by_owner,
+            not_in_base: one.not_in_base,
             phase,
             says: one.says.clone(),
         }
@@ -368,6 +371,9 @@ fn phase(
                 state: check_state(check.state),
                 commit: commit.clone(),
                 attempt: check.attempt,
+                started_at: (around.running.as_ref())
+                    .filter(|now| check.counts && now.is(commit, &check.name, check.attempt))
+                    .map(|now| now.since.clone()),
                 output: some(&check.output),
             })
             .collect(),
@@ -689,19 +695,43 @@ pub fn log_line(line: store::LogLine) -> LogLine {
     }
 }
 
+fn check_command(check: &store::ProjectCheck) -> CheckCommand {
+    CheckCommand {
+        name: check.name.clone(),
+        command: check.command.clone(),
+        loopback: check.loopback.then_some(true),
+    }
+}
+
+pub fn stored_check(check: CheckCommand) -> store::ProjectCheck {
+    store::ProjectCheck {
+        name: check.name,
+        command: check.command,
+        loopback: check.loopback.unwrap_or(false),
+    }
+}
+
+pub fn stored_checks(checks: Vec<CheckCommand>) -> Vec<store::ProjectCheck> {
+    checks.into_iter().map(stored_check).collect()
+}
+
 pub fn project(project: &store::ProjectView, needs_review: bool) -> Project {
-    let checks = project.checks.iter().map(|(name, command)| CheckCommand {
-        name: name.clone(),
-        command: command.clone(),
+    let checks = |checks: &[store::ProjectCheck]| checks.iter().map(check_command).collect();
+    let older = project.older.iter().map(|older| OlderChecks {
+        task_id: older.task.clone(),
+        title: older.title.clone(),
+        checks: checks(&older.checks),
     });
+    let older: Vec<_> = older.collect();
     Project {
         id: project.id.clone(),
         name: project.name.clone(),
         repo: project.repo.clone(),
         git: project.git.clone(),
         base: project.base.clone(),
-        checks: checks.collect(),
+        checks: checks(&project.checks),
         open_tasks: project.open_tasks,
+        older_checks: Some(older).filter(|older| !older.is_empty()),
         lead: project.lead.as_ref().map(|lead| Lead {
             account_id: lead.account.clone(),
             starts_itself: lead.starts_itself,
@@ -746,7 +776,7 @@ pub fn plan(kind: Plan) -> AccountKind {
     }
 }
 
-pub fn pack(pack: &packs::Pack, own: &packs::Pack) -> Pack {
+pub fn pack(pack: &packs::Pack, from: PackFrom, own: &packs::Pack) -> Pack {
     let skills = pack.skills.iter().map(|skill| Skill {
         name: skill.name.clone(),
         description: skill.description.clone(),
@@ -771,6 +801,8 @@ pub fn pack(pack: &packs::Pack, own: &packs::Pack) -> Pack {
             .collect(),
     });
     Pack {
+        from,
+        folder: pack.folder.display().to_string(),
         name: pack.name.clone(),
         version: pack.version.clone(),
         description: pack.description.clone(),

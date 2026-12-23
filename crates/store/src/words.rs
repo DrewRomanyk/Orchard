@@ -3,7 +3,7 @@ use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store,
-    board::{Board, Heard, New, settle, tick},
+    board::{Board, Heard, New, settle, tell, tick},
     commands::{Refusal, Tap, Tapped, Touches},
     tasks::project_of,
     values::{json, point_name},
@@ -25,6 +25,17 @@ pub struct Report<'a> {
     pub on_for: Option<&'a str>,
     /// The commits or the connector's record.
     pub proof: &'a str,
+    /// The first look at a project. What it finds about a task was so before and is no news, but
+    /// what that frees is.
+    pub first: bool,
+}
+
+/// The accepted result of a whole task, with the commit that has to be merged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AcceptedCommit {
+    pub task: String,
+    pub result: String,
+    pub commit: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +99,7 @@ impl Store {
         let (heard, words) = (&known.heard, known.words());
         let now = tick(&mut tx).await?;
         let mut taken = Taken::Same;
+        let mut again = true;
         for (point, reached) in report.points {
             let flag = report.flag.filter(|_| *point != Point::Merged);
             let word = Word {
@@ -124,6 +136,7 @@ impl Store {
                 continue;
             }
             taken = Taken::New;
+            again = false;
             save(
                 &mut tx,
                 (space, task),
@@ -135,10 +148,142 @@ impl Store {
             .await?;
         }
         if taken == Taken::New {
-            settle(&mut tx, space, &[task], New::default()).await?;
+            let new = New {
+                quiet: report.first,
+                again,
+                ..New::default()
+            };
+            settle(&mut tx, space, &[task], new).await?;
         }
         tx.commit().await?;
         Ok(taken)
+    }
+
+    /// The repository was read again. Saves at once what says the same as before, and gives the
+    /// others, which need a [`Store::report`] each. Each is about the merge of another task.
+    pub async fn read_again<'a>(&self, reports: Vec<Report<'a>>) -> Result<Vec<Report<'a>>> {
+        let Some(Report { space, .. }) = reports.first().copied() else {
+            return Ok(reports);
+        };
+        let mut tx = self.write().await?;
+        let board = Board::read(&mut tx, space).await?;
+        let now = tick(&mut tx).await?;
+        let (mut others, mut again) = (Vec::new(), Vec::new());
+        for report in reports {
+            let known = board.find(report.task);
+            let known = known.filter(|known| known.result() == Some(report.result));
+            let (Some(known), [(Point::Merged, reached)]) = (known, report.points) else {
+                others.push(report);
+                continue;
+            };
+            let its = |old: &&Heard| {
+                let word = old.word();
+                word.source == Source::Repository && word.result == report.result
+            };
+            let Some(old) = known.heard.iter().filter(its).max_by_key(|old| old.view.at) else {
+                // A no that was never a yes proves nothing.
+                if *reached {
+                    others.push(report);
+                }
+                continue;
+            };
+            if old.view.reached != *reached {
+                others.push(report);
+                continue;
+            }
+            sqlx::query("UPDATE words SET read_at=?, fresh=1, proof=? WHERE id=?")
+                .bind(now)
+                .bind(report.proof)
+                .bind(old.id)
+                .execute(&mut *tx)
+                .await?;
+            if !old.view.fresh {
+                again.push(report.task);
+            }
+        }
+        if !again.is_empty() {
+            let new = New {
+                again: true,
+                ..New::default()
+            };
+            settle(&mut tx, space, &again, new).await?;
+        }
+        tx.commit().await?;
+        Ok(others)
+    }
+
+    /// The accepted results of a project's tasks, also of dropped ones, because somebody can merge
+    /// those all the same.
+    pub async fn accepted_commits(
+        &self,
+        space: &str,
+        project: &str,
+    ) -> Result<Vec<AcceptedCommit>> {
+        let rows: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT p.task, r.id, r.files FROM phases p JOIN results r
+            ON r.space=p.space AND r.phase=p.id AND r.decision='accepted' AND r.superseded=0
+            WHERE p.space=? AND p.project=? AND p.task IS NOT NULL AND p.position=
+                (SELECT max(l.position) FROM phases l WHERE l.space=p.space AND l.task=p.task)
+            ORDER BY r.rowid",
+        )
+        .bind(space)
+        .bind(project)
+        .fetch_all(&self.0)
+        .await?;
+        let rows = rows
+            .into_iter()
+            .map(|(task, result, commit)| AcceptedCommit {
+                task,
+                result,
+                commit,
+            });
+        Ok(rows.collect())
+    }
+
+    /// Whether the Host looked at this project before, see [`Report::first`].
+    pub async fn has_looked(&self, space: &str, project: &str) -> Result<bool> {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM first_looks WHERE space=? AND project=?)")
+            .bind(space)
+            .bind(project)
+            .fetch_one(&self.0)
+            .await
+    }
+
+    /// The first look is over. `merged` are the tasks that it found merged. One line tells the owner
+    /// of all of them.
+    pub async fn end_first_look(
+        &self,
+        space: &str,
+        project: &str,
+        merged: &[String],
+    ) -> Result<()> {
+        let mut tx = self.write().await?;
+        let now = tick(&mut tx).await?;
+        let new = sqlx::query(
+            "INSERT INTO first_looks(space,project,at) VALUES (?,?,?) ON CONFLICT DO NOTHING",
+        )
+        .bind(space)
+        .bind(project)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+        if new.rows_affected() == 1 && !merged.is_empty() {
+            let (name, base): (String, String) =
+                sqlx::query_as("SELECT name, base FROM projects WHERE space=? AND id=?")
+                    .bind(space)
+                    .bind(project)
+                    .fetch_one(&mut *tx)
+                    .await?;
+            let tasks = match merged.len() {
+                1 => "1 accepted task is".to_owned(),
+                n => format!("{n} accepted tasks are"),
+            };
+            let says = format!(
+                "Orchard looked at {base} of {name} for the first time. {tasks} merged already."
+            );
+            tell(&mut tx, space, &says, now, merged).await?;
+        }
+        tx.commit().await
     }
 
     /// A source cannot be read now, for one task or for all of the project. Its yes does not count

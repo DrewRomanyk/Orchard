@@ -1,6 +1,6 @@
 # Runner, format 1
 
-A runner starts agents for Orchard and says what it sees of them. Omnigent, T3 Code and Orchard's own built-in runner each get a plugin that speaks this contract. Proposed. The Host does not use it yet, but Orchard can already [talk to such a program](#a-runner-as-a-program). [Decision 008](../../docs/decisions/008-runner-contract.md) has the reasons and the steps to get there.
+A runner starts agents for Orchard and says what it sees of them. Omnigent, T3 Code and Orchard's own built-in runner each get a plugin that speaks this contract. Proposed. Orchard can [talk to such a program](#a-runner-as-a-program) and end its runs, but starts none yet. [Decision 008](../../docs/decisions/008-runner-contract.md) has the reasons and the steps to get there.
 
 **The idea.** What a runner says is a report. Only a call to [Orchard's own tools](../worker-tools/README.md), with the token of that run, changes a task. So a runner may lose lines, be away or be wrong about the end, and no work is lost or accepted by mistake. Two things must never go wrong: a run starts at most one agent, and nobody takes its place while something of it may still run.
 
