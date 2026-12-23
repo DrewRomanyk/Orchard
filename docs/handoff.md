@@ -123,11 +123,12 @@ Built so far: pnpm, and the reminder to read the brief again after a summary.
 - **No CI on GitHub.** Agents check their own change, one runner checks `main` afterwards, and a release is a tag on a commit that passed. See [decision 007](decisions/007-checks-and-releases.md).
 - **The contract is for every harness:** Omnigent, T3 Code, and our own runner for people who use no other system.
 - **The [third mock](proposals/ui/README.md) is good enough to start building.** Drew's comments on it go into a fourth.
-- **The Lead leads and delegates,** following the engineering pack: one brief for each builder, each in a worktree with a pull request into `next`, and a different model for the review. The Lead merges into `next`. `main` waits for Drew.
-- **The owner completes an initiative** with a tap, after its last task was accepted and the Lead compared the result with the goal.
+- **The Lead leads and delegates,** following the engineering pack: one brief for each builder, heavy test suites one at a time (`lockf -k ~/.cache/orchard/heavy.lock <command>`), each in a worktree with a pull request into `next`, and a different model for the review. The Lead merges into `next`. `main` waits for Drew.
+- **The owner completes an initiative** with a tap, after the Lead compared the result with the goal. Not while something is open: a warning names each open task, and confirming it cancels them and stops their workers.
 - **Waiting is for a point, not for a whole task.** Building waits until the other task is merged, designing waits for nothing, and the Lead can plan it differently. See [issue 12](https://github.com/DrewRomanyk/Orchard/issues/12).
 - **The first Linux system is Ubuntu 24.04.5 with git 2.54.** So Orchard may refuse git older than 2.43.
-- **An interrupted worker keeps its place.**
+- **An interrupted worker keeps its place** and asks after 30 minutes, or sooner if another task needs the place.
+- **Allowing something once covers exactly the command shown.**
 - **Questions that a tool asks by itself go to the Lead first too,** where the runner can carry them. Permissions stay with the owner.
 - **Decisions 2 to 7 below:** Drew agrees with the answers of 2026-12-22. The list shows what the code does until the issues are built.
 

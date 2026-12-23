@@ -20,11 +20,11 @@ For Drew to try. Nothing here is built, and nobody has reviewed this version yet
 - **Handing over a thread passes on its text, not its permissions.** The Lead treats it as something to read.
 - **What the runner cannot tell stays unknown.** Not every tool reports its context, agents or commands, or lets a worker be interrupted.
 - **A command from a limit source runs as the owner.** Somebody has to vouch for the source. The mock shows the full command and asks each time. It never remembers a yes.
-- **An initiative can be completed while tasks are open.** The mock names them first. They then go on in the project. The alternative is to refuse until each one is accepted or dropped.
-- **An interrupted worker asks after a day.** Another time may fit better, or only when a task waits for its place.
+- **Decided on 2026-12-22, and different from the mock:** an initiative cannot be completed while something is open. A warning names each open task, and confirming it cancels them and stops their workers.
+- **Decided, and different from the mock:** an interrupted worker asks after 30 minutes, or sooner if another task needs its place.
 - **A folder without Git gets a repository only when the owner ticks a box.** Orchard then saves all files as the first version, so it must leave out secrets and very large files.
 - **A corrected answer can come late.** The worker may have used the first one already. The mock says that the worker changes that work. Somebody has to check that it did.
-- **A yes to a permission counts once, for exactly the command shown.** A changed command asks again.
+- **Decided:** a yes to a permission counts once, for exactly the command shown. A changed command asks again.
 - **Merging cannot wait on its own yet.** The Lead may want to build now and merge once a flag is on for everyone. The mock can say that only in words.
 
 ## What the present contracts lack
