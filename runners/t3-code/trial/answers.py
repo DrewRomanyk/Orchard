@@ -134,6 +134,42 @@ class Answers(unittest.TestCase):
 
     # Closing.
 
+    def test_a_helper_that_starts_while_its_agent_ends_is_not_overlooked(self):
+        thread = self.t3.begin()
+
+        def helper():
+            made = self.t3.t3_thread_launch(thread["projectId"])
+            self.t3.run(self.t3.thread(made["threadId"]), "running")
+
+        def ending(wanted, usual):
+            """The list was empty before, and the agent needs another moment to end."""
+            told = usual()
+            if thread["archived"] and wanted["threadId"] == thread["threadId"]:
+                looks.append(1)
+                if len(looks) == 2:
+                    helper()
+                if len(looks) < 4:
+                    told["recentRuns"] = [{**told["recentRuns"][0], "status": "running"}]
+            return told
+        looks = []
+        self.t3.instead["t3_thread_read"] = ending
+        self.assertEqual(self.t3.ask("stop")["because"], "detached")
+        self.assertEqual([one["archived"] for one in self.t3.threads], [True, True])
+
+    def test_a_thread_that_comes_after_everything_ended_is_told(self):
+        thread, lists = self.t3.begin(), []
+
+        def late(_, usual):
+            told = usual()
+            lists.append(told["threads"])
+            if len(lists) > 2 and not any(lists[-3:-1]) and not told["threads"]:
+                self.t3.t3_thread_launch(thread["projectId"])
+                return usual()
+            return told
+        self.t3.instead["t3_thread_list"] = late
+        told = self.t3.ask("stop")
+        self.assertEqual((told["left"], told["because"]), ("unknown", "other"))
+
     def test_a_refused_closing_is_no_work(self):
         thread = self.t3.begin("completed")
         self.t3.instead["t3_thread_organize"] = refuse("capability_denied", "Read-only access.")

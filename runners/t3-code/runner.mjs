@@ -389,13 +389,13 @@ class Runner {
    *
    * Helpers go first. T3 Code closes no thread while a helper of it works, and wakes its agent
    * when that one is done, so all of them are looked at again until none is open. An agent can
-   * start new ones as fast as that. So after half of the time its programs end, which nobody can
-   * outrun. Asking it to stop would only make T3 Code wait until it agrees. */
+   * start new ones as fast as that. So whenever T3 Code refuses, the programs of the run end.
+   * Asking the agent to stop would only make T3 Code wait until it agrees. */
   async finish(t3, file, notes, now) {
     if (now && !now.archived) this.remember(file, notes, now);
-    const threads = new Set(notes.helpers), began = Date.now();
+    const threads = new Set(notes.helpers), until = Date.now() + ENDS_WITHIN;
     if (notes.thread) threads.add(notes.thread);
-    for (let ended = false; ;) {
+    for (let quiet = false; ;) {
       const all = notes.project ? await t3.threads(notes.project, true) : [];
       const open = all.map((one) => one.threadId).filter((one) => one !== notes.thread);
       if (open.some((one) => !threads.has(one))) {
@@ -404,18 +404,19 @@ class Runner {
       }
       const own = notes.thread && await this.see(t3, notes);
       if (own && !own.archived) open.push(notes.thread);
-      if (!open.length) break;
+      if (!open.length) {
+        if (quiet) return [...threads];
+        // An agent that is just ending can still start a helper, so the list counts after that.
+        for (const thread of threads) await this.ended(t3, { thread });
+        quiet = true;
+        continue;
+      }
+      quiet = false;
       let refused = null;
       for (const threadId of open) refused = await this.archive(t3, threadId) ?? refused;
-      const past = Date.now() - began;
-      if (past > ENDS_WITHIN) throw refused ?? new Slow("The agent's own threads do not end.");
-      if (past > ENDS_WITHIN / 2 && !ended) {
-        await end([...threads], server().pid);
-        ended = true;
-      } else if (refused) await sleep(100);
+      if (refused) await end([...threads], server().pid);
+      if (Date.now() > until) throw refused ?? new Slow("The agent's own threads do not end.");
     }
-    for (const thread of threads) await this.ended(t3, { thread });
-    return [...threads];
   }
 
   /** An archived thread still needs a moment to end its agent. */
@@ -526,6 +527,9 @@ class Runner {
     const now = notes.thread ? await this.see(t3, notes) : null;
     const threads = await this.finish(t3, file, notes, now);
     const left = await end(threads, server().pid);
+    if (notes.project && (await t3.threads(notes.project, true)).length) {
+      throw new Slow("Something of the run started another thread while it was closed.");
+    }
     if (left.length) {
       const names = left.map(({ pid, program }) => `${program} (${pid})`).join(", ");
       return { left: "something", why: cut(`Still running: ${names}`, 1000) };
