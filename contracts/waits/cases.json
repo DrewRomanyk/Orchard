@@ -1,0 +1,342 @@
+{
+  "phases": ["Implement", "Verify", "Review"],
+  "titles": {
+    "migrate": "Open older data",
+    "install": "One command to install",
+    "update": "Update now",
+    "engine": "Draw with the new engine",
+    "old": "Remove the old charts"
+  },
+  "said": [
+    {
+      "name": "Nobody said whether it is merged",
+      "task": { "approved": true, "result": "r1" },
+      "words": [],
+      "reads": { "design_approved": "reached", "accepted": "reached", "merged": "unknown", "done": "unknown", "flag_some": "no_flag" },
+      "stage": "on_its_way"
+    },
+    {
+      "name": "The base branch contains the accepted commit",
+      "task": { "approved": true, "result": "r1" },
+      "words": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }],
+      "reads": { "merged": "reached", "done": "reached" },
+      "stage": "done"
+    },
+    {
+      "name": "The owner confirms a merge that git cannot recognize",
+      "task": { "approved": true, "result": "r1" },
+      "words": [{ "by": "owner", "point": "merged", "yes": true, "result": "r1", "at": 1 }],
+      "reads": { "merged": "reached", "done": "reached" },
+      "stage": "done"
+    },
+    {
+      "name": "Another result was accepted since, so the old merge proves nothing",
+      "task": { "approved": true, "result": "r2" },
+      "words": [{ "by": "owner", "point": "merged", "yes": true, "result": "r1", "at": 1 }],
+      "reads": { "accepted": "reached", "merged": "unknown" },
+      "stage": "on_its_way"
+    },
+    {
+      "name": "The result was taken back after the merge",
+      "task": { "approved": true, "result": null },
+      "words": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }],
+      "reads": { "design_approved": "reached", "accepted": "not_yet", "merged": "not_yet", "done": "not_yet" },
+      "stage": "open"
+    },
+    {
+      "name": "The owner says that a merge was reverted, while git still has the commit",
+      "task": { "approved": true, "result": "r1" },
+      "words": [
+        { "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 },
+        { "by": "owner", "point": "merged", "yes": false, "result": "r1", "at": 2 }
+      ],
+      "reads": { "accepted": "reached", "merged": "not_yet" },
+      "stage": "on_its_way"
+    },
+    {
+      "name": "The owner overrules a no that was on screen",
+      "task": { "approved": true, "result": "r1" },
+      "words": [
+        { "by": "repository", "point": "merged", "yes": false, "result": "r1", "at": 1 },
+        { "by": "owner", "point": "merged", "yes": true, "result": "r1", "at": 2 }
+      ],
+      "reads": { "merged": "reached" },
+      "stage": "done"
+    },
+    {
+      "name": "A no that came after the owner's yes counts",
+      "task": { "approved": true, "result": "r1", "flag": "new-charts" },
+      "words": [
+        { "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 },
+        { "by": "owner", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 2 },
+        { "by": "flags", "point": "flag_some", "yes": false, "result": "r1", "flag": "new-charts", "at": 3 }
+      ],
+      "reads": { "merged": "reached", "flag_some": "not_yet", "flag_everyone": "not_yet" },
+      "stage": "on_its_way"
+    },
+    {
+      "name": "A connector that cannot be reached proves nothing with its old yes",
+      "task": { "approved": true, "result": "r1", "flag": "new-charts" },
+      "words": [
+        { "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 },
+        { "by": "flags", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 2, "fresh": false }
+      ],
+      "reads": { "merged": "reached", "flag_some": "unknown", "done": "unknown" },
+      "stage": "on_its_way"
+    },
+    {
+      "name": "Its old no still counts against an older yes of the owner",
+      "task": { "approved": true, "result": "r1", "flag": "new-charts" },
+      "words": [
+        { "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 },
+        { "by": "owner", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 2 },
+        { "by": "flags", "point": "flag_some", "yes": false, "result": "r1", "flag": "new-charts", "at": 3, "fresh": false }
+      ],
+      "reads": { "flag_some": "not_yet" },
+      "stage": "on_its_way"
+    },
+    {
+      "name": "What was said about another flag does not count",
+      "task": { "approved": true, "result": "r1", "flag": "new-charts" },
+      "words": [
+        { "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 },
+        { "by": "owner", "point": "flag_some", "yes": true, "result": "r1", "flag": "old-name", "at": 2 }
+      ],
+      "reads": { "flag_some": "unknown" },
+      "stage": "on_its_way"
+    },
+    {
+      "name": "With a flag, merged is not done",
+      "task": { "approved": true, "result": "r1", "flag": "new-charts" },
+      "words": [
+        { "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 },
+        { "by": "owner", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 2 },
+        { "by": "owner", "point": "flag_everyone", "yes": false, "result": "r1", "flag": "new-charts", "at": 2 }
+      ],
+      "reads": { "merged": "reached", "flag_some": "reached", "flag_everyone": "not_yet", "done": "not_yet" },
+      "stage": "on_its_way"
+    },
+    {
+      "name": "A dropped task reaches nothing, although its design was approved",
+      "task": { "approved": true, "result": null, "dropped": true },
+      "words": [],
+      "reads": { "design_approved": "dropped", "accepted": "dropped", "merged": "dropped" },
+      "stage": "dropped"
+    },
+    {
+      "name": "What was merged before a task was dropped stays merged",
+      "task": { "approved": true, "result": "r1", "flag": "new-charts", "dropped": true },
+      "words": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }],
+      "reads": { "accepted": "reached", "merged": "reached", "flag_everyone": "dropped", "done": "dropped" },
+      "stage": "dropped"
+    }
+  ],
+  "waiting": [
+    {
+      "name": "Without anything said, the first phase waits until the other task is merged",
+      "step": "Implement",
+      "waits": [{ "on": "migrate" }],
+      "reads": { "migrate": { "merged": "not_yet" } },
+      "says": "Implement waits until “Open older data” is merged."
+    },
+    {
+      "name": "Designing waits for nothing meanwhile",
+      "step": "designing",
+      "waits": [{ "on": "migrate" }],
+      "reads": { "migrate": { "merged": "not_yet" } },
+      "says": null
+    },
+    {
+      "name": "Everything it waits for is reached",
+      "step": "Implement",
+      "waits": [{ "on": "migrate" }],
+      "reads": { "migrate": { "merged": "reached" } },
+      "says": null
+    },
+    {
+      "name": "Two tasks, two points",
+      "step": "Implement",
+      "waits": [{ "on": "migrate" }, { "on": "install", "until": "accepted" }],
+      "reads": { "migrate": { "merged": "not_yet" }, "install": { "accepted": "not_yet" } },
+      "says": "Implement waits until “One command to install” is accepted and “Open older data” is merged."
+    },
+    {
+      "name": "Two tasks, the same point",
+      "step": "Implement",
+      "waits": [{ "on": "migrate" }, { "on": "install" }],
+      "reads": { "migrate": { "merged": "not_yet" }, "install": { "merged": "not_yet" } },
+      "says": "Implement waits until “Open older data” and “One command to install” are merged."
+    },
+    {
+      "name": "Unknown holds back and says who can end it",
+      "step": "Implement",
+      "waits": [{ "on": "migrate" }],
+      "reads": { "migrate": { "merged": "unknown" } },
+      "says": "Implement waits until “Open older data” is merged. Orchard cannot see whether “Open older data” is merged. Say so once it is true."
+    },
+    {
+      "name": "A dropped task does not free what waits for it",
+      "step": "Implement",
+      "waits": [{ "on": "migrate" }],
+      "reads": { "migrate": { "merged": "dropped" } },
+      "says": "Implement waits until “Open older data” is merged. “Open older data” was dropped, so that will not happen. Choose what Implement waits for instead."
+    },
+    {
+      "name": "Built for some, merged only when everyone has the other one",
+      "step": "Implement",
+      "waits": [
+        { "on": "engine", "until": "flag_some" },
+        { "on": "engine", "step": "merging", "until": "flag_everyone" }
+      ],
+      "reads": { "engine": { "flag_some": "reached", "flag_everyone": "not_yet" } },
+      "says": null
+    },
+    {
+      "name": "The same task, once it wants to merge",
+      "step": "merging",
+      "waits": [
+        { "on": "engine", "until": "flag_some" },
+        { "on": "engine", "step": "merging", "until": "flag_everyone" }
+      ],
+      "reads": { "engine": { "flag_some": "reached", "flag_everyone": "not_yet" } },
+      "says": "Merging waits until the flag of “Draw with the new engine” is on for everyone."
+    },
+    {
+      "name": "A wait also counts for the steps after its own",
+      "step": "Verify",
+      "waits": [{ "on": "migrate" }],
+      "reads": { "migrate": { "merged": "not_yet" } },
+      "says": "Verify waits until “Open older data” is merged."
+    }
+  ],
+  "changes": [
+    {
+      "name": "Another wait is stricter",
+      "approved": true,
+      "now": [{ "on": "migrate" }],
+      "next": [{ "on": "migrate" }, { "on": "install" }],
+      "leadMay": true
+    },
+    {
+      "name": "A later point is stricter",
+      "approved": true,
+      "now": [{ "on": "migrate" }],
+      "next": [{ "on": "migrate", "until": "done" }],
+      "leadMay": true
+    },
+    {
+      "name": "An earlier step is stricter",
+      "approved": true,
+      "now": [{ "on": "migrate" }],
+      "next": [{ "on": "migrate", "step": "designing" }],
+      "leadMay": true
+    },
+    {
+      "name": "An earlier point is looser",
+      "approved": true,
+      "now": [{ "on": "migrate" }],
+      "next": [{ "on": "migrate", "until": "accepted" }],
+      "leadMay": false
+    },
+    {
+      "name": "A later step is looser",
+      "approved": true,
+      "now": [{ "on": "migrate" }],
+      "next": [{ "on": "migrate", "step": "phase", "phase": "Verify" }],
+      "leadMay": false
+    },
+    {
+      "name": "Stricter in one place does not pay for looser in another",
+      "approved": true,
+      "now": [{ "on": "migrate" }, { "on": "install" }],
+      "next": [{ "on": "migrate", "until": "done" }, { "on": "install", "until": "accepted" }],
+      "leadMay": false
+    },
+    {
+      "name": "The Lead's own stricter wait needs the owner to go again",
+      "approved": true,
+      "now": [{ "on": "migrate" }, { "on": "install" }],
+      "next": [{ "on": "migrate" }],
+      "leadMay": false
+    },
+    {
+      "name": "Before the owner approved the plan, the Lead may still rewrite its own",
+      "approved": false,
+      "now": [{ "on": "migrate" }],
+      "next": [],
+      "leadMay": true
+    },
+    {
+      "name": "But not what the owner set",
+      "approved": false,
+      "now": [{ "on": "migrate", "byOwner": true }],
+      "next": [],
+      "leadMay": false
+    },
+    {
+      "name": "Taking the flag away lets a task be done earlier",
+      "approved": true,
+      "flag": ["new-charts", null],
+      "now": [],
+      "next": [],
+      "leadMay": false
+    },
+    {
+      "name": "A flag that was not named before makes it later",
+      "approved": true,
+      "flag": [null, "new-charts"],
+      "now": [],
+      "next": [],
+      "leadMay": true
+    }
+  ],
+  "circles": [
+    {
+      "name": "Each builds after the other is merged",
+      "waits": { "update": [{ "on": "migrate" }], "migrate": [{ "on": "update" }] },
+      "circle": true
+    },
+    {
+      "name": "Each builds after the design of the other",
+      "waits": {
+        "update": [{ "on": "migrate", "until": "design_approved" }],
+        "migrate": [{ "on": "update", "until": "design_approved" }]
+      },
+      "circle": false
+    },
+    {
+      "name": "One merges after the other, which builds on its accepted result",
+      "waits": {
+        "update": [{ "on": "migrate", "until": "accepted" }],
+        "migrate": [{ "on": "update", "step": "merging" }]
+      },
+      "circle": false
+    },
+    {
+      "name": "Three tasks, and only the last wait closes it",
+      "waits": {
+        "update": [{ "on": "migrate" }],
+        "migrate": [{ "on": "install", "until": "accepted" }],
+        "install": [{ "on": "update", "step": "phase", "phase": "Review", "until": "design_approved" }]
+      },
+      "circle": false
+    },
+    {
+      "name": "The same three, with a later point",
+      "waits": {
+        "update": [{ "on": "migrate" }],
+        "migrate": [{ "on": "install", "until": "accepted" }],
+        "install": [{ "on": "update", "step": "phase", "phase": "Review", "until": "accepted" }]
+      },
+      "circle": true
+    }
+  ],
+  "running": [
+    { "name": "Nothing holds it back", "worker": "never", "held": false, "status": "ready", "wentAhead": false },
+    { "name": "It has not started", "worker": "never", "held": true, "status": "waits", "wentAhead": false },
+    { "name": "A worker is never stopped by a wait", "worker": "active", "held": true, "status": "working", "wentAhead": true },
+    { "name": "Its result can still be looked at", "worker": "ended", "result": "proposed", "held": true, "status": "result", "wentAhead": true },
+    { "name": "Going on is a start too", "worker": "ended", "held": true, "status": "waits", "wentAhead": true },
+    { "name": "What was accepted stays accepted", "worker": "ended", "result": "accepted", "held": true, "status": "done", "wentAhead": false }
+  ]
+}

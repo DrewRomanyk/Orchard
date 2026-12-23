@@ -1,0 +1,20 @@
+{
+  "standing": [
+    { "name": "Nothing in it yet", "tasks": [], "standing": "empty" },
+    { "name": "One task is still open", "tasks": [{ "accepted": 1 }, {}], "standing": "under_way" },
+    { "name": "Its last task was accepted", "tasks": [{ "accepted": 1 }, { "accepted": 2 }], "standing": "asks" },
+    { "name": "Its last open task was dropped", "tasks": [{ "accepted": 1 }, { "dropped": 2 }], "standing": "asks" },
+    { "name": "Everything was dropped, so there is nothing to compare", "tasks": [{ "dropped": 1 }], "standing": "empty" },
+    { "name": "Only the owner completes it", "tasks": [{ "accepted": 1 }], "completed": true, "standing": "completed" },
+    { "name": "It stays completed when a result is taken back", "tasks": [{ "accepted": 1 }, {}], "completed": true, "standing": "completed" },
+    { "name": "Opened again, it does not ask the same question again", "tasks": [{ "accepted": 1 }], "openedAgain": 2, "standing": "open_again" },
+    { "name": "New work was accepted since, so it asks again", "tasks": [{ "accepted": 1 }, { "accepted": 3 }], "openedAgain": 2, "standing": "asks" }
+  ],
+  "completing": [
+    { "name": "Everything is accepted", "open": [], "named": [], "answer": "completes" },
+    { "name": "An open task was named", "open": ["t1"], "named": ["t1"], "answer": "completes" },
+    { "name": "An open task was not named", "open": ["t1", "t2"], "named": ["t1"], "answer": "outdated" },
+    { "name": "A task was accepted since the owner looked", "open": [], "named": ["t1"], "answer": "outdated" },
+    { "name": "It is complete already", "completed": true, "open": [], "named": [], "answer": "already" }
+  ]
+}

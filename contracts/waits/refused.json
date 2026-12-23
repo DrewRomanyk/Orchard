@@ -1,0 +1,22 @@
+[
+  { "why": "A plan always says whether there is a flag", "change": { "flag": "" } },
+  { "why": "Nobody sets a point through this list", "change": { "reached": ["merged"] } },
+  { "why": "The Lead cannot say that the owner agreed", "change": { "approved": true } },
+  { "why": "A task waits for a point of another task and not for the task", "change": { "waits": ["migrate"] } },
+  { "why": "Every wait has a reason", "change": { "waits": [{ "on": "migrate" }] } },
+  { "why": "Blanks are no reason", "change": { "waits": [{ "on": "migrate", "why": " " }] } },
+  { "why": "Only the listed points exist", "change": { "waits": [{ "on": "migrate", "until": "started", "why": "w" }] } },
+  { "why": "Only the listed steps exist", "change": { "waits": [{ "on": "migrate", "step": "accepting", "why": "w" }] } },
+  { "why": "A phase has a name", "change": { "waits": [{ "on": "migrate", "step": "phase", "why": "w" }] } },
+  { "why": "Only a phase has a name", "change": { "waits": [{ "on": "migrate", "step": "merging", "phase": "Verify", "why": "w" }] } },
+  { "why": "A name alone does not say that a phase waits", "change": { "waits": [{ "on": "migrate", "phase": "Verify", "why": "w" }] } },
+  { "why": "The version is a number", "change": { "version": "1" } },
+  { "why": "The version is not below 0", "change": { "version": -1 } },
+  { "why": "A flag has a name", "change": { "flag": 1 } },
+  { "why": "An address is no task", "change": { "taskId": "https://example.org/t1" } },
+  { "why": "An address is no other task", "change": { "waits": [{ "on": "https://example.org/t1", "why": "w" }] } },
+  { "why": "A wait names the other task", "change": { "waits": [{ "why": "w" }] } },
+  { "why": "The Lead cannot say that the owner set a wait", "change": { "waits": [{ "on": "migrate", "why": "w", "byOwner": true }] } },
+  { "why": "The name of a phase is not blank", "change": { "waits": [{ "on": "migrate", "step": "phase", "phase": " ", "why": "w" }] } },
+  { "why": "The same wait is listed once", "change": { "waits": [{ "on": "migrate", "why": "w" }, { "on": "migrate", "why": "w" }] } }
+]

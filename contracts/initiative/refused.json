@@ -1,0 +1,19 @@
+[
+  { "file": "plan.json", "why": "An initiative has a goal", "change": { "goal": " " } },
+  { "file": "plan.json", "why": "Somebody can see that it is reached", "change": { "reachedWhen": "" } },
+  { "file": "plan.json", "why": "The date is a day", "change": { "wantedBy": "end of January" } },
+  { "file": "plan.json", "why": "The Lead cannot complete it", "change": { "completed": true } },
+  { "file": "plan.json", "why": "The project comes from the Lead's run", "change": { "projectId": "tide" } },
+  { "file": "comparison.json", "why": "The Lead cannot complete it", "change": { "complete": true } },
+  { "file": "comparison.json", "why": "It names the results that it compared", "change": { "results": [] } },
+  { "file": "comparison.json", "why": "A goal that is not reached misses something", "change": { "reached": "no", "missing": [] } },
+  { "file": "comparison.json", "why": "It says something", "change": { "says": "" } },
+  { "file": "plan.json", "why": "An initiative has a name", "change": { "name": " " } },
+  { "file": "comparison.json", "why": "An address is no initiative", "change": { "initiativeId": "https://example.org/i1" } },
+  { "file": "comparison.json", "why": "The version starts at 1", "change": { "version": 0 } },
+  { "file": "comparison.json", "why": "The answer is one of three", "change": { "reached": "almost" } },
+  { "file": "comparison.json", "why": "A result is named by its ID", "change": { "results": ["the table"] } },
+  { "file": "comparison.json", "why": "A result is named once", "change": { "results": ["r12", "r12"] } },
+  { "file": "comparison.json", "why": "What is missing is said", "change": { "missing": [" "] } },
+  { "file": "comparison.json", "why": "What is missing is said once", "change": { "missing": ["Paper", "Paper"] } }
+]
