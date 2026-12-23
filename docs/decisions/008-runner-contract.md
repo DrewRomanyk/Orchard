@@ -163,9 +163,9 @@ The owner wants T3 Code to run the agents soon. So the Lead moved a run through 
 | a | The bridge, the manifest and its loader, with the fake as the first plugin. **Done.** | |
 | b | The store has a table for runs of a plugin: identity, plugin, "`go` was recorded" and the last confirmed line. A run without a row is one of the built-in runner, so no old row changes. **Done.** | |
 | c | The Host ends, stops and repairs such a run through the contract. Nobody accepts `detached` yet, so such a run keeps its place until f. **Done.** | |
-| d | The Host loads plugins and offers their accounts, which the owner confirms. It makes each plugin's folder for good, and the owner can start its sign-in from the page. Nothing of a plugin runs before the owner [agreed to it](#what-the-owner-agrees-to). It still starts no run. **Done in the Host,** and the page comes next. | a |
-| e | The Host starts such a run and follows it, with the time limit of a built-in one. A product may wait for good for something that the agent left running, and the owner sees what it waits for. First whole run, with the fake. | c, d |
-| f | The owner accepts `detached` once, on the Accounts page | |
+| d | The Host loads plugins and offers their accounts, which the owner confirms. It makes each plugin's folder for good, and the owner can start its sign-in from the page. Nothing of a plugin runs before the owner [agreed to it](#what-the-owner-agrees-to). **Done in the Host,** and the page comes next. | a |
+| e | The Host starts such a run and follows it. Like a built-in one it has no time limit, and the owner stops it. What the product waits for stands in the log, with the place to settle it. A whole run goes through [a plugin that starts the stand-in](../../journeys/run-through-a-plugin.rs). **Done in the Host,** and the page comes next. | c, d |
+| f | The owner accepts `detached` once for an account, with its date, and can [take it back](#settled-for-now). It frees the place only after the last lines are in. **Done in the Host,** and the page comes next. | c |
 | g | [The plugin for T3 Code](../../runners/t3-code/README.md). **Written,** tried with a stand-in agent only. | a |
 
 #### What the owner agrees to
@@ -181,6 +181,14 @@ If one of these is different, nothing runs, and the page says what changed. An u
 This does not cover somebody with the owner's rights who changes a file between the look and the start. It also does not cover what lies outside the folder, such as a new version of Node.
 
 For an account Orchard keeps all that the plugin said about it. If something else is said later under the same ID, nothing starts with it until the owner confirms it again. The versions of the product and its tool do not count, because they change often and mean nothing here.
+
+#### When a start or a look goes wrong
+
+- **`prepare` without an answer** is asked up to three times, because twice is fine. Then the run ends, and nothing was started.
+- **`go` is asked once.** Without a clear answer Orchard looks whether the agent runs. A sign of it is that the plugin sees it work, or its first call to Orchard. After two minutes without any, the run ends and is closed through `stop`.
+- **A plugin that cannot see the agent** ends nothing. After three looks in a row the log says so, and what the agent hands in still counts.
+- **A plugin that changed under a running agent** waits for the owner's yes. Until then nobody sees or stops that agent, and the page says so.
+- **When Orchard closes,** each run gets one `stop` of at most ten seconds. The next Host asks again until the answer is certain.
 
 #### Two ways for a while
 

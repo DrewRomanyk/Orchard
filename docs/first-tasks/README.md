@@ -39,6 +39,7 @@ Give Orchard's own project these checks.
 | `killed-host` | The same, and `ps` |
 | `held-checks` | The same, and `ps` |
 | `plugin-runs` | The same |
+| `run-through-a-plugin` | The same |
 | `project-settings` | The same |
 | `right-repository` | The same |
 | `build-on-others` | The same |
