@@ -221,6 +221,10 @@ fn a_call_that_is_over_leaves_no_program_behind() {
     let leaves = format!("sleep 300 & echo $! > id; {NOTHING}");
     assert_eq!(shell.stop(&leaves), Ok(Answer::Stop(Left::Nothing)));
     shell.is_gone();
+
+    // Nor does it hold up the answer by talking on and on.
+    let talks = format!("yes >&2 & {NOTHING}");
+    assert_eq!(shell.stop(&talks), Ok(Answer::Stop(Left::Nothing)));
 }
 
 #[test]
