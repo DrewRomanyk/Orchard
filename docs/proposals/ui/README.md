@@ -1,40 +1,53 @@
-# Proposal · The page, fifth mock
+# Proposal · The page, sixth mock
 
-For Drew to try. Nothing here is built, and nobody has reviewed this version yet. Open [mock.html](mock.html) in a browser. The fourth mock is at `b28ed5a`. This one answers the comments on it and keeps the rest.
+For Drew to try. Nothing here is built, and nobody has reviewed this version yet. Open [mock.html](mock.html) in a browser. The fifth mock is at `9b6226e`. This one answers the comments on it and keeps the rest.
 
 | Drew said on 2026-12-22 | In the mock |
 |---|---|
-| Completing an initiative, perhaps with a button | When the last task is accepted, the Lead asks under Needs you. It shows the goal, what was delivered and what is open, with Complete and Add work. Accept "Print a month on one page" in Tide to see it. It leaves the sidebar only after Complete, and its page can open it again. |
-| Interrupted workers keep their place | "5 of 5 places taken" on the project lists who holds one. "Shorter lines in the log" was left since yesterday, so it asks under Needs you: go on, or free its place. |
-| More icons and any color for projects | One picker in the project's settings and wherever a project is made. It has icons, a search, any emoji, the initials, eight colors and a free one. What stands on the color turns black or white, and the picker says when a color is hard to see. |
-| A clear way to make a project | "New project" in the sidebar and in search. It asks for a folder or address, a name with its icon, and a Lead. It shows what it found. Choose from the list to see a folder without Git, one with unsaved changes and one that is already a project. |
-| A plain way to make a task | "New task" in the sidebar, on a project and an initiative, in their menus, in search, and with Option N. The Lead writes the design, or Drew does. Telling the Lead leads to the same. Nothing starts before Drew approves. |
-| Turn a thread into a task in a new project | The project list ends with "New project". The same fields open in place, and the message stays. |
-| What a task waits for | One step waits for one point of another task, as in [issue 12](https://github.com/DrewRomanyk/Orchard/issues/12). "Update now, or at a set time" is being designed while its build waits. "Faster charts" goes on while a flag is on for 10%. Waiting longer counts at once. Starting earlier asks first. |
-| Questions that a tool asks by itself | "Run checks in a Linux sandbox" has one in its thread. The Lead answered and says from what. Drew can correct it. "Name the lines in a chart" also asks for permission, and that goes to Drew. |
+| "The new task is really just a prompt", and the Lead asks and proposes a plan | New task has one field and the project. Links below it fill in a small and a large example. The Lead asks only what it must, with proposed answers. Then it shows the tasks, their steps, what waits for what and why, and what changes for tasks that exist, before and after. Accept it, ask for a change in words, or drop it. |
+| Where a task goes, and what it waits for, is up to the Lead | There are no fields for it. New task on an initiative or a task passes that place on as a hint, which can be removed. The small example shows the Lead deciding otherwise. |
+| Accept a plan before a task exists | A proposal is dashed, says "nothing exists yet" and counts as no task. For a small task, plan and design are shown in full and one tap accepts both. For a large one, each design comes later. |
+| The same for a clean-up of many tasks | "Refactor the chart tasks" in Tide adds, changes, splits, moves and drops. Each row says what happens and whether a worker stops. A link below the list changes a task meanwhile, and the page asks again. |
+| Needs you should say first where something belongs | A table: Where, Task, What you decide, Waiting since. It has filters for project and kind. In a narrow space the rows stack. |
+| All work should show the project | It is grouped by project, then initiative. Grouped by state, each row names its project. |
+| The theme seems to do nothing | It colors the whole page now. A small sample stands beside each name. |
+| "Tools and settings of agents" is unclear | "Your own tools", with "Use mine" and "Leave mine out", and one sentence for each. |
+
+## Decided, and now in the mock
+
+- **Nothing exists before the owner accepts a plan.** The prompt is kept. If the Lead is at its limit, the page says when it goes on.
+- **Only the owner drops a task.** One tap may accept a whole list. Designs, threads and edits are kept, and a dropped task can come back.
+- **What was shown is what is accepted.** If a task in the list changed since, nothing happens until the owner looks again.
+- **An initiative with open tasks can be completed only after a warning.** It names each open task and what stays. Confirming drops them and stops their workers. An initiative asks by itself only once everything is merged and on for everyone.
+- **An interrupted worker asks after 30 minutes**, or sooner if another task needs its place.
+- **Merging is a step that can wait.** "Remove the old charts" can build now and merge once everyone has the new charts. A wait holds back a later step, never a worker that runs.
+- **A yes to a permission counts once**, for exactly the command shown. A changed command asks again.
 
 ## Decide before building
 
+- **How small is small?** One tap may accept plan and design together. Somebody has to say when the Lead may offer that. The mock does it for one task that changes no other.
+- **What makes a proposal old?** The mock compares the state and initiative of each task in the list. A changed design, a new wait or new code could matter too. The Lead may have to read again and write a new version.
+- **Part of a list.** The mock accepts all or nothing. Leaving out one row needs a change in words, because the other rows may depend on it.
+- **A dropped task that others wait for.** The mock says so on the waiting task, and the owner chooses what it waits for instead. The Lead could propose that.
+- **Asking at once when all places are taken.** An interrupted worker then asks right away, because another task needs its place. That may feel too quick.
+- **A dropped task whose code is merged.** Its code stays, and so does its flag at 10%. Somebody has to finish or remove it.
+- **A design that the owner writes.** New task no longer has a form for it. The owner can paste a design as the prompt, and the Lead has to keep its words.
 - **A terminal belongs to one run, not to a task.** A task can have runs on several machines, so the terminal names its machine and lets you switch. When the run's machine is gone, the terminal is gone too.
 - **A terminal lets the owner change the worker's copy.** What the owner did there has to show up as theirs in the changes.
 - **Handing over a thread passes on its text, not its permissions.** The Lead treats it as something to read.
 - **What the runner cannot tell stays unknown.** Not every tool reports its context, agents or commands, or lets a worker be interrupted.
 - **A command from a limit source runs as the owner.** Somebody has to vouch for the source. The mock shows the full command and asks each time. It never remembers a yes.
-- **Decided on 2026-12-22, and different from the mock:** an initiative cannot be completed while something is open. A warning names each open task, and confirming it cancels them and stops their workers.
-- **Decided, and different from the mock:** an interrupted worker asks after 30 minutes, or sooner if another task needs its place.
 - **A folder without Git gets a repository only when the owner ticks a box.** Orchard then saves all files as the first version, so it must leave out secrets and very large files.
 - **A corrected answer can come late.** The worker may have used the first one already. The mock says that the worker changes that work. Somebody has to check that it did.
-- **Decided:** a yes to a permission counts once, for exactly the command shown. A changed command asks again.
-- **Merging cannot wait on its own yet.** The Lead may want to build now and merge once a flag is on for everyone. The mock can say that only in words.
 
 ## What the present contracts lack
 
 | The mock shows | Issue |
 |---|---|
-| A Lead that plans and starts workers, a conversation with it, and a tool's own questions that it answers | [8](https://github.com/DrewRomanyk/Orchard/issues/8) |
-| Initiatives that the owner completes and opens again, and steps that wait for a point of another task | [12](https://github.com/DrewRomanyk/Orchard/issues/12) |
+| A Lead that takes a prompt, asks, proposes a plan and starts workers, a conversation with it, and a tool's own questions that it answers | [8](https://github.com/DrewRomanyk/Orchard/issues/8) |
+| A proposal with versions that changes many tasks at once and is refused when it is old. Dropped tasks that can come back, split tasks, initiatives that the owner completes and opens again, and steps, also merging, that wait for a point of another task | [12](https://github.com/DrewRomanyk/Orchard/issues/12) |
 | Links with stages, stacks of pull requests, and flags that turn on step by step | [13](https://github.com/DrewRomanyk/Orchard/issues/13) |
-| A design in fields, what changed in it, and one that the owner writes | [10](https://github.com/DrewRomanyk/Orchard/issues/10) |
+| A design in fields, what changed in it, and one yes for a plan and its design | [10](https://github.com/DrewRomanyk/Orchard/issues/10) |
 | A worker that goes on while its question waits, takes a new design or a corrected answer, and asks for permission | [5](https://github.com/DrewRomanyk/Orchard/issues/5), [6](https://github.com/DrewRomanyk/Orchard/issues/6) |
 | Limits of any kind, and an action to change one | [16](https://github.com/DrewRomanyk/Orchard/issues/16) |
 | Settings, the order of the sidebar, and the icon and color of a project | [28](https://github.com/DrewRomanyk/Orchard/issues/28) |
@@ -46,4 +59,4 @@ Adding a project from the page, with what Orchard finds in the folder, has no is
 
 ## Limits of the mock
 
-Nobody answers in it, the terminal knows three commands, and changes are the same for every task. No page opens and no command runs. It reads no folder: five made-up ones stand for all cases, and any other counts as missing. For a new task it cannot write the design, and says so. Dragging was tried with a mouse in Chrome only. The map has not been tried with dozens of tasks. The font comes with a Mac, so Linux would show another one.
+Nobody answers in it. The Lead has a small plan, a large one, one from a thread and one clean-up, all prepared. For any other prompt it shows a stand-in and says so. After "Ask for a change" it shows the same plan as the next version. The terminal knows three commands, and changes are the same for every task. No page opens and no command runs. It reads no folder: five made-up ones stand for all cases, and any other counts as missing. It was tried in Chrome only. The map has not been tried with dozens of tasks. The font comes with a Mac, so Linux would show another one.
