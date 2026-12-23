@@ -11,7 +11,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, ValidationError
 
 sys.dont_write_bytecode = True
 import bundle_rules  # noqa: E402
@@ -38,6 +38,7 @@ SIZED = {
 
 # Each broken runner in contracts/runner/fake, and the case that has to notice.
 SAME_PROFILE = "who_signs_in_who_pays_and_where_it_goes_are_looked_at_again_at_the_start"
+GOES_ON = "a_product_that_goes_on_by_itself_is_still_one_run_and_one_agent"
 CAUGHT = {
     "Accepts": "what_it_cannot_promise_is_refused_before_the_start",
     "Eager": "one_run_is_prepared_for_one_thing_and_starts_nothing",
@@ -69,12 +70,27 @@ CAUGHT = {
     "Answers_whatever_is_open": "an_answer_belongs_to_the_question_that_was_shown_and_counts_once",
     "Just_says_it": "a_hint_answers_no_question",
     "Hangs": "each_end_says_how",
+    "Never_says_that_it_goes_on": GOES_ON,
+    "Goes_on_in_silence": GOES_ON,
+    "Helps_it_go_on": GOES_ON,
+    "Over_but_open": "what_is_over_never_goes_on",
+    "Thinks_it_was_stopped": "a_stop_ends_what_went_on_while_nobody_could_reach_it",
+    "Keeps_its_notes_in_its_head": "one_run_starts_once_whatever_is_repeated",
+    "Says_more_than_its_answer": "each_end_says_how",
+    "Fails_after_its_answer": "each_end_says_how",
 }
 # One mistake, and each order in which it does harm.
-OVERLAPS = [
-    "a_slow_prepare_replaces_no_newer_one", "a_slow_go_starts_no_second_agent",
-    "a_slow_stop_forgets_nothing_that_a_newer_one_found",
-]
+IN_EACH_ORDER = {
+    "Lets_calls_overlap": [
+        "a_slow_prepare_replaces_no_newer_one", "a_slow_go_starts_no_second_agent",
+        "a_slow_stop_forgets_nothing_that_a_newer_one_found",
+    ],
+    "Takes_its_notes_for_the_product": [
+        "a_stop_that_never_arrived_makes_nothing_over",
+        "a_stop_that_never_arrived_does_not_hold_back_a_late_start",
+        "a_death_on_the_way_to_over_makes_nothing_over",
+    ],
+}
 
 
 def load(contract, filename):
@@ -326,6 +342,14 @@ class ContractTests(unittest.TestCase):
             "extension.json": (extension, load("extension", "example/extension.json")),
             "report": (report, load("extension", "example/report.json")),
         })
+
+    def test_runner_plugins(self):
+        plugin, example = validator("runner", "plugin.schema.json"), load("runner", "fake/runner.json")
+        plugin.validate(example)
+        self.assert_strict(plugin, example, optional=())
+        for case in load("runner", "refused-plugins.json"):
+            with self.subTest(why=case["why"]), self.assertRaises((Contradiction, ValidationError)):
+                plugin.validate(read(json.dumps({**example, **case["change"]}).encode()))
 
     def test_the_example_bundle_fits(self):
         """How its files fit each other is checked by the program, in crates/packs."""
@@ -589,7 +613,7 @@ class ContractTests(unittest.TestCase):
         """Without this, a case that can never fail would look like a proof."""
         runner_cases.load(FAKE)
         broken = set(importlib.import_module("broken").BROKEN)
-        pairs = [*CAUGHT.items(), *(("Lets_calls_overlap", case) for case in OVERLAPS)]
+        pairs = [*CAUGHT.items(), *((name, case) for name, cases in IN_EACH_ORDER.items() for case in cases)]
         self.assertEqual({name for name, _ in pairs}, broken, "each needs a case")
         for (_, name), case, result in self.play([(["broken.py", n], c) for n, c in pairs]):
             with self.subTest(broken=name, case=case):

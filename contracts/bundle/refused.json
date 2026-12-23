@@ -22,8 +22,8 @@
     "says": "extensions/another/extension.json is missing." },
   { "why": "a pack that is not named after the bundle", "file": "bundle.json", "rule": true, "change": { "name": "other-tools" },
     "says": "packs/example-tools-incidents/pack.json must be named 'other-tools' or start with 'other-tools-'." },
-  { "why": "a runner, for which there is no manifest yet", "file": "bundle.json", "rule": true, "change": { "runners": ["night-shift"] },
-    "says": "bundle.json lists a runner, and this Orchard cannot attach runners yet." },
+  { "why": "a runner that is not there", "file": "bundle.json", "rule": true, "change": { "runners": ["night-shift"] },
+    "says": "runners/night-shift/runner.json is missing." },
 
   { "why": "two stages that differ only in capitals", "file": "kind", "rule": true, "change": { "stages": ["Open", "open"] } },
   { "why": "two options that differ only in capitals", "file": "kind", "rule": true, "change": { "card": [], "fields": [

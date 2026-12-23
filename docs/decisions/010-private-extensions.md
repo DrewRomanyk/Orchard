@@ -53,7 +53,7 @@ A workflow in a pack already has phases, skills and a design of its own, and a p
 
 ### 5. Runners
 
-The bundle only lists them. What a runner has to do is in the [runner contract](../../contracts/runner/README.md). Its manifest and its own consent come from there, as [decision 008](008-runner-contract.md#3-how-a-plugin-is-attached) says.
+The bundle only lists them. Orchard reads their manifest and says that they come later. What a runner has to do is in the [runner contract](../../contracts/runner/README.md). Its manifest and its own consent come from there, as [decision 008](008-runner-contract.md#3-how-a-plugin-is-attached) says.
 
 ### 6. What a bundle can never do
 

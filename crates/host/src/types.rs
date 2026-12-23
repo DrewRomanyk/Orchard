@@ -83,7 +83,7 @@ words! {
     /// - `continue`: an answer, a note or a new design waits for the next worker.
     /// - `result`: a result waits for the owner.
     enum PhaseStatus { Blocked, Ready, Working, Asks, Stopped, Continue, Result, Done, }
-    enum PartKind { Extension, Kind, Connector, }
+    enum PartKind { Extension, Kind, Connector, Runner, }
     enum LeadStatus { Idle, Working, Stopped, }
     enum Ending { Finished, Asked, Stopped, Failed, Lost, }
     enum CheckState { Waiting, Running, Pass, Fail, Cancelled, Skipped, Unknown, }

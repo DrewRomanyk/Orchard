@@ -94,16 +94,16 @@ impl Extension {
 
     /// The command with the extension's own files in full. Checked again before every run.
     pub(crate) fn program(&self) -> Result<Vec<OsString>, Invalid> {
-        program(&self.folder, &self.command)
+        command(&self.folder, &self.command)
     }
 }
 
-pub(crate) fn program(folder: &Folder, command: &[String]) -> Result<Vec<OsString>, Invalid> {
+pub(crate) fn command(folder: &Folder, parts: &[String]) -> Result<Vec<OsString>, Invalid> {
     let part = |part: &String| match part.strip_prefix("./") {
         Some(inside) => folder.file(inside).map(Into::into),
         None => Ok(part.into()),
     };
-    command.iter().map(part).collect()
+    parts.iter().map(part).collect()
 }
 
 impl Request {
@@ -155,10 +155,15 @@ pub(crate) fn check_command(command: &[String]) -> Checked {
     for (at, part) in command.iter().enumerate() {
         check_line("a part of command", part, 200)?;
         let path = part.contains(['/', '\\']);
+        let inside = part.strip_prefix("./").unwrap_or_default();
+        let plain = |step: &str| !matches!(step, "" | "." | "..") && !step.contains('\\');
         // Only where it stands, because somebody may have put a secret there.
-        ensure(!path || part.starts_with("./"), || {
+        ensure(!path || inside.split('/').all(plain), || {
             let at = at + 1;
-            format!("part {at} of command is a path. Only files in this folder, written ./name")
+            format!(
+                "part {at} of command is a path. Only files that stay inside this folder, written \
+                 ./name"
+            )
         })?;
     }
     Ok(())

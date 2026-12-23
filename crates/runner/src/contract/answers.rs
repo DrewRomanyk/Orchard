@@ -93,6 +93,8 @@ pub struct Can {
     pub effort: Ability,
     pub sees_sent: Ability,
     pub confirm_stop: Ability,
+    /// Its product may go on with a run that is not over. The owner sees this before the first run.
+    pub goes_on: Ability,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

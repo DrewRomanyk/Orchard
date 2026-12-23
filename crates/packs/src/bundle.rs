@@ -1,4 +1,4 @@
-//! Reads a private folder that brings packs, extensions, kinds and connectors. It fits as a whole
+//! Reads a private folder that brings packs, extensions, kinds, connectors and runners. It fits as a whole
 //! or not at all, because a workflow without its connector would look as if it worked.
 
 use std::path::{Path, PathBuf};
@@ -7,9 +7,9 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::{
-    Checked, Extension, FORMAT, Invalid, Loaded, Pack, check_format, check_line, check_list,
-    check_name, check_version, ensure,
-    extension::{check_command, check_kind, program},
+    Checked, Extension, FORMAT, Invalid, Loaded, Pack, RunnerPlugin, check_format, check_line,
+    check_list, check_name, check_version, ensure,
+    extension::{check_command, check_kind, command},
     files::{Folder, MISSING},
     not_null, object,
 };
@@ -58,6 +58,7 @@ pub enum Part {
     Extension,
     Kind,
     Connector,
+    Runner,
 }
 
 #[derive(Deserialize)]
@@ -255,9 +256,19 @@ fn read_bundle(folder: &Folder) -> Result<Bundle, String> {
     for name in &file.connectors {
         later.push(read_connector(folder, &file, name, &mut claimed)?);
     }
-    ensure(file.runners.is_empty(), || {
-        format!("{MANIFEST} lists a runner, and this Orchard cannot attach runners yet.")
-    })?;
+    for name in &file.runners {
+        let at = format!("runners/{name}");
+        let path = format!("{at}/runner.json");
+        look_at_format(folder, &path)?;
+        let runner = folder.inside(&at).and_then(RunnerPlugin::read);
+        let runner = runner.map_err(|error| sentence(folder, &error))?;
+        same_as_folder(&path, &runner.name, name)?;
+        later.push(Later {
+            part: Part::Runner,
+            name: runner.name,
+            description: runner.description,
+        });
+    }
     Ok(Bundle {
         folder: folder.path().into(),
         name: file.name,
@@ -320,7 +331,7 @@ fn read_connector(
         }
     }
     let inside = folder.inside(&at);
-    let found = inside.and_then(|inside| program(&inside, &file.command));
+    let found = inside.and_then(|inside| command(&inside, &file.command));
     found.map_err(|error| sentence(folder, &error))?;
     Ok(Later {
         part: Part::Connector,

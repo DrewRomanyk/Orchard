@@ -1,9 +1,9 @@
 //! Reads packs and extensions from folders the caller names, and runs an extension.
 //!
 //! A pack only distributes text. An extension is a program with no authority: it reports, and
-//! the Host decides what a report means. The formats are in `contracts/pack` and
-//! `contracts/extension`. A bundle, in `contracts/bundle`, brings such parts from a private
-//! folder. Only its packs are used so far.
+//! the Host decides what a report means. A runner's folder only says how to start its program.
+//! The formats are in `contracts/pack`, `contracts/extension` and `contracts/runner`. A bundle, in
+//! `contracts/bundle`, brings such parts from a private folder. Only its packs are used so far.
 
 mod bundle;
 mod extension;
@@ -12,11 +12,13 @@ mod group;
 mod open;
 mod pack;
 mod run;
+mod runner;
 
 pub use bundle::{Bundle, Later, Part, load_bundle, load_bundles};
 pub use extension::{Extension, Item, Request, load_extensions};
 pub use pack::{Pack, Phase, Skill, Snapshot, Workflow, load_packs};
 pub use run::{CHECK_CHANGED, Job, Observation, Problem, Report, Why};
+pub use runner::{RunnerPlugin, load_runners};
 
 use std::{
     collections::BTreeSet,
@@ -99,6 +101,18 @@ fn object<T: DeserializeOwned>(text: &str) -> Result<T, String> {
         return Err("must be one JSON object".into());
     }
     serde_json::from_str(text).map_err(|error| error.to_string())
+}
+
+/// Looks at the format first. Otherwise a newer file would be called broken instead of newer.
+fn object_of_this_format<T: DeserializeOwned>(text: &str) -> Result<T, String> {
+    #[derive(Deserialize)]
+    struct Newer {
+        format: u32,
+    }
+    if let Ok(file) = object::<Newer>(text) {
+        check_format(file.format)?;
+    }
+    object(text)
 }
 
 /// An optional field is left out or has a value. serde would also take an explicit null.

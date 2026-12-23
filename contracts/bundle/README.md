@@ -9,7 +9,7 @@ example/
   extensions/runbook-check/                   an extension: a program that reports
   kinds/incident.json                         a kind of artifact, as a description
   connectors/incident-desk/                   a connector: a program that reads links
-  runners/                                    later, see the runner contract
+  runners/                                    a runner, such as the fake of its contract. Not in the example.
 ```
 
 **[bundle.json](bundle.schema.json)** has `format` (1), `name`, `version`, `description`, and up to five lists: `packs`, `extensions`, `kinds`, `connectors`, `runners`. A list that is left out is empty. Only what is listed is loaded, so the folder can also hold a README, tests or anything else.
@@ -20,7 +20,7 @@ example/
 | Extension | [Extension](../extension/README.md), unchanged | Yes |
 | Kind | [Below](#a-kind) | No |
 | Connector | [Below](#a-connector) | Yes |
-| Runner | [Runner](../runner/README.md). Its manifest is not written yet, so a bundle that lists one is refused. | Yes |
+| Runner | [Runner](../runner/README.md). Its manifest is `runner.json`. The Host cannot start one yet. | Yes |
 
 **Names.** The bundle's name has at least two words, such as `example-tools`. Orchard's own packs have one word. So a newer Orchard can never take a name that a bundle uses. A pack in the bundle is named like the bundle or starts with its name and a hyphen. A kind is written with its bundle, `example-tools/incident`. A skill cannot be called like one of Orchard's own, such as `work-on-orchard`. Names on the disk count with their capitals, also on a Mac, because the same bundle has to fit on Linux.
 

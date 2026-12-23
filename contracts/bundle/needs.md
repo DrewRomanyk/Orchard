@@ -47,7 +47,7 @@ The formats are in the [contract](README.md) and the reasons in [decision 010](.
 | 17 | Skills with scripts or templates beside the text | Not covered. An agent gets only the text. | | |
 | 18 | Give agents our own tools while they work, such as an MCP server | Not covered by a bundle. It depends on the runner and your own setup of the agent tool. | | |
 | 19 | Check every change by a rule of our own | A check command in the project's settings works today. An extension in a bundle later. | | |
-| 20 | Start agents in our own service, with our own accounts or gateway | Runner. See its [contract](../runner/README.md). It cannot be attached yet. | | |
+| 20 | Start agents in our own service, with our own accounts or gateway | Runner. See its [contract](../runner/README.md). A bundle can list one, but Orchard cannot start it yet. | | |
 | 21 | Run everything on Linux | Being built, for all of Orchard | | |
 | 22 | Use one bundle in a whole team | Each person attaches a copy and allows it on their own computer | | |
 | 23 | Enforce a stricter rule for a whole team, such as "never this account" | Not covered. A bundle can set no rule at all. | | |

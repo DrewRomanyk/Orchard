@@ -6,8 +6,8 @@
   "required": ["format", "name", "version", "description", "command", "observes", "reports", "timeLimitSeconds"],
   "properties": {
     "format": { "const": 1 },
-    "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
-    "version": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,4})(\\.(0|[1-9][0-9]{0,4})){2}$" },
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}(?![\\s\\S])" },
+    "version": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,4})(\\.(0|[1-9][0-9]{0,4})){2}(?![\\s\\S])" },
     "description": { "$ref": "#/$defs/text", "maxLength": 1024 },
     "command": {
       "description": "Program and arguments, never a shell string. ./name is a file in this folder.",
@@ -17,7 +17,7 @@
       "items": {
         "$ref": "#/$defs/text", "maxLength": 200,
         "if": { "pattern": "[/\\\\]" },
-        "then": { "pattern": "^\\./", "not": { "pattern": "/(\\.{0,2}/|\\.{0,2}$)" } }
+        "then": { "pattern": "^\\.(/(?!\\.{1,2}(/|(?![\\s\\S])))[^/\\\\]+)+(?![\\s\\S])" }
       }
     },
     "observes": { "$ref": "#/$defs/kind" },
@@ -42,6 +42,6 @@
       "type": "string",
       "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u034f\\u061c\\u115f\\u1160\\u17b4\\u17b5\\u180e\\u200b\\u200e\\u200f\\u2028-\\u202e\\u2060-\\u206f\\u3164\\ufeff\\uffa0\\ufff9-\\ufffb\udb40\udc00-\udb43\udfff]+$"
     },
-    "kind": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" }
+    "kind": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}(?![\\s\\S])" }
   }
 }

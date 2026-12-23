@@ -49,6 +49,7 @@ fn word(part: Part) -> &'static str {
         Part::Extension => "extension",
         Part::Kind => "kind",
         Part::Connector => "connector",
+        Part::Runner => "runner",
     }
 }
 
@@ -72,6 +73,7 @@ pub fn shown(loaded: Loaded<Bundle>) -> Vec<types::Bundle> {
                     Part::Extension => types::PartKind::Extension,
                     Part::Kind => types::PartKind::Kind,
                     Part::Connector => types::PartKind::Connector,
+                    Part::Runner => types::PartKind::Runner,
                 },
                 name: later.name,
                 description: later.description,
