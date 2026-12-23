@@ -89,8 +89,9 @@ function useNewTaskKey(project: string | undefined): void {
     if (project === undefined) return undefined;
     const press = (event: KeyboardEvent) => {
       if (event.code !== "KeyN" || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.repeat) return;
-      if (document.documentElement.classList.contains("covered")) return; // Something lies over the whole page.
-      if ((event.target as Element).closest("input:not([type=radio], [type=checkbox]), textarea, select, [role=dialog]")) return;
+      if ((event.target as Element).closest("input:not([type=radio], [type=checkbox]), textarea, select")) return;
+      // Asks what covers the page, not where the focus is: that comes into a dialog a moment after the dialog.
+      if (document.querySelector("[role=dialog][data-open]")) return;
       event.preventDefault();
       go(href(["projects", project, "new"]));
     };

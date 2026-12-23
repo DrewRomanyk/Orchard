@@ -11,6 +11,7 @@ mod door;
 mod feed;
 mod files;
 mod guard;
+pub mod link;
 pub mod orchard;
 mod owner;
 mod proof;

@@ -1,5 +1,7 @@
 import { useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Loaded } from "../api/host.ts";
+import { Button, buttonVariants } from "../components/button.tsx";
+import { ChevronRight } from "../components/icons.tsx";
 import { Inert } from "../text/Text.tsx";
 import { plain } from "../text/inert.ts";
 import { NEEDS_YOU } from "./route.ts";
@@ -7,6 +9,9 @@ import { useClock } from "./settings.ts";
 import type { Shown } from "./shown.ts";
 import { VoiceContext, useHost, useStatus, type Change, type Words } from "./use.ts";
 import { list } from "./words.ts";
+import { cn } from "cn";
+
+const LOOKS = { go: "default", plain: "outline", stop: "destructive" } as const;
 
 /**
  * A button that asks the Host for something, with everything that belongs to it: what changed since
@@ -36,7 +41,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, loo
       {changed.length > 0 && <Changed shown={shown} />}
       <button
         type="button"
-        className={`btn ${look}`}
+        className={cn(buttonVariants({ variant: disabled ? "outline" : LOOKS[look] }), "font-sans transition-none aria-disabled:cursor-not-allowed aria-disabled:border-dashed aria-disabled:bg-transparent aria-disabled:text-muted-foreground")}
         aria-disabled={disabled}
         aria-describedby={reason ? id : undefined}
         // The second tap of a double tap was aimed at whatever was here before.
@@ -58,8 +63,8 @@ function Changed({ shown }: { shown: Shown<object> }) {
   return (
     <div className="changed" role="group" aria-label="What changed">
       <p role="status"><b>Changed while you were here:</b> <Inert text={list(shown.changed)} />. Nothing was sent.</p>
-      <button type="button" className="btn plain" onPointerDown={press} onKeyDown={(event) => event.repeat || press()} onPointerUp={release} onPointerCancel={release} onKeyUp={release} onBlur={() => (pressed.current = undefined)}
-        onClick={() => shown.read(pressed.current ?? shown.round)}>I read what changed</button>
+      <Button variant="outline" onPointerDown={press} onKeyDown={(event) => event.repeat || press()} onPointerUp={release} onPointerCancel={release} onKeyUp={release} onBlur={() => (pressed.current = undefined)}
+        onClick={() => shown.read(pressed.current ?? shown.round)}>I read what changed</Button>
     </div>
   );
 }
@@ -84,7 +89,7 @@ export function Place({ id }: { id: string }) {
     <div className="note bad trouble" role="alert" tabIndex={-1} ref={box}>
       <p><Inert text={trouble.text} /></p>
       <button type="button" className="link" onClick={() => {
-        const next = box.current?.parentElement?.querySelector<HTMLElement>(".btn");
+        const next = box.current?.parentElement?.querySelector<HTMLElement>(".act > button, .btn, [data-slot=button]");
         troubles.set(undefined);
         (next ?? document.getElementById("main"))?.focus({ preventScroll: true });
       }}>Dismiss</button>
@@ -108,12 +113,12 @@ export function Unsure({ path, what, where }: { path: string; what: string; wher
 export function OldWords({ words, set }: { words: Words; set: (next: Partial<Words>) => void }) {
   if (!words.old) return null;
   return (
-    <div className="old-words">
+    <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-2.5 border-y border-border py-3">
       <p>You wrote this for something that changed since. It is not sent unless you use it again:</p>
-      <blockquote><Inert text={words.old} /></blockquote>
+      <blockquote className="border-l-3 border-input pl-3.5"><Inert text={words.old} /></blockquote>
       <div className="btns">
-        <button type="button" className="btn plain" onClick={() => set({ text: [words.text, words.old].filter(Boolean).join("\n"), old: "" })}>Use it here</button>
-        <button type="button" className="btn plain" onClick={() => set({ old: "" })}>Throw it away</button>
+        <Button variant="outline" onClick={() => set({ text: [words.text, words.old].filter(Boolean).join("\n"), old: "" })}>Use it here</Button>
+        <Button variant="outline" onClick={() => set({ old: "" })}>Throw it away</Button>
       </div>
     </div>
   );
@@ -168,21 +173,36 @@ export function Missing({ title, why }: { title: string; why?: string }) {
   );
 }
 
+/** What one taps to unfold a `details`. The browser opens and closes it, and a screen reader says which. */
+export function Summary({ className, children }: { className?: string; children: ReactNode }) {
+  return (
+    <summary className={cn("flex min-h-8 cursor-pointer list-none items-center gap-1.5 rounded-sm font-sans text-base font-semibold hover:underline touch:min-h-touch [&::-webkit-details-marker]:hidden", className)}>
+      <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform duration-100 [[open]>summary>&]:rotate-90" />
+      <span className="min-w-0">{children}</span>
+    </summary>
+  );
+}
+
 /** What is inside only exists while it is open, so it always starts from the newest state. */
 export function More({ title, children }: { title: ReactNode; children: () => ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <details onToggle={(e) => { if (e.target === e.currentTarget) setOpen(e.currentTarget.open); }}>
-      <summary>{title}</summary>
-      <div className="more">{open && children()}</div>
+      <Summary>{title}</Summary>
+      <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 pt-1 pb-3 pl-5.5 *:max-w-full">{open && children()}</div>
     </details>
   );
 }
 
 export function Facts({ rows }: { rows: [string, ReactNode][] }) {
   return (
-    <dl className="facts">
-      {rows.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
+    <dl className="grid w-full grid-cols-[minmax(0,1fr)] gap-y-2 font-sans text-base sm:gap-y-1.5">
+      {rows.map(([name, value]) => (
+        <div key={name} className="grid grid-cols-[minmax(0,1fr)] sm:grid-cols-[7.25rem_minmax(0,1fr)] sm:gap-x-3.5">
+          <dt className="font-normal text-muted-foreground">{name}</dt>
+          <dd className="min-w-0">{value}</dd>
+        </div>
+      ))}
     </dl>
   );
 }
