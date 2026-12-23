@@ -1,0 +1,24 @@
+# Orchard as a service of one person, for a computer that others reach by SSH.
+# docs/start-on-linux.md says how to use it.
+[Unit]
+Description=Orchard
+# Gives up after five failures in five minutes, as when another Orchard has the data.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+WorkingDirectory=%h/orchard
+# Where Orchard and its workers look for programs. mise adds what this folder pins.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env mise exec -- target/release/orchard serve
+Restart=on-failure
+SyslogIdentifier=orchard
+# Orchard ends its workers and checks itself and in order. What is left after it, also after a
+# crash, systemd ends at once.
+KillMode=mixed
+# systemd does not stop Orchard because one worker or check needed too much memory. The
+# kernel can still pick Orchard itself, then it starts again.
+OOMPolicy=continue
+
+[Install]
+WantedBy=default.target
