@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::{
     Checked, FORMAT, Invalid, Loaded, check_format, check_line, check_list, check_name,
-    check_version, ensure, files::Folder, load_all, object,
+    check_version, ensure, files::Folder, load_all, named, object,
 };
 
 const MOST_ITEMS: usize = 64;
@@ -140,7 +140,7 @@ fn check_extension(file: &ExtensionFile) -> Checked {
     for kind in &file.reports {
         check_kind("reports", kind)?;
         ensure(!is_reserved(kind), || {
-            format!("reports {kind:?}, which only Orchard may establish")
+            format!("reports '{kind}', which only Orchard may establish")
         })?;
     }
     ensure((1..=3600).contains(&file.time_limit_seconds), || {
@@ -173,7 +173,8 @@ pub(crate) fn check_kind(field: &str, kind: &str) -> Checked {
     let allowed = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_';
     let fits = kind.len() <= 64 && kind.starts_with(|c: char| c.is_ascii_lowercase());
     ensure(fits && kind.bytes().all(allowed), || {
-        format!("{field} {kind:?} must be 1 to 64 lowercase letters, digits or underscores")
+        let kind = named(kind, "");
+        format!("{field}{kind} must be 1 to 64 lowercase letters, digits or underscores")
     })
 }
 

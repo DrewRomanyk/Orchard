@@ -1037,6 +1037,39 @@ fn a_shallow_clone_of_the_owner_works_too() {
     assert_eq!(git(&shallow, &["show", "orchard/task-1-build:b.txt"]), "b");
 }
 
+/// The owner cuts the history of their repository off and gets it back.
+#[test]
+fn a_history_that_is_cut_off_says_nothing_about_what_is_missing() {
+    let desk = Desk::with(|owner| {
+        git(owner, &["add", "."]);
+        git(owner, &["commit", "-qm", "older"]);
+        fs::write(owner.join("a.txt"), "newer\n").unwrap();
+    });
+    let commit = |id: &str| Commit::parse(id.trim()).unwrap();
+    let older = commit(&git(&desk.owner, &["rev-parse", "main~1"]));
+    let nowhere = commit(&"1".repeat(40));
+    let asked = [desk.base.clone(), older, nowhere];
+    let (yes, no) = (Some(true), Some(false));
+    let old = desk.project.contained(&asked, &asked[1]).unwrap();
+    assert_eq!(old, [no, yes, no]);
+    assert_eq!(desk.project.contained(&[], &desk.base).unwrap(), []);
+
+    let clone = desk.root().join("clone");
+    let from = format!("file://{}", desk.owner.display());
+    git(&desk.root(), &["clone", "-q", &from, "clone"]);
+    let look = || {
+        let head = desk.project.fetch_base(&clone, "main").unwrap();
+        desk.project.contained(&asked, &head).unwrap()
+    };
+    assert_eq!(look(), [yes, yes, no]);
+    git(&desk.owner, &["commit", "-qm", "newest", "--allow-empty"]);
+    git(&clone, &["fetch", "-q", "--depth=1", "origin", "main"]);
+    git(&clone, &["reset", "-q", "--hard", "FETCH_HEAD"]);
+    assert_eq!(look(), [None, None, None]);
+    git(&clone, &["fetch", "-q", "--unshallow", "origin"]);
+    assert_eq!(look(), [yes, yes, no]);
+}
+
 /// A name that is not text cannot be switched off by name. Nothing the owner's repository has in
 /// its settings may matter, known or not.
 #[test]

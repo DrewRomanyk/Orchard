@@ -85,7 +85,8 @@ CREATE TABLE IF NOT EXISTS accounts (
     PRIMARY KEY (space, id)
 ) STRICT;
 
--- `checks` is a JSON list of names, each with a program and its arguments. `lead_questions`
+-- `checks` is a JSON list of names, each with a program and its arguments, and `true` if it may
+-- reach this computer's own network. `lead_questions`
 -- counts what the Lead was given since the owner last did something in the project.
 CREATE TABLE IF NOT EXISTS projects (
     space TEXT NOT NULL,
@@ -351,6 +352,43 @@ CREATE TABLE IF NOT EXISTS checks (
     FOREIGN KEY (space, project) REFERENCES projects (space, id)
 ) STRICT;
 
+-- The checks that a task keeps because the owner changed the project's after approving its design.
+-- Without a row, the project's count.
+CREATE TABLE IF NOT EXISTS task_checks (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    checks TEXT NOT NULL CHECK (json_valid(checks)),
+    PRIMARY KEY (space, task),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id)
+) STRICT;
+
+CREATE VIEW IF NOT EXISTS checks_of AS
+SELECT t.space, t.project, t.id AS task, coalesce(k.checks, j.checks) AS list
+FROM tasks t JOIN projects j ON j.space = t.space AND j.id = t.project
+LEFT JOIN task_checks k ON k.space = t.space AND k.task = t.id;
+
+-- What a row of `checks` ran or will run. It says nothing about another check of the same name.
+-- Without a row, the project's checks never changed since.
+CREATE TABLE IF NOT EXISTS check_commands (
+    space TEXT NOT NULL,
+    project TEXT NOT NULL,
+    files TEXT NOT NULL,
+    name TEXT NOT NULL,
+    item TEXT NOT NULL CHECK (json_valid(item)),
+    PRIMARY KEY (space, project, files, name),
+    FOREIGN KEY (space, project) REFERENCES projects (space, id)
+) STRICT;
+
+-- How the checks of an accepted result stood when another list of checks took their place. Nothing
+-- changes it later. `checks` is a JSON list of name, state, attempt and output.
+CREATE TABLE IF NOT EXISTS result_checks (
+    space TEXT NOT NULL,
+    result TEXT NOT NULL,
+    checks TEXT NOT NULL CHECK (json_valid(checks)),
+    PRIMARY KEY (space, result),
+    FOREIGN KEY (space, result) REFERENCES results (space, id)
+) STRICT;
+
 -- `superseded` means that this phase or an earlier one was reopened after it, or that the owner
 -- told the phase something before deciding it. The next worker proposes again.
 CREATE TABLE IF NOT EXISTS results (
@@ -552,6 +590,22 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
         AND e.kind IN ('decision', 'interpretation', 'note', 'design')) AS has_message
 FROM phases p;
 
+-- Every check that counts for a phase's current save, with its state there. One that did not run
+-- yet, or ran as another command, still waits. `counts` is 0 if its row is about another command.
+CREATE VIEW IF NOT EXISTS check_states AS
+SELECT f.space, f.project, f.task, f.phase, f.files, c.key AS place, c.value AS item,
+    json_extract(c.value, '$[0]') AS name,
+    coalesce(m.item, c.value) = c.value AS counts,
+    iif(coalesce(m.item, c.value) = c.value, coalesce(k.state, 'waiting'), 'waiting') AS state,
+    iif(coalesce(m.item, c.value) = c.value, coalesce(k.output, ''), '') AS output,
+    coalesce(k.attempt, 0) AS attempt
+FROM phase_facts f JOIN checks_of o ON o.space = f.space AND o.task = f.task, json_each(o.list) c
+LEFT JOIN checks k ON k.space = f.space AND k.project = f.project AND k.files = f.files
+    AND k.name = json_extract(c.value, '$[0]')
+LEFT JOIN check_commands m ON m.space = k.space AND m.project = k.project AND m.files = k.files
+    AND m.name = k.name
+WHERE f.files IS NOT NULL;
+
 -- The latest change of each thing a client shows, for the event stream. An empty `project` and
 -- `task` mean the whole space, such as an account. The triggers below cover every write, so no
 -- caller can forget one.
@@ -586,6 +640,20 @@ END;
 CREATE TRIGGER IF NOT EXISTS projects_update AFTER UPDATE OF lead_account, lead_starts_itself, lead_questions ON projects WHEN old.lead_account IS NOT new.lead_account OR old.lead_starts_itself <> new.lead_starts_itself
     OR old.lead_questions <> new.lead_questions BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS projects_settings AFTER UPDATE OF name, base, checks ON projects BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS task_checks_insert AFTER INSERT ON task_checks BEGIN
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS task_checks_delete AFTER DELETE ON task_checks BEGIN
+    INSERT INTO changes (space, task) VALUES (old.space, old.task);
+    INSERT INTO changes (space, project) SELECT space, project FROM tasks
+        WHERE space = old.space AND id = old.task;
 END;
 
 CREATE TRIGGER IF NOT EXISTS tasks_insert AFTER INSERT ON tasks BEGIN
@@ -768,6 +836,15 @@ CREATE TABLE IF NOT EXISTS words (
 
 CREATE INDEX IF NOT EXISTS words_by_task ON words (space, task);
 
+-- When the Host first looked which accepted results are in the project's base branch.
+CREATE TABLE IF NOT EXISTS first_looks (
+    space TEXT NOT NULL,
+    project TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (space, project),
+    FOREIGN KEY (space, project) REFERENCES projects (space, id)
+) STRICT;
+
 -- What the Lead and the owner are told, once and in this order. It is saved with the change that it
 -- is about, so a crash loses none. `news_tasks` are the tasks that it names.
 CREATE TABLE IF NOT EXISTS news (
@@ -800,11 +877,19 @@ WHEN old.done IS NOT new.done BEGIN
         WHERE space = new.space AND id = new.task;
 END;
 
-CREATE TRIGGER IF NOT EXISTS words_update AFTER UPDATE OF fresh, on_for ON words
-WHEN old.fresh <> new.fresh OR old.on_for IS NOT new.on_for BEGIN
+CREATE TRIGGER IF NOT EXISTS words_update AFTER UPDATE OF on_for ON words
+WHEN old.on_for IS NOT new.on_for BEGIN
     INSERT INTO changes (space, task) SELECT DISTINCT space, task FROM waits
         WHERE space = new.space AND other = new.task;
     INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+-- Whether it can be read now shows too, but nothing happened to the task, so it keeps its time.
+CREATE TRIGGER IF NOT EXISTS words_read AFTER UPDATE OF fresh ON words
+WHEN old.fresh <> new.fresh BEGIN
+    INSERT INTO changes (space, task, at) SELECT space, task, at FROM changes
+        WHERE space = new.space AND project = '' AND (task = new.task OR task IN
+            (SELECT task FROM waits WHERE space = new.space AND other = new.task));
 END;
 
 -- An initiative belongs to one project. `confirmed` is when the owner said that it is complete. It
