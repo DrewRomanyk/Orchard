@@ -166,7 +166,8 @@ pub enum Wish {
     Question(Question),
 }
 
-/// Asked by the product itself. A Lead may answer it. Without options it has to be `free`.
+/// Asked by the product itself. A Lead may answer it. Without options it has to be `free`. `Talk`
+/// sees to that, because what the built-in runner says is never read from a line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Question {
     pub id: Id,

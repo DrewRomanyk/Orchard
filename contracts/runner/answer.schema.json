@@ -126,7 +126,7 @@
           }
         },
         {
-          "description": "There is evidence that this turn ended, and it waits for nothing. Something of it can still run. It stays over with the same end, but an unknown one can become known.",
+          "description": "There is evidence that this turn ended, and it waits for nothing. Something of it can still run. It stays over. An unknown end can become known, and a known one unknown again, but never another one.",
           "type": "object",
           "additionalProperties": false,
           "required": ["is", "turn", "end"],

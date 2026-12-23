@@ -25,18 +25,26 @@ impl Limit {
         changed.notify_all();
     }
 
+    /// How long a call may still wait for something else. Nothing once it was given up, but that
+    /// does not wake whoever waits elsewhere. So wait in short steps there.
+    pub fn left(&self) -> Duration {
+        let given_up = self.given_up.0.lock();
+        if *given_up.unwrap_or_else(PoisonError::into_inner) {
+            return Duration::ZERO;
+        }
+        self.end.saturating_duration_since(Instant::now())
+    }
+
     pub fn is_over(&self) -> bool {
-        !self.pause(Duration::ZERO)
+        self.left().is_zero()
     }
 
     /// Waits this long, or until the call is over. Says whether it may go on.
     pub fn pause(&self, time: Duration) -> bool {
+        let time = time.min(self.left());
         let (given_up, changed) = &*self.given_up;
-        let left = self.end.saturating_duration_since(Instant::now());
         let given_up = given_up.lock().unwrap_or_else(PoisonError::into_inner);
-        let (given_up, _) = changed
-            .wait_timeout_while(given_up, time.min(left), |given_up| !*given_up)
-            .unwrap_or_else(PoisonError::into_inner);
-        !*given_up && Instant::now() < self.end
+        drop(changed.wait_timeout_while(given_up, time, |given_up| !*given_up));
+        !self.is_over()
     }
 }

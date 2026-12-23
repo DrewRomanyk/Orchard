@@ -60,6 +60,16 @@
     {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "unknown"}}, "lines": []}},
     {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "completed"}}, "lines": []}}
   ]},
+  {"why": "another end with an unknown one in between", "older": "refused", "steps": [
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "completed"}}, "lines": []}},
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "unknown"}}, "lines": []}},
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "interrupted"}}, "lines": []}}
+  ]},
+  {"why": "another reason with an unknown one in between", "older": "refused", "steps": [
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "failed", "because": "refusal", "detail": "No."}}, "lines": []}},
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "failed", "because": "unknown", "detail": "Code 1."}}, "lines": []}},
+    {"call": "look", "answer": {"state": {"is": "over", "turn": "turn-1", "end": {"is": "failed", "because": "connection", "detail": "No."}}, "lines": []}}
+  ]},
   {"why": "a start that is taken back", "older": "fits", "steps": [
     {"call": "prepare"},
     {"call": "go"},

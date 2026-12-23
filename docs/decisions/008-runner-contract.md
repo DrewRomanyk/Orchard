@@ -106,7 +106,7 @@ Nowhere does this undo what a tool started on another computer.
 
 **Answers that overlap.** Because a `stop` gets past other calls, an answer can be older than what Orchard knows by then. The rules compare it with what was known when its request was sent. A `started` that arrives after `nothing` is fine if its `go` was sent before the `stop` was answered. After that it is a contradiction.
 
-**Memory.** The Host forgets a run in the rules once it is settled, and never asks about it again. Until then no ID is forgotten, because it would be usable again. Instead there is an end to what one run may ask: a million characters.
+**Memory.** The Host forgets a run in the rules once it is settled, and never asks about it again. It ends the calls that are still under way. An answer that comes all the same is passed over, and the run does not come back. Until then no ID is forgotten, because it would be usable again. Instead there is an end to what one run may ask: a million characters.
 
 **What would change my mind.** To the trait alone: both outside plugins end up written in Rust and released together with Orchard. To programs alone: the built-in runner has to run as another user or in a container. To a stream from the plugin: looking once a second is measurably too slow or too costly.
 

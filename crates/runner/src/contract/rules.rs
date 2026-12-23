@@ -29,11 +29,11 @@ type Fits = Result<(), NoAnswer>;
 pub struct Talk {
     accounts: BTreeMap<Id, (Pays, Reach)>,
     runs: BTreeMap<RunId, Told>,
-    heard: Moment,
+    heard: u64,
 }
 
 /// How many answers were heard before.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Moment(u64);
 
 /// What was said about one run. A `Moment` is the first time that something was heard.
@@ -73,17 +73,25 @@ fn ensure(fits: bool, why: &'static str) -> Fits {
 }
 
 impl Talk {
-    /// Take this before a request is sent.
-    pub fn now(&self) -> Moment {
-        self.heard
+    /// Call this before a request is sent, and keep the moment for its answer.
+    pub fn sends(&mut self, request: &Request) -> Moment {
+        if let Some((run, files)) = request.run() {
+            let new = || Told::new(files);
+            self.runs.entry(run.clone()).or_insert_with(new);
+        }
+        Moment(self.heard)
     }
 
+    /// An answer about a run that was forgotten meanwhile says nothing any more.
     pub fn exchange(&mut self, sent: Moment, request: &Request, answer: &Answer) -> Fits {
-        let now = Moment(self.heard.0 + 1);
+        let now = Moment(self.heard + 1);
         match (request.run(), answer) {
             (None, Answer::Describe(told)) => self.describe(told)?,
             (None, _) => return ensure(false, "The answer belongs to another call"),
             (Some((run, files)), _) => {
+                let Some(told) = self.runs.get_mut(run) else {
+                    return Ok(());
+                };
                 if let (Request::Prepare(ask), Answer::Prepare(Prepared::Prepared)) =
                     (request, answer)
                 {
@@ -91,24 +99,19 @@ impl Talk {
                     let same = known.is_none_or(|profile| *profile == (ask.pays, ask.reach));
                     ensure(same, "The account pays or reaches something else")?;
                 }
-                if let Some(told) = self.runs.get_mut(run) {
-                    ensure(
-                        told.files == *files,
-                        "The notes of a run stay where they are",
-                    )?;
-                    told.exchange(sent, now, request, answer)?;
-                } else {
-                    let mut told = Told::new(files);
-                    told.exchange(sent, now, request, answer)?;
-                    self.runs.insert(run.clone(), told);
-                }
+                ensure(
+                    told.files == *files,
+                    "The notes of a run stay where they are",
+                )?;
+                told.exchange(sent, now, request, answer)?;
             }
         }
-        self.heard = now;
+        self.heard = now.0;
         Ok(())
     }
 
-    /// Only for a run that is settled and will never be asked about again.
+    /// Only for a run that is settled, and nothing is sent about it afterwards. The Host should
+    /// end the calls that are still under way. An answer that comes all the same is passed over.
     pub fn forget(&mut self, run: &RunId) {
         self.runs.remove(run);
     }
@@ -407,7 +410,8 @@ fn check_place(ask: &Prepare) -> Fits {
     };
     ensure(token != private, "The token is a file of its own")?;
     // So the notes are not the whole private folder either.
-    ensure(!token.within(notes), "The token is no note")?;
+    let apart = !token.within(notes) && !notes.within(token);
+    ensure(apart, "The token is no note")?;
     let mut others = vec![private];
     for path in [folder, scratch].into_iter().chain(readable.iter()) {
         let apart = others

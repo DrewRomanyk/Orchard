@@ -42,7 +42,7 @@ def read(line):
     ensure(len(line) <= LONGEST_LINE, "The line is too long")
     try:
         value = json.loads(
-            line.decode(), object_pairs_hook=once, parse_float=refuse,
+            line.decode(), object_pairs_hook=once, parse_float=refuse, parse_constant=refuse,
             parse_int=lambda text: refuse(text) if text == "-0" else int(text),
         )
         json.dumps(value, ensure_ascii=False).encode()  # Half a character is no text.
@@ -64,7 +64,8 @@ def check_place(request):
     tokens = [path for path in paths if path == private or inside(path, private)]
     ensure(len(tokens) == 1, "One argument has to name the token's file in the private folder")
     ensure(tokens[0] != private, "The token is a file of its own")
-    ensure(not inside(tokens[0], files) and tokens[0] != files, "The token is no note")
+    apart = tokens[0] != files and not inside(tokens[0], files) and not inside(files, tokens[0])
+    ensure(apart, "The token is no note")
     open_ = [place["folder"], place["scratch"], *place["readable"]]
     for number, path in enumerate(open_):
         others = [private, *open_[:number]]

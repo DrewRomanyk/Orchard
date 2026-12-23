@@ -54,7 +54,9 @@ fn answer(line: &Value) -> Answer {
 
 /// Sends the request when everything before was heard.
 fn say(talk: &mut Talk, (asked, told): &(Value, Value)) -> Result<(), NoAnswer> {
-    talk.exchange(talk.now(), &request(asked), &answer(told))
+    let asked = request(asked);
+    let sent = talk.sends(&asked);
+    talk.exchange(sent, &asked, &answer(told))
 }
 
 /// Each request with its answer, from a file in which no calls overlap.
@@ -96,7 +98,9 @@ fn every_example_fits() {
         let mut talk = Talk::default();
         for step in load(&file)["steps"].as_array().unwrap() {
             if let Some(line) = step.get("orchard") {
-                asked.push((request(line), talk.now()));
+                let request = request(line);
+                let sent = talk.sends(&request);
+                asked.push((request, sent));
             } else if let Some(line) = step.get("runner") {
                 let same = |(asked, _): &(Request, _)| {
                     serde_json::to_value(asked).unwrap()["call"] == line["call"]
@@ -126,7 +130,9 @@ fn a_changed_line_is_refused() {
             assert!(asked.is_ok() && told.is_ok(), "{}", case["why"]);
         }
         if let (Ok(asked), Ok(told)) = (asked, told) {
-            let refused = Talk::default().exchange(Moment::default(), &asked, &told);
+            let mut talk = Talk::default();
+            let sent = talk.sends(&asked);
+            let refused = talk.exchange(sent, &asked, &told);
             assert!(is_contradiction(refused), "{}", case["why"]);
         }
     }
@@ -173,13 +179,16 @@ fn a_line_that_does_not_fit_what_was_said_is_refused_and_changes_nothing() {
     for story in load("refused-stories.json").as_array().unwrap() {
         let steps = story["steps"].as_array().unwrap();
         let mut lines: Vec<_> = steps.iter().map(|step| said(&step["call"], step)).collect();
-        let last = lines.pop().unwrap();
+        let (asked, told) = lines.pop().unwrap();
         let mut talk = Talk::default();
         for line in &lines {
             say(&mut talk, line).unwrap();
         }
+        let asked = request(&asked);
+        let sent = talk.sends(&asked);
         let before = format!("{talk:?}");
-        assert!(is_contradiction(say(&mut talk, &last)), "{}", story["why"]);
+        let told = talk.exchange(sent, &asked, &answer(&told));
+        assert!(is_contradiction(told), "{}", story["why"]);
         assert_eq!(format!("{talk:?}"), before, "{}", story["why"]);
     }
 }
@@ -193,11 +202,11 @@ fn an_answer_to_an_older_request_has_to_fit_only_what_was_known_then() {
         let mut lines: Vec<_> = steps.iter().map(|step| said(&step["call"], step)).collect();
         let (asked, told) = lines.pop().unwrap();
         let mut talk = Talk::default();
-        let sent = talk.now();
-        for line in &lines {
-            say(&mut talk, line).unwrap();
-        }
-        let told = talk.exchange(sent, &request(&asked), &answer(&told));
+        let asked = request(&asked);
+        let sent = talk.sends(&asked);
+        // Two requests with different notes contradict each other whichever answer comes first.
+        let before = lines.iter().try_for_each(|line| say(&mut talk, line));
+        let told = before.and_then(|()| talk.exchange(sent, &asked, &answer(&told)));
         assert!(told.is_ok() || is_contradiction(told.clone()));
         assert_eq!(told.is_ok(), story["older"] == "fits", "{}", story["why"]);
     }
@@ -229,6 +238,28 @@ fn runs_do_not_mix_and_a_settled_one_is_forgotten() {
         talk.forget(&RunId::try_from(run.to_owned()).unwrap());
     }
     assert_eq!(format!("{talk:?}").len(), empty);
+}
+
+#[test]
+fn an_answer_about_a_forgotten_run_is_no_fault_and_does_not_bring_it_back() {
+    let mut talk = Talk::default();
+    say(&mut talk, &said(&json!("prepare"), &Value::Null)).unwrap();
+    let late = ["go", "look"].map(|call| {
+        let (asked, told) = said(&json!(call), &Value::Null);
+        let asked = request(&asked);
+        (talk.sends(&asked), asked, answer(&told))
+    });
+    let stop = said(&json!("stop"), &json!({"answer": {"left": "nothing"}}));
+    say(&mut talk, &stop).unwrap();
+    let Request::Stop(Run { run, .. }) = request(&stop.0) else {
+        panic!("It is another call");
+    };
+    talk.forget(&run);
+    let forgotten = format!("{talk:?}");
+    for (sent, asked, told) in late {
+        assert_eq!(talk.exchange(sent, &asked, &told), Ok(()));
+    }
+    assert_eq!(format!("{talk:?}"), forgotten);
 }
 
 fn asks(number: usize, size: usize) -> (Value, Value) {
@@ -480,17 +511,18 @@ fn soon() -> Limit {
 fn a_call_ends_when_its_time_is_up_or_nobody_wants_it() {
     let start = Instant::now();
     let short = Limit::new(Duration::from_millis(20));
-    assert!(!short.is_over());
+    assert!(!short.is_over() && short.left() <= Duration::from_millis(20));
     assert!(!short.pause(Duration::from_secs(60)) && short.is_over());
 
     let limit = soon();
     assert!(limit.pause(Duration::from_millis(5)) && !limit.is_over());
+    assert!(limit.left() > Duration::from_secs(30));
     let waits = limit.clone();
     let call = thread::spawn(move || waits.pause(Duration::from_secs(30)));
     thread::sleep(Duration::from_millis(20));
     limit.give_up();
     assert!(!call.join().unwrap() && limit.is_over());
-    assert!(!limit.pause(Duration::from_secs(30)));
+    assert!(!limit.pause(Duration::from_secs(30)) && limit.left().is_zero());
     assert!(start.elapsed() < Duration::from_secs(20), "It waited on");
 }
 

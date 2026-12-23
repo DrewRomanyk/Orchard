@@ -314,6 +314,9 @@ class ContractTests(unittest.TestCase):
                 except Contradiction:
                     continue
                 self.assertFalse({"request": REQUEST, "answer": ANSWER}[side].is_valid(line))
+        for number in (b"NaN", b"Infinity", b"-Infinity"):
+            with self.subTest(number=number), self.assertRaises(Contradiction):
+                read(b'{"wait": %s}' % number)
         line = b'{"call": "stop", "left": "nothing"}'
         self.assertTrue(ANSWER.is_valid(read(line.ljust(LONGEST_LINE))))
         with self.assertRaises(Contradiction):

@@ -45,7 +45,7 @@ The `orchard` program needs three subcommands: `guard` calls `orchard_runner::gu
 - `Request::read` and `Answer::read` are the only way in for a line. They look at the `format` first, and then compare what they read with what came. So a missing `null`, an unknown key or a key that is there twice is refused at every depth.
 - A text, a number or a list of the wrong size, or a `Set` with something twice, cannot be made at all.
 - Each call of the trait gets a `Limit` and can end with `NoAnswer`, which is a fault and never an honest `unknown`. Nothing here needs an async runtime.
-- `Talk` holds the rules between lines. One that does not fit is refused and changes nothing. Take `now()` before you send a request, because answers can overlap. Call `forget` when a run is settled. The Host still has to check by itself who may start, answer or decide something.
+- `Talk` holds the rules between lines. One that does not fit is refused and changes nothing. Call `sends` before you send a request, because answers can overlap. Call `forget` when a run is settled. An answer that comes after that is passed over. The Host still has to check by itself who may start, answer or decide something.
 - The tests read the same [examples and refusals](../../contracts/runner) as `scripts/check-contracts.py`. Change a rule there first. Both sides then show what is missing.
 - `FullPath` compares names only. Whoever opens a folder looks for links on the disk.
 

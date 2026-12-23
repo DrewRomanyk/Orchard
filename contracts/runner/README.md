@@ -43,7 +43,7 @@ An account lists the optional calls it takes, and Orchard sends no others. Withi
 |---|---|
 | Waiting and over | A runner looks for open permissions and questions before it says `over`, whatever its product calls the status. |
 | Away and ended | `unseen` says nothing about the agent. The run stays active and its tool calls count. |
-| Over and gone | `over` is about the agent's turn. Only `stop` says what is left. It stays over with the same end, but an unknown end can become known. |
+| Over and gone | `over` is about the agent's turn. Only `stop` says what is left. It stays over. An unknown end can become known, and a known one unknown again, but never another one. |
 | Completed and done | `completed` means that the agent stopped talking. Only a call to Orchard's tools hands something in. |
 | Unknown and none | `null` is unknown. `0` is a claim. A turn or thread can become known, or unknown again, but never another one. |
 | Late and wrong | Calls can overlap. An answer has to fit what Orchard knew when it sent the request, not what it learned since. So `started` may arrive after a `stop` that was sent later. |

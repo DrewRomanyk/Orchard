@@ -1,6 +1,6 @@
 //! Words, numbers and lists that fit the contract as soon as they exist.
 
-use std::{ops::Deref, path::Path};
+use std::{collections::BTreeSet, ops::Deref, path::Path};
 
 use serde::{Deserialize, Serialize};
 
@@ -225,15 +225,15 @@ impl<T, const LEAST: usize, const MOST: usize> Deref for Few<T, LEAST, MOST> {
 /// The same, and nothing is in it twice.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Vec<T>")]
-#[serde(bound(deserialize = "T: Deserialize<'de> + PartialEq"))]
+#[serde(bound(deserialize = "T: Deserialize<'de> + Ord"))]
 pub struct Set<T, const LEAST: usize, const MOST: usize>(Few<T, LEAST, MOST>);
 
-impl<T: PartialEq, const LEAST: usize, const MOST: usize> TryFrom<Vec<T>> for Set<T, LEAST, MOST> {
+impl<T: Ord, const LEAST: usize, const MOST: usize> TryFrom<Vec<T>> for Set<T, LEAST, MOST> {
     type Error = String;
 
     fn try_from(all: Vec<T>) -> Result<Self, String> {
         let few = Few::try_from(all)?;
-        if (1..few.len()).any(|n| few[..n].contains(&few[n])) {
+        if few.iter().collect::<BTreeSet<_>>().len() < few.len() {
             return Err("Something is in the list twice".into());
         }
         Ok(Self(few))
