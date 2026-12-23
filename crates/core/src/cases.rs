@@ -1,0 +1,318 @@
+//! The rules answer every case that the contracts list.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::Value;
+
+use crate::{
+    initiative::{self, Refused as NotComplete, Standing, complete, standing},
+    phase::{self, Blocker, Outcome, Status, Worker, went_ahead},
+    point::{Point, Reading, Source, Stage, Task, Word},
+    wait::{
+        Affected, Listed, Other, Refused, Step, Wait, check, holding, lead_may_set, news, sentence,
+        turned,
+    },
+};
+
+fn cases(text: &str, about: &str) -> Vec<Value> {
+    let all: Value = serde_json::from_str(text).unwrap();
+    let cases = all[about].as_array().unwrap().clone();
+    assert!(!cases.is_empty(), "{about}");
+    cases
+}
+
+const WAITS: &str = include_str!("../../../contracts/waits/cases.json");
+const INITIATIVES: &str = include_str!("../../../contracts/initiative/cases.json");
+
+fn waits_cases(about: &str) -> Vec<Value> {
+    cases(WAITS, about)
+}
+
+fn text<'a>(value: &'a Value, field: &str) -> &'a str {
+    value[field]
+        .as_str()
+        .unwrap_or_else(|| panic!("{field} in {value}"))
+}
+
+fn yes(value: &Value) -> bool {
+    value.as_bool().unwrap_or(false)
+}
+
+fn point(name: &str) -> Point {
+    match name {
+        "design_approved" => Point::DesignApproved,
+        "accepted" => Point::Accepted,
+        "merged" => Point::Merged,
+        "flag_some" => Point::FlagSome,
+        "flag_everyone" => Point::FlagEveryone,
+        "done" => Point::Done,
+        other => panic!("no point {other}"),
+    }
+}
+
+fn reading(name: &str) -> Reading {
+    match name {
+        "reached" => Reading::Reached,
+        "not_yet" => Reading::NotYet,
+        "unknown" => Reading::Unknown,
+        "dropped" => Reading::Dropped,
+        "no_flag" => Reading::NoFlag,
+        other => panic!("no reading {other}"),
+    }
+}
+
+/// `designing`, `merging` or the name of a phase, and the same in a sentence.
+fn step(name: &str) -> (Step, String) {
+    match name {
+        "designing" => (Step::Designing, "Designing".into()),
+        "merging" => (Step::Merging, "Merging".into()),
+        phase => {
+            let all: Value = serde_json::from_str(WAITS).unwrap();
+            let phases = all["phases"].as_array().unwrap();
+            let at = phases.iter().position(|name| name == phase).unwrap();
+            (Step::Phase(u32::try_from(at).unwrap() + 1), phase.into())
+        }
+    }
+}
+
+fn wait(value: &Value) -> Wait<String> {
+    let usual = Wait::on(text(value, "on").into());
+    let named = value["step"].as_str().map(|kind| match kind {
+        "phase" => step(text(value, "phase")).0,
+        kind => step(kind).0,
+    });
+    Wait {
+        step: named.unwrap_or(usual.step),
+        until: value["until"].as_str().map_or(usual.until, point),
+        ..usual
+    }
+}
+
+fn waits(value: &Value) -> Vec<Wait<String>> {
+    value.as_array().unwrap().iter().map(wait).collect()
+}
+
+#[test]
+fn a_point_is_reached_when_somebody_who_can_know_says_so() {
+    for case in waits_cases("said") {
+        let words = case["words"].as_array().unwrap().iter().map(|word| Word {
+            source: match text(word, "by") {
+                "repository" => Source::Repository,
+                "owner" => Source::Owner,
+                name => Source::Connector(name),
+            },
+            point: point(text(word, "point")),
+            reached: word["yes"].as_bool().unwrap(),
+            result: text(word, "result"),
+            flag: word["flag"].as_str(),
+            at: word["at"].as_i64().unwrap(),
+            fresh: word["fresh"].as_bool().unwrap_or(true),
+        });
+        let words: Vec<_> = words.collect();
+        let task = Task {
+            approved: yes(&case["task"]["approved"]),
+            result: case["task"]["result"].as_str(),
+            flag: case["task"]["flag"].as_str(),
+            dropped: yes(&case["task"]["dropped"]),
+            words: &words,
+        };
+        for (name, expected) in case["reads"].as_object().unwrap() {
+            let expected = reading(expected.as_str().unwrap());
+            assert_eq!(
+                task.reads(point(name)),
+                expected,
+                "{name}: {}",
+                case["name"]
+            );
+        }
+        let stage = match text(&case, "stage") {
+            "open" => Stage::Open,
+            "on_its_way" => Stage::OnItsWay,
+            "done" => Stage::Done,
+            "dropped" => Stage::Dropped,
+            other => panic!("no stage {other}"),
+        };
+        assert_eq!(task.stage(), stage, "{}", case["name"]);
+    }
+}
+
+#[test]
+fn a_waiting_step_says_what_it_waits_for() {
+    let all: Value = serde_json::from_str(WAITS).unwrap();
+    for case in waits_cases("waiting") {
+        let (step, name) = step(text(&case, "step"));
+        let waits = waits(&case["waits"]);
+        let holding = holding(&waits, step, |on, until| {
+            let known = case["reads"][on].as_object().unwrap();
+            let mut known = known.iter();
+            let found = known.find(|(name, _)| point(name) == until);
+            reading(found.unwrap().1.as_str().unwrap())
+        });
+        let says = sentence(&name, &holding, |id| text(&all["titles"], id));
+        assert_eq!(says.as_deref(), case["says"].as_str(), "{}", case["name"]);
+        assert_eq!(holding.is_empty(), says.is_none(), "{}", case["name"]);
+    }
+}
+
+#[test]
+fn the_news_say_what_is_freed_and_what_waits_again() {
+    let all: Value = serde_json::from_str(WAITS).unwrap();
+    let title = |id: &str| text(&all["titles"], id);
+    let phases = all["phases"].as_array().unwrap();
+    for case in waits_cases("news") {
+        let lists = case["waits"].as_object().unwrap().iter();
+        let lists = lists.map(|(id, list)| (id.clone(), waits(list))).collect();
+        let (task, until) = (text(&case, "task"), point(text(&case, "point")));
+        let reached = case["reached"].as_bool().unwrap();
+        // Everything before the point stays reached, and no other task reached anything.
+        let reads = |with: bool| {
+            move |on: &String, point: Point| {
+                if on == task && (point < until || with && point == until) {
+                    Reading::Reached
+                } else {
+                    Reading::NotYet
+                }
+            }
+        };
+        let now = turned(&lists, reads(!reached), reads(reached));
+        let (steps, none) = if reached {
+            (now.freed, now.held)
+        } else {
+            (now.held, now.freed)
+        };
+        assert!(none.is_empty(), "{}", case["name"]);
+        let begun = |id: &String| {
+            let begun = case["begun"].as_array();
+            begun.is_some_and(|begun| begun.iter().any(|one| one == id))
+        };
+        let steps = steps.iter().map(|(id, step)| Affected {
+            step: match step {
+                Step::Designing => "Designing",
+                Step::Phase(at) => phases[*at as usize - 1].as_str().unwrap(),
+                Step::Merging => "Merging",
+            },
+            title: title(id),
+            begun: begun(id),
+        });
+        let steps: Vec<_> = steps.collect();
+        let says = news(title(task), until, reached, &steps);
+        assert_eq!(says, text(&case, "says"), "{}", case["name"]);
+    }
+}
+
+#[test]
+fn the_lead_makes_it_stricter_and_the_owner_looser() {
+    for case in waits_cases("changes") {
+        let now = case["now"].as_array().unwrap().iter().map(|value| Listed {
+            wait: wait(value),
+            by_owner: yes(&value["byOwner"]),
+        });
+        let now: Vec<_> = now.collect();
+        let flag = (case["flag"][0].as_str(), case["flag"][1].as_str());
+        let may = lead_may_set(yes(&case["approved"]), flag, &now, &waits(&case["next"]));
+        assert_eq!(may, yes(&case["leadMay"]), "{}", case["name"]);
+    }
+}
+
+#[test]
+fn a_circle_is_about_steps_and_points() {
+    for case in waits_cases("circles") {
+        let lists = case["waits"].as_object().unwrap();
+        let mut all = BTreeMap::new();
+        let mut refused = false;
+        for (task, list) in lists {
+            let list = waits(list);
+            match check(task, 3, &list, &all, |_| Some(Other { has_flag: false })) {
+                Ok(()) => drop(all.insert(task.clone(), list)),
+                Err(Refused::Circle(path)) => {
+                    assert_eq!(path.len(), lists.len(), "{}", case["name"]);
+                    refused = true;
+                }
+                Err(other) => panic!("{other:?}: {}", case["name"]),
+            }
+        }
+        assert_eq!(refused, yes(&case["circle"]), "{}", case["name"]);
+    }
+}
+
+#[test]
+fn a_step_that_runs_is_never_stopped_by_a_wait() {
+    for case in waits_cases("running") {
+        let facts = phase::Facts {
+            approved: true,
+            previous_done: true,
+            held: yes(&case["held"]),
+            worker: match text(&case, "worker") {
+                "never" => Worker::Never,
+                "active" => Worker::Active,
+                "ended" => Worker::Ended,
+                other => panic!("no worker {other}"),
+            },
+            open_question: false,
+            news: false,
+            outcome: match case["result"].as_str() {
+                None => Outcome::Nothing,
+                Some("proposed") => Outcome::Proposed,
+                Some("accepted") => Outcome::Accepted,
+                Some(other) => panic!("no result {other}"),
+            },
+        };
+        let status = match text(&case, "status") {
+            "ready" => Status::Ready,
+            "waits" => Status::Blocked(Blocker::OtherTask),
+            "working" => Status::Working,
+            "result" => Status::Result,
+            "done" => Status::Done,
+            other => panic!("no status {other}"),
+        };
+        assert_eq!(phase::status(facts), status, "{}", case["name"]);
+        assert_eq!(
+            went_ahead(facts),
+            yes(&case["wentAhead"]),
+            "{}",
+            case["name"]
+        );
+    }
+}
+
+#[test]
+fn an_initiative_asks_and_only_the_owner_completes_it() {
+    for case in cases(INITIATIVES, "standing") {
+        let tasks = case["tasks"].as_array().unwrap().iter().map(|task| {
+            let at = |field: &str| task[field].as_i64();
+            match (at("accepted"), at("dropped")) {
+                (Some(at), _) => initiative::Task::Accepted { at },
+                (_, Some(at)) => initiative::Task::Dropped { at },
+                _ => initiative::Task::Open,
+            }
+        });
+        let tasks: Vec<_> = tasks.collect();
+        let expected = match text(&case, "standing") {
+            "empty" => Standing::Empty,
+            "under_way" => Standing::UnderWay,
+            "asks" => Standing::Asks,
+            "open_again" => Standing::OpenAgain,
+            "completed" => Standing::Completed,
+            other => panic!("no standing {other}"),
+        };
+        let again = case["openedAgain"].as_i64();
+        let is = standing(yes(&case["completed"]), again, &tasks);
+        assert_eq!(is, expected, "{}", case["name"]);
+    }
+    for case in cases(INITIATIVES, "completing") {
+        let set = |field: &str| -> BTreeSet<String> {
+            let ids = case[field].as_array().unwrap().iter();
+            ids.map(|id| id.as_str().unwrap().into()).collect()
+        };
+        let (open, named) = (set("open"), set("named"));
+        let drops = || set("drops");
+        let expected = match text(&case, "answer") {
+            "completes" => Ok(drops()),
+            "outdated" => Err(NotComplete::Outdated),
+            "already" => Err(NotComplete::Already),
+            other => panic!("no answer {other}"),
+        };
+        let is = complete(yes(&case["completed"]), &open, &named);
+        assert_eq!(is.cloned(), expected, "{}", case["name"]);
+    }
+}

@@ -75,4 +75,4 @@ Each carries what was on screen, as in [decision 005](../../docs/decisions/005-j
 
 ## Checks
 
-[refused.json](refused.json) lists changes that make the example invalid. [cases.json](cases.json) lists who said what, which steps wait and in which words, what the news says, which changes the Lead may make, which lists are a circle and what happens to a step that already runs. The rules in Rust have to give the same answers.
+[refused.json](refused.json) lists changes that make the example invalid. [cases.json](cases.json) lists who said what, which steps wait and in which words, what the news says, which changes the Lead may make, which lists are a circle and what happens to a step that already runs. The [rules in Rust](../../crates/core/src/cases.rs) are tested against the same cases.

@@ -285,25 +285,75 @@ fn clause<'a, Id: PartialEq>(
         }
     }
     let parts = points.iter().map(|(point, tasks)| {
-        let names: Vec<_> = tasks.iter().map(|id| format!("“{}”", title(id))).collect();
-        let (names, many) = (and(&names), tasks.len() > 1);
-        let are = if many { "are" } else { "is" };
-        let (designs, flags) = if many {
-            ("designs", "flags")
-        } else {
-            ("design", "flag")
-        };
-        match point {
-            Point::DesignApproved => format!("the {designs} of {names} {are} approved"),
-            Point::Accepted => format!("{names} {are} accepted"),
-            Point::Merged => format!("{names} {are} merged"),
-            Point::FlagSome => format!("the {flags} of {names} {are} on for some people"),
-            Point::FlagEveryone => format!("the {flags} of {names} {are} on for everyone"),
-            Point::Done => format!("{names} {are} done"),
-        }
+        let names: Vec<_> = tasks.iter().map(|id| title(id)).collect();
+        let (who, are, reached) = in_words(*point, &names);
+        format!("{who} {are} {reached}")
     });
     let parts: Vec<_> = parts.collect();
     (!parts.is_empty()).then(|| and(&parts))
+}
+
+/// Such as “A” and “B”, are, merged.
+fn in_words(point: Point, titles: &[&str]) -> (String, &'static str, &'static str) {
+    let quoted: Vec<_> = titles.iter().map(|title| format!("“{title}”")).collect();
+    let names = and(&quoted);
+    let (are, s) = if titles.len() > 1 {
+        ("are", "s")
+    } else {
+        ("is", "")
+    };
+    let (who, reached) = match point {
+        Point::DesignApproved => (format!("the design{s} of {names}"), "approved"),
+        Point::Accepted => (names, "accepted"),
+        Point::Merged => (names, "merged"),
+        Point::FlagSome => (format!("the flag{s} of {names}"), "on for some people"),
+        Point::FlagEveryone => (format!("the flag{s} of {names}"), "on for everyone"),
+        Point::Done => (names, "done"),
+    };
+    (who, are, reached)
+}
+
+/// A step of another task that [`turned`] named, for [`news`].
+#[derive(Clone, Copy, Debug)]
+pub struct Affected<'a> {
+    pub step: &'a str,
+    pub title: &'a str,
+    /// It runs or left something to decide, so it goes on. See [`crate::phase::went_ahead`].
+    pub begun: bool,
+}
+
+/// What is said when a task reached a point, with the steps this freed, or when that was undone,
+/// with the steps that are held back now.
+pub fn news(title: &str, point: Point, reached: bool, steps: &[Affected<'_>]) -> String {
+    let (who, are, state) = in_words(point, &[title]);
+    let who = who.replacen("the ", "The ", usize::from(who.starts_with("the ")));
+    let named = |begun: Option<bool>| {
+        let which = steps
+            .iter()
+            .filter(|s| begun.is_none_or(|begun| s.begun == begun));
+        let names: Vec<_> = which
+            .map(|s| format!("{} of “{}”", s.step, s.title))
+            .collect();
+        (and(&names), names.len())
+    };
+    if reached {
+        return match named(None) {
+            (_, 0) => format!("{who} {are} {state}."),
+            (freed, _) => format!("{who} {are} {state}. That frees {freed}."),
+        };
+    }
+    let mut text = format!("{who} {are} not {state} any more.");
+    text += &match named(Some(false)) {
+        (_, 0) => String::new(),
+        (held, 1) => format!(" {held} waits again."),
+        (held, _) => format!(" {held} wait again."),
+    };
+    text += &match named(Some(true)) {
+        (_, 0) => String::new(),
+        (ahead, 1) => format!(" {ahead} has begun and goes on."),
+        (ahead, _) => format!(" {ahead} have begun and go on."),
+    };
+    text
 }
 
 fn and(parts: &[String]) -> String {
@@ -598,6 +648,31 @@ mod tests {
                 "seed {seed}"
             );
         }
+    }
+
+    #[test]
+    fn two_tasks_in_the_news_read_well() {
+        let step = |title, begun| Affected {
+            step: "Verify",
+            title,
+            begun,
+        };
+        let all = [
+            step("A", false),
+            step("B", true),
+            step("C", false),
+            step("D", true),
+        ];
+        assert_eq!(
+            news("X", Point::DesignApproved, false, &all),
+            "The design of “X” is not approved any more. Verify of “A” and Verify of “C” wait again. \
+            Verify of “B” and Verify of “D” have begun and go on."
+        );
+        // A title is never changed, also if it begins like the sentence.
+        assert_eq!(
+            news("the end", Point::Done, true, &[]),
+            "“the end” is done."
+        );
     }
 
     #[test]
