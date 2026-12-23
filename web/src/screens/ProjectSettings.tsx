@@ -183,7 +183,7 @@ function CheckFields({ n, check, project, base, trials, edit, remove }: {
         )}
       </div>
       <Tried n={n} project={project} base={base} command={command} called={called} trials={trials} />
-      <Button variant="link" className="justify-self-start px-0 text-destructive" onClick={remove}>Remove {called}</Button>
+      <Button variant="link" className="justify-self-start px-0 text-destructive" onClick={remove}><span>Remove {called}</span></Button>
     </>
   );
 }
@@ -220,7 +220,7 @@ function Tried({ n, project, base, command, called, trials }: { n: number; proje
           <Act change={change} shown={shown} off={off} onAct={({ newest }) =>
             void change.send<Trial[], TryCheck>(paths.project(project) + "/trials", { check: command, base, ...(newest !== undefined && { newest }) }, {
               say: `Trying ${command.name}`, shows: paths.read.trials(project), focus: `tried-${n}`,
-            })}>Try {called}</Act>
+            })}><span>Try {called}</span></Act>
         )}
     </div>
   );
@@ -232,7 +232,7 @@ function StopTry({ project, trial, focus }: { project: string; trial: Trial; foc
   return (
     <Act change={change} shown={shown} onAct={({ trialId }) =>
       void change.send<Trial[], StopTrial>(paths.project(project) + "/trials/stop", { trialId }, { say: "Stopping it", shows: paths.read.trials(project), focus })}>
-      Stop trying <Inert text={trial.check.name} />
+      <span>Stop trying <Inert text={trial.check.name} /></span>
     </Act>
   );
 }

@@ -55,7 +55,7 @@ test("a command is tried as it is typed, and its end is never shown under anothe
   await page.getByLabel("Command of check 1").fill("cargo test --locked");
   await first.getByRole("button", { name: "Try Tests" }).click();
   await expect(first).toContainText("Running on next a4576e1");
-  await expect(first.getByText("Running on")).toBeFocused();
+  await expect(first.getByRole("status").filter({ hasText: "Running on" })).toBeFocused();
   await expect(second.getByRole("button", { name: /^Try / })).toHaveAccessibleDescription("One command at a time.");
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/trials", body: { base: "next", check: { name: "Tests", command: ["cargo", "test", "--locked"] } } });
   mock.endTrial("prj-orchard", { state: "fail", output: "could not resolve host" });
