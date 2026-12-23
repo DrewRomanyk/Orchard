@@ -2,15 +2,15 @@ import { useId, useMemo, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { InboxItem, Task, TaskSummary } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { Segmented } from "../components/segmented.tsx";
 import { Glyph } from "../frame/Glyph.tsx";
 import type { State } from "../frame/state.ts";
+import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { Place, Quote, Title, Wait, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { count, list, stateWord } from "../ui/words.ts";
-import { chosen, ProjectChoice } from "./Choices.tsx";
+import { Choice, known } from "./Choices.tsx";
 import { NotDelivered } from "./Delivery.tsx";
 import { whyFinal } from "./facts.ts";
 import { Chosen, TakeOver } from "./Question.tsx";
@@ -34,7 +34,7 @@ function byTask(items: InboxItem[]): InboxItem[] {
   return [...sorted.filter((group) => group.some(isFirst)), ...sorted.filter((group) => !group.some(isFirst))].flat();
 }
 
-const KINDS = { all: "All", question: "Questions", result: "Results", design: "Designs", start: "Work to start" };
+const KINDS = { question: "Questions", result: "Results", design: "Designs", start: "Work to start" };
 type Kind = keyof typeof KINDS;
 
 /** Under which of the kinds something is found. */
@@ -51,14 +51,13 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
   const tasks = useMemo(() => new Map(all?.map((task) => [task.id, task])), [all]);
   const needs = inbox.value?.items.filter((item) => item.section === "needs_you");
   const n = needs?.length;
-  const kind = chosen(KINDS, params.get("kind"), "all");
+  const kind = known(KINDS, params.get("kind"));
   const only = projects.find((project) => project.id === params.get("project"))?.id;
-  const choose = (next: { kind?: Kind; project?: string | undefined }) => {
-    const { kind: k, project } = { kind, project: only, ...next };
-    go(href(["needs-you"], { kind: k === "all" ? undefined : k, project }), { replace: true });
-  };
-  const fits = (item: InboxItem) => (kind === "all" || kindOf[item.kind] === kind) && (only === undefined || tasks.get(item.taskId)?.projectId === only);
+  const choose = (next: { kind?: Kind | undefined; project?: string | undefined }) => go(href(["needs-you"], { kind, project: only, ...next }), { replace: true });
+  const fits = (item: InboxItem) => (kind === undefined || kindOf[item.kind] === kind) && (only === undefined || tasks.get(item.taskId)?.projectId === only);
   const shown = needs?.filter(fits);
+  const kinds = (Object.keys(KINDS) as Kind[]).map((one) => [one, needs?.filter((item) => kindOf[item.kind] === one).length ?? 0] as const)
+    .filter(([one, many]) => many > 0 || one === kind).map(([one, many]): [Kind, string] => [one, `${KINDS[one]} (${many})`]);
   const of = (kind: InboxItem["kind"]) => needs?.filter((item) => item.kind === kind).length ?? 0;
   const first = [of("question") && count(of("question"), "question"), of("result") && count(of("result"), "result")].filter((x) => x !== 0);
   return (
@@ -77,9 +76,9 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
       </div>
       {inbox.value && inbox.value.items.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
-          <Segmented aria-label="What it is" options={KINDS} value={kind} onValueChange={(next) => choose({ kind: next })} />
-          <ProjectChoice projects={projects} value={only} onChange={(project) => choose({ project })} />
-          <p role="status" className="text-sm text-muted-foreground">{shown!.length === n ? `All ${n}` : `${shown!.length} of ${n}`}</p>
+          {projects.length > 1 && <Choice label="Project" all="Every project" options={projects.map(({ id, name }) => [id, plain(name)])} value={only} onChange={(project) => choose({ project })} />}
+          <Choice label="Kind" all="Every kind" options={kinds} value={kind} onChange={(next) => choose({ kind: next })} />
+          <p role="status" className="text-sm text-muted-foreground">{shown!.length === n ? `${n} in all` : `${shown!.length} of ${n}`}</p>
         </div>
       )}
       {/* Only the tasks say which project something belongs to. */}
@@ -87,7 +86,7 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
         {() => {
           const { items } = inbox.value!;
           const lead = items.filter((item) => (item.kind === "lead_answered" || item.kind === "question" && item.section !== "needs_you")
-            && (kind === "all" || kind === "question") && (only === undefined || tasks.get(item.taskId)?.projectId === only));
+            && (kind === undefined || kind === "question") && (only === undefined || tasks.get(item.taskId)?.projectId === only));
           return (<>
             {items.length === 0 ? (
               <p>Nothing here yet. <a href={href(["projects"])} className="text-primary">Open a project</a> and write its first task.</p>
@@ -105,7 +104,7 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
   );
 }
 
-const COLUMNS = "lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,2.2fr)_7rem] lg:gap-x-4";
+const COLUMNS = "lg:grid-cols-[minmax(0,.8fr)_minmax(0,1.5fr)_minmax(0,2fr)_7rem] lg:gap-x-4";
 
 /**
  * A table with its place first, because that gives the rest its context. Below a wide screen each row stacks.
@@ -158,12 +157,12 @@ function Row({ item, task, state, title, children }: { item: InboxItem; task: Ta
   return (
     <tr role="row" className={`relative grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 px-1 py-2.5 align-top hover:bg-hover ${COLUMNS}`}>
       {/* An initiative would stand below its project. */}
-      <td role="cell" className="p-0 text-sm leading-5 text-muted-foreground lg:text-foreground"><span className="line-clamp-2"><Inert text={item.project} /></span></td>
-      <th role="rowheader" scope="row" id={`${id}t`} className="col-span-2 row-start-2 p-0 text-sm leading-5 font-normal text-muted-foreground lg:col-span-1 lg:col-start-2 lg:row-start-1">
-        {name !== undefined && <Inert text={name} />}
-      </th>
-      <td role="cell" className="col-span-2 row-start-3 grid grid-cols-[1rem_minmax(0,1fr)] gap-x-2.5 p-0 lg:col-span-1 lg:col-start-3 lg:row-start-1">
+      <td role="cell" className="p-0 leading-5 max-lg:text-sm max-lg:text-muted-foreground"><span className="line-clamp-2"><Inert text={item.project} /></span></td>
+      <th role="rowheader" scope="row" id={`${id}t`} className="col-span-2 row-start-2 grid grid-cols-[1rem_minmax(0,1fr)] gap-x-2.5 p-0 leading-5 font-normal lg:col-span-1 lg:col-start-2 lg:row-start-1">
         <span className="flex h-5 items-center"><Glyph state={state} /></span>
+        {name !== undefined && <span><Inert text={name} /></span>}
+      </th>
+      <td role="cell" className="col-span-2 row-start-3 p-0 pl-6.5 lg:col-span-1 lg:col-start-3 lg:row-start-1 lg:pl-0">
         <div className="grid content-start gap-1">
           <p>
             <a id={`i-${item.id}`} href={link(item)} aria-labelledby={`${id}q ${id}t`}

@@ -94,17 +94,17 @@ test("what needs you can be narrowed to a project and a kind, and Back finds it 
   await orchard.open("needs-you");
   const table = page.getByRole("table", { name: "Needs you" });
   const rows = table.getByRole("rowheader");
-  const kind = (name: string) => page.getByRole("radiogroup", { name: "What it is" }).getByRole("radio", { name });
+  const kind = page.getByRole("combobox", { name: "Kind" });
   const said = page.getByRole("main").getByRole("status");
   await expect(rows).toHaveCount(8);
-  await expect(said).toHaveText("All 8");
+  await expect(said).toHaveText("8 in all");
   for (const [name, n] of [["Questions", 3], ["Results", 1], ["Designs", 2], ["Work to start", 2]] as const) {
-    await kind(name).check();
+    await kind.selectOption(`${name} (${n})`);
     await expect(rows).toHaveCount(n);
     await expect(said).toHaveText(`${n} of 8`);
     await expect(page.getByRole("region", { name: "What the Lead takes care of" })).toHaveCount(name === "Questions" ? 1 : 0);
   }
-  await kind("Questions").check();
+  await kind.selectOption("Questions (3)");
   await page.getByRole("combobox", { name: "Project" }).selectOption("Engineering pack");
   await expect(rows).toHaveText(["Say when a council is worth it"]);
   await expect(page.getByRole("region", { name: "What the Lead takes care of" })).toHaveCount(0);
@@ -115,8 +115,8 @@ test("what needs you can be narrowed to a project and a kind, and Back finds it 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Say when a council is worth it");
   await page.goBack();
   await expect(rows).toHaveCount(1);
-  await expect(kind("Questions")).toBeChecked();
-  await kind("Results").check();
+  await expect(kind).toHaveValue("question");
+  await kind.selectOption("Results (1)");
   await expect(table).toHaveCount(0);
   await page.getByRole("link", { name: "Show everything that needs you" }).click();
   await expect(rows).toHaveCount(8);

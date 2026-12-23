@@ -11,7 +11,7 @@ import { Title, Wait } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { count, list, phaseWord, stateWord } from "../ui/words.ts";
-import { chosen, ProjectChoice } from "./Choices.tsx";
+import { Choice, known } from "./Choices.tsx";
 
 const STATES = { all: "All", needs: "Needs you", working: stateWord.working, waiting: stateWord.waiting, done: stateWord.done };
 type Which = keyof typeof STATES;
@@ -25,8 +25,8 @@ export function WorkPage({ params }: { params: URLSearchParams }) {
   const work = useWork();
   const inbox = useRead(read.inbox).value;
   const about = useMemo(() => Map.groupBy(inbox?.items ?? [], (item) => item.taskId), [inbox]);
-  const which = chosen(STATES, params.get("state"), "all");
-  const group = chosen(GROUPS, params.get("group"), "project");
+  const which = known(STATES, params.get("state")) ?? "all";
+  const group = known(GROUPS, params.get("group")) ?? "project";
   const { projects, states } = work;
   const only = projects?.find((project) => project.id === params.get("project"))?.id;
   const choose = (next: { which?: Which; group?: Group; only?: string | undefined }) => {
@@ -54,9 +54,9 @@ export function WorkPage({ params }: { params: URLSearchParams }) {
     <div className="grid max-w-7xl grid-cols-[minmax(0,1fr)] content-start gap-3 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
       <Title name="All work" className="font-sans text-xl font-bold tracking-normal">All work</Title>
       <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
-        <Segmented aria-label="What it is at" options={STATES} value={which} onValueChange={(next) => choose({ which: next })} />
         <Segmented aria-label="Groups" options={GROUPS} value={group} onValueChange={(next) => choose({ group: next })} />
-        <ProjectChoice projects={projects ?? []} value={only} onChange={(next) => choose({ only: next })} />
+        <Segmented aria-label="What it is at" options={STATES} value={which} onValueChange={(next) => choose({ which: next })} />
+        {projects && projects.length > 1 && <Choice label="Project" all="Every project" options={projects.map(({ id, name }) => [id, plain(name)])} value={only} onChange={(next) => choose({ only: next })} />}
         <p role="status" className="text-sm text-muted-foreground">{n !== undefined && count(n, "task")}</p>
       </div>
       <Wait of={useRead(read.allTasks)} what="all work">
