@@ -4,7 +4,6 @@
 use std::{
     collections::{HashMap, HashSet},
     fmt::Display,
-    mem::{Discriminant, discriminant},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -69,15 +68,18 @@ enum NotYet {
 
 impl NotYet {
     /// The same kind is said once. Its details can be different ones at each try.
-    fn kind(&self) -> (Discriminant<Self>, bool) {
-        let detached = matches!(
-            self,
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::NotAttached => "not attached",
+            Self::Silent(_) => "silent",
+            Self::Left(Left::Nothing) => "nothing",
+            Self::Left(Left::Something { .. }) => "something",
             Self::Left(Left::Unknown {
                 because: Because::Detached,
                 ..
-            })
-        );
-        (discriminant(self), detached)
+            }) => "detached",
+            Self::Left(Left::Unknown { .. }) => "unknown",
+        }
     }
 
     fn words(&self, plugin: &str) -> String {
