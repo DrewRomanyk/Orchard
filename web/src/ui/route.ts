@@ -1,4 +1,4 @@
-import { createHashHistory, type AnyRouter, type RouterHistory } from "@tanstack/react-router";
+import { createBrowserHistory, type AnyRouter, type RouterHistory } from "@tanstack/react-router";
 
 // Addresses live after the "#", so the Host only has to serve one page. The router reads them and
 // draws the page for them (routes.tsx). Here is what it does not know about: the one-time code, addresses
@@ -105,7 +105,15 @@ export function openHistory(later: (code: string) => void): { code: string | und
     if (known) goal = spots.get(known);
     if (late) later(late);
   }, true);
-  steps = createHashHistory();
+  // The router's own hash history adds a query that stands before the "#" to the address behind it.
+  steps = createBrowserHistory({
+    parseLocation: () => {
+      const href = location.hash.slice(1) || "/";
+      const [pathname = "", ...query] = href.split("?");
+      return { href, pathname, search: query.length ? "?" + query.join("?") : "", hash: "", state: history.state };
+    },
+    createHref: (to) => location.pathname + location.search + "#" + to,
+  });
   const { push, replace } = steps;
   steps.push = (path, state, options) => {
     leave();
@@ -118,7 +126,10 @@ export function openHistory(later: (code: string) => void): { code: string | und
   return { code, history: steps };
 }
 
-/** Gives the owner their place back whenever Back or Forward has drawn a page. The router starts every other page at its top. */
+/**
+ * Follows the router of one session. Gives the owner their place back whenever Back or Forward has drawn a
+ * page. The router starts every other page at its top.
+ */
 export function follow(theRouter: AnyRouter): void {
   router = theRouter;
   router.subscribe("onRendered", returnToSpot);

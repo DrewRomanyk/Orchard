@@ -1,5 +1,5 @@
-import { Outlet, RouterProvider, useRouterState, type AnyRouter } from "@tanstack/react-router";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Outlet, useRouterState } from "@tanstack/react-router";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Host } from "./api/host.ts";
 import { read } from "./api/paths.ts";
 import { SignIn } from "./screens/SignIn.tsx";
@@ -10,11 +10,12 @@ import { FRAME, Troubles } from "./ui/trouble.ts";
 import { HostContext, VoiceContext, useDemo, useHost, useRead, useStatus, type Voice } from "./ui/use.ts";
 import { clock } from "./ui/words.ts";
 
-export function App({ host, router }: { host: Host; router: AnyRouter }) {
-  return <HostContext value={host}><Gate router={router} /></HostContext>;
+/** `pages` is drawn anew for each session. */
+export function App({ host, pages }: { host: Host; pages: ReactNode }) {
+  return <HostContext value={host}><Gate pages={pages} /></HostContext>;
 }
 
-function Gate({ router }: { router: AnyRouter }) {
+function Gate({ pages }: { pages: ReactNode }) {
   const { phase } = useStatus();
   if (phase.kind === "opening") return <p className="alone quiet">Opening Orchard…</p>;
   if (phase.kind === "unreachable") {
@@ -28,7 +29,7 @@ function Gate({ router }: { router: AnyRouter }) {
     );
   }
   if (phase.kind === "signed_out") return <SignIn ended={phase.ended} />;
-  return <RouterProvider key={phase.session} router={router} />;
+  return <Fragment key={phase.session}>{pages}</Fragment>;
 }
 
 /** What stands around every page. */
