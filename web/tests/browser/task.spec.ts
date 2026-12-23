@@ -177,3 +177,33 @@ test("where the work is kept stands at the side, and below as soon as there is n
   await expect(opened(page)).toBeVisible();
   expect(await place()).toBe("below");
 });
+
+test("a result asks for the owner only until they decided", async ({ page, orchard }) => {
+  const result = page.getByRole("article", { name: "Result of Build" });
+  const edge = () => result.evaluate((el) => getComputedStyle(el).borderTopColor);
+  await orchard.open("tasks/t-index?phase=t-index-build");
+  await expect(result).toContainText("Accepted by");
+  const quiet = await edge();
+  await orchard.open("tasks/t-late");
+  await expect(result.getByRole("button", { name: /^Accept commit/ })).toBeVisible();
+  expect(await edge()).not.toBe(quiet);
+  // What the owner writes now goes to the next worker first.
+  orchard.mock.phase("t-late-build")[0].status = "continue";
+  orchard.mock.changed();
+  await expect(result).toContainText("Outdated.");
+  expect(await edge()).toBe(quiet);
+});
+
+test("one sees which changes are shown, those saved or those set aside", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-drafts?show=changes");
+  const which = page.getByRole("group", { name: "Which changes" });
+  const [saved, aside] = [which.getByRole("button", { name: "Saved work" }), which.getByRole("button", { name: "Set aside from worker 1" })];
+  await expect(saved).toHaveAttribute("aria-pressed", "true");
+  await expect(aside).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByRole("tabpanel")).not.toContainText("Unfinished edits");
+  await aside.click();
+  await expect(aside).toHaveAttribute("aria-pressed", "true");
+  await expect(saved).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByRole("tabpanel")).toContainText("Unfinished edits");
+  await audit(page);
+});

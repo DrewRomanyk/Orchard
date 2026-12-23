@@ -48,7 +48,7 @@ export function Question({ request: r, phase, view, focus = false, correct = fal
         </p>
       )}
       <Said by={reworded ? "The Lead asks" : "The worker asks"}>
-        <h4 id={`q-${r.id}`} ref={heading} tabIndex={-1}><Inert text={r.ask} /></h4>
+        <h4 id={`q-${r.id}`} ref={heading} tabIndex={-1} className="text-lg font-semibold"><Inert text={r.ask} /></h4>
         <p><Inert text={r.situation} /></p>
         {r.requestedScope && <p><b>Asks to be allowed:</b> <Quote text={r.requestedScope} /></p>}
       </Said>

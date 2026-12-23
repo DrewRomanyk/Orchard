@@ -2,7 +2,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Phase, RunChecks, SeenCheck, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { Close } from "../components/icons.tsx";
+import { Check, Close } from "../components/icons.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/tabs.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Quote, Wait, When } from "../ui/parts.tsx";
@@ -12,7 +12,7 @@ import { isRunning, short } from "../ui/words.ts";
 import { DesignView } from "./DesignView.tsx";
 import { Files } from "./Files.tsx";
 import { Log } from "./Log.tsx";
-import { NO_PROJECT, checksFor, ended } from "./Result.tsx";
+import { CheckLine, NO_PROJECT, checksFor } from "./Result.tsx";
 import type { TaskView } from "./Task.tsx";
 
 export type Show = "design" | "changes" | "checks" | "log";
@@ -42,7 +42,7 @@ export function Beside({ show, without, choose, close, children }: { show: Show;
     top.current?.scrollTo(0, 0);
   }, [show]);
   return (
-    <aside aria-labelledby="beside" className="sticky top-(--over,0px) flex h-[calc(100dvh-var(--over,0px))] min-w-0 flex-col border-l border-border bg-popover">
+    <aside aria-labelledby="beside" className="font-sans sticky top-(--over,0px) flex h-[calc(100dvh-var(--over,0px))] min-w-0 flex-col border-l border-border bg-popover">
       <Tabs value={show} onValueChange={(next: Show) => choose(next)} className="flex min-h-0 flex-1 flex-col">
         <div className="flex items-end gap-2 border-b border-border pt-2 pr-3 pl-5 font-sans">
           <TabsList aria-label="Beside the task" className="flex-1 border-0">
@@ -56,6 +56,10 @@ export function Beside({ show, without, choose, close, children }: { show: Show;
   );
 }
 
+const Which = ({ on, choose, children }: { on: boolean; choose: () => void; children: ReactNode }) => (
+  <Button variant="outline" aria-pressed={on} className="aria-pressed:bg-accent" onClick={choose}>{on && <Check />}{children}</Button>
+);
+
 /** Files of one exact commit or set-aside ref. The answer says itself what it compares, and that is what is shown. */
 function Changes({ phase, of, show }: { phase: Phase; of: string | undefined; show: TaskView["show"] }) {
   const runs = [phase.run!, ...phase.history].filter((run) => run.setAside);
@@ -67,13 +71,9 @@ function Changes({ phase, of, show }: { phase: Phase; of: string | undefined; sh
   return (
     <>
       {runs.length > 0 && (
-        <div className="tabs small" role="group" aria-label="Which changes">
-          <button type="button" aria-pressed={!aside} onClick={() => show("changes")}>Saved work</button>
-          {runs.map((run) => (
-            <button key={run.generation} type="button" aria-pressed={run === aside} onClick={() => show("changes", { of: run.setAside!.ref })}>
-              Set aside from worker {run.generation}
-            </button>
-          ))}
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Which changes">
+          <Which on={!aside} choose={() => show("changes")}>Saved work</Which>
+          {runs.map((run) => <Which key={run.generation} on={run === aside} choose={() => show("changes", { of: run.setAside!.ref })}>Set aside from worker {run.generation}</Which>)}
         </div>
       )}
       {aside && <p className="note">Unfinished edits from after the last save. They may be half done. They are not part of any save, result or check, and the next worker does not get them.</p>}
@@ -86,7 +86,7 @@ function Changes({ phase, of, show }: { phase: Phase; of: string | undefined; sh
         <Wait of={changes} what="the changes">
           {(answer) => answer.of !== wanted ? <p className="note bad">Orchard answered about another commit, so its files are not shown here.</p> : (
             <>
-              <p className="quiet">
+              <p className="font-sans text-base text-muted-foreground">
                 From <code>{short(answer.from)}</code> to {aside ? "the edits set aside" : <code>{short(answer.to)}</code>}
                 {saved && wanted === newest?.commit && <>, save {newest.number}: <Quote text={newest.note} /></>}
               </p>
@@ -99,43 +99,47 @@ function Changes({ phase, of, show }: { phase: Phase; of: string | undefined; sh
   );
 }
 
+const PART = "grid grid-cols-[minmax(0,1fr)] gap-2.5 font-sans text-base";
+
 function Checks({ phase, view }: { phase: Phase; view: TaskView }) {
   const commit = phase.save?.commit;
   const checks = commit ? checksFor(commit, phase, view.project) : [];
   const busy = checks?.some((c) => c.state === "running") ?? false;
   return (
     <>
-      <section>
-        <h3>Checks {commit && <span className="quiet">on <code>{short(commit)}</code></span>}</h3>
-        <p className="quiet">Orchard ran these itself, on a clean copy of the last save.</p>
+      <section className={PART}>
+        <h3 className="text-lg font-semibold">Checks {commit && <span className="text-base font-normal text-muted-foreground">on <code>{short(commit)}</code></span>}</h3>
+        <p className="text-muted-foreground">Orchard ran these itself, on a clean copy of the last save.</p>
         {!checks && <p className="note">{NO_PROJECT}</p>}
         {checks?.length === 0 && <p>{commit ? "This project has no checks." : "Nothing is saved yet, so there is nothing to check."}</p>}
-        <ul className="plain checks">
-          {checks?.map((c) => (
-            <li key={c.name} className={c.state}>
-              <Inert text={c.name} /> <b>{ended(c)}</b>
-              {c.output && (
-                <details open={c.state === "fail"}>
-                  <summary>Output</summary>
-                  <pre><Inert text={c.output} /></pre>
-                </details>
-              )}
-            </li>
-          ))}
-        </ul>
+        {checks && checks.length > 0 && (
+          <ul className="list-none divide-y divide-border border-y border-border">
+            {checks.map((c) => (
+              <li key={c.name} className="py-1.75">
+                <CheckLine check={c} />
+                {c.output && (
+                  <details open={c.state === "fail"}>
+                    <summary>Output</summary>
+                    <pre><Inert text={c.output} /></pre>
+                  </details>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
         {commit && checks && checks.length > 0 && <RunAgain phase={phase} commit={commit} checks={checks.map(({ name, state, attempt }) => ({ name, state, attempt }))} busy={busy} />}
       </section>
-      <section>
-        <h3>What the worker says it showed</h3>
-        <p className="quiet">These are the worker’s own claims. Orchard did not check them.</p>
+      <section className={`${PART} mt-2 border-t border-border pt-4`}>
+        <h3 className="text-lg font-semibold">What the worker says it showed</h3>
+        <p className="text-muted-foreground">These are the worker’s own claims. Orchard did not check them.</p>
         {phase.evidence.length === 0 ? <p>{isRunning(phase) ? "No claims yet." : "The worker left no evidence."}</p> : (
-          <ul className="plain claims">
+          <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-3">
             {phase.evidence.map((e, i) => (
-              <li key={i} className={e.current ? "" : "old"}>
-                <p className="src"><b>{e.current ? "Claim" : "Outdated claim"}</b><span>{e.current ? "For" : e.commit === phase.save?.commit ? "For an earlier result of" : "For the older commit"} <code>{short(e.commit)}</code></span></p>
+              <li key={i} className={`grid grid-cols-[minmax(0,1fr)] gap-1 border-l-3 pl-3.5 ${e.current ? "border-input" : "border-dashed border-input"}`}>
+                <p className="flex flex-wrap gap-x-2 text-sm text-muted-foreground"><b className="font-semibold">{e.current ? "Claim" : "Outdated claim"}</b><span>{e.current ? "For" : e.commit === phase.save?.commit ? "For an earlier result of" : "For the older commit"} <code>{short(e.commit)}</code></span></p>
                 <p><Inert text={e.claim} /></p>
-                <p className="quiet"><b>How:</b> <Inert text={e.method} /></p>
-                <p className="quiet"><b>Seen:</b> <Inert text={e.observed} /></p>
+                <p className="text-muted-foreground"><b className="font-semibold">How:</b> <Inert text={e.method} /></p>
+                <p className="text-muted-foreground"><b className="font-semibold">Seen:</b> <Inert text={e.observed} /></p>
               </li>
             ))}
           </ul>
@@ -162,7 +166,7 @@ function PhaseLog({ phase }: { phase: Phase }): ReactNode {
   const run = phase.run!;
   return (
     <>
-      <p className="quiet">
+      <p className="font-sans text-base text-muted-foreground">
         Oldest line first. Worker {run.generation} started <When at={run.startedAt} />.
       </p>
       <Log path={paths.read.log(phase.id)} run={run} />
