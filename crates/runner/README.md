@@ -190,7 +190,7 @@ sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
 
 Some computers have that restriction switched off, and need nothing. Without administrator rights there is no clean way around it: the profile is for `/usr/bin/bwrap` only, and we do not borrow another program's.
 
-**Try a computer first.** This attacks the same room and says what was kept. It only touches what it made itself, connects to nothing outside, changes nothing and needs no administrator:
+**Try a computer first.** This attacks the same room and says what was kept. It only touches what it made itself, connects to nothing outside, changes nothing and needs no administrator. What it prints can be pasted anywhere, because it shows no name and no folder of the owner:
 
 ```sh
 sh scripts/try-linux-sandbox.sh

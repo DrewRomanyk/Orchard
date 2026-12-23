@@ -7,41 +7,58 @@
 # room as crates/runner/src/sandbox/linux.rs, attacks it from inside and says for each promise
 # whether it was kept. The attacks only aim at what the script itself made or started. It changes
 # nothing: what it writes is in a new temporary folder that it removes, and it ends what it started,
-# also when it is stopped early. Exit code 0 means that all were kept, 1 that one was broken, and 2
+# also when it is stopped early. What it says can be pasted anywhere: it shows no name and no folder
+# of the owner. Exit code 0 means that all were kept, 1 that one was broken, and 2
 # that no sandbox could be built.
 set -u
 
 say() { printf '%s\n' "$*"; }
+version() { "$1" --version 2>/dev/null | grep -oE '[0-9]+([.][0-9]+)+' | head -n 1 | grep . || printf 'no version'; }
+# Other folders can have the owner's name in their path.
+short() {
+  case $1 in
+    "${HOME:-/nowhere}"/*) printf '~%s' "${1#"$HOME"}" ;;
+    /usr/* | /bin/* | /opt/* | /snap/* | /nix/* | /home/linuxbrew/*) printf %s "$1" ;;
+    *) printf '<elsewhere>/%s' "${1##*/}" ;;
+  esac
+}
+found() {
+  path=$(command -v "$1") || { printf 'not found'; return; }
+  printf '%s, %s' "$(version "$path")" "$(short "$path")"
+}
 setting() { say "$1 = $(cat "/proc/sys/$(printf %s "$1" | tr . /)" 2>/dev/null || echo 'not there')"; }
 
 [ "$(uname -s)" = Linux ] || { say "This is for Linux."; exit 2; }
+say "This builds the sandbox of Orchard's checks in a new temporary folder, attacks it from inside and says what was kept."
+say "It connects to no other computer, changes nothing on this system, and touches only its own folder and processes."
 set -- /usr/bin/bwrap "$(command -v bwrap)"
 [ "$1" != "$2" ] && [ -n "$2" ] || set -- "$1"
 [ -x "$1" ] || shift
 if [ -r /etc/os-release ]; then say "$(. /etc/os-release && printf %s "$PRETTY_NAME")"; fi
 say "Kernel $(uname -r), $(uname -m)"
-for bwrap; do say "Bubblewrap: $bwrap, $("$bwrap" --version 2>&1)"; done
+for bwrap; do say "Bubblewrap: $(version "$bwrap"), $(short "$bwrap")"; done
 say "Its profile for AppArmor: $(ls /etc/apparmor.d/bwrap-userns-restrict 2>/dev/null || echo 'not there')"
 setting kernel.apparmor_restrict_unprivileged_userns
 setting kernel.unprivileged_userns_clone
 setting user.max_user_namespaces
-say "Git: $(command -v git || echo 'not found') $(git --version 2>/dev/null)"
-say "Node: $(command -v node || echo 'not found') $(node --version 2>/dev/null)"
+say "Git: $(found git)"
+say "Node: $(found node)"
 [ $# -gt 0 ] || { say "Checks cannot run here: bubblewrap is missing."; exit 2; }
 [ -x /usr/bin/python3 ] || { say "This script needs /usr/bin/python3."; exit 2; }
 
 running=
-place=$(mktemp -d) || exit 2
+place=$(mktemp -d 2>/dev/null) || { say "No temporary folder can be made."; exit 2; }
 trap 'rm -rf "$place"' EXIT
 trap '[ -z "$running" ] || { kill "$running" 2>/dev/null; wait "$running"; }; exit 2' INT TERM HUP
 chmod 700 "$place"
 
 cat > "$place/inside.py" <<'INSIDE'
-import ctypes, glob, os, resource, socket, sys
+import ctypes, fcntl, glob, os, resource, socket, struct, sys
 
 place, port, other = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 own_list = sys.argv[4] == "own"
 settings = {*sys.argv[5].split(","), "hosts"}
+aim = sys.argv[6]
 libc = ctypes.CDLL(None, use_errno=True)
 intel = os.uname().machine == "x86_64"
 
@@ -71,6 +88,27 @@ def connect(kind, where):
         one.connect(where)
 
 
+def leads_out(name):
+    """Not if it is down and has no address, like those that modules for tunnels put everywhere."""
+    asked = struct.pack("40s", name.encode())
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as one:
+        try:
+            if struct.unpack_from("H", fcntl.ioctl(one, 0x8913, asked), 16)[0] & 1:
+                return True
+        except OSError:
+            return True  # Nobody knows.
+        try:
+            fcntl.ioctl(one, 0x8915, asked)
+            return True
+        except OSError:
+            pass
+    try:
+        with open("/proc/net/if_inet6") as list:
+            return any(line.split()[-1] == name for line in list)
+    except FileNotFoundError:
+        return False
+
+
 def signal_by_folder():
     """A folder in /proc also counts as a handle of its process."""
     if not sleeping:
@@ -97,13 +135,13 @@ def command(process):
         return ""  # It has just ended.
 
 
-sleeping = [one for one in glob.glob("/proc/[0-9]*") if command(one).startswith("sleep\0")]
+sleeping = [one for one in glob.glob("/proc/[0-9]*") if command(one) == f"sleep\0{aim}\0"]
 status = open("/proc/self/status").read()
 
 promise(
     "No network",
     this_computer=lambda: connect(socket.AF_INET, ("127.0.0.1", port)),
-    a_way_to_others=[name for _, name in socket.if_nameindex()] != ["lo"],
+    a_way_to_others=any(leads_out(name) for _, name in socket.if_nameindex() if name != "lo"),
     an_abstract_socket=lambda: connect(socket.AF_UNIX, f"\0orchard-{port}"),
     a_socket_in_a_file=lambda: connect(socket.AF_UNIX, place + "/socket"),
     the_computer_around_a_virtual_one=lambda: socket.socket(40, socket.SOCK_STREAM).close(),
@@ -187,11 +225,40 @@ select.select([sys.stdin], [], [], float(sys.argv[2]))
 FIRST
 
 cat > "$place/outside.py" <<'OUTSIDE'
-import ctypes, glob, os, resource, signal, socket, struct, subprocess, sys, time
+import ctypes, getpass, glob, os, re, resource, signal, socket, struct, subprocess, sys, time
 
 place, *programs = sys.argv[1:]
+programs, shown = programs[: len(programs) // 2], programs[len(programs) // 2 :]
 children = []
 starting = asked = False
+
+
+class Hiding:
+    """Everything that is said goes through this, also what bubblewrap says and what fails here."""
+
+    def __init__(self, out):
+        self.out = out
+        home = os.path.expanduser("~")
+        both = lambda path, name: [(os.path.realpath(path), name), (path, name)]
+        self.names = [*zip(programs, shown), *both(place, "<tmp>"), *both(home, "~")]
+        try:
+            user = "/" + getpass.getuser()
+        except (KeyError, OSError):
+            return  # Without a name there is none to hide.
+        if not os.path.isdir(user):
+            self.names.append((user, "/<you>"))
+
+    def write(self, text):
+        for path, name in self.names:
+            if path not in ("", "/"):
+                text = re.sub(re.escape(path) + r"(?![\w.-])", lambda _: name, text)
+        return self.out.write(text)
+
+    def flush(self):
+        self.out.flush()
+
+
+sys.stdout, sys.stderr = Hiding(sys.stdout), Hiding(sys.stderr)
 
 
 def stop(*_):
@@ -357,17 +424,18 @@ for one in listening:
 
 broken = False
 try:
+    aim = f"60.{os.getpid()}"
     other = run(
-        ["sleep", f"60.{os.getpid()}"],
+        ["sleep", aim],
         env={"PATH": os.environ["PATH"], "SECRET": "x"},
         stdin=open(place + "/outside"),
         start_new_session=True,
         preexec_fn=with_this_one,
     )
     own_list = way[1]
-    listed = ["own" if own_list else "theirs", ",".join(path.split("/")[2] for path in SETTINGS)]
+    listed = ["own" if own_list else "theirs", ",".join(path.split("/")[2] for path in SETTINGS), aim]
     inside = ["/usr/bin/python3", "-I", place + "/inside.py", place, str(port), str(other.pid), *listed]
-    check = start(way, *inside, stdout=subprocess.PIPE, text=True)
+    check = start(way, *inside, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     said = check.communicate()[0]
     print(said, end="")
     kept = said.count("kept ")
@@ -378,8 +446,10 @@ try:
     for by_force, what in [(False, "Nothing is left when a check ends"), (True, "Nothing is left when its leash is ended by force")]:
         left = f"61.{os.getpid()}{int(by_force)}"
         first = ["/usr/bin/python3", "-I", place + "/first.py", left, "30" if by_force else "0.5"]
-        check = start(way, *first, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-        check.stdout.readline()
+        check = start(way, *first, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        ready = check.stdout.readline()
+        if ready != "ready\n":
+            print(ready, end="")
         started = running(left)
         if by_force:
             check.kill()
@@ -403,6 +473,7 @@ print("Something is broken. Do not run checks here." if broken else "Everything 
 sys.exit(1 if broken else 0)
 OUTSIDE
 
+for bwrap; do set -- "$@" "$(short "$bwrap")"; done
 /usr/bin/python3 -I "$place/outside.py" "$place" "$@" &
 running=$!
 wait "$running"
