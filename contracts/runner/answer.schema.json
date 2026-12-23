@@ -23,7 +23,7 @@
         "format": { "const": 1 },
         "name": { "$ref": "#/$defs/id" },
         "version": { "$ref": "#/$defs/id" },
-        "accounts": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/account" } }
+        "accounts": { "description": "A runner names at most a thousand different ones while it is attached, because Orchard forgets none.", "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/account" } }
       }
     },
     "account": {
@@ -40,7 +40,7 @@
           "description": "For the owner, before the first start: what comes through in spite of a clean setup or a sandbox, and who gets what the agent reads.",
           "type": "string",
           "maxLength": 1000,
-          "pattern": "\\S"
+          "pattern": "[^\\u0000-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
         },
         "ready": {
           "oneOf": [
@@ -49,7 +49,7 @@
               "type": "object",
               "additionalProperties": false,
               "required": ["is", "why"],
-              "properties": {"is": {"enum": ["no", "unknown"]}, "why": {"type": "string", "maxLength": 1000, "pattern": "\\S"}}
+              "properties": {"is": {"enum": ["no", "unknown"]}, "why": { "$ref": "#/$defs/why" }}
             }
           ]
         },
@@ -103,7 +103,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["call", "is", "why"],
-      "properties": {"call": {"const": "look"}, "is": {"const": "unseen"}, "why": {"type": "string", "maxLength": 1000, "pattern": "\\S"}}
+      "properties": {"call": {"const": "look"}, "is": {"const": "unseen"}, "why": { "$ref": "#/$defs/why" }}
     },
     "state": {
       "oneOf": [
@@ -126,7 +126,7 @@
           }
         },
         {
-          "description": "There is evidence that this turn ended, and it waits for nothing. Something of it can still run.",
+          "description": "There is evidence that this turn ended, and it waits for nothing. Something of it can still run. It stays over with the same end, but an unknown one can become known.",
           "type": "object",
           "additionalProperties": false,
           "required": ["is", "turn", "end"],
@@ -134,13 +134,13 @@
         }
       ]
     },
-    "turn": { "description": "The present turn. Null if the product does not name it. Then it takes no hint.", "oneOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
+    "turn": { "description": "The present turn. Null if it is not known now. It can become known later, but never becomes another one. Without it there is no hint.", "oneOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
     "permission": {
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "for", "text"],
       "properties": {
-        "id": { "description": "Belongs to one action of one turn. Never used again.", "$ref": "#/$defs/id" },
+        "id": { "description": "Belongs to one action of one turn. Never used again. All that one run asks takes at most a million characters, options included, and each one counts 100 more.", "$ref": "#/$defs/id" },
         "for": { "description": "Also if the runner cannot tell a permission from a question.", "const": "permission" },
         "text": { "$ref": "#/$defs/ask" }
       }
@@ -175,7 +175,7 @@
           "properties": {
             "is": { "const": "failed" },
             "because": { "enum": ["signed_out", "permission_denied", "refusal", "connection", "unknown"] },
-            "detail": {"type": "string", "maxLength": 1000, "pattern": "\\S"}
+            "detail": { "$ref": "#/$defs/why" }
           }
         },
         {
@@ -185,10 +185,10 @@
           "properties": {
             "is": { "const": "failed" },
             "because": { "const": "usage_limit" },
-            "detail": {"type": "string", "maxLength": 1000, "pattern": "\\S"},
+            "detail": { "$ref": "#/$defs/why" },
             "resets": {
               "description": "Seconds since 1970 in UTC, or the tool's own words.",
-              "oneOf": [{"$ref": "#/$defs/count"}, {"type": "string", "maxLength": 1000, "pattern": "\\S"}, {"type": "null"}]
+              "oneOf": [{"$ref": "#/$defs/count"}, { "$ref": "#/$defs/why" }, {"type": "null"}]
             }
           }
         }
@@ -228,7 +228,7 @@
       "required": ["kind", "text", "sent"],
       "properties": {
         "kind": { "enum": ["said", "ran", "edited", "orchard", "problem"] },
-        "text": {"type": "string", "maxLength": 4000, "pattern": "\\S"},
+        "text": {"type": "string", "maxLength": 4000, "pattern": "[^\\u0000-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"},
         "sent": { "description": "It says what a tool sent out of this computer. The runner keeps it until Orchard asked for what comes after it.", "type": "boolean" }
       }
     },
@@ -245,7 +245,7 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["call", "left", "why"],
-          "properties": {"call": {"const": "stop"}, "left": {"const": "something"}, "why": {"type": "string", "maxLength": 1000, "pattern": "\\S"}}
+          "properties": {"call": {"const": "stop"}, "left": {"const": "something"}, "why": { "$ref": "#/$defs/why" }}
         },
         {
           "type": "object",
@@ -258,7 +258,7 @@
               "description": "detached: all the runner ever saw has ended and nothing can start again, but a program that got away unseen could be left. late: a start may still be on its way. unreachable: the product does not answer.",
               "enum": ["detached", "late", "unreachable", "other"]
             },
-            "why": {"type": "string", "maxLength": 1000, "pattern": "\\S"}
+            "why": { "$ref": "#/$defs/why" }
           }
         }
       ]
@@ -277,22 +277,23 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["call", "is", "why"],
-      "properties": {"call": {"enum": ["prepare", "go"]}, "is": {"const": "refused"}, "why": {"type": "string", "maxLength": 1000, "pattern": "\\S"}}
+      "properties": {"call": {"enum": ["prepare", "go"]}, "is": {"const": "refused"}, "why": { "$ref": "#/$defs/why" }}
     },
     "unknown": {
       "description": "It may have happened, or another call for this run is still at work.",
       "type": "object",
       "additionalProperties": false,
       "required": ["call", "is", "why"],
-      "properties": {"call": {"enum": ["prepare", "go", "hint", "decide", "answer"]}, "is": {"const": "unknown"}, "why": {"type": "string", "maxLength": 1000, "pattern": "\\S"}}
+      "properties": {"call": {"enum": ["prepare", "go", "hint", "decide", "answer"]}, "is": {"const": "unknown"}, "why": { "$ref": "#/$defs/why" }}
     },
     "id": {
       "description": "One line without spaces around it. Both sides use the same limit.",
       "type": "string",
       "maxLength": 200,
-      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[^\\u0000-\\u001f]+$"
+      "pattern": "^[^\\u0000-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]([^\\u0000-\\u001f]*[^\\u0000-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff])?(?![\\s\\S])"
     },
-    "ask": {"description": "What exactly the agent wants to do, or its question.", "type": "string", "maxLength": 4000, "pattern": "\\S"},
+    "why": {"description": "For the owner. Blank means the same in every language: only what this pattern names.", "type": "string", "maxLength": 1000, "pattern": "[^\\u0000-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"},
+    "ask": {"description": "What exactly the agent wants to do, or its question.", "type": "string", "maxLength": 4000, "pattern": "[^\\u0000-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"},
     "pays": { "enum": ["claude_plan", "chatgpt_plan", "google_plan", "api_key", "nobody", "unknown"] },
     "reach": {
       "description": "orchard_only means that everything it does outside its folder goes through Orchard's tools. own_logins means that it could use the owner's own.",
