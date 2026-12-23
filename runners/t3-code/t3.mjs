@@ -85,20 +85,24 @@ function runs(pid, startedAt) {
 
 /** True if this process has the other end of the connection. Who listens can change at any moment,
  * but nobody can take over a connection. */
-function holds(pid, { localPort: ours, remotePort: its }) {
+export function holds(pid, { remoteAddress, localPort: ours, remotePort: its }) {
+  const isSix = remoteAddress === "::1"; // Otherwise 127.0.0.1. Both ends have the same address.
   try {
     if (process.platform === "darwin") {
       const asked = ["-nP", "-a", "-p", String(pid), `-iTCP:${ours}`, "-sTCP:ESTABLISHED", "-Fn"];
       const told = execFileSync("/usr/sbin/lsof", asked, {
         encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
       });
-      return told.split("\n").some((line) => line.includes(`:${its}->`) && line.endsWith(`:${ours}`));
+      const at = isSix ? "[::1]" : "127.0.0.1";
+      return told.split("\n").includes(`n${at}:${its}->${at}:${ours}`);
     }
     const port = (place) => parseInt(place.split(":")[1], 16);
+    const at = isSix ? "01000000:" : "0100007F:";
     const sockets = ["/proc/net/tcp", "/proc/net/tcp6"].filter((name) => existsSync(name))
       .flatMap((name) => readFileSync(name, "utf8").trim().split("\n").slice(1))
       .map((line) => line.trim().split(/\s+/))
-      .filter(([, here, there]) => port(here) === its && port(there) === ours)
+      .filter(([, here, there]) => [here, there].every((place) => place.includes(at))
+        && port(here) === its && port(there) === ours)
       .map((fields) => `socket:[${fields[9]}]`);
     return readdirSync(`/proc/${pid}/fd`).some((name) => {
       try {

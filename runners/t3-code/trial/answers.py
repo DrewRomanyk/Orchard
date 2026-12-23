@@ -429,6 +429,26 @@ class Answers(unittest.TestCase):
         self.assertTrue(heard.exists(), "The plugin has to come by")
         self.assertNotIn("secret", heard.read_text())
 
+    def test_a_connection_with_the_same_ports_at_another_address_is_another_one(self):
+        told = self.node(f"""
+            import {{ once }} from "node:events";
+            import {{ connect, createServer }} from "node:net";
+            import {{ holds }} from "{(PLUGIN / "t3.mjs").as_uri()}";
+            const other = {{ "127.0.0.1": "::1", "::1": "127.0.0.1" }};
+            for (const host of ["127.0.0.1", "::1"]) {{
+              const server = createServer().listen(0, host);
+              await once(server, "listening");
+              const socket = connect(server.address().port, host);
+              await Promise.all([once(socket, "connect"), once(server, "connection")]);
+              const {{ localPort, remotePort }} = socket;
+              for (const remoteAddress of [host, other[host]]) {{
+                console.log(holds(process.pid, {{ remoteAddress, localPort, remotePort }}));
+              }}
+            }}
+            process.exit();
+        """)
+        self.assertEqual(told.split(), ["true", "false"] * 2)
+
     def other(self, *args):
         """Writes down whatever it hears."""
         words = """if True:
