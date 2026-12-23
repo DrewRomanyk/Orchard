@@ -1,0 +1,197 @@
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { together } from "../api/host.ts";
+import { read } from "../api/paths.ts";
+import type { Project, TaskSummary } from "../api/types.ts";
+import { Button, buttonVariants } from "../components/button.tsx";
+import { ArrowLeft, ArrowRight, Plus, Search as SearchIcon } from "../components/icons.tsx";
+import { OneLine } from "../text/Text.tsx";
+import { href, NEEDS_YOU, step, usePlace } from "../ui/route.ts";
+import { useRead } from "../ui/use.ts";
+import { stateWord } from "../ui/words.ts";
+import { cn } from "cn";
+import { Glyph, Logo } from "./Glyph.tsx";
+import { NEW_TASK_KEYS, SEARCH_KEYS } from "./Search.tsx";
+import { isQuiet, QUIET, statesOf, type State } from "./state.ts";
+
+/** Where the owner is, as far as the sidebar knows it. */
+export interface Here {
+  page: string;
+  project?: string | undefined;
+  task?: string | undefined;
+}
+
+/** Which lists of quiet tasks are unfolded. It outlives the drawer, and ends with the session. */
+export type Folds = [open: ReadonlySet<string>, set: (key: string, open: boolean) => void];
+
+export function useFolds(): Folds {
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  return [open, (key, on) => setOpen((was) => {
+    const next = new Set(was);
+    if (on) next.add(key);
+    else next.delete(key);
+    return next;
+  })];
+}
+
+/** What the frame and the lists of work rest on. Each part is there as soon as it is known, and `all` once everything is. */
+export function useWork() {
+  const [projects, tasks, inbox] = [useRead(read.projects), useRead(read.allTasks), useRead(read.inbox)];
+  return useMemo(() => {
+    const states = tasks.value && inbox.value && statesOf(tasks.value, inbox.value.items);
+    const byProject = Map.groupBy(tasks.value ?? [], (task) => task.projectId);
+    return {
+      projects: projects.value, tasks: tasks.value, inbox: inbox.value, states, all: together({ projects, tasks, inbox }),
+      needs: inbox.value?.items.filter((item) => item.section === "needs_you").length,
+      of: (project: string) => byProject.get(project) ?? [],
+    };
+  }, [projects, tasks, inbox]);
+}
+export type Work = ReturnType<typeof useWork>;
+
+/** The project the owner is in, or else the first one. */
+export const newTaskIn = ({ projects, tasks }: Work, here: Here): string | undefined => {
+  const near = here.project ?? tasks?.find((task) => task.id === here.task)?.projectId;
+  return projects?.find((project) => project.id === near)?.id ?? projects?.[0]?.id;
+};
+
+const ROW = "flex min-h-7.5 w-full items-center gap-2.25 rounded-md border border-transparent px-2 py-0.5 text-foreground no-underline hover:bg-border/50 focus-visible:-outline-offset-2 aria-[current]:border-border aria-[current]:bg-background touch:min-h-touch";
+
+export function Sidebar({ work, here, folds, onSearch }: { work: Work; here: Here; folds: Folds; onSearch: () => void }) {
+  const { projects, states, needs, of } = work;
+  const target = newTaskIn(work, here);
+  const open = here.task === undefined ? undefined : states?.get(here.task);
+  const box = useRef<HTMLDivElement>(null);
+  const project = work.tasks?.find((task) => task.id === here.task)?.projectId;
+  const fold = open && isQuiet(open) && project !== undefined ? foldOf(project, open) : undefined;
+  const [, setFold] = folds;
+
+  // What is open is unfolded under its own state and in sight, whichever page it was opened from. Only when
+  // it opens or changes its state: afterwards the owner may fold it and look elsewhere.
+  const at = `${here.page} ${here.project ?? here.task ?? ""} ${open ?? ""}`;
+  const bring = useRef(false);
+  useLayoutEffect(() => {
+    bring.current = true;
+    if (fold) setFold(fold, true);
+  }, [at]);
+  useLayoutEffect(() => {
+    const list = box.current;
+    const row = list?.querySelector("a[aria-current]");
+    if (!bring.current || !list || !row) return;
+    bring.current = false;
+    const [around, inside] = [list.getBoundingClientRect(), row.getBoundingClientRect()];
+    if (inside.top < around.top + 44) list.scrollTop -= around.top + 44 - inside.top;
+    else if (inside.bottom > around.bottom - 14) list.scrollTop += inside.bottom - around.bottom + 14;
+  });
+
+  const page = (...names: string[]) => (names.includes(here.page) ? "page" : undefined);
+  return (
+    <nav aria-label="Orchard" className="flex h-full flex-col bg-muted font-sans text-base text-foreground">
+      <div className="flex items-center gap-0.5 pt-2.25 pr-2.5 pb-2 pl-3">
+        <a href={NEEDS_YOU} className="mr-auto flex min-h-8 items-center gap-2.25 rounded-sm pr-2 text-[1rem] font-bold tracking-tight text-foreground no-underline touch:min-h-touch"><Logo />Orchard</a>
+        <Steps />
+      </div>
+      <div className="px-2.5 pb-1.5">
+        <Button variant="outline" onClick={onSearch} aria-keyshortcuts="Meta+K Control+K" className="w-full justify-start gap-2 border-border px-2.5 text-base font-normal text-muted-foreground">
+          <SearchIcon />Search<kbd aria-hidden="true" className="ml-auto font-sans text-xs">{SEARCH_KEYS}</kbd>
+        </Button>
+      </div>
+      {target !== undefined && (
+        <div className="px-2.5 pb-1.5">
+          <a href={href(["projects", target, "new"])} aria-keyshortcuts="Alt+N" className={cn(buttonVariants({ variant: "outline" }), "flex min-h-8.5 justify-start gap-2 border-primary px-2.5 text-base text-primary no-underline")}>
+            <Plus />New task<kbd aria-hidden="true" className="ml-auto font-sans text-xs font-normal text-muted-foreground">{NEW_TASK_KEYS}</kbd>
+          </a>
+        </div>
+      )}
+      <div className="px-2 pb-2">
+        <a href={NEEDS_YOU} aria-current={page("needs-you")} className={ROW}>
+          Needs you
+          {needs ? <span className="ml-auto min-w-5 rounded-full bg-count px-1.5 text-center text-xs leading-5 font-bold text-count-foreground">{needs}</span> : null}
+        </a>
+        <a href={href(["work"])} aria-current={page("work")} className={ROW}>All work</a>
+      </div>
+      <div ref={box} className="min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-border" data-slot="projects">
+        <ul className="list-none">
+          {projects?.map((one) => (
+            <li key={one.id} className="border-b border-border p-2">
+              <ProjectRow project={one} current={here.project === one.id && here.page === "projects"} />
+              {states && <Tasks of={one.id} tasks={of(one.id)} states={states} here={here.task} folds={folds} />}
+            </li>
+          ))}
+        </ul>
+        <div className="p-2">
+          <a href={href(["projects", "new"])} aria-current={here.page === "new-project" ? "page" : undefined} className={cn(ROW, "text-muted-foreground")}><Plus className="size-4 shrink-0" />New project</a>
+        </div>
+      </div>
+      <div className="border-t border-border p-2">
+        <a href={href(["settings"])} aria-current={page("settings")} className={ROW}>Settings</a>
+      </div>
+    </nav>
+  );
+}
+
+function ProjectRow({ project, current }: { project: Project; current: boolean }) {
+  return (
+    <a href={href(["projects", project.id])} aria-current={current ? "page" : undefined} className={cn(ROW, "font-bold")}>
+      <OneLine text={project.name} className="flex-1" />
+    </a>
+  );
+}
+
+const foldOf = (group: string, state: State) => `${group} ${state}`;
+
+/** The tasks of one group. Those that need the owner are always listed. Each quiet state has its own fold. */
+function Tasks({ of, tasks, states, here, folds: [open, setOpen] }: {
+  of: string;
+  tasks: TaskSummary[];
+  states: Map<string, State>;
+  here: string | undefined;
+  folds: Folds;
+}) {
+  const id = useId();
+  const line = (task: TaskSummary) => {
+    const state = states.get(task.id)!;
+    return (
+      <li key={task.id}>
+        <a href={href(["tasks", task.id])} aria-current={here === task.id ? "page" : undefined} className={cn(ROW, "pl-5")}>
+          <Glyph state={state} />
+          <OneLine text={task.title} className="flex-1" /><span className="sr-only">, {stateWord[state].toLowerCase()}</span>
+        </a>
+      </li>
+    );
+  };
+  const quiet = QUIET.map((state) => ({ state, key: foldOf(of, state), list: tasks.filter((task) => states.get(task.id) === state) })).filter(({ list }) => list.length);
+  const needs = tasks.filter((task) => !isQuiet(states.get(task.id)!));
+  return (
+    <>
+      {needs.length > 0 && <ul className="list-none">{needs.map(line)}</ul>}
+      {quiet.length > 0 && (
+        <div className="flex flex-wrap gap-0.75 pt-0.5 pl-5">
+          {quiet.map(({ state, key, list }) => (
+            <button key={key} type="button" aria-expanded={open.has(key)} aria-label={`${stateWord[state]}, ${list.length}`} title={stateWord[state]}
+              aria-current={!open.has(key) && list.some((task) => task.id === here) ? "true" : undefined}
+              onClick={() => setOpen(key, !open.has(key))}
+              className="flex min-h-6 cursor-pointer items-center gap-1.25 rounded-md border border-transparent px-1.5 text-xs text-muted-foreground hover:bg-border/50 aria-[current]:border-border aria-[current]:bg-background aria-expanded:border-border aria-expanded:bg-background aria-expanded:text-foreground touch:min-h-touch touch:min-w-touch touch:justify-center">
+              <Glyph state={state} />{list.length}
+            </button>
+          ))}
+        </div>
+      )}
+      {quiet.filter(({ key }) => open.has(key)).map(({ state, key, list }) => (
+        <div key={key}>
+          <p className="pt-1 pl-5 text-xs text-muted-foreground" id={id + state}>{stateWord[state]}</p>
+          <ul aria-labelledby={id + state} className="list-none">{list.map(line)}</ul>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function Steps() {
+  usePlace();
+  return (
+    <>
+      <Button variant="ghost" size="icon" aria-label="Back" title="Back" disabled={!step.canBack()} focusableWhenDisabled onClick={step.back} className="data-disabled:border-transparent data-disabled:opacity-50"><ArrowLeft /></Button>
+      <Button variant="ghost" size="icon" aria-label="Forward" title="Forward" disabled={!step.canForward()} focusableWhenDisabled onClick={step.forward} className="data-disabled:border-transparent data-disabled:opacity-50"><ArrowRight /></Button>
+    </>
+  );
+}

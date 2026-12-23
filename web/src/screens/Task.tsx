@@ -75,7 +75,7 @@ function Loaded({ task, project, accounts, params }: {
     // The frame around the task is behind the inspector too.
     const cover = (on: boolean) => {
       document.documentElement.classList.toggle("covered", on);
-      for (const part of document.querySelectorAll<HTMLElement>(".rail, .skip")) part.inert = on;
+      for (const part of document.querySelectorAll<HTMLElement>("[data-frame], .skip")) part.inert = on;
     };
     cover(covered);
     return () => cover(false);

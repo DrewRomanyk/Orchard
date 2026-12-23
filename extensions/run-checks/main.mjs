@@ -3,7 +3,7 @@
 // check may change a file of that commit. Otherwise a result would describe other files.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, readlinkSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
@@ -85,6 +85,8 @@ async function run(command, printed) {
 // first program may never collect any, so look whether anything still runs.
 function onlyEnded(id) {
   if (process.platform !== "linux") return false;
+  // In a sandbox this can be the list of the container around it, which counts from elsewhere.
+  if (readlinkSync("/proc/self") !== String(process.pid)) return false;
   return !readdirSync("/proc").some((pid) => {
     if (!/^\d+$/.test(pid)) return false;
     let stat;

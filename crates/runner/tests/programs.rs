@@ -1,5 +1,4 @@
-//! Which programs really run in a worker's sandbox, on macOS. No test asks a model.
-#![cfg(target_os = "macos")]
+//! Which programs really run in a worker's sandbox. No test asks a model.
 
 mod common;
 

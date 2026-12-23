@@ -8,7 +8,7 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store,
-    commands::{Refusal, Tap, Tapped},
+    commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     leads::route_question,
     results::{Receiver, outdate_proposal},
@@ -181,7 +181,10 @@ impl Store {
             receiver,
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Request(choice.request))
+            .await?
+        {
             return Ok(earlier.into());
         }
         let Some(found) = Found::read(&mut tx, tap.space, choice.request).await? else {

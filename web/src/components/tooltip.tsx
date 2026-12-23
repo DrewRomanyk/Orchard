@@ -19,7 +19,7 @@ export function TooltipContent({
         <TooltipPrimitive.Popup
           data-slot="tooltip-content"
           className={cn(
-            "max-w-72 origin-(--transform-origin) rounded-sm bg-foreground px-2.5 py-1 text-xs font-medium text-background transition-[scale,opacity] duration-100 data-starting-style:scale-97 data-starting-style:opacity-0 data-ending-style:opacity-0 data-instant:transition-none",
+            "max-w-72 origin-(--transform-origin) rounded-sm bg-foreground px-2.5 py-1 font-sans text-xs font-medium text-background transition-[scale,opacity] duration-100 data-starting-style:scale-97 data-starting-style:opacity-0 data-ending-style:opacity-0 data-instant:transition-none",
             className,
           )}
           {...props}

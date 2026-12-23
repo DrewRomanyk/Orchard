@@ -29,6 +29,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/projects/:id/trials          Trial[], newest first. The event stream names the project when one changes.
  * POST   /api/projects/:id/trials TryCheck → Trial[]  Runs that command as a check would, and answers before it ends
  * POST   /api/projects/:id/trials/stop {trialId} → Trial[]
+ * GET    /api/tasks                        TaskSummary[]   Those of every project
  * GET    /api/tasks/:id                    Task
  * GET    /api/tasks/:id/design/:revision   DesignRevision
  * POST   /api/tasks/:id/design   NewRevision → Task

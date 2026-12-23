@@ -1,0 +1,81 @@
+import type { Project, TaskSummary } from "../api/types.ts";
+import { href } from "../ui/route.ts";
+import { byUrgency, isQuiet, type State } from "./state.ts";
+
+export interface Hit {
+  /** Where it leads. */
+  to: string;
+  name: string;
+  /** The project of a task. */
+  beside?: string;
+  state?: State;
+  starts?: boolean;
+}
+
+export interface Hits {
+  label: string;
+  hits: Hit[];
+}
+
+/** So many of a kind are shown. The label says how many there are. */
+const MOST = 20;
+
+/** Accents and capitals make no difference. */
+const fold = (text: string) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+
+const PLACES: [name: string, page: string, words: string][] = [
+  ["Light or dark", "settings", "settings look theme color mode"],
+  ["Time in 12 or 24 hours", "settings", "settings clock"],
+  ["Sign out", "settings", "settings log out leave"],
+  ["Accounts", "accounts", "settings budget limit agent"],
+  ["Packs", "packs", "settings skills workflows"],
+  ["All projects", "projects", "settings list repositories"],
+];
+
+function group(label: string, all: Hit[], most = MOST): Hits[] {
+  if (!all.length) return [];
+  return [{ label: all.length > most ? `${label}, the first ${most} of ${all.length}` : label, hits: all.slice(0, most) }];
+}
+
+/**
+ * What fits the words, in any order and also in the middle of others. A task is found by its project too.
+ * Without words it is what needs the owner and what they can start.
+ */
+export function find(query: string, { projects = [], tasks = [], states }: {
+  projects?: Project[] | undefined;
+  tasks?: TaskSummary[] | undefined;
+  states?: Map<string, State> | undefined;
+}, target: string | undefined): Hits[] {
+  const names = new Map(projects.map((project) => [project.id, project.name]));
+  const hit = (task: TaskSummary): Hit => {
+    const [beside, state] = [names.get(task.projectId), states?.get(task.id)];
+    return { to: href(["tasks", task.id]), name: task.title, ...(beside === undefined ? {} : { beside }), ...(state && { state }) };
+  };
+  const start: [Hit, string][] = [
+    ...(target === undefined ? [] : [[{ to: href(["projects", target, "new"]), name: "New task", starts: true }, "create add write"] satisfies [Hit, string]]),
+    [{ to: href(["projects", "new"]), name: "New project", starts: true }, "create add folder repository"],
+  ];
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  if (!words.length) {
+    const needs = tasks.flatMap((task) => { const state = states?.get(task.id); return state && !isQuiet(state) ? [{ task, state }] : []; })
+      .sort((a, b) => byUrgency(a.state, b.state));
+    return [...group("Needs you", needs.map(({ task }) => hit(task))), ...group("Start", start.map(([one]) => one))];
+  }
+
+  /** 0 fits best: the name starts with what was typed. Undefined does not fit. */
+  const rank = (name: string, more = ""): number | undefined => {
+    const [own, all] = [fold(name), fold(`${name} ${more}`)];
+    if (!words.every((word) => all.includes(word))) return undefined;
+    return own.startsWith(words.join(" ")) ? 0 : words.every((word) => own.includes(word)) ? 1 : 2;
+  };
+  const best = <T>(all: T[], rankOf: (one: T) => number | undefined): T[] => all
+    .flatMap((one) => { const at = rankOf(one); return at === undefined ? [] : [{ one, at }]; })
+    .sort((a, b) => a.at - b.at).map(({ one }) => one);
+  const done = (task: TaskSummary) => (states?.get(task.id) === "done" ? .5 : 0);
+  return [
+    ...group("Start", best(start, ([one, more]) => rank(one.name, more)).map(([one]) => one)),
+    ...group("Projects", best(projects, (project) => rank(project.name)).map(({ id, name }) => ({ to: href(["projects", id]), name })), 6),
+    ...group("Tasks", best(tasks, (task) => { const at = rank(task.title, names.get(task.projectId)); return at === undefined ? at : at + done(task); }).map(hit)),
+    ...group("Settings", best(PLACES, ([name, , more]) => rank(name, more)).map(([name, page]) => ({ to: href([page]), name }))),
+  ];
+}

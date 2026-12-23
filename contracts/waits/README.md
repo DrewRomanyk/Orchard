@@ -1,6 +1,6 @@
 # What a task waits for, format 1
 
-Proposal. The reasons are in [decision 009](../../docs/decisions/009-waiting.md). Nothing is stored or offered yet.
+Proposal. The reasons are in [decision 009](../../docs/decisions/009-waiting.md). The [store](../../crates/store/src/waits.rs) keeps it. No page and no tool offers it yet.
 
 **One step of a task waits for one point of another task.** Never a task for a task. The two can be in different projects and need no initiative.
 
@@ -28,7 +28,7 @@ The [plan](plan.schema.json) with an [example](example.json). It is the whole li
 |---|---|
 | Stricter: everything that waited still waits as long or longer | It counts at once, and the owner sees it |
 | Looser in any part, or the flag is renamed or taken away | The old list stays in force. The owner is asked with the reason. |
-| Before the owner approved the plan for the first time | The Lead may rewrite its own waits and its own flag. It may not loosen a wait or rename or take away a flag that the owner set. |
+| Before the owner approved the plan for the first time | The Lead may rewrite its own waits and its own flag. It may not loosen a wait or rename or take away a flag that the owner set. A stricter wait that it puts in place of one of the owner's counts as the owner's too. |
 
 The Host refuses the whole list if a task waits for itself, a task or phase does not exist, a wait repeats what another one covers, a flag point is asked of a task without a flag, or it closes a circle. It says which, and for a circle it names every wait in it. A flag cannot be taken away while another task waits for its points.
 
@@ -72,7 +72,7 @@ A point **stands** if somebody said yes to it and nobody a no that counts, also 
 
 - It is not done any more, until that is read again with the flag of now.
 - The furthest announced point goes back to at most `merged`. No news says that the old flag was taken back.
-- What was said about a flag of this name before counts for this only if it can be read now.
+- What was said about a flag of this name before counts for this only once it is read again. That stays so also if the task is dropped before that.
 - A step that this frees or holds back is news, also without news about the task itself: “Implement of “Update now” waits again.”
 
 **A dropped task is not done.** If its merge is confirmed later, that frees others, and the task stays dropped until the owner takes it up.
@@ -109,4 +109,4 @@ When the owner agrees to a looser list, all the checks above run again, also the
 
 ## Checks
 
-[refused.json](refused.json) lists changes that make the example invalid. [cases.json](cases.json) lists who said what, which number a word gets, what the owner's tap sets, which steps wait and in which words, what the news says, which changes the Lead may make, which lists are a circle and what happens to a step that already runs. The [rules in Rust](../../crates/core/src/cases.rs) are tested against the same cases.
+[refused.json](refused.json) lists changes that make the example invalid. [cases.json](cases.json) lists who said what, which number a word gets, what the owner's tap sets, which steps wait and in which words, what the news says, which changes the Lead may make, which lists are a circle and what happens to a step that already runs. The [rules in Rust](../../crates/core/src/cases.rs) are tested against the same cases, and the [store](../../journeys/wait-for-others.rs) plays those about news on real tasks, also with a restart before each event.

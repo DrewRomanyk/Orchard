@@ -5,7 +5,8 @@ use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store, Worker,
-    commands::{Refusal, Tap, Tapped},
+    board::{New, settle},
+    commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     values::{json, new_id},
 };
@@ -71,7 +72,7 @@ impl Store {
             new.design,
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
         let project: bool =
@@ -97,6 +98,11 @@ impl Store {
         .bind(new.snapshot)
         .execute(&mut *tx)
         .await?;
+        sqlx::query("INSERT INTO plans(space,task) VALUES (?,?)")
+            .bind(space)
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
         for (position, phase) in (1..).zip(new.phases) {
             let phase_id = new_id(&mut tx, "p").await?;
             sqlx::query(
@@ -133,7 +139,7 @@ impl Store {
     ) -> Result<Tapped<i64>> {
         let what = json(&("revise", task, text, after));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
         }
         let Some(project) = project_of(&mut tx, tap.space, task).await? else {
@@ -180,7 +186,7 @@ impl Store {
             (&closes, &stops, &outdates),
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
         }
         let Some(project) = project_of(&mut tx, space, task).await? else {
@@ -271,6 +277,7 @@ impl Store {
         for phase in unfinished {
             tell_design(&mut tx, space, task, &phase).await?;
         }
+        settle(&mut tx, space, &[task], New::default()).await?;
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;
         let fenced = fenced.into_iter().map(|(phase, generation)| Worker {
@@ -329,7 +336,12 @@ async fn add_revision(
     Ok(())
 }
 
-async fn project_of(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Option<String>> {
+/// The project of a task, or `None` if there is no such task.
+pub(crate) async fn project_of(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<Option<String>> {
     sqlx::query_scalar("SELECT project FROM tasks WHERE space=? AND id=?")
         .bind(space)
         .bind(task)

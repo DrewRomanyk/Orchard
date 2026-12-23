@@ -11,7 +11,7 @@ export function CollapsibleTrigger({ className, children, ...props }: Styled<Col
     <CollapsiblePrimitive.Trigger
       data-slot="collapsible-trigger"
       className={cn(
-        "group/trigger flex min-h-8 cursor-pointer items-center gap-1.5 rounded-sm text-base font-semibold select-none data-disabled:cursor-not-allowed data-disabled:text-muted-foreground touch:min-h-11 [&_svg]:size-4 [&_svg]:shrink-0",
+        "group/trigger flex min-h-8 cursor-pointer items-center gap-1.5 rounded-sm text-base font-semibold select-none data-disabled:cursor-not-allowed data-disabled:text-muted-foreground touch:min-h-touch [&_svg]:size-4 [&_svg]:shrink-0",
         className,
       )}
       {...props}
