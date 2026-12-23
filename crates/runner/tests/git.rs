@@ -1062,11 +1062,17 @@ fn no_setting_of_the_owners_repository_is_ever_read() {
         &desk.owner,
         &["update-ref", "refs/heads/trap", desk.base.as_str()],
     );
-    assert!(
+    // An older git knows no hooks in its settings. The broken ones below stop every git.
+    let version = git(&desk.owner, &["version"]);
+    let number = version.split_whitespace().nth(2).unwrap();
+    let mut parts = number.split('.').map(|part| part.parse::<u32>().unwrap());
+    let knows_hooks = (parts.next(), parts.next()) >= (Some(2), Some(54));
+    assert_eq!(
         marker.exists(),
+        knows_hooks,
         "The trap does not work, so this proves nothing"
     );
-    fs::remove_file(&marker).unwrap();
+    let _ = fs::remove_file(&marker);
 
     desk.write("b.txt", "b");
     let saved = desk.save();
@@ -1077,6 +1083,12 @@ fn no_setting_of_the_owners_repository_is_ever_read() {
     assert!(!marker.exists(), "A hook of the owner's repository ran");
     // Settings that git itself cannot understand do not matter either.
     fs::write(&config, "[broken\nthis is no = [setting").unwrap();
+    let mut reads = Command::new("git");
+    reads.arg("-C").arg(&desk.owner).args(["rev-parse", "main"]);
+    assert!(
+        !reads.output().unwrap().status.success(),
+        "Git takes these settings, so this proves nothing"
+    );
     desk.write("c.txt", "c");
     let next = desk.save();
     desk.project.fetch_base(&desk.owner, "main").unwrap();
@@ -1492,7 +1504,8 @@ fn a_link_anywhere_in_the_owners_git_folder_is_refused() {
 #[test]
 fn a_file_that_git_leaves_out_is_named() {
     let desk = Desk::new();
-    // With a letter nobody sees. Some disks take this for git's own folder.
+    // With a letter nobody sees. A Mac takes this for git's own folder, so no save may hold it,
+    // also not one made on Linux.
     let odd = ".g\u{200c}it/x";
     desk.write(odd, "x");
     desk.write("b.txt", "b");
@@ -1503,6 +1516,36 @@ fn a_file_that_git_leaves_out_is_named() {
     assert_eq!(written.left_out.other, [(odd.to_owned(), Reason::NotAFile)]);
     assert_eq!(desk.text(&written.commit, "b.txt"), "b");
     refused(desk.project.discard(&desk.folder, &written.commit));
+}
+
+/// Not a test. The Host in the next one, which finds another git.
+#[test]
+#[ignore = "started by the next one"]
+fn old_git_role() {
+    let Ok(dir) = std::env::var("OLD_GIT_ROLE") else {
+        return;
+    };
+    let why = refused(Project::open(Path::new(&dir)));
+    assert!(why.contains("this is \"git version 2.39.5\""), "{why}");
+}
+
+/// It would save other bytes than a worker wrote, and say nothing.
+#[test]
+fn a_git_that_is_too_old_is_refused_before_it_does_anything() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let old = root.join("git");
+    fs::write(&old, "#!/bin/sh\necho git version 2.39.5\n").unwrap();
+    fs::set_permissions(&old, fs::Permissions::from_mode(0o700)).unwrap();
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["old_git_role", "--exact", "--ignored"])
+        .env("OLD_GIT_ROLE", root.join("project.git"))
+        .env("PATH", &root)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{said}");
+    assert!(said.contains("1 passed"), "{said}");
 }
 
 #[test]

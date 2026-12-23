@@ -126,6 +126,7 @@ impl Project {
         let dir = dir.canonicalize()?;
         folder::sweep_scratch(&dir);
         let project = Self { dir };
+        project.git().check_version()?;
         project
             .git()
             .args(["init", "--quiet", "--bare", "--template="])
