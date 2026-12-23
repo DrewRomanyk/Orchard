@@ -1,0 +1,16 @@
+{
+  "command": ["python3", "./runner.py"],
+  "account": "script",
+  "patience": 5,
+  "agents": {
+    "finishes": "finishes",
+    "works": "works",
+    "asks": "asks",
+    "talks": "talks",
+    "crashes": "crashes",
+    "limited": "limited",
+    "silent": "finishes",
+    "vanishes": "vanishes",
+    "leaves": "leaves"
+  }
+}

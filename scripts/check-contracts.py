@@ -3,10 +3,14 @@
 # dependencies = ["jsonschema==4.25.1"]
 # ///
 import json
+import sys
 import unittest
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
+
+sys.dont_write_bytecode = True
+from runner_cases import FAKE, RunnerCases
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACTS = ROOT / "contracts"
@@ -226,6 +230,31 @@ class ContractTests(unittest.TestCase):
             with self.subTest(why=case["why"]):
                 schema.validate(line)
                 self.assertFalse(schema.is_valid({**line, **case["change"]}))
+
+    def test_a_runner_that_breaks_a_rule_is_caught(self):
+        """Without this, a case that can never fail would look like a proof."""
+        caught = {
+            "accepts": ["what_it_cannot_promise_is_refused_before_the_start"],
+            "eager": ["preparing_starts_nothing", "a_lost_answer_to_prepare_is_asked_for_again"],
+            "twice": ["a_lost_answer_to_go_starts_no_second_agent"],
+            "quiet": [
+                "a_line_is_there_once_or_said_to_be_missing",
+                "a_place_it_does_not_know_is_a_gap_and_not_a_failure",
+            ],
+            "idle": ["waiting_for_a_permission_is_not_the_end"],
+            "ended": ["lost_contact_is_not_the_end"],
+            "clean": ["lost_contact_is_not_the_end", "something_left_running_is_not_nothing"],
+            "steers": ["a_message_says_what_became_of_it"],
+            "zero": ["what_nobody_reported_is_unknown_and_not_zero"],
+            "leaks": ["preparing_starts_nothing"],
+        }
+        for lie, names in caught.items():
+            cases = type("Lying", (RunnerCases,), {"extra": ("--lie", lie), "bench": FAKE})
+            for name in names:
+                with self.subTest(lie=lie, case=name):
+                    result = unittest.TestResult()
+                    cases(f"test_{name}").run(result)
+                    self.assertEqual((len(result.failures) > 0, result.errors), (True, []))
 
 
 if __name__ == "__main__":
