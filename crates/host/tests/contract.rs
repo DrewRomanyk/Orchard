@@ -277,6 +277,7 @@ fn the_host_reads_what_the_client_sends() {
             "Note" => reads::<Note>(name, &body, required),
             "AddBranch" => reads::<AddBranch>(name, &body, required),
             "RunChecks" => reads::<RunChecks>(name, &body, required),
+            "StopCheck" => reads::<StopCheck>(name, &body, required),
             "SeenCheck" => reads::<SeenCheck>(name, &body, required),
             "AskLead" => reads::<AskLead>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),

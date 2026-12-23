@@ -19,7 +19,7 @@ use orchard_runner::{
     McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Seen, Waiting, park,
     stop_recorded,
 };
-use orchard_store::{Ending, LogKind, Process, SetAside, Standing, Worker};
+use orchard_store::{Ending, LogKind, NO_RESET, Process, SetAside, Standing, Worker};
 use tokio::{
     sync::{mpsc, watch},
     time::{Instant, sleep, sleep_until},
@@ -434,9 +434,9 @@ impl Orchard {
                     Some(Reset::Said(when)) => {
                         let detail =
                             format!("Usage limit reached. The tool says it resets {when}.");
-                        (detail, None)
+                        (detail, Some(NO_RESET))
                     }
-                    None => ("Usage limit reached.".into(), None),
+                    None => ("Usage limit reached.".into(), Some(NO_RESET)),
                 };
             }
             Failure::SignedOut => "The tool is signed out.",

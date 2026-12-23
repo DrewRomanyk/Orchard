@@ -9,7 +9,7 @@ use std::{
 
 use orchard_core::{AccountKind as Plan, Budget as Spending, RoutePolicy};
 use orchard_runner::{Adapter, Antigravity, Claude, Codex, StandIn};
-use orchard_store::{AccountView, Reach};
+use orchard_store::{AccountView, AtLimit, Reach};
 
 use super::show;
 use crate::types::{Account, AccountKind, Starts};
@@ -214,7 +214,8 @@ impl Tools {
     }
 
     pub fn show(&self, account: &AccountView) -> Account {
-        let why = self.why_not(&account.id);
+        let limit = account.limit.as_ref();
+        let why = (self.why_not(&account.id)).or_else(|| limit.map(at_limit));
         let tool = self.find(&account.id);
         let kind = show::plan(account.kind);
         Account {
@@ -231,7 +232,19 @@ impl Tools {
                 Starts::Ask
             },
             why,
+            limited_until: limit.and_then(|limit| limit.until.clone()),
         }
+    }
+}
+
+/// Said about an account whose newest run ended at its usage limit.
+fn at_limit(limit: &AtLimit) -> String {
+    match limit.until {
+        Some(_) => limit.said.clone(),
+        None => format!(
+            "{} Orchard shows it as available again an hour after that run.",
+            limit.said
+        ),
     }
 }
 
@@ -280,6 +293,41 @@ mod tests {
         let tools = Tools::new("/nowhere", None);
         let balanced = tools.all().filter(|tool| tool.3).map(|tool| tool.0);
         assert_eq!(balanced.collect::<Vec<_>>(), ["codex", "antigravity"]);
+    }
+
+    #[test]
+    fn an_account_at_its_limit_is_not_available_and_says_until_when() {
+        let shown = |tools: &Tools, id: &str, until: Option<&str>| {
+            tools.show(&AccountView {
+                id: id.into(),
+                name: id.into(),
+                kind: Plan::StandIn,
+                budget: Spending::NoLimit,
+                balanced: false,
+                limit: Some(AtLimit {
+                    said: "Usage limit reached.".into(),
+                    until: until.map(Into::into),
+                }),
+            })
+        };
+        let tools = Tools::of_demo(Path::new("/orchard"), Path::new("/s"));
+        let known = shown(&tools, STAND_IN, Some("2026-12-27T09:30:00Z"));
+        assert!(!known.available);
+        assert_eq!(known.why.unwrap(), "Usage limit reached.");
+        assert_eq!(known.limited_until.unwrap(), "2026-12-27T09:30:00Z");
+        let unknown = shown(&tools, STAND_IN, None);
+        assert!(!unknown.available && unknown.limited_until.is_none());
+        assert!(
+            unknown
+                .why
+                .unwrap()
+                .contains("available again an hour after")
+        );
+        // Waiting does not help against this.
+        let missing = Tools::new("/nowhere", None);
+        assert!(missing.ask());
+        let missing = shown(&missing, "codex", None).why.unwrap();
+        assert!(missing.contains("not installed"), "{missing}");
     }
 
     #[test]

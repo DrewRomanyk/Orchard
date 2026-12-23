@@ -205,6 +205,7 @@ pub fn checks() -> Vec<Check> {
         state,
         commit: s("c1"),
         attempt: 2,
+        started_at: (state == CheckState::Running).then(|| s("2026-07-14T09:00:00Z")),
         output: (state != CheckState::Waiting).then(|| s("ok")),
     })
 }
@@ -370,7 +371,8 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         pays: s("Your plan"),
         budget,
         starts,
-        why: (!available).then(|| s("It is signed out.")),
+        why: (!available).then(|| s("Usage limit reached until 09:30.")),
+        limited_until: (!available).then(|| s("2026-12-27T09:30:00Z")),
     }
 }
 
@@ -492,6 +494,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "RunChecks",
             json!({"requestId": "1", "commit": "c", "checks": [{"name": "test", "state": "fail", "attempt": 2}]}),
+        ),
+        (
+            "StopCheck",
+            json!({"requestId": "1", "commit": "c", "name": "test", "attempt": 2}),
         ),
         (
             "SeenCheck",

@@ -1,6 +1,6 @@
 //! What the Host shows. Each read is one moment and a fixed number of queries.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use orchard_core::{
     AccountKind, Budget, Disposition, RoutePolicy,
@@ -18,7 +18,7 @@ use crate::{
     leads::Lead,
     projects::{budget_named, kind_named},
     requests::{Receipt, Wording, kind_of},
-    runs::{Ending, LogKind, Process, SetAside},
+    runs::{Ending, LogKind, NO_RESET, Process, SetAside},
     values::{PhaseFacts, from_json},
     workers::Worker,
 };
@@ -31,6 +31,17 @@ pub struct AccountView {
     pub budget: Budget,
     /// The owner lets it start by itself where policy allows that.
     pub balanced: bool,
+    pub limit: Option<AtLimit>,
+}
+
+/// A run ended at the account's usage limit, and nothing says that this is over: not the time, and
+/// no later run that got anywhere.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AtLimit {
+    /// What was said about that run.
+    pub said: String,
+    /// When the limit resets. Without it, the limit counts for an hour after that run.
+    pub until: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -369,7 +380,26 @@ pub struct Changes {
 
 impl Store {
     pub async fn accounts(&self, space: &str) -> Result<Vec<AccountView>> {
-        let rows: Vec<(String, String, String, String, bool)> = sqlx::query_as(
+        type Row = (String, String, String, String, bool);
+        let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+            "SELECT r.account, r.detail,
+                iif(r.limited_until>?2, strftime('%Y-%m-%dT%H:%M:%SZ',r.limited_until,'unixepoch'), NULL)
+            FROM runs r WHERE r.space=?1 AND r.limited_until IS NOT NULL AND unixepoch() <
+                iif(r.limited_until>?2, r.limited_until, unixepoch(r.ended_at)+3600)
+            AND NOT EXISTS (SELECT 1 FROM runs n WHERE n.space=r.space AND n.account=r.account
+                AND n.started_at>r.ended_at AND n.ending IN ('asked','finished'))
+            ORDER BY r.ended_at",
+        )
+        .bind(space)
+        .bind(NO_RESET)
+        .fetch_all(&self.0)
+        .await?;
+        // The newest one counts.
+        let mut limits: HashMap<String, AtLimit> = rows
+            .into_iter()
+            .map(|(account, said, until)| (account, AtLimit { said, until }))
+            .collect();
+        let rows: Vec<Row> = sqlx::query_as(
             "SELECT id,name,kind,budget,balanced FROM accounts WHERE space=? ORDER BY id",
         )
         .bind(space)
@@ -378,6 +408,7 @@ impl Store {
         let rows = rows.into_iter();
         Ok(rows
             .map(|(id, name, kind, budget, balanced)| AccountView {
+                limit: limits.remove(&id),
                 id,
                 name,
                 kind: kind_named(&kind),

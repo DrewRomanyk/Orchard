@@ -67,11 +67,13 @@ impl Orchard {
         self.tell_trials(project);
         let (project, check) = (project.to_owned(), show::stored_check(body.check));
         self.spawn(|orchard| async move {
-            let ended = orchard.run_trial(&project, &id, base, check, stop).await;
-            let (state, output) = match ended {
-                Ok(Outcome::Ended(state, output)) => (show::check_state(state), output),
-                // Nobody is there to read it.
-                Ok(Outcome::LeftOver) => return,
+            let ended = orchard.run_trial(&project, &id, base, check, stop.clone());
+            let ended = ended.await;
+            // Closing sets it too, but then nobody is there to read this.
+            let by_owner = stop.load(Ordering::SeqCst);
+            let (state, output) = match ended.map(|ended| ended.told(by_owner, "")) {
+                Ok(Some((state, output))) => (show::check_state(state), output),
+                Ok(None) => return,
                 Err(refusal) => (CheckState::Unknown, refusal.message),
             };
             orchard.set_trial(&project, &id, |trial| {
@@ -104,7 +106,7 @@ impl Orchard {
         let commit = self.newest_of(&view, base).await?;
         self.set_trial(project, id, |trial| trial.commit = Some(commit.clone()));
         let mut closing = self.closing.subscribe();
-        let running = self.run_check(project, &commit, check, stop.clone(), "You stopped it.");
+        let running = self.run_check(project, &commit, check, stop.clone());
         tokio::pin!(running);
         tokio::select! {
             ended = &mut running => return ended,

@@ -1,11 +1,18 @@
 // Written from crates/host/src/types.rs. Do not edit it here. The top of crates/host/src/types/page.rs
 // says how to write it again.
 
+/** What the Host refuses is longer than this, by `length`. Say it before the tap. */
+export const LONGEST_TITLE = 200;
+export const LONGEST_DESIGN = 100000;
+
 export type Account = {
   id: string,
   name: string,
   kind: AccountKind,
-  /** False with `why` when the tool is missing or signed out. */
+  /**
+   * False with `why` when the tool is missing, signed out or at its usage limit. A limit
+   * forbids nothing. A start that the owner taps anyway is still taken.
+   */
   available: boolean,
   /** Plain words shown before Start: what it can reach and who pays. */
   reach: string,
@@ -15,6 +22,8 @@ export type Account = {
   /** "ask" means this account never starts by itself, not even as a Lead. */
   starts: Starts,
   why?: string,
+  /** When its usage limit resets, if the tool said when. */
+  limitedUntil?: string,
 };
 
 export type AccountKind = "stand_in" | "codex" | "antigravity" | "claude";
@@ -131,6 +140,8 @@ export type Check = {
   commit: string,
   /** Goes up every time it runs on this commit. */
   attempt: number,
+  /** Since when it runs. Absent for one that waits or has ended. */
+  startedAt?: string,
   /** The end of its output, bounded. Inert text from the worker's own code. */
   output?: string,
 };
@@ -746,6 +757,15 @@ export type Starts = "ask" | "balanced";
 export type Stop = {
   requestId: string,
   generation: number,
+};
+
+/** Stops this one check. The project's others go on. The owner can run it again later. */
+export type StopCheck = {
+  requestId: string,
+  /** The save it runs on. */
+  commit: string,
+  name: string,
+  attempt: number,
 };
 
 export type StopTrial = {

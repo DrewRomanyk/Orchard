@@ -94,7 +94,14 @@ fn the_page_has_the_types_of_the_host() {
     all.push(declared::<CheckCommand>(&cfg));
     all.sort();
     let all: Vec<_> = all.into_iter().map(|(_, text)| text).collect();
-    let text = format!("{TOP}\n{}", all.join("\n"));
+    let limits = [
+        ("LONGEST_TITLE", LONGEST_TITLE),
+        ("LONGEST_DESIGN", LONGEST_DESIGN),
+    ];
+    let limits = limits.map(|(name, most)| format!("export const {name} = {most};\n"));
+    let note =
+        "/** What the Host refuses is longer than this, by `length`. Say it before the tap. */";
+    let text = format!("{TOP}\n{note}\n{}\n{}", limits.concat(), all.join("\n"));
     if may_write(env::var("ORCHARD_WRITE_TYPES").ok().as_deref()) {
         fs::write(FILE, &text).unwrap();
     }

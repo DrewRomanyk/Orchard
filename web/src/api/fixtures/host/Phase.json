@@ -32,6 +32,7 @@
         "commit": "c1",
         "name": "test",
         "output": "ok",
+        "startedAt": "2026-07-14T09:00:00Z",
         "state": "running"
       },
       {

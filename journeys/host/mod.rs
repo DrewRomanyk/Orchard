@@ -194,6 +194,7 @@ impl OwnerDesk for Desk {
         tap reopen(Reopen) -> Task = samples::full_task();
         tap add_branch(AddBranch) -> Task = samples::full_task();
         tap run_checks(RunChecks) -> Task = samples::full_task();
+        tap stop_check(StopCheck) -> Task = samples::full_task();
         tap answer(orchard_host::types::Answer) -> Task = samples::full_task();
         tap take(Take) -> Task = samples::full_task();
         tap ask_lead(AskLead) -> Task = samples::full_task();
