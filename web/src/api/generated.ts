@@ -877,6 +877,11 @@ export type Run = {
   /** The design approval it worked from, and the revision that approved. */
   publication: number,
   revision: number,
+  /**
+   * When the newest line of its log came, while it runs. Absent before the first one. If it
+   * is minutes ago, the tool may hang: nothing else tells that from hard work.
+   */
+  lastSign?: string,
   endedAt?: string,
   ending?: Ending,
   /** One line, such as "Usage limit reached until 23:08". */

@@ -97,6 +97,16 @@ pub struct LeadView {
     pub skip: Option<Skip>,
 }
 
+/// The columns and the tables that [`RunView`] is read from, up to the first `WHERE` or `JOIN`.
+macro_rules! run {
+    () => {
+        "r.*, w.stopped, w.automatic, iif(r.ending IS NULL, (SELECT l.at FROM log_lines l
+            WHERE l.space=r.space AND l.phase=r.phase AND l.generation=r.generation
+            ORDER BY l.n DESC LIMIT 1), NULL) AS last_sign
+        FROM runs r JOIN workers w USING(space,phase,generation)"
+    };
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunView {
     pub generation: i64,
@@ -106,6 +116,8 @@ pub struct RunView {
     pub revision: i64,
     pub base: String,
     pub started_at: String,
+    /// When the newest line of its log came, while it runs.
+    pub last_sign: Option<String>,
     pub ended_at: Option<String>,
     pub ending: Option<Ending>,
     pub detail: String,
@@ -889,11 +901,11 @@ async fn lead(
         balanced: true,
     };
     let skip = lead.may_take(tx, open, lead.questions).await?.err();
-    let run = sqlx::query(
-        "SELECT r.*, 0 AS revision, w.stopped, w.automatic
-        FROM runs r JOIN workers w USING(space,phase,generation)
-        WHERE space=? AND phase=? ORDER BY generation DESC LIMIT 1",
-    )
+    let run = sqlx::query(concat!(
+        "SELECT 0 AS revision, ",
+        run!(),
+        " WHERE space=? AND phase=? ORDER BY generation DESC LIMIT 1"
+    ))
     .bind(space)
     .bind(&lead.phase)
     .fetch_optional(&mut *tx)
@@ -964,6 +976,7 @@ impl RunView {
             revision: row.try_get("revision")?,
             base: row.try_get("base")?,
             started_at: row.try_get("started_at")?,
+            last_sign: row.try_get("last_sign")?,
             ended_at: row.try_get("ended_at")?,
             ending: ending.and_then(Ending::named),
             detail: row.try_get("detail")?,
@@ -1068,15 +1081,15 @@ async fn phase_summaries(
     task: Option<&str>,
     look: &Look<'_>,
 ) -> Result<BTreeMap<String, Vec<PhaseSummary>>> {
-    let rows = sqlx::query(
-        "SELECT r.*, b.revision, w.stopped, w.automatic
-        FROM runs r JOIN workers w USING(space,phase,generation)
-        JOIN phases p ON p.space=r.space AND p.id=r.phase
-        JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
-        WHERE r.space=?1 AND p.task IS NOT NULL AND (?2 IS NULL OR p.task=?2)
-        AND r.generation=(SELECT max(n.generation) FROM workers n
-            WHERE n.space=r.space AND n.phase=r.phase)",
-    )
+    let rows = sqlx::query(concat!(
+        "SELECT b.revision, ",
+        run!(),
+        " JOIN phases p ON p.space=r.space AND p.id=r.phase
+            JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
+            WHERE r.space=?1 AND p.task IS NOT NULL AND (?2 IS NULL OR p.task=?2)
+            AND r.generation=(SELECT max(n.generation) FROM workers n
+                WHERE n.space=r.space AND n.phase=r.phase)"
+    ))
     .bind(space)
     .bind(task)
     .fetch_all(&mut *tx)
@@ -1273,11 +1286,13 @@ async fn by_phase<T>(
     Ok(found)
 }
 
-const RUNS: &str = "SELECT r.*, b.revision, w.stopped, w.automatic
-    FROM runs r JOIN workers w USING(space,phase,generation)
-    JOIN phases p ON p.space=r.space AND p.id=r.phase
+const RUNS: &str = concat!(
+    "SELECT b.revision, ",
+    run!(),
+    " JOIN phases p ON p.space=r.space AND p.id=r.phase
     JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
-    WHERE r.space=?1 AND p.task=?2 ORDER BY r.generation DESC";
+    WHERE r.space=?1 AND p.task=?2 ORDER BY r.generation DESC"
+);
 
 /// An accepted result keeps its checks when another list takes their place.
 const CHECKS: &str = "WITH kept AS (SELECT r.phase, c.key AS place, c.value AS item

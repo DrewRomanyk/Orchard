@@ -474,6 +474,10 @@ impl Team {
         Ok(done(self.resume_tap(tap(), phase).await?))
     }
 
+    async fn last_sign(&self, phase: &str) -> Result<Option<String>> {
+        Ok(self.phase(phase).await?.runs.remove(0).last_sign)
+    }
+
     /// Start a phase that asks this at once.
     async fn ask(&self, phase: &str, asking: &Asking) -> Result<String> {
         let worker = self.start(phase).await?;
@@ -1814,8 +1818,13 @@ async fn the_log_counts_up_and_keeps_only_so_much_of_a_line() -> Result<()> {
     assert_eq!(team.one.log(&worker, &lines).await?, 2);
     team.one.fence(&worker).await?;
     let next = team.resume(build).await?.worker;
+    assert_eq!(team.last_sign(build).await?, None, "it wrote none yet");
     assert_eq!(team.two.log(&next, &[(LogKind::Problem, "Oh")]).await?, 3);
     let log = team.two.log_after("home", build, 1, 10).await?;
+    let newest = Some(log[1].at.clone());
+    assert_eq!(team.last_sign(build).await?, newest);
+    (team.one.end_run(&next, Ending::Failed, "", None)).await?;
+    assert_eq!(team.last_sign(build).await?, None, "it has ended");
     let found: Vec<_> = log.iter().map(|l| (l.n, l.generation, l.kind)).collect();
     assert_eq!(found, [(2, 1, LogKind::Ran), (3, 2, LogKind::Problem)]);
     assert!(log[0].text.len() < 16_100 && log[0].text.ends_with('…'));

@@ -430,6 +430,7 @@ pub fn run(run: &store::RunView) -> Run {
         generation: run.generation,
         account_id: run.account.clone(),
         started_at: run.started_at.clone(),
+        last_sign: run.last_sign.clone(),
         ended_at: run.ended_at.clone(),
         ending: run.ending.map(|ending| match ending {
             store::Ending::Finished => Ending::Finished,
