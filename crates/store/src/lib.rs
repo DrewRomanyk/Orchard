@@ -22,7 +22,7 @@ mod workers;
 
 pub use actions::{Act, Outcome as ActionOutcome};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
-pub use checks::{CheckOn, CheckState, ProjectCheck};
+pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
 pub use comments::Who;
 pub use drops::{Dropping, TakingUp};

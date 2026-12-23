@@ -153,7 +153,8 @@ fn a_trial_runs_once_alone_and_until_the_owner_stops_it() {
     let wrong = json!({ "check": { "name": "Trial", "command": [] }, "base": "main" });
     assert_eq!(orchard.refused(&path, &wrong).0, 400);
 
-    let slow = settings.trial("main", check("Slow", "sleep 600"));
+    let waits = "echo Waiting for the door; touch printed; sleep 600";
+    let slow = settings.trial("main", check("Slow", waits));
     let id = &slow["requestId"];
     orchard.tap(&path, &slow);
     assert_eq!(orchard.tap(&path, &slow).as_array().unwrap().len(), 1);
@@ -165,16 +166,27 @@ fn a_trial_runs_once_alone_and_until_the_owner_stops_it() {
     assert_eq!(orchard.refused(&path, &other).0, 409);
 
     let began = Instant::now();
-    while orchard.get(&path)[0].get("commit").is_none() {
+    let printed = || {
+        let folders = fs::read_dir(settings.place.data().join("checks"));
+        let mut folders = folders.into_iter().flatten().map(Result::unwrap);
+        folders.any(|folder| folder.path().join("copy/printed").exists())
+    };
+    while !printed() {
         assert!(began.elapsed().as_secs() < 20);
         sleep(Duration::from_millis(20));
     }
+    // What it printed needs a moment to get here.
+    sleep(Duration::from_secs(1));
+    assert!(orchard.get(&path)[0].get("commit").is_some());
     let stop = format!("{path}/stop");
     assert_eq!(orchard.refused(&stop, &json!({ "trialId": "x" })).0, 404);
     orchard.tap(&stop, &json!({ "trialId": id }));
     let stopped = settings.ended();
     assert_eq!(stopped["state"], "cancelled");
-    assert_eq!(stopped["output"], "You stopped it.");
+    assert_eq!(
+        stopped["output"],
+        "You stopped it.\nThe end of what it printed until then:\nWaiting for the door\n"
+    );
     // Now there is room, and a trial that runs does not hold Orchard up when it ends.
     let slow = settings.trial("main", check("Slow", "sleep 600"));
     orchard.tap(&path, &slow);

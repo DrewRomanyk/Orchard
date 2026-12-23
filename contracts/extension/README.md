@@ -17,7 +17,7 @@ It may report `check_changed` and kinds of its own. Every other kind Orchard tre
 
 1. Orchard starts the program in a folder and with an environment that Orchard chooses. Nothing is inherited, and relative entries of `PATH` are left out. The manifest cannot ask for more. The caller can put a wrapper, such as a sandbox, in front of the command.
 2. It writes one [request](request.schema.json) to standard input: a `revision` and `items`, each with a `name` and an `input` that the extension defines.
-3. The program writes one [report](report.schema.json) per line to standard output: `about` (the name of an item), `kind` and `value`. Every report is about the requested revision. A check is `queued` or `running` as often as needed, then `pass`, `fail`, `cancelled` or `skipped` once. A check may add `output`, the end of what it printed, up to 16,000 characters. It is untrusted text and never counts as the result.
+3. The program writes one [report](report.schema.json) per line to standard output: `about` (the name of an item), `kind` and `value`. Every report is about the requested revision. A check is `queued` or `running` as often as needed, then `pass`, `fail`, `cancelled` or `skipped` once. A check may add `output`, the end of what it printed, up to 16,000 characters. It is untrusted text and never counts as the result. A check that is still `running` can add what it printed so far. If the run is stopped or takes too long, Orchard shows the last of it to the owner, and still there is no result.
 4. Its last line is `{"done":true}`. It then exits with 0.
 5. Orchard stops everything the program left running in its process group. A program that starts another group has to make sure it ends too, even if the program itself is killed.
 

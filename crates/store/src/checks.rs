@@ -11,7 +11,7 @@ use crate::{
 };
 
 /// Only the end of a check's output is kept.
-const OUTPUT_BYTES: usize = 16 * 1024;
+pub const OUTPUT_BYTES: usize = 16 * 1024;
 
 /// One of a project's checks, as the owner wrote it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
