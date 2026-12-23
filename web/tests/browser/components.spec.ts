@@ -12,10 +12,6 @@ const OPEN: Record<string, (page: Page) => Promise<Locator>> = {
     await page.getByRole("button", { name: "Show" }).click();
     return page.getByRole("menu");
   },
-  select: async (page) => {
-    await page.getByRole("combobox", { name: "Project" }).click();
-    return page.getByRole("listbox", { name: "Project" });
-  },
   search: async (page) => {
     await page.getByRole("button", { name: "Search ⌘K" }).click();
     return page.getByRole("dialog", { name: "Search" });
@@ -56,7 +52,7 @@ const frame = (page: Page) => page.locator("[role][data-highlighted]").evaluate(
 });
 
 for (const media of [{ colorScheme: "light" }, { colorScheme: "dark" }, { forcedColors: "active" }] as const) {
-  for (const name of ["menu", "menu with choices", "select", "search"]) {
+  for (const name of ["menu", "menu with choices", "search"]) {
     test(`one sees which row of a ${name} one is on, ${Object.values(media)[0]}`, async ({ page }) => {
       await page.emulateMedia(media);
       const what = await OPEN[name]!(page);
@@ -118,19 +114,6 @@ test("light or dark follows the system until one is chosen", async ({ page }) =>
   await page.getByRole("button", { name: "Show" }).click();
   await page.getByRole("menuitemradio", { name: "Light", exact: true }).click();
   await expect(body).toHaveCSS("background-color", light);
-});
-
-test("a select is chosen by typing and skips what is off", async ({ page }) => {
-  const effort = page.getByRole("combobox", { name: "Effort" });
-  await expect(effort).toHaveText("High");
-  await effort.focus();
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("option", { name: "High", exact: true })).toBeFocused();
-  await expect(page.getByRole("option", { name: "Highest" })).toHaveAttribute("aria-disabled", "true");
-  await page.keyboard.press("m");
-  await page.keyboard.press("Enter");
-  await expect(effort).toHaveText("Medium");
-  await expect(effort).toBeFocused();
 });
 
 test("one sees which of a few choices holds, also with forced colors", async ({ page }) => {

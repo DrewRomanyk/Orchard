@@ -131,9 +131,6 @@
   body { background: var(--background); color: var(--foreground); font-size: var(--text-base); line-height: var(--text-base--line-height); font-variant-numeric: tabular-nums; }
   :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 
-  /* Base UI scrolls long lists itself. It would add this in a style element, which the Host's policy refuses. */
-  .base-ui-disable-scrollbar { scrollbar-width: none; }
-
   @media (prefers-reduced-motion: reduce) {
     *, ::before, ::after { animation-duration: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; }
   }
