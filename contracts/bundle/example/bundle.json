@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "name": "example-tools",
+  "version": "1.0.0",
+  "description": "A fictional bundle for a team that looks after a web shop.",
+  "packs": ["example-tools-incidents"],
+  "extensions": ["runbook-check"],
+  "kinds": ["incident"],
+  "connectors": ["incident-desk"]
+}

@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "One line of a connector's standard output, format 1",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["about", "title", "fields"],
+      "properties": {
+        "about": { "$ref": "#/$defs/text", "maxLength": 100 },
+        "title": { "$ref": "#/$defs/text", "maxLength": 200 },
+        "stage": { "description": "One of the kind's stages.", "$ref": "#/$defs/text", "maxLength": 30 },
+        "state": {
+          "description": "How the present stage goes.",
+          "enum": ["running", "done", "failed", "waits_for_others", "waits_for_owner"]
+        },
+        "next": {
+          "description": "One sentence about what comes next.",
+          "$ref": "#/$defs/text",
+          "maxLength": 300
+        },
+        "fields": {
+          "description": "Checked against the kind. A field that is left out is shown as unknown.",
+          "type": "object"
+        }
+      },
+      "dependentRequired": { "stage": ["state"], "state": ["stage"], "next": ["stage"] }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["about", "unknown"],
+      "properties": {
+        "about": { "$ref": "#/$defs/text", "maxLength": 100 },
+        "unknown": { "description": "Why it cannot be read.", "$ref": "#/$defs/text", "maxLength": 300 }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["about", "gone"],
+      "properties": { "about": { "$ref": "#/$defs/text", "maxLength": 100 }, "gone": { "const": true } }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["done"],
+      "properties": { "done": { "const": true } }
+    }
+  ],
+  "$defs": {
+    "text": {
+      "description": "One line, without spaces around it, control or hidden characters, or direction marks.",
+      "type": "string",
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b\\u200e\\u200f\\u2028-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]+$"
+    }
+  }
+}
