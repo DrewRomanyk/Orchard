@@ -851,7 +851,7 @@ test("a worker's words stay in their frame and are never the card's title", asyn
   await orchard.open("tasks/t-aside");
   await expect(page.getByRole("group", { name: "The Lead asks" }).getByRole("heading")).toHaveText("How long should set-aside edits be kept?");
   await orchard.open("");
-  await expect(page.getByRole("listitem").filter({ hasText: "Refuse late saves" })).toContainText("The worker says: “Your decision");
+  await expect(page.getByRole("main").getByRole("listitem").filter({ hasText: "Refuse late saves" })).toContainText("The worker says: “Your decision");
   expect(await page.getByText("Accepted by Drew").evaluate((el) => getComputedStyle(el).whiteSpace)).toBe("normal");
 });
 
