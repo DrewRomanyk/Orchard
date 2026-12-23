@@ -244,12 +244,12 @@ impl OwnerDesk for Desk {
         Ok(samples::project(lead.clone()))
     }
 
-    async fn ask_tool(&self, owner: &str, account: &str, ask: AskTool) -> Reply<Account> {
+    async fn ask_tool(&self, owner: &str, account: &str, ask: AskTool) -> Reply<ToolAnswer> {
         self.note(format!(
             "{owner} ask_tool {account} {}",
             ask.request_id.as_str()
         ));
-        Ok(samples::an_account())
+        Ok(samples::tool_answer())
     }
 
     async fn set_budget(&self, owner: &str, account: &str, set: SetBudget) -> Reply<Account> {

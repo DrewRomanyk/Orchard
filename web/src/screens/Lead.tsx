@@ -97,7 +97,7 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
     lead: now && { accountId: now.accountId, startsItself: now.startsItself },
     working: now?.status === "working" ? now.run?.generation : undefined,
     accounts: accounts.map(terms),
-  }, { lead: "the Lead of this project", working: "whether the Lead is at work", accounts: accountsChanged });
+  }, { lead: "the Lead of this project", working: "whether the Lead is at work", accounts: (was, now) => accountsChanged(was, now, chosen) });
   const account = accounts.find((a) => a.id === chosen);
   const never = account?.starts === "ask";
   const startsItself = Boolean(account) && !never && itself;
