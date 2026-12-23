@@ -411,7 +411,8 @@ fn outcome(seen: &Observation) -> Outcome {
     let state = match &*report.value {
         "pass" => CheckState::Pass,
         "fail" => CheckState::Fail,
-        "cancelled" => CheckState::Cancelled,
+        // It could not start, and `output` says why. Only the owner or a newer save cancels one.
+        "cancelled" => CheckState::Unknown,
         "skipped" => CheckState::Skipped,
         _ => CheckState::Unknown,
     };
