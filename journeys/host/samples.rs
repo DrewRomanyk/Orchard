@@ -372,7 +372,10 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         budget,
         starts,
         why: (!available).then(|| s("Usage limit reached until 09:30.")),
-        limited_until: (!available).then(|| s("2026-12-27T09:30:00Z")),
+        limit: (!available).then(|| UsageLimit {
+            until: s("2026-12-27T09:30:00Z"),
+            guessed: false,
+        }),
     }
 }
 

@@ -40,8 +40,10 @@ pub struct AccountView {
 pub struct AtLimit {
     /// What was said about that run.
     pub said: String,
-    /// When the limit resets. Without it, the limit counts for an hour after that run.
-    pub until: Option<String>,
+    /// When the limit resets.
+    pub until: String,
+    /// Nobody said when, so it counts for an hour after that run.
+    pub guessed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -383,23 +385,31 @@ pub(crate) async fn limits(
     from: impl sqlx::SqliteExecutor<'_>,
     space: &str,
 ) -> Result<HashMap<String, AtLimit>> {
-    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
-            "SELECT r.account, r.detail,
-                iif(r.limited_until>?2, strftime('%Y-%m-%dT%H:%M:%SZ',r.limited_until,'unixepoch'), NULL)
-            FROM runs r WHERE r.space=?1 AND r.limited_until IS NOT NULL AND unixepoch() <
-                iif(r.limited_until>?2, r.limited_until, unixepoch(r.ended_at)+3600)
-            AND NOT EXISTS (SELECT 1 FROM runs n WHERE n.space=r.space AND n.account=r.account
-                AND n.started_at>r.ended_at AND n.ending IN ('asked','finished'))
-            ORDER BY r.ended_at",
-        )
-        .bind(space)
-        .bind(NO_RESET)
-        .fetch_all(from)
-        .await?;
+    let rows: Vec<(String, String, String, bool)> = sqlx::query_as(
+        "WITH hits AS (SELECT account, detail, ended_at, limited_until<=?2 AS guessed,
+            iif(limited_until>?2, limited_until, unixepoch(ended_at)+3600) AS until
+            FROM runs WHERE space=?1 AND limited_until IS NOT NULL)
+        SELECT account, detail, strftime('%Y-%m-%dT%H:%M:%SZ',until,'unixepoch'), guessed
+        FROM hits h WHERE unixepoch()<until
+        AND NOT EXISTS (SELECT 1 FROM runs n WHERE n.space=?1 AND n.account=h.account
+            AND n.started_at>h.ended_at AND n.ending IN ('asked','finished'))
+        ORDER BY ended_at",
+    )
+    .bind(space)
+    .bind(NO_RESET)
+    .fetch_all(from)
+    .await?;
     // The newest one counts.
     Ok(rows
         .into_iter()
-        .map(|(account, said, until)| (account, AtLimit { said, until }))
+        .map(|(account, said, until, guessed)| {
+            let limit = AtLimit {
+                said,
+                until,
+                guessed,
+            };
+            (account, limit)
+        })
         .collect())
 }
 

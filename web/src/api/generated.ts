@@ -22,11 +22,8 @@ export type Account = {
   /** "ask" means this account never starts by itself, not even as a Lead. */
   starts: Starts,
   why?: string,
-  /**
-   * When its usage limit probably resets. Absent if it is at none, or if the tool named no
-   * time, and then it counts for an hour, which is a guess.
-   */
-  limitedUntil?: string,
+  /** Present if only its usage limit is in the way, so the owner may try anyway. */
+  limit?: UsageLimit,
 };
 
 export type AccountKind = "stand_in" | "codex" | "antigravity" | "claude";
@@ -822,6 +819,13 @@ export type TryCheck = {
   base: string,
   /** The newest trial on screen. Absent if there is none. */
   newest?: string,
+};
+
+export type UsageLimit = {
+  /** When it probably resets. */
+  until: string,
+  /** The tool named no time, so this is an hour after the run that hit it. */
+  guessed: boolean,
 };
 
 export type Verdict = "accept" | "send_back";

@@ -204,6 +204,7 @@ const PARTS: &[&str] = &[
     "Stop",
     "StopTrial",
     "Take",
+    "UsageLimit",
 ];
 
 fn keys(value: &Value) -> BTreeSet<String> {

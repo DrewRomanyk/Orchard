@@ -44,7 +44,10 @@
     "budget": "not_set",
     "id": "codex",
     "kind": "codex",
-    "limitedUntil": "2026-12-27T09:30:00Z",
+    "limit": {
+      "guessed": false,
+      "until": "2026-12-27T09:30:00Z"
+    },
     "name": "Codex",
     "pays": "Your plan",
     "reach": "Its worktree",
@@ -56,7 +59,10 @@
     "budget": "no_limit",
     "id": "codex",
     "kind": "codex",
-    "limitedUntil": "2026-12-27T09:30:00Z",
+    "limit": {
+      "guessed": false,
+      "until": "2026-12-27T09:30:00Z"
+    },
     "name": "Codex",
     "pays": "Your plan",
     "reach": "Its worktree",
@@ -68,7 +74,10 @@
     "budget": "left",
     "id": "codex",
     "kind": "codex",
-    "limitedUntil": "2026-12-27T09:30:00Z",
+    "limit": {
+      "guessed": false,
+      "until": "2026-12-27T09:30:00Z"
+    },
     "name": "Codex",
     "pays": "Your plan",
     "reach": "Its worktree",
@@ -80,7 +89,10 @@
     "budget": "spent",
     "id": "codex",
     "kind": "codex",
-    "limitedUntil": "2026-12-27T09:30:00Z",
+    "limit": {
+      "guessed": false,
+      "until": "2026-12-27T09:30:00Z"
+    },
     "name": "Codex",
     "pays": "Your plan",
     "reach": "Its worktree",

@@ -462,9 +462,15 @@ sent! {
         starts: Starts,
         ;
         why: String,
-        /// When its usage limit probably resets. Absent if it is at none, or if the tool named no
-        /// time, and then it counts for an hour, which is a guess.
-        limited_until: String,
+/// Present if only its usage limit is in the way, so the owner may try anyway.
+        limit: UsageLimit,
+    }
+
+    struct UsageLimit {
+        /// When it probably resets.
+        until: String,
+        /// The tool named no time, so this is an hour after the run that hit it.
+        guessed: bool,
     }
 
     struct Pack {

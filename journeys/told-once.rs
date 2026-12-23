@@ -641,7 +641,10 @@ async fn an_account_is_at_its_limit_until_time_or_a_later_run_says_otherwise() -
         .await?;
     let known = limit().await?.unwrap();
     assert_eq!(known.said, said);
-    assert_eq!(known.until.as_deref(), Some("3000-01-01T00:00:00Z"));
+    assert_eq!(
+        (&*known.until, known.guessed),
+        ("3000-01-01T00:00:00Z", false)
+    );
 
     // A later run that failed as well proves nothing. One that got to a question does.
     set("UPDATE runs SET started_at='2999-01-01T00:00:00.000Z', ending='failed' WHERE ending='asked'")
@@ -656,7 +659,14 @@ async fn an_account_is_at_its_limit_until_time_or_a_later_run_says_otherwise() -
     assert_eq!(limit().await?, None, "it has reset");
     // Nobody said when. It cannot stay like that for ever.
     set("UPDATE runs SET limited_until=0 WHERE limited_until IS NOT NULL").await?;
-    assert_eq!(limit().await?.unwrap().until, None);
+    set("UPDATE runs SET ended_at=strftime('%Y-%m-%dT%H:00:00.000Z','now') WHERE limited_until=0")
+        .await?;
+    let guess = limit().await?.unwrap();
+    assert!(
+        guess.guessed && guess.until.ends_with(":00:00Z"),
+        "{}",
+        guess.until
+    );
     set("UPDATE runs SET ended_at='2020-01-01T00:00:00.000Z' WHERE limited_until=0").await?;
     assert_eq!(limit().await?, None);
     Ok(())
