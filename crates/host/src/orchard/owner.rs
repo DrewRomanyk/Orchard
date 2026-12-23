@@ -14,7 +14,9 @@ use orchard_store::{
 };
 
 use super::{
-    Orchard, Reply, SPACE, blocking, brief, bundles, fault, lock, nothing_here, places, plans,
+    Orchard, Reply, SPACE,
+    accounts::Ask,
+    blocking, brief, bundles, fault, lock, nothing_here, places, plans,
     projects::{check_new, real_folder, repository_of},
     runner,
     runs::Why,
@@ -56,12 +58,15 @@ pub fn outdated(what: &str) -> Refusal {
     Refusal::new(Problem::Outdated, format!("{what} Look at it again."))
 }
 
+/// One request ID stands for one tap.
+pub fn sent_before() -> Refusal {
+    let why = "This was already sent with something else in it. Reload the page and try again.";
+    Refusal::new(Problem::Invalid, why)
+}
+
 pub(super) fn refused(why: No) -> Refusal {
     let (problem, words) = match why {
-        No::Conflict => (
-            Problem::Invalid,
-            "This was already sent with something else in it. Reload the page and try again.",
-        ),
+        No::Conflict => return sent_before(),
         No::Missing => return nothing_here("thing any more, or it does not belong here"),
         No::Outdated => return outdated("This has changed since the page showed it."),
         No::NoteNeeded => (
@@ -262,10 +267,18 @@ impl Orchard {
         Ok(lead.ok_or_else(|| nothing_here("Lead"))?.phase)
     }
 
+    /// What a start needs to know anew. Each can take as long as an owner waits, so they go on side
+    /// by side, and before any lock.
+    async fn look_and_ask(&self, view: &TaskView, account: &str) -> Reply<()> {
+        let (looked, asked) =
+            tokio::join!(self.look_before_start(view), self.ask_before_start(account));
+        looked.and(asked)
+    }
+
     /// Why this account cannot start anything, before anything else is tried.
     pub(super) async fn usable(&self, account: &str) -> Reply<store::AccountView> {
         let view = self.account(account).await?;
-        match self.tools.why_not(account) {
+        match self.tools.why_not_start(account) {
             Some(why) => Err(Refusal::new(Problem::Blocked, why)),
             None => Ok(view),
         }
@@ -455,7 +468,7 @@ impl OwnerDesk for Orchard {
 
     async fn accounts(&self) -> Reply<Vec<Account>> {
         // The answers of a moment ago will do. New ones reach the page as a change.
-        self.spawn(|orchard| async move { orchard.ask_tools().await });
+        self.ask_tools(Ask::Often);
         let accounts = self.store.accounts(SPACE).await?;
         Ok(accounts.iter().map(|a| self.tools.show(a)).collect())
     }
@@ -761,7 +774,7 @@ impl OwnerDesk for Orchard {
         // Before the base branch is read. If a merge is found that came after the page, the commit
         // on it is an older one, and the comparison below says so.
         if !self.store.was_made(tap).await? {
-            self.look_before_start(&view).await?;
+            self.look_and_ask(&view, &start.account_id).await?;
         }
         // The base branch is read again, because work starts at the commit beside the button.
         // That can take long, so no other tap waits for it.
@@ -796,10 +809,9 @@ impl OwnerDesk for Orchard {
 
     async fn resume(&self, owner: &str, phase: &str, resume: Continue) -> Reply<Task> {
         let tap = tap(owner, &resume.request_id);
-        // This can take long, so no other tap waits for it.
         if !self.store.was_made(tap).await? {
-            self.look_before_start(&self.phase_in_task(phase).await?.0)
-                .await?;
+            let (view, _) = self.phase_in_task(phase).await?;
+            self.look_and_ask(&view, &resume.account_id).await?;
         }
         let _turn = self.owner_turn.lock().await;
         let (view, position) = self.phase_in_task(phase).await?;
@@ -1004,9 +1016,13 @@ impl OwnerDesk for Orchard {
     }
 
     async fn ask_lead(&self, owner: &str, request: &str, ask: AskLead) -> Reply<Task> {
+        let tap = tap(owner, &ask.request_id);
+        // A tap that comes again starts nothing, so nobody has to be ready for it.
+        if !self.store.was_made(tap).await? {
+            self.ask_before_start(&ask.account_id).await?;
+        }
         let _turn = self.owner_turn.lock().await;
         let view = self.request_view(request).await?;
-        let tap = tap(owner, &ask.request_id);
         let account = if self.store.was_made(tap).await? {
             self.account(&ask.account_id).await?
         } else {
@@ -1050,6 +1066,12 @@ impl OwnerDesk for Orchard {
         did(self.store.set_budget(tap, account, budget, was).await?)?;
         self.changed();
         Ok(self.tools.show(&self.account(account).await?))
+    }
+
+    async fn ask_tool(&self, _: &str, account: &str, _: AskTool) -> Reply<Account> {
+        let view = self.account(account).await?;
+        self.ask_in_time(account).await;
+        Ok(self.tools.show(&view))
     }
 
     async fn add_initiative(

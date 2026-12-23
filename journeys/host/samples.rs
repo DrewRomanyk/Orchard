@@ -523,6 +523,13 @@ pub fn inbox_item(section: Section, kind: InboxKind, full: bool) -> InboxItem {
     }
 }
 
+pub fn kept_answer() -> KeptAnswer {
+    KeptAnswer {
+        at: s(AT),
+        why: s("It is too slow."),
+    }
+}
+
 pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: bool) -> Account {
     Account {
         id: s("codex"),
@@ -538,6 +545,7 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
             until: s("2026-12-27T09:30:00Z"),
             guessed: false,
         }),
+        kept: available.then(kept_answer),
     }
 }
 
@@ -617,6 +625,7 @@ fn new_wait() -> Value {
 
 pub fn bodies() -> BTreeMap<&'static str, Value> {
     BTreeMap::from([
+        ("AskTool", json!({"requestId": "1"})),
         (
             "SetBudget",
             json!({"requestId": "1", "budget": "no_limit", "was": "left"}),

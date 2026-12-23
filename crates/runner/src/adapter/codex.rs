@@ -8,8 +8,8 @@ use serde_json::Value;
 
 use super::{
     Adapter, Assignment, Availability, Ending, Exit, Kind, LineKind, LogLine, Reader, Stream,
-    Trouble, at, check, environment, failure, for_commands, installed, instructions_stay_inside,
-    probe, ran, text,
+    Trouble, WhyNot, at, check, environment, failure, for_commands, installed,
+    instructions_stay_inside, probe, ran, text,
 };
 use crate::{
     error::{Result, refused},
@@ -122,20 +122,26 @@ impl Adapter for Codex {
 
     fn available(&self) -> Availability {
         let Some(version) = probe::version(&self.program) else {
-            return Availability::no(None, "Codex is not installed");
+            return Availability {
+                version: None,
+                why_not: Some(WhyNot::no_version(&self.program, "Codex")),
+            };
         };
         let limit = Duration::from_secs(10);
         let status = probe::ask(&self.program, &["login", "status"], OWN, limit);
         let why_not = match status.map(|a| (a.success, a.out + &a.err)) {
-            None => Some("Codex did not say whether it is signed in"),
-            Some((false, _)) => Some("Codex is signed out. Run codex login."),
+            None => Some(WhyNot::slow("Codex")),
+            Some((false, said)) if said.contains("Not logged in") => {
+                Some(WhyNot::definite("Codex is signed out. Run codex login"))
+            }
+            Some((false, _)) => Some(WhyNot::passing("Codex did not say whether it is signed in")),
             Some((true, said)) if said.contains("using ChatGPT") => None,
             // An API key would bill someone other than the plan the owner was shown.
-            Some(_) => Some("Codex is not signed in with ChatGPT"),
+            Some(_) => Some(WhyNot::definite("Codex is not signed in with ChatGPT")),
         };
         Availability {
             version: Some(version),
-            why_not: why_not.map(Into::into),
+            why_not,
         }
     }
 

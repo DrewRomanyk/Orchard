@@ -476,6 +476,11 @@ impl WorkerDesk for Orchard {
         }))
     }
 
+    async fn list_tools(&self, worker: &Worker) -> Reply<()> {
+        self.live.asked_for_tools(&holder(worker));
+        Ok(())
+    }
+
     async fn reach(&self, worker: &Worker) -> Reply<()> {
         self.store.reach(&holder(worker)).await?;
         Ok(())
