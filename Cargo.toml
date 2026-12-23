@@ -9,3 +9,7 @@ publish = false
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+# Each worktree builds everything again. Backtraces keep file and line, a debugger loses variables.
+[profile.dev]
+debug = "line-tables-only"

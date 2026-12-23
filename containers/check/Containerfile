@@ -1,0 +1,5 @@
+FROM docker.io/library/rust:1.95.0-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends bubblewrap procps lsof time && rm -rf /var/lib/apt/lists/* && rustup component add clippy rustfmt && useradd -m dev && mkdir /work && chown dev /work && git config --system init.defaultBranch main
+COPY --from=docker.io/library/node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node
+USER dev
+WORKDIR /work
