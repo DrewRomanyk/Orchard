@@ -1,6 +1,5 @@
 use std::{
     collections::HashMap,
-    path::PathBuf,
     sync::{Mutex, MutexGuard, OnceLock, PoisonError},
     time::{Duration, Instant},
 };
@@ -8,19 +7,20 @@ use std::{
 use tokio::sync::watch;
 
 use crate::{
-    Limits, link,
+    Limits,
+    link::Links,
     secret::{Deadline, hash, random},
     types::{Problem, Refusal},
 };
 
-/// Lets the owner in. Everything here is only in memory, so a restart signs everyone out.
+/// Lets the owner in. Everything here is only in memory, so a restart signs everyone out. A code
+/// from another terminal waits in a file, but only this Host accepts it. See [`crate::link`].
 pub struct Door {
     owner: String,
     code_life: Duration,
     session_life: Duration,
     code: Mutex<Option<Code>>,
-    /// Where a code from another terminal waits.
-    others: OnceLock<PathBuf>,
+    others: OnceLock<Links>,
     /// How many wrong codes there were. They never cost the owner a code: a code has 128 random
     /// bits, so guessing gets nowhere, but any program here could send wrong ones.
     wrong: watch::Sender<u64>,
@@ -87,9 +87,9 @@ impl Door {
         code
     }
 
-    /// Also takes the code that waits in this private folder. See [`link`].
-    pub(crate) fn also_accept(&self, private: PathBuf) {
-        let _ = self.others.set(private);
+    /// Also takes the code that waits there.
+    pub(crate) fn also_accept(&self, links: Links) {
+        let _ = self.others.set(links);
     }
 
     /// Trade the code for a session. Returns its token, which only the cookie carries. Every
@@ -137,7 +137,7 @@ impl Door {
         let mut slot = lock(&self.code);
         slot.take_if(|code| code.until.passed());
         let right = slot.take_if(|code| hash(given) == code.hash).is_some()
-            || (self.others.get()).is_some_and(|at| link::use_up(at, given, self.code_life));
+            || (self.others.get()).is_some_and(|links| links.use_up(given, self.code_life));
         if !right {
             self.wrong.send_modify(|wrong| *wrong += 1);
         }

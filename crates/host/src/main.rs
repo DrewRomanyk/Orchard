@@ -219,6 +219,7 @@ async fn host(
         None => Files::standard(),
     };
     let key = data.host_key()?;
+    data.forget_links();
     let owner = env::var("USER").unwrap_or_else(|_| "Owner".into());
     let settings = Settings {
         port: serve.port,
@@ -271,7 +272,12 @@ async fn host(
             own.unwrap_or_default()
         );
     }
-    let answered = host.run(stop).await;
+    let answered = host
+        .run(async {
+            stop.await;
+            data.forget_links();
+        })
+        .await;
     if !orchard.close(LAST_WORK).await || !answered {
         eprintln!(
             "Orchard stopped before everything in progress was finished. It looks after the rest \

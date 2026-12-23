@@ -8,8 +8,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{Door, HostKey, link};
-pub(crate) use private::{open_file, replace};
+use crate::{
+    Door, HostKey,
+    link::{self, Links},
+};
+pub(crate) use private::{open_file, replace, replace_by};
 
 /// A program that a Host was just starting when it died is still a copy of it for a moment, and
 /// holds the lock too. That is not another Orchard.
@@ -91,9 +94,14 @@ impl DataFolder {
 
     /// Lets links in from other terminals of the same person. See [`crate::link`].
     pub fn accept_links(&self, door: &Door, port: u16) -> io::Result<()> {
-        let private = self.path.join("private");
-        door.also_accept(private.clone());
-        link::announce(&private, port)
+        door.also_accept(Links::announce(&self.path.join("private"), port)?);
+        Ok(())
+    }
+
+    /// Before the Host has its port and before it gives the port up. Only after
+    /// [`DataFolder::host_key`], which looks whether the private folder is one.
+    pub fn forget_links(&self) {
+        link::forget(&self.path.join("private"));
     }
 
     pub fn path(&self) -> &Path {
@@ -172,19 +180,21 @@ mod private {
         }
     }
 
-    /// In one step, so a Host that dies here leaves the old file or the new one.
+    /// In one step, so a Host that dies here leaves the old file or the new one. Only for a file
+    /// that one process writes.
     pub fn replace(path: &Path, text: &str) -> io::Result<()> {
         let new = path.with_extension("new");
         match fs::remove_file(&new) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }
+        replace_by(&new, path, text)
+    }
+
+    /// The same by way of a file that nobody else uses.
+    pub fn replace_by(new: &Path, path: &Path, text: &str) -> io::Result<()> {
         let mut options = OpenOptions::new();
-        let mut file = options
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&new)?;
+        let mut file = options.write(true).create_new(true).mode(0o600).open(new)?;
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
         fs::rename(new, path)
@@ -233,6 +243,10 @@ mod private {
     }
 
     pub fn replace(_: &Path, _: &str) -> io::Result<()> {
+        make_folder(Path::new(""))
+    }
+
+    pub fn replace_by(_: &Path, _: &Path, _: &str) -> io::Result<()> {
         make_folder(Path::new(""))
     }
 

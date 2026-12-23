@@ -1204,6 +1204,9 @@ async fn another_terminal_gets_a_link_to_the_orchard_that_runs() {
     assert_eq!(sign_in_at(port, &second).await, 200);
     assert_eq!(sign_in_at(port, &second).await, 401);
 
+    // Another program can have the port once this Host is gone, and with it a link that somebody
+    // opens then. The next Host on the same port does not know that code.
+    let lost = link(&["--print-link"]).unwrap();
     // Nothing of it comes out of the Host itself.
     serve.child.kill().await.unwrap();
     while let Some(line) = serve.lines.next_line().await.unwrap() {
@@ -1211,6 +1214,24 @@ async fn another_terminal_gets_a_link_to_the_orchard_that_runs() {
     }
     let why = link(&["--print-link"]).unwrap_err();
     assert!(why.contains("No Orchard runs with"), "{why}");
+    let mut next = Serve::start(&data, &["--port", &port.to_string()]);
+    next.line_with("It keeps its data in").await;
+    assert!(!data.join("private/link").exists());
+    assert_eq!(sign_in_at(port, &lost).await, 401);
+    let mut stderr = BufReader::new(next.child.stderr.take().unwrap()).lines();
+    stderr.next_line().await.unwrap();
+    let good = link(&["--print-link"]).unwrap();
+    assert_eq!(sign_in_at(port, &good).await, 200);
+
+    // One that stops takes everything back.
+    link(&["--print-link"]).unwrap();
+    let id = next.child.id().unwrap().to_string();
+    let told = std::process::Command::new("/bin/kill").arg(id).status();
+    assert!(told.unwrap().success());
+    assert!(next.child.wait().await.unwrap().success());
+    for name in ["link", "serving"] {
+        assert!(!data.join("private").join(name).exists(), "{name}");
+    }
 }
 
 #[test]
