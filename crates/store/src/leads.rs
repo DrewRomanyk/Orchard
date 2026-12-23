@@ -6,7 +6,7 @@ use orchard_core::{
     Disposition, RoutePolicy, Trigger,
     delivery::QUESTION,
     handoff::Blocked,
-    lead::{LastRun, MINUTES, RUN_MINUTES, Skip, may_start_for_owner, may_take},
+    lead::{LastRun, MINUTES, RUN_MINUTES, Skip, may_follow_up, may_start_for_owner, may_take},
     question::{Speaker, State},
 };
 use sqlx::{Result, SqliteConnection};
@@ -19,6 +19,7 @@ use crate::{
     read::limits,
     requests::{Answered, Choice, Found, Said, Wording, word, wording},
     runs::{Ending, close_run},
+    talk::{gets_talk, owes_answer},
     values::{PhaseFacts, json},
     workers::{
         Handed, Order, Progress, Reach, Saving, Worker, follow, insert_worker, is_active, review,
@@ -57,9 +58,10 @@ pub struct LeadShown<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum LeadStarted {
     New(Handed),
-    /// It runs, or the last one is not confirmed stopped with its edits kept. Questions wait.
+    /// It runs, or the last one is not confirmed stopped with its edits kept. Questions wait. A
+    /// message of the owner also waits here for their next tap, if the last run did not end well.
     Busy,
-    /// No question waits that it has not taken yet.
+    /// No question waits that it has not taken yet, and no message of the owner.
     NothingWaits,
     /// It may not start, so the owner has its questions now.
     Skipped(Skip),
@@ -74,8 +76,8 @@ pub(crate) enum Which {
 }
 
 impl Store {
-    /// Start the Lead for the questions that wait, without asking the owner. `base` is where its
-    /// notes start if it has none. Call this after a question arrives and after a Lead stopped.
+    /// Start the Lead for the questions that wait, without asking the owner, or for a message that
+    /// the owner wrote to it while it was at work. `base` is where its notes start if it has none. Call this after a question arrives and after a Lead stopped.
     pub async fn start_lead(
         &self,
         space: &str,
@@ -97,7 +99,17 @@ impl Store {
         .bind(project)
         .fetch_one(&mut *tx)
         .await?;
-        if !waits {
+        // Each message starts one run at most, because the run it starts has it from then on.
+        let written: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM lead_messages WHERE space=? AND project=?
+            AND speaker='owner' AND generation IS NULL AND account=?)",
+        )
+        .bind(space)
+        .bind(project)
+        .bind(&lead.account)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !waits && !written {
             tx.commit().await?;
             return Ok(match late.questions {
                 0 => LeadStarted::NothingWaits,
@@ -107,6 +119,21 @@ impl Store {
         // This one may just have been fenced, and then it still has to stop. What one that goes on
         // may have is checked again when it reads and when it answers.
         if lead.last == LastRun::Working {
+            tx.commit().await?;
+            return Ok(LeadStarted::Busy);
+        }
+        if written {
+            let owner = Trigger::OwnerRequest;
+            let answer = dispatch(&mut tx, space, &lead.account, policy, owner).await?;
+            let answer = answer.unwrap_or(Disposition::Block);
+            let at_limit = limits(&mut *tx, space).await?.contains_key(&lead.account);
+            if may_follow_up(answer, lead.last, lead.settled, at_limit) {
+                let handed = lead.start(&mut tx, base, policy, reach, false).await?;
+                tx.commit().await?;
+                return Ok(LeadStarted::New(handed));
+            }
+        }
+        if !waits {
             tx.commit().await?;
             return Ok(LeadStarted::Busy);
         }
@@ -354,6 +381,9 @@ impl Store {
             tx.commit().await?;
             return Ok(Progress::Fenced);
         }
+        if owes_answer(&mut tx, lead).await? {
+            return Ok(Progress::OwnerWaits);
+        }
         let progress = save_in(&mut tx, lead, saving).await?;
         if matches!(progress, Progress::Saved(_)) {
             close_run(&mut tx, lead, Ending::Finished, "", None).await?;
@@ -388,15 +418,15 @@ impl Store {
 }
 
 /// What [`end_overdue`] did.
-struct Overdue {
-    fenced: bool,
+pub(crate) struct Overdue {
+    pub fenced: bool,
     questions: u64,
 }
 
 /// The only place that applies the time limits, for one Lead or for all of a space. Each question
 /// that was with a Lead for too long goes to the owner. A Lead that took such a question, or whose
-/// own time is up, is fenced.
-async fn end_overdue(
+/// own time is up, is fenced. One that owes the owner an answer only loses the question.
+pub(crate) async fn end_overdue(
     tx: &mut SqliteConnection,
     space: &str,
     lead: Option<&str>,
@@ -411,6 +441,9 @@ async fn end_overdue(
             AND id=coalesce(?2,id))
         AND (EXISTS (SELECT 1 FROM lead_queue q WHERE q.space=w.space AND q.lead=w.phase
                 AND q.taken=1 AND q.deadline<=?3)
+            AND NOT EXISTS (SELECT 1 FROM lead_messages m WHERE m.space=w.space
+                AND m.phase=w.phase AND m.generation=w.generation AND m.speaker='owner'
+                AND m.answer IS NULL)
             OR (SELECT coalesce(d.at, unixepoch(r.started_at)+60*?4) FROM runs r
                 LEFT JOIN run_deadlines d USING(space,phase,generation)
                 WHERE r.space=w.space AND r.phase=w.phase AND r.generation=w.generation)<=?3)
@@ -459,7 +492,8 @@ pub(crate) async fn may_act(tx: &mut SqliteConnection, worker: &Worker) -> Resul
 }
 
 /// Give a Lead's run as long as the questions it has may wait, but never past its own limit and
-/// never less than before. Does nothing for a task's worker.
+/// never less than before. A message of the owner gives it all the time that a run may have. Does
+/// nothing for a task's worker.
 pub(crate) async fn allow_time(tx: &mut SqliteConnection, worker: &Worker) -> Result<()> {
     sqlx::query(
         "INSERT INTO run_deadlines(space,phase,generation,at)
@@ -467,6 +501,19 @@ pub(crate) async fn allow_time(tx: &mut SqliteConnection, worker: &Worker) -> Re
             min(max(q.deadline), unixepoch(r.started_at)+60*?)
         FROM runs r JOIN lead_queue q ON q.space=r.space AND q.lead=r.phase
         WHERE r.space=? AND r.phase=? AND r.generation=? GROUP BY r.generation
+        ON CONFLICT DO UPDATE SET at=max(at,excluded.at)",
+    )
+    .bind(RUN_MINUTES)
+    .bind(&worker.space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO run_deadlines(space,phase,generation,at)
+        SELECT space, phase, generation, unixepoch(started_at)+60*?1 FROM runs
+        WHERE space=?2 AND phase=?3 AND generation=?4 AND EXISTS (SELECT 1 FROM lead_messages
+            WHERE space=?2 AND phase=?3 AND generation=?4 AND speaker='owner')
         ON CONFLICT DO UPDATE SET at=max(at,excluded.at)",
     )
     .bind(RUN_MINUTES)
@@ -485,10 +532,10 @@ pub(crate) struct Lead {
     pub account: String,
     pub allowed: bool,
     pub questions: i64,
-    worker: Option<Worker>,
+    pub worker: Option<Worker>,
     pub last: LastRun,
     /// Nothing of the last run is left and its edits are kept.
-    settled: bool,
+    pub settled: bool,
 }
 
 impl Lead {
@@ -585,7 +632,7 @@ impl Lead {
         Ok(ids.into_iter().collect())
     }
 
-    async fn start(
+    pub async fn start(
         &self,
         tx: &mut SqliteConnection,
         base: &str,
@@ -604,6 +651,7 @@ impl Lead {
             let facts = PhaseFacts::read(tx, &self.space, &self.phase).await?;
             let facts = facts.expect("a Lead always has its phase");
             let handed = follow(tx, old, facts, &order, automatic).await?;
+            gets_talk(tx, &handed.worker).await?;
             allow_time(tx, &handed.worker).await?;
             return Ok(handed);
         }
@@ -617,6 +665,7 @@ impl Lead {
             files: base.into(),
         };
         insert_worker(tx, &handed, &order, automatic).await?;
+        gets_talk(tx, &handed.worker).await?;
         allow_time(tx, &handed.worker).await?;
         Ok(handed)
     }

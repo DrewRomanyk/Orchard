@@ -1546,6 +1546,12 @@ finish
     });
     let path = format!("{question}/ask-lead");
     taps.tap("POST /api/requests/:id/ask-lead", &path, &ask);
+    let path = format!("{project}/lead/messages");
+    let write = json!({
+        "text": "What is left?", "accountId": STAND_IN, "generation": 1, "working": true,
+        "newest": 0, "reviewed": false,
+    });
+    taps.tap("POST /api/projects/:id/lead/messages", &path, &write);
     let path = format!("{question}/take");
     let take = json!({ "version": 2 });
     let task = taps.tap("POST /api/requests/:id/take", &path, &take);
@@ -1707,6 +1713,73 @@ finish
     assert_eq!(told["questions"][0]["ask"], "Where do the cases go?");
     assert_eq!(told["news"], news);
     assert!(told.get("newsLeftOut").is_none(), "{told:#}");
+}
+
+/// One tap writes to the Lead and starts it. The next run knows what was said before, and so does the
+/// page after a restart.
+#[test]
+fn the_owner_writes_to_the_lead_and_reads_its_answers() {
+    let place = Place::new();
+    place.script(
+        "lead",
+        r#"
+call take_messages {}
+call reply_to_owner {"text": "Two tasks are left."}
+call finish {"note": "Told the owner."}
+finish
+
+== run 2
+hang
+"#,
+    );
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.add_lead(&project);
+    let path = format!("/api/projects/{project}/lead/messages");
+    let write = |text: &str, generation: i64, newest: i64| {
+        json!({
+            "text": text, "accountId": STAND_IN, "generation": generation, "working": false,
+            "newest": newest, "reviewed": false,
+        })
+    };
+    assert_eq!(orchard.get(&path), json!([]));
+    for (text, why) in [(" ".into(), "empty"), ("a".repeat(4001), "At most 4000")] {
+        let (status, said) = orchard.refused(&path, &write(&text, 0, 0));
+        assert!(status == 400 && said.contains(why), "{said}");
+    }
+    let wrote = orchard.tap(&path, &write("What is left?", 0, 0));
+    assert_eq!(wrote[0]["state"], "with_lead");
+    let began = Instant::now();
+    let lead = loop {
+        let lead = orchard.get("/api/projects")[0]["lead"].clone();
+        if lead["run"]["endedAt"].is_string() {
+            break lead;
+        }
+        assert!(began.elapsed().as_secs() < 20, "{lead:#}");
+        sleep(Duration::from_millis(40));
+    };
+    assert_eq!(lead["status"], "idle");
+    let talk = orchard.get(&path);
+    let line = |n: usize| (&talk[n]["from"], &talk[n]["text"], &talk[n]["state"]);
+    let asked = (&json!("owner"), &json!("What is left?"), &json!("answered"));
+    let said = (&json!("lead"), &json!("Two tasks are left."), &Value::Null);
+    assert_eq!((line(0), line(1)), (asked, said));
+
+    drop(orchard);
+    let orchard = Orchard::start(&place);
+    assert_eq!(orchard.get(&path), talk);
+    orchard.tap(&path, &write("Which?", 1, 2));
+    let phase = place
+        .rows("SELECT id FROM phases WHERE task IS NULL")
+        .remove(0);
+    let lead = json!({ "id": phase, "run": { "generation": 2 } });
+    let told = call(&place, &lead, "take_messages", &json!({})).unwrap();
+    let texts: Vec<_> = (told["conversation"].as_array().unwrap().iter())
+        .map(|one| text(&one["text"]))
+        .collect();
+    assert_eq!(texts, ["What is left?", "Two tasks are left.", "Which?"]);
+    let silent = call(&place, &lead, "finish", &json!({ "note": "n" })).unwrap_err();
+    assert!(silent.contains("reply_to_owner"), "{silent}");
 }
 
 /// Orchard's reason for giving a question to the owner is not something the Lead said. The owner can

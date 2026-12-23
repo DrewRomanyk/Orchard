@@ -27,6 +27,7 @@ A start of the Host finishes these for the last one and starts no agent. It list
 | `POST /api/projects/:id/tasks` | `fingerprint` | `title` `outcome` `workflow` `design` |
 | `POST /api/projects/:id/lead` | `was` `working` | `accountId` `startsItself` |
 | `POST /api/projects/:id/lead/stop` | `generation` | |
+| `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` | `text` `reviewed` |
 | `POST /api/tasks/:id/design` | `after` | `text` |
 | `POST /api/tasks/:id/approve` | `newest` `publication` `plan` `closes` `stops` `outdates` | `revision` `startsItself` |
 | `POST /api/tasks/:id/start-by-itself` | `publication` `newest` `plan` | `accountId` `phaseIds` |

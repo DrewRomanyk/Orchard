@@ -130,6 +130,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             },
         ),
         read(
+            "/api/projects/{id}/lead/messages",
+            async |State(app): Host<D>, Path(id): Given, Query(part): Query<LogPart>| {
+                app.desk.lead_talk(&id, part).await.map(Json)
+            },
+        ),
+        read(
             "/api/phases/{id}/changes",
             async |State(app): Host<D>, Path(id): Given, Query(edits): Query<Of>| {
                 app.desk.changes(&id, &edits.of).await.map(Json)
@@ -147,6 +153,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/projects/{id}/tasks", add_task),
         tap!("/api/projects/{id}/lead", set_lead),
         tap!("/api/projects/{id}/lead/stop", stop_lead),
+        tap!("/api/projects/{id}/lead/messages", write_to_lead),
         tap!("/api/tasks/{id}/design", edit_design),
         tap!("/api/tasks/{id}/approve", approve),
         tap!("/api/tasks/{id}/start-by-itself", start_by_itself),

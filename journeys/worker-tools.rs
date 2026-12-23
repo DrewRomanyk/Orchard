@@ -249,6 +249,7 @@ async fn a_lead_has_its_own_tools_and_hears_what_it_may_not_do() {
             "save_progress",
             "answer_question",
             "pass_up",
+            "reply_to_owner",
             "submit_feedback",
             "finish"
         ]
@@ -1040,6 +1041,7 @@ async fn every_tool_answers_a_call_that_fits() {
             json!({"requestId": "q-2", "version": 1}),
             "\"with\": \"owner\"",
         ),
+        ("reply_to_owner", json!({"text": "Yes."}), "\"message\": 1"),
         ("finish", json!({"note": "n"}), "\"save\": 1"),
     ];
     for (token, calls) in [(WORKER, &worker[..]), (LEAD, &lead[..])] {

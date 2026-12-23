@@ -15,8 +15,9 @@ use orchard_core::{
     wait::{Refused, Step, Wait},
 };
 use orchard_store::{
-    Ending, Impossible, LeadShown, LeadStarted, NO_RESET, NewWait, Order, Plan, Planned, Progress,
-    Refusal, Report, Saving, Says, Speaker, Store, Taken, Tapped, TaskSummary, WaitView, Worker,
+    Ending, Impossible, LeadSaid, LeadShown, LeadStarted, NO_RESET, NewWait, Order, Plan, Planned,
+    Progress, Refusal, Report, Saving, Says, Speaker, Store, Taken, TalkShown, TalkState, Tapped,
+    TaskSummary, WaitView, Worker,
 };
 use serde_json::Value;
 use sqlx::Result;
@@ -454,6 +455,184 @@ async fn news_is_told_to_the_lead_once_and_never_starts_it() -> Result<()> {
     // What came after its last look is for the next one.
     let undone = "“A” is not merged any more. Implement of “B” waits again.";
     assert_eq!(news(&ask(2).await?, 30).await?, (vec![undone.into()], 0));
+    Ok(())
+}
+
+/// The owner's message starts the Lead, also on a Claude plan. One that waited for a run at work starts
+/// the next run, once. What both wrote outlives every run.
+#[tokio::test]
+async fn the_owner_and_the_lead_write_to_each_other_across_its_runs() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let project = &desk.project;
+    let claude = AccountKind::Claude;
+    store
+        .save_account("home", "claude", "Claude", claude)
+        .await?;
+    let budget = store.set_budget(tap(), "claude", Budget::NoLimit, Budget::NotSet);
+    done(budget.await?);
+    let mut order = Order {
+        account: "claude",
+        reach: orchard_store::Reach::OwnLogins,
+        ..order()
+    };
+    order.policy.route = claude.route();
+    order.policy.balanced = false;
+    let write = |tap, says, shown| store.write_to_lead(tap, project, says, shown, "base", order);
+    let nothing = TalkShown::default();
+    let no_lead = write(tap(), Some("Hello?"), nothing).await?;
+    assert_eq!(no_lead, Tapped::Refused(Refusal::NoLead));
+    done(
+        store
+            .set_lead(tap(), project, Some("claude"), false, None, None)
+            .await?,
+    );
+
+    // Only what was on screen, and never without a word.
+    let old = TalkShown {
+        newest: 1,
+        ..nothing
+    };
+    let refused = write(tap(), Some("Yes, do that."), old).await?;
+    assert_eq!(refused, Tapped::Refused(Refusal::Outdated));
+    let other = Order {
+        account: "codex",
+        ..order
+    };
+    let refused = store.write_to_lead(tap(), project, Some("Hm"), nothing, "base", other);
+    assert_eq!(refused.await?, Tapped::Refused(Refusal::Outdated));
+    let refused = write(tap(), Some("  "), nothing).await?;
+    assert_eq!(refused, Tapped::Refused(Refusal::NoteNeeded));
+
+    let first = write(named("w1"), Some("What is left?"), nothing).await?;
+    let first = done(first).expect("a new run").worker;
+    let again = write(named("w1"), Some("What is left?"), nothing).await?;
+    assert_eq!(again, Tapped::Repeat(project.clone()));
+
+    let talk = async || -> Result<Vec<(String, Option<TalkState>)>> {
+        let talk = store.talk_before("home", project, None, 9).await?;
+        Ok(talk.into_iter().map(|one| (one.says, one.state)).collect())
+    };
+    let is = |says: &str, state| (says.to_owned(), state);
+    let has = Some(TalkState::WithLead);
+    let waits = Some(TalkState::Waits);
+    let answered = Some(TalkState::Answered);
+    assert_eq!(talk().await?, [is("What is left?", has)]);
+    let saving = |after| Saving {
+        after,
+        files: "notes",
+        note: "",
+        handled: &[],
+    };
+    let silent = store.finish_lead(&first, saving(0)).await?;
+    assert_eq!(silent, Progress::OwnerWaits);
+    let said = store.reply_to_owner(&first, "c1", "Two tasks.").await?;
+    assert_eq!(said, LeadSaid::Kept(2));
+    let said = store.reply_to_owner(&first, "c1", "Two tasks.").await?;
+    assert_eq!(said, LeadSaid::Kept(2), "the same call again");
+
+    // It is at work and does not look again, so this waits and starts the next run.
+    let shown = |generation, working, newest| TalkShown {
+        generation,
+        working,
+        newest,
+        reviewed: false,
+    };
+    assert_eq!(
+        done(write(tap(), Some("Which?"), shown(1, true, 2)).await?),
+        None
+    );
+    let before = [is("What is left?", answered), is("Two tasks.", None)];
+    assert_eq!(
+        talk().await?,
+        [&before[..], &[is("Which?", waits)]].concat()
+    );
+    let start = || store.start_lead("home", project, "base", order.policy, order.reach);
+    assert_eq!(start().await?, LeadStarted::Busy);
+    let saved = store.finish_lead(&first, saving(0)).await?;
+    assert_eq!(saved, Progress::Saved(1));
+    assert_eq!(start().await?, LeadStarted::Busy, "not gone yet");
+    store.confirm_stopped(&first).await?;
+
+    // Not while the account is at its limit. That is another run's end here.
+    desk.ask(&desk.ready("Asks").await?).await?;
+    let limit = "UPDATE runs SET account='claude', limited_until=0, ending='failed',
+        ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+        WHERE phase IN (SELECT id FROM phases WHERE task IS NOT NULL)";
+    sqlx::query(limit).execute(&desk.raw).await?;
+    assert_eq!(start().await?, LeadStarted::Busy, "at its limit");
+    sqlx::query("UPDATE runs SET limited_until=NULL")
+        .execute(&desk.raw)
+        .await?;
+    let LeadStarted::New(second) = start().await? else {
+        panic!("the message waits")
+    };
+    let read = store.talk_for_lead(&second.worker, 1).await?.unwrap();
+    assert_eq!(
+        (read.0.len(), read.1),
+        (1, 2),
+        "the older ones are left out"
+    );
+    assert_eq!(talk().await?[2], is("Which?", has));
+
+    // It dies, and nothing starts one again but the owner.
+    let lost = store.end_run(&second.worker, Ending::Lost, "", None);
+    lost.await?;
+    store.confirm_stopped(&second.worker).await?;
+    assert_eq!(start().await?, LeadStarted::NothingWaits);
+    assert_eq!(talk().await?[2], is("Which?", waits));
+    let unread = write(tap(), None, shown(2, false, 3)).await?;
+    assert_eq!(
+        unread,
+        Tapped::Refused(Refusal::Handoff(Blocked::NotReviewed))
+    );
+    let looked = TalkShown {
+        reviewed: true,
+        ..shown(2, false, 3)
+    };
+    let third = done(write(tap(), None, looked).await?).unwrap().worker;
+
+    // A question that was with it for too long goes to the owner, who still gets their answer.
+    let question = desk.ask(&desk.ready("Asks too").await?).await?;
+    let on_screen = LeadShown {
+        generation: 3,
+        working: true,
+        ..LeadShown::default()
+    };
+    done(
+        store
+            .ask_lead(tap(), &question, 1, on_screen, "base", order)
+            .await?,
+    );
+    store.lease(&third, order.policy).await?;
+    sqlx::query("UPDATE requests SET lead_deadline=unixepoch()-1")
+        .execute(&desk.raw)
+        .await?;
+    let said = store.reply_to_owner(&third, "c1", "Both alarms.").await?;
+    assert_eq!(said, LeadSaid::Kept(4));
+    let question = store.request("home", &question).await?.unwrap();
+    assert!(!question.with_lead);
+    let all = [is("Which?", answered), is("Both alarms.", None)];
+    assert_eq!(talk().await?, [&before[..], &all].concat());
+    Ok(())
+}
+
+/// A Lead that started for a question has nothing to answer the owner.
+#[tokio::test]
+async fn a_lead_writes_to_the_owner_only_when_they_wrote() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    done(store.set_balanced(tap(), "codex", true, false).await?);
+    let lead = store.set_lead(tap(), &desk.project, Some("codex"), true, None, None);
+    done(lead.await?);
+    desk.ask(&desk.ready("Asks").await?).await?;
+    let order = order();
+    let start = store.start_lead("home", &desk.project, "base", order.policy, order.reach);
+    let LeadStarted::New(lead) = start.await? else {
+        panic!("no Lead")
+    };
+    let said = store.reply_to_owner(&lead.worker, "c", "Hello.").await?;
+    assert_eq!(said, LeadSaid::NotAsked);
     Ok(())
 }
 

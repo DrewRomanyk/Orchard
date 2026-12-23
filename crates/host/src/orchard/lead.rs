@@ -1,5 +1,4 @@
-//! The project's Lead: the only worker that starts without a tap, and only through the store's
-//! rule. Nothing here starts one again after a usage limit, a failure or a stop.
+//! The project's Lead. It can start without a tap of its own, and only through the store's rule. Nothing here starts one again after a usage limit, a failure or a stop.
 
 use orchard_core::{AccountKind, Budget, RoutePolicy};
 use orchard_store::{AccountView, LeadStarted, Worker};
@@ -36,7 +35,7 @@ impl Orchard {
     }
 
     /// Starts the Lead if questions wait and it may start by itself. Otherwise the store gives
-    /// them to the owner.
+    /// them to the owner. It also starts it for what the owner wrote while it was at work.
     pub(super) async fn wake_lead(&self, project: &str) {
         if self.is_closing() {
             return;
@@ -76,7 +75,7 @@ impl Orchard {
         }
     }
 
-    /// A Lead that ended may have questions that arrived meanwhile.
+    /// A Lead that ended may have questions or a message of the owner that arrived meanwhile.
     pub(super) async fn after_run(&self, worker: &Worker) {
         let Ok(standing) = self.standing(worker).await else {
             return;

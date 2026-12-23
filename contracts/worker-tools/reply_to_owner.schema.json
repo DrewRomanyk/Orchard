@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Orchard reply_to_owner input",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["text"],
+  "properties": {
+    "text": {
+      "type": "string", "pattern": "\\S", "maxLength": 4000,
+      "description": "Your answer in plain words: first the answer, then what it rests on."
+    }
+  }
+}

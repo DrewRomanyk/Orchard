@@ -530,6 +530,24 @@ export type Lead = {
   detail?: string,
 };
 
+/**
+ * What the owner and the project's Lead wrote to each other. A Lead's message is a word and
+ * decides nothing.
+ */
+export type LeadMessage = {
+  n: number,
+  from: With,
+  /** The owner's name, or the ID of the account that the Lead ran on. */
+  by: string,
+  at: string,
+  text: string,
+  /**
+   * Only for the owner's. What `waits` starts the next run of a Lead that is at work now, on
+   * the account the owner wrote it for. After a run that did not end well it needs a tap.
+   */
+  state?: TalkState,
+};
+
 export type LeadShown = {
   accountId: string,
   startsItself: boolean,
@@ -1106,6 +1124,12 @@ export type TakeUpTask = {
   opens?: SeenInitiative,
 };
 
+/**
+ * `waits` is for the Lead's next look or its next run. `with_lead` means the run that goes on
+ * has it.
+ */
+export type TalkState = "waits" | "with_lead" | "answered";
+
 export type Task = {
   outcome: string,
   design: Design,
@@ -1280,4 +1304,20 @@ export type WorkflowPhase = {
   proof: string,
   readOnly: boolean,
   skills: Array<string>,
+};
+
+/** Starts the Lead with the same tap, unless it is at work. Then the message waits for it. */
+export type WriteToLead = {
+  requestId: string,
+  /** Left out, the tap only starts the Lead for the messages that have no answer. */
+  text?: string,
+  /** The Lead's account, which this may start. */
+  accountId: string,
+  /** The Lead's newest generation on screen, or 0, and whether it was at work. */
+  generation: number,
+  working: boolean,
+  /** The last message on screen, or 0. */
+  newest: number,
+  /** The owner looked at what the Lead's last run did. */
+  reviewed: boolean,
 };

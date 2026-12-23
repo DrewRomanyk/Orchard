@@ -96,6 +96,7 @@ async fn perform<D: WorkerDesk>(
         Tool::AttachEvidence => tell(desk.attach_evidence(worker, call, read(given)?).await),
         Tool::AnswerQuestion => tell(desk.answer_question(worker, call, read(given)?).await),
         Tool::PassUp => tell(desk.pass_up(worker, call, read(given)?).await),
+        Tool::ReplyToOwner => tell(desk.reply_to_owner(worker, call, read(given)?).await),
         Tool::SubmitFeedback => tell(desk.submit_feedback(worker, call, read(given)?).await),
         Tool::FinishPhase => tell(desk.finish_phase(worker, call, read(given)?).await),
         Tool::Finish => tell(desk.finish(worker, call, read(given)?).await),
@@ -130,6 +131,7 @@ fn next_step(tool: Tool, role: Role) -> &'static str {
         (Tool::SubmitFeedback, _) => "Recorded. Nobody answers it.",
         (Tool::AnswerQuestion, _) => "Answered. The owner can correct it.",
         (Tool::PassUp, _) => "The owner has it now.",
+        (Tool::ReplyToOwner, _) => "The owner can read it now.",
         (Tool::RequestHelp, _) => {
             "Your work is saved and the question is sent. This run has ended. End your turn now."
         }
@@ -285,6 +287,7 @@ mod tests {
                 "note": "In journeys/.", "basis": "Publication 2, Scope",
             }),
         );
+        fits::<ReplyToOwner>(Tool::ReplyToOwner, json!({"text": "Two tasks are left."}));
         fits::<PassUp>(
             Tool::PassUp,
             json!({
