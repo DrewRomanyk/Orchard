@@ -105,7 +105,6 @@ time { white-space: nowrap; }
 .changed { display: grid; gap: 10px; justify-items: start; padding: 12px 14px; margin-bottom: 8px; border: 1.5px solid var(--ochre); border-radius: 10px; background: var(--paper); color: var(--ink); }
 .trouble { display: grid; gap: 6px; justify-items: start; margin-bottom: 8px; }
 .trouble:focus { outline: 2px solid var(--red); outline-offset: 2px; }
-.old-words { display: grid; gap: 10px; padding: 12px 0; border-block: 1px solid var(--line); }
 .whole { display: contents; }
 .hint { font-size: 13px; color: var(--sub); }
 .links { display: flex; flex-wrap: wrap; gap: 0 20px; font-size: 14px; }
@@ -133,16 +132,12 @@ input:disabled { opacity: .5; }
 .options label:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
 .options b { font-weight: 650; }
 .options small { display: block; color: var(--sub); font-size: 14px; }
-.card:not(.calm) .options li { border-color: color-mix(in srgb, var(--ochre) 30%, transparent); }
 .tick { display: flex; gap: 12px; align-items: flex-start; padding: 10px 4px; min-height: 44px; font-weight: 600; cursor: pointer; }
 
 .note { padding: 10px 14px; border: 1px solid var(--line); background: var(--muted); border-radius: 8px; font-size: 14px; }
 .note.needs { border-color: var(--color-needs-mark); background: var(--color-needs-soft); }
 .note.bad { border-color: var(--red); background: var(--blush); }
 [role="alert"]:empty, [role="status"]:empty { display: contents; }
-details > summary { cursor: pointer; padding: 10px 0; min-height: 44px; font-weight: 600; font-size: 14px; color: var(--green); }
-.more { display: grid; gap: 12px; padding: 2px 0 12px; justify-items: start; }
-.more > * { max-width: 100%; }
 .src { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 13px; color: var(--sub); align-items: baseline; }
 
 /* Lists of things to open */
@@ -166,29 +161,12 @@ details > summary { cursor: pointer; padding: 10px 0; min-height: 44px; font-wei
 .steps { padding-left: 20px; display: grid; gap: 8px; }
 .terms > div { padding: 8px 0; }
 
-/* A task */
-.body { display: grid; gap: 14px; padding: 2px 0 20px; grid-template-columns: minmax(0, 1fr); }
+.panel { display: grid; gap: 12px; padding: 16px; border-radius: 14px; background: var(--paper); border: 1px solid var(--line); grid-template-columns: minmax(0, 1fr); }
+.panel > .btn { justify-self: start; }
+.review { display: grid; gap: 12px; padding: 12px 0; border-block: 1px solid var(--line); justify-items: start; }
 
-.card, .panel { display: grid; gap: 12px; padding: 16px; border-radius: 14px; background: var(--sand); grid-template-columns: minmax(0, 1fr); }
-.card.calm, .panel { background: var(--paper); border: 1px solid var(--line); }
-.card > h4 { font: 500 21px/1.28 var(--serif); letter-spacing: -.01em; }
-.card.question { gap: 8px; padding-block: 14px; }
-.question .options label { padding-block: 7px; }
-.question details > summary { min-height: 44px; margin-block: -6px; }
-.card > .btn, .panel > .btn { justify-self: start; }
-.card ul:not(.plain) { padding-left: 20px; }
-.card :is(.hint, .quiet, .src, .options small) { color: light-dark(#5b5341, #d4c5ad); }
-.card.calm :is(.hint, .quiet, .src, .options small) { color: var(--sub); }
-.card .btn.plain { background: transparent; }
-.card .link, .card summary { color: var(--ochre); }
-.card.calm .link, .card.calm summary { color: var(--green); }
-.more .card { border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 16px 0; background: none; }
+/* A design, and what one looks at beside it */
 blockquote { border-left: 2px solid var(--edge); padding-left: 14px; display: grid; gap: 8px; }
-.answered { padding-top: 12px; border-top: 1px solid var(--line); display: grid; gap: 4px; }
-.with-lead, .review { display: grid; gap: 12px; }
-.review, .with-lead { padding: 12px 0; border-block: 1px solid var(--line); justify-items: start; }
-.runs { display: grid; gap: 8px; font-size: 14px; }
-
 .shown { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
 .doc { display: grid; gap: 10px; max-width: 70ch; grid-template-columns: minmax(0, 1fr); }
 .doc :is(h3, h4, h5, h6) { margin-top: 10px; }

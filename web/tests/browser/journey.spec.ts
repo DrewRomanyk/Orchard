@@ -146,7 +146,7 @@ test("only what the Lead wrote carries its name", async ({ page, orchard }) => {
   // Also a Lead that starts by itself can miss one, for example when its last run failed.
   orchard.mock.project("prj-pack").lead!.startsItself = true;
   orchard.mock.changed();
-  await expect(card).toContainText("Or ask the project’s Lead. Asking starts it on Claude Code.");
+  await expect(card).toContainText("Or ask the project’s Lead. Asking starts it with Claude Code.");
 
   // The Lead passed it on with a note, and the words of the question stay the worker's.
   orchard.mock.leadPassesUp("req-cost", { leadNote: "The design allows both." });
@@ -193,7 +193,7 @@ test("take a question from the Lead, or hand one to a Lead that waits", async ({
   await expect(page.getByRole("article", { name: /May a long title/ }).getByRole("button", { name: "Record for r1" })).toBeVisible();
   await page.goto(`${orchard.url}#/tasks/t-council`);
   const card = page.getByRole("article", { name: /Is a change to a public contract/ });
-  await expect(card).toContainText("Asking starts it on Claude Code. Who pays: Your Claude plan.");
+  await expect(card).toContainText("Asking starts it with Claude Code. Who pays: Your Claude plan.");
   await card.getByRole("button", { name: "Ask the Lead" }).click();
   await expect(card).toContainText("The Lead is looking at it.");
   await expect(card.getByRole("button", { name: "Answer it myself" })).toBeVisible();

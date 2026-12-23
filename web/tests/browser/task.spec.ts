@@ -207,3 +207,36 @@ test("one sees which changes are shown, those saved or those set aside", async (
   await expect(page.getByRole("tabpanel")).toContainText("Unfinished edits");
   await audit(page);
 });
+
+test("a question asks for the owner only while it is open and with them", async ({ page, orchard }) => {
+  const [request] = orchard.mock.request("req-point");
+  request.kind = "decision";
+  await orchard.open(`tasks/${request.taskId}?phase=${request.phaseId}&question=req-point`);
+  const card = page.getByRole("article", { name: request.ask });
+  const edge = () => card.evaluate((el) => getComputedStyle(el).borderTopColor);
+  await expect(card).toContainText("Needs a decision");
+  const asks = await edge();
+  Object.assign(request, { with: "lead", version: 2 });
+  orchard.mock.changed();
+  await expect(card).toContainText("The Lead is looking at it.");
+  expect(await edge()).not.toBe(asks);
+  Object.assign(request, { state: "closed", closedBecause: "The design was approved again.", version: 3 });
+  orchard.mock.changed();
+  await expect(card).toContainText("Asked for a decision");
+  await expect(card).not.toContainText("Needs a decision");
+  expect(await edge()).not.toBe(asks);
+});
+
+test("every card of a task fits on a small phone with text twice as large", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await (await page.context().newCDPSession(page)).send("Page.setFontSizes", { fontSizes: { standard: 32, fixed: 26 } });
+  await orchard.open("tasks/t-aside");
+  for (const at of ["t-aside", "t-council", "t-late", "t-drafts", "t-pays", "t-index?phase=t-index-build&question=req-sort", "t-late?show=changes", "t-late?show=checks", "t-drafts?show=log"]) {
+    await page.goto(`${orchard.url}#/tasks/${at}`);
+    await expect(page.locator("#main h1")).toBeAttached();
+    await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
+    await page.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true)));
+    await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
+    await test.step(at, () => audit(page));
+  }
+});

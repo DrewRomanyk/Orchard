@@ -3,6 +3,7 @@ import * as paths from "../api/paths.ts";
 import type { Check, Phase, PhaseResult, Project, ResultDecision, SeenCheck, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
+import { Textarea } from "../components/textarea.tsx";
 import { Inert, Said } from "../text/Text.tsx";
 import { Act, Field, OldWords, Quote, When } from "../ui/parts.tsx";
 import { same, useConfirmed, useShown } from "../ui/shown.ts";
@@ -163,7 +164,7 @@ function Decide({ result, phase, task, checks }: { result: PhaseResult; phase: P
         <p id={`d-${phase.id}`} tabIndex={-1}><b>Send it back with a note.</b> The next worker gets the note. Nothing starts until you continue.</p>
         <OldWords words={words} set={set} />
         <Field label="What should change?">
-          {(ids) => <textarea {...ids} rows={4} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
+          {(ids) => <Textarea {...ids} rows={4} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
         </Field>
         <div className="btns">
           <Act look="go" change={change} shown={shown} off={off || (!words.text.trim() && "Write the note first.")}

@@ -88,8 +88,8 @@ test("the owner's receipt says what the chosen option means", async ({ page, orc
   const card = page.getByRole("article", { name: r.ask });
   await card.getByRole("radio").nth(1).check();
   await card.getByRole("button", { name: /^Record for/ }).click();
-  await expect(card.locator(".answered")).toContainText("On the phone.");
-  await expect(card.locator(".answered")).not.toContainText("At home.");
+  await expect(card.locator("#a-req-cut")).toContainText("On the phone.");
+  await expect(card.locator("#a-req-cut")).not.toContainText("At home.");
 });
 
 test("an answer without an option shows its words, on the question and beside what needs you", async ({ page, orchard }) => {

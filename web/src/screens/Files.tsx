@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Changes } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Inert } from "../text/Text.tsx";
+import { Summary } from "../ui/parts.tsx";
 import { count } from "../ui/words.ts";
 
 export function Files({ changes: { files, more } }: { changes: Changes }) {
@@ -10,10 +11,10 @@ export function Files({ changes: { files, more } }: { changes: Changes }) {
       <p className="text-muted-foreground">{count(files.length + more, "file")} changed</p>
       {files.map((file) => (
         <details key={file.path} open={files.length <= 4} className="overflow-clip rounded-md border border-border">
-          <summary className="cursor-pointer px-3 py-2 font-semibold text-foreground hover:bg-hover focus-visible:-outline-offset-2">
+          <Summary className="rounded-none px-3 py-1.5 hover:bg-hover hover:no-underline focus-visible:-outline-offset-2">
             <Inert text={file.path} />
             <span className="ml-2.5 text-sm font-normal"><span className="text-done">{file.added} added</span>, <span className="text-destructive">{file.removed} removed</span></span>
-          </summary>
+          </Summary>
           {file.patch === undefined
             ? <p className="px-3 pb-2.5 text-muted-foreground">Too large to show here, or not text.</p>
             : <Patch text={file.patch} />}

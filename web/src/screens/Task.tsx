@@ -5,6 +5,7 @@ import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { SidePanel } from "../components/icons.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/tabs.tsx";
+import { Textarea } from "../components/textarea.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Field, More, OldWords, Place, Quote, WaitPage, When } from "../ui/parts.tsx";
 import { back, go, href, type Params } from "../ui/route.ts";
@@ -141,7 +142,7 @@ function Loaded({ task, project, accounts, params }: {
                 {beside !== "design" && <Button variant="outline" onClick={() => show("design", edit ? { rev: publication.revision } : {})}>Open r{publication.revision}</Button>}
               </section>
             )}
-            {project && !project.lead && <p className="quiet">This project has no Lead, so questions come straight to you.</p>}
+            {project && !project.lead && <p className="text-muted-foreground">This project has no Lead, so questions come straight to you.</p>}
             </div>
             {phase && <TaskSide phase={phase} project={project} />}
           </TabsContent>
@@ -184,7 +185,7 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
   const begins = ["ready", "stopped", "continue"].includes(phase.status);
   const runs = phase.run ? [phase.run, ...phase.history] : phase.history;
   return (
-    <div className="body" id="phase">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-3.5" id="phase">
       <h3 className="sr-only"><Inert text={phase.name} /></h3>
       <Place id={`phase ${phase.id}`} />
       {phase.status === "blocked" && <p className="note">{phase.blockedBy ? <Inert text={phase.blockedBy} /> : "Something before it is not finished."}</p>}
@@ -211,7 +212,7 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
       )}
       {runs.length > 1 && (
         <More title={count(runs.length, "worker") + " so far"}>{() => (
-          <ol className="plain runs">
+          <ol className="grid list-none gap-2">
             {runs.map((run) => (
               <li key={run.generation}>
                 <b>Worker {run.generation}</b> on <Inert text={accountName(accounts, run.accountId)} />, from design r{run.revision}. {runWord(run)}{run.endedAt && <> <When at={run.endedAt} /></>}.
@@ -238,7 +239,7 @@ function Note({ phase, task }: { phase: Phase; task: Task }) {
     <>
       <OldWords words={words} set={set} />
       <Field label="Note" hint={receiver.working ? "The worker gets it the next time it looks for messages." : "The next worker gets it. This starts nothing."}>
-        {(ids) => <textarea {...ids} rows={3} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
+        {(ids) => <Textarea {...ids} rows={3} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
       </Field>
       {outdates && <Outdates />}
       <Act change={change} shown={shown} off={!words.text.trim() && "Write the note first."} onAct={(was) =>
@@ -281,13 +282,13 @@ function Reopen({ phase, task, resultId }: { phase: Phase; task: Task; resultId:
       {closes.length > 0 && (
         <>
           <p>It closes {count(closes.length, "open question")} without an answer:</p>
-          <ul>{closes.map((r) => <li key={r.id}><Quote text={r.ask} /></li>)}</ul>
+          <ul className="pl-4.5">{closes.map((r) => <li key={r.id}><Quote text={r.ask} /></li>)}</ul>
         </>
       )}
       {saves.length > 0 && <p className="note">What <Inert text={list(saves.map((s) => `${s.name} saved up to save ${s.number}`))} /> no longer counts. It started from the commit you are reopening.</p>}
       <OldWords words={words} set={set} />
       <Field label="What should change?" hint="The next worker gets this note. Reopening starts nothing.">
-        {(ids) => <textarea {...ids} rows={3} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
+        {(ids) => <Textarea {...ids} rows={3} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
       </Field>
       <Act change={change} shown={shown} off={!words.text.trim() && "Write the note first."} onAct={(was) =>
         void change.send<Task, ReopenBody>(paths.phase(phase.id) + "/reopen", { resultId: was.resultId, publication: was.design?.number ?? 0, undoes: was.undoes.map((r) => r.id), closes: was.closes.map(({ id, version }) => ({ id, version })), saves: was.saves.map(({ phaseId, number }) => ({ phaseId, number })), note: words.text.trim() }, {

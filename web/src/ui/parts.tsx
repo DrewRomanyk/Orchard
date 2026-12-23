@@ -1,6 +1,7 @@
 import { useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Loaded } from "../api/host.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
+import { ChevronRight } from "../components/icons.tsx";
 import { Inert } from "../text/Text.tsx";
 import { plain } from "../text/inert.ts";
 import { NEEDS_YOU } from "./route.ts";
@@ -112,9 +113,9 @@ export function Unsure({ path, what, where }: { path: string; what: string; wher
 export function OldWords({ words, set }: { words: Words; set: (next: Partial<Words>) => void }) {
   if (!words.old) return null;
   return (
-    <div className="old-words">
+    <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-2.5 border-y border-border py-3">
       <p>You wrote this for something that changed since. It is not sent unless you use it again:</p>
-      <blockquote><Inert text={words.old} /></blockquote>
+      <blockquote className="border-l-3 border-input pl-3.5"><Inert text={words.old} /></blockquote>
       <div className="btns">
         <Button variant="outline" onClick={() => set({ text: [words.text, words.old].filter(Boolean).join("\n"), old: "" })}>Use it here</Button>
         <Button variant="outline" onClick={() => set({ old: "" })}>Throw it away</Button>
@@ -172,13 +173,23 @@ export function Missing({ title, why }: { title: string; why?: string }) {
   );
 }
 
+/** What one taps to unfold a `details`. The browser opens and closes it, and a screen reader says which. */
+export function Summary({ className, children }: { className?: string; children: ReactNode }) {
+  return (
+    <summary className={cn("flex min-h-8 cursor-pointer list-none items-center gap-1.5 rounded-sm font-sans text-base font-semibold hover:underline touch:min-h-touch [&::-webkit-details-marker]:hidden", className)}>
+      <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform duration-100 [[open]>summary>&]:rotate-90" />
+      <span className="min-w-0">{children}</span>
+    </summary>
+  );
+}
+
 /** What is inside only exists while it is open, so it always starts from the newest state. */
 export function More({ title, children }: { title: ReactNode; children: () => ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <details onToggle={(e) => { if (e.target === e.currentTarget) setOpen(e.currentTarget.open); }}>
-      <summary>{title}</summary>
-      <div className="more">{open && children()}</div>
+      <Summary>{title}</Summary>
+      <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 pt-1 pb-3 pl-5.5 *:max-w-full">{open && children()}</div>
     </details>
   );
 }

@@ -5,7 +5,7 @@ import { Button } from "../components/button.tsx";
 import { Check, Close } from "../components/icons.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/tabs.tsx";
 import { Inert } from "../text/Text.tsx";
-import { Act, Quote, Wait, When } from "../ui/parts.tsx";
+import { Act, Quote, Summary, Wait, When } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { isRunning, short } from "../ui/words.ts";
@@ -119,7 +119,7 @@ function Checks({ phase, view }: { phase: Phase; view: TaskView }) {
                 <CheckLine check={c} />
                 {c.output && (
                   <details open={c.state === "fail"}>
-                    <summary>Output</summary>
+                    <Summary>Output</Summary>
                     <pre><Inert text={c.output} /></pre>
                   </details>
                 )}
