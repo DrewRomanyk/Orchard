@@ -762,17 +762,12 @@ fn no_agent_starts_for_whoever_signed_in_after_the_store_looked() {
 fn a_stop_counts_until_the_agent_starts() {
     let place = Place::new();
     scripts(&place);
-    let says = made_up_codex(&place);
-    let (orchard, hold) = Orchard::start_and_hold_at(&place, "asked again");
+    let _says = made_up_codex(&place);
+    let (orchard, hold) = Orchard::start_and_hold_at(&place, "asked again|agent runs");
     let project = orchard.add_project_with(&place, &json!([]));
     let task = orchard.add_task(&project, "Alarms");
     let shown = orchard.tap("/api/accounts/codex/ask", &json!({}));
     assert_eq!(shown["available"], true, "{shown}");
-    let ran = place.path("ran");
-    says(&format!(
-        "echo \"$1\" >> '{}'\necho Logged in using ChatGPT",
-        ran.display()
-    ));
     let (path, mut body) = start(&orchard.task(&task), "Implement");
     body["accountId"] = "codex".into();
     hold.on();
@@ -783,14 +778,14 @@ fn a_stop_counts_until_the_agent_starts() {
         text(&phase(&shown, "Implement")["id"])
     );
     orchard.tap(&stop, &json!({ "generation": 1 }));
+    hold.on();
     hold.go_on();
     let shown = orchard.until(&task, "Implement", |phase| {
+        assert!(!hold.is_there(), "an agent runs");
         phase["run"]["endedAt"].is_string()
     });
     let run = &phase(&shown, "Implement")["run"];
     assert_eq!(run["detail"], "You stopped it.", "{run:#}");
-    let ran = std::fs::read_to_string(ran).unwrap();
-    assert!(ran.lines().all(|line| line != "exec"), "{ran}");
 }
 
 /// Everybody who waits for a slow repository takes the same answer.

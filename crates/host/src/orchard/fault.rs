@@ -29,12 +29,13 @@ pub fn point(name: &str) {
     }
 }
 
-/// `ORCHARD_HOLD_AT` is a point and a file, as in `saved=/tmp/hold`. Whoever comes to the point while
-/// the file is there renames it to `/tmp/hold.here` and goes on once that is gone.
+/// `ORCHARD_HOLD_AT` is one or more points and a file, as in `asked|saved=/tmp/hold`. Whoever comes to
+/// one of them while the file is there renames it to `/tmp/hold.here` and goes on once that is gone.
 #[cfg(debug_assertions)]
 fn hold(name: &str) {
     let held = std::env::var("ORCHARD_HOLD_AT").unwrap_or_default();
-    let Some((_, file)) = held.split_once('=').filter(|(at, _)| *at == name) else {
+    let at = held.split_once('=');
+    let Some((_, file)) = at.filter(|(at, _)| at.split('|').any(|at| at == name)) else {
         return;
     };
     let here = std::path::PathBuf::from(format!("{file}.here"));

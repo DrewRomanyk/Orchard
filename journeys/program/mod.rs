@@ -262,7 +262,7 @@ impl Drop for Orchard {
     }
 }
 
-/// Holds the program at one point. The next one that comes there waits.
+/// Holds the program at its points. The next one that comes to one of them waits.
 pub struct Hold {
     file: PathBuf,
     here: PathBuf,
@@ -275,10 +275,14 @@ impl Hold {
 
     pub fn until_there(&self) {
         let began = Instant::now();
-        while !self.here.exists() {
+        while !self.is_there() {
             assert!(began.elapsed().as_secs() < 30, "nobody came to the point");
             sleep(Duration::from_millis(20));
         }
+    }
+
+    pub fn is_there(&self) -> bool {
+        self.here.exists()
     }
 
     pub fn go_on(&self) {
@@ -329,10 +333,10 @@ impl Orchard {
         Self::start_as(place, Some(("ORCHARD_ANSWERS_AGE", "1")))
     }
 
-    /// Waits at `point` once [`Hold::on`] says so.
-    pub fn start_and_hold_at(place: &Place, point: &str) -> (Self, Hold) {
+    /// Waits at one of these points, with `|` between them, once [`Hold::on`] says so.
+    pub fn start_and_hold_at(place: &Place, points: &str) -> (Self, Hold) {
         let file = place.path("hold");
-        let at = format!("{point}={}", file.display());
+        let at = format!("{points}={}", file.display());
         let here = place.path("hold.here");
         let started = Self::start_as(place, Some(("ORCHARD_HOLD_AT", &at)));
         (started, Hold { file, here })
