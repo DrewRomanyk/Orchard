@@ -15,6 +15,7 @@ from product import Away, Product
 
 # How long a call waits for another one of the same run, in seconds.
 PATIENCE = 0.3
+SIGNED_OUT = "Nobody is signed in."
 CAN = {
     "ownTools": "yes", "cleanSetup": "yes", "ownerSetup": "no", "sandbox": "unknown",
     "model": "yes", "effort": "no", "seesSent": "yes", "confirmStop": "yes",
@@ -33,6 +34,11 @@ class Unfit(Exception):
 class Runner:
     def __init__(self, product):
         self.product = product
+        self.data = Path(os.environ["ORCHARD_PLUGIN_DATA"])
+
+    def is_signed_in(self):
+        """The sign-in lasts longer than a run, so it is in the folder that Orchard keeps for it."""
+        return (self.data / "sign-in").exists()
 
     def reply(self, ask):
         call = ask["call"]
@@ -112,17 +118,20 @@ class Runner:
 
     def describe(self, _):
         now = self.product.read()
+        ready = {"is": "yes"} if self.is_signed_in() else {"is": "no", "why": SIGNED_OUT}
         account = {
             # Whoever signs in, pays or gets the data is part of the ID, so a change is a new one.
             "id": f"script-{now['who']}-{now['pays']}-{now['to']}", "name": "Script",
             "version": None, "pays": now["pays"], "reach": "orchard_only",
-            "about": f"It is a script. What it reads goes {now['to']}.", "ready": {"is": "yes"},
+            "about": f"It is a script. What it reads goes {now['to']}.", "ready": ready,
             "can": CAN, "calls": ["hint", "decide", "answer"],
         }
         return {"format": 1, "name": "Fake", "version": "1", "accounts": [account]}
 
     def why_not(self, ask):
         (account,) = self.describe(None)["accounts"]
+        if not self.is_signed_in():
+            return SIGNED_OUT
         for field in ("pays", "reach"):
             if ask[field] != account[field]:
                 return f"{field} is not what the owner confirmed."
