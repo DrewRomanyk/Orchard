@@ -1,6 +1,6 @@
 # Bundle, format 1
 
-A bundle is a folder that adds things to Orchard from outside its repository. It holds what a private setup needs and cannot publish. `orchard serve --bundle <folder>` attaches one, and several if repeated. **So far only its packs count. Orchard checks the other parts, says that they come later and starts none of the programs.** The formats stay a proposal until a private setup has compared them with its needs. [Decision 010](../../docs/decisions/010-private-extensions.md) has the reasons, and [Check your own needs](needs.md) is a table to fill in. The [example](example/bundle.json) is fictional.
+A bundle is a folder that adds things to Orchard from outside its repository. It holds what a private setup needs and cannot publish. `orchard serve --bundle <folder>` attaches one, and several if repeated. **So far only its packs count. Orchard checks the other parts, says that they come later and starts none of the programs.** The formats stay a proposal until a private setup has compared them with its needs. [Decision 010](../../docs/decisions/010-private-extensions.md) has the reasons, and [What would you need](needs.md) is a page to fill in, complete in itself. The [example](example/bundle.json) is fictional.
 
 ```text
 example/
