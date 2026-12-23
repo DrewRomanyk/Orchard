@@ -89,7 +89,6 @@ function useNewTaskKey(project: string | undefined): void {
     if (project === undefined) return undefined;
     const press = (event: KeyboardEvent) => {
       if (event.code !== "KeyN" || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.repeat) return;
-      if (document.documentElement.classList.contains("covered")) return; // Something lies over the whole page.
       if ((event.target as Element).closest("input:not([type=radio], [type=checkbox]), textarea, select, [role=dialog]")) return;
       event.preventDefault();
       go(href(["projects", project, "new"]));

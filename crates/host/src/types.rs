@@ -640,6 +640,8 @@ sent! {
         starts: Starts,
         ;
         why: String,
+        /// True while the tool has not said anything definite yet. Until then nothing is known about it.
+        asking: bool,
         /// Present if the tool was slow or failed when Orchard asked it again. `available` is then
         /// from an older answer, and a start asks the tool once more.
         kept: KeptAnswer,
