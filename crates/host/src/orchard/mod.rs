@@ -14,6 +14,7 @@ mod lead;
 mod owner;
 mod places;
 mod plans;
+mod plugins;
 mod programs;
 mod projects;
 mod repair;
@@ -86,6 +87,7 @@ pub struct Parts {
     options: Options,
     tools: Tools,
     programs: programs::Programs,
+    plugins: plugins::Plugins,
     /// One change of the owner at a time, so what the Host compared still holds when the store
     /// makes the change.
     owner_turn: tokio::sync::Mutex<()>,
@@ -195,6 +197,7 @@ impl Orchard {
             options,
             tools,
             programs: programs::Programs::default(),
+            plugins: plugins::Plugins::default(),
             owner_turn: tokio::sync::Mutex::default(),
             live: runs::Live::default(),
             checks: checks::Checks::default(),

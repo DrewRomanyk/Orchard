@@ -2739,6 +2739,7 @@ async fn a_run_of_a_plugin_is_accounted_for_like_one_of_orchards_own() -> Result
     let mut run = PluginRun {
         plugin: "t3".into(),
         run: "run-1".into(),
+        let_go: false,
         after: None,
     };
     let loose = async || -> Result<Option<Loose>> {
@@ -2764,6 +2765,7 @@ async fn a_run_of_a_plugin_is_accounted_for_like_one_of_orchards_own() -> Result
 
     assert!(one.record_go(&worker).await?);
     assert!(!two.record_go(&worker).await?, "it is told once");
+    assert!(loose().await?.unwrap().plugin.unwrap().let_go);
     done(one.stop(tap(), build, 1).await?);
     one.end_run(&worker, Ending::Stopped, "", None).await?;
     let blocked = |why| refused(Refusal::Handoff(why));

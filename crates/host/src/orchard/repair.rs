@@ -6,7 +6,10 @@ use orchard_runner::{Attempt, Recorded};
 use orchard_store::{Ending, LogKind, Loose};
 use tokio::{task::JoinHandle, time::timeout};
 
-use super::{Orchard, Reply, SPACE, blocking, checks, places, runs::End};
+use super::{
+    Orchard, Reply, SPACE, blocking, checks, places,
+    runs::{End, Remains},
+};
 
 /// How long the start waits for runs of the last Host to end. Longer ones go on in the
 /// background, and the store lets nobody take their place meanwhile.
@@ -88,16 +91,14 @@ impl Orchard {
             if self.live.has(&run.worker) {
                 continue;
             }
-            // Only its plugin can say that nothing of it runs, and no Host asks one yet. Until
-            // then nobody may take its place.
-            if run.plugin.is_some() && !run.stopped {
-                let name = places::run_name(&run.worker);
-                eprintln!("The run {name} belongs to a plugin that this Orchard cannot ask.");
-                continue;
-            }
             // Nobody listens, because there is no process to tell anything.
             let _ = self.live.add(&run.worker);
-            settling.push(self.spawn(|orchard| orchard.settle_one(run)));
+            // A plugin's product can be away for long, so the start waits only for the others.
+            let is_waited_for = run.plugin.is_none();
+            let settled = self.spawn(|orchard| orchard.settle_one(run));
+            if is_waited_for {
+                settling.push(settled);
+            }
         }
         Ok(settling)
     }
@@ -109,14 +110,16 @@ impl Orchard {
             // Something else ended it before. If that is recorded already, it holds.
             End::new(Ending::Stopped, "It was stopped before Orchard ended.")
         };
-        let process = run.process.filter(|_| !run.stopped).and_then(|process| {
+        let process = run.process.and_then(|process| {
             let recorded = Recorded {
                 group: u32::try_from(process.group).ok()?,
                 started: process.started,
             };
-            Some((recorded, vec![]))
+            Some(Remains::Process(recorded, vec![]))
         });
-        if let Err(refusal) = self.settle(&run.worker, end, process).await {
+        let remains = run.plugin.map(Remains::Plugin).or(process);
+        let remains = remains.filter(|_| !run.stopped);
+        if let Err(refusal) = self.settle(&run.worker, end, remains).await {
             let name = places::run_name(&run.worker);
             eprintln!("The run {name} is not finished yet: {}", refusal.message);
         }

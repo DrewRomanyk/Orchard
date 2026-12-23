@@ -19,7 +19,7 @@ use orchard_runner::{
     McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Seen, Waiting, park,
     stop_guarded,
 };
-use orchard_store::{Ending, LogKind, Process, SetAside, Standing, Worker};
+use orchard_store::{Ending, LogKind, PluginRun, Process, SetAside, Standing, Worker};
 use tokio::{
     sync::{mpsc, watch},
     time::{Instant, sleep, sleep_until},
@@ -82,8 +82,13 @@ impl Why {
 }
 
 pub type Key = (String, i64);
-/// A run's process group, and what was seen of it when it could not be stopped.
-pub type Remains = (Recorded, Vec<Seen>);
+/// What has to be gone before anyone takes a run's place.
+pub enum Remains {
+    /// Its process group, and what was seen of it when it could not be stopped.
+    Process(Recorded, Vec<Seen>),
+    /// Only its plugin can say.
+    Plugin(PluginRun),
+}
 
 /// The runs this process looks after, each with the way to end it.
 #[derive(Default)]
@@ -184,10 +189,11 @@ impl Orchard {
     ) {
         let ended = self.run(&worker, &account, &mut told).await;
         let why = *told.borrow();
-        let (end, process) = match ended {
+        let (end, remains) = match ended {
             Ok(None) => (End::new(Ending::Stopped, why.map_or("", Why::words)), None),
             Ok(Some((ended, process))) => {
-                let left = (!ended.stopped.confirmed).then_some((process, ended.stopped.known));
+                let left = (!ended.stopped.confirmed)
+                    .then_some(Remains::Process(process, ended.stopped.known));
                 (self.meaning(&worker, ended.ending, why).await, left)
             }
             Err(refusal) => {
@@ -195,7 +201,7 @@ impl Orchard {
                 (End::new(Ending::Failed, detail), None)
             }
         };
-        if let Err(refusal) = self.settle(&worker, end, process).await {
+        if let Err(refusal) = self.settle(&worker, end, remains).await {
             // The owner sees why no new worker can start here. Another try follows by itself.
             let line = format!("Orchard could not finish this run yet. {}", refusal.message);
             let line = [(LogKind::Problem, &*line)];
@@ -480,8 +486,12 @@ impl Orchard {
         }
         fault::point("run ended");
         self.changed();
-        if let Some((process, known)) = remains {
-            self.make_sure(worker, process, known).await?;
+        match remains {
+            Some(Remains::Process(process, known)) => {
+                self.make_sure(worker, process, known).await?;
+            }
+            Some(Remains::Plugin(run)) => self.end_through_plugin(worker, &run).await?,
+            None => {}
         }
         self.store.confirm_stopped(worker).await?;
         fault::point("run stopped");
@@ -761,7 +771,7 @@ fn files(count: i64) -> String {
     }
 }
 
-fn log_kind(kind: LineKind) -> LogKind {
+pub(super) fn log_kind(kind: LineKind) -> LogKind {
     match kind {
         LineKind::Said => LogKind::Said,
         LineKind::Ran => LogKind::Ran,

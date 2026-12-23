@@ -118,7 +118,7 @@ fn a_new_orchard_leaves_what_a_run_of_a_plugin_may_still_use() {
     orchard.died();
     place.sql(
         "INSERT INTO plugin_runs (space, phase, generation, plugin, run, go_at)
-        SELECT space, phase, generation, 't3', 'run-1', started_at FROM runs",
+        SELECT space, phase, generation, 't3', 'journey-run-0001', started_at FROM runs",
     );
     place.sql("UPDATE runs SET process_group = NULL, process_started = NULL");
 
@@ -130,9 +130,19 @@ fn a_new_orchard_leaves_what_a_run_of_a_plugin_may_still_use() {
         place.rows("SELECT CAST(stopped AS TEXT) FROM workers"),
         ["0"]
     );
+    let began = Instant::now();
+    let log = loop {
+        let log = orchard.log_text(phase(&orchard.task(&task), BUILD));
+        if log.contains("it is not attached") {
+            break log;
+        }
+        assert!(began.elapsed().as_secs() < 20, "{log}");
+        sleep(Duration::from_millis(40));
+    };
+    assert_eq!(log.matches("it is not attached").count(), 1, "{log}");
     let (path, tap) = resume(&orchard.task(&task), BUILD);
-    let (status, _) = orchard.refused(&path, &tap);
-    assert_eq!(status, 409);
+    let (_, why) = orchard.refused(&path, &tap);
+    assert!(why.contains("not confirmed"), "{why}");
     orchard.stop();
 }
 

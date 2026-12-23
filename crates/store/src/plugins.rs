@@ -15,6 +15,8 @@ pub struct PluginRun {
     pub plugin: String,
     /// The name that every call to the plugin carries. Nothing ever gets it a second time.
     pub run: String,
+    /// It was told `go`, so its agent can have run.
+    pub let_go: bool,
     /// The last `next` whose lines are stored. The plugin may forget what came before it.
     pub after: Option<String>,
 }

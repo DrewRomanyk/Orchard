@@ -794,6 +794,43 @@ fn an_accepted_commit_is_complete_and_brings_only_what_is_missing() {
     assert!(counts.contains(&1), "Only b.txt was missing: {counts:?}");
 }
 
+/// T3 Code writes checkpoints like these into the folder that it works in.
+#[test]
+fn commits_that_a_tool_keeps_for_itself_never_leave_the_folder() {
+    let desk = Desk::new();
+    desk.write("half.txt", "never saved, only in the tool's own commit");
+    git(&desk.folder, &["add", "."]);
+    git(&desk.folder, &["commit", "-qm", "checkpoint"]);
+    let checkpoint = git(&desk.folder, &["rev-parse", "HEAD"]);
+    let checkpoint = checkpoint.trim();
+    git(
+        &desk.folder,
+        &["update-ref", "refs/t3/checkpoints/1", checkpoint],
+    );
+    git(&desk.folder, &["reset", "-q", "--hard", "HEAD~"]);
+
+    desk.write("a.txt", "saved");
+    let saved = desk.save();
+    desk.write("late.txt", "late");
+    let project = &desk.project;
+    let aside = project.set_aside(&desk.folder, &saved, &phase(), 1);
+    assert!(aside.unwrap().kept.is_some());
+    let accepted = project.accept(&desk.owner, &branch(), &saved, None);
+    accepted.unwrap();
+    for repository in [desk.root().join("private/project.git"), desk.owner.clone()] {
+        let refs = git(&repository, &["for-each-ref", "--format=%(refname)"]);
+        assert!(!refs.contains("t3"), "{refs}");
+        let all = [
+            "cat-file",
+            "--batch-all-objects",
+            "--batch-check=%(objectname)",
+        ];
+        let objects = git(&repository, &all);
+        assert!(objects.contains(saved.as_str()), "it reads the objects");
+        assert!(!objects.contains(checkpoint), "{}", repository.display());
+    }
+}
+
 #[test]
 fn a_submodule_that_was_replaced_or_closed_is_not_lost() {
     let desk = Desk::with(|owner| {
