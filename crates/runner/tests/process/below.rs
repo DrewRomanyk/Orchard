@@ -68,34 +68,38 @@ fn a_program_that_hides_ends_with_its_run() {
     assert!(!alive(&nap));
 }
 
-/// Each one starts two more and ends, faster than anybody can look, until no place is left.
+/// Each one starts the next and ends, faster than anybody can look. Or each starts two, until no
+/// place is left.
 #[test]
 fn a_program_that_is_faster_than_any_look_ends_too() {
-    let stage = Stage::new();
-    let at = stage.path("at");
-    let script = r#"$SIG{TERM} = "IGNORE"; $n = 0;
-        while (1) {
-            if (++$n % 200 == 0) { open(F, ">", $ARGV[0]); print F $n; close F }
-            fork and fork and POSIX::_exit(0);
-        }"#;
-    fs::write(stage.path("fast.pl"), format!("use POSIX;\n{script}")).unwrap();
-    let fast = format!("perl {} {}", stage.path("fast.pl").display(), at.display());
-    let start = format!("setsid -f {fast} >/dev/null 2>&1");
-    let (adapter, launch) = stage.shell(&format!("{start}; sleep 1; {READY}; sleep 60"));
-    // It fills what it is allowed, so it gets little of what the other tests need.
-    let _alone = COUNTED.lock();
-    let guard = limited_guard(&more_processes(500));
-    let waiting = Waiting::start(&guard, &stage.path("guard")).unwrap();
-    let (run, events) = waiting.go(&launch, adapter.reader()).unwrap();
-    until(&events, "ready");
-    let count = || fs::read_to_string(&at).unwrap().parse().unwrap_or(0);
-    let first: u64 = count();
-    wait_for("it goes on", || count() > first + 1_000);
-    let stopped = run.stop(SECOND);
-    assert!(stopped.confirmed, "{stopped:?}");
-    let last = count();
-    sleep(SECOND);
-    assert_eq!(count(), last, "It still runs");
+    for next in ["fork", "fork and fork"] {
+        let stage = Stage::new();
+        let at = stage.path("at");
+        let script = r#"$SIG{TERM} = "IGNORE"; $n = 0;
+            while (1) {
+                if (++$n % 200 == 0) { open(F, ">", $ARGV[0]); print F $n; close F }
+                NEXT and POSIX::_exit(0);
+            }"#;
+        let script = script.replace("NEXT", next);
+        fs::write(stage.path("fast.pl"), format!("use POSIX;\n{script}")).unwrap();
+        let fast = format!("perl {} {}", stage.path("fast.pl").display(), at.display());
+        let start = format!("setsid -f {fast} >/dev/null 2>&1");
+        let (adapter, launch) = stage.shell(&format!("{start}; sleep 1; {READY}; sleep 60"));
+        // It fills what it is allowed, so it gets little of what the other tests need.
+        let _alone = COUNTED.lock();
+        let guard = limited_guard(&more_processes(500));
+        let waiting = Waiting::start(&guard, &stage.path("guard")).unwrap();
+        let (run, events) = waiting.go(&launch, adapter.reader()).unwrap();
+        until(&events, "ready");
+        let count = || fs::read_to_string(&at).unwrap().parse().unwrap_or(0);
+        let first: u64 = count();
+        wait_for("it goes on", || count() > first + 1_000);
+        let stopped = run.stop(SECOND);
+        assert!(stopped.confirmed, "{next}: {stopped:?}");
+        let last = count();
+        sleep(SECOND);
+        assert_eq!(count(), last, "{next}: It still runs");
+    }
 }
 
 /// What the guard had taken in goes to somebody else then, so nobody can tell any more.
