@@ -33,7 +33,7 @@ pub use git::{
 };
 pub use group::{Recorded, Seen, State, Stopped, stop_recorded};
 pub use guard::stop_guarded;
-pub use private::RunFolder;
+pub use private::{RunFolder, TOOL_LOG};
 pub use run::{Ended, Event, GuardCommand, Launch, Run, Waiting};
 pub use sandbox::{CheckRoom, Sandbox};
 pub use toolbox::{Outcome, Toolbox, Tried, Where, try_programs};

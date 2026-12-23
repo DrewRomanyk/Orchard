@@ -57,6 +57,11 @@ impl Places {
         self.private().join("runs")
     }
 
+    /// What tools wrote about runs that ended badly.
+    pub fn tool_logs(&self) -> PathBuf {
+        self.private().join("tool-logs")
+    }
+
     /// The worker's own folder.
     pub fn work(&self, worker: &Worker) -> PathBuf {
         self.root.join("work").join(run_name(worker))

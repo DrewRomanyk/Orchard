@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     error::{Result, refused},
+    private::TOOL_LOG,
     run::Launch,
     text::one_line,
 };
@@ -260,10 +261,7 @@ impl Adapter for Antigravity {
         .into();
         args.extend(["--settings".into(), text(&settings)]);
         args.extend(["--add-dir".into(), text(&own)]);
-        args.extend([
-            "--log-file".into(),
-            text(&run.path().join("antigravity.log")),
-        ]);
+        args.extend(["--log-file".into(), text(&run.path().join(TOOL_LOG))]);
         if let Some(model) = &assignment.model {
             args.extend(["--model".into(), model.clone()]);
         }
