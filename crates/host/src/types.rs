@@ -644,6 +644,17 @@ sent! {
         kept: KeptAnswer,
         /// Present if only its usage limit is in the way, so the owner may try anyway.
         limit: UsageLimit,
+        /// True if asking the tool again cannot help before Orchard was started again. `why` says
+        /// what to do.
+        needs_restart: bool,
+    }
+
+    /// What came of asking a tool now.
+    struct ToolAnswer {
+        account: Account,
+        at: String,
+        /// If not, the tool is still thinking. Orchard goes on waiting, and `account` is from before.
+        answered: bool,
     }
 
     struct KeptAnswer {

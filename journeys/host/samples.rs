@@ -546,6 +546,15 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
             guessed: false,
         }),
         kept: available.then(kept_answer),
+        needs_restart: None,
+    }
+}
+
+pub fn tool_answer() -> ToolAnswer {
+    ToolAnswer {
+        account: an_account(),
+        at: s("2026-12-23T10:18:00Z"),
+        answered: true,
     }
 }
 
