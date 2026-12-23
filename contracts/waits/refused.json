@@ -17,6 +17,8 @@
   { "why": "A flag has a name", "change": { "flag": 1 } },
   { "why": "The name of a flag has no blanks", "change": { "flag": "new charts" } },
   { "why": "The version is a number that every program can hold", "change": { "version": 9007199254740992 } },
+  { "why": "The name of a flag does not begin like an option", "change": { "flag": "-new" } },
+  { "why": "A path is no task", "change": { "taskId": "a/b" } },
   { "why": "An address is no task", "change": { "taskId": "https://example.org/t1" } },
   { "why": "An address is no other task", "change": { "waits": [{ "on": "https://example.org/t1", "why": "w" }] } },
   { "why": "A wait names the other task", "change": { "waits": [{ "why": "w" }] } },

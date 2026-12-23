@@ -2,6 +2,8 @@
   { "file": "plan.json", "why": "An initiative has a goal", "change": { "goal": " " } },
   { "file": "plan.json", "why": "Somebody can see that it is reached", "change": { "reachedWhen": "" } },
   { "file": "plan.json", "why": "The date is a day", "change": { "wantedBy": "end of January" } },
+  { "file": "plan.json", "why": "There are twelve months", "change": { "wantedBy": "2027-13-01" } },
+  { "file": "plan.json", "why": "No month has 32 days", "change": { "wantedBy": "2027-01-32" } },
   { "file": "plan.json", "why": "The Lead cannot complete it", "change": { "completed": true } },
   { "file": "plan.json", "why": "The project comes from the Lead's run", "change": { "projectId": "tide" } },
   { "file": "comparison.json", "why": "The Lead cannot complete it", "change": { "complete": true } },

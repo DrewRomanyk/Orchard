@@ -19,5 +19,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "mock", "tests", "scripts", ".generated/fixtures.ts", "*.config.ts"]
+  "include": ["src", "components", "mock", "tests", "scripts", ".generated/fixtures.ts", "*.config.ts"]
 }

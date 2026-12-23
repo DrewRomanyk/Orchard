@@ -96,8 +96,8 @@ Leave for later: Initiative C, slice 1, the engineering pack's reviews, and code
 
 Each has a permissive license. In the whole dependency tree, every package offers MIT, Apache-2.0, BSD, Zlib or Unicode terms.
 
-- **Rust:** axum, hyper, hyper-util, http-body-util, tokio (MIT). futures-util, getrandom, hmac, serde, serde_json, sha2, sqlx, tempfile, signal-hook, rustix (MIT or Apache-2.0).
-- **Web:** react, react-dom. For building and testing: vite, @playwright/test, typescript, and the types packages (MIT, except Playwright and TypeScript with Apache-2.0).
+- **Rust:** axum, hyper, hyper-util, http-body-util, tokio (MIT). futures-util, getrandom, hmac, serde, serde_json, sha2, sqlx, tempfile, signal-hook, rustix (MIT or Apache-2.0). Only in the Host's tests: ts-rs (MIT), which writes the page's types.
+- **Web:** react, react-dom, @base-ui/react, cn (MIT), class-variance-authority (Apache-2.0). For building and testing: vite, tailwindcss, @tailwindcss/oxide, @playwright/test, typescript, and the types packages (MIT, except Playwright and TypeScript with Apache-2.0).
 
 ## Drew's answers on 2026-12-22
 
@@ -127,6 +127,10 @@ Built so far: pnpm, and the reminder to read the brief again after a summary.
 - **The owner completes an initiative** with a tap, after the Lead compared the result with the goal. Not while something is open: a warning names each open task, and confirming it cancels them and stops their workers.
 - **Waiting is for a point, not for a whole task.** Building waits until the other task is merged, designing waits for nothing, and the Lead can plan it differently. See [issue 12](https://github.com/DrewRomanyk/Orchard/issues/12).
 - **The first Linux system is Ubuntu 24.04.5 with git 2.54.** So Orchard may refuse git older than 2.43.
+- **An initiative asks by itself whether it is complete only once nothing is open.** It belongs to one project. Its tasks may wait for tasks elsewhere.
+- **A new task is a prompt to the Lead.** The Lead asks, then proposes a plan with what it changes for other tasks. The task exists after Drew accepts.
+- **The Lead may propose one change to many tasks,** also dropping some. One tap accepts exactly the list shown. There is no standing permission.
+- **From the phone Drew talks and asks what waits.** Decisions stay on the computer at first ([issue 47](https://github.com/DrewRomanyk/Orchard/issues/47)).
 - **An interrupted worker keeps its place** and asks after 30 minutes, or sooner if another task needs the place.
 - **Allowing something once covers exactly the command shown.**
 - **Questions that a tool asks by itself go to the Lead first too,** where the runner can carry them. Permissions stay with the owner.

@@ -29,6 +29,9 @@ const HARMLESS: &[&str] = &["skills", "rules", "AGENTS.md", "GEMINI.md", ".DS_St
 /// time after the run, and no setting leaves them out.
 const HOOK: &str = include_str!("antigravity-hook.sh");
 
+/// What the hook reads a call with. The first is part of macOS, the second a package on Linux.
+const HOOK_READERS: [&str; 2] = ["/usr/bin/plutil", "/usr/bin/jq"];
+
 /// Tools that stay in the folder and need no more than their name in the log.
 const LOCAL: &[&str] = &[
     "read_file",
@@ -87,6 +90,11 @@ impl Antigravity {
 }
 
 impl Antigravity {
+    /// What keeps any run from working or from being safe, asked again before each one.
+    fn in_the_way(&self) -> Option<&'static str> {
+        hook_is_blind(&HOOK_READERS).or_else(|| self.own_setup())
+    }
+
     /// The owner's own servers, plugins and hooks load in every run and cannot be turned off for
     /// one. Their own rules may allow more than ours, and nothing says which of them win.
     fn own_setup(&self) -> Option<&'static str> {
@@ -144,7 +152,7 @@ impl Adapter for Antigravity {
         Availability {
             version: Some(version),
             why_not: self
-                .own_setup()
+                .in_the_way()
                 .or_else(|| signed_out(&self.program))
                 .map(Into::into),
         }
@@ -152,8 +160,8 @@ impl Adapter for Antigravity {
 
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
         check(assignment)?;
-        // The owner may have added something since `available`.
-        if let Some(why) = self.own_setup() {
+        // Something may have been added or removed since `available`.
+        if let Some(why) = self.in_the_way() {
             return refused(why);
         }
         customized(&assignment.folder)?;
@@ -229,6 +237,12 @@ impl Adapter for Antigravity {
     fn reader(&self) -> Box<dyn Reader> {
         Box::new(AntigravityReader::default())
     }
+}
+
+/// Without one of them the hook refuses every tool, so a run would only waste the plan.
+fn hook_is_blind(readers: &[&str]) -> Option<&'static str> {
+    let found = readers.iter().any(|reader| Path::new(reader).is_file());
+    (!found).then_some("Antigravity needs jq in /usr/bin. Install the package jq.")
 }
 
 /// It has no command that only says whether it is signed in. Listing models needs a sign-in and
@@ -419,4 +433,16 @@ fn result(result: &Value) -> Ending {
         return Ending::failed(Failure::PermissionDenied, &detail);
     }
     Ending::Finished
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hook_that_can_read_nothing_is_told_before_a_run() {
+        assert_eq!(hook_is_blind(&["/does/not/exist", "/bin/sh"]), None);
+        let why = hook_is_blind(&["/does/not/exist"]).unwrap();
+        assert!(why.contains("jq"), "{why}");
+    }
 }

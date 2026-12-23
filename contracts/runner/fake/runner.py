@@ -38,6 +38,8 @@ class Runner:
         if call == "describe":
             return self.describe(ask)
         try:
+            if call == "look":
+                return self.wait_for_news(ask)
             with self.alone(ask):
                 return getattr(self, call)(ask)
         except Unfit as why:
@@ -53,6 +55,17 @@ class Runner:
         if call == "stop":
             return {"left": "unknown", "because": because, "why": why}
         return {"is": "unseen" if call == "look" else "unknown", "why": why}
+
+    def wait_for_news(self, ask):
+        """It holds the run only while it looks, so a stop gets past it."""
+        end, first = time.monotonic() + ask["wait"] / 1000, None
+        while True:
+            with self.alone(ask):
+                now = self.look(ask)
+            first = first or now
+            if now != first or now["is"] != "seen" or now["lines"] or time.monotonic() >= end:
+                return now
+            time.sleep(0.02)
 
     @contextmanager
     def alone(self, ask):
@@ -126,6 +139,8 @@ class Runner:
         why, notes = self.why_not(ask), self.notes(ask) if known else None
         if notes and notes["demands"] != ask:
             why = "This run was prepared for something else."
+        if notes and notes["closed"]:
+            why = "This run is closed."
         if why:
             return {"is": "refused", "why": why}
         if not notes:

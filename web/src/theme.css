@@ -1,0 +1,84 @@
+/* The look of the new page, from the mock in docs/proposals/ui. Every color a component may use is here.
+   Green is Orchard and what one can do. Amber only means "needs you". Blue is being worked on.
+   The present screens keep their own look in styles.css until they are replaced. They are in the layer
+   "page", so the classes of a component always win over them. */
+@layer theme, base, page, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@theme {
+  --color-*: initial;
+  --color-background: light-dark(#ffffff, #14201b);
+  --color-foreground: light-dark(#172a25, #edf5f0);
+  --color-muted: light-dark(#eff5f0, #0d1612);
+  --color-muted-foreground: light-dark(#53665f, #a9bdb4);
+  --color-popover: light-dark(#ffffff, #1a2923);
+  --color-hover: light-dark(#f7faf7, #1a2923);
+  --color-border: light-dark(#d3dfd8, #2f4038);
+  --color-input: light-dark(#7a8d84, #758c80);
+  --color-shade: light-dark(rgb(23 42 37 / .3), rgb(0 0 0 / .55));
+
+  --color-primary: light-dark(#116645, #8ee3b3);
+  --color-primary-foreground: light-dark(#ffffff, #0b2419);
+  --color-accent: light-dark(#e2f3e9, #244a39);
+  --color-ring: light-dark(#116645, #8ee3b3);
+  --color-destructive: light-dark(#a4312a, #ffaca4);
+  --color-destructive-soft: light-dark(#fcebe9, #40211f);
+
+  --color-needs: light-dark(#885218, #ffcb88);
+  --color-needs-soft: light-dark(#fff2da, #392c1e);
+  --color-needs-mark: light-dark(#cc7a1f, #f5b462);
+  --color-working: light-dark(#245fa3, #90bff5);
+  --color-working-soft: light-dark(#e3eefa, #1d3048);
+  --color-done: light-dark(#26704b, #83d3a8);
+
+  --font-sans: "Avenir Next", Seravek, "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --font-serif: initial;
+
+  /* In rem, so a larger text size in the browser makes everything larger. */
+  --text-*: initial;
+  --text-xs: .78125rem;
+  --text-xs--line-height: 1.45;
+  --text-sm: .84375rem;
+  --text-sm--line-height: 1.45;
+  --text-base: .875rem;
+  --text-base--line-height: 1.45;
+  --text-lg: .9375rem;
+  --text-lg--line-height: 1.35;
+  --text-xl: 1.3125rem;
+  --text-xl--line-height: 1.25;
+  /* Below this size, a phone zooms in as soon as one starts to type. */
+  --text-field: 1rem;
+
+  --radius-*: initial;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+
+  --shadow-*: initial;
+  --shadow-pop: 0 10px 34px rgb(10 20 40 / .2);
+}
+
+/* A finger needs more room than a pointer. */
+@custom-variant touch {
+  @media (pointer: coarse), (max-width: 760px) { @slot; }
+}
+
+@layer base {
+  /* As the system, unless the owner chose one. All colors above follow it. */
+  :root { color-scheme: light dark; }
+  :root[data-scheme="light"] { color-scheme: light; }
+  :root[data-scheme="dark"] { color-scheme: dark; }
+
+  body { background: var(--color-background); color: var(--color-foreground); font-size: var(--text-base); line-height: var(--text-base--line-height); font-variant-numeric: tabular-nums; }
+  :focus-visible { outline: 2px solid var(--color-ring); outline-offset: 2px; }
+
+  /* Base UI scrolls long lists itself. It would add this in a style element, which the Host's policy refuses. */
+  .base-ui-disable-scrollbar { scrollbar-width: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, ::before, ::after { animation-duration: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; }
+  }
+}
