@@ -2,12 +2,13 @@ import { useState } from "react";
 import { createRootRoute, createRoute, createRouter, RouterProvider, type RouterHistory } from "@tanstack/react-router";
 import { Shell } from "./app.tsx";
 import { AccountsPage } from "./screens/Accounts.tsx";
-import { InboxPage } from "./screens/Inbox.tsx";
+import { NeedsPage } from "./screens/Needs.tsx";
 import { NewTaskPage } from "./screens/NewTask.tsx";
 import { PacksPage } from "./screens/Packs.tsx";
 import { NewProjectPage, ProjectPage, ProjectsPage } from "./screens/Projects.tsx";
 import { SettingsPage } from "./screens/Settings.tsx";
 import { TaskPage } from "./screens/Task.tsx";
+import { WorkPage } from "./screens/Work.tsx";
 import { Title } from "./ui/parts.tsx";
 import { follow, NEEDS_YOU, readQuery, writeQuery } from "./ui/route.ts";
 
@@ -38,11 +39,16 @@ const task = createRoute({
   },
 });
 
+const work = createRoute({
+  getParentRoute, path: "/work", component: () => <WorkPage params={new URLSearchParams(work.useSearch())} />,
+});
+
 const routes = root.addChildren([
-  createRoute({ getParentRoute, path: "/needs-you", component: InboxPage }),
+  createRoute({ getParentRoute, path: "/needs-you", component: NeedsPage }),
   // Where it was before it had a name of its own.
-  createRoute({ getParentRoute, path: "/", component: InboxPage }),
-  createRoute({ getParentRoute, path: "/inbox", component: InboxPage }),
+  createRoute({ getParentRoute, path: "/", component: NeedsPage }),
+  createRoute({ getParentRoute, path: "/inbox", component: NeedsPage }),
+  work,
   createRoute({ getParentRoute, path: "/projects", component: ProjectsPage }),
   createRoute({ getParentRoute, path: "/projects/new", component: NewProjectPage }),
   project,
@@ -81,7 +87,7 @@ function NotFound() {
   return (
     <div className="page">
       <Title name="Not found">There is nothing at this address</Title>
-      <p><a href={NEEDS_YOU}>Go to the Inbox</a></p>
+      <p><a href={NEEDS_YOU}>Go to what needs you</a></p>
     </div>
   );
 }

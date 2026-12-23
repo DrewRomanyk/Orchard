@@ -104,6 +104,7 @@ export function Sidebar({ here, folds, onSearch }: { here: Here; folds: Folds; o
           Needs you
           {needs ? <span className="ml-auto min-w-5 rounded-full bg-count px-1.5 text-center text-xs leading-5 font-bold text-count-foreground">{needs}</span> : null}
         </a>
+        <a href={href(["work"])} aria-current={page("work")} className={ROW}>All work</a>
       </div>
       <div ref={box} className="min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-border" data-slot="projects">
         <ul className="list-none">

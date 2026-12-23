@@ -5,6 +5,8 @@ type Address = [address: string, heading: string, place: string | undefined];
 const ADDRESSES: Record<string, Address[]> = {
   "from the new frame": [
     ["#/settings", "Settings", "Settings"],
+    ["#/work", "All work", "All work"],
+    ["#/work?state=waiting&project=prj-orchard", "All work", "All work"],
   ],
   "with a name for what needs you": [
     ["#/needs-you", "8 things need you", "Needs you"],

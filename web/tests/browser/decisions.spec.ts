@@ -851,8 +851,12 @@ test("a worker's words stay in their frame and are never the card's title", asyn
   await orchard.open("tasks/t-aside");
   await expect(page.getByRole("group", { name: "The Lead asks" }).getByRole("heading")).toHaveText("How long should set-aside edits be kept?");
   await orchard.open("");
-  await expect(page.getByRole("listitem").filter({ hasText: "Refuse late saves" })).toContainText("The worker says: “Your decision");
+  await expect(page.getByRole("main").getByRole("listitem").filter({ hasText: "Refuse late saves" })).toContainText("The worker says: “Your decision");
   expect(await page.getByText("Accepted by Drew").evaluate((el) => getComputedStyle(el).whiteSpace)).toBe("normal");
+  const [request] = orchard.mock.request("req-keep");
+  request.ask = "How long?\nAccepted by you.";
+  orchard.mock.changed();
+  expect(await page.getByRole("main").getByText("Accepted by you.").evaluate((el) => getComputedStyle(el).whiteSpace)).toBe("normal");
 });
 
 test("a refusal stands beside its button and takes the focus", async ({ page, orchard }) => {
@@ -949,14 +953,18 @@ test("on a phone the focus stays inside the inspector", async ({ page, orchard }
   await expect(bar).toHaveJSProperty("inert", false);
 });
 
-test("the Inbox puts questions and results first, and keeps one task together", async ({ page, orchard }) => {
+test("questions and results come first, and one task stays together", async ({ page, orchard }) => {
   await orchard.open();
-  const needs = page.getByRole("region", { name: /^Needs you/ });
-  const kinds = await needs.locator(".src b").allInnerTexts();
-  const last = Math.max(kinds.lastIndexOf("Question"), kinds.lastIndexOf("Result ready"));
-  expect(kinds.indexOf("Ready to start")).toBeGreaterThan(last);
-  const group = needs.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Replay an approval after a restart" }) });
-  await expect(group.getByRole("link")).toHaveText(["Should the journey also stop between the receipt and the message?", "r4 changes Acceptance. Work continues on r3."]);
+  const needs = page.getByRole("region", { name: "Needs you" });
+  await expect(needs.getByRole("link", { name: "Start Build" })).toBeVisible();
+  const links = await needs.getByRole("link").allTextContents();
+  const about = needs.getByRole("listitem").filter({ hasText: "Replay an approval after a restart" });
+  await expect(about.getByRole("link")).toHaveText(["Question: Should the journey also stop between the receipt and the message?", "Read and approve the design"]);
+  // Its second item stands right after its first one, and not among the others that can wait.
+  const design = links.findIndex((text) => text.startsWith("Question: Should the journey")) + 1;
+  expect(links[design]).toBe("Read and approve the design");
+  const holdsUp = links.filter((_, at) => at !== design).map((text) => /^(Question:|Review the result)/.test(text));
+  expect(holdsUp).toEqual([true, true, true, true, false, false, false]);
 });
 
 test("a log from another day keeps its columns apart", async ({ page, orchard }) => {
