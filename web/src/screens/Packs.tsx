@@ -25,7 +25,7 @@ export function PacksPage({ params }: { params: URLSearchParams }) {
       <div className="grid gap-1">
         <Title name="Packs and bundles" className="font-sans text-xl font-bold tracking-normal">Packs and bundles</Title>
         <p className="text-muted-foreground">
-          A pack brings workflows for new tasks and skills. A skill is a text that an agent gets to read. Here you see them word for word. They change on disk, not on this page.
+          A pack brings workflows for new tasks and skills. A skill is a text for agents: a worker gets those of its phase, and always Orchard’s own “work-on-orchard” first. Here you see them word for word. They change on disk, not on this page.
         </p>
       </div>
       <Wait of={all} what="packs and bundles">

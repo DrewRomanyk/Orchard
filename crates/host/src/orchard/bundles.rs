@@ -21,7 +21,7 @@ impl Orchard {
     pub fn tell_attached(&self) {
         let (alone, bundles) = self.attached();
         let shown = |folder: &Path| visible(&folder.to_string_lossy());
-        let packs = alone.refused.iter().map(|refused| ("packs", refused));
+        let packs = alone.refused.iter().map(|refused| ("pack", refused));
         let refused = bundles.refused.iter().map(|refused| ("bundle", refused));
         for (what, refused) in packs.chain(refused) {
             eprintln!(
