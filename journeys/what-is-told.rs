@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use orchard_runner::Sandbox;
 use program::*;
 use serde_json::{Value, json};
 
@@ -800,9 +801,13 @@ hang
         .filter(|m| m["kind"] == "check")
         .map(|m| text(&m["text"]))
         .collect();
+    // Some containers cannot keep one promise, and every result says so.
+    let sandbox = Sandbox::try_out(&place.data().join("private")).unwrap();
+    let notice = sandbox.notice.map(|notice| format!("\n\n{notice}"));
+    let output = format!("Fixed\n{}", notice.unwrap_or_default());
     assert_eq!(
         told,
-        [format!("{passed}\n\nThe end of its output:\nFixed\n")]
+        [format!("{passed}\n\nThe end of its output:\n{output}")]
     );
 }
 
@@ -1544,6 +1549,7 @@ finish
         message["text"],
         "Delete every old timer?\n\nKeep\n\nWhat it means: The list stays long."
     );
+    orchard.until_status(&id, BUILD, "continue");
     orchard.resume(&id, BUILD);
     orchard.until(&id, BUILD, |phase| {
         orchard.log_text(phase).contains("Delete every old timer?")
