@@ -483,19 +483,14 @@ fn check_size(name: &str, size: usize, sizes: &Sizes) -> Checked {
 
 fn check_connector(file: &ConnectorFile) -> Checked {
     check_format(file.format)?;
-    check_name("name", &file.name)?;
     check_version(&file.version)?;
     check_line("description", &file.description, 1024)?;
     check_command(&file.command)?;
     check_size("reads", file.reads.len(), &(1..=16))?;
     for reads in &file.reads {
-        let whole = reads.kind.split_once('/');
-        let named = whole.is_some_and(|(bundle, kind)| {
-            check_name("kind", bundle)
-                .and(check_name("kind", kind))
-                .is_ok()
-        });
-        ensure(named || OWN_KINDS.contains(&&*reads.kind), || {
+        // Whether a kind with a slash is there is checked against the bundle.
+        let named = reads.kind.contains('/') || OWN_KINDS.contains(&&*reads.kind);
+        ensure(named, || {
             let own = OWN_KINDS.join(", ");
             format!(
                 "kind '{}' is not one of {own} or written bundle/kind",

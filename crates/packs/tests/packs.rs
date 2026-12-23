@@ -584,6 +584,13 @@ fn a_bundle_says_what_is_wrong_inside_its_parts() {
                 &newer,
             );
         }),
+        ("runbook-check/extension.json is named 'other' in", &|b| {
+            let extension = b.join("extensions/runbook-check");
+            change(&extension, "extension.json", &json!({"name": "other"}));
+        }),
+        ("incidents/pack.json is named 'other' in", &|b| {
+            change(&b.join(PACK), "pack.json", &json!({"name": "other"}));
+        }),
         ("pack.json has the field 'colors', which this", &|b| {
             change(&b.join(PACK), "pack.json", &json!({"colors": []}));
         }),
