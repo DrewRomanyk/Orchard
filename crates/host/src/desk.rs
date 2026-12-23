@@ -98,6 +98,8 @@ desk! {
         take(owner: &str, request: &str, take: Take) -> Task;
         ask_lead(owner: &str, request: &str, ask: AskLead) -> Task;
         set_budget(owner: &str, account: &str, set: SetBudget) -> Account;
+        /// Asks its tool now whether it is ready.
+        ask_tool(owner: &str, account: &str, ask: AskTool) -> Account;
 
         add_initiative(owner: &str, project: &str, new: NewInitiative) -> Initiative;
         change_initiative(owner: &str, initiative: &str, change: ChangeInitiative) -> Initiative;
@@ -147,6 +149,8 @@ desk! {
         /// then, when no change can still be on its way.
         receipt(token_hash: &str, call: &str) -> Option<Receipt>;
 
+        /// Its agent wants to know which tools it has.
+        list_tools(worker: &Worker) -> ();
         reach(worker: &Worker) -> ();
         brief(worker: &Worker) -> Brief;
         take_messages(worker: &Worker) -> Digest;

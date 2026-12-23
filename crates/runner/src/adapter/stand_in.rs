@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use super::{
-    Adapter, Assignment, Availability, Ending, Exit, Kind, LineKind, LogLine, Reader, Stream, at,
-    check, environment, text,
+    Adapter, Assignment, Availability, Ending, Exit, Kind, LineKind, LogLine, Reader, Stream,
+    WhyNot, at, check, environment, text,
 };
 use crate::{error::Result, run::Launch};
 
@@ -29,7 +29,7 @@ impl Adapter for StandIn {
         };
         Availability {
             version: Some(env!("CARGO_PKG_VERSION").into()),
-            why_not: why.map(Into::into),
+            why_not: why.map(WhyNot::definite),
         }
     }
 

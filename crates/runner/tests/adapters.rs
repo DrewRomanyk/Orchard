@@ -115,6 +115,43 @@ fn the_codex_command_line() {
     );
 }
 
+/// The script of npm and pnpm starts a program from the package beside it. npm links to the script,
+/// pnpm writes another one that names it, and keeps each package in a place of its own.
+#[test]
+fn codex_from_npm_or_pnpm_can_start_itself_in_its_sandbox() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let beside = root.join("node_modules/@openai");
+    let script = beside.join("codex/bin/codex.js");
+    fs::create_dir_all(script.parent().unwrap()).unwrap();
+    fs::write(&script, "").unwrap();
+    fs::create_dir_all(root.join("store/program")).unwrap();
+    symlink(
+        root.join("store/program"),
+        beside.join("codex-this-computer"),
+    )
+    .unwrap();
+    fs::create_dir_all(beside.join("another")).unwrap();
+    let (npm, pnpm) = (root.join("npm-codex"), root.join("pnpm-codex"));
+    symlink(&script, &npm).unwrap();
+    let text = format!("#!/bin/sh\n# cmd-shim-target={}\n", script.display());
+    fs::write(&pnpm, text).unwrap();
+    for program in [npm, pnpm] {
+        let said = shown(&dir, &Codex { program });
+        for open in ["node_modules/@openai/codex", "store/program"] {
+            assert!(said.contains(&format!(r#""/R/{open}"="read""#)), "{said}");
+        }
+        for closed in [
+            "node_modules",
+            "node_modules/@openai",
+            "node_modules/@openai/another",
+        ] {
+            assert!(!said.contains(&format!(r#""/R/{closed}"="#)), "{said}");
+        }
+    }
+}
+
 #[test]
 fn the_claude_command_line_and_settings() {
     let dir = tempfile::tempdir().unwrap();
@@ -1097,4 +1134,80 @@ fn a_missing_tool_says_so() {
     for tool in tools() {
         assert!(tool.available().why_not.is_some(), "{:?}", tool.kind());
     }
+}
+
+/// A program that answers `--version`, and everything else as `rest` says.
+fn program(dir: &TempDir, rest: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let program = dir.path().join("tool");
+    let new = dir.path().join("new");
+    let text = format!("#!/bin/sh\n[ \"$*\" = --version ] && exec echo 1.2.3\n{rest}\n");
+    fs::write(&new, text).unwrap();
+    fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::rename(&new, &program).unwrap();
+    program
+}
+
+/// A slow or failed answer can pass, so the Host may go by an older one. Anything else counts now.
+#[test]
+fn a_tool_says_whether_its_answer_is_definite() {
+    let dir = tempfile::tempdir().unwrap();
+    let why = |tool: &dyn Adapter| tool.available().why_not.map(|why| (why.text, why.passing));
+    let codex = |rest: &str| {
+        let program = program(&dir, rest);
+        why(&Codex { program })
+    };
+    let claude = |rest: &str| {
+        let program = program(&dir, rest);
+        why(&Claude { program })
+    };
+    let agy = |rest: &str| {
+        let program = program(&dir, rest);
+        let home = dir.path().into();
+        why(&Antigravity { program, home })
+    };
+    let definite = |text: &str| Some((text.to_owned(), false));
+    let passing = |text: &str| Some((text.to_owned(), true));
+
+    assert_eq!(codex("echo Logged in using ChatGPT"), None);
+    let out = "Codex is signed out. Run codex login";
+    assert_eq!(codex("echo Not logged in >&2; exit 1"), definite(out));
+    let unclear = "Codex did not say whether it is signed in";
+    assert_eq!(codex("exit 3"), passing(unclear));
+
+    let plan = r#"echo '{"loggedIn": true, "authMethod": "claude.ai"}'"#;
+    assert_eq!(claude(plan), None);
+    let out = "Claude Code is signed out. Run claude auth login";
+    assert_eq!(claude(r#"echo '{"loggedIn": false}'"#), definite(out));
+    let unclear = "Claude Code did not say whether it is signed in";
+    assert_eq!(claude("exit 3"), passing(unclear));
+
+    let setup = |servers: &str, plugins: &str, models: &str| {
+        agy(&format!(
+            "case \"$*\" in\n'mcp list') {servers} ;;\n'plugin list --json') {plugins} ;;\n\
+             models) {models} ;;\nesac"
+        ))
+    };
+    let (none, empty) = ("echo 'No MCP servers configured.'", "echo '[]'");
+    assert_eq!(setup(none, empty, "echo gemini"), None);
+    let slow = setup(none, empty, "echo timed out >&2; exit 1");
+    assert_eq!(slow, passing("Antigravity could not list its models"));
+    let out = setup(none, empty, "echo Please sign in; exit 1");
+    assert_eq!(out, definite("Antigravity is signed out. Run agy login"));
+    let failed = setup("exit 1", empty, "echo gemini");
+    assert_eq!(
+        failed,
+        passing("Antigravity could not list its MCP servers")
+    );
+    let failed = setup(none, "exit 1", "echo gemini");
+    assert_eq!(failed, passing("Antigravity could not list its plugins"));
+    let (_, can_pass) = setup("echo 'Something new'", empty, "echo gemini").unwrap();
+    assert!(!can_pass, "a list that it does not understand");
+    let (_, can_pass) = setup(none, "echo '[1]'", "echo gemini").unwrap();
+    assert!(!can_pass, "a plugin");
+
+    let gone = why(&Codex {
+        program: dir.path().join("gone"),
+    });
+    assert_eq!(gone, definite("Codex is not installed"));
 }
