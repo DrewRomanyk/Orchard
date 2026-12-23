@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   Account, Answer, Approval, AskLead, ChangeProject, Changed, Changes, Check, Continue, HelpRequest, InboxItem, LogLine, Message, NewProject, NewRevision,
-  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StopCheck, StopTrial, Task, TaskSummary, Trial, TryCheck,
+  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, RenewChecks, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StopCheck, StopTrial, Task, TaskSummary, Trial, TryCheck,
 } from "../src/api/types.ts";
 import { NEWEST, alone, editOf, story, type World } from "./story.ts";
 
@@ -337,7 +337,7 @@ export class Mock {
     let act: () => void;
     if (kind === "tasks") {
       task = this.task(id);
-      act = () => (part === "design" ? this.#newRevision(task, body) : this.#approve(task, body));
+      act = () => (part === "design" ? this.#newRevision(task, body) : part === "checks" ? this.#renewChecks(task, body) : this.#approve(task, body));
     } else if (kind === "requests") {
       const [request, owner] = this.request(id);
       task = owner;
@@ -544,6 +544,15 @@ export class Mock {
       if (all.length) project.olderChecks = all;
     }
     Object.assign(project, { name, base, checks });
+    this.changed([], [project.id]);
+  }
+
+  #renewChecks(task: Task, { checks, was }: RenewChecks): void {
+    const project = this.project(task.projectId);
+    const older = found(project.olderChecks?.find((o) => o.taskId === task.id));
+    if (JSON.stringify([older.checks, project.checks]) !== JSON.stringify([was, checks])) throw outdated("The checks were changed after this was shown.");
+    project.olderChecks = project.olderChecks!.filter((o) => o !== older);
+    if (!project.olderChecks.length) delete project.olderChecks;
     this.changed([], [project.id]);
   }
 

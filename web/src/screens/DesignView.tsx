@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type RefObject } from "react";
 import * as paths from "../api/paths.ts";
-import type { Account, Approval, NewRevision, Task } from "../api/types.ts";
+import type { Account, Approval, NewRevision, Project, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Segmented } from "../components/segmented.tsx";
@@ -11,6 +11,7 @@ import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { accountName, count, list } from "../ui/words.ts";
 import { Plan } from "./Begin.tsx";
+import { OlderChecks, olderOf } from "./OlderChecks.tsx";
 import { approved as approvedOf, designChanged, undecided } from "./facts.ts";
 import type { TaskView } from "./Task.tsx";
 
@@ -34,9 +35,9 @@ export interface Reading {
  * `heading` is the ID of the heading above it, which gets the focus after a change. `kept` holds what is
  * being read while the owner looks at something else, so that no other revision takes its place unseen.
  */
-export function DesignView({ task, accounts, revision, show, heading, kept }: {
+export function DesignView({ task, project, accounts, revision, show, heading, kept }: {
   kept: RefObject<Reading | undefined>;
-  task: Task; accounts: Account[] | undefined; revision: number | undefined; show: TaskView["show"]; heading: string;
+  task: Task; project: Project | undefined; accounts: Account[] | undefined; revision: number | undefined; show: TaskView["show"]; heading: string;
 }) {
   const { design } = task;
   const { latest, publication, edit } = design;
@@ -133,7 +134,7 @@ export function DesignView({ task, accounts, revision, show, heading, kept }: {
           <Button variant="outline" className="mt-2" onClick={() => setFull(shown)}>Show all of it</Button>
         </div>
       )}
-      {isLatest && !approved && <Approve key={shown} task={task} accounts={accounts} shown={shown} off={off} heading={heading} />}
+      {isLatest && !approved && <Approve key={shown} task={task} project={project} accounts={accounts} shown={shown} off={off} heading={heading} />}
       {isLatest && !draft && <p><Button variant="outline" onClick={write}>Edit the design</Button></p>}
     </div>
   );
@@ -144,8 +145,8 @@ function nameOf(n: number, approved: number | undefined, newest: number): string
   return `r${n}${marks.length ? ` (${marks.join(", ")})` : ""}`;
 }
 
-function Approve({ task, accounts, shown: revision, off, heading }: {
-  task: Task; accounts: Account[] | undefined; shown: number; off: string | false; heading: string;
+function Approve({ task, project, accounts, shown: revision, off, heading }: {
+  task: Task; project: Project | undefined; accounts: Account[] | undefined; shown: number; off: string | false; heading: string;
 }) {
   const change = useChange("design");
   const { publication, edit, latest } = task.design;
@@ -153,6 +154,7 @@ function Approve({ task, accounts, shown: revision, off, heading }: {
   const now = {
     revision, newest: latest.number, text: latest.text, publication: approvedOf(task), plan: task.plan.version,
     sections: edit && [edit.protectedSections, edit.otherSections],
+    older: olderOf(task, project)?.checks,
     closes: (edit?.closes ?? []).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
     running: publication ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: p.name, accountId: p.run!.accountId, generation: p.run!.generation })) : [],
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: p.name }] : []; }) : [],
@@ -160,6 +162,8 @@ function Approve({ task, accounts, shown: revision, off, heading }: {
   const { closes, running, results } = now;
   const shown = useShown(now, {
     revision: "the revision", newest: "the newest revision", text: "the text", publication: designChanged, plan: "what this task waits for", sections: "which sections differ",
+    // Taking the new ones is the owner's own tap, just above.
+    older: (_, now) => now && "the checks that this task keeps",
     closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated",
   });
   return (
@@ -179,6 +183,7 @@ function Approve({ task, accounts, shown: revision, off, heading }: {
       )}
       {results.length > 0 && <p>The result of <Inert text={list(results.map((p) => p.name))} /> becomes outdated and can no longer be accepted.</p>}
       <Plan task={task} />
+      <OlderChecks task={task} project={project} focus="approve" />
       <Act look="go" change={change} shown={shown} off={closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : off} onAct={(was) =>
         void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
           revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),

@@ -98,6 +98,14 @@ function Form({ project }: { project: Project }) {
             <StopTry key={elsewhere.id} project={project.id} trial={elsewhere} focus="checks" />
           </div>
         )}
+        {project.olderChecks && (
+          <div>
+            <p>{project.olderChecks.length === 1 ? "This task keeps" : "These tasks keep"} older checks, from the first approval. You can take these for each of them there:</p>
+            <ul className="pl-4.5">
+              {project.olderChecks.map((o) => <li key={o.taskId}><a className="text-primary" href={href(["tasks", o.taskId], { show: "checks" })}><Inert text={o.title} /></a></li>)}
+            </ul>
+          </div>
+        )}
         {now.checks.length === 0 && <p>None. Results will have no checks to back them up.</p>}
         <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-3">
           {now.checks.map((check, i) => (
