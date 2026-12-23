@@ -12,7 +12,10 @@ use orchard_runner::{Adapter, Antigravity, Claude, Codex, StandIn};
 use orchard_store::{AccountView, Reach};
 
 use super::show;
-use crate::types::{Account, AccountKind, Starts, UsageLimit};
+use crate::{
+    data::in_temporary,
+    types::{Account, AccountKind, Starts, UsageLimit},
+};
 
 /// Tools change rarely, and asking one takes up to half a minute.
 const FRESH: Duration = Duration::from_secs(60);
@@ -285,15 +288,6 @@ impl Tool {
 const TEMPORARY: &str = "Orchard keeps its data in a temporary folder, and workers may write to \
     those. A worker that could write into Orchard's own folder could sign in as you. Start Orchard \
     without --data, or with a folder somewhere else.";
-
-/// Some tools leave these folders open to the commands of their workers.
-fn in_temporary(place: &Path) -> bool {
-    let place = place.canonicalize().unwrap_or_else(|_| place.into());
-    let own = std::env::temp_dir();
-    let all = [Path::new("/tmp"), Path::new("/var/tmp"), &own];
-    let mut all = all.iter().filter_map(|folder| folder.canonicalize().ok());
-    all.any(|folder| place.starts_with(folder))
-}
 
 /// Orchard's `PATH` can be shorter than the one in a terminal, so this names every folder.
 fn not_found(name: &str, program: &str, path: &str) -> String {
