@@ -61,11 +61,13 @@ const SETTINGS: &[&str] = &[
 ];
 
 /// Said to every agent there. <https://github.com/openai/codex/issues/41175> is open, and 0.180.0
-/// still does this. It can go when `the_usual_programs_run_in_the_sandbox_of_codex` says so.
+/// still does this. After an update of Codex, run the test
+/// `the_usual_programs_run_in_the_sandbox_of_codex` by hand on Linux. It fails once this can go.
 const ON_LINUX: &str = "\n\nIn the sandbox of your commands, Node's spawnSync, execSync and \
-    execFileSync can report EPERM although the program they started ran to its end. That is no \
-    mistake in the project, so look at what the program did before you run it again. Orchard's \
-    checks run outside of that sandbox and do not have this problem.";
+    execFileSync report EPERM even if the program they started ran to its end. Look at `status` in \
+    the result or the thrown error before you run it again: 0 means that it worked, another number \
+    is a real failure, and null means that it never started or was killed. Orchard's checks run \
+    outside of that sandbox and do not have this problem.";
 
 impl Codex {
     pub fn installed(path: &str) -> Self {

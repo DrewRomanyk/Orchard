@@ -154,7 +154,7 @@ fn the_usual_programs_run_in_the_sandbox_of_codex() {
     // A program that starts others gives up at the first folder on the path that is closed.
     let find = "const start = require('child_process').spawnSync;\n\
         const said = ['git', 'uv', 'no-such-program'].map(p => start(p, ['--version']));\n\
-        console.log(said.map(one => one.error?.code ?? one.status).join());";
+        console.log(said.map(one => `${one.error?.code} ${one.status}`).join());";
     let args = [
         "-c".into(),
         "node -e \"$1\"".into(),
@@ -164,11 +164,11 @@ fn the_usual_programs_run_in_the_sandbox_of_codex() {
     let launch = codex.inside(&assignment, "/bin/bash".as_ref(), &args);
     let output = start(launch.unwrap().unwrap());
     let said = String::from_utf8_lossy(&output.stdout);
-    // On Linux Codex itself gets in the way. If this fails there with "0,0", it no longer does, and
-    // the adapter need not warn its workers any more.
+    // On Linux Codex itself gets in the way. If this fails there with "undefined 0", it no longer
+    // does, and the adapter need not warn its workers any more.
     let expected = match cfg!(target_os = "linux") {
-        true => "EPERM,EPERM,ENOENT\n",
-        false => "0,0,ENOENT\n",
+        true => "EPERM 0,EPERM 0,ENOENT null\n",
+        false => "undefined 0,undefined 0,ENOENT null\n",
     };
     assert_eq!(said, expected, "{}", assignment.path);
     // Complaints of Apple's shims, of git and of a Node with nothing but a path would come here.
