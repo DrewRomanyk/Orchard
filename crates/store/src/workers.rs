@@ -742,8 +742,9 @@ pub(crate) async fn insert_worker(
 pub(crate) async fn fenced(tx: &mut SqliteConnection, worker: &Worker) -> Result<Option<Fenced>> {
     let facts: Option<(bool, bool, bool, bool, bool, bool)> = sqlx::query_as(
         "SELECT own_logins, stopped, reviewed_by IS NOT NULL, automatic,
-        process_group IS NOT NULL, aside_files IS NOT NULL
+        let_go, aside_files IS NOT NULL
         FROM workers JOIN runs USING(space,phase,generation)
+        JOIN ran_on USING(space,phase,generation)
         WHERE space=? AND phase=? AND generation=? AND state='fenced'",
     )
     .bind(&worker.space)

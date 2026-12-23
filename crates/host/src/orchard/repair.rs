@@ -84,6 +84,13 @@ impl Orchard {
             if self.live.has(&run.worker) {
                 continue;
             }
+            // Only its plugin can say that nothing of it runs, and no Host asks one yet. Until
+            // then nobody may take its place.
+            if run.plugin.is_some() && !run.stopped {
+                let name = places::run_name(&run.worker);
+                eprintln!("The run {name} belongs to a plugin that this Orchard cannot ask.");
+                continue;
+            }
             // Nobody listens, because there is no process to tell anything.
             let _ = self.live.add(&run.worker);
             settling.push(self.spawn(|orchard| orchard.settle_one(run)));

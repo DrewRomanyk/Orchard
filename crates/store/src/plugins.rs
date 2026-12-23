@@ -1,0 +1,104 @@
+use sqlx::Result;
+
+use crate::{
+    LogKind, Store,
+    runs::add_lines,
+    workers::{Worker, is_active},
+};
+
+/// Which worker, as the first three values of a query.
+const OF: &str = "space=?1 AND phase=?2 AND generation=?3";
+
+/// A run that a plugin looks after instead of Orchard's own guard.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginRun {
+    pub plugin: String,
+    /// The name that every call to the plugin carries. Nothing ever gets it a second time.
+    pub run: String,
+    /// The last `next` whose lines are stored. The plugin may forget what came before it.
+    pub after: Option<String>,
+}
+
+impl Store {
+    /// Record which plugin gets a worker, before the plugin hears of it. Without a true answer,
+    /// ask it nothing: the worker was fenced meanwhile, or something else is recorded for it.
+    pub async fn record_plugin(&self, worker: &Worker, plugin: &str, run: &str) -> Result<bool> {
+        let mut tx = self.write().await?;
+        if !is_active(&mut tx, worker).await? {
+            return Ok(false);
+        }
+        sqlx::query(
+            "INSERT INTO plugin_runs(space,phase,generation,plugin,run)
+            SELECT space,phase,generation,?,? FROM runs
+            WHERE space=? AND phase=? AND generation=? AND process_group IS NULL
+            ON CONFLICT DO NOTHING",
+        )
+        .bind(plugin)
+        .bind(run)
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .execute(&mut *tx)
+        .await?;
+        let recorded = sqlx::query_scalar(&format!(
+            "SELECT EXISTS (SELECT 1 FROM plugin_runs WHERE {OF} AND plugin=?4 AND run=?5)"
+        ))
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .bind(plugin)
+        .bind(run)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(recorded)
+    }
+
+    /// Record that the plugin is about to be told `go`. From here on its agent may run, whatever
+    /// the plugin answers. True only once, and only then may Orchard send it.
+    pub async fn record_go(&self, worker: &Worker) -> Result<bool> {
+        let mut tx = self.write().await?;
+        if !is_active(&mut tx, worker).await? {
+            return Ok(false);
+        }
+        let recorded = sqlx::query(&format!(
+            "UPDATE plugin_runs SET go_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+            WHERE {OF} AND go_at IS NULL"
+        ))
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(recorded.rows_affected() == 1)
+    }
+
+    /// Add what a plugin said since `after` to the log, together with the place to go on from. So
+    /// no line is lost or there twice. False, with nothing added, if that place has moved.
+    pub async fn log_from_plugin(
+        &self,
+        worker: &Worker,
+        after: Option<&str>,
+        next: &str,
+        lines: &[(LogKind, &str)],
+    ) -> Result<bool> {
+        let mut tx = self.write().await?;
+        let moved = sqlx::query(&format!(
+            "UPDATE plugin_runs SET after=?4 WHERE {OF} AND after IS ?5"
+        ))
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .bind(next)
+        .bind(after)
+        .execute(&mut *tx)
+        .await?;
+        if moved.rows_affected() == 0 {
+            return Ok(false);
+        }
+        add_lines(&mut tx, worker, lines).await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+}

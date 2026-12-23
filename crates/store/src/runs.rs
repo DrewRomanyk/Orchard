@@ -90,14 +90,16 @@ impl LogKind {
 
 impl Store {
     /// Record the process of a worker before telling it to go. Without a true answer, do not let
-    /// it go: it was fenced meanwhile, or another process is already recorded.
+    /// it go: it was fenced meanwhile, or another process or a plugin is already recorded.
     pub async fn record_process(&self, worker: &Worker, process: &Process) -> Result<bool> {
         let recorded = sqlx::query(
             "UPDATE runs SET process_group=?1, process_started=?2
             WHERE space=?3 AND phase=?4 AND generation=?5
             AND (process_group IS NULL OR (process_group=?1 AND process_started=?2))
             AND EXISTS (SELECT 1 FROM workers w WHERE w.space=?3 AND w.phase=?4
-                AND w.generation=?5 AND w.state='active')",
+                AND w.generation=?5 AND w.state='active')
+            AND NOT EXISTS (SELECT 1 FROM plugin_runs p WHERE p.space=?3 AND p.phase=?4
+                AND p.generation=?5)",
         )
         .bind(process.group)
         .bind(&process.started)
@@ -183,32 +185,41 @@ impl Store {
     /// still have output on its way.
     pub async fn log(&self, worker: &Worker, lines: &[(LogKind, &str)]) -> Result<i64> {
         let mut tx = self.write().await?;
-        let mut n: i64 = sqlx::query_scalar(
-            "SELECT coalesce(max(n),0) FROM log_lines WHERE space=? AND phase=?",
-        )
-        .bind(&worker.space)
-        .bind(&worker.phase)
-        .fetch_one(&mut *tx)
-        .await?;
-        for (kind, text) in lines {
-            n += 1;
-            let shown = first(text, LOG_BYTES);
-            let cut = if shown.len() < text.len() { "…" } else { "" };
-            sqlx::query(
-                "INSERT INTO log_lines(space,phase,n,generation,kind,text) VALUES (?,?,?,?,?,?)",
-            )
-            .bind(&worker.space)
-            .bind(&worker.phase)
-            .bind(n)
-            .bind(worker.generation)
-            .bind(kind.name())
-            .bind(format!("{shown}{cut}"))
-            .execute(&mut *tx)
-            .await?;
-        }
+        let n = add_lines(&mut tx, worker, lines).await?;
         tx.commit().await?;
         Ok(n)
     }
+}
+
+/// See [`Store::log`].
+pub(crate) async fn add_lines(
+    tx: &mut SqliteConnection,
+    worker: &Worker,
+    lines: &[(LogKind, &str)],
+) -> Result<i64> {
+    let mut n: i64 =
+        sqlx::query_scalar("SELECT coalesce(max(n),0) FROM log_lines WHERE space=? AND phase=?")
+            .bind(&worker.space)
+            .bind(&worker.phase)
+            .fetch_one(&mut *tx)
+            .await?;
+    for (kind, text) in lines {
+        n += 1;
+        let shown = first(text, LOG_BYTES);
+        let cut = if shown.len() < text.len() { "…" } else { "" };
+        sqlx::query(
+            "INSERT INTO log_lines(space,phase,n,generation,kind,text) VALUES (?,?,?,?,?,?)",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(n)
+        .bind(worker.generation)
+        .bind(kind.name())
+        .bind(format!("{shown}{cut}"))
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(n)
 }
 
 pub(crate) async fn fence(tx: &mut SqliteConnection, worker: &Worker) -> Result<bool> {
