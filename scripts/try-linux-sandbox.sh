@@ -241,6 +241,11 @@ class Hiding:
         home = os.path.expanduser("~")
         both = lambda path, name: [(os.path.realpath(path), name), (path, name)]
         self.names = [*zip(programs, shown), *both(place, "<tmp>"), *both(home, "~")]
+        # Bubblewrap also makes the folders above, whose names can tell something as well.
+        above, name = os.path.dirname(place), "<tmp>/.."
+        while above.count("/") > 1:
+            self.names += both(above, name)
+            above, name = os.path.dirname(above), name + "/.."
         try:
             user = "/" + getpass.getuser()
         except (KeyError, OSError):
