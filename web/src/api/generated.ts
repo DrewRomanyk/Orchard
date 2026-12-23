@@ -753,8 +753,8 @@ export type PhaseStatus = "blocked" | "ready" | "working" | "asks" | "stopped" |
 
 /**
  * A program that starts agents, which the owner attached when they started Orchard. It runs only
- * after the owner saw its `command` and `environment` and agreed. If one of these changes, they
- * are asked again.
+ * after the owner saw all of this and agreed. If its version, a file in its folder, the command
+ * or the environment changes, it stops and they are asked again.
  */
 export type Plugin = {
   id: string,
@@ -762,6 +762,8 @@ export type Plugin = {
   version: string,
   /** Its own words, like every `about` below. */
   description: string,
+  /** Show this before the owner agrees, and not as a small note. */
+  reach: string,
   /** Absolute real path. */
   folder: string,
   /** Where it keeps its sign-in. An update leaves this alone. */
@@ -770,8 +772,15 @@ export type Plugin = {
   command: string,
   /** The names of the owner's variables that it gets. It inherits nothing else. */
   environment: Array<string>,
-  /** Stands for these two. `AgreeToPlugin` sends it back. */
+  /** Stands for all of it. `AgreeToPlugin` sends it back. */
   needs: string,
+  /** What is different from what the owner agreed to before, one sentence each. */
+  changed: Array<string>,
+  /**
+   * Only it can end an agent that may still be working, and it does not run before the owner
+   * agrees. Show it under "Needs you".
+   */
+  holdsAgent: boolean,
   accounts: Array<PluginAccount>,
   agreedAt?: string,
   /** The whole command that the owner runs in a terminal to sign it in. */
@@ -796,7 +805,7 @@ export type PluginAccount = {
   about: string,
   /** What else to know before confirming it, in Orchard's words. */
   notes: Array<string>,
-  /** Stands for all of the above. `ConfirmAccount` sends it back. */
+  /** Stands for all of the above but the versions. `ConfirmAccount` sends it back. */
   shown: string,
   /** The version of the tool that is the agent. */
   tool?: string,
@@ -805,6 +814,8 @@ export type PluginAccount = {
   /** Set once it is confirmed: its ID among all accounts. */
   account?: string,
   confirmedAt?: string,
+  /** What is different from what the owner confirmed. They can confirm it again. */
+  changed?: string,
 };
 
 export type Plugins = {

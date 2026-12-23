@@ -47,7 +47,7 @@ So one process at a time owns a run, from reading the notes to the effect. A loc
 
 An account ID stands for who is signed in, who pays and where the data goes, in one installation. A gateway that sends the same sign-in to another provider is another account with another ID. The runner looks at it again at `go`. We chose this over a revision beside the ID, because it needs no new field and an old yes cannot be read as a new one.
 
-The budget belongs to whoever really pays. So a new ID that pays the same way goes on with the budget of the old one, until the owner says that it is another bill.
+The budget belongs to whoever really pays. Orchard cannot tell from a new ID whether it is the same bill. So for now each new account starts without a budget, and the owner sets one. The first idea was to go on with the old budget.
 
 ### When the product itself asks something
 
@@ -163,10 +163,26 @@ The owner wants T3 Code to run the agents soon. So the Lead moved a run through 
 | a | The bridge, the manifest and its loader, with the fake as the first plugin. **Done.** | |
 | b | The store has a table for runs of a plugin: identity, plugin, "`go` was recorded" and the last confirmed line. A run without a row is one of the built-in runner, so no old row changes. **Done.** | |
 | c | The Host ends, stops and repairs such a run through the contract. Nobody accepts `detached` yet, so such a run keeps its place until f. **Done.** | |
-| d | The Host loads plugins and offers their accounts, which the owner confirms. It makes each plugin's folder for good, and the owner can start its sign-in from the page. It looks at the program's files again before each call, and refuses a plugin that lies in Orchard's data, where workers write. Nothing of a plugin runs before the owner saw its command and the names of its variables and agreed, and it is asked again when these change. It still starts no run. **Done in the Host,** and the page comes next. | a |
+| d | The Host loads plugins and offers their accounts, which the owner confirms. It makes each plugin's folder for good, and the owner can start its sign-in from the page. Nothing of a plugin runs before the owner [agreed to it](#what-the-owner-agrees-to). It still starts no run. **Done in the Host,** and the page comes next. | a |
 | e | The Host starts such a run and follows it, with the time limit of a built-in one. A product may wait for good for something that the agent left running, and the owner sees what it waits for. First whole run, with the fake. | c, d |
 | f | The owner accepts `detached` once, on the Accounts page | |
 | g | [The plugin for T3 Code](../../runners/t3-code/README.md). **Written,** tried with a stand-in agent only. | a |
+
+#### What the owner agrees to
+
+A plugin's program runs as the owner, without a sandbox. So a yes holds for exactly what they saw, and one function looks before each start whether that is still there:
+
+- the real path of its folder, which must not be a link by now and not overlap with Orchard's data, where workers write,
+- its name and version, the full path of its program, its arguments and the names of its variables,
+- a digest of every file in the folder, with at most 1,000 files and 10 MB. What Git keeps in `.git` at the top is left out, and a manifest that names a program in there is refused.
+
+If one of these is different, nothing runs, and the page says what changed. An update costs one tap. Another name in the same folder is another plugin with its own ID and private folder. A run whose agent may still be working then waits for that tap, and goes on at once after it.
+
+This does not cover somebody with the owner's rights who changes a file between the look and the start. It also does not cover what lies outside the folder, such as a new version of Node.
+
+For an account Orchard keeps all that the plugin said about it. If something else is said later under the same ID, nothing starts with it until the owner confirms it again. The versions of the product and its tool do not count, because they change often and mean nothing here.
+
+#### Two ways for a while
 
 For a while there are two ways to follow a run. But each question has one place that answers it for both:
 

@@ -224,7 +224,8 @@ impl Attached {
                     wrong: None,
                 };
                 drop(state);
-                match self.agreed_at() {
+                // About exactly this one, because another look can have found something else since.
+                match self.agreed_to(&found.needs) {
                     Some(_) => Ok(found),
                     None => Err(NOT_AGREED.into()),
                 }
@@ -244,7 +245,12 @@ impl Attached {
 
     /// When the owner agreed to exactly what it is now.
     fn agreed_at(&self) -> Option<String> {
-        let needs = lock(&self.state).found.needs.text();
+        let now = lock(&self.state).found.needs.clone();
+        self.agreed_to(&now)
+    }
+
+    fn agreed_to(&self, needs: &Needs) -> Option<String> {
+        let needs = needs.text();
         let agreed = lock(&self.agreed).clone();
         agreed.filter(|(to, _)| *to == needs).map(|(_, at)| at)
     }

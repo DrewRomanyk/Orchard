@@ -2,12 +2,13 @@
   {
     "about": "Data goes to OpenAI.",
     "account": "plugin-t3-code",
+    "changed": "Who pays has changed.",
     "confirmedAt": "2026-12-23T09:30:00Z",
-    "name": "Codex through T3 Code",
+    "name": "Codex through t3-code",
     "notes": [
       "It may go on by itself."
     ],
-    "pays": "Your ChatGPT plan",
+    "pays": "The plugin says: your ChatGPT plan",
     "product": "T3 Code 0.0.30",
     "reach": "Everything that you can",
     "shown": "f1",
@@ -17,11 +18,11 @@
   },
   {
     "about": "Data goes to OpenAI.",
-    "name": "Codex through T3 Code",
+    "name": "Codex through t3-code",
     "notes": [
       "It may go on by itself."
     ],
-    "pays": "Your ChatGPT plan",
+    "pays": "The plugin says: your ChatGPT plan",
     "product": "T3 Code 0.0.30",
     "reach": "Everything that you can",
     "shown": "f1",

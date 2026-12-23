@@ -123,6 +123,17 @@ fn check(file: &RunnerFile) -> Checked {
     check_line("description", &file.description, 1024)?;
     check_command(&file.command)?;
     file.sign_in.as_deref().map_or(Ok(()), check_command)?;
+    // The only files that [`RunnerPlugin::files`] leaves out.
+    let mut parts = file.command.iter().chain(file.sign_in.iter().flatten());
+    let of_git = |part: &String| {
+        let first = part
+            .strip_prefix("./")
+            .and_then(|part| part.split('/').next());
+        first.is_some_and(|first| first.eq_ignore_ascii_case(".git"))
+    };
+    ensure(!parts.any(of_git), || {
+        "command and signIn may not name what Git keeps in .git".into()
+    })?;
     check_list("environment", &file.environment, 16)?;
     let allowed = |b: u8| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_';
     let fits = |name: &&String| {

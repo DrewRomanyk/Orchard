@@ -79,7 +79,7 @@ impl Folder {
     }
 
     /// Every file with its place in here, in one order, as long as they are not too many or too
-    /// large. A link is refused. What Git keeps for itself is left out.
+    /// large. A link is refused. Only what Git keeps in `.git` at the top is left out.
     pub fn all(&self, most: usize, mut bytes: usize) -> Result<Vec<(PathBuf, Vec<u8>)>, Invalid> {
         let mut files = vec![];
         let mut folders = vec![(PathBuf::new(), self.root.clone())];
@@ -87,7 +87,10 @@ impl Folder {
             let wrong =
                 |place: &Path, error: io::Error| invalid(&self.path.join(place), told(&error));
             let names = open::names(&folder).map_err(|error| wrong(&inside, error))?;
-            for name in names.into_iter().filter(|name| name != ".git") {
+            for name in names {
+                if inside.as_os_str().is_empty() && name == ".git" {
+                    continue;
+                }
                 let place = inside.join(&name);
                 if let Ok(next) = open::folder(&folder, &name) {
                     folders.push((place, Arc::new(next)));
