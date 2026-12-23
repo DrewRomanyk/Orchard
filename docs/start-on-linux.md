@@ -41,7 +41,7 @@ Build it with the [four commands in the README](../README.md#build).
 mise exec -- target/release/orchard serve
 ```
 
-It should say "Checks run in a sandbox made by /usr/bin/bwrap". If not, it says what to do. Leave this terminal open: Orchard ends with it. Add `--demo` for a look at a made-up project, without an account.
+It should say "Checks run in a sandbox made by /usr/bin/bwrap". If not, it says what to do. Leave this terminal open: Orchard ends with it, until you [make it a service](#6-keep-it-running). Add `--demo` for a look at a made-up project, without an account.
 
 ## 4. Open it on your laptop
 
@@ -59,3 +59,41 @@ Then open the link that Orchard printed in Chrome on the laptop. It works once, 
 ## 5. Your first task
 
 Go on with [your own project](../README.md#use-it-on-a-project-of-yours). The project is a folder on the machine, not on the laptop. Codex, Antigravity and Claude Code have to be installed and signed in there, by the same user and before Orchard starts. Orchard keeps its data in `~/.local/share/orchard`.
+
+## 6. Keep it running
+
+So far Orchard ends when you close its terminal. As a service of your own user it stays after you log out, and starts again with the machine. Stop the one in the terminal with Ctrl-C first, because only one Orchard can have the data. Then, once:
+
+```sh
+mkdir -p ~/.config/systemd/user
+cp ~/orchard/docs/orchard.service ~/.config/systemd/user/
+systemctl --user enable --now orchard
+loginctl enable-linger
+```
+
+Without the last command it ends some seconds after your last logout. If the machine refuses it, an administrator has to run `sudo loginctl enable-linger <user>` once.
+
+**Sign in:** the service shows no link, because others may read its log. Ask for one in any terminal of the machine, or from the laptop with `ssh -t`:
+
+```sh
+~/orchard/target/release/orchard link
+```
+
+You need a new one after each start of Orchard, because that signs everyone out.
+
+| What | How |
+|---|---|
+| Is it running, and what did it say? | `systemctl --user status orchard`, `journalctl --user -u orchard` |
+| Stop, start | `systemctl --user stop orchard`, `systemctl --user start orchard`. Agents are stopped, and their unsaved edits are kept apart. A check that ran starts again. |
+| Another port | `systemctl --user edit orchard`, with the three lines below |
+| A new version | Stop it **before** you change anything, because a running Orchard starts parts of itself from this folder. Then `git pull`, the [build](../README.md#build), and start it. It brings older data up to date by itself. There is no way back, so copy `~/.local/share/orchard` before, while it is stopped. |
+
+```ini
+[Service]
+ExecStart=
+ExecStart=%h/.local/bin/mise exec -- target/release/orchard serve --port 4801
+```
+
+**Programs it doesn't find.** A service doesn't read your shell's settings, so its `PATH` is short: `~/.local/bin`, the system's folders and what mise adds. Accounts shows every folder that Orchard looked in. If yours is another one, add it with `systemctl --user edit orchard`, for example `Environment=PATH=%h/.npm-global/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin` below `[Service]`, and restart it.
+
+**Don't harden the file** with options such as `PrivateTmp`, `ProtectSystem` or `ProtectHome`. We tried them: they give the service its own view of the files, and then no check can build its sandbox. Orchard says so when it starts.
