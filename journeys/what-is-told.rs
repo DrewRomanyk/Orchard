@@ -1544,6 +1544,7 @@ finish
         message["text"],
         "Delete every old timer?\n\nKeep\n\nWhat it means: The list stays long."
     );
+    orchard.until_status(&id, BUILD, "continue");
     orchard.resume(&id, BUILD);
     orchard.until(&id, BUILD, |phase| {
         orchard.log_text(phase).contains("Delete every old timer?")
