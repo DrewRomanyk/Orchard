@@ -177,12 +177,13 @@ INSIDE
 
 cat > "$place/first.py" <<'FIRST'
 # Like Orchard's leash: the first process of the room, which leaves something running.
-import ctypes, subprocess, sys, time
+import ctypes, select, subprocess, sys
 
 ctypes.CDLL(None).prctl(1, 9)
 subprocess.Popen(["sleep", sys.argv[1]], start_new_session=True)
 print("ready", flush=True)
-time.sleep(float(sys.argv[2]))
+# Also ends when this script is gone, which closes the other end.
+select.select([sys.stdin], [], [], float(sys.argv[2]))
 FIRST
 
 cat > "$place/outside.py" <<'OUTSIDE'
@@ -358,7 +359,7 @@ try:
     for by_force, what in [(False, "Nothing is left when a check ends"), (True, "Nothing is left when its leash is ended by force")]:
         left = f"61.{os.getpid()}{int(by_force)}"
         first = ["/usr/bin/python3", "-I", place + "/first.py", left, "30" if by_force else "0.5"]
-        check = start(way, *first, stdout=subprocess.PIPE, text=True)
+        check = start(way, *first, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         check.stdout.readline()
         started = running(left)
         if by_force:
@@ -374,6 +375,11 @@ finally:
     for one in children:
         one.kill()
         one.wait()
+        if one.stdin:
+            one.stdin.close()
+        # It ends when nothing is left in the room that could still write.
+        if one.stdout and not one.stdout.closed:
+            one.stdout.read()
 print("Something is broken. Do not run checks here." if broken else "Everything was kept.")
 sys.exit(1 if broken else 0)
 OUTSIDE
