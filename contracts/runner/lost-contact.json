@@ -1,0 +1,18 @@
+{
+  "why": "The product cannot be reached. The agent may still be at work.",
+  "steps": [
+    {"orchard": {"call": "prepare", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52/notes", "title": "Say how long is left · Build", "account": "codex-1", "pays": "chatgpt_plan", "reach": "own_logins", "setup": "owner", "sandbox": false, "model": null, "effort": "low", "place": {"is": "local", "folder": "/orchard/work/p12-3", "scratch": "/orchard/scratch/p12-3", "readable": [], "private": "/orchard/private", "tools": {"program": "/opt/orchard/orchard", "args": ["mcp", "--run", "/orchard/private/runs/7b1e6c52/secret/token"], "names": ["get_brief", "take_messages", "save_progress", "request_help", "finish_phase"]}}, "message": "You are an Orchard worker with one phase of one task. Call get_brief first."}},
+    {"runner": {"call": "prepare", "is": "prepared"}},
+    {"orchard": {"call": "go", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52/notes"}},
+    {"runner": {"call": "go", "is": "started"}},
+    {"orchard": {"call": "look", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52/notes", "after": null, "wait": 1000}},
+    {"runner": {"call": "look", "is": "unseen", "why": "The server of the product does not answer."}},
+    {"then": "The page says since when there is no contact, and shows the last picture as old. The run stays active."},
+    {"agent": "save_progress", "then": "It counts, because it came with the token of an active run. The runner is not asked."},
+    {"orchard": {"call": "stop", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52/notes"}},
+    {"runner": {"call": "stop", "left": "unknown", "because": "unreachable", "why": "The server of the product does not answer."}},
+    {"then": "The owner stopped it, so the token ended first and nothing the agent does counts any more. Its programs may still run. Orchard keeps asking, and no other worker starts here."},
+    {"orchard": {"call": "stop", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52/notes"}},
+    {"runner": {"call": "stop", "left": "nothing"}}
+  ]
+}

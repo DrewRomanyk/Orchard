@@ -1,0 +1,302 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "What a runner answers, format 1",
+  "description": "Null always means unknown, and every key has to be there. All text is untrusted.",
+  "oneOf": [
+    { "$ref": "#/$defs/describe" },
+    { "$ref": "#/$defs/prepared" },
+    { "$ref": "#/$defs/started" },
+    { "$ref": "#/$defs/seen" },
+    { "$ref": "#/$defs/unseen" },
+    { "$ref": "#/$defs/stopped" },
+    { "$ref": "#/$defs/settled" },
+    { "$ref": "#/$defs/refused" },
+    { "$ref": "#/$defs/unknown" }
+  ],
+  "$defs": {
+    "describe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "format", "name", "version", "accounts"],
+      "properties": {
+        "call": { "const": "describe" },
+        "format": { "const": 1 },
+        "name": { "$ref": "#/$defs/id" },
+        "version": { "$ref": "#/$defs/id" },
+        "accounts": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/account" } }
+      }
+    },
+    "account": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "version", "pays", "reach", "about", "ready", "can", "calls"],
+      "properties": {
+        "id": { "description": "Stands for one fixed profile in this installation: who is signed in, who pays and where the data goes. If one of them changes, it is another account with another ID, and the owner confirms it again.", "$ref": "#/$defs/id" },
+        "name": { "$ref": "#/$defs/id" },
+        "version": { "description": "Of the agent tool.", "oneOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
+        "pays": { "description": "What the runner believes. The owner confirms it.", "$ref": "#/$defs/pays" },
+        "reach": { "description": "What the runner believes. The owner confirms it.", "$ref": "#/$defs/reach" },
+        "about": {
+          "description": "For the owner, before the first start: what comes through in spite of a clean setup or a sandbox, and who gets what the agent reads.",
+          "type": "string",
+          "maxLength": 1000,
+          "pattern": "\\S"
+        },
+        "ready": {
+          "oneOf": [
+            { "type": "object", "additionalProperties": false, "required": ["is"], "properties": { "is": { "const": "yes" } } },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["is", "why"],
+              "properties": {"is": {"enum": ["no", "unknown"]}, "why": {"type": "string", "maxLength": 1000, "pattern": "\\S"}}
+            }
+          ]
+        },
+        "can": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ownTools", "cleanSetup", "ownerSetup", "sandbox", "model", "effort", "seesSent", "confirmStop"],
+          "properties": {
+            "ownTools": { "description": "Give Orchard's tools to this run's agent and to nobody else. Without yes, nothing starts here.", "enum": ["yes", "no", "unknown"] },
+            "cleanSetup": { "enum": ["yes", "no", "unknown"] },
+            "ownerSetup": { "enum": ["yes", "no", "unknown"] },
+            "sandbox": { "enum": ["yes", "no", "unknown"] },
+            "model": { "enum": ["yes", "no", "unknown"] },
+            "effort": { "enum": ["yes", "no", "unknown"] },
+            "seesSent": { "description": "Report each action of a tool that sends something out of this computer.", "enum": ["yes", "no", "unknown"] },
+            "confirmStop": { "description": "Answer a stop with nothing.", "enum": ["yes", "no", "unknown"] }
+          }
+        },
+        "calls": {
+          "description": "The optional calls it takes. Orchard never sends one that is missing here, and passes over names it does not know.",
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 50,
+          "items": {"type": "string", "pattern": "^[a-z_]{1,64}(?![\\s\\S])"}
+        }
+      }
+    },
+    "prepared": { "type": "object", "additionalProperties": false, "required": ["call", "is"], "properties": { "call": { "const": "prepare" }, "is": { "const": "prepared" } } },
+    "started": { "type": "object", "additionalProperties": false, "required": ["call", "is"], "properties": { "call": { "const": "go" }, "is": { "const": "started" } } },
+    "seen": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "is", "thread", "state", "facts", "lines", "missing", "next", "last"],
+      "properties": {
+        "call": { "const": "look" },
+        "is": { "const": "seen" },
+        "thread": { "description": "The product's own name for the conversation.", "oneOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
+        "state": { "$ref": "#/$defs/state" },
+        "facts": { "$ref": "#/$defs/facts" },
+        "lines": { "description": "The log after the place that was asked for, oldest first.", "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/line" } },
+        "missing": {
+          "description": "lines: some are gone before the first of these. sent: also one about something that was sent. That stays for the rest of the run, and the runner ends the agent.",
+          "enum": ["nothing", "lines", "sent"]
+        },
+        "next": { "description": "The place after the last of these lines.", "$ref": "#/$defs/id" },
+        "last": { "description": "The agent's turn is over and no line will follow.", "type": "boolean" }
+      }
+    },
+    "unseen": {
+      "description": "The runner has no picture now. This says nothing about the agent.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "is", "why"],
+      "properties": {"call": {"const": "look"}, "is": {"const": "unseen"}, "why": {"type": "string", "maxLength": 1000, "pattern": "\\S"}}
+    },
+    "state": {
+      "oneOf": [
+        { "description": "No start was asked for.", "type": "object", "additionalProperties": false, "required": ["is"], "properties": { "is": { "const": "prepared" } } },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["is", "turn"],
+          "properties": { "is": { "const": "working" }, "turn": { "$ref": "#/$defs/turn" } }
+        },
+        {
+          "description": "It goes on only after a person did something.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["is", "turn", "on"],
+          "properties": {
+            "is": { "const": "waiting" },
+            "turn": { "$ref": "#/$defs/turn" },
+            "on": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "oneOf": [{ "$ref": "#/$defs/permission" }, { "$ref": "#/$defs/question" }] } }
+          }
+        },
+        {
+          "description": "There is evidence that this turn ended, and it waits for nothing. Something of it can still run.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["is", "turn", "end"],
+          "properties": { "is": { "const": "over" }, "turn": { "$ref": "#/$defs/turn" }, "end": { "$ref": "#/$defs/end" } }
+        }
+      ]
+    },
+    "turn": { "description": "The present turn. Null if the product does not name it. Then it takes no hint.", "oneOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
+    "permission": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "for", "text"],
+      "properties": {
+        "id": { "description": "Belongs to one action of one turn. Never used again.", "$ref": "#/$defs/id" },
+        "for": { "description": "Also if the runner cannot tell a permission from a question.", "const": "permission" },
+        "text": { "$ref": "#/$defs/ask" }
+      }
+    },
+    "question": {
+      "description": "Asked by the product itself. It never lets the agent do something that needs a permission.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "for", "text", "options", "free"],
+      "properties": {
+        "id": { "description": "Belongs to one question of one turn. Never used again.", "$ref": "#/$defs/id" },
+        "for": { "const": "question" },
+        "text": { "$ref": "#/$defs/ask" },
+        "options": { "description": "Each with its explanation, as it is shown. The answer repeats one exactly.", "type": "array", "uniqueItems": true, "maxItems": 20, "items": { "$ref": "#/$defs/ask" } },
+        "free": { "description": "It also takes own words.", "type": "boolean" }
+      },
+      "anyOf": [{ "properties": { "free": { "const": true } } }, { "properties": { "options": { "minItems": 1 } } }]
+    },
+    "end": {
+      "oneOf": [
+        {
+          "description": "completed means that the agent stopped talking. It never means that the work is done.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["is"],
+          "properties": { "is": { "enum": ["completed", "interrupted", "unknown"] } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["is", "because", "detail"],
+          "properties": {
+            "is": { "const": "failed" },
+            "because": { "enum": ["signed_out", "permission_denied", "refusal", "connection", "unknown"] },
+            "detail": {"type": "string", "maxLength": 1000, "pattern": "\\S"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["is", "because", "detail", "resets"],
+          "properties": {
+            "is": { "const": "failed" },
+            "because": { "const": "usage_limit" },
+            "detail": {"type": "string", "maxLength": 1000, "pattern": "\\S"},
+            "resets": {
+              "description": "Seconds since 1970 in UTC, or the tool's own words.",
+              "oneOf": [{"$ref": "#/$defs/count"}, {"type": "string", "maxLength": 1000, "pattern": "\\S"}, {"type": "null"}]
+            }
+          }
+        }
+      ]
+    },
+    "facts": {
+      "description": "What the runner knows now.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "effort", "tokens", "context", "agents", "commands"],
+      "properties": {
+        "model": { "description": "The one that answered, not the one that was asked for.", "oneOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
+        "effort": { "description": "The one that was applied, not the one that was asked for.", "oneOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
+        "tokens": { "description": "Of the whole run so far.", "oneOf": [{ "$ref": "#/$defs/count" }, { "type": "null" }] },
+        "context": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["used", "size"],
+              "properties": { "used": { "$ref": "#/$defs/count" }, "size": { "$ref": "#/$defs/count" } }
+            },
+            { "type": "null" }
+          ]
+        },
+        "agents": {
+          "description": "Helpers of the agent that run now. Zero only if the runner knows that there is none.",
+          "oneOf": [{ "$ref": "#/$defs/count" }, { "type": "null" }]
+        },
+        "commands": { "description": "Commands in the background now. Zero only if the runner knows that there is none.", "oneOf": [{ "$ref": "#/$defs/count" }, { "type": "null" }] }
+      }
+    },
+    "count": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "line": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "text", "sent"],
+      "properties": {
+        "kind": { "enum": ["said", "ran", "edited", "orchard", "problem"] },
+        "text": {"type": "string", "maxLength": 4000, "pattern": "\\S"},
+        "sent": { "description": "It says what a tool sent out of this computer. The runner keeps it until Orchard asked for what comes after it.", "type": "boolean" }
+      }
+    },
+    "stopped": {
+      "oneOf": [
+        {
+          "description": "Nothing of this run is running, waiting or on its way, and nothing of it can ever start again.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["call", "left"],
+          "properties": { "call": { "const": "stop" }, "left": { "const": "nothing" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["call", "left", "why"],
+          "properties": {"call": {"const": "stop"}, "left": {"const": "something"}, "why": {"type": "string", "maxLength": 1000, "pattern": "\\S"}}
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["call", "left", "because", "why"],
+          "properties": {
+            "call": { "const": "stop" },
+            "left": { "const": "unknown" },
+            "because": {
+              "description": "detached: all the runner ever saw has ended and nothing can start again, but a program that got away unseen could be left. late: a start may still be on its way. unreachable: the product does not answer.",
+              "enum": ["detached", "late", "unreachable", "other"]
+            },
+            "why": {"type": "string", "maxLength": 1000, "pattern": "\\S"}
+          }
+        }
+      ]
+    },
+    "settled": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "is"],
+      "properties": {
+        "call": { "enum": ["hint", "decide", "answer"] },
+        "is": { "description": "taken: the product took it for exactly this turn, permission or question. outdated: that is over or was another one, and nothing happened.", "enum": ["taken", "outdated"] }
+      }
+    },
+    "refused": {
+      "description": "This call did nothing.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "is", "why"],
+      "properties": {"call": {"enum": ["prepare", "go"]}, "is": {"const": "refused"}, "why": {"type": "string", "maxLength": 1000, "pattern": "\\S"}}
+    },
+    "unknown": {
+      "description": "It may have happened, or another call for this run is still at work.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "is", "why"],
+      "properties": {"call": {"enum": ["prepare", "go", "hint", "decide", "answer"]}, "is": {"const": "unknown"}, "why": {"type": "string", "maxLength": 1000, "pattern": "\\S"}}
+    },
+    "id": {
+      "description": "One line without spaces around it. Both sides use the same limit.",
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[^\\u0000-\\u001f]+$"
+    },
+    "ask": {"description": "What exactly the agent wants to do, or its question.", "type": "string", "maxLength": 4000, "pattern": "\\S"},
+    "pays": { "enum": ["claude_plan", "chatgpt_plan", "google_plan", "api_key", "nobody", "unknown"] },
+    "reach": {
+      "description": "orchard_only means that everything it does outside its folder goes through Orchard's tools. own_logins means that it could use the owner's own.",
+      "enum": ["orchard_only", "own_logins", "unknown"]
+    }
+  }
+}
