@@ -39,6 +39,7 @@ class Answers(unittest.TestCase):
     def test_each_tool_gets_the_model_and_the_effort_under_its_own_name(self):
         for driver, model, effort in (
             ("codex", "gpt-one", "reasoningEffort"), ("antigravity", "gemini-one", "thought_level"),
+            ("claudeAgent", "claude-one", "effort"),
         ):
             with self.subTest(driver=driver):
                 self.t3 = Fake(self)
@@ -53,6 +54,19 @@ class Answers(unittest.TestCase):
         for model, effort in (("gpt-one", "highest"), ("gpt-two", "low"), ("gpt-none", None)):
             self.assertEqual(self.t3.prepare("codex", model, effort)["is"], "refused")
         self.assertEqual(self.t3.acts(), [])
+
+    def test_claude_is_offered_like_the_others_and_says_who_pays(self):
+        for plan, pays in (
+            ("Claude Max", "claude_plan"), ("apiKey", "api_key"), ("bedrock", "unknown"),
+            (None, "unknown"), (["Claude Max"], "unknown"), ({}, "unknown"),
+        ):
+            self.t3.account("claudeAgent", plan)
+            (claude,) = [
+                one for one in self.t3.ask("describe")["accounts"] if one["name"].startswith("claude")
+            ]
+            self.assertEqual((claude["ready"], claude["pays"]), ({"is": "yes"}, pays))
+            self.assertEqual(claude["calls"], [], "Nobody tried its questions yet")
+            self.assertIn("full access", claude["about"])
 
     # Whose thread and project it is.
 
@@ -164,7 +178,7 @@ class Answers(unittest.TestCase):
         self.t3.account("codex", "chatgpt", displayName=ODD, version=ODD)
         self.t3.account("antigravity", "oauth-personal", displayName=" ", version=7, auth=None)
         names = [one["name"] for one in self.t3.ask("describe")["accounts"]]
-        self.assertEqual(len(names), 2)
+        self.assertEqual(len(names), 3)
         self.t3.account("codex", "chatgpt")
         thread = self.t3.begin()
         for model in (ODD, "", " ", "gpt\n5", 5, None, {}):
@@ -219,7 +233,7 @@ class Answers(unittest.TestCase):
                 accounts = self.t3.ask("describe")["accounts"]
                 self.t3.instead[tool] = lambda *_: {"else": 1}
                 self.assertEqual(self.t3.prepare()["is"], "unknown")
-                self.assertEqual(len(accounts), 2)
+                self.assertEqual(len(accounts), 3)
 
     def test_more_than_it_takes_is_no_answer(self):
         self.t3.begin("completed")

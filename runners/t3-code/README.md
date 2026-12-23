@@ -8,7 +8,7 @@ It is Node 22.13 or newer without packages, like the [extensions](../../extensio
 
 | Call | In T3 Code |
 |---|---|
-| `describe` | Lists Codex and Antigravity, and Claude as not allowed yet. Tidies up projects whose run Orchard has forgotten. |
+| `describe` | Lists Codex, Antigravity and Claude. Tidies up projects whose run Orchard has forgotten. |
 | `prepare` | Makes a project on the run's folder and a thread without a message. That starts nothing. Gives the project Orchard's tools. |
 | `go` | Sends the message into that thread, once |
 | `look` | Reads the thread. Before it says `over`, it archives the thread and looks again. |
@@ -28,7 +28,7 @@ It is Node 22.13 or newer without packages, like the [extensions](../../extensio
 
 ## Before the first real run
 
-1. Start T3 Code and sign in to Codex or Antigravity there.
+1. Start T3 Code and sign in to Codex, Antigravity or Claude there.
 2. Run this once and approve with **Full access** on the page it names. `<folder>` is the plugin's own folder. Orchard makes it and will show its path.
 
    ```sh
@@ -39,6 +39,8 @@ It is Node 22.13 or newer without packages, like the [extensions](../../extensio
 3. Confirm the account in Orchard. The agent has full access to the computer. T3 Code has no weaker mode in which a run could go on without its app.
 
 "Continue threads after restarts" can stay on.
+
+**Who may start Claude is not the plugin's decision.** It offers Claude like the others, and Orchard asks the owner. What is known about Claude in T3 Code 0.1.17: its programs and tool servers carry `T3CODE_THREAD_ID`, it takes an effort, and it brings the owner's setup, all seen in a thread that somebody else started. That it gets the tools of a project was only read in T3 Code's program. Whether its questions arrive as questions was never tried, so `answer` is not offered for it.
 
 ## What the contract cannot say yet
 
@@ -66,4 +68,4 @@ The full check of this repository does not run them, because most need T3 Code. 
 | `a_hint_only_reaches…`, `a_hint_answers_no_question` | A message in T3 Code is not bound to a turn and starts one if none runs. `hint` is not offered. |
 | `a_lost_line_about_what_was_sent…` | The plugin cannot see what leaves the computer, and says so in `seesSent`. |
 
-Not tried: Linux, a real Codex or Antigravity through this plugin, and a limit that T3 Code itself resumes. A message from another client stands for that one.
+Not tried: Linux, a real Codex, Antigravity or Claude through this plugin, and a limit that T3 Code itself resumes. A message from another client stands for that one.

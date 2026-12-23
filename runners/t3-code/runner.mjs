@@ -25,8 +25,10 @@ const GOES_ON_WITHIN = 15_000;
 // How long an archived thread takes at most to end its agent.
 const ENDS_WITHIN = 3000;
 // How each agent tool names the effort in T3 Code.
-const EFFORT = { codex: "reasoningEffort", antigravity: "thought_level" };
-const ALLOWED = ["codex", "antigravity"], NOT_YET = ["claudeAgent"];
+const EFFORT = { codex: "reasoningEffort", antigravity: "thought_level", claudeAgent: "effort" };
+const OFFERED = ["codex", "antigravity", "claudeAgent"];
+// Nobody tried yet if the questions of Claude Code arrive as questions and not as permissions.
+const ANSWERS = ["codex", "antigravity", "acpRegistry"];
 const PAYS = { chatgpt: "chatgpt_plan", "oauth-personal": "google_plan", apiKey: "api_key" };
 // Only the thread of this run gets Orchard's tools. A project's tools go to all of its threads.
 const LAUNCHER = '[ -n "$0" ] && [ "$T3CODE_THREAD_ID" = "$0" ] && exec "$@"; '
@@ -37,12 +39,22 @@ const ABOUT = "It runs in your T3 Code, with your own setup and full access: it 
   + "instructions, and saves checkpoints in the Git of the run's folder. After a restart T3 Code "
   + "goes on with a run by itself. A program that hides from its agent can outlive a stop, and "
   + "the owner is asked about that each time. What the agent reads goes to ";
-const GOES_TO = { codex: "OpenAI.", antigravity: "Google.", claudeAgent: "Anthropic." };
+const GOES_TO = {
+  codex: "OpenAI.", antigravity: "Google.",
+  claudeAgent: "Anthropic, or to wherever your own settings of Claude Code send it.",
+};
+
+// T3 Code names the plan itself for Claude, such as "Claude Max".
+const whoPays = (type) => {
+  if (typeof type !== "string") return "unknown";
+  if (Object.hasOwn(PAYS, type)) return PAYS[type];
+  return /^Claude \w/.test(type) ? "claude_plan" : "unknown";
+};
 
 class Runner {
-  constructor(alsoAllowed) {
+  constructor(alsoOffered) {
     this.lasting = new Lasting();
-    this.allowed = [...ALLOWED, ...alsoAllowed];
+    this.offered = [...OFFERED, ...alsoOffered];
   }
 
   async reply(ask) {
@@ -101,7 +113,7 @@ class Runner {
   }
 
   accounts() {
-    return providers().filter(({ driver }) => [...this.allowed, ...NOT_YET].includes(driver))
+    return providers().filter(({ driver }) => this.offered.includes(driver))
       .map((provider) => {
         const { instanceId, driver, displayName, version } = provider, auth = provider.auth ?? {};
         // Whoever is signed in, and who pays, is part of the ID, so a change is a new account.
@@ -110,22 +122,19 @@ class Runner {
           provider, id: `t3-${hash(installation(), instanceId, driver, ...who)}`,
           name: `${label(displayName, 100) ?? driver} in T3 Code`,
           version: label(version, 100),
-          pays: PAYS[auth.type] ?? "unknown", reach: "own_logins",
+          pays: whoPays(auth.type), reach: "own_logins",
           about: ABOUT + (GOES_TO[driver] ?? "nobody that T3 Code names."),
           can: {
             ownTools: "yes", cleanSetup: "no", ownerSetup: "yes", sandbox: "no", model: "yes",
             effort: EFFORT[driver] ? "yes" : "no", seesSent: "no", confirmStop: "no",
             goesOn: "yes",
           },
-          calls: ["answer"],
+          calls: ANSWERS.includes(driver) ? ["answer"] : [],
         };
       });
   }
 
-  ready({ instanceId, driver }, offers, trouble) {
-    if (NOT_YET.includes(driver)) {
-      return { is: "no", why: "The owner has not allowed this one through T3 Code yet." };
-    }
+  ready({ instanceId }, offers, trouble) {
     if (trouble) return trouble;
     const offer = offers.find((one) => one.providerInstanceId === instanceId);
     const why = offer ? cut(offer.constraints?.join(" "), 1000) : "T3 Code does not offer it now.";

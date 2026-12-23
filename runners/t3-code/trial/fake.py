@@ -27,7 +27,7 @@ def levels(name, *values):
 
 
 class Fake:
-    # As T3 Code 0.1.17 names them for Codex and Antigravity.
+    # As T3 Code 0.1.17 names them.
     offers = [
         {"providerInstanceId": "codex", "constraints": [], "models": [
             {"id": "gpt-one", "options": [
@@ -37,6 +37,9 @@ class Fake:
         ]},
         {"providerInstanceId": "antigravity", "constraints": [], "models": [
             {"id": "gemini-one", "options": levels("thought_level", "low", "high")},
+        ]},
+        {"providerInstanceId": "claudeAgent", "constraints": [], "models": [
+            {"id": "claude-one", "options": levels("effort", "low", "high")},
         ]},
     ]
 
@@ -62,6 +65,7 @@ class Fake:
         self.write("data/sign-in.json", {"token": "secret", "installation": "here"})
         self.account("codex", "chatgpt")
         self.account("antigravity", "oauth-personal")
+        self.account("claudeAgent", "Claude Max")
 
     def write(self, name, value):
         file = self.folder / name
