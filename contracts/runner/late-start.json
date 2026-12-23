@@ -1,0 +1,13 @@
+{
+  "why": "The owner stops a run while its go is still on the way.",
+  "steps": [
+    {"orchard": {"call": "prepare", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52/notes", "title": "Say how long is left · Build", "account": "codex-1", "pays": "chatgpt_plan", "reach": "own_logins", "setup": "owner", "sandbox": false, "model": null, "effort": "low", "place": {"is": "local", "folder": "/orchard/work/p12-3", "scratch": "/orchard/scratch/p12-3", "readable": [], "private": "/orchard/private", "tools": {"program": "/opt/orchard/orchard", "args": ["mcp", "--run", "/orchard/private/runs/7b1e6c52/secret/token"], "names": ["get_brief", "take_messages", "save_progress", "request_help", "finish_phase"]}}, "message": "You are an Orchard worker with one phase of one task. Call get_brief first."}},
+    {"runner": {"call": "prepare", "is": "prepared"}},
+    {"orchard": {"call": "go", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52/notes"}},
+    {"then": "The owner taps stop at once. Orchard does not wait for the answer to go. The token ends, and another process of the runner gets the stop."},
+    {"orchard": {"call": "stop", "run": "7b1e6c52-9d0f-4b7e-8a43-2f5d1c90e6aa", "files": "/orchard/private/runs/7b1e6c52/notes"}},
+    {"runner": {"call": "stop", "left": "nothing"}},
+    {"runner": {"call": "go", "is": "started"}},
+    {"then": "This is no contradiction. It started, and then the stop ended it. Orchard sent go before it heard that nothing is left. A start that it had sent after that would be one."}
+  ]
+}

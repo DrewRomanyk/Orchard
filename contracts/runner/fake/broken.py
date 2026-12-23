@@ -39,6 +39,18 @@ class Prepares_anew(Runner):
         return super().prepare(ask)
 
 
+class Prepares_what_is_closed(Runner):
+    def prepare(self, ask):
+        told = super().prepare(ask)
+        return {"is": "prepared"} if "closed" in told.get("why", "") else told
+
+
+class Holds_while_it_waits(Runner):
+    def look(self, ask):
+        time.sleep(ask["wait"] / 1000)
+        return super().look(ask)
+
+
 class Lets_calls_overlap(Runner):
     """From the second review: an older call goes on with what it read before a newer one."""
     def alone(self, ask):

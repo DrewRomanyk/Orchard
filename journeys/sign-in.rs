@@ -1158,7 +1158,9 @@ async fn the_program_refuses_a_data_folder_that_is_not_private() {
     fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
     let open = Serve::start(dir.path(), &["--print-link"]).refused().await;
     assert!(open.contains("Other people on this computer"), "{open}");
-    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("no-data-here");
+    let repository = tempfile::tempdir().unwrap();
+    fs::create_dir(repository.path().join(".git")).unwrap();
+    let here = repository.path().join("no-data-here");
     let inside = Serve::start(&here, &["--print-link"]).refused().await;
     assert!(inside.contains("inside the repository"), "{inside}");
     assert!(!here.exists());
