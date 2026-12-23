@@ -118,10 +118,13 @@ test("light or dark follows the system until one is chosen", async ({ page }) =>
 
 test("one sees which tab is open, also with forced colors", async ({ page }) => {
   await page.emulateMedia({ forcedColors: "active" });
-  const lines = await page.getByRole("tablist").first().getByRole("tab").evaluateAll((all) =>
+  const lines = () => page.getByRole("tablist").first().getByRole("tab").evaluateAll((all) =>
     all.map((el) => ({ open: el.getAttribute("aria-selected") === "true", line: getComputedStyle(el).borderBottomColor })));
-  const [open, ...others] = lines.sort((a, b) => Number(b.open) - Number(a.open));
-  for (const one of others) expect(one.line).not.toBe(open!.line);
+  // The colors fade for a moment.
+  await expect(async () => {
+    const [open, ...others] = (await lines()).sort((a, b) => Number(b.open) - Number(a.open));
+    for (const one of others) expect(one.line).not.toBe(open!.line);
+  }).toPass({ timeout: 2000 });
 });
 
 test("one sees which of a few choices holds, also with forced colors", async ({ page }) => {
