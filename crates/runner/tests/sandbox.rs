@@ -88,14 +88,16 @@ fn shim_cache() -> PathBuf {
         .unwrap()
 }
 
+/// A changed entry would make the owner's own git start another program.
 #[test]
-fn the_shim_cache_is_readable_but_not_writable() {
+fn apples_shims_work_without_the_owners_cache() {
     let room = Room::new();
     let cache = shim_cache();
-    assert!(room.sh(&format!("cat '{}' > /dev/null", cache.display())));
-    let before = fs::metadata(&cache).unwrap().len();
+    let before = fs::read(&cache).unwrap();
+    assert!(!room.sh(&format!("cat '{}'", cache.display())));
     assert!(!room.sh(&format!("printf '' >> '{}'", cache.display())));
-    assert_eq!(fs::metadata(&cache).unwrap().len(), before);
+    assert!(room.sh("/usr/bin/git --version && /usr/bin/cc --version"));
+    assert_eq!(fs::read(&cache).unwrap(), before);
 }
 
 /// A terminal like the one the owner types a sign-in code or a password into.
@@ -176,6 +178,17 @@ fn other_programs_get_no_notifications() {
         .status();
     assert!(sent.unwrap().success());
     assert!(waiting.wait().unwrap().success());
+}
+
+/// macOS's `mktemp` prefers the owner's temporary folder to `TMPDIR` as long as it can find it, and
+/// many projects' scripts call it.
+#[test]
+fn mktemp_uses_the_folder_of_the_room() {
+    let room = Room::new();
+    let own = "case \"$made\" in \"$TMPDIR\"/*) ;; *) exit 1 ;; esac";
+    for call in ["mktemp", "mktemp -d", "mktemp -t report"] {
+        assert!(room.sh(&format!("made=$({call}) && {own}")), "{call}");
+    }
 }
 
 /// A test may start Node with a `PATH` and nothing else, so `OPENSSL_CONF` does not reach it.
@@ -555,6 +568,30 @@ fn prepared_downloads_arrive_whole_every_time_and_stay_as_they_are() {
         fs::read_to_string(prepared.join("uv/wheel")).unwrap(),
         "original"
     );
+}
+
+/// They ignore `XDG_CACHE_HOME`, at least on macOS.
+#[test]
+fn bun_go_and_nuget_find_prepared_downloads_by_themselves() {
+    let room = Room::new();
+    let prepared = room.desk.root().join("prepared");
+    for (folder, variable) in [
+        ("bun", "BUN_INSTALL_CACHE_DIR"),
+        ("go-build", "GOCACHE"),
+        ("go/mod", "GOMODCACHE"),
+        ("nuget", "NUGET_PACKAGES"),
+    ] {
+        fs::create_dir_all(prepared.join(folder)).unwrap();
+        fs::write(prepared.join(folder).join("package"), folder).unwrap();
+        room.room.use_prepared(&prepared).unwrap();
+        let read = format!("cat \"${variable}/package\" && touch \"${variable}/new\"");
+        let output = room.run("/bin/sh", &["-c", &read]);
+        assert!(output.status.success(), "{variable}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), folder);
+    }
+    // The owner's downloads stay as they are, whatever a check does with its copy.
+    assert!(!prepared.join("bun/new").exists());
+    assert!(room.sh("touch \"$DOTNET_CLI_HOME/first-use\""));
 }
 
 /// The package comes from the downloads on this computer, which these tests needed as well.
