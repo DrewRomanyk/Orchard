@@ -8,6 +8,7 @@ pub mod question;
 #[cfg(test)]
 mod random;
 pub mod stack;
+pub mod wait;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Subscription {
