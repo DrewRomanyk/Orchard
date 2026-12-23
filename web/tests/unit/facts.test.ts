@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { HelpRequest, Phase, Task } from "../../src/api/types.ts";
-import { whyFinal } from "../../src/screens/facts.ts";
+import type { Account, HelpRequest, Phase, Task } from "../../src/api/types.ts";
+import { accountsChanged, terms, whyFinal } from "../../src/screens/facts.ts";
 
 test("the Lead's answer can be corrected until its phase is accepted or the design is approved again", () => {
   const why = (status: Phase["status"], approval: number) =>
@@ -11,4 +11,25 @@ test("the Lead's answer can be corrected until its phase is accepted or the desi
   assert.match(why("done", 1)!, /To correct it, reopen Build first/);
   // A note would be refused too.
   assert.match(why("done", 2)!, /newer approval.*reopen Build and say what should change/);
+});
+
+test("the first answer of a tool is no change, but everything the owner could rely on is one", () => {
+  const asked: Account = {
+    id: "a", kind: "codex", name: "Codex", available: false, asking: true, why: "Orchard is still asking this tool.",
+    pays: "Your plan.", reach: "Its own copy.", budget: "not_set", starts: "balanced",
+  };
+  const { asking: _, why: __, ...rest } = asked;
+  const ready: Account = { ...rest, available: true };
+  const missing: Account = { ...rest, why: "It is not installed." };
+  const changed = (was: Account[], now: Account[]) => accountsChanged(was.map(terms), now.map(terms));
+  assert.equal(changed([asked], [ready]), undefined);
+  assert.equal(changed([asked], [missing]), undefined);
+  const says = "what Codex costs or may do";
+  assert.equal(changed([asked], [{ ...ready, pays: "Your own card." }]), says);
+  assert.equal(changed([ready], [missing]), says);
+  assert.equal(changed([missing], [ready]), says);
+  assert.equal(changed([missing], [{ ...missing, why: "You are signed out." }]), says);
+  assert.equal(changed([ready], [asked]), says);
+  assert.equal(changed([asked], []), says);
+  assert.equal(changed([asked, { ...ready, id: "b", name: "Other" }], [ready, { ...missing, id: "b", name: "Other" }]), "what Other costs or may do");
 });

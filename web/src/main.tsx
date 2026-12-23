@@ -13,7 +13,7 @@ const code = openAddress((later) => {
   if (host.status().phase.kind === "signed_in") void host.useUp(later);
   else void host.signIn(later);
 });
-const host = new Host({ tabs: new BroadcastChannel("orchard") });
+const host = new Host({ tabs: new BroadcastChannel("orchard"), renew: () => location.reload() });
 void host.open(code);
 addEventListener("beforeunload", (event) => {
   if (host.hasDrafts()) event.preventDefault();

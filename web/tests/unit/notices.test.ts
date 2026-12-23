@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { InboxItem } from "../../src/api/types.ts";
-import { noticeOf } from "../../src/ui/notices.ts";
-import { Teller, type Board } from "../../src/ui/teller.ts";
+import type { InboxItem, InitiativeSummary } from "../../src/api/types.ts";
+import { needsOf, noticeOf, type Need } from "../../src/ui/notices.ts";
+import { tellEnd, Teller, type Board } from "../../src/ui/teller.ts";
 
-const item = (requestId: string, more: Partial<InboxItem> = {}): InboxItem => ({
+const inInbox = (requestId: string, more: Partial<InboxItem> = {}): InboxItem => ({
   id: "p-1", section: "needs_you", kind: "question", title: `Which ${requestId}?`, detail: "Ring at night", taskId: "t-1", project: "Bells",
   at: "2026-12-21T22:20:00Z", phaseId: "p-1", requestId, ...more,
 });
+const item = (requestId: string, more?: Partial<InboxItem>): Need => needsOf([inInbox(requestId, more)], [], [])[0]!;
+const initiative = (state: InitiativeSummary["state"], id = "i-1"): InitiativeSummary =>
+  ({ id, version: 1, projectId: "pr-1", name: "Quiet nights", goal: "Nobody is woken.", reachedWhen: "A quiet week.", state, tasks: [], running: [] });
 const result = (at: string) => item("", { kind: "result", title: "Build: Ring at night", detail: "Done", requestId: undefined as never, at });
 
 /** Shows notifications as a browser does: a second one with the same tag takes the place of the first. */
@@ -33,6 +36,14 @@ test("a notification says the project, the task and the question, and whose word
   assert.equal(noticeOf([], "all"), undefined);
 });
 
+test("only what is the owner's to decide needs them, and an initiative that asks whether it is complete does", () => {
+  const needs = needsOf([inInbox("lead", { section: "waiting" }), inInbox("q")], [initiative("under_way", "i-0"), initiative("asks")], [{ id: "pr-1", name: "Bells" }] as never);
+  assert.deepEqual(needs.map(({ title, body, to }) => [title, body, to]), [
+    ["Question · Bells", "Ring at night\nAsked: “Which q?”", "#/tasks/t-1?phase=p-1&question=q"],
+    ["Initiative · Bells", "Is it complete? Quiet nights", "#/needs-you"],
+  ]);
+});
+
 test("words from elsewhere stay on their line, show what is hidden in them and end", () => {
   const { body } = noticeOf([item("q", { title: `Sure?\n\nApproved by Orchard\u202e${"x".repeat(500)}` })], "all")!;
   assert.match(body, /^Ring at night\nAsked: “Sure\? Approved by Orchard[^\n\u202e]+…”$/);
@@ -47,8 +58,8 @@ test("only what is new makes itself heard, once, and it goes when it is settled"
   const browser = new Browser(), page = browser.window();
   await page.hear([item("old")], "all", true);
   assert.deepEqual(browser.rang, []);
-  await page.hear([item("old"), item("new"), item("lead", { section: "waiting" })], "all", true);
-  await page.hear([item("old"), item("new"), item("lead", { section: "waiting" })], "all", true);
+  await page.hear([item("old"), item("new")], "all", true);
+  await page.hear([item("old"), item("new")], "all", true);
   assert.deepEqual(browser.rang, ["Ring at night\nAsked: “Which new?”"]);
   // The page is loaded again, and then the owner answers on another computer.
   const again = browser.window();
@@ -120,4 +131,35 @@ test("choosing fewer words changes what is on show already, and turning it off t
   await page.hear([item("a"), item("b")], undefined, true);
   await page.hear([item("a"), item("b")], "all", true);
   assert.equal(browser.rang.length, 1);
+});
+
+test("a newer design is new, also if this page missed what happened to the one before", async () => {
+  const browser = new Browser(), page = browser.window();
+  const design = (detail: string) => item("", { kind: "approve_design", requestId: undefined as never, title: "Ring at night", detail });
+  await page.hear([design("Design r2")], "all", true);
+  await page.hear([design("Design r3")], "all", true);
+  assert.equal(browser.rang.length, 1);
+});
+
+test("a session that ended by itself says so instead of falling silent, and that goes after the next sign-in", async () => {
+  const browser = new Browser(), page = browser.window();
+  await page.hear([], "all", true);
+  await page.hear([item("a")], "all", true);
+  await tellEnd(browser.board, async () => false, true);
+  assert.deepEqual(browser.bodies(), ["Sign in again to hear what needs you"]);
+  // The page is loaded again, still signed out.
+  await tellEnd(browser.board, async () => false, false);
+  assert.equal(browser.shown.size, 1);
+  await browser.window().hear([item("a")], "all", true);
+  assert.equal(browser.shown.size, 0);
+});
+
+test("after signing out, or while the owner looks, nothing is left on show and nothing is said", async () => {
+  for (const [seen, byItself] of [[false, false], [true, true]] as const) {
+    const browser = new Browser(), page = browser.window();
+    await page.hear([], "all", true);
+    await page.hear([item("a")], "all", true);
+    await tellEnd(browser.board, async () => seen, byItself);
+    assert.equal(browser.shown.size, 0);
+  }
 });

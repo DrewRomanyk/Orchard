@@ -4,7 +4,13 @@ import { audit, expect, test, type Orchard } from "./orchard.ts";
 // Else Chrome hands them to the system, where they show up for whoever works on this computer, and where
 // every other Chrome that starts or ends takes them away. Playwright's own list of features goes with it, so
 // only these tests do this.
-test.use({ launchOptions: { args: ["--disable-features=SystemNotifications"] } });
+test.use({
+  launchOptions: { args: ["--disable-features=SystemNotifications"] },
+  // Without Chrome, the smaller Chromium that the other tests get refuses every notification.
+  channel: ({ channel }, use) => use(channel ?? "chromium"),
+});
+// One after the other: with several of these browsers at once, notifications sometimes vanish.
+test.describe.configure({ mode: "default" });
 
 const choices = (page: Page) => page.getByRole("radiogroup", { name: "Notifications" });
 /** What the system shows of Orchard now, without the test. */
@@ -31,6 +37,19 @@ function ask(orchard: Orchard): string {
   return mock.request(id)[0].ask;
 }
 
+/** All tasks of an initiative are done, and only the owner can say that it is complete. */
+function asksWhetherComplete({ mock }: Orchard): void {
+  mock.initiatives.push({ id: "i-1", version: 1, projectId: "prj-orchard", name: "Quiet nights", goal: "Nobody is woken.", reachedWhen: "A quiet week.", state: "asks", tasks: [], running: [] });
+  mock.changed([], ["prj-orchard"]);
+}
+
+/** What the browser does when the owner taps the notification. Only a real tap may also bring the window to the front. */
+const tap = (page: Page) => page.context().serviceWorkers()[0]!.evaluate(async () => {
+  const worker = globalThis as unknown as { registration: ServiceWorkerRegistration };
+  const [notification] = (await worker.registration.getNotifications()).filter(({ tag }) => tag !== "test");
+  dispatchEvent(new (globalThis as unknown as { NotificationEvent: new (type: string, init: object) => Event }).NotificationEvent("notificationclick", { notification }));
+});
+
 async function turnOn(page: Page, orchard: Orchard, how = "With what it is", looks = false): Promise<void> {
   await page.context().grantPermissions(["notifications"], { origin: orchard.url });
   await orchard.open("settings");
@@ -44,6 +63,9 @@ async function turnOn(page: Page, orchard: Orchard, how = "With what it is", loo
 test("a new question comes as a notification that leads to it, and goes once it is answered", async ({ page, orchard }) => {
   await turnOn(page, orchard);
   await audit(page);
+  await page.setViewportSize({ width: 360, height: 740 });
+  await audit(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
   expect(await shown(page)).toEqual([]);
   const question = ask(orchard);
   await expect.poll(() => shown(page)).toHaveLength(1);
@@ -57,14 +79,15 @@ test("a new question comes as a notification that leads to it, and goes once it 
   await expect(page).toHaveTitle(/^\(9\)/);
   expect(await shown(page)).toHaveLength(1);
 
-  // What the browser does when the owner taps it. Only a real tap may also bring the window to the front.
-  await page.context().serviceWorkers()[0]!.evaluate(async () => {
-    const worker = globalThis as unknown as { registration: ServiceWorkerRegistration };
-    const [notification] = (await worker.registration.getNotifications()).filter(({ tag }) => tag !== "test");
-    dispatchEvent(new (globalThis as unknown as { NotificationEvent: new (type: string, init: object) => Event }).NotificationEvent("notificationclick", { notification }));
-  });
+  // An open search does not stay over the place that the tap leads to.
+  for (const one of [page, other]) {
+    await one.keyboard.press("ControlOrMeta+k");
+    await expect(one.getByRole("dialog")).toBeVisible();
+  }
+  await tap(page);
   const opened = () => [page, other].filter((one) => /tasks\/.*question=/.test(one.url()));
   await expect.poll(() => opened().length).toBe(1);
+  await expect(opened()[0]!.getByRole("dialog")).toHaveCount(0);
   await expect(opened()[0]!.getByRole("heading", { name: question })).toBeVisible();
   expect(page.context().pages()).toHaveLength(2);
   expect(await shown(page)).toEqual([]);
@@ -106,14 +129,71 @@ test("nothing comes while the owner looks at Orchard", async ({ page, orchard })
   await expect(page).toHaveTitle(/^\(9\)/);
   // Something else has to come after it, or this would only show that it is not there yet.
   await lookAway(page);
-  await choices(page).getByRole("radio", { name: "Only that something waits" }).click();
-  const [request, task] = orchard.mock.request(orchard.mock.inbox().find((item) => item.kind === "question" && item.section === "needs_you")!.requestId!);
-  for (const who of ["lead", "owner"] as const) {
-    request.with = who;
-    orchard.mock.changed([task.id], [task.projectId]);
-    await expect(page).toHaveTitle(who === "lead" ? /^\(8\)/ : /^\(9\)/);
-  }
-  await expect.poll(() => shown(page)).toEqual(["Orchard: Something needs you"]);
+  asksWhetherComplete(orchard);
+  await expect.poll(() => shown(page)).toEqual(["Initiative · Orchard: Is it complete? Quiet nights"]);
+  await expect(page).toHaveTitle(/^\(10\)/);
+});
+
+test("of two windows only one tells", async ({ page, orchard }) => {
+  await page.context().addInitScript(() => {
+    const { prototype } = ServiceWorkerRegistration;
+    const show = prototype.showNotification;
+    prototype.showNotification = function (...said) {
+      document.documentElement.dataset.told = `${Number(document.documentElement.dataset.told ?? 0) + 1}`;
+      return show.apply(this, said);
+    };
+  });
+  await turnOn(page, orchard); // Shows a test.
+  const other = await page.context().newPage();
+  await other.goto(`${orchard.url}#/work`);
+  await expect(other).toHaveTitle(/^\(8\)/);
+  const told = async () => (await Promise.all([page, other].map((one) => one.evaluate(() => Number(document.documentElement.dataset.told ?? 0))))).reduce((a, b) => a + b);
+  expect(await told()).toBe(1);
+  ask(orchard);
+  await expect.poll(() => shown(page)).toHaveLength(1);
+  for (const one of [page, other]) await expect(one).toHaveTitle(/^\(9\)/);
+  // If the other window told the question too, that is counted by now.
+  asksWhetherComplete(orchard);
+  await expect.poll(() => shown(page)).toHaveLength(2);
+  for (const one of [page, other]) await expect(one).toHaveTitle(/^\(10\)/);
+  expect(await told()).toBe(3);
+});
+
+test("a session that ends by itself says so, and that goes after the next sign-in", async ({ page, orchard }) => {
+  await turnOn(page, orchard);
+  ask(orchard);
+  await expect.poll(() => shown(page)).toHaveLength(1);
+  orchard.mock.endSessions();
+  await expect.poll(() => shown(page)).toEqual(["Orchard: Sign in again to hear what needs you"]);
+  await page.getByLabel("One-time code").fill(orchard.mock.code);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveTitle(/^\(9\)/);
+  await expect.poll(() => shown(page)).toEqual([]);
+});
+
+test("what an old session left on show goes, even if no page was there when it ended", async ({ page, orchard }) => {
+  await turnOn(page, orchard);
+  ask(orchard);
+  await expect.poll(() => shown(page)).toHaveLength(1);
+  await page.goto("about:blank");
+  orchard.mock.endSessions();
+  await page.goto(orchard.url);
+  await expect(page).toHaveTitle("Sign in · Orchard");
+  await expect.poll(() => shown(page)).toEqual([]);
+});
+
+test("a tap while Orchard is away opens its place once Orchard is back", async ({ page, orchard }) => {
+  await turnOn(page, orchard);
+  const question = ask(orchard);
+  await expect.poll(() => shown(page)).toHaveLength(1);
+  orchard.mock.up = false;
+  orchard.mock.dropStreams();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Orchard is not answering" })).toBeVisible();
+  await tap(page);
+  await expect(page).toHaveURL(/tasks\/.*question=/);
+  orchard.mock.up = true;
+  await expect(page.getByRole("heading", { name: question })).toBeVisible({ timeout: 10_000 });
 });
 
 test("without a choice nothing comes, and a browser that refuses is explained", async ({ page, orchard }) => {

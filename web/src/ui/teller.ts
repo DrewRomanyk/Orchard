@@ -1,17 +1,19 @@
 import { useSyncExternalStore } from "react";
-import type { InboxItem } from "../api/types.ts";
-import { needsOf, noticeOf, thingOf, type Notify } from "./notices.ts";
+import { noticeOf, type Need, type Notify } from "./notices.ts";
 import { NEEDS_YOU } from "./route.ts";
 
 /** What a notification of ours remembers. It outlives the page that showed it. */
 interface Told {
-  /** Missing on a test. */
+  /** Missing on a test, and on the one that says that the session ended. */
   things?: string[];
   to: string;
 }
 
 /** The part of the browser's registration that this needs. */
 export type Board = Pick<ServiceWorkerRegistration, "getNotifications" | "showNotification">;
+
+/** The tag of the one that says that the session ended. */
+const ENDED = "ended";
 
 /**
  * Shows a notification for what is new among the things that need the owner, and takes it away once its
@@ -34,8 +36,8 @@ export class Teller {
    * What the Host says now. Only one window `tells`. The others listen, so that each can go on for it.
    * Without `notify` everything on show is taken away.
    */
-  hear(items: InboxItem[], notify: Notify | undefined, tells: boolean): Promise<void> {
-    const now = new Map(needsOf(items).map((item) => [thingOf(item), item]));
+  hear(needs: Need[], notify: Notify | undefined, tells: boolean): Promise<void> {
+    const now = new Map(needs.map((need) => [need.thing, need]));
     const known = this.#known;
     const fresh = known ? [...now.keys()].filter((thing) => !known.has(thing)) : [];
     this.#known = new Set(now.keys());
@@ -44,7 +46,7 @@ export class Teller {
     return (this.#last = this.#last.then(() => this.#tell(now, fresh, notify)).catch(() => undefined));
   }
 
-  async #tell(now: Map<string, InboxItem>, fresh: string[], notify: Notify | undefined): Promise<void> {
+  async #tell(now: Map<string, Need>, fresh: string[], notify: Notify | undefined): Promise<void> {
     const show = (tag: string, things: string[], silent: boolean, old?: Notification) => {
       const left = things.filter((thing) => now.has(thing));
       const notice = notify && noticeOf(left.map((thing) => now.get(thing)!), notify);
@@ -56,9 +58,22 @@ export class Teller {
     for (const old of await this.#board.getNotifications()) {
       const { things } = old.data as Told;
       if (things) await show(old.tag, things, true, old);
+      else if (notify && old.tag === ENDED) old.close(); // Signed in again.
     }
     if (notify && fresh.length > 0 && !await this.#seen()) await show(JSON.stringify(fresh), fresh, false);
   }
+}
+
+/**
+ * For a page that finds itself signed out. What was on show belongs to nobody any more. If the session ended
+ * by itself, one notification says so, because silence would look as if nothing waits.
+ */
+export async function tellEnd(board: Board, seen: () => Promise<boolean>, byItself: boolean): Promise<void> {
+  for (const old of await board.getNotifications()) if ((old.data as Told).things) old.close();
+  if (!byItself || await seen()) return;
+  const data: Told = { to: NEEDS_YOU };
+  // Every window says it. The tag makes one of them.
+  await board.showNotification("Orchard", { body: "Sign in again to hear what needs you", tag: ENDED, icon: "/icon.svg", data });
 }
 
 /** Asks the service worker, which knows every window. One that says nothing counts as "no". */

@@ -889,6 +889,9 @@ fn claude_code_may_not_change_or_read_what_steers_it() {
     let claude = Claude::installed("");
     let launch = claude.prepare(&assignment).unwrap();
     let settings = fs::read(root.join("private/run-1/claude-settings.json")).unwrap();
+    let written = String::from_utf8_lossy(&settings).into_owned();
+    let closed = format!(r#""denyWrite":["{}/private","#, root.display());
+    assert!(written.contains(&closed), "{written}");
     let settings: Value = serde_json::from_slice(&settings).unwrap();
     let has = |list: &Value, text: String| list.as_array().unwrap().contains(&Value::from(text));
     let work = root.join("work");
@@ -1134,4 +1137,80 @@ fn a_missing_tool_says_so() {
     for tool in tools() {
         assert!(tool.available().why_not.is_some(), "{:?}", tool.kind());
     }
+}
+
+/// A program that answers `--version`, and everything else as `rest` says.
+fn program(dir: &TempDir, rest: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let program = dir.path().join("tool");
+    let new = dir.path().join("new");
+    let text = format!("#!/bin/sh\n[ \"$*\" = --version ] && exec echo 1.2.3\n{rest}\n");
+    fs::write(&new, text).unwrap();
+    fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::rename(&new, &program).unwrap();
+    program
+}
+
+/// A slow or failed answer can pass, so the Host may go by an older one. Anything else counts now.
+#[test]
+fn a_tool_says_whether_its_answer_is_definite() {
+    let dir = tempfile::tempdir().unwrap();
+    let why = |tool: &dyn Adapter| tool.available().why_not.map(|why| (why.text, why.passing));
+    let codex = |rest: &str| {
+        let program = program(&dir, rest);
+        why(&Codex { program })
+    };
+    let claude = |rest: &str| {
+        let program = program(&dir, rest);
+        why(&Claude { program })
+    };
+    let agy = |rest: &str| {
+        let program = program(&dir, rest);
+        let home = dir.path().into();
+        why(&Antigravity { program, home })
+    };
+    let definite = |text: &str| Some((text.to_owned(), false));
+    let passing = |text: &str| Some((text.to_owned(), true));
+
+    assert_eq!(codex("echo Logged in using ChatGPT"), None);
+    let out = "Codex is signed out. Run codex login";
+    assert_eq!(codex("echo Not logged in >&2; exit 1"), definite(out));
+    let unclear = "Codex did not say whether it is signed in";
+    assert_eq!(codex("exit 3"), passing(unclear));
+
+    let plan = r#"echo '{"loggedIn": true, "authMethod": "claude.ai"}'"#;
+    assert_eq!(claude(plan), None);
+    let out = "Claude Code is signed out. Run claude auth login";
+    assert_eq!(claude(r#"echo '{"loggedIn": false}'"#), definite(out));
+    let unclear = "Claude Code did not say whether it is signed in";
+    assert_eq!(claude("exit 3"), passing(unclear));
+
+    let setup = |servers: &str, plugins: &str, models: &str| {
+        agy(&format!(
+            "case \"$*\" in\n'mcp list') {servers} ;;\n'plugin list --json') {plugins} ;;\n\
+             models) {models} ;;\nesac"
+        ))
+    };
+    let (none, empty) = ("echo 'No MCP servers configured.'", "echo '[]'");
+    assert_eq!(setup(none, empty, "echo gemini"), None);
+    let slow = setup(none, empty, "echo timed out >&2; exit 1");
+    assert_eq!(slow, passing("Antigravity could not list its models"));
+    let out = setup(none, empty, "echo Please sign in; exit 1");
+    assert_eq!(out, definite("Antigravity is signed out. Run agy login"));
+    let failed = setup("exit 1", empty, "echo gemini");
+    assert_eq!(
+        failed,
+        passing("Antigravity could not list its MCP servers")
+    );
+    let failed = setup(none, "exit 1", "echo gemini");
+    assert_eq!(failed, passing("Antigravity could not list its plugins"));
+    let (_, can_pass) = setup("echo 'Something new'", empty, "echo gemini").unwrap();
+    assert!(!can_pass, "a list that it does not understand");
+    let (_, can_pass) = setup(none, "echo '[1]'", "echo gemini").unwrap();
+    assert!(!can_pass, "a plugin");
+
+    let gone = why(&Codex {
+        program: dir.path().join("gone"),
+    });
+    assert_eq!(gone, definite("Codex is not installed"));
 }

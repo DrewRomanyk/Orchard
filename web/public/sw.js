@@ -7,7 +7,8 @@
 const PATIENCE = 10_000;
 
 const STYLE = "body{max-width:32rem;margin:20vh auto;padding:0 1rem;font:16px/1.5 system-ui,sans-serif}";
-const AGAIN = "setTimeout(() => location.reload(), 5000)";
+// The place of a notification that the owner taps meanwhile is where the page then opens.
+const AGAIN = "navigator.serviceWorker.onmessage = ({ data }) => { location.hash = data; }; setTimeout(() => location.reload(), 5000)";
 const AWAY = `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -25,7 +26,7 @@ const away = () => new Response(AWAY, {
   headers: {
     "content-type": "text/html; charset=utf-8",
     "cache-control": "no-store",
-    "content-security-policy": "default-src 'none'; script-src 'sha256-/s8PeFP0xcA55MQ3GhR7e/7u3zviehvuXTQrzVX302o='; style-src 'sha256-gf2ySBLlQHcTf3F2qo8ZFLriLt5hiaxubkSy8CMer3g='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "content-security-policy": "default-src 'none'; script-src 'sha256-aXBOdx6Wj85GeTMRX+6B6Nns0CHJQPUOnRrepmTNAsA='; style-src 'sha256-gf2ySBLlQHcTf3F2qo8ZFLriLt5hiaxubkSy8CMer3g='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   },
 });
 

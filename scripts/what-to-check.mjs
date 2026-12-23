@@ -2,7 +2,7 @@
 // The rows are tried in order, and the first that fits a file counts.
 
 export const EVERY_SPEC = ["app", "components", "decisions", "journey", "large", "notices", "packs", "reads", "routes", "search",
-  "settings", "sidebar", "told", "work", "host"];
+  "settings", "sidebar", "task", "told", "work", "host"];
 /**
  * `rust` names crates. Those that depend on them are added. `browser` names files of web/tests.
  * `killed` is for `killed-host`, which takes the longest by far. So it only runs for what a Host

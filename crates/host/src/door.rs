@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard, OnceLock, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -8,16 +8,19 @@ use tokio::sync::watch;
 
 use crate::{
     Limits,
+    link::Links,
     secret::{Deadline, hash, random},
     types::{Problem, Refusal},
 };
 
-/// Lets the owner in. Everything here is only in memory, so a restart signs everyone out.
+/// Lets the owner in. Everything here is only in memory, so a restart signs everyone out. A code
+/// from another terminal waits in a file, but only this Host accepts it. See [`crate::link`].
 pub struct Door {
     owner: String,
     code_life: Duration,
     session_life: Duration,
     code: Mutex<Option<Code>>,
+    others: OnceLock<Links>,
     /// How many wrong codes there were. They never cost the owner a code: a code has 128 random
     /// bits, so guessing gets nowhere, but any program here could send wrong ones.
     wrong: watch::Sender<u64>,
@@ -68,6 +71,7 @@ impl Door {
             code_life: limits.code_life,
             session_life: limits.session_life,
             code: Mutex::default(),
+            others: OnceLock::new(),
             wrong: watch::Sender::new(0),
             sessions: Mutex::default(),
         }
@@ -83,14 +87,19 @@ impl Door {
         code
     }
 
+    /// Also takes the code that waits there.
+    pub(crate) fn also_accept(&self, links: Links) {
+        let _ = self.others.set(links);
+    }
+
     /// Trade the code for a session. Returns its token, which only the cookie carries. Every
     /// refusal reads the same, so a guess learns nothing.
     pub fn sign_in(&self, code: &str) -> Result<(String, Visitor), Refusal> {
         if !self.use_up(code) {
             return Err(Refusal::new(
                 Problem::SignedOut,
-                "This code does not work, or not any more. Press Enter in the terminal that runs \
-                 Orchard to get a new link.",
+                "This code does not work, or not any more. For a new link press Enter in the \
+                 terminal that runs Orchard, or run `orchard link` in another one.",
             ));
         }
         let token = random::<32>();
@@ -127,7 +136,8 @@ impl Door {
     fn use_up(&self, given: &str) -> bool {
         let mut slot = lock(&self.code);
         slot.take_if(|code| code.until.passed());
-        let right = slot.take_if(|code| hash(given) == code.hash).is_some();
+        let right = slot.take_if(|code| hash(given) == code.hash).is_some()
+            || (self.others.get()).is_some_and(|links| links.use_up(given, self.code_life));
         if !right {
             self.wrong.send_modify(|wrong| *wrong += 1);
         }

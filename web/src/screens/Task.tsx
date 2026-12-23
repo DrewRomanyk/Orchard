@@ -1,32 +1,39 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Note as NoteBody, Phase, Project, Reopen as ReopenBody, Task } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
+import { cardVariants } from "../components/card.tsx";
+import { SidePanel } from "../components/icons.tsx";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/tabs.tsx";
+import { Textarea } from "../components/textarea.tsx";
 import { Inert } from "../text/Text.tsx";
-import { Act, Facts, Field, More, OldWords, Place, Quote, Title, WaitPage, When } from "../ui/parts.tsx";
+import { Act, Field, More, OldWords, Place, Quote, WaitPage, When } from "../ui/parts.tsx";
 import { back, go, href, type Params } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead, useWide, useWords } from "../ui/use.ts";
-import { accountName, count, isRunning, list, phaseTone, phaseWord, runWord, short } from "../ui/words.ts";
+import { accountName, count, isRunning, list, phaseTone, runWord, short } from "../ui/words.ts";
 import { Begin, Stop, Waiting } from "./Begin.tsx";
 import { approved, designChanged, undecided, worker, workerChanged } from "./facts.ts";
-import { Inspector, type Show } from "./Inspector.tsx";
 import { Outdates, Question } from "./Question.tsx";
+import type { Reading } from "./DesignView.tsx";
+import { useAccounts } from "./Limit.tsx";
+import { Beside, Shown, SHOWS, type Show } from "./Shown.tsx";
+import { Head, Phases } from "./TaskHead.tsx";
+import { TaskSide } from "./TaskSide.tsx";
 import { Result } from "./Result.tsx";
 
 export interface TaskView {
   task: Task;
   project: Project | undefined;
   accounts: Account[] | undefined;
-  /** Opens the inspector beside the task, or over it on a small screen. */
+  /** Opens it beside the task, or as a tab of the page if it is one already or the screen is small. */
   show: (what: Show, more?: Params) => void;
 }
-
-const SHOWS: Show[] = ["design", "changes", "checks", "log"];
 
 export function TaskPage({ id, params }: { id: string; params: URLSearchParams }) {
   const loaded = useRead(paths.read.task(id));
   const projects = useRead(paths.read.projects).value;
-  const accounts = useRead(paths.read.accounts).value;
+  const accounts = useAccounts().value;
   return (
     <WaitPage of={loaded} name="task">
       {(task) => (
@@ -43,99 +50,142 @@ function likely(task: Task): Phase | undefined {
     ?? task.phaseDetails.at(-1);
 }
 
+/** What helps most beside this phase. */
 function usual(phase: Phase | undefined): Show {
   if (phase?.status === "result") return "changes";
   if (phase?.status === "working" || phase?.status === "stopped") return "log";
   return "design";
 }
 
+const OVERVIEW = "overview";
+const named = (value: string | null) => (value !== null && Object.hasOwn(SHOWS, value) ? value as Show : undefined);
+
+/** Everything of a task that is open stands in the address: the phase, the tab, and what stands beside it. */
 function Loaded({ task, project, accounts, params }: {
   task: Task; project: Project | undefined; accounts: Account[] | undefined; params: URLSearchParams;
 }) {
-  const wide = useWide();
+  const wide = useWide("(min-width: 67.5rem)");
   const phase = task.phaseDetails.find((p) => p.id === params.get("phase")) ?? likely(task);
-  const asked = SHOWS.find((s) => s === params.get("show"));
-  const showing = asked ?? (wide ? usual(phase) : undefined);
+  const second = named(params.get("beside"));
+  // Without room beside the task, what stood there is a tab like the others.
+  const tab = named(params.get("show")) ?? (wide ? undefined : second);
+  const beside = wide && second !== tab ? second : undefined;
   const opener = useRef<HTMLElement | null>(null);
-  const covered = !wide && asked !== undefined;
+  const reading = useRef<Reading>(undefined);
 
-  const address = (next: Params) => {
-    const keep: Params = { phase: params.get("phase") ?? undefined, question: params.get("question") ?? undefined };
-    return href(["tasks", task.id], { ...keep, ...next });
+  const address = (next: Params = {}) => {
+    const all: Params = { ...Object.fromEntries(params), ...next };
+    const open = [all.show, all.beside];
+    if (all.beside === all.show) delete all.beside;
+    // Which revision and which files only counts as long as they are shown.
+    if (!open.includes("design")) delete all.rev;
+    if (!open.includes("changes")) delete all.of;
+    return href(["tasks", task.id], all);
   };
-  const show: TaskView["show"] = (what, more = {}) => {
-    if (!covered) opener.current = document.activeElement as HTMLElement | null;
-    go(address({ show: what, ...more }), covered || wide ? { replace: true } : { opened: true });
-    if (wide) focusOn("inspector");
+  const fresh = { design: { rev: undefined }, changes: { of: undefined }, checks: {}, log: {} } satisfies Record<Show, Params>;
+  // Back from any tab leads to the overview.
+  const moved = wide ? {} : { beside: undefined };
+  const open = (what: Show, more: Params = {}) => go(address({ ...moved, show: what, ...fresh[what], ...more }), tab ? { replace: true } : { opened: true });
+  const show: TaskView["show"] = (what, more) => {
+    // A tap inside of what is open leads further, but Back and Close still lead to where it was opened.
+    const at = document.activeElement as HTMLElement | null;
+    const inside = at?.closest(".shown") || ((tab || beside) && at === document.body);
+    if (!inside) opener.current = at?.closest("[role=tabpanel]") ? at : null;
+    if (!wide || what === tab) {
+      open(what, more);
+      return focusOn("shown");
+    }
+    go(address({ beside: what, ...fresh[what], ...more }), { replace: true });
+    focusOn("beside");
   };
-  const wasCovered = useRef(covered);
+  const close = () => {
+    go(address({ beside: undefined }), { replace: true });
+    if (opener.current?.checkVisibility()) opener.current.focus({ preventScroll: true });
+    else focusOn("open-beside");
+  };
+  const last = useRef(tab);
   useEffect(() => {
-    if (wasCovered.current && !covered && !wide) opener.current?.focus({ preventScroll: true });
-    wasCovered.current = covered;
-    // The frame around the task is behind the inspector too.
-    const cover = (on: boolean) => {
-      document.documentElement.classList.toggle("covered", on);
-      for (const part of document.querySelectorAll<HTMLElement>("[data-frame], .skip")) part.inert = on;
-    };
-    cover(covered);
-    return () => cover(false);
-  }, [covered, wide]);
+    // Back returns to the link that opened the tab. Whoever chose the overview in the row stays there.
+    // On a window that became wider, the tab only moved beside the task.
+    const lost = document.activeElement === document.body;
+    if (last.current && !tab && !beside && (lost || opener.current) && !document.activeElement?.matches("[role=tab][aria-selected=true]")) {
+      (opener.current?.checkVisibility() ? opener.current : document.getElementById("overview"))?.focus({ preventScroll: true });
+    }
+    last.current = tab;
+  }, [tab, beside]);
 
   const view: TaskView = { task, project, accounts, show };
+  const [revision, of] = [Number(params.get("rev")) || undefined, params.get("of") ?? undefined];
   const { publication, edit, latest } = task.design;
+  const needsApproval = !publication || edit !== undefined;
 
   return (
-    <div className="task">
-      <div className="page" inert={covered}>
-        <p className="crumb"><a href={href(["projects", task.projectId])}>{project ? <Inert text={project.name} /> : "Project"}</a></p>
-        <Title name={task.title}><Inert text={task.title} /></Title>
-        <p className="lede"><Inert text={task.outcome} /></p>
-        <div className={!publication || edit ? "design-line needs" : "design-line"}>
-          <p>
-            {publication ? <><b>Design approved at r{publication.revision}</b> <span className="quiet">by <Inert text={publication.by} />, <When at={publication.at} /></span></> : <b>The design is not approved yet</b>}
-            {edit && <><br />r{latest.number} is newer and needs your approval. Work continues on r{publication?.revision}.</>}
-            {!publication && <><br />No work can start until you approve a revision.</>}
-          </p>
-          {!(wide && showing === "design") && (
-            <button type="button" className={!publication || edit ? "btn go" : "btn plain"} onClick={() => show("design")}>
-              {!publication || edit ? `Read r${latest.number}` : "Open the design"}
-            </button>
-          )}
-        </div>
-        <h2 className="unseen">Phases</h2>
-        <ol className="phases">
-          {task.phaseDetails.map((p) => {
-            const open = p.id === phase?.id;
-            const status = statusOf(p, task);
-            return (
-              <li key={p.id} className={`is-${status.tone}${open ? " open" : ""}`}>
-                <h3>
-                  <button type="button" id={`phase-${p.id}`} aria-expanded={open}
-                    onClick={() => go(href(["tasks", task.id], { phase: p.id, show: wide ? undefined : asked }), { replace: true })}>
-                    <span className="phase-name"><Inert text={p.name} /></span>
-                    <span className="status">{status.word}</span>
-                  </button>
-                </h3>
-                {open && <Body phase={p} view={view} question={params.get("question")} correct={params.has("correct")} />}
-              </li>
-            );
-          })}
-        </ol>
-        {project && !project.lead && <p className="quiet">This project has no Lead, so questions come straight to you.</p>}
+    <div className={`grid min-h-dvh bg-background ${beside ? "grid-cols-[minmax(0,1fr)_minmax(0,clamp(25rem,45%,48rem))]" : "grid-cols-[minmax(0,1fr)]"}`}>
+      <div className="task grid min-w-0 font-sans grid-cols-[minmax(0,1fr)] content-start gap-4 px-4 pt-5 pb-16 sm:px-6">
+        <Head task={task} project={project} accounts={accounts} />
+        <Phases task={task} chosen={phase?.id} choose={(id) => go(address({ phase: id, question: undefined, correct: undefined, of: undefined }), { replace: true })} />
+        <Tabs value={tab ?? OVERVIEW} onValueChange={(next: Show | typeof OVERVIEW) => {
+          if (next === OVERVIEW) return back(address({ ...moved, show: undefined }));
+          if (!tab) opener.current = null;
+          open(next);
+        }}>
+          <div className="flex min-h-9.5 items-end gap-2 border-b border-border font-sans">
+            <TaskTabs chosen={tab} />
+            {wide && !beside && (
+              <Button id="open-beside" variant="ghost" size="icon" className="mb-0.5" aria-label="Open something beside the task"
+                onClick={() => show(([usual(phase), "design", "changes"] as const).find((one) => one !== tab)!)}><SidePanel /></Button>
+            )}
+          </div>
+          {/* It stays while another tab is open, so that nothing the owner chose or wrote in it is lost. */}
+          <TabsContent value={OVERVIEW} keepMounted className={`grid items-start gap-x-6.5 gap-y-5 ${wide && !beside ? "grid-cols-[minmax(0,45rem)_minmax(0,16rem)] justify-between" : "max-w-180 grid-cols-[minmax(0,1fr)]"}`}>
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
+            {needsApproval && (
+              <section className={cardVariants({ tone: "needs" })} aria-labelledby="design-waits">
+                <h3 id="design-waits" className="text-lg font-semibold">{publication ? `r${latest.number} of the design needs your approval` : "The design is not approved yet"}</h3>
+                <p>{publication ? `Work continues on r${publication.revision} until you approve it.` : "No work can start until you approve a revision."}</p>
+                <Button className="justify-self-start" onClick={() => { reading.current = undefined; open("design"); focusOn("shown"); }}>Read r{latest.number}</Button>
+              </section>
+            )}
+            {phase && <Body key={phase.id} phase={phase} view={view} question={params.get("question")} correct={params.has("correct")} />}
+            {publication && (
+              <section className="grid justify-items-start gap-1 border-t border-border pt-4 font-sans text-base" aria-labelledby="design-is">
+                <h3 id="design-is" className="font-semibold">Design</h3>
+                <p>Design approved at r{publication.revision} <span className="text-muted-foreground">by <Inert text={publication.by} />, <When at={publication.at} /></span></p>
+                {beside !== "design" && <Button variant="outline" onClick={() => { reading.current = undefined; show("design", edit ? { rev: publication.revision } : {}); }}>Open r{publication.revision}</Button>}
+              </section>
+            )}
+            {project && !project.lead && <p className="text-muted-foreground">This project has no Lead, so questions come straight to you.</p>}
+            </div>
+            {phase && <TaskSide phase={phase} project={project} />}
+          </TabsContent>
+          {tab && <TabsContent key={tab} value={tab}><Shown id="shown" reading={reading} view={view} phase={phase} show={tab} revision={revision} of={of} /></TabsContent>}
+        </Tabs>
       </div>
-      {showing && (
-        <Inspector view={view} phase={phase} show={showing} revision={Number(params.get("rev")) || undefined} of={params.get("of") ?? undefined}
-          covers={!wide} close={() => back(address({}))} />
+      {beside && (
+        <Beside show={beside} about={phase?.id} without={tab} choose={(next) => go(address({ beside: next, ...fresh[next] }), { replace: true })} close={close}>
+          <Shown id="beside" reading={reading} view={view} phase={phase} show={beside} revision={revision} of={of} />
+        </Beside>
       )}
     </div>
   );
 }
 
-function statusOf(phase: Phase, task: Task): { word: string; tone: string } {
-  const tone = phaseTone[phase.status];
-  if (phase.status !== "asks") return { word: phaseWord[phase.status], tone };
-  const open = task.requests.filter((r) => r.phaseId === phase.id && r.state === "open");
-  return open.length && open.every((r) => r.with === "lead") ? { word: "Asking the Lead", tone: "live" } : { word: "Asks you", tone };
+/** With large text or on a small phone the row is wider than the page. The chosen tab is in sight all the same. */
+function TaskTabs({ chosen }: { chosen: Show | undefined }) {
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const list = row.current!;
+    const one = list.querySelector<HTMLElement>("[aria-selected=true]");
+    if (!one) return;
+    const [around, inside] = [list.getBoundingClientRect(), one.getBoundingClientRect()];
+    list.scrollLeft += Math.min(0, inside.left - around.left) + Math.max(0, inside.right - around.right);
+  }, [chosen]);
+  return (
+    <TabsList ref={row} aria-label="About this task" className="min-w-0 flex-1 border-0">
+      <TabsTrigger id="overview" value={OVERVIEW}>Overview</TabsTrigger>
+      {Object.entries(SHOWS).map(([key, name]) => <TabsTrigger key={key} value={key}>{name}</TabsTrigger>)}
+    </TabsList>
+  );
 }
 
 function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView; question: string | null; correct: boolean }) {
@@ -147,7 +197,8 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
   const begins = ["ready", "stopped", "continue"].includes(phase.status);
   const runs = phase.run ? [phase.run, ...phase.history] : phase.history;
   return (
-    <div className="body">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-3.5" id="phase">
+      <h3 className="sr-only"><Inert text={phase.name} /></h3>
       <Place id={`phase ${phase.id}`} />
       {phase.status === "blocked" && <p className="note">{phase.blockedBy ? <Inert text={phase.blockedBy} /> : "Something before it is not finished."}</p>}
 
@@ -161,28 +212,6 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
       {begins && <Begin phase={phase} view={view} />}
       {isRunning(phase) && <Stop phase={phase} view={view} />}
 
-      {phase.branch && (
-        <Facts rows={[
-          ["Branch", <code><Inert text={phase.branch} /></code>],
-          ...(phase.baseCommit ? [["Started from", <>
-            <code>{short(phase.baseCommit)}</code>
-            {phase.baseMoved
-              ? <span className="warn"> {view.project ? <code><Inert text={view.project.base} /></code> : "The base branch"} has newer commits since. This work does not include them.</span>
-              : ", still the newest"}
-          </>] as [string, ReactNode]] : []),
-          ...(phase.save ? [["Last save", <>
-            <code>{short(phase.save.commit)}</code> <When at={phase.save.at} />, <Quote text={phase.save.note} />
-          </>] as [string, ReactNode]] : []),
-        ]} />
-      )}
-      {phase.run && (
-        <p className="links">
-          <button type="button" className="link" onClick={() => view.show("changes")}>Changes</button>
-          <button type="button" className="link" onClick={() => view.show("checks")}>Checks and evidence</button>
-          <button type="button" className="link" onClick={() => view.show("log")}>Log</button>
-        </p>
-      )}
-
       <More title={phase.run ? "What the worker was told" : "What the worker will be told"}>{() => (
         <p><Inert text={phase.purpose} />{phase.readOnly && " It reads and reports. It changes no files."} <b>Done when:</b> <Inert text={phase.proof} /></p>
       )}</More>
@@ -195,7 +224,7 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
       )}
       {runs.length > 1 && (
         <More title={count(runs.length, "worker") + " so far"}>{() => (
-          <ol className="plain runs">
+          <ol className="grid list-none gap-2">
             {runs.map((run) => (
               <li key={run.generation}>
                 <b>Worker {run.generation}</b> on <Inert text={accountName(accounts, run.accountId)} />, from design r{run.revision}. {runWord(run)}{run.endedAt && <> <When at={run.endedAt} /></>}.
@@ -222,7 +251,7 @@ function Note({ phase, task }: { phase: Phase; task: Task }) {
     <>
       <OldWords words={words} set={set} />
       <Field label="Note" hint={receiver.working ? "The worker gets it the next time it looks for messages." : "The next worker gets it. This starts nothing."}>
-        {(ids) => <textarea {...ids} rows={3} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
+        {(ids) => <Textarea {...ids} rows={3} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
       </Field>
       {outdates && <Outdates />}
       <Act change={change} shown={shown} off={!words.text.trim() && "Write the note first."} onAct={(was) =>
@@ -265,13 +294,13 @@ function Reopen({ phase, task, resultId }: { phase: Phase; task: Task; resultId:
       {closes.length > 0 && (
         <>
           <p>It closes {count(closes.length, "open question")} without an answer:</p>
-          <ul>{closes.map((r) => <li key={r.id}><Quote text={r.ask} /></li>)}</ul>
+          <ul className="pl-4.5">{closes.map((r) => <li key={r.id}><Quote text={r.ask} /></li>)}</ul>
         </>
       )}
       {saves.length > 0 && <p className="note">What <Inert text={list(saves.map((s) => `${s.name} saved up to save ${s.number}`))} /> no longer counts. It started from the commit you are reopening.</p>}
       <OldWords words={words} set={set} />
       <Field label="What should change?" hint="The next worker gets this note. Reopening starts nothing.">
-        {(ids) => <textarea {...ids} rows={3} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
+        {(ids) => <Textarea {...ids} rows={3} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
       </Field>
       <Act change={change} shown={shown} off={!words.text.trim() && "Write the note first."} onAct={(was) =>
         void change.send<Task, ReopenBody>(paths.phase(phase.id) + "/reopen", { resultId: was.resultId, publication: was.design?.number ?? 0, undoes: was.undoes.map((r) => r.id), closes: was.closes.map(({ id, version }) => ({ id, version })), saves: was.saves.map(({ phaseId, number }) => ({ phaseId, number })), note: words.text.trim() }, {

@@ -8,6 +8,13 @@
     "version": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,4})(\\.(0|[1-9][0-9]{0,4})){2}$" },
     "name": { "$ref": "#/$defs/text", "maxLength": 60 },
     "description": { "$ref": "#/$defs/text", "maxLength": 1024 },
+    "design": {
+      "description": "Who should approve the design. Only a suggestion, as in accept.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["decides"],
+      "properties": { "decides": { "$ref": "#/$defs/decides" } }
+    },
     "phases": {
       "type": "array",
       "minItems": 1,
@@ -29,12 +36,43 @@
             "description": "Names of earlier phases of this workflow. Without it, the worker gets the results of all of them.",
             "type": "array", "maxItems": 12, "uniqueItems": true,
             "items": { "$ref": "#/$defs/text", "maxLength": 60 }
-          }
-        }
+          },
+          "review": {
+            "description": "This phase is the independent review of what earlier phases changed.",
+            "const": true
+          },
+          "accept": { "$ref": "#/$defs/accept" }
+        },
+        "if": { "properties": { "readOnly": { "const": false } } },
+        "then": { "properties": {
+          "review": false,
+          "accept": { "properties": { "needs": {
+            "description": "Nobody has reviewed what this phase itself changed.",
+            "items": { "enum": ["checks_passed"] }
+          } } }
+        } }
       }
     }
   },
   "$defs": {
+    "decides": { "enum": ["owner", "lead_when_sure", "lead"] },
+    "accept": {
+      "description": "Who should accept the phase's result. It counts only once the owner confirmed it for a project.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["decides"],
+      "properties": {
+        "decides": { "$ref": "#/$defs/decides" },
+        "needs": {
+          "description": "What has to hold, for exactly the result's commit, before the Lead may accept. Write [] for nothing more than the rules that always hold.",
+          "type": "array", "maxItems": 2, "uniqueItems": true,
+          "items": { "enum": ["checks_passed", "independent_review"] }
+        }
+      },
+      "if": { "properties": { "decides": { "const": "owner" } } },
+      "then": { "properties": { "needs": false } },
+      "else": { "required": ["needs"] }
+    },
     "text": {
       "description": "One line, without spaces around it, control or hidden characters, or direction marks.",
       "type": "string",

@@ -1,16 +1,32 @@
 import { useEffect, useState } from "react";
-import type { InboxItem } from "../api/types.ts";
+import { read } from "../api/paths.ts";
+import { needsOf } from "../ui/notices.ts";
 import { useSettings } from "../ui/settings.ts";
-import { isSeen, Teller, usePermission } from "../ui/teller.ts";
+import { isSeen, permission, tellEnd, Teller, usePermission } from "../ui/teller.ts";
+import { useRead } from "../ui/use.ts";
+import type { Work } from "./Sidebar.tsx";
 
 /** Tells the owner what newly needs them while they look at something else, if they want that. */
-export function Notices({ items }: { items: InboxItem[] | undefined }) {
+export function Notices({ inbox, projects }: Pick<Work, "inbox" | "projects">) {
   const { notify } = useSettings();
   const allowed = usePermission() === "granted";
   const [teller, tells] = useTeller();
+  const initiatives = useRead(read.initiatives);
+  // Those that come later would seem new. If the Host refuses them, everything else is still told.
+  const asked = initiatives.value ?? (initiatives.refusal && []);
   useEffect(() => {
-    if (teller && items) void teller.hear(items, allowed ? notify : undefined, tells);
-  }, [teller, tells, items, notify, allowed]);
+    if (teller && inbox && asked) void teller.hear(needsOf(inbox.items, asked, projects ?? []), allowed ? notify : undefined, tells);
+  }, [teller, tells, inbox, initiatives, projects, notify, allowed]);
+  return null;
+}
+
+/** On the sign-in page, in place of the other one. */
+export function Ended({ byItself }: { byItself: boolean }) {
+  const { notify } = useSettings();
+  useEffect(() => {
+    const tells = byItself && notify !== undefined && permission() === "granted";
+    void navigator.serviceWorker?.ready.then((registration) => tellEnd(registration, () => isSeen(registration), tells)).catch(() => undefined);
+  }, []);
   return null;
 }
 
