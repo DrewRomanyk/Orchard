@@ -68,10 +68,12 @@ impl Ask for Bridge {
     }
 }
 
-/// What the program wrote comes last and is named as that, so nobody takes it for Orchard's words.
+/// What the program wrote comes last, in one line and named as that. So nobody takes a part of it
+/// for Orchard's words.
 fn died(why: &str, log: &[u8]) -> NoAnswer {
     let log = plain(log, LOG);
-    NoAnswer::Died(match log.trim() {
+    let log: Vec<_> = log.split_whitespace().collect();
+    NoAnswer::Died(match &*log.join(" ") {
         "" => why.into(),
         log => format!("{why} It wrote: {log}"),
     })
