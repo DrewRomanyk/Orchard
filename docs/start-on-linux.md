@@ -6,11 +6,11 @@ You need a normal user who may use `sudo`, and `ssh` from the laptop to the mach
 
 ## 1. Install what is missing
 
-A compiler, git, and the sandbox that checks run in. Ubuntu lets nobody build such a sandbox until an administrator allows it for this one program, which the last two commands do.
+A compiler, git, `jq`, which Antigravity needs, and the sandbox that checks run in. Ubuntu lets nobody build such a sandbox until an administrator allows it for this one program, which the last two commands do.
 
 ```sh
 sudo apt update
-sudo apt install -y build-essential curl git bubblewrap apparmor-profiles
+sudo apt install -y build-essential curl git jq bubblewrap apparmor-profiles
 sudo install -m 644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
 sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
 ```
@@ -22,7 +22,7 @@ curl -fsS https://mise.run | sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-A new login finds `mise` without the second line.
+A new login finds `mise` without the second line. If you'd rather not run a script from the network, mise also has [signed packages](https://mise.jdx.dev/installing-mise.html#apt).
 
 ## 2. Get Orchard and build it
 
@@ -32,6 +32,8 @@ Clone it to where it can stay, because the program reads its page and packs from
 git clone <address of this repository> ~/orchard
 cd ~/orchard
 ```
+
+If the repository asks for a sign-in, a new machine has none yet: add an [SSH key](https://docs.github.com/en/authentication/connecting-to-github-with-ssh) to your GitHub account, or use `gh auth login` from the package `gh`.
 
 Build it with the [four commands in the README](../README.md#build).
 
@@ -45,7 +47,7 @@ It should say "Checks run in a sandbox made by /usr/bin/bwrap". If not, it says 
 
 ## 4. Open it on your laptop
 
-Orchard answers only on the machine itself. In a second terminal **on the laptop**, make its port reachable there, and leave that open too:
+Orchard answers only on the machine itself. In a second terminal **on the laptop**, make its port reachable there, and leave that open too. It opens on the laptop only, for nobody else in the network:
 
 ```sh
 ssh -N -L 4777:127.0.0.1:4777 <user>@<machine>

@@ -123,6 +123,9 @@ fn right_name(request: &Request, port: u16) -> Result<(), Response> {
     if page && others.iter().any(|name| asked == Some(name)) {
         return Err(signpost(&own));
     }
+    if page && asked.is_some_and(is_here) {
+        return Err(other_port(&own, port));
+    }
     let message = format!("Orchard is at http://{own} and does not answer here.");
     Err(forbidden(&message).into_response())
 }
@@ -133,6 +136,24 @@ fn signpost(own: &str) -> Response {
          <p>Orchard is at <a href=\"http://{own}/\">http://{own}</a>.</p></html>"
     );
     (StatusCode::NOT_FOUND, Html(page)).into_response()
+}
+
+/// Whether this is one of our names with another port, as when a forwarded port got a new number.
+fn is_here(asked: &str) -> bool {
+    let name = asked.rsplit_once(':').map_or(asked, |(name, _)| name);
+    ["orchard.localhost", "localhost", "127.0.0.1", "[::1]"].contains(&name)
+}
+
+fn other_port(own: &str, port: u16) -> Response {
+    let page = format!(
+        "<!doctype html><html lang=\"en\"><title>Orchard</title>\
+         <p>Orchard answers only at http://{own}, with exactly this number.</p>\
+         <p>If you come through SSH, use the same number on both sides:</p>\
+         <pre>ssh -N -L {port}:127.0.0.1:{port} &lt;user&gt;@&lt;machine&gt;</pre>\
+         <p>If {port} is taken on this computer, start Orchard with another <code>--port</code> \
+         and use that number on both sides.</p></html>"
+    );
+    (StatusCode::FORBIDDEN, Html(page)).into_response()
 }
 
 fn name_in(request: &Request) -> Option<&str> {
