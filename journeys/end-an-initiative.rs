@@ -788,6 +788,9 @@ async fn the_warning_says_how_far_a_flag_is_on_now() -> Result<()> {
     flags("flags", true, false, Some("20%")).await?;
     flags("flags", false, false, None).await?;
     ends("as it is").await?;
+    // The owner knows better, and nobody says how far.
+    done(desk.say(&task, Point::FlagSome, true).await?.unwrap());
+    ends("on for some people").await?;
     flags("flags", true, false, Some("30%")).await?;
     ends("on for 30%").await?;
     done(desk.say(&task, Point::FlagSome, false).await?.unwrap());

@@ -1028,6 +1028,13 @@ impl Desk {
             let drop = format!("DROP {one}");
             sqlx::query(&drop).execute(&self.raw).await?;
         }
+        // This one was there before and said less. What it says does not matter here.
+        for old in [
+            "DROP VIEW IF EXISTS lead_queue",
+            "CREATE VIEW lead_queue AS SELECT 'old' AS space",
+        ] {
+            sqlx::query(old).execute(&self.raw).await?;
+        }
         sqlx::query("PRAGMA user_version = 0")
             .execute(&self.raw)
             .await?;
@@ -1111,6 +1118,12 @@ async fn data_from_before_opens_unchanged_also_after_a_stop_in_the_middle() -> R
         }
     }
     assert!(stops[0] > 3 && stops[1] > 0, "{stops:?}");
+    let queue = "SELECT sql FROM sqlite_master WHERE name='lead_queue'";
+    let queue: String = sqlx::query_scalar(queue).fetch_one(&desk.raw).await?;
+    assert!(
+        queue.contains("drops"),
+        "the old view is still there: {queue}"
+    );
 
     assert_eq!(desk.store.tasks("home").await?, before);
     let mut seen = 0;
