@@ -70,7 +70,7 @@ Four of these are compared by the Host and not by the store: `git` and the first
 
 **The owner can stop one check, and the project's others go on.** It then ends as cancelled, also if it passed at that very moment, so it is never a pass. Accepting without it needs the same extra word as after a failure, and the owner can run it again. The tap is not stored before the check has ended. If Orchard ends in between, the check starts over.
 
-**A usage limit is shown and forbids nothing.** An account counts as not available until the time that the tool named, or for an hour if it named none, or until a later run on it finishes or asks something. A limit can end early, so the Host still takes a start that the owner taps anyway.
+**A usage limit is shown, and only the owner starts something anyway.** An account counts as at its limit until the time that the tool named, or for an hour if it named none, which is a guess, or until a later run on it finishes or asks something. A limit can end early, so the Host still takes a start that the owner taps. A Lead does not start by itself on such an account, whoever used it up. Its questions go to the owner.
 
 **A title has at most 200 characters and a design 100,000**, counted as a browser does. `web/src/api/generated.ts` has both numbers, so the page can say them before the tap. An older design that is longer still opens and can be corrected, but it cannot grow.
 

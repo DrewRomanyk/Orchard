@@ -10,8 +10,8 @@ export type Account = {
   name: string,
   kind: AccountKind,
   /**
-   * False with `why` when the tool is missing, signed out or at its usage limit. A limit
-   * forbids nothing. A start that the owner taps anyway is still taken.
+   * False with `why` when the tool is missing, signed out or at its usage limit. The
+   * Host still takes a start at a limit if the owner taps it. No Lead starts by itself.
    */
   available: boolean,
   /** Plain words shown before Start: what it can reach and who pays. */
@@ -22,7 +22,10 @@ export type Account = {
   /** "ask" means this account never starts by itself, not even as a Lead. */
   starts: Starts,
   why?: string,
-  /** When its usage limit resets, if the tool said when. */
+  /**
+   * When its usage limit probably resets. Absent if it is at none, or if the tool named no
+   * time, and then it counts for an hour, which is a guess.
+   */
   limitedUntil?: string,
 };
 

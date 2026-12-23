@@ -378,10 +378,12 @@ pub struct Changes {
     pub projects: Vec<String>,
 }
 
-impl Store {
-    pub async fn accounts(&self, space: &str) -> Result<Vec<AccountView>> {
-        type Row = (String, String, String, String, bool);
-        let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+/// The accounts that are at their usage limit now.
+pub(crate) async fn limits(
+    from: impl sqlx::SqliteExecutor<'_>,
+    space: &str,
+) -> Result<HashMap<String, AtLimit>> {
+    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
             "SELECT r.account, r.detail,
                 iif(r.limited_until>?2, strftime('%Y-%m-%dT%H:%M:%SZ',r.limited_until,'unixepoch'), NULL)
             FROM runs r WHERE r.space=?1 AND r.limited_until IS NOT NULL AND unixepoch() <
@@ -392,13 +394,19 @@ impl Store {
         )
         .bind(space)
         .bind(NO_RESET)
-        .fetch_all(&self.0)
+        .fetch_all(from)
         .await?;
-        // The newest one counts.
-        let mut limits: HashMap<String, AtLimit> = rows
-            .into_iter()
-            .map(|(account, said, until)| (account, AtLimit { said, until }))
-            .collect();
+    // The newest one counts.
+    Ok(rows
+        .into_iter()
+        .map(|(account, said, until)| (account, AtLimit { said, until }))
+        .collect())
+}
+
+impl Store {
+    pub async fn accounts(&self, space: &str) -> Result<Vec<AccountView>> {
+        type Row = (String, String, String, String, bool);
+        let mut limits = limits(&self.0, space).await?;
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT id,name,kind,budget,balanced FROM accounts WHERE space=? ORDER BY id",
         )
