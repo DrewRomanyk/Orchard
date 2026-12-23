@@ -633,6 +633,13 @@ fn a_bundle_says_what_is_wrong_inside_its_parts() {
         ("bundle.json does not fit: EOF while parsing", &|b| {
             fs::write(b.join("bundle.json"), "{").unwrap();
         }),
+        ("must stay inside the folder and be written plainly", &|b| {
+            let desk = b.join(DESK);
+            fs::create_dir(desk.join("sub")).unwrap();
+            fs::write(desk.join("sub/main.mjs"), "").unwrap();
+            let command = json!({"command": ["node", "./sub/./main.mjs"]});
+            change(&desk, "connector.json", &command);
+        }),
         ("runbook-check/main.mjs is missing.", &|b| {
             fs::remove_file(b.join("extensions/runbook-check/main.mjs")).unwrap();
         }),
