@@ -10,6 +10,7 @@ import {
 } from "../src/components/dropdown-menu.tsx";
 import { ChevronDown, Search } from "../src/components/icons.tsx";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectName, SelectSeparator, SelectTrigger, SelectValue } from "../src/components/select.tsx";
+import { Segmented } from "../src/components/segmented.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../src/components/tabs.tsx";
 import { Textarea } from "../src/components/textarea.tsx";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../src/components/tooltip.tsx";
@@ -18,6 +19,7 @@ import "./page.css";
 // Every component in every state, to look at and for the tests. It is not part of the page.
 
 const SCHEMES = { system: "As the system", light: "Light", dark: "Dark" };
+const SHOW = { all: "All", needs: "Needs you", working: "Under way", waiting: "Waiting", done: "Done" };
 const EFFORT = { low: "Low", medium: "Medium", high: "High", highest: "Highest" };
 const PROJECTS = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`p${i}`, `Project ${i + 1}`]));
 
@@ -241,6 +243,15 @@ function TabParts() {
   );
 }
 
+function Segments() {
+  const [show, setShow] = useState<keyof typeof SHOW>("all");
+  return (
+    <Part name="Segmented">
+      <Segmented aria-label="Show" options={SHOW} value={show} onValueChange={setShow} />
+    </Part>
+  );
+}
+
 function Folds() {
   return (
     <Part name="Collapsible">
@@ -288,6 +299,7 @@ function Page() {
         <Dialogs />
         <Tooltips />
         <TabParts />
+        <Segments />
         <Folds />
         <Textareas />
       </main>

@@ -6,9 +6,9 @@ import { SignIn } from "./screens/SignIn.tsx";
 import { Inert } from "./text/Text.tsx";
 import { Place } from "./ui/parts.tsx";
 import { href, NEEDS_YOU } from "./ui/route.ts";
+import { useClock } from "./ui/settings.ts";
 import { FRAME, Troubles } from "./ui/trouble.ts";
 import { HostContext, VoiceContext, useDemo, useHost, useRead, useStatus, type Voice } from "./ui/use.ts";
-import { clock } from "./ui/words.ts";
 
 /** `pages` is drawn anew for each session. */
 export function App({ host, pages }: { host: Host; pages: ReactNode }) {
@@ -61,6 +61,7 @@ export function Shell() {
             <a href={href(["projects"])} aria-current={here(["projects", "tasks"])}>Projects</a>
             <a href={href(["accounts"])} aria-current={here(["accounts"])}>Accounts</a>
             <a href={href(["packs"])} aria-current={here(["packs"])}>Packs</a>
+            <a href={href(["settings"])} aria-current={here(["settings"])}>Settings</a>
           </nav>
           <p className="who">
             <span className="quiet">Signed in as <Inert text={phase.kind === "signed_in" ? phase.owner : ""} /></span>
@@ -95,6 +96,7 @@ function Needs({ count, say }: { count: number | undefined; say: (text: string) 
 
 function Offline() {
   const { online, heardAt } = useStatus();
+  const clock = useClock();
   return (
     <div role="status">
       {!online && heardAt && (

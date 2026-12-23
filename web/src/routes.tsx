@@ -6,6 +6,7 @@ import { InboxPage } from "./screens/Inbox.tsx";
 import { NewTaskPage } from "./screens/NewTask.tsx";
 import { PacksPage } from "./screens/Packs.tsx";
 import { NewProjectPage, ProjectPage, ProjectsPage } from "./screens/Projects.tsx";
+import { SettingsPage } from "./screens/Settings.tsx";
 import { TaskPage } from "./screens/Task.tsx";
 import { Title } from "./ui/parts.tsx";
 import { follow, NEEDS_YOU, readQuery, writeQuery } from "./ui/route.ts";
@@ -49,6 +50,7 @@ const routes = root.addChildren([
   task,
   createRoute({ getParentRoute, path: "/accounts", component: AccountsPage }),
   createRoute({ getParentRoute, path: "/packs", component: PacksPage }),
+  createRoute({ getParentRoute, path: "/settings", component: SettingsPage }),
 ]);
 
 const openRouter = (history: RouterHistory) => createRouter({

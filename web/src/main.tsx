@@ -3,8 +3,10 @@ import { Host } from "./api/host.ts";
 import { App } from "./app.tsx";
 import { Pages } from "./routes.tsx";
 import { openHistory } from "./ui/route.ts";
+import { openSettings } from "./ui/settings.ts";
 import "./app.css";
 
+openSettings();
 const { code, history } = openHistory((later) => {
   if (host.status().phase.kind === "signed_in") void host.useUp(later);
   else void host.signIn(later);

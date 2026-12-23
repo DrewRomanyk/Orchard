@@ -3,6 +3,9 @@ import { expect, test } from "./orchard.ts";
 // An address is a promise. Each of these has to open the same page for ever.
 type Address = [address: string, heading: string, place: string | undefined];
 const ADDRESSES: Record<string, Address[]> = {
+  "from the new frame": [
+    ["#/settings", "Settings", "Settings"],
+  ],
   "with a name for what needs you": [
     ["#/needs-you", "8 things need you", "Inbox"],
     ["#/projects/prj-orchard", "Orchard", "Projects"],
