@@ -1,0 +1,18 @@
+{
+  "taskId": "update",
+  "version": 0,
+  "flag": null,
+  "waits": [
+    {
+      "on": "migrate",
+      "why": "An update opens older data, so it needs the final code for that."
+    },
+    {
+      "on": "install",
+      "step": "phase",
+      "phase": "Implement",
+      "until": "accepted",
+      "why": "It uses the same command. The code may still change a little."
+    }
+  ]
+}

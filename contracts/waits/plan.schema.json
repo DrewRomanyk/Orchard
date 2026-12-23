@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Orchard: what a task waits for, format 1 (proposal)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["taskId", "version", "flag", "waits"],
+  "properties": {
+    "taskId": { "$ref": "#/$defs/ref" },
+    "version": {
+      "description": "The version of the list that you read. 0 if the task has none yet.",
+      "type": "integer", "minimum": 0, "maximum": 9007199254740991
+    },
+    "flag": {
+      "description": "The feature flag that this task's change ships behind, or null if there is none.",
+      "oneOf": [
+        { "type": "null" },
+        { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$" }
+      ]
+    },
+    "waits": {
+      "description": "The whole list. It replaces the one before.",
+      "type": "array",
+      "maxItems": 20,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["on", "why"],
+        "properties": {
+          "on": { "$ref": "#/$defs/ref", "description": "The other task." },
+          "step": {
+            "description": "The step of this task that waits. Left out, it is the first phase.",
+            "enum": ["designing", "phase", "merging"]
+          },
+          "phase": {
+            "description": "The name of the phase, as the task's workflow has it.",
+            "type": "string", "pattern": "\\S", "maxLength": 80
+          },
+          "until": {
+            "description": "The point of the other task. Left out, it is merged.",
+            "enum": ["design_approved", "accepted", "merged", "flag_some", "flag_everyone", "done"]
+          },
+          "why": {
+            "description": "One or two sentences for the owner.",
+            "type": "string", "pattern": "\\S", "maxLength": 300
+          }
+        },
+        "if": { "required": ["step"], "properties": { "step": { "const": "phase" } } },
+        "then": { "required": ["phase"] },
+        "else": { "not": { "required": ["phase"] } }
+      }
+    }
+  },
+  "$defs": {
+    "ref": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" }
+  }
+}
