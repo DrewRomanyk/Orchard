@@ -120,7 +120,7 @@ fn seen(requests: Vec<SeenRequest>) -> Vec<(String, i64)> {
     requests.map(|seen| (seen.id, seen.version)).collect()
 }
 
-fn seen_checks(checks: Vec<CheckShown>) -> Vec<store::CheckShown> {
+fn seen_checks(checks: Vec<SeenCheck>) -> Vec<store::CheckShown> {
     let checks = checks.into_iter();
     checks
         .map(|check| (check.name, show::shown_check(check.state), check.attempt))
