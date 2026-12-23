@@ -79,9 +79,11 @@ fn stop(child: &mut Child) {
 
 #[cfg(unix)]
 fn has_exited(child: &mut Child) -> bool {
+    use rustix::io::Errno;
     use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
     let look = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-    !matches!(waitid(WaitId::Pid(Pid::from_child(child)), look), Ok(None))
+    let found = waitid(WaitId::Pid(Pid::from_child(child)), look);
+    !matches!(found, Ok(None) | Err(Errno::INTR))
 }
 
 // `run` refuses to start anything on other systems. These only have to compile.

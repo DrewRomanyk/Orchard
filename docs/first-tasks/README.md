@@ -40,6 +40,7 @@ Give Orchard's own project these checks.
 | `held-checks` | The same, and `ps` |
 | `right-repository` | The same |
 | `build-on-others` | The same |
+| `private-tools` | The same |
 | `real` | A real agent tool. Only started by hand. |
 | `self_check` | The network, and to start a sandbox. Only started by hand. |
 

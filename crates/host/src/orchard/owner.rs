@@ -13,7 +13,7 @@ use orchard_store::{
 };
 
 use super::{
-    Orchard, Reply, SPACE, blocking, brief, fault, nothing_here, places, plans,
+    Orchard, Reply, SPACE, blocking, brief, bundles, fault, nothing_here, places, plans,
     projects::{check_new, real_folder, repository_of},
     runner,
     runs::Why,
@@ -438,9 +438,14 @@ impl OwnerDesk for Orchard {
     }
 
     async fn packs(&self) -> Reply<Vec<Pack>> {
-        let own = self.own_pack()?;
-        let packs = Self::packs(self);
+        let (own, packs) = self.all_packs().await?;
         Ok(packs.iter().map(|pack| show::pack(pack, &own)).collect())
+    }
+
+    async fn bundles(&self) -> Reply<Vec<Bundle>> {
+        let orchard = self.clone();
+        let loaded = blocking(move || Self::bundles(&orchard, &orchard.packs_alone())).await?;
+        Ok(bundles::shown(loaded))
     }
 
     async fn repository(&self, folder: &str) -> Reply<Repository> {
@@ -529,8 +534,7 @@ impl OwnerDesk for Orchard {
         needs_words("The outcome", &new.outcome)?;
         needs_words("The design", &new.design)?;
         let tap = tap(owner, &new.request_id);
-        let own = self.own_pack()?;
-        let packs = Self::packs(self);
+        let (own, packs) = self.all_packs().await?;
         let kept = (packs.iter()).find_map(|pack| brief::kept(pack, &new.workflow, &own));
         let kept = kept.ok_or_else(|| nothing_here("workflow"))?;
         if kept.fingerprint != new.fingerprint && !self.store.was_made(tap).await? {

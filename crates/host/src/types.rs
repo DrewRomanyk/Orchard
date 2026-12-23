@@ -104,6 +104,7 @@ words! {
     /// - `open_again`: the owner opened it again and nothing got done since, so it does not ask.
     /// - `completing`: confirmed, and a worker in `running` has not stopped yet.
     enum InitiativeState { Empty, UnderWay, Asks, OpenAgain, Completing, Completed, }
+    enum PartKind { Extension, Kind, Connector, Runner, }
     enum LeadStatus { Idle, Working, Stopped, }
     enum Ending { Finished, Asked, Stopped, Failed, Lost, }
     enum CheckState { Waiting, Running, Pass, Fail, Cancelled, Skipped, Unknown, }
@@ -613,6 +614,25 @@ sent! {
     }
 
     struct Skill { name: String, description: String, }
+
+    /// A private folder that the owner attached when they started Orchard. It fits as a whole or
+    /// nothing of it counts.
+    struct Bundle {
+        /// Absolute real path.
+        folder: String,
+        /// By name. `Pack` has the rest.
+        packs: Vec<String>,
+        /// Listed, but Orchard does nothing with them yet. Say so, or somebody waits for them.
+        later: Vec<BundlePart>,
+        ;
+        name: String,
+        version: String,
+        description: String,
+        /// Why nothing of it counts, in one sentence that says what to do. Then there is no name.
+        refused: String,
+    }
+
+    struct BundlePart { part: PartKind, name: String, description: String, }
 
     struct Workflow {
         id: Id,

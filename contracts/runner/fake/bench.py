@@ -79,6 +79,9 @@ class Bench(Base):
     def mend(self):
         self.set(away=False)
 
+    def restart_product(self):
+        self.product.restart()
+
     def relent(self):
         def act(all_):
             for session in all_["sessions"].values():

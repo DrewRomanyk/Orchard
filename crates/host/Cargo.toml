@@ -68,3 +68,7 @@ path = "../../journeys/build-on-others.rs"
 [[test]]
 name = "right-repository"
 path = "../../journeys/right-repository.rs"
+
+[[test]]
+name = "private-tools"
+path = "../../journeys/private-tools.rs"

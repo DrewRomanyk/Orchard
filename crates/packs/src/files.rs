@@ -16,6 +16,8 @@ use crate::{
 /// Large enough for a long skill, small enough to hand to a worker.
 const LONGEST: usize = 64 * 1024;
 
+pub(crate) const MISSING: &str = "is missing";
+
 /// The folder itself may be reached through a link, because the caller chose it. Nothing
 /// read inside it may be one. It stays open, so everything comes from the same folder.
 #[derive(Clone, Debug)]
@@ -30,7 +32,14 @@ impl Folder {
             let root = Arc::new(open::root(&path)?);
             Ok(Self { path, root })
         });
-        opened.map_err(|error| invalid(path, error.to_string()))
+        opened.map_err(|error| invalid(path, told(&error)))
+    }
+
+    /// A folder in this one, which stays open too. It must not be a link.
+    pub fn inside(&self, name: &str) -> Result<Self, Invalid> {
+        let root = Arc::new(self.reach(name, open::folder)?);
+        let path = self.path.join(name);
+        Ok(Self { path, root })
     }
 
     pub fn path(&self) -> &Path {
@@ -100,16 +109,21 @@ impl Folder {
         for folder in folders {
             path.push(folder);
             let next = open::folder(&parent, folder);
-            parent = Arc::new(next.map_err(|error| invalid(&path, error.to_string()))?);
+            parent = Arc::new(next.map_err(|error| invalid(&path, told(&error)))?);
         }
         path.push(name);
-        last(&parent, name).map_err(|error| invalid(&path, error.to_string()))
+        last(&parent, name).map_err(|error| invalid(&path, told(&error)))
+    }
+}
+
+/// The system's own words name a number, which helps nobody who forgot a file.
+fn told(error: &io::Error) -> String {
+    match error.kind() {
+        io::ErrorKind::NotFound => MISSING.into(),
+        _ => error.to_string(),
     }
 }
 
 fn invalid(path: &Path, why: impl Into<String>) -> Invalid {
-    Invalid {
-        path: path.into(),
-        why: why.into(),
-    }
+    Invalid::new(path, &why.into())
 }
