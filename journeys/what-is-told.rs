@@ -97,6 +97,45 @@ fn edits_that_were_set_aside_can_be_opened_by_their_name() {
     assert_eq!((&saved["of"], &saved["to"]), (commit, commit));
 }
 
+/// Only its plugin knows whether anything of such a run still works. No Orchard starts one yet, so
+/// this turns a run into one while no Host is there.
+#[test]
+fn a_new_orchard_leaves_what_a_run_of_a_plugin_may_still_use() {
+    let (place, orchard, _, task) = a_task("call get_brief {}\nhang");
+    let view = orchard.start_phase(&task, BUILD);
+    let id = text(&phase(&view, BUILD)["id"]).to_owned();
+    let folders = ["work", "scratch", "private/runs"]
+        .map(|folder| place.data().join(folder).join(format!("{id}-1")));
+    let began = Instant::now();
+    while !orchard
+        .log_text(phase(&orchard.task(&task), BUILD))
+        .contains("get_brief")
+    {
+        assert!(began.elapsed().as_secs() < 20, "it never asked");
+        sleep(Duration::from_millis(40));
+    }
+    orchard.signal("-KILL");
+    orchard.died();
+    place.sql(
+        "INSERT INTO plugin_runs (space, phase, generation, plugin, run, go_at)
+        SELECT space, phase, generation, 't3', 'run-1', started_at FROM runs",
+    );
+    place.sql("UPDATE runs SET process_group = NULL, process_started = NULL");
+
+    let orchard = Orchard::start(&place);
+    for folder in &folders {
+        assert!(folder.is_dir(), "{} is gone", folder.display());
+    }
+    assert_eq!(
+        place.rows("SELECT CAST(stopped AS TEXT) FROM workers"),
+        ["0"]
+    );
+    let (path, tap) = resume(&orchard.task(&task), BUILD);
+    let (status, _) = orchard.refused(&path, &tap);
+    assert_eq!(status, 409);
+    orchard.stop();
+}
+
 /// Git cannot take the edits, so the folder is moved. The Host dies before it writes that down.
 #[test]
 fn a_folder_that_was_moved_away_before_a_crash_is_still_named() {
@@ -2188,6 +2227,7 @@ fn a_host_that_starts_trusts_no_old_reading_and_no_newer_data() {
         "implement",
         "call finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n",
     );
+    place.before_git("");
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
     let task = orchard.add_task(&project, "Alarms");
@@ -2198,9 +2238,10 @@ fn a_host_that_starts_trusts_no_old_reading_and_no_newer_data() {
     }
     let shown = orchard.task(&task);
     let result = text(&phase(&shown, "Review")["result"]["id"]).to_owned();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
+    // The work changed no file, so its commit is in the base branch. The Host says so too when it
+    // looks, once a minute. Whoever comes second says the same again, and one piece of news is told.
     let database = place.data().join("private/orchard.db");
-    let report = async || {
+    let report = async {
         let store = Store::open(&database).await.unwrap();
         let merged = Report {
             space: "home",
@@ -2213,12 +2254,17 @@ fn a_host_that_starts_trusts_no_old_reading_and_no_newer_data() {
             proof: "main has it",
             first: false,
         };
-        assert_eq!(store.report(merged).await.unwrap(), Taken::New);
+        assert_ne!(store.report(merged).await.unwrap(), Taken::Refused);
         store.close().await;
     };
     let fresh = |orchard: &Orchard| orchard.task(&task)["plan"]["words"][0]["fresh"].clone();
-    runtime.block_on(report());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(report);
     assert_eq!(fresh(&orchard), true);
+    let news = orchard.get("/api/news");
+    let told = news.as_array().unwrap().iter();
+    let merged = told.filter(|one| one["text"].as_str().unwrap().contains("is merged"));
+    assert_eq!(merged.count(), 1, "{news:#}");
     // It is all that its initiative has, so the owner is asked whether that is complete.
     let new = json!({ "name": "Nights", "goal": "Quiet.", "reachedWhen": "Nothing rings." });
     let made = orchard.tap(&format!("/api/projects/{project}/initiatives"), &new);
@@ -2227,10 +2273,22 @@ fn a_host_that_starts_trusts_no_old_reading_and_no_newer_data() {
     orchard.tap(&format!("/api/tasks/{task}/initiative"), &to);
     assert_eq!(orchard.get("/api/inbox")["initiatives"], 1);
     orchard.stop();
+    // The next Host looks at once, so its git waits until the page was read.
+    let marker = place.path("unread");
+    std::fs::write(&marker, "").unwrap();
+    place.before_git(&format!(
+        "case \"$*\" in *--update-shallow*) while [ -e {} ]; do sleep 0.1; done;; esac",
+        marker.display()
+    ));
     let orchard = Orchard::start(&place);
     assert_eq!(fresh(&orchard), false);
     assert_eq!(orchard.task(&task)["stage"], "done", "nobody took it back");
-    runtime.block_on(report());
+    std::fs::remove_file(marker).unwrap();
+    let began = Instant::now();
+    while fresh(&orchard) != true {
+        assert!(began.elapsed().as_secs() < 60, "nobody looked");
+        sleep(Duration::from_millis(100));
+    }
     orchard.stop();
 
     place.rows("PRAGMA user_version = 99");
