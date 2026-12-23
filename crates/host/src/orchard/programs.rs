@@ -8,7 +8,9 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
-use orchard_runner::{Adapter, Assignment, Outcome, Toolbox, Tried, Where, try_programs};
+use orchard_runner::{
+    Adapter, Assignment, Outcome, Toolbox, Tried, Where, mise_trust, try_programs,
+};
 use orchard_store::{ProjectView, Worker};
 
 use super::{Orchard, Reply, blocking, lock, runner, runs};
@@ -34,7 +36,7 @@ pub struct Programs {
     here: OnceLock<Toolbox>,
     known: Mutex<HashMap<Question, Arc<Commands>>>,
     /// What each running worker's brief says.
-    told: Mutex<HashMap<runs::Key, Arc<Commands>>>,
+    told: Mutex<HashMap<runs::Key, Commands>>,
 }
 
 impl Programs {
@@ -46,9 +48,7 @@ impl Programs {
     }
 
     pub fn told(&self, worker: &Worker) -> Option<Commands> {
-        lock(&self.told)
-            .get(&runs::key(worker))
-            .map(|c| (**c).clone())
+        lock(&self.told).get(&runs::key(worker)).cloned()
     }
 
     pub fn forget(&self, worker: &Worker) {
@@ -72,14 +72,18 @@ impl Orchard {
         assignment: &Assignment,
     ) -> Reply<()> {
         let (orchard, folder) = (self.clone(), assignment.folder.clone());
-        let tools = blocking(move || orchard.programs.of(&orchard.options.path, &folder));
+        let tools = blocking(move || {
+            let trust = mise_trust(&folder);
+            (orchard.programs.of(&orchard.options.path, &folder), trust)
+        });
+        let (tools, trust) = tools.await?;
         let question = Question {
             project: project.id.clone(),
             account: account.into(),
             path: assignment.path.clone(),
             env: assignment.env.clone(),
             names: names(project),
-            missing: tools.await?.missing,
+            missing: tools.missing,
         };
         let known = lock(&self.programs.known).get(&question).cloned();
         let commands = match known {
@@ -98,6 +102,8 @@ impl Orchard {
                 commands
             }
         };
+        let mut commands = (*commands).clone();
+        commands.first = trust.map(|(name, folder)| before_mise(&name, &folder));
         lock(&self.programs.told).insert(runs::key(worker), commands);
         Ok(())
     }
@@ -116,6 +122,16 @@ fn names(project: &ProjectView) -> Vec<String> {
     names
 }
 
+/// The worker sets it itself, for each command. Orchard could only give it to the whole agent tool,
+/// and outside the sandbox nothing may run what a worker wrote into these settings.
+fn before_mise(name: &str, folder: &str) -> String {
+    format!(
+        "This project has settings for mise. mise does not trust your folder yet and asks a \
+         question that nobody can answer. Put `{name}='{folder}'` before each command that starts \
+         mise, also if a script starts it."
+    )
+}
+
 fn in_words(place: Where, tried: &[Tried], missing: &[String]) -> Commands {
     let mut commands = Commands {
         tried_in: match place {
@@ -130,6 +146,7 @@ fn in_words(place: Where, tried: &[Tried], missing: &[String]) -> Commands {
             .iter()
             .map(|pinned| format!("{pinned}: the project pins it, but it is not installed here"))
             .collect(),
+        first: None,
     };
     for Tried { name, outcome } in tried {
         match outcome {

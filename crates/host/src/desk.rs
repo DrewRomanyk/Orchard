@@ -261,7 +261,14 @@ told! {
     }
 
     /// Programs with their versions, or with the reason.
-    struct Commands { tried_in: String, run: Vec<String>, do_not_run: Vec<String>, }
+    struct Commands {
+        tried_in: String,
+        run: Vec<String>,
+        do_not_run: Vec<String>,
+        /// What to put before some of them, and why.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        first: Option<String>,
+    }
 
     struct SkillToRead {
         /// `orchard` for Orchard's own words. Any other pack speaks for whoever wrote it.
