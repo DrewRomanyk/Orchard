@@ -1,6 +1,6 @@
 //! What hides from an agent's group. Linux only: there the guard takes in whatever detaches.
 
-use super::*;
+use super::{common::more_processes, *};
 
 /// Detaches twice, leaves the folder and clears its environment, all at once.
 fn hide(nap: &str) -> String {

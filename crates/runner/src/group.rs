@@ -105,12 +105,17 @@ impl Seen {
             return;
         };
         // Held first. If it is still the one that we mean after that, the signal can only reach it.
-        if let Ok(held) = pidfd_open(id, PidfdFlags::empty())
-            && read_stat(self.id, boot_of(&self.started)).is_ok_and(|(process, _)| {
-                process.is_some_and(|process| process.started == self.started)
-            })
-        {
-            let _ = pidfd_send_signal(held, signal);
+        let held = pidfd_open(id, PidfdFlags::empty());
+        let same = read_stat(self.id, boot_of(&self.started)).is_ok_and(|(process, _)| {
+            process.is_some_and(|process| process.started == self.started)
+        });
+        if same {
+            // An old system or the rules of a container can refuse to hold one. To end nothing then
+            // would be worse than the moment since the look.
+            let _ = held.map_or_else(
+                |_| rustix::process::kill_process(id, signal),
+                |held| pidfd_send_signal(held, signal),
+            );
         }
     }
 

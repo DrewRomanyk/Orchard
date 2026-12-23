@@ -314,22 +314,6 @@ fn an_agent_and_everything_below_it_has_limits() {
 /// For tests that count or fill the processes of this account.
 static COUNTED: Mutex<()> = Mutex::new(());
 
-/// A shell command that allows this many more processes than now.
-fn more_processes(more: usize) -> String {
-    let id = String::from_utf8(Command::new("id").arg("-u").output().unwrap().stdout).unwrap();
-    // Linux counts every thread.
-    let all = if cfg!(target_os = "linux") {
-        "-AL"
-    } else {
-        "-A"
-    };
-    let list = Command::new("/bin/ps").args([all, "-o", "ruid="]).output();
-    let list = String::from_utf8(list.unwrap().stdout).unwrap();
-    let running = list.lines().filter(|user| user.trim() == id.trim()).count();
-    let most = running + more;
-    format!("{{ ulimit -S -u {most} 2>/dev/null || ulimit -S -p {most}; }}")
-}
-
 /// A guard that already has the owner's own limits.
 fn limited_guard(limits: &str) -> GuardCommand {
     GuardCommand {
@@ -369,10 +353,8 @@ fn an_own_limit_is_never_loosened() {
 
 #[test]
 fn too_few_processes_for_an_agent_are_told_plainly() {
-    // Enough for the guard itself, and far too few for an agent.
     let _alone = COUNTED.lock();
-    let own = more_processes(150);
-    let (_, ended) = with_own_limits(&Stage::new(), &own);
+    let (_, ended) = with_own_limits(&Stage::new(), &few_processes());
     let ending = format!("{:?}", ended.ending);
     assert!(ending.contains("too few processes are left"), "{ending}");
 }
