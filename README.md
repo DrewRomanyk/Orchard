@@ -41,7 +41,7 @@ Open the link it prints. The link works once. A made-up project fills with work 
 4. **Write a task, approve its design and start the first phase.** Nothing starts before you tap, unless you allow a project's Lead to start by itself for a question.
 5. **Accept the result.** The branch `orchard/<task>-<phase>` is then in your repository. Nothing else there changes: not your files, your branches or your settings.
 
-A check runs in a fresh copy of the exact commit, without a network and without your files. Everything it needs has to be installed or [prepared](docs/first-tasks/README.md#prepare-the-downloads-once) before. Each check builds from nothing, so nothing that one leaves behind can reach the next.
+A check runs in a fresh copy of the exact commit, without a network and without your files. Everything it needs has to be installed or [prepared](docs/prepare-downloads.md) before. Each check builds from nothing, so nothing that one leaves behind can reach the next.
 
 ### What to expect from each account
 
