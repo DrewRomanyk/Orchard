@@ -68,9 +68,13 @@ impl Ask for Bridge {
     }
 }
 
+/// What the program wrote comes last and is named as that, so nobody takes it for Orchard's words.
 fn died(why: &str, log: &[u8]) -> NoAnswer {
     let log = plain(log, LOG);
-    NoAnswer::Died(format!("{why} {}", log.trim()).trim().into())
+    NoAnswer::Died(match log.trim() {
+        "" => why.into(),
+        log => format!("{why} It wrote: {log}"),
+    })
 }
 
 /// The program of one call, with everything it started in its group. Dropping it ends all of that.

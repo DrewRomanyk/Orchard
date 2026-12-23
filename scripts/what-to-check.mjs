@@ -27,7 +27,9 @@ const TABLE = [
   // The other crates have their own journeys, and the Host has the rest.
   [/^journeys\//, { killed: true, rust: ["orchard-store", "orchard-host"] }],
 
-  [/^scripts\/(check-contracts\.py(\.lock)?|(bundle|runner)_\w+\.py)$/, { contracts: true }],
+  [/^scripts\/(check-contracts\.py(\.lock)?|bundle_\w+\.py)$/, { contracts: true }],
+  // The runners' own tests use these too.
+  [/^scripts\/runner_\w+\.py$/, { contracts: true, runners: true }],
   [/^scripts\/pack-engineering\.py$/, { pack: true }],
   [/^scripts\/check-repo\.mjs$/, {}],
 

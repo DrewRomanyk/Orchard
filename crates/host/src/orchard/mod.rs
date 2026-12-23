@@ -25,7 +25,7 @@ mod trials;
 mod worker;
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     io,
     ops::Deref,
     path::PathBuf,
@@ -33,7 +33,7 @@ use std::{
     time::Duration,
 };
 
-use orchard_store::{AccountView, ProjectView, Store};
+use orchard_store::{AccountView, ProjectView, Store, Worker};
 use tokio::{
     sync::{Notify, watch},
     task::JoinHandle,
@@ -94,6 +94,8 @@ pub struct Parts {
     /// makes the change.
     owner_turn: tokio::sync::Mutex<()>,
     live: runs::Live,
+    /// Why a run could not be finished, as its log says already.
+    not_finished: Mutex<HashSet<(Worker, String)>>,
     checks: checks::Checks,
     trials: trials::Trials,
     heads: Mutex<HashMap<String, projects::Head>>,
@@ -204,6 +206,7 @@ impl Orchard {
             plugins: plugins::Plugins::default(),
             owner_turn: tokio::sync::Mutex::default(),
             live: runs::Live::default(),
+            not_finished: Mutex::default(),
             checks: checks::Checks::default(),
             trials: trials::Trials::default(),
             heads: Mutex::default(),
@@ -227,10 +230,17 @@ impl Orchard {
         let cursor = self.store.changes(SPACE, None).await?.cursor;
         self.spawn(|orchard| orchard.tell(cursor));
         self.spawn(Self::look_after);
-        self.spawn(|orchard| async move { orchard.ask_tools().await });
-        for project in self.store.projects(SPACE).await? {
+        let projects = self.store.projects(SPACE).await?;
+        for project in &projects {
             self.check(&project.id);
         }
+        self.spawn(|orchard| async move {
+            orchard.ask_tools().await;
+            // Questions that came while an earlier Host still ended its Lead.
+            for project in projects {
+                orchard.wake_lead(&project.id).await;
+            }
+        });
         Ok(())
     }
 

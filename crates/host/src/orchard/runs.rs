@@ -202,10 +202,7 @@ impl Orchard {
             }
         };
         if let Err(refusal) = self.settle(&worker, end, remains).await {
-            // The owner sees why no new worker can start here. Another try follows by itself.
-            let line = format!("Orchard could not finish this run yet. {}", refusal.message);
-            let line = [(LogKind::Problem, &*line)];
-            self.write_down(&worker, &line).await;
+            self.not_finished(&worker, &refusal).await;
         }
         self.live.remove(&worker);
         self.programs.forget(&worker);
@@ -408,6 +405,20 @@ impl Orchard {
             eprintln!("A log line of {} was lost: {error}", worker.phase);
         }
         self.changed();
+    }
+
+    /// The owner sees why no new worker can start here. Another try follows by itself, so each
+    /// reason is said once.
+    pub(super) async fn not_finished(&self, worker: &Worker, refusal: &Refusal) {
+        // Each run that ends then ends with this, and the next Host takes it up.
+        if self.is_closing() {
+            return;
+        }
+        let said = (worker.clone(), refusal.message.clone());
+        if lock(&self.not_finished).insert(said) {
+            let line = format!("Orchard could not finish this run yet. {}", refusal.message);
+            self.write_down(worker, &[(LogKind::Problem, &line)]).await;
+        }
     }
 
     /// What the end of a process says about the run.

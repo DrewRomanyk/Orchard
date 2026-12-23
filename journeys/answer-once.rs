@@ -2753,13 +2753,14 @@ async fn a_run_of_a_plugin_is_accounted_for_like_one_of_orchards_own() -> Result
     let lines = [(LogKind::Said, "One"), (LogKind::Ran, "Two")];
     assert!(one.log_from_plugin(&worker, None, "2", &lines).await?);
     assert!(!two.log_from_plugin(&worker, None, "2", &lines).await?);
-    let more = [(LogKind::Said, "Three")];
+    let more = [(LogKind::Problem, "Three")];
     assert!(!two.log_from_plugin(&worker, Some("2"), "2", &more).await?);
     assert!(two.log_from_plugin(&worker, Some("2"), "2", &[]).await?);
     assert!(two.log_from_plugin(&worker, Some("2"), "3", &more).await?);
     let log = one.log_after("home", build, 0, 9).await?;
     let texts: Vec<_> = log.iter().map(|line| &*line.text).collect();
-    assert_eq!(texts, ["One", "Two", "Three"]);
+    // What would look like Orchard's own words carries the plugin's name.
+    assert_eq!(texts, ["One", "Two", "The plugin t3 says: Three"]);
     run.after = Some("3".into());
     assert_eq!(loose().await?.unwrap().plugin, Some(run));
 

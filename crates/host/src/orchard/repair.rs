@@ -121,10 +121,13 @@ impl Orchard {
         let remains = run.plugin.map(Remains::Plugin).or(process);
         let remains = remains.filter(|_| !run.stopped);
         if let Err(refusal) = self.settle(&run.worker, end, remains).await {
-            let name = places::run_name(&run.worker);
-            eprintln!("The run {name} is not finished yet: {}", refusal.message);
+            self.not_finished(&run.worker, &refusal).await;
         }
         self.live.remove(&run.worker);
         self.changed();
+        // Before that, `begin` wakes every Lead.
+        if self.outside.get().is_some() {
+            self.after_run(&run.worker).await;
+        }
     }
 }

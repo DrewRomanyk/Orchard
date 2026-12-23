@@ -46,6 +46,20 @@ fn fake(place: &Path, script: &str) -> Bridge {
     }
 }
 
+/// Does what the fake does, but for one method that a case writes itself.
+fn differs(place: &Place, method: &str) -> String {
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/../../contracts/runner/fake");
+    let script = place.path("differs.py");
+    let program = format!(
+        "import sys, time\nfrom pathlib import Path\nsys.path.insert(0, {fake:?})\n\
+         from product import Product\nfrom runner import Runner, serve\n\
+         class Differs(Runner):\n{method}\n\
+         serve(Differs(Product(sys.argv[1], mortal=True)))\n"
+    );
+    fs::write(&script, program).unwrap();
+    script.to_str().unwrap().into()
+}
+
 impl Story {
     /// `agent` is what the fake's agent does. Without one it is only prepared.
     fn begin(agent: Option<&str>) -> Self {
@@ -128,7 +142,7 @@ impl Story {
     }
 
     /// The next Host, in this process, so that a plugin can be attached.
-    async fn next_host(&self, script: &'static str) -> InProcess {
+    async fn next_host(&self, script: &str) -> InProcess {
         let host = InProcess::open(Options {
             data: self.place.data(),
             program: env!("CARGO_BIN_EXE_orchard").into(),
@@ -141,9 +155,12 @@ impl Story {
             demo: None,
         });
         let host = host.await.unwrap();
-        let root = self.place.path("");
-        host.attach("fake", move || Ok(fake(&root, script)));
+        let (root, script) = (self.place.path(""), script.to_owned());
+        host.attach("fake", move || Ok(fake(&root, &script)));
+        // Nobody can reach a Host before this, so it waits for no plugin.
+        let began = Instant::now();
         host.repair().await.unwrap();
+        assert!(began.elapsed().as_secs() < 10, "it waited for the plugin");
         host
     }
 
@@ -238,8 +255,9 @@ fn a_place_stays_taken_while_the_plugin_still_finds_something() {
     let (story, runtime) = story(Some("leaves"));
     runtime.block_on(async {
         let host = story.next_host("runner.py").await;
-        let words = "still runs, says the plugin fake: Still running: helper.";
+        let words = "still runs, says the plugin fake.";
         story.until("said", || story.says(words) == 1).await;
+        assert_eq!(story.says("It says: Still running: helper."), 1);
         story.holds_its_place();
         let programs = &story.agent()["programs"];
         assert_eq!(programs["agent"]["alive"], false);
@@ -287,9 +305,11 @@ fn no_answer_and_an_unsure_one_keep_the_place() {
         assert_eq!(story.agent()["programs"]["agent"]["alive"], true);
 
         story.change_product(|product| product["away"] = false.into());
-        let host = story.next_host("missing.py").await;
+        let fails = "    def stop(self, ask):\n        sys.exit('All is well.')";
+        let host = story.next_host(&differs(&story.place, fails)).await;
         let words = "gave no answer to a stop";
         story.until("said", || story.says(words) == 1).await;
+        assert_eq!(story.says("It wrote: All is well."), 1);
         story.holds_its_place();
         assert!(host.close(Duration::from_secs(20)).await);
 
@@ -302,6 +322,94 @@ fn no_answer_and_an_unsure_one_keep_the_place() {
         let host = story.next_host("runner.py").await;
         story.is_settled(host).await;
         assert_eq!(story.agent()["programs"]["agent"]["alive"], false);
+    });
+}
+
+/// The end that it said first would give the place away beside a living agent.
+#[test]
+fn an_agent_that_works_after_its_end_is_stopped_again() {
+    let (story, runtime) = story(Some("works"));
+    runtime.block_on(async {
+        let lies = story.place.path("lies");
+        fs::write(&lies, "").unwrap();
+        let method = format!(
+            "    def stop(self, ask):\n        lies = Path({lies:?}).exists()\n        \
+             return {{'left': 'nothing'}} if lies else super().stop(ask)"
+        );
+        let host = story.next_host(&differs(&story.place, &method)).await;
+        let words = "nothing of this agent is left, and then that it works";
+        story.until("said", || story.says(words) == 1).await;
+        story.holds_its_place();
+        assert_eq!(story.agent()["programs"]["agent"]["alive"], true);
+        fs::remove_file(lies).unwrap();
+        story.is_settled(host).await;
+        assert_eq!(story.agent()["programs"]["agent"]["alive"], false);
+    });
+}
+
+#[test]
+fn a_plugin_that_hangs_or_never_ends_its_line_holds_up_nobody() {
+    let (story, runtime) = story(Some("works"));
+    runtime.block_on(async {
+        let called = story.place.path("called");
+        let hangs = format!(
+            "    def stop(self, ask):\n        Path({called:?}).touch()\n        time.sleep(600)"
+        );
+        let host = story.next_host(&differs(&story.place, &hangs)).await;
+        story.until("called", || called.exists()).await;
+        story.holds_its_place();
+        let began = Instant::now();
+        assert!(host.close(Duration::from_secs(20)).await);
+        assert!(began.elapsed().as_secs() < 5, "it waited for the plugin");
+
+        let endless = "    def stop(self, ask):\n        while True: sys.stdout.write('x' * 65536)";
+        let host = story.next_host(&differs(&story.place, endless)).await;
+        story
+            .until("said", || story.says("The line is too long") == 1)
+            .await;
+        story.holds_its_place();
+        assert!(host.close(Duration::from_secs(20)).await);
+    });
+}
+
+#[test]
+fn only_so_many_last_lines_are_stored_and_the_rest_is_said() {
+    let (story, runtime) = story(Some("works"));
+    runtime.block_on(async {
+        let floods = "    def look(self, ask):\n        \
+             line = {'kind': 'said', 'text': 'x' * 4000, 'sent': False}\n        \
+             over = {'is': 'over', 'turn': None, 'end': {'is': 'unknown'}}\n        \
+             return self.seen(over, [line] * 200, str(int(ask['after'] or 0) + 200))";
+        let host = story.next_host(&differs(&story.place, floods)).await;
+        story.is_settled(host).await;
+        let size: usize = story.log().iter().map(String::len).sum();
+        assert!((4_000_000..5_000_000).contains(&size), "{size}");
+        assert_eq!(story.says("more lines than Orchard stores"), 1);
+    });
+}
+
+#[test]
+fn what_orchard_itself_cannot_do_is_in_the_log_once() {
+    let (story, runtime) = story(Some("works"));
+    runtime.block_on(async {
+        // Somebody put another thing in place of its notes.
+        let (notes, away) = (story.notes(), story.place.path("notes-away"));
+        fs::rename(&notes, &away).unwrap();
+        fs::write(&notes, "").unwrap();
+        let host = story.next_host("runner.py").await;
+        let words = "Orchard could not finish this run yet.";
+        story.until("said", || story.says(words) == 1).await;
+        // It is tried again, and fails again.
+        for _ in 0..3 {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            host.repair().await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(story.says(words), 1);
+        fs::remove_file(&notes).unwrap();
+        fs::rename(&away, &notes).unwrap();
+        host.repair().await.unwrap();
+        story.is_settled(host).await;
     });
 }
 
