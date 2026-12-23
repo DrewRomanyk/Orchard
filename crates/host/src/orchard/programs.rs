@@ -9,7 +9,7 @@ use std::{
 };
 
 use orchard_runner::{
-    Adapter, Assignment, Outcome, Toolbox, Tried, Where, mise_trust, try_programs,
+    Adapter, Assignment, Outcome, Toolbox, Tried, Where, before_mise, try_programs,
 };
 use orchard_store::{ProjectView, Worker};
 
@@ -72,11 +72,13 @@ impl Orchard {
         assignment: &Assignment,
     ) -> Reply<()> {
         let (orchard, folder) = (self.clone(), assignment.folder.clone());
+        let scratch = assignment.scratch.clone();
         let tools = blocking(move || {
-            let trust = mise_trust(&folder);
+            let trust = before_mise(&folder, &scratch);
             (orchard.programs.of(&orchard.options.path, &folder), trust)
         });
         let (tools, trust) = tools.await?;
+        let first = trust.map(|set| first(&set));
         let question = Question {
             project: project.id.clone(),
             account: account.into(),
@@ -92,6 +94,14 @@ impl Orchard {
                 let (assignment, names) = (assignment.clone(), question.names.clone());
                 let tried = runner(move || try_programs(&*adapter, &assignment, &names)).await?;
                 let Some((place, tried)) = tried else {
+                    let untried = Commands {
+                        tried_in: "Nothing was tried, because this computer has no sandbox for it."
+                            .into(),
+                        run: vec![],
+                        do_not_run: vec![],
+                        first,
+                    };
+                    lock(&self.programs.told).insert(runs::key(worker), untried);
                     return Ok(());
                 };
                 let commands = Arc::new(in_words(place, &tried, &question.missing));
@@ -103,7 +113,7 @@ impl Orchard {
             }
         };
         let mut commands = (*commands).clone();
-        commands.first = trust.map(|(name, folder)| before_mise(&name, &folder));
+        commands.first = first;
         lock(&self.programs.told).insert(runs::key(worker), commands);
         Ok(())
     }
@@ -122,12 +132,12 @@ fn names(project: &ProjectView) -> Vec<String> {
     names
 }
 
-/// The worker sets it itself, for each command. Orchard could only give it to the whole agent tool,
+/// The worker sets them itself, for each command. Orchard could only give them to the whole tool,
 /// and outside the sandbox nothing may run what a worker wrote into these settings.
-fn before_mise(name: &str, folder: &str) -> String {
+fn first(set: &str) -> String {
     format!(
         "This project has settings for mise. mise does not trust your folder yet and asks a \
-         question that nobody can answer. Put `{name}='{folder}'` before each command that starts \
+         question that nobody can answer. Put `{set}` before each command that starts \
          mise, also if a script starts it."
     )
 }

@@ -269,7 +269,10 @@ fn mise_may_use_the_projects_settings_in_a_check_and_the_worker_is_told_how() {
     let first = text(&brief["commands"]["first"]);
     let run = format!("{}-1", text(&phase(&view, BUILD)["id"]));
     let folder = place.data().join("work").join(run);
-    let set = format!("`MISE_TRUSTED_CONFIG_PATHS='{}'`", folder.display());
+    let set = format!(
+        "`MISE_TRUSTED_CONFIG_PATHS='{}' MISE_STATE_DIR='",
+        folder.display()
+    );
     assert!(first.contains(&set), "{first}");
 }
 
