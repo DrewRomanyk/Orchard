@@ -1,0 +1,193 @@
+[
+  {
+    "flagByOwner": false,
+    "version": 0,
+    "waits": [],
+    "words": []
+  },
+  {
+    "doneAt": "2026-12-21T22:20:00Z",
+    "dropped": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "note": "Not worth it."
+    },
+    "flag": "quiet-hours",
+    "flagByOwner": true,
+    "says": "Build waits until “Alarms” is merged.",
+    "version": 2,
+    "waits": [
+      {
+        "byOwner": true,
+        "notInBase": false,
+        "on": "t-2",
+        "reads": "reached",
+        "step": "merging",
+        "until": "merged",
+        "why": "It uses the same clock."
+      },
+      {
+        "byOwner": true,
+        "notInBase": false,
+        "on": "t-2",
+        "reads": "not_yet",
+        "step": "merging",
+        "until": "merged",
+        "why": "It uses the same clock."
+      },
+      {
+        "byOwner": true,
+        "notInBase": false,
+        "on": "t-2",
+        "reads": "unknown",
+        "step": "merging",
+        "until": "merged",
+        "why": "It uses the same clock."
+      },
+      {
+        "byOwner": true,
+        "notInBase": false,
+        "on": "t-2",
+        "reads": "dropped",
+        "step": "merging",
+        "until": "merged",
+        "why": "It uses the same clock."
+      },
+      {
+        "byOwner": true,
+        "notInBase": false,
+        "on": "t-2",
+        "reads": "no_flag",
+        "step": "merging",
+        "until": "merged",
+        "why": "It uses the same clock."
+      },
+      {
+        "byOwner": true,
+        "notInBase": false,
+        "on": "t-2",
+        "reads": "not_yet",
+        "step": "merging",
+        "until": "design_approved",
+        "why": "It uses the same clock."
+      },
+      {
+        "byOwner": true,
+        "notInBase": false,
+        "on": "t-2",
+        "reads": "not_yet",
+        "step": "merging",
+        "until": "accepted",
+        "why": "It uses the same clock."
+      },
+      {
+        "byOwner": true,
+        "notInBase": false,
+        "on": "t-2",
+        "reads": "not_yet",
+        "step": "merging",
+        "until": "merged",
+        "why": "It uses the same clock."
+      },
+      {
+        "byOwner": true,
+        "notInBase": false,
+        "on": "t-2",
+        "reads": "not_yet",
+        "step": "merging",
+        "until": "flag_some",
+        "why": "It uses the same clock."
+      },
+      {
+        "byOwner": true,
+        "notInBase": false,
+        "on": "t-2",
+        "reads": "not_yet",
+        "step": "merging",
+        "until": "flag_everyone",
+        "why": "It uses the same clock."
+      },
+      {
+        "byOwner": true,
+        "notInBase": false,
+        "on": "t-2",
+        "reads": "not_yet",
+        "step": "merging",
+        "until": "done",
+        "why": "It uses the same clock."
+      },
+      {
+        "byOwner": true,
+        "notInBase": false,
+        "on": "t-2",
+        "phase": "Build",
+        "reads": "not_yet",
+        "says": "Build waits until “Alarms” is merged.",
+        "step": "designing",
+        "until": "merged",
+        "why": "It uses the same clock."
+      },
+      {
+        "byOwner": true,
+        "notInBase": false,
+        "on": "t-2",
+        "phase": "Build",
+        "reads": "not_yet",
+        "says": "Build waits until “Alarms” is merged.",
+        "step": "phase",
+        "until": "merged",
+        "why": "It uses the same clock."
+      },
+      {
+        "byOwner": true,
+        "notInBase": false,
+        "on": "t-2",
+        "phase": "Build",
+        "reads": "not_yet",
+        "says": "Build waits until “Alarms” is merged.",
+        "step": "merging",
+        "until": "merged",
+        "why": "It uses the same clock."
+      }
+    ],
+    "words": [
+      {
+        "at": "2026-12-21T22:20:00Z",
+        "by": "repository",
+        "fresh": true,
+        "number": 1766400000000,
+        "point": "merged",
+        "proof": "main at c2 has c1",
+        "reached": true,
+        "readAt": "2026-12-21T22:20:00Z",
+        "resultId": "r-1"
+      },
+      {
+        "at": "2026-12-21T22:20:00Z",
+        "by": "connector",
+        "flag": "quiet-hours",
+        "fresh": true,
+        "name": "Drew",
+        "number": 1766400000000,
+        "onFor": "10%",
+        "point": "flag_some",
+        "proof": "main at c2 has c1",
+        "reached": true,
+        "readAt": "2026-12-21T22:20:00Z",
+        "resultId": "r-1"
+      },
+      {
+        "at": "2026-12-21T22:20:00Z",
+        "by": "owner",
+        "fresh": true,
+        "name": "Drew",
+        "number": 1766400000000,
+        "point": "merged",
+        "proof": "main at c2 has c1",
+        "reached": true,
+        "readAt": "2026-12-21T22:20:00Z",
+        "resultId": "r-1"
+      }
+    ]
+  }
+]

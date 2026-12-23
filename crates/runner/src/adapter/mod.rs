@@ -217,6 +217,17 @@ pub enum Reset {
     Said(String),
 }
 
+impl Reset {
+    /// It is a limit also if the number is no time between 1970 and the year 9999, such as
+    /// milliseconds.
+    fn at(seconds: i64) -> Self {
+        match seconds {
+            1..=253_402_300_799 => Self::At(seconds),
+            _ => Self::Said("at a time that Orchard cannot read".into()),
+        }
+    }
+}
+
 /// Turns one tool's output into log lines and an ending. Lines arrive without their line break.
 pub trait Reader: Send {
     fn line(&mut self, stream: Stream, line: &[u8]) -> Vec<LogLine>;

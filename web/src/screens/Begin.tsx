@@ -49,6 +49,22 @@ export function Waiting({ phase, title }: { phase: Phase; title: string }) {
   );
 }
 
+/** What the plan says beside the design. The owner approves it with the design. */
+export function Plan({ task }: { task: Task }) {
+  const { flag, waits } = task.plan;
+  return (flag !== undefined || waits.length > 0) && (
+    <section className="waiting">
+      <h4>What the plan says</h4>
+      <ul className="plain">
+        {flag !== undefined && <li>It ships behind the flag <code><Inert text={flag} /></code>.</li>}
+        {waits.map((w, i) => (
+          <li key={i}>{w.says === undefined ? "One thing that it waited for is there." : <Inert text={w.says} />}{w.why && <> <Quote text={w.why} /></>}</li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /** Start the first worker of a phase, or continue with the next one. */
 export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const { task, accounts } = view;
@@ -58,6 +74,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const shown = useShown(accounts && {
     design: approved(task),
     base: phase.baseCommit,
+    plan: task.plan.version,
     worker: last && { generation: last.generation, ending: last.ending, endedAt: last.endedAt, detail: last.detail },
     save: phase.save && { number: phase.save.number, commit: phase.save.commit, note: phase.save.note },
     aside: last?.setAside,
@@ -69,6 +86,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   }, {
     design: designChanged,
     base: (was, now) => (was && now ? `the commit it starts at, from ${short(was)} to ${short(now)}` : "the commit it starts at"),
+    plan: "what this task waits for",
     worker: "the last worker",
     save: (was, now) => (was && now ? `the newest save, from save ${was.number} to save ${now.number}` : "what is saved"),
     aside: "the edits that were set aside",
@@ -149,10 +167,11 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           {!seen && <p className="hint">Open its log and go to the end first.</p>}
         </div>
       )}
+      <Plan task={task} />
       <Act look="go" change={change} shown={shown} off={off} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === chosen);
         if (!was.design || !was.base || !on) return;
-        const start = { accountId: on.id, publication: was.design.number, generation: was.worker?.generation ?? 0, baseCommit: was.base, earlier: was.earlier.map((r) => r.id), waiting: was.waiting.map((m) => m.id) };
+        const start = { accountId: on.id, publication: was.design.number, plan: was.plan, generation: was.worker?.generation ?? 0, baseCommit: was.base, earlier: was.earlier.map((r) => r.id), waiting: was.waiting.map((m) => m.id) };
         const then = { say: `${phase.name} is working on ${on.name}`, shows: paths.read.task(task.id), focus: `phase-${phase.id}` };
         if (!was.worker) return void change.send<Task, Start>(paths.phase(phase.id) + "/start", start, then);
         void change.send<Task, Continue>(paths.phase(phase.id) + "/continue", {

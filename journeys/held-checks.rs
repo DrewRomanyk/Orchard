@@ -153,7 +153,8 @@ fn a_check_leaves_nothing_to_the_next_one() {
     }
 }
 
-/// The Host and both halves of the leash end by force, so only the next Host can clean up.
+/// The Host and both halves of the leash end by force. On a Mac only the next Host can clean up.
+/// On Linux the kernel ends the check with its leash.
 #[test]
 fn a_restarted_host_ends_an_old_check_before_a_new_one_starts() {
     let name = unique("survivor");
@@ -174,7 +175,11 @@ fn a_restarted_host_ends_an_old_check_before_a_new_one_starts() {
     kill(&format!("-{leash}"));
     host.signal("-KILL");
     host.died();
-    assert_eq!(escaped(&name), old, "it was not away");
+    if cfg!(target_os = "linux") {
+        wait_for("it ends with its leash", || escaped(&name).is_empty());
+    } else {
+        assert_eq!(escaped(&name), old, "it was not away");
+    }
 
     let host = Orchard::start(&story.place);
     assert!(!escaped(&name).contains(&old[0]), "it outlived the restart");
@@ -230,4 +235,66 @@ fn a_check_nobody_could_look_after_has_no_result() {
     assert_ne!(host.refused(&path, &body).0, 200);
     let accepted = host.accept(&story.task, BUILD, true);
     assert_eq!(phase(&accepted, BUILD)["status"], "done");
+}
+
+/// One that hangs does not hold up the others for longer than the owner wants.
+#[test]
+fn the_owner_stops_one_check_and_the_others_go_on() {
+    let checks = json!([
+        { "name": "Hangs", "command": ["sh", "-c", "echo Waiting for the door; touch printed; sleep 600"] },
+        { "name": "Quick", "command": ["true"] },
+    ]);
+    let story = Checked::new(&checks);
+    let host = story.host();
+    host.until_status(&story.task, BUILD, "result");
+    let printed = |folder: &PathBuf| folder.join("copy/printed").exists();
+    wait_for("it hangs", || story.attempts().iter().any(printed));
+    // What it printed needs a moment to get here.
+    sleep(Duration::from_secs(1));
+    let task = host.get(&format!("/api/tasks/{}", story.task));
+    let implement = phase(&task, BUILD);
+    let (hangs, quick) = (&implement["checks"][0], &implement["checks"][1]);
+    assert_eq!(
+        (&hangs["state"], &quick["state"]),
+        (&"running".into(), &"waiting".into())
+    );
+    let since = hangs["startedAt"].as_str().unwrap();
+    assert!(since > implement["save"]["at"].as_str().unwrap(), "{since}");
+    assert_eq!(quick.get("startedAt"), None);
+
+    let path = format!(
+        "/api/phases/{}/checks/stop",
+        implement["id"].as_str().unwrap()
+    );
+    let tap = |check: &Value| {
+        json!({
+            "requestId": new_id(), "commit": check["commit"], "name": check["name"],
+            "attempt": check["attempt"],
+        })
+    };
+    let (status, why) = host.refused(&path, &tap(quick));
+    assert_eq!(status, 409, "it waits: {why}");
+    let stop = tap(hangs);
+    host.tap(&path, &stop);
+    host.tap(&path, &stop);
+    let task = host.until_checked(&story.task, BUILD);
+    let checks = &phase(&task, BUILD)["checks"];
+    assert_eq!(checks[0]["state"], "cancelled");
+    assert_eq!(checks[0].get("startedAt"), None);
+    assert_eq!(
+        checks[0]["output"],
+        "You stopped it.\nThe end of what it printed until then:\nWaiting for the door\n"
+    );
+    assert_eq!(checks[1]["state"], "pass", "the others go on");
+    assert_eq!(story.attempts(), Vec::<PathBuf>::new());
+    // It ended already, so the same tap once more changes nothing.
+    host.tap(&path, &stop);
+
+    // It is no pass: only the owner can accept without it.
+    let (path, accept) = decide(&task, BUILD, "accept");
+    let (status, why) = host.refused(&path, &accept);
+    assert!(
+        status == 422 && why.contains("Not every check has passed"),
+        "{why}"
+    );
 }

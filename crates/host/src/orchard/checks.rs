@@ -13,11 +13,12 @@ use std::{
 };
 
 use orchard_packs::{Extension, Item, Job, Observation, Request, Why};
-use orchard_runner::{Attempt, CheckRoom, Commit, GuardCommand, Unsandboxed};
-use orchard_store::{CheckOn, CheckState, NextCheck, ProjectView};
+use orchard_runner::{Attempt, CheckRoom, Commit, GuardCommand, Sandbox};
+use orchard_store::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 use tokio::time::sleep;
 
 use super::{Orchard, Reply, SPACE, blocking, fault, lock};
+use crate::types::StopCheck;
 
 /// How often to look whether a running check still matters.
 const LOOK: Duration = Duration::from_millis(500);
@@ -25,26 +26,80 @@ const LOOK: Duration = Duration::from_millis(500);
 /// How long a check that Orchard could not hold any more gets to stop.
 const GRACE: Duration = Duration::from_secs(5);
 
-/// Said in place of a result, whatever the check printed.
+/// Said in place of a result, whatever the check printed. What the rest can still reach follows.
 const NOBODY_KNOWS: &str = "This check has no result. Something it started may still be running, \
-    and Orchard could not find out. It cannot reach your work, your files or another check: its \
-    own folders are removed and it has no network. If your computer stays busy, restart it.";
+    and Orchard could not find out. It cannot reach your work, your files or another check, \
+    because its own folders are removed.";
+const NO_NETWORK: &str = "It has no network. If your computer stays busy, restart it.";
+const HAS_LOOPBACK: &str = "But this check may use this computer's own network, so it can still \
+    reach programs that listen there, and others may reach it. Restart your computer to end it.";
 
-/// The projects whose checks run now. True means that something was added meanwhile.
+const BY_OWNER: &str = "You stopped it.";
+
+/// Said by a check that nobody needs any more.
+const REPLACED: &str = "Stopped, because there is a newer save or a newer try.";
+
+/// Follows the reason why a check was ended early.
+const PRINTED: &str = "The end of what it printed until then:";
+
 #[derive(Default)]
-pub struct Checks(Mutex<HashMap<String, bool>>);
+pub struct Checks {
+    /// The projects whose checks run now. True means that something was added meanwhile.
+    busy: Mutex<HashMap<String, bool>>,
+    /// The one check that runs in each project. A check of an earlier Host starts over, so
+    /// nothing has to outlive this one.
+    now: Mutex<HashMap<String, Now>>,
+}
+
+/// A check that runs.
+#[derive(Clone)]
+pub struct Now {
+    pub commit: String,
+    pub name: String,
+    pub attempt: i64,
+    pub since: String,
+    stop: Arc<AtomicBool>,
+    by_owner: bool,
+}
+
+impl Now {
+    pub fn is(&self, commit: &str, name: &str, attempt: i64) -> bool {
+        (&*self.commit, &*self.name, self.attempt) == (commit, name, attempt)
+    }
+}
 
 /// What came of one try.
-enum Outcome {
+pub enum Outcome {
     Ended(CheckState, String),
+    /// Ended early on request, with the last it printed.
+    Stopped(String),
     /// Orchard closes, so the next start runs it again.
     LeftOver,
+}
+
+impl Outcome {
+    /// What to say about it. `None` if the next start runs it again. Once the owner stopped it, it
+    /// is no pass and no failure, also if it ended by itself at that moment.
+    pub fn told(self, by_owner: bool, otherwise: &str) -> Option<(CheckState, String)> {
+        let stopped =
+            |why: &str, printed: &str| Some((CheckState::Cancelled, ended_early(why, "", printed)));
+        match self {
+            Self::LeftOver if !by_owner => None,
+            Self::LeftOver => stopped(BY_OWNER, ""),
+            Self::Stopped(printed) if by_owner => stopped(BY_OWNER, &printed),
+            Self::Stopped(printed) => stopped(otherwise, &printed),
+            Self::Ended(state, output) if by_owner && state != CheckState::Unknown => {
+                stopped(BY_OWNER, &output)
+            }
+            Self::Ended(state, output) => Some((state, output)),
+        }
+    }
 }
 
 impl Orchard {
     /// Runs whatever waits in this project. Returns at once.
     pub(super) fn check(&self, project: &str) {
-        let mut running = lock(&self.checks.0);
+        let mut running = lock(&self.checks.busy);
         if let Some(again) = running.get_mut(project) {
             *again = true;
             return;
@@ -67,7 +122,7 @@ impl Orchard {
             if ran.unwrap_or(false) {
                 continue;
             }
-            let mut running = lock(&self.checks.0);
+            let mut running = lock(&self.checks.busy);
             if !self.is_closing() && running.get(&project) == Some(&true) {
                 running.insert(project.clone(), false);
                 continue;
@@ -92,27 +147,34 @@ impl Orchard {
         let Some(attempt) = self.store.start_check(on).await? else {
             return Ok(true);
         };
+        let Some(check) = self.store.command_of(on, attempt).await? else {
+            // Replaced already, so this changes nothing. Otherwise it must not wait for ever.
+            let why = "Orchard does not know the command of this check.";
+            let unknown = CheckState::Unknown;
+            self.store.end_check(on, attempt, unknown, why).await?;
+            return Ok(true);
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let now = Now {
+            commit: next.commit.clone(),
+            name: next.name.clone(),
+            attempt,
+            since: self.store.now().await?,
+            stop: stop.clone(),
+            by_owner: false,
+        };
+        lock(&self.checks.now).insert(project.id.clone(), now);
         self.changed();
         fault::point("check started");
-        let stop = Arc::new(AtomicBool::new(false));
-        let outcome = {
-            let running = self.run_check(&project, &next, stop.clone());
-            tokio::pin!(running);
-            loop {
-                tokio::select! {
-                    outcome = &mut running => break outcome,
-                    () = sleep(LOOK) => {
-                        let wanted = self.store.check_is_wanted(on, attempt).await?;
-                        if !wanted || self.is_closing() {
-                            stop.store(true, Ordering::SeqCst);
-                        }
-                    }
-                }
-            }
-        };
+        let outcome = self.run_while_wanted(on, attempt, check, &stop).await;
+        // From here on it is too late to stop it.
+        let now = lock(&self.checks.now).remove(&project.id);
+        let by_owner = now.is_some_and(|now| now.by_owner);
         let (state, output) = match outcome {
-            Ok(Outcome::Ended(state, output)) => (state, output),
-            Ok(Outcome::LeftOver) => return Ok(false),
+            Ok(outcome) => match outcome?.told(by_owner, REPLACED) {
+                Some(told) => told,
+                None => return Ok(false),
+            },
             Err(refusal) => (CheckState::Unknown, refusal.message),
         };
         fault::point("check ended");
@@ -121,46 +183,94 @@ impl Orchard {
         Ok(true)
     }
 
-    async fn run_check(
+    /// The outer error says that the check could not run, the inner one that nobody could look
+    /// whether it is still wanted.
+    async fn run_while_wanted(
         &self,
-        project: &ProjectView,
-        next: &NextCheck,
+        on: CheckOn<'_>,
+        attempt: i64,
+        check: ProjectCheck,
+        stop: &Arc<AtomicBool>,
+    ) -> Reply<Reply<Outcome>> {
+        let running = self.run_check(on.project, on.commit, check, stop.clone());
+        tokio::pin!(running);
+        loop {
+            tokio::select! {
+                outcome = &mut running => return outcome.map(Ok),
+                () = sleep(LOOK) => {
+                    let wanted = match self.store.check_is_wanted(on, attempt).await {
+                        Ok(wanted) => wanted,
+                        Err(error) => return Ok(Err(error.into())),
+                    };
+                    if !wanted || self.is_closing() {
+                        stop.store(true, Ordering::SeqCst);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The check that runs in this project now.
+    pub(super) fn running_check(&self, project: &str) -> Option<Now> {
+        lock(&self.checks.now).get(project).cloned()
+    }
+
+    /// The owner stops this one. The project's other checks go on. False if it does not run, or
+    /// ends right now.
+    pub(super) fn stop_running(&self, project: &str, stop: &StopCheck) -> bool {
+        let mut now = lock(&self.checks.now);
+        let one = now.get_mut(project);
+        let Some(one) = one.filter(|one| one.is(&stop.commit, &stop.name, stop.attempt)) else {
+            return false;
+        };
+        one.by_owner = true;
+        one.stop.store(true, Ordering::SeqCst);
+        true
+    }
+
+    /// Runs it on this commit until `stop` ends it.
+    pub(super) async fn run_check(
+        &self,
+        project: &str,
+        commit: &str,
+        check: ProjectCheck,
         stop: Arc<AtomicBool>,
     ) -> Reply<Outcome> {
-        let command = project.checks.iter().find(|(name, _)| *name == next.name);
-        let command = command.map(|(_, command)| command.clone());
-        let command = command.ok_or_else(|| super::nothing_here("check"))?;
-        let copy = self.copy_of(&project.id).await?;
-        let commit = Commit::parse(&next.commit)?;
+        let copy = self.copy_of(project).await?;
+        let at = Commit::parse(commit)?;
         let checks = self.places.checks();
-        let prepared = self.places.prepared(&project.id);
+        let prepared = self.places.prepared(project);
         let program = self.options.program.clone();
         let extension = self.options.run_checks.clone();
         let (private, orchard) = (self.places.private(), self.clone());
         let request = Request {
-            revision: next.commit.clone(),
+            revision: commit.into(),
             items: vec![Item {
-                name: next.name.clone(),
-                input: serde_json::json!({ "command": command }),
+                name: check.name,
+                input: serde_json::json!({ "command": check.command }),
             }],
         };
         let flag = stop.clone();
+        let loopback = check.loopback;
         let ran = blocking(move || {
+            // Before anything is made for a check that cannot run.
+            let sandbox = Sandbox::try_out(&private)?;
+            let notice = sandbox.notice;
             let extension = Extension::load(&extension)
                 .map_err(|why| std::io::Error::other(why.to_string()))?;
             // Never the folders of another check, also not of an earlier try of this one.
             let attempt = Attempt::make(&checks)?;
             let run = || {
-                copy.copy(&commit, &attempt.copy())?;
+                copy.copy(&at, &attempt.copy())?;
                 let mut tools = orchard.programs.of(&orchard.options.path, &attempt.copy());
                 tools.readable.push(extension.folder().canonicalize()?);
                 let room = CheckRoom {
                     copy: attempt.copy(),
                     scratch: attempt.scratch(),
                     output: attempt.output(),
-                    private,
+                    sandbox,
                     readable: tools.readable,
-                    loopback: false,
+                    loopback,
                     path: tools.path,
                     env: tools.env,
                 };
@@ -171,29 +281,58 @@ impl Orchard {
             };
             let ran = run();
             let gone = end(attempt)?;
-            Ok::<_, orchard_runner::Error>((ran?, gone))
+            Ok::<_, orchard_runner::Error>((ran?, gone, notice))
         });
-        let (ran, gone) = ran.await??;
+        let ((ran, printed), gone, notice) = ran.await??;
+        let told = |said: String| match notice {
+            Some(notice) => format!("{said}\n\n{notice}"),
+            None => said,
+        };
         if !gone && !self.is_closing() {
             let log = match &ran {
                 Ok(seen) => &seen.log,
                 Err(problem) => &problem.log,
             };
-            let said = format!("{NOBODY_KNOWS}\n{log}");
-            return Ok(Outcome::Ended(CheckState::Unknown, said));
+            let reach = match loopback {
+                true => HAS_LOOPBACK,
+                false => NO_NETWORK,
+            };
+            let said = format!("{NOBODY_KNOWS} {reach}\n{log}");
+            return Ok(Outcome::Ended(CheckState::Unknown, told(said)));
         }
-        Ok(match ran {
+        let outcome = match ran {
             Ok(seen) => outcome(&seen),
             Err(problem) if problem.why == Why::Stopped && self.is_closing() => Outcome::LeftOver,
-            Err(problem) if problem.why == Why::Stopped => Outcome::Ended(
-                CheckState::Cancelled,
-                "Stopped, because there is a newer save or a newer try.".into(),
-            ),
-            Err(problem) => Outcome::Ended(
-                CheckState::Unknown,
-                format!("{}\n{}", problem.why, problem.log),
-            ),
+            Err(problem) if problem.why == Why::Stopped => Outcome::Stopped(printed),
+            Err(problem) => {
+                let printed = match problem.why {
+                    Why::TimeLimit(_) => &*printed,
+                    _ => "",
+                };
+                let said = ended_early(&problem.why.to_string(), &problem.log, printed);
+                Outcome::Ended(CheckState::Unknown, said)
+            }
+        };
+        Ok(match outcome {
+            Outcome::Ended(state, said) => Outcome::Ended(state, told(said)),
+            left => left,
         })
+    }
+
+    /// For the owner, when Orchard starts: what keeps checks apart here, or why none can run.
+    pub async fn about_checks(&self) -> String {
+        let private = self.places.private();
+        let tried = blocking(move || Sandbox::try_out(&private)).await;
+        match tried {
+            Ok(Ok(Sandbox {
+                program, notice, ..
+            })) => {
+                let with = format!("Checks run in a sandbox made by {}", program.display());
+                notice.map_or(with.clone(), |notice| format!("{with}\n{notice}"))
+            }
+            Ok(Err(why)) => why.to_string(),
+            Err(refusal) => refusal.message,
+        }
     }
 }
 
@@ -206,7 +345,31 @@ pub fn end(attempt: Attempt) -> orchard_runner::Result<bool> {
     Ok(stopped.is_ok_and(|stopped| stopped.confirmed))
 }
 
-type Ran = Result<Observation, orchard_packs::Problem>;
+/// Says why there is no result, with what is known about it. The store keeps only the end of a
+/// long text, so this makes sure that the reason is not what gets lost.
+fn ended_early(why: &str, log: &str, printed: &str) -> String {
+    let last = |text: &str, bytes: usize| {
+        let from = text.ceil_char_boundary(text.len().saturating_sub(bytes));
+        text[from..].to_owned()
+    };
+    let room = OUTPUT_BYTES - 1024;
+    let (log_room, printed_room) = match printed.trim().is_empty() {
+        true => (room, 0),
+        false => (room / 4, room / 4 * 3),
+    };
+    let mut said = why.to_owned();
+    if !log.trim().is_empty() {
+        said = format!("{said}\n{}", last(log, log_room));
+    }
+    if printed_room > 0 {
+        let printed = last(printed, printed_room);
+        said = format!("{}\n{PRINTED}\n{printed}", said.trim_end());
+    }
+    said
+}
+
+/// How it ended, and the last that a check told while it ran.
+type Ran = (Result<Observation, orchard_packs::Problem>, String);
 
 fn in_room(
     room: &CheckRoom,
@@ -222,7 +385,7 @@ fn in_room(
         program,
         args: vec!["leash".into()],
     };
-    let held = room.leashed(attempt, &leash, env, &[], Unsandboxed::Refuse)?;
+    let held = room.leashed(attempt, &leash, env, &[])?;
     let mut wrapper: Vec<OsString> = vec![held.program.into()];
     wrapper.extend(held.args.into_iter().map(Into::into));
     let job = Job {
@@ -232,7 +395,13 @@ fn in_room(
         env: &held.env,
         stop,
     };
-    Ok(extension.run(&job, &mut |_| {}))
+    let mut printed = String::new();
+    let ran = extension.run(&job, &mut |told| {
+        if let Some(output) = &told.output {
+            printed.clone_from(output);
+        }
+    });
+    Ok((ran, printed))
 }
 
 fn outcome(seen: &Observation) -> Outcome {
@@ -247,4 +416,49 @@ fn outcome(seen: &Observation) -> Outcome {
         _ => CheckState::Unknown,
     };
     Outcome::Ended(state, report.output.clone().unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_check_that_the_owner_stopped_is_never_a_pass() {
+        let ended = |state| Outcome::Ended(state, "ok".into());
+        for state in [CheckState::Pass, CheckState::Fail, CheckState::Skipped] {
+            let (told, output) = ended(state).told(true, REPLACED).unwrap();
+            assert_eq!(told, CheckState::Cancelled);
+            assert!(output.starts_with(BY_OWNER) && output.ends_with("ok"));
+            assert_eq!(ended(state).told(false, REPLACED).unwrap().0, state);
+        }
+        // That something may still run is more important than who ended it.
+        let unknown = ended(CheckState::Unknown).told(true, REPLACED).unwrap();
+        assert_eq!(unknown, (CheckState::Unknown, "ok".into()));
+        // The next start would run it again, although the owner stopped it.
+        let closing = Outcome::LeftOver.told(true, REPLACED).unwrap();
+        assert_eq!(closing, (CheckState::Cancelled, BY_OWNER.into()));
+        assert_eq!(Outcome::LeftOver.told(false, REPLACED), None);
+        let replaced = Outcome::Stopped(String::new()).told(false, REPLACED);
+        assert_eq!(replaced.unwrap().1, REPLACED);
+    }
+
+    #[test]
+    fn the_reason_stays_however_much_there_is_to_say() {
+        let limit = "It ran longer than 1800 seconds.";
+        assert_eq!(ended_early(limit, "", " \n"), limit);
+        assert_eq!(
+            ended_early(limit, "a log\n", ""),
+            format!("{limit}\na log\n")
+        );
+        assert_eq!(
+            ended_early(limit, "a log\n", "waits\n"),
+            format!("{limit}\na log\n{PRINTED}\nwaits\n")
+        );
+        let long = "\u{1f600}".repeat(OUTPUT_BYTES) + "the end";
+        for (log, printed) in [("", &*long), (&*long, ""), (&*long, &*long)] {
+            let said = ended_early(limit, log, printed);
+            assert!(said.len() <= OUTPUT_BYTES, "{}", said.len());
+            assert!(said.starts_with(limit) && said.ends_with("the end"));
+        }
+    }
 }

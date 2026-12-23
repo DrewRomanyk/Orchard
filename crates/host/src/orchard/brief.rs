@@ -6,7 +6,7 @@ use std::path::Path;
 use orchard_packs::{Pack, Skill, Snapshot, Workflow, load_packs};
 use orchard_store::{AccountView, PhaseSummary, PhaseView, ResultView, TaskView, Worker};
 
-use super::{Orchard, Reply, SPACE, nothing_here, show};
+use super::{Orchard, Reply, SPACE, blocking, nothing_here, show};
 use crate::{
     desk::{ApprovedDesign, Brief, BriefTask, Checked, Claim, EarlierResult, MadeBy, SkillToRead},
     secret::hash,
@@ -15,6 +15,9 @@ use crate::{
 
 /// The pack skill about Orchard's tools. Every worker gets it.
 pub const FOR_WORKERS: &str = "work-on-orchard";
+
+/// The name of the pack that speaks for Orchard.
+const OWN_PACK: &str = "orchard";
 
 const LEAD_PURPOSE: &str = "Workers' questions reach you before the owner. Settle a routine one \
     from what is already decided, and pass every other one up in a form that is easy to answer.";
@@ -88,8 +91,9 @@ fn cases(lines: &[&str]) -> Vec<String> {
     cases
 }
 
-fn to_read(skill: &Skill) -> SkillToRead {
+fn to_read(skill: &Skill, pack: &str) -> SkillToRead {
     SkillToRead {
+        pack: pack.into(),
         name: skill.name.clone(),
         description: skill.description.clone(),
         text: skill.text.clone(),
@@ -256,29 +260,23 @@ fn own_pack(folder: &Path) -> Reply<Pack> {
 
 impl Orchard {
     /// Read again every time, so an edited pack counts for the next task. One that is broken is
-    /// left out, and the terminal says why.
-    pub(super) fn packs(&self) -> Vec<Pack> {
-        let folders = self.options.packs.iter().flat_map(|place| {
-            if place.join("pack.json").is_file() {
-                return vec![place.clone()];
-            }
-            let inside = std::fs::read_dir(place).into_iter().flatten().flatten();
-            let mut inside: Vec<_> = inside
-                .map(|entry| entry.path())
-                .filter(|folder| folder.join("pack.json").is_file())
-                .collect();
-            inside.sort();
-            inside
-        });
-        let loaded = load_packs(&folders.collect::<Vec<_>>());
-        for refused in loaded.refused {
-            eprintln!("A pack was left out. {refused}");
-        }
-        loaded.ready
+    /// left out, and Settings says why.
+    fn packs(&self) -> Vec<Pack> {
+        let (alone, bundles) = self.attached();
+        let bundled = bundles.ready.into_iter().flat_map(|bundle| bundle.packs);
+        alone.ready.into_iter().chain(bundled).collect()
     }
 
-    pub(super) fn own_pack(&self) -> Reply<Pack> {
-        own_pack(&self.options.own_pack)
+    pub(super) async fn own_pack(&self) -> Reply<Pack> {
+        let folder = self.options.own_pack.clone();
+        blocking(move || own_pack(&folder)).await?
+    }
+
+    /// Orchard's own pack, and all that a task can use.
+    pub(super) async fn all_packs(&self) -> Reply<(Pack, Vec<Pack>)> {
+        let own = self.own_pack().await?;
+        let orchard = self.clone();
+        Ok((own, blocking(move || orchard.packs()).await?))
     }
 
     pub(super) async fn task_view(&self, task: &str) -> Reply<TaskView> {
@@ -318,7 +316,8 @@ impl Orchard {
             at: save.at,
         });
         let Some(task) = &standing.task else {
-            let skill = self.own_pack()?.lead_skill().map(to_read);
+            let own = self.own_pack().await?;
+            let skill = own.lead_skill().map(|skill| to_read(skill, OWN_PACK));
             let files = self.places.readable(worker);
             return Ok(Brief {
                 project: project.name,
@@ -342,9 +341,13 @@ impl Orchard {
         let phase = &view.phases[position];
         let snapshot = snapshot(&view)?;
         let accounts = self.store.accounts(SPACE).await?;
-        let skills = (snapshot.skills.iter())
-            .filter(|skill| skill.name == FOR_WORKERS || phase.skills.contains(&skill.name))
-            .map(to_read);
+        // Orchard's own words come first. `kept` made sure that this name is Orchard's.
+        let is_own = |skill: &&Skill| skill.name == FOR_WORKERS;
+        let own = snapshot.skills.iter().filter(is_own);
+        let others = snapshot.skills.iter().filter(|skill| !is_own(skill));
+        let others = others.filter(|skill| phase.skills.contains(&skill.name));
+        let skills = (own.map(|skill| to_read(skill, OWN_PACK)))
+            .chain(others.map(|skill| to_read(skill, &snapshot.pack)));
         Ok(Brief {
             project: project.name,
             task: Some(BriefTask {
@@ -390,7 +393,7 @@ mod tests {
     #[test]
     fn orchards_own_pack_has_the_skill_for_workers() {
         let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs/orchard");
-        assert!(own_pack(&real).is_ok());
+        assert_eq!(own_pack(&real).unwrap().name, OWN_PACK);
         let place = tempfile::tempdir().unwrap();
         let skill = place.path().join("skills/another");
         std::fs::create_dir_all(&skill).unwrap();

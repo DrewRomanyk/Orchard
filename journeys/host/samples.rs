@@ -126,6 +126,7 @@ pub fn phase() -> Phase {
         status: PhaseStatus::Ready,
         base_moved: false,
         needs_review: false,
+        went_ahead: false,
         history: vec![],
         checks: vec![],
         evidence: vec![],
@@ -205,6 +206,7 @@ pub fn checks() -> Vec<Check> {
         state,
         commit: s("c1"),
         attempt: 2,
+        started_at: (state == CheckState::Running).then(|| s("2026-07-14T09:00:00Z")),
         output: (state != CheckState::Waiting).then(|| s("ok")),
     })
 }
@@ -260,6 +262,165 @@ pub fn summary() -> TaskSummary {
             name: s("Build"),
             status,
         }),
+        stage: TaskStage::Open,
+        waits: vec![WaitLine {
+            on: s("t-2"),
+            says: s("Build waits until “Alarms” is merged."),
+        }],
+        waited_for_by: vec![s("t-3")],
+        initiative_id: None,
+    }
+}
+
+/// One for each stage, each in an initiative.
+pub fn summaries() -> Vec<TaskSummary> {
+    all(TaskStage::ALL, |stage| TaskSummary {
+        stage,
+        initiative_id: Some(s("i-1")),
+        ..summary()
+    })
+}
+
+pub fn wait(reads: PointRead) -> Wait {
+    Wait {
+        on: s("t-2"),
+        step: StepKind::Merging,
+        until: Point::Merged,
+        reads,
+        why: s("It uses the same clock."),
+        by_owner: true,
+        not_in_base: false,
+        phase: None,
+        says: None,
+    }
+}
+
+pub fn waits() -> Vec<Wait> {
+    let mut waits = all(PointRead::ALL, wait);
+    waits.extend(all(Point::ALL, |until| Wait {
+        until,
+        ..wait(PointRead::NotYet)
+    }));
+    waits.extend(all(StepKind::ALL, |step| Wait {
+        step,
+        phase: Some(s("Build")),
+        says: Some(s("Build waits until “Alarms” is merged.")),
+        ..wait(PointRead::NotYet)
+    }));
+    waits
+}
+
+pub fn words() -> Vec<Word> {
+    all(SaidBy::ALL, |by| {
+        let connector = by == SaidBy::Connector;
+        Word {
+            number: 1_766_400_000_000,
+            by,
+            point: if connector {
+                Point::FlagSome
+            } else {
+                Point::Merged
+            },
+            reached: true,
+            result_id: s("r-1"),
+            at: s(AT),
+            read_at: s(AT),
+            fresh: true,
+            proof: s("main at c2 has c1"),
+            name: (by != SaidBy::Repository).then(|| s("Drew")),
+            flag: connector.then(|| s("quiet-hours")),
+            on_for: connector.then(|| s("10%")),
+        }
+    })
+}
+
+pub fn plan() -> TaskPlan {
+    TaskPlan {
+        version: 0,
+        flag_by_owner: false,
+        waits: vec![],
+        words: vec![],
+        flag: None,
+        says: None,
+        done_at: None,
+        dropped: None,
+    }
+}
+
+pub fn full_plan() -> TaskPlan {
+    TaskPlan {
+        version: 2,
+        flag_by_owner: true,
+        waits: waits(),
+        words: words(),
+        flag: Some(s("quiet-hours")),
+        says: Some(s("Build waits until “Alarms” is merged.")),
+        done_at: Some(s(AT)),
+        dropped: Some(dropped(Some(s("Not worth it.")))),
+    }
+}
+
+pub fn dropped(note: Option<String>) -> DroppedTask {
+    DroppedTask {
+        at: s(AT),
+        by: s("Drew"),
+        note,
+    }
+}
+
+pub fn initiative_line(state: InitiativeState) -> InitiativeSummary {
+    let confirmed = matches!(
+        state,
+        InitiativeState::Completing | InitiativeState::Completed
+    );
+    InitiativeSummary {
+        id: s("i-1"),
+        project_id: s("pr-1"),
+        name: s("Quiet nights"),
+        goal: s("Nobody is woken."),
+        reached_when: s("A week without an alert at night."),
+        version: 1,
+        state,
+        tasks: vec![s("t-1")],
+        running: vec![RunningWorker {
+            phase_id: s("p-1"),
+            generation: 2,
+        }],
+        wanted_by: confirmed.then(|| s("2027-01-30")),
+        confirmed_at: confirmed.then(|| s(AT)),
+        confirmed_by: confirmed.then(|| s("Drew")),
+    }
+}
+
+pub fn an_initiative() -> InitiativeSummary {
+    initiative_line(InitiativeState::Asks)
+}
+
+pub fn initiative() -> Initiative {
+    let warned = |says: &str| WarnedTask {
+        task_id: s("t-1"),
+        state: s("[3]"),
+        says: s(says),
+    };
+    Initiative {
+        summary: initiative_line(InitiativeState::UnderWay),
+        warning: CompletionWarning {
+            results: vec![s("r-1")],
+            open: vec![warned(
+                "“Quiet hours” is cancelled. Its work so far is kept.",
+            )],
+            unchecked: vec![warned("“Alarms” was done when Orchard last looked.")],
+            waited_for_by: vec![s("t-3")],
+        },
+    }
+}
+
+pub fn news() -> NewsLine {
+    NewsLine {
+        n: 4,
+        at: s(AT),
+        text: s("“Alarms” is merged. That frees Build of “Quiet hours”."),
+        tasks: vec![s("t-2"), s("t-1")],
     }
 }
 
@@ -270,6 +431,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         design,
         phase_details,
         requests,
+        plan: plan(),
     }
 }
 
@@ -283,9 +445,39 @@ pub fn project(lead: Option<Lead>) -> Project {
         checks: vec![CheckCommand {
             name: s("test"),
             command: vec![s("cargo"), s("test")],
+            loopback: None,
         }],
         open_tasks: 1,
+        older_checks: lead.as_ref().map(|_| vec![older_checks()]),
         lead,
+    }
+}
+
+pub fn older_checks() -> OlderChecks {
+    OlderChecks {
+        task_id: s("t-1"),
+        title: s("Quiet hours"),
+        checks: vec![with_loopback()],
+    }
+}
+
+pub fn with_loopback() -> CheckCommand {
+    CheckCommand {
+        name: s("test"),
+        command: vec![s("npm"), s("test")],
+        loopback: Some(true),
+    }
+}
+
+pub fn trial(state: CheckState) -> Trial {
+    let ended = state != CheckState::Running;
+    Trial {
+        id: s("1"),
+        check: with_loopback(),
+        base: s("main"),
+        state,
+        commit: ended.then(|| s("c1")),
+        output: ended.then(|| s("Done.")),
     }
 }
 
@@ -347,13 +539,49 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         pays: s("Your plan"),
         budget,
         starts,
-        why: (!available).then(|| s("It is signed out.")),
+        why: (!available).then(|| s("Usage limit reached until 09:30.")),
+        limit: (!available).then(|| UsageLimit {
+            until: s("2026-12-27T09:30:00Z"),
+            guessed: false,
+        }),
         kept: available.then(kept_answer),
+    }
+}
+
+pub fn bundle() -> Bundle {
+    Bundle {
+        folder: s("/Users/drew/example-tools"),
+        packs: vec![s("example-tools-incidents")],
+        later: vec![BundlePart {
+            part: PartKind::Connector,
+            name: s("incident-desk"),
+            description: s("Reads incidents from the incident desk."),
+        }],
+        name: s("example-tools"),
+        version: s("1.0.0"),
+        description: s("A fictional bundle."),
+    }
+}
+
+pub fn refused(what: FolderKind) -> Refused {
+    Refused {
+        what,
+        folder: s("/Users/drew/unfinished"),
+        why: s("bundle.json is missing. Give the folder that holds it."),
+    }
+}
+
+pub fn bundles() -> Bundles {
+    Bundles {
+        refused: all(FolderKind::ALL, refused),
+        attached: vec![bundle()],
     }
 }
 
 pub fn pack() -> Pack {
     Pack {
+        from: PackFrom::Orchard,
+        folder: s("/Users/drew/orchard/packs/engineering"),
         name: s("engineering"),
         version: s("0.1.0"),
         description: s("Skills"),
@@ -379,11 +607,21 @@ pub fn pack() -> Pack {
     }
 }
 
+pub fn skill_text() -> SkillText {
+    SkillText {
+        text: s("# Review"),
+    }
+}
+
 pub fn all<T: Copy, U>(words: &[T], make: impl Fn(T) -> U) -> Vec<U> {
     words.iter().map(|word| make(*word)).collect()
 }
 
 /// One example of every body, with all of its fields.
+fn new_wait() -> Value {
+    json!({"on": "t2", "step": "phase", "phase": "Build", "until": "merged", "why": "w"})
+}
+
 pub fn bodies() -> BTreeMap<&'static str, Value> {
     BTreeMap::from([
         ("AskTool", json!({"requestId": "1"})),
@@ -395,6 +633,21 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "NewProject",
             json!({"requestId": "1", "name": "n", "repo": "/r", "git": "/r/.git", "base": "main",
             "checks": [{"name": "test", "command": ["true"]}]}),
+        ),
+        (
+            "ChangeProject",
+            json!({"requestId": "1", "name": "n", "base": "next",
+            "checks": [{"name": "test", "command": ["true"], "loopback": true}],
+            "was": {"name": "m", "base": "main", "checks": []}}),
+        ),
+        (
+            "RenewChecks",
+            json!({"requestId": "1", "checks": [{"name": "test", "command": ["true"]}], "was": []}),
+        ),
+        (
+            "TryCheck",
+            json!({"requestId": "1", "check": {"name": "test", "command": ["true"]}, "base": "main",
+            "newest": "1"}),
         ),
         (
             "SetLead",
@@ -412,27 +665,70 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "Approval",
-            json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "closes": [{"id": "q", "version": 2}],
+            json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"]}),
+        ),
+        ("SeenInitiative", json!({"id": "i", "version": 2})),
+        ("SeenTask", json!({"taskId": "t", "state": "[3]"})),
+        (
+            "NewInitiative",
+            json!({"requestId": "1", "name": "n", "goal": "g", "reachedWhen": "r",
+            "wantedBy": "2027-01-30"}),
+        ),
+        (
+            "ChangeInitiative",
+            json!({"requestId": "1", "version": 1, "name": "n", "goal": "g", "reachedWhen": "r",
+            "wantedBy": "2027-01-30"}),
+        ),
+        (
+            "Complete",
+            json!({"requestId": "1", "version": 1, "results": ["r"],
+            "open": [{"taskId": "t", "state": "[3]"}],
+            "unchecked": [{"taskId": "t2", "state": "7"}], "waitedForBy": ["t3"]}),
+        ),
+        ("OpenInitiative", json!({"requestId": "1", "version": 2})),
+        (
+            "MoveTask",
+            json!({"requestId": "1", "was": "i1", "initiativeId": "i2"}),
+        ),
+        (
+            "SetPlan",
+            json!({"requestId": "1", "version": 0, "flag": "quiet-hours", "waits": [new_wait()]}),
+        ),
+        ("NewWait", new_wait()),
+        (
+            "SayPoint",
+            json!({"requestId": "1", "resultId": "r", "flag": "quiet-hours", "newest": 7,
+            "point": "merged", "reached": true, "note": "n"}),
+        ),
+        (
+            "DropTask",
+            json!({"requestId": "1", "publication": 1, "resultId": "r",
+            "stops": [{"phaseId": "p", "generation": 3}], "waitedForBy": ["t3"], "note": "n"}),
+        ),
+        (
+            "TakeUpTask",
+            json!({"requestId": "1", "publication": 1, "resultId": "r",
+            "opens": {"id": "i", "version": 2}}),
         ),
         ("SeenRequest", json!({"id": "q", "version": 2})),
         ("SeenWorker", json!({"phaseId": "p", "generation": 3})),
         ("SeenSave", json!({"phaseId": "p", "number": 3})),
         (
             "Start",
-            json!({"requestId": "1", "accountId": "a", "publication": 1, "generation": 0,
+            json!({"requestId": "1", "accountId": "a", "publication": 1, "plan": 1, "generation": 0,
             "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"]}),
         ),
         (
             "Continue",
-            json!({"requestId": "1", "accountId": "a", "publication": 1,
+            json!({"requestId": "1", "accountId": "a", "publication": 1, "plan": 1,
             "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "reviewed": true, "save": 1, "setAside": "refs/x"}),
         ),
         (
             "Reopen",
             json!({"requestId": "1", "resultId": "r", "publication": 1, "undoes": ["r2"],
             "closes": [{"id": "q", "version": 2}], "saves": [{"phaseId": "p", "number": 3}],
-            "note": "n"}),
+            "opens": {"id": "i", "version": 2}, "note": "n"}),
         ),
         (
             "ResultDecision",
@@ -456,6 +752,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "RunChecks",
             json!({"requestId": "1", "commit": "c", "checks": [{"name": "test", "state": "fail", "attempt": 2}]}),
+        ),
+        (
+            "StopCheck",
+            json!({"requestId": "1", "commit": "c", "name": "test", "attempt": 2}),
         ),
         (
             "SeenCheck",

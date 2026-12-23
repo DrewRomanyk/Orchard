@@ -161,12 +161,27 @@ impl Orchard {
         reading.entry(project.into()).or_default().clone()
     }
 
-    async fn read_head_now(&self, project: &ProjectView) -> Reply<String> {
+    /// The newest commit of any branch of the owner's repository.
+    pub(super) async fn newest_of(&self, project: &ProjectView, branch: String) -> Reply<String> {
+        let reading = self.reading(&project.id);
+        let _reading = reading.lock().await;
+        self.read_branch(project, branch).await
+    }
+
+    async fn read_branch(&self, project: &ProjectView, branch: String) -> Reply<String> {
         let copy = self.copy_of(&project.id).await?;
         let (repo, git) = (PathBuf::from(&project.repo), PathBuf::from(&project.git));
-        let base = project.base.clone();
-        let read = runner(move || copy.fetch_base(connected(&repo, &git)?, &base)).await;
-        let commit = read.map(|commit| commit.as_str().to_owned());
+        let read = runner(move || copy.fetch_base(connected(&repo, &git)?, &branch)).await;
+        read.map(|commit| commit.as_str().to_owned())
+    }
+
+    /// Nobody believes what was known about the base branch any more.
+    pub(super) fn forget_head(&self, project: &str) {
+        lock(&self.heads).remove(project);
+    }
+
+    async fn read_head_now(&self, project: &ProjectView) -> Reply<String> {
+        let commit = self.read_branch(project, project.base.clone()).await;
         let head = Head {
             read: Instant::now(),
             commit: commit.as_ref().ok().cloned(),
@@ -267,7 +282,10 @@ impl Orchard {
         let Ok(owed) = self.store.owed(SPACE).await else {
             return;
         };
-        for owed in owed.into_iter().filter(|owed| owed.project == project) {
+        for owed in owed
+            .into_iter()
+            .filter(|owed| owed.project == project && !owed.rests)
+        {
             self.give_result(&owed.result).await;
         }
     }
@@ -417,6 +435,7 @@ mod tests {
         let check = |name: &str, command: &[&str]| CheckCommand {
             name: name.into(),
             command: command.iter().map(|word| (*word).into()).collect(),
+            loopback: None,
         };
         let test = check("test", &["true"]);
         let try_new = |name: &str, repo: &str, checks: &[CheckCommand]| {

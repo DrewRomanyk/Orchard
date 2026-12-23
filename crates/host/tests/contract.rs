@@ -52,13 +52,41 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
             .collect(),
     );
     add("Lead", all(LeadStatus::ALL, |status| json(&lead(status))));
-    add("CheckCommand", vec![json(&project(None).checks[0])]);
-    add("TaskSummary", vec![json(&summary())]);
-    let full = task(full_design(), vec![phase(), full_phase()], vec![request()]);
+    add(
+        "CheckCommand",
+        vec![json(&project(None).checks[0]), json(&with_loopback())],
+    );
+    add("OlderChecks", vec![json(&older_checks())]);
+    add("Trial", all(CheckState::ALL, |state| json(&trial(state))));
+    let mut lines = vec![summary()];
+    lines.extend(summaries());
+    add("TaskSummary", lines.iter().map(json).collect());
+    let full = Task {
+        summary: summaries().remove(0),
+        plan: full_plan(),
+        ..task(full_design(), vec![phase(), full_phase()], vec![request()])
+    };
     add(
         "Task",
         vec![json(&task(design(), vec![], vec![])), json(&full)],
     );
+    add("TaskPlan", vec![json(&plan()), json(&full_plan())]);
+    add("Wait", waits().iter().map(json).collect());
+    add("Word", words().iter().map(json).collect());
+    add(
+        "DroppedTask",
+        vec![json(&dropped(None)), json(&dropped(Some(s("No."))))],
+    );
+    add(
+        "InitiativeSummary",
+        all(InitiativeState::ALL, |state| json(&initiative_line(state))),
+    );
+    let confirmed = Initiative {
+        summary: initiative_line(InitiativeState::Completed),
+        ..initiative()
+    };
+    add("Initiative", vec![json(&initiative()), json(&confirmed)]);
+    add("NewsLine", vec![json(&news())]);
     add("Design", vec![json(&design()), json(&full_design())]);
     add("Publication", vec![json(&full_design().publication)]);
     add("DesignRevision", vec![json(&revision())]);
@@ -99,7 +127,13 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         inbox_item(Section::NeedsYou, kind, true)
     }));
     add("InboxItem", items.iter().map(json).collect());
-    add("Inbox", vec![json(&Inbox { items })]);
+    add(
+        "Inbox",
+        vec![json(&Inbox {
+            items,
+            initiatives: 1,
+        })],
+    );
     let mut accounts = all(AccountKind::ALL, |k| {
         account(k, Budget::Left, Starts::Ask, true)
     });
@@ -109,8 +143,24 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     }));
     add("Account", accounts.iter().map(json).collect());
     add("KeptAnswer", vec![json(&kept_answer())]);
-    add("Pack", vec![json(&pack())]);
+    add(
+        "Pack",
+        all(PackFrom::ALL, |from| json(&Pack { from, ..pack() })),
+    );
     add("Workflow", vec![json(&pack().workflows[0])]);
+    add("SkillText", vec![json(&skill_text())]);
+    add("Bundles", vec![json(&bundles())]);
+    add("Refused", bundles().refused.iter().map(json).collect());
+    add("Bundle", vec![json(&bundle())]);
+    add(
+        "BundlePart",
+        all(PartKind::ALL, |part| {
+            json(&BundlePart {
+                part,
+                ..bundle().later[0].clone()
+            })
+        }),
+    );
     add("Feedback", vec![json(&feedback()), json(&lead_feedback())]);
     add("LogLine", all(LogKind::ALL, |kind| json(&log_line(kind))));
     add(
@@ -185,6 +235,7 @@ fn interfaces() -> BTreeMap<String, Fields> {
 /// Types without samples of their own. They occur inside the others, or are a body of one field.
 const PARTS: &[&str] = &[
     "Answered",
+    "CompletionWarning",
     "Corrected",
     "Decided",
     "HelpOption",
@@ -192,12 +243,18 @@ const PARTS: &[&str] = &[
     "Original",
     "PhaseLine",
     "RevisionLine",
+    "RunningWorker",
     "SetAside",
+    "SettingsShown",
     "Skill",
     "WorkflowPhase",
     "SignIn",
     "Stop",
+    "StopTrial",
     "Take",
+    "UsageLimit",
+    "WaitLine",
+    "WarnedTask",
 ];
 
 fn keys(value: &Value) -> BTreeSet<String> {
@@ -253,6 +310,9 @@ fn the_host_reads_what_the_client_sends() {
         assert_eq!(&keys(&body), all, "{name}");
         match name {
             "NewProject" => reads::<NewProject>(name, &body, required),
+            "ChangeProject" => reads::<ChangeProject>(name, &body, required),
+            "RenewChecks" => reads::<RenewChecks>(name, &body, required),
+            "TryCheck" => reads::<TryCheck>(name, &body, required),
             "SetLead" => reads::<SetLead>(name, &body, required),
             "NewTask" => reads::<NewTask>(name, &body, required),
             "NewRevision" => reads::<NewRevision>(name, &body, required),
@@ -268,10 +328,23 @@ fn the_host_reads_what_the_client_sends() {
             "Note" => reads::<Note>(name, &body, required),
             "AddBranch" => reads::<AddBranch>(name, &body, required),
             "RunChecks" => reads::<RunChecks>(name, &body, required),
+            "StopCheck" => reads::<StopCheck>(name, &body, required),
             "SeenCheck" => reads::<SeenCheck>(name, &body, required),
             "AskLead" => reads::<AskLead>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),
             "AskTool" => reads::<AskTool>(name, &body, required),
+            "SeenInitiative" => reads::<SeenInitiative>(name, &body, required),
+            "SeenTask" => reads::<SeenTask>(name, &body, required),
+            "NewInitiative" => reads::<NewInitiative>(name, &body, required),
+            "ChangeInitiative" => reads::<ChangeInitiative>(name, &body, required),
+            "Complete" => reads::<Complete>(name, &body, required),
+            "OpenInitiative" => reads::<OpenInitiative>(name, &body, required),
+            "MoveTask" => reads::<MoveTask>(name, &body, required),
+            "SetPlan" => reads::<SetPlan>(name, &body, required),
+            "NewWait" => reads::<NewWait>(name, &body, required),
+            "SayPoint" => reads::<SayPoint>(name, &body, required),
+            "DropTask" => reads::<DropTask>(name, &body, required),
+            "TakeUpTask" => reads::<TakeUpTask>(name, &body, required),
             other => panic!("{other} is not read"),
         }
     }

@@ -105,6 +105,8 @@ pub struct Owed {
     pub chosen: Option<String>,
     /// Why the last try failed. Empty if there was none.
     pub problem: String,
+    /// Its task is dropped, so it waits.
+    pub rests: bool,
 }
 
 /// What came of adding an accepted commit to the owner's repository.
@@ -508,14 +510,15 @@ impl Store {
             .collect()
     }
 
-    /// The oldest check of a project that waits, on a commit that is some phase's current save.
-    /// One that was running when the Host died waits again. Checks on older commits are cancelled.
+    /// The oldest check of a project that waits, on a commit that is some phase's current save. One
+    /// of a dropped task goes on waiting. One that was running when the Host died waits again.
+    /// Checks on older commits, and those that count for no task any more, are cancelled.
     pub async fn next_check(&self, space: &str, project: &str) -> Result<Option<NextCheck>> {
         let mut tx = self.write().await?;
         sqlx::query(
             "UPDATE checks SET state='cancelled', output='' WHERE space=?1 AND project=?2
-            AND state IN ('waiting','running') AND files NOT IN (SELECT files FROM phase_facts
-                WHERE space=?1 AND project=?2 AND task IS NOT NULL AND files IS NOT NULL)",
+            AND state IN ('waiting','running') AND (files,name) NOT IN
+                (SELECT files,name FROM check_states WHERE space=?1 AND project=?2 AND counts)",
         )
         .bind(space)
         .bind(project)
@@ -525,7 +528,9 @@ impl Store {
             "SELECT f.phase, c.files, c.name FROM checks c
             JOIN phase_facts f ON f.space=c.space AND f.project=c.project AND f.files=c.files
             WHERE c.space=? AND c.project=? AND c.state IN ('waiting','running')
-            AND f.task IS NOT NULL ORDER BY c.rowid, f.position LIMIT 1",
+            AND f.task IS NOT NULL AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=f.space
+                AND d.task=f.task AND d.taken_up IS NULL)
+            ORDER BY c.rowid, f.position LIMIT 1",
         )
         .bind(space)
         .bind(project)
@@ -540,13 +545,12 @@ impl Store {
     }
 
     /// Whether this attempt still says something: nobody asked for a newer one, and the commit
-    /// is still some phase's current save.
+    /// is still the current save of some phase that needs this check.
     pub async fn check_is_wanted(&self, check: crate::CheckOn<'_>, attempt: i64) -> Result<bool> {
         sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM checks c JOIN phase_facts f
-            ON f.space=c.space AND f.project=c.project AND f.files=c.files AND f.task IS NOT NULL
+            "SELECT EXISTS (SELECT 1 FROM checks c JOIN check_states s USING(space,project,files,name)
             WHERE c.space=? AND c.project=? AND c.files=? AND c.name=? AND c.attempt=?
-            AND c.state='running')",
+            AND c.state='running' AND s.counts)",
         )
         .bind(check.space)
         .bind(check.project)
@@ -571,10 +575,12 @@ impl Store {
             Option<String>,
             Option<String>,
             String,
+            bool,
         );
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT p.project, p.task, r.phase, r.generation, r.id, r.files, l.files, l.branch,
-            g.branch, coalesce(g.problem,'')
+            g.branch, coalesce(g.problem,''), EXISTS (SELECT 1 FROM drops d
+                WHERE d.space=p.space AND d.task=p.task AND d.taken_up IS NULL)
             FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
             LEFT JOIN last_given l ON l.space=r.space AND l.phase=r.phase
             LEFT JOIN given g ON g.space=r.space AND g.result=r.id
@@ -598,6 +604,7 @@ impl Store {
                     branch,
                     chosen,
                     problem,
+                    rests,
                 )| {
                     Owed {
                         project,
@@ -610,6 +617,7 @@ impl Store {
                         branch,
                         chosen,
                         problem,
+                        rests,
                     }
                 },
             )

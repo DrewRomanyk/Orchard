@@ -109,7 +109,8 @@
         "commit": "e2b77a10cd34",
         "note": "Five stops, each with a restart",
         "at": "2026-12-21T22:10:00.000Z"
-      }
+      },
+      "wentAhead": false
     },
     {
       "id": "t-replay-review",
@@ -126,7 +127,8 @@
       "evidence": [],
       "earlier": [],
       "waiting": [],
-      "blockedBy": "Build has to be accepted first."
+      "blockedBy": "Build has to be accepted first.",
+      "wentAhead": false
     }
   ],
   "requests": [
@@ -163,5 +165,14 @@
       "recommendation": "Yes, stop there too.",
       "safeDefault": "The phase waits. Nothing is lost."
     }
-  ]
+  ],
+  "stage": "open",
+  "waits": [],
+  "waitedForBy": [],
+  "plan": {
+    "version": 0,
+    "flagByOwner": false,
+    "waits": [],
+    "words": []
+  }
 }

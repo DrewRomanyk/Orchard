@@ -20,7 +20,7 @@ pub enum Tapped<T> {
     Refused(Refusal),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
     /// This request ID already made a different change.
     Conflict,
@@ -38,6 +38,11 @@ pub enum Refusal {
     /// Stop the later phase first.
     LaterPhaseRunning,
     NoLead,
+    /// The owner dropped the task. It has to be taken up again first.
+    Dropped,
+    /// The initiative is complete or being completed. It has to be opened again first.
+    /// This is its name.
+    InitiativeComplete(String),
 }
 
 impl<T> From<Refusal> for Tapped<T> {
@@ -46,10 +51,60 @@ impl<T> From<Refusal> for Tapped<T> {
     }
 }
 
-/// What an earlier tap with the same request ID means for this one.
+/// What an earlier tap with the same request ID means for this one, or why the task that it touches
+/// does not take it.
 pub(crate) enum Earlier {
     Same(String),
     Other,
+    Refused(Refusal),
+}
+
+/// The task that a change touches, by the ID that the change has. Every tap names it, and so does
+/// everything that a Lead writes. So one guard keeps a dropped task as it is until it is taken up.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Touches<'a> {
+    /// None, or nothing of its work: what was said about points outside, stopping a worker, and
+    /// taking it up again.
+    NoWork,
+    Task(&'a str),
+    Phase(&'a str),
+    Result(&'a str),
+    Request(&'a str),
+    /// What was accepted, also of a complete initiative: its branch, and taking it back.
+    Accepted(&'a str),
+}
+
+impl Touches<'_> {
+    /// Why nobody can change the task now. `None` also if there is no such task.
+    pub async fn refused(self, tx: &mut SqliteConnection, space: &str) -> Result<Option<Refusal>> {
+        let (task, id) = match self {
+            Self::NoWork => return Ok(None),
+            Self::Task(id) => ("?2", id),
+            Self::Phase(id) => ("(SELECT task FROM phases WHERE space=?1 AND id=?2)", id),
+            Self::Request(id) => ("(SELECT task FROM requests WHERE space=?1 AND id=?2)", id),
+            Self::Result(id) | Self::Accepted(id) => (
+                "(SELECT p.task FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
+                    WHERE r.space=?1 AND r.id=?2)",
+                id,
+            ),
+        };
+        let (dropped, complete): (bool, Option<String>) = sqlx::query_as(&format!(
+            "SELECT EXISTS (SELECT 1 FROM drops WHERE space=?1 AND task={task}
+                AND taken_up IS NULL),
+            (SELECT i.name FROM members m JOIN initiatives i
+                ON i.space=m.space AND i.id=m.initiative
+                WHERE m.space=?1 AND m.task={task} AND i.confirmed IS NOT NULL)"
+        ))
+        .bind(space)
+        .bind(id)
+        .fetch_one(tx)
+        .await?;
+        Ok(match self {
+            _ if dropped => Some(Refusal::Dropped),
+            Self::Accepted(_) => None,
+            _ => complete.map(Refusal::InitiativeComplete),
+        })
+    }
 }
 
 impl<T> From<Earlier> for Tapped<T> {
@@ -57,17 +112,20 @@ impl<T> From<Earlier> for Tapped<T> {
         match earlier {
             Earlier::Same(about) => Self::Repeat(about),
             Earlier::Other => Self::Refused(Refusal::Conflict),
+            Earlier::Refused(why) => Self::Refused(why),
         }
     }
 }
 
 impl Tap<'_> {
     /// Look for this tap before checking anything else, because its own change makes the
-    /// expected values stale. `what` is the operation with everything the client sent.
+    /// expected values stale. `what` is the operation with everything the client sent. A new tap
+    /// is refused here if the task that it touches takes none.
     pub(crate) async fn earlier(
         &self,
         tx: &mut SqliteConnection,
         what: &str,
+        touches: Touches<'_>,
     ) -> Result<Option<Earlier>> {
         let found: Option<(bool, String)> = sqlx::query_as(
             "SELECT owner=? AND what=?, about FROM commands WHERE space=? AND request=?",
@@ -76,15 +134,13 @@ impl Tap<'_> {
         .bind(what)
         .bind(self.space)
         .bind(self.request)
-        .fetch_optional(tx)
+        .fetch_optional(&mut *tx)
         .await?;
-        Ok(found.map(|(same, about)| {
-            if same {
-                Earlier::Same(about)
-            } else {
-                Earlier::Other
-            }
-        }))
+        Ok(match found {
+            Some((true, about)) => Some(Earlier::Same(about)),
+            Some((false, _)) => Some(Earlier::Other),
+            None => (touches.refused(tx, self.space).await?).map(Earlier::Refused),
+        })
     }
 
     /// Save the tap with the change it made. The caller commits both.

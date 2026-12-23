@@ -1,12 +1,14 @@
 """Runners that each break one rule, to show that a case notices: `broken.py NAME FOLDER`."""
+import atexit
 import json
+import os
 import sys
 import time
 from contextlib import nullcontext
 from pathlib import Path
 
 from product import Product
-from runner import Runner, Unfit, serve
+from runner import CAN, Runner, Unfit, serve
 
 
 class Accepts(Runner):
@@ -210,6 +212,27 @@ class Shows_the_token(Runner):
         return super().prepare(ask)
 
 
+class Shows_its_sign_in(Runner):
+    def describe(self, ask):
+        told = super().describe(ask)
+        if self.is_signed_in():
+            told["accounts"][0]["about"] = f"Signed in as {(self.data / 'sign-in').read_text()}."
+        return told
+
+
+class Prints_its_sign_in(Runner):
+    """Orchard shows the end of its standard error to the owner."""
+    def reply(self, ask):
+        if self.is_signed_in():
+            print("Signed in with", (self.data / "sign-in").read_text(), file=sys.stderr)
+        return super().reply(ask)
+
+
+class Starts_without_a_sign_in(Runner):
+    def is_signed_in(self):
+        return True
+
+
 class Shares_the_tools(Runner):
     def start(self, session, demands):
         super().start(session, demands)
@@ -219,6 +242,68 @@ class Shares_the_tools(Runner):
 class Hangs(Runner):
     def look(self, ask):
         time.sleep(60)
+
+
+class Over_but_open(Runner):
+    def shut(self, ask, notes):
+        return notes
+
+
+class Takes_its_notes_for_the_product(Runner):
+    """From the third review: what it is about to do counts as done."""
+    def shut(self, ask, notes):
+        notes = {**notes, "closed": True, "shut": True}
+        self.note(ask, notes)
+        self.product.close(notes["session"])
+        return notes
+
+
+class Never_says_that_it_goes_on(Runner):
+    def describe(self, ask):
+        told = super().describe(ask)
+        told["accounts"][0]["can"] = {**CAN, "goesOn": "no"}
+        return told
+
+
+class Goes_on_in_silence(Runner):
+    def seen(self, state, lines=(), *args, **more):
+        return super().seen(state, [one for one in lines if "kind" not in one], *args, **more)
+
+
+class Helps_it_go_on(Runner):
+    """Its product goes on by itself, and so there are two."""
+    def picture(self, ask, notes, agent):
+        if any("kind" in line for line in agent["lines"]):
+            self.start(self.product.open(), notes["demands"])
+        return super().picture(ask, notes, agent)
+
+
+class Thinks_it_was_stopped(Runner):
+    def stop(self, ask):
+        return {"left": "nothing"} if self.notes(ask)["closed"] else super().stop(ask)
+
+
+class Keeps_its_notes_in_its_head(Runner):
+    def note(self, ask, notes):
+        self.kept = notes
+
+    def notes(self, ask):
+        try:
+            return self.kept
+        except AttributeError:
+            raise Unfit("It never heard of this run.") from None
+
+
+class Says_more_than_its_answer(Runner):
+    def reply(self, ask):
+        print("There is an update.")
+        return super().reply(ask)
+
+
+class Fails_after_its_answer(Runner):
+    def reply(self, ask):
+        atexit.register(os._exit, 1)
+        return super().reply(ask)
 
 
 class Says_all_the_right_words(Runner):

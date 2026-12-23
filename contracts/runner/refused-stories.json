@@ -1,7 +1,7 @@
 [
   {"why": "an account that goes elsewhere under the same ID", "older": "refused", "steps": [
     {"call": "describe"},
-    {"call": "describe", "answer": {"accounts": [{"id": "codex-1", "name": "Codex", "version": "0.179.0", "pays": "api_key", "reach": "own_logins", "about": "The owner's own MCP servers are there. Codex sends what it reads to OpenAI. This runner cannot tell what a tool sent out.", "ready": {"is": "yes"}, "can": {"ownTools": "yes", "cleanSetup": "no", "ownerSetup": "yes", "sandbox": "unknown", "model": "yes", "effort": "yes", "seesSent": "no", "confirmStop": "yes"}, "calls": ["hint", "decide", "answer"]}]}}
+    {"call": "describe", "answer": {"accounts": [{"id": "codex-1", "name": "Codex", "version": "0.179.0", "pays": "api_key", "reach": "own_logins", "about": "The owner's own MCP servers are there. Codex sends what it reads to OpenAI. This runner cannot tell what a tool sent out.", "ready": {"is": "yes"}, "can": {"ownTools": "yes", "cleanSetup": "no", "ownerSetup": "yes", "sandbox": "unknown", "model": "yes", "effort": "yes", "seesSent": "no", "confirmStop": "yes", "goesOn": "no"}, "calls": ["hint", "decide", "answer"]}]}}
   ]},
   {"why": "a start for somebody else's bill", "older": "refused", "steps": [
     {"call": "describe"},

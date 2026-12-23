@@ -54,7 +54,8 @@
       "evidence": [],
       "earlier": [],
       "waiting": [],
-      "baseCommit": "a4576e12c3d4"
+      "baseCommit": "a4576e12c3d4",
+      "wentAhead": false
     },
     {
       "id": "t-logs-review",
@@ -71,8 +72,18 @@
       "evidence": [],
       "earlier": [],
       "waiting": [],
-      "blockedBy": "Build has to be accepted first."
+      "blockedBy": "Build has to be accepted first.",
+      "wentAhead": false
     }
   ],
-  "requests": []
+  "requests": [],
+  "stage": "open",
+  "waits": [],
+  "waitedForBy": [],
+  "plan": {
+    "version": 0,
+    "flagByOwner": false,
+    "waits": [],
+    "words": []
+  }
 }

@@ -105,7 +105,7 @@ impl Orchard {
 
 /// A program inside the project is left out, because asking its version could run anything.
 fn names(project: &ProjectView) -> Vec<String> {
-    let own = project.checks.iter().filter_map(|(_, words)| words.first());
+    let own = project.checks.iter().filter_map(|c| c.command.first());
     let own = own.filter(|name| !name.contains('/') && !name.starts_with('-'));
     let mut names: Vec<String> = USUAL.map(Into::into).into();
     for name in own {

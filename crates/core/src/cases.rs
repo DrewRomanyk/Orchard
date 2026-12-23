@@ -1,6 +1,6 @@
 //! The rules answer every case that the contracts list.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
@@ -10,10 +10,10 @@ use crate::{
         what_stays,
     },
     phase::{self, Blocker, Outcome, Status, Worker, went_ahead},
-    point::{Point, Reading, Source, Stage, Task, Word, number},
+    point::{News, Point, Reading, Source, Stage, Task, Word, number},
     wait::{
-        Affected, Flag, Listed, Other, Refused, Step, Wait, check, holding, lead_may_set, news,
-        sentence, turned,
+        Affected, Flag, Listed, Other, Refused, Step, Wait, check, holding, in_vain, lead_may_set,
+        news, sentence, turned,
     },
 };
 
@@ -88,6 +88,15 @@ fn step(name: &str) -> (Step, String) {
     }
 }
 
+fn named(step: Step) -> String {
+    let all: Value = serde_json::from_str(WAITS).unwrap();
+    match step {
+        Step::Designing => "Designing".into(),
+        Step::Phase(at) => all["phases"][at as usize - 1].as_str().unwrap().into(),
+        Step::Merging => "Merging".into(),
+    }
+}
+
 fn wait(value: &Value) -> Wait<String> {
     let usual = Wait::on(text(value, "on").into());
     let named = value["step"].as_str().map(|kind| match kind {
@@ -122,6 +131,7 @@ fn word(word: &Value) -> Word<'_> {
         flag: word["flag"].as_str(),
         at: word["at"].as_i64().unwrap(),
         fresh: word["fresh"].as_bool().unwrap_or(true),
+        old: false,
     }
 }
 
@@ -226,6 +236,8 @@ fn the_news_say_what_is_freed_and_what_waits_again() {
             .map(|id| (id.clone(), case["announced"][id].as_str().map(point)))
             .collect();
         let mut done: BTreeMap<_, _> = tasks.keys().map(|id| (id.clone(), None)).collect();
+        // Words that nobody read since the flag of their task last changed.
+        let mut old = BTreeSet::new();
         let listed = |field: &str, id: &str| {
             let list = case[field].as_array();
             list.is_some_and(|list| list.iter().any(|one| one == id))
@@ -239,10 +251,24 @@ fn the_news_say_what_is_freed_and_what_waits_again() {
             let changed = |field: &str| event[field].as_object().cloned().unwrap_or_default();
             tasks.extend(changed("tasks"));
             words.extend(changed("words"));
-            let words: BTreeMap<_, Vec<_>> = words
-                .iter()
-                .map(|(id, said)| (id, said.as_array().unwrap().iter().map(word).collect()))
-                .collect();
+            let mut heard: BTreeMap<_, Vec<_>> = BTreeMap::new();
+            for (id, said) in &words {
+                for said in said.as_array().unwrap() {
+                    let key = (
+                        id.clone(),
+                        format!("{} {} {}", said["by"], said["point"], said["flag"]),
+                    );
+                    let word = word(said);
+                    if word.fresh {
+                        old.remove(&key);
+                    } else if before[id]["flag"] != tasks[id]["flag"] {
+                        old.insert(key.clone());
+                    }
+                    let old = old.contains(&key);
+                    heard.entry(id).or_default().push(Word { old, ..word });
+                }
+            }
+            let words = heard;
             let find = |id: &String| {
                 let words = words.get(id).map_or(&[][..], |words| &words[..]);
                 let Some(task) = tasks.get(id) else {
@@ -253,6 +279,9 @@ fn the_news_say_what_is_freed_and_what_waits_again() {
                     ..known(task, words)
                 })
             };
+            let dropped = tasks
+                .iter()
+                .find(|(id, task)| yes(&task["dropped"]) && !yes(&before[*id]["dropped"]));
             let mut about = None;
             for (id, said) in &mut said {
                 let (now, news) = find(id).unwrap().news(*said);
@@ -280,12 +309,35 @@ fn the_news_say_what_is_freed_and_what_waits_again() {
                     begun: *begun,
                 })
                 .collect();
-            let says = (about.is_some() || !steps.is_empty()).then(|| news(about, &steps));
+            let mut never = Vec::new();
+            for id in lists.keys() {
+                let at = case["at"][id].as_str().map(|at| step(at).0);
+                let vain = dropped
+                    .and_then(|(on, _)| in_vain(&waits(&lists[id]), at, (on, &find(on).unwrap())));
+                never.extend(vain.map(|step| (named(step), title(id))));
+            }
+            if let (None, Some((on, _)), false) = (about, dropped, never.is_empty()) {
+                about = Some((title(on), News::DROPPED));
+            }
+            let never: Vec<_> = never
+                .iter()
+                .map(|(step, title)| (&**step, *title))
+                .collect();
+            let says = (about.is_some() || !steps.is_empty()).then(|| news(about, &steps, &never));
             let name = &case["name"];
             assert_eq!(says.as_deref(), event["says"].as_str(), "{name}: {number}");
             for (id, since) in &mut done {
                 let now = find(id).unwrap();
                 *since = now.done(*since, i64::try_from(number).unwrap());
+                for (name, expected) in event["reads"][id].as_object().into_iter().flatten() {
+                    let expected = reading(expected.as_str().unwrap());
+                    assert_eq!(
+                        now.reads(point(name)),
+                        expected,
+                        "{} {number}: {name}",
+                        case["name"]
+                    );
+                }
                 if let Some(expected) = event["stage"][id].as_str() {
                     let is = now.stage(since.is_some());
                     assert_eq!(is, stage(expected), "{name}: {number}");

@@ -253,7 +253,7 @@ impl Reader for ClaudeReader {
                 let info = &event["rate_limit_info"];
                 if info["status"] == "rejected" {
                     self.category = "rate_limit".into();
-                    self.resets = info["resetsAt"].as_i64().map(Reset::At);
+                    self.resets = info["resetsAt"].as_i64().map(Reset::at);
                 }
                 Vec::new()
             }

@@ -6,12 +6,17 @@ mod taps;
 
 use std::{
     fs,
-    io::{Read, Write},
-    net::TcpStream,
+    process::Command,
     thread::sleep,
     time::{Duration, Instant},
 };
 
+use orchard_core::{
+    point::{Point, Source},
+    wait::Step,
+};
+use orchard_runner::Sandbox;
+use orchard_store::{Aim, Dropping, NewWait, Plan, Report, Store, Taken, Tap, Tapped};
 use program::*;
 use serde_json::{Value, json};
 
@@ -123,6 +128,82 @@ fn a_folder_that_was_moved_away_before_a_crash_is_still_named() {
         orchard.stop();
     }
     assert!(kept.join("only-here.txt").is_file());
+}
+
+/// Something ended the guard, and what that had taken in belongs to somebody else since. Nobody
+/// can tell it from the owner's own programs any more, also not the next Host.
+#[cfg(target_os = "linux")]
+#[test]
+fn what_may_be_left_of_a_run_is_named_and_left_alone() {
+    let place = Place::new();
+    let hide = place.path("hide.sh");
+    let script = "cd /\nsetsid -f sh -c 'sleep 600 & echo $! > \"$0.child\"; echo $$ > \"$0\"; wait' \"$0.id\" >/dev/null 2>&1\n\
+        sleep 0.5\nkill -9 $(ps -o ppid= -p $PPID)\nsleep 600\n";
+    fs::write(&hide, script).unwrap();
+    place.script("implement", &format!("run /bin/sh {}\n", hide.display()));
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.start_phase(&task, BUILD);
+
+    // Waits until a line after the first `old` ones names a process.
+    let names = |orchard: &Orchard, old: usize, id: &str| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let view = orchard.task(&task);
+            let log = orchard.log_text(phase(&view, BUILD));
+            let lines: Vec<_> = log.lines().filter(|l| l.contains("cannot tell")).collect();
+            let named = |line: &&str| line.split([' ', ',', '.']).any(|word| word == id);
+            if lines.iter().skip(old).any(named) {
+                return (view, lines.len());
+            }
+            assert!(Instant::now() < deadline, "{id} is not named: {log}");
+            sleep(Duration::from_millis(100));
+        }
+    };
+    let id = |file: &str| {
+        let path = place.path(file);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !path.exists() && Instant::now() < deadline {
+            sleep(Duration::from_millis(50));
+        }
+        fs::read_to_string(path).unwrap().trim().to_owned()
+    };
+    let (id, child) = (id("hide.sh.id"), id("hide.sh.id.child"));
+    let runs = |id: &str| std::path::Path::new("/proc").join(id).join("cwd").exists();
+    let end = |id: &str| {
+        let killed = std::process::Command::new("/bin/kill").arg(id).status();
+        assert!(killed.unwrap().success());
+    };
+    let (view, old) = names(&orchard, 0, &id);
+    assert!(runs(&id), "It could be the owner's own");
+    let (path, body) = resume(&view, BUILD);
+    let (_, why) = orchard.refused(&path, &body);
+    assert!(why.contains("not confirmed"), "{why}");
+
+    // The next Host says the same.
+    orchard.signal("-KILL");
+    orchard.died();
+    let orchard = Orchard::start(&place);
+    let (_, old) = names(&orchard, old, &id);
+    assert!(runs(&id) && runs(&child));
+
+    // Without its parent the other one is taken in too, and nobody knew of it before.
+    end(&id);
+    names(&orchard, old, &child);
+    assert!(runs(&child));
+    end(&child);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let (path, body) = resume(&orchard.task(&task), BUILD);
+        let (status, answer) = orchard.try_tap(&path, &body).unwrap();
+        if status == 200 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{answer}");
+        sleep(Duration::from_millis(100));
+    }
+    orchard.stop();
 }
 
 #[test]
@@ -800,42 +881,14 @@ hang
         .filter(|m| m["kind"] == "check")
         .map(|m| text(&m["text"]))
         .collect();
+    // Some containers cannot keep one promise, and every result says so.
+    let sandbox = Sandbox::try_out(&place.data().join("private")).unwrap();
+    let notice = sandbox.notice.map(|notice| format!("\n\n{notice}"));
+    let output = format!("Fixed\n{}", notice.unwrap_or_default());
     assert_eq!(
         told,
-        [format!("{passed}\n\nThe end of its output:\nFixed\n")]
+        [format!("{passed}\n\nThe end of its output:\n{output}")]
     );
-}
-
-/// Calls a tool as the agent of a phase's newest worker would. The agent itself hangs.
-fn call(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<Value, String> {
-    let (id, generation) = (text(&phase["id"]), &phase["run"]["generation"]);
-    let run = format!("private/runs/{id}-{generation}/secret/token");
-    let path = place.data().join(run);
-    let began = Instant::now();
-    while !path.is_file() {
-        assert!(began.elapsed().as_secs() < 20, "no run");
-        sleep(Duration::from_millis(30));
-    }
-    let run = orchard_host::RunFile::read(&path).unwrap();
-    let (host, token, body) = (run.host, &run.token, given.to_string());
-    let request = format!(
-        "POST /worker/tools/{tool} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n\
-         X-Orchard-Call: {}\r\nX-Orchard-Nonce: 0123456789abcdef\r\n\
-         Content-Type: application/json\r\nConnection: close\r\n\
-         Content-Length: {}\r\n\r\n{body}",
-        new_id(),
-        body.len()
-    );
-    let mut stream = TcpStream::connect(host).unwrap();
-    stream.write_all(request.as_bytes()).unwrap();
-    let mut answer = String::new();
-    stream.read_to_string(&mut answer).unwrap();
-    let (_, answer) = answer.split_once("\r\n\r\n").unwrap();
-    let answer: Value = serde_json::from_str(answer).unwrap();
-    match answer["text"].as_str() {
-        Some(told) => Ok(serde_json::from_str(told.rsplit_once("\n\n").unwrap().0).unwrap()),
-        None => Err(text(&answer["message"]).into()),
-    }
 }
 
 /// The second reviewer must not read the first review. Whoever resolves the two has to know who
@@ -1191,9 +1244,16 @@ fn an_approval_names_the_newest_revision_that_was_on_screen() {
 
 /// A tap that says something else than what is there now, in one field at a time.
 fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
+    let commands = right
+        .and_then(|right| right.get(0)?.get("command"))
+        .is_some();
     let one = match field {
+        "checks" | "was" if commands => json!({ "name": "Another", "command": ["true"] }),
         "waiting" => json!("m99"),
-        "outdates" | "undoes" | "earlier" => json!("r99"),
+        "outdates" | "undoes" | "earlier" | "results" | "resultId" => json!("r99"),
+        "waitedForBy" => json!("t99"),
+        "open" | "unchecked" => json!({ "taskId": "t99", "state": "[]" }),
+        "opens" => json!({ "id": "i99", "version": 1 }),
         "closes" => json!({ "id": "q99", "version": 1 }),
         "stops" => json!({ "phaseId": "p99", "generation": 1 }),
         "saves" => json!({ "phaseId": "p99", "number": 1 }),
@@ -1211,6 +1271,20 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         // Leaving it out says that the page showed none.
         Value::String(text) if text == "not_set" => vec![json!("left")],
         Value::String(text) => vec![json!(format!("{text}0")), Value::Null],
+        // The settings of a project are one field with several in it.
+        Value::Object(settings) if settings.contains_key("base") => {
+            let mut wrong = vec![Value::Null];
+            for (name, value) in settings {
+                let another = match value.is_array() {
+                    true => json!([]),
+                    false => json!("another"),
+                };
+                let mut other = right.clone();
+                other[name] = another;
+                wrong.push(other);
+            }
+            wrong
+        }
         Value::Object(_) => vec![Value::Null],
         Value::Array(all) => {
             let mut more = all.clone();
@@ -1222,11 +1296,11 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
             if let Some(object) = all.first().filter(|first| first.is_object()) {
                 let mut other = object.clone();
                 let number = ["version", "generation", "number", "attempt"];
-                let number = number
-                    .iter()
-                    .find(|name| object.get(name).is_some())
-                    .unwrap();
-                other[number] = json!(object[number].as_i64().unwrap() + 1);
+                match number.iter().find(|name| object.get(name).is_some()) {
+                    _ if commands => other["loopback"] = json!(true),
+                    Some(name) => other[name] = json!(object[name].as_i64().unwrap() + 1),
+                    None => other["state"] = "[]".into(),
+                }
                 let mut changed = all.clone();
                 changed[0] = other;
                 wrong.push(json!(changed));
@@ -1260,8 +1334,108 @@ impl Taps<'_> {
                 assert!(refused, "{route}, {field} is {wrong}: {status} {said}");
             }
         }
-        self.orchard.tap(path, body)
+        // Sent twice, as after a lost answer, it does its work once.
+        let mut once = body.clone();
+        once["requestId"] = new_id().into();
+        let done = self.orchard.tap(path, &once);
+        let again = self.orchard.tap(path, &once);
+        for version in ["/version", "/plan/version", "/design/latest/number"] {
+            assert_eq!(done.pointer(version), again.pointer(version), "{route}");
+        }
+        done
     }
+}
+
+const QUICK: &str = "call take_messages {}\n\
+     call finish_phase {\"summary\": \"Done\", \"gaps\": [], \"handled\": \"$ids\"}\nfinish\n";
+
+/// The taps for what tasks wait for and for how work ends. `task` is still open.
+fn end_work(taps: &mut Taps, project: &str, task: &str) {
+    let orchard = taps.orchard;
+    let id = project.rsplit('/').next().unwrap();
+    let new = json!({
+        "name": "Quiet nights", "goal": "Nobody is woken.",
+        "reachedWhen": "A week without an alert.", "wantedBy": "2027-01-30",
+    });
+    let path = format!("{project}/initiatives");
+    let other = orchard.tap(&path, &new);
+    let made = taps.tap("POST /api/projects/:id/initiatives", &path, &new);
+    let it = format!("/api/initiatives/{}", text(&made["id"]));
+    let change = json!({
+        "version": 1, "name": "Quiet nights", "goal": "Nobody is woken.",
+        "reachedWhen": "Two weeks without an alert.",
+    });
+    let changed = taps.tap("POST /api/initiatives/:id", &it, &change);
+    assert_eq!(changed["reachedWhen"], "Two weeks without an alert.");
+    assert_eq!(changed.get("wantedBy"), None);
+
+    let path = format!("/api/tasks/{task}/initiative");
+    orchard.tap(&path, &json!({ "initiativeId": other["id"] }));
+    let to = json!({ "was": other["id"], "initiativeId": made["id"] });
+    let moved = taps.tap("POST /api/tasks/:id/initiative", &path, &to);
+    assert_eq!(moved["initiativeId"], made["id"]);
+
+    // One that is accepted as a whole, and that the first one waits for.
+    let done = orchard.add_task(id, "Alarms");
+    orchard.tap(
+        &format!("/api/tasks/{done}/initiative"),
+        &json!({ "initiativeId": made["id"] }),
+    );
+    let path = format!("/api/tasks/{done}/waits");
+    let plan = json!({ "version": 0, "flag": "alarms", "waits": [] });
+    let set = taps.tap("POST /api/tasks/:id/waits", &path, &plan);
+    assert_eq!(
+        (&set["plan"]["version"], &set["plan"]["flag"]),
+        (&json!(1), &json!("alarms"))
+    );
+    let waits = json!([
+        { "on": done, "step": "phase", "phase": BUILD, "until": "flag_everyone", "why": "It rings" },
+        { "on": done, "step": "merging", "until": "done" },
+    ]);
+    let path = format!("/api/tasks/{task}/waits");
+    let set = orchard.tap(&path, &json!({ "version": 0, "waits": waits }));
+    assert_eq!(set["plan"]["waits"][0]["why"], "It rings");
+    let accepted_all = orchard.accept_all(&done);
+    let result = accepted(&accepted_all).unwrap();
+    let say = json!({
+        "resultId": result, "flag": "alarms", "newest": 0, "point": "merged", "reached": true,
+        "note": "I squashed it.",
+    });
+    let path = format!("/api/tasks/{done}/points");
+    let said = taps.tap("POST /api/tasks/:id/points", &path, &say);
+    assert_eq!(said["plan"]["words"][0]["proof"], "I squashed it.");
+
+    let path = format!("/api/tasks/{task}/drop");
+    let dropped = taps.tap(
+        "POST /api/tasks/:id/drop",
+        &path,
+        &dropping(&orchard.task(task)),
+    );
+    assert_eq!(dropped["stage"], "dropped");
+    let complete = format!("{it}/complete");
+    let shown = completing(&orchard.get(&it));
+    assert_eq!(shown["open"].as_array().unwrap().len(), 1, "{shown}");
+    let ended = taps.tap("POST /api/initiatives/:id/complete", &complete, &shown);
+    // The last worker of the accepted task can take a moment to be gone.
+    let began = Instant::now();
+    while orchard.get(&it)["state"] != "completed" {
+        assert!(began.elapsed().as_secs() < 20, "{:#}", orchard.get(&it));
+        sleep(Duration::from_millis(40));
+    }
+    let reopen = format!("{it}/reopen");
+    let version = json!({ "version": ended["version"] });
+    let open = taps.tap("POST /api/initiatives/:id/reopen", &reopen, &version);
+    assert_eq!(open["state"], "empty", "all of it was dropped");
+
+    // Taking a task up says which initiative it opens again.
+    let ended = orchard.tap(&complete, &completing(&open));
+    let up = json!({
+        "publication": 1, "opens": { "id": made["id"], "version": ended["version"] },
+    });
+    let path = format!("/api/tasks/{task}/take-up");
+    let back = taps.tap("POST /api/tasks/:id/take-up", &path, &up);
+    assert_eq!(back["stage"], "open");
+    assert_eq!(orchard.get(&it)["state"], "under_way");
 }
 
 /// The table in `docs/decisions/005-join.md` says what each tap is compared with. Here each of
@@ -1300,6 +1474,23 @@ finish
     });
     let project = taps.tap("POST /api/projects", "/api/projects", &new);
     let project = format!("/api/projects/{}", text(&project["id"]));
+    let had = &new["checks"];
+    let checks = json!([{ "name": "Has a README", "command": ["test", "-e", "README.md"] }]);
+    let was = json!({ "name": "Bells", "base": "main", "checks": had });
+    let settings = json!({ "name": "Bells", "base": "main", "checks": checks, "was": was });
+    let mut trial =
+        json!({ "check": { "name": "Slow", "command": ["sleep", "600"] }, "base": "main" });
+    let trials = format!("{project}/trials");
+    let quick = json!({ "check": { "name": "Quick", "command": ["true"] }, "base": "main" });
+    let quick = &orchard.tap(&trials, &quick)[0]["id"];
+    while orchard.get(&trials)[0]["state"] == "running" {
+        sleep(Duration::from_millis(30));
+    }
+    trial["newest"] = quick.clone();
+    let trial = &taps.tap("POST /api/projects/:id/trials", &trials, &trial)[0];
+    let stop = json!({ "trialId": trial["id"] });
+    let path = format!("{trials}/stop");
+    taps.tap("POST /api/projects/:id/trials/stop", &path, &stop);
     let budget = json!({ "budget": "no_limit", "was": "not_set" });
     let path = "/api/accounts/stand-in/budget";
     taps.tap("POST /api/accounts/:id/budget", path, &budget);
@@ -1309,18 +1500,32 @@ finish
     let set_lead = "POST /api/projects/:id/lead";
     let path = format!("{project}/lead");
     taps.tap(set_lead, &path, &lead);
-    let new = json!({
+    let task = json!({
         "title": "Quiet hours", "outcome": "Nothing rings.", "workflow": BUILD_A_CHANGE,
         "fingerprint": orchard.fingerprint(BUILD_A_CHANGE), "design": DESIGN,
     });
+    for (field, most) in [("title", 200), ("design", 100_000)] {
+        let mut long = task.clone();
+        long[field] = "a".repeat(most + 1).into();
+        let (status, why) = orchard.refused(&format!("{project}/tasks"), &long);
+        assert!(
+            status == 400 && why.contains(&format!("At most {most}")),
+            "{why}"
+        );
+    }
     let path = format!("{project}/tasks");
-    let task = taps.tap("POST /api/projects/:id/tasks", &path, &new);
+    let task = taps.tap("POST /api/projects/:id/tasks", &path, &task);
     let id = text(&task["id"]).to_owned();
     let path = format!("/api/tasks/{id}/design");
     let edit = json!({ "text": "## Scope\n\nBells.\n", "after": 1 });
     let task = taps.tap("POST /api/tasks/:id/design", &path, &edit);
     let path = format!("/api/tasks/{id}/approve");
     taps.tap("POST /api/tasks/:id/approve", &path, &approval(&task));
+    let path = format!("{project}/settings");
+    taps.tap("POST /api/projects/:id/settings", &path, &settings);
+    let path = format!("/api/tasks/{id}/checks");
+    let renew = json!({ "checks": checks, "was": had });
+    taps.tap("POST /api/tasks/:id/checks", &path, &renew);
 
     let (path, body) = start(&orchard.task(&id), BUILD);
     taps.tap("POST /api/phases/:id/start", &path, &body);
@@ -1376,6 +1581,15 @@ finish
     let path = at(implement, "checks");
     taps.tap("POST /api/phases/:id/checks", &path, &again);
     let task = orchard.until_checked(&id, BUILD);
+    // It has ended, which is all that this tap is for.
+    let implement = phase(&task, BUILD);
+    let check = &implement["checks"][0];
+    let stop = json!({
+        "commit": check["commit"], "name": check["name"], "attempt": check["attempt"],
+    });
+    let path = at(implement, "checks/stop");
+    let task = taps.tap("POST /api/phases/:id/checks/stop", &path, &stop);
+    assert_eq!(phase(&task, BUILD)["checks"][0]["state"], "pass");
     let (path, body) = decide(&task, BUILD, "accept");
     let task = taps.tap("POST /api/phases/:id/result", &path, &body);
     let implement = phase(&task, BUILD);
@@ -1387,6 +1601,9 @@ finish
     });
     let path = at(implement, "reopen");
     taps.tap("POST /api/phases/:id/reopen", &path, &reopen);
+    place.script("default", QUICK);
+    place.script("implement", QUICK);
+    end_work(&mut taps, &project, &id);
 
     let left: Vec<_> = taps.left.iter().map(|tap| &tap.route).collect();
     assert!(left.is_empty(), "nobody tapped {left:?}");
@@ -1618,4 +1835,411 @@ fn a_pack_cannot_pass_for_orchards_own_or_mix_two_phases() {
     for branch in branches {
         place.git(&["rev-parse", "--verify", &format!("refs/heads/{branch}")]);
     }
+}
+
+/// Nothing on the page sets these yet, so the store does it here, as another program would.
+#[test]
+fn a_waiting_task_says_what_for_in_every_place() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let [older, update, idle] = ["Open older data", "Update now", "Remove the old charts"]
+        .map(|title| orchard.add_task(&project, title));
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let database = place.data().join("private/orchard.db");
+    let store = runtime.block_on(Store::open(&database)).unwrap();
+    let tap = |request| Tap {
+        space: "home",
+        owner: "Drew",
+        request,
+    };
+    let aim = Aim {
+        name: "Move to the new version",
+        goal: "Nobody loses data.",
+        reached_when: "An old folder opens.",
+        wanted_by: Some("2027-01-30"),
+    };
+    let made = store.create_initiative(tap("i"), &project, aim);
+    let Tapped::Done(initiative) = runtime.block_on(made).unwrap() else {
+        panic!("no initiative")
+    };
+    for task in [&older, &update, &idle] {
+        let moved = store.move_task(tap(task), task, None, Some(&initiative));
+        assert_eq!(runtime.block_on(moved).unwrap(), Tapped::Done(()));
+    }
+    let wait = |step, until| NewWait {
+        step,
+        on: &older,
+        until,
+        why: "It opens older data",
+    };
+    let waits = [
+        wait(Step::Phase(1), Point::DesignApproved),
+        wait(Step::Phase(1), Point::Accepted),
+    ];
+    let plan = Plan {
+        version: 0,
+        flag: Some("update-now"),
+        waits: &waits[1..],
+    };
+    let set = runtime.block_on(store.set_plan(tap("plan"), &update, plan));
+    assert_eq!(set.unwrap(), Ok(Tapped::Done(1)));
+
+    let says = "Implement waits until “Open older data” is accepted.";
+    let line = |id: &str| {
+        let tasks = orchard.get("/api/tasks");
+        let own = orchard.get(&format!("/api/projects/{project}/tasks"));
+        assert_eq!(tasks, own, "there is only this project");
+        let mut tasks = tasks.as_array().unwrap().iter();
+        tasks.find(|task| task["id"] == *id).unwrap().clone()
+    };
+    let waiting = line(&update);
+    assert_eq!(waiting["waits"], json!([{ "on": older, "says": says }]));
+    assert_eq!(waiting["stage"], "open");
+    assert_eq!(waiting["initiativeId"], json!(initiative));
+    assert_eq!(line(&older)["waitedForBy"], json!([update]));
+    let task = orchard.task(&update);
+    for (name, value) in waiting.as_object().unwrap() {
+        assert_eq!(&task[name], value, "{name}: the list says the same");
+    }
+    assert_eq!(task["plan"]["says"], says);
+    assert_eq!(task["plan"]["flag"], "update-now");
+    let expected = json!([{
+        "on": older, "step": "phase", "phase": "Implement", "until": "accepted",
+        "reads": "not_yet", "why": "It opens older data", "byOwner": true, "notInBase": false, "says": says,
+    }]);
+    assert_eq!(task["plan"]["waits"], expected);
+    let implement = phase(&task, BUILD);
+    assert_eq!(
+        (&implement["status"], &implement["blockedBy"]),
+        (&json!("blocked"), &json!(says))
+    );
+    assert_eq!(implement["wentAhead"], false);
+
+    // The Inbox offers no start that would be refused, and nothing of a dropped task.
+    let offered = |task: &str| {
+        let inbox = orchard.get("/api/inbox");
+        let items = inbox["items"].as_array().unwrap();
+        items.iter().any(|item| item["taskId"] == *task)
+    };
+    assert_eq!(
+        [&older, &update, &idle].map(|id| offered(id)),
+        [true, false, true]
+    );
+    let (path, mut body) = start(&orchard.task(&older), BUILD);
+    body["baseCommit"] = implement["baseCommit"].clone();
+    body["plan"] = task["plan"]["version"].clone();
+    let path = path.replace(
+        text(&phase(&orchard.task(&older), BUILD)["id"]),
+        text(&implement["id"]),
+    );
+    let (status, why) = orchard.refused(&path, &body);
+    assert_eq!(
+        (status, &*why),
+        (422, "This phase still waits for another task.")
+    );
+
+    let all = orchard.get("/api/initiatives");
+    assert_eq!(all[0]["tasks"], json!([older, update, idle]));
+    assert_eq!(
+        (&all[0]["state"], &all[0]["wantedBy"]),
+        (&json!("under_way"), &json!("2027-01-30"))
+    );
+    assert_eq!(all[0].get("warning"), None, "the list stays small");
+    let one = orchard.get(&format!("/api/initiatives/{initiative}"));
+    let open = one["warning"]["open"].as_array().unwrap();
+    assert_eq!(open.len(), 3);
+    assert_eq!(open[0]["taskId"], json!(older));
+    let kept = "“Open older data” is cancelled. Its work so far is kept.";
+    assert_eq!(open[0]["says"], kept);
+    assert_eq!(orchard.try_get("/api/initiatives/i99").unwrap().0, 404);
+
+    let waited = [update.clone()];
+    let shown = Dropping {
+        publication: 1,
+        waited_for_by: &waited,
+        note: "We start again",
+        ..Dropping::default()
+    };
+    let dropped = store.drop_task(tap("drop"), &older, shown);
+    assert_eq!(runtime.block_on(dropped).unwrap(), Tapped::Done(vec![]));
+    let news = orchard.get("/api/news");
+    let news = news.as_array().unwrap();
+    assert_eq!(news.len(), 4, "{news:?}");
+    let last =
+        "“Open older data” was dropped. Choose what Implement of “Update now” waits for instead.";
+    assert_eq!(news[3]["text"], last);
+    assert_eq!(news[3]["tasks"], json!([older, update]));
+    let part = |rest: String| orchard.get(&format!("/api/news?{rest}"));
+    assert_eq!(part(format!("after={}", news[2]["n"])), json!([news[3]]));
+    assert_eq!(part(format!("before={}", news[1]["n"])), json!([news[0]]));
+    let gone = orchard.task(&older);
+    assert_eq!(gone["stage"], "dropped");
+    assert_eq!(gone["plan"]["dropped"]["note"], "We start again");
+    assert!(!offered(&older));
+    let open = &orchard.get("/api/projects")[0]["openTasks"];
+    assert_eq!(open, 2);
+}
+
+/// Two tasks work when the initiative is completed. Both have to end, and nothing says that it is
+/// complete before that.
+#[test]
+fn completing_stops_the_work_and_says_when_it_is_over() {
+    let place = Place::new();
+    place.script(
+        "implement",
+        "call save_progress {\"note\": \"Half\"}\nwrite late.txt Not saved.\nhang\n",
+    );
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let new = json!({ "name": "Nights", "goal": "Quiet.", "reachedWhen": "Nothing rings." });
+    let made = orchard.tap(&format!("/api/projects/{project}/initiatives"), &new);
+    let it = format!("/api/initiatives/{}", text(&made["id"]));
+    let tasks = ["Alarms", "Bells"].map(|title| {
+        let task = orchard.add_task(&project, title);
+        let to = json!({ "initiativeId": made["id"] });
+        orchard.tap(&format!("/api/tasks/{task}/initiative"), &to);
+        orchard.start_phase(&task, BUILD);
+        orchard.until(&task, BUILD, |phase| {
+            orchard.log_text(phase).contains("late.txt")
+        });
+        task
+    });
+    // Dropping one task alone stops only its own worker, and keeps the reason.
+    let alone = orchard.add_task(&project, "Chimes");
+    orchard.start_phase(&alone, BUILD);
+    let shown = orchard.until(&alone, BUILD, |phase| phase["save"].is_object());
+    let mut drop = dropping(&shown);
+    drop["note"] = "Nobody has chimes.".into();
+    let dropped = orchard.tap(&format!("/api/tasks/{alone}/drop"), &drop);
+    let why = &dropped["plan"]["dropped"]["note"];
+    assert_eq!(why, "Nobody has chimes.");
+    let gone = orchard.until(&alone, BUILD, |phase| phase["run"]["endedAt"].is_string());
+    let detail = &phase(&gone, BUILD)["run"]["detail"];
+    assert_eq!(detail, "Stopped because you dropped its task.");
+
+    let shown = orchard.get(&it);
+    assert_eq!(shown["running"].as_array().unwrap().len(), 2);
+    let told = &shown["warning"]["open"][0]["says"];
+    assert_eq!(told, "“Alarms” is cancelled. Its work so far is kept.");
+    let ended = orchard.tap(&format!("{it}/complete"), &completing(&shown));
+    let states = ["completing", "completed"];
+    assert!(states.contains(&text(&ended["state"])), "{ended}");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let now = orchard.get(&it);
+        let left = now["running"].as_array().unwrap().len();
+        // Each answer is one moment, so the two always agree.
+        assert_eq!(now["state"] == "completed", left == 0, "{now}");
+        if left == 0 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{now}");
+        sleep(Duration::from_millis(10));
+    }
+    let host = [orchard.id()];
+    let agents = place.processes(&host);
+    let agents: Vec<_> = agents
+        .iter()
+        .filter(|line| line.contains("stand-in"))
+        .collect();
+    assert!(agents.is_empty(), "{agents:?}");
+    for task in &tasks {
+        let task = orchard.until(task, BUILD, |phase| phase["run"]["setAside"].is_object());
+        let run = &phase(&task, BUILD)["run"];
+        assert_eq!(
+            (&run["ending"], &run["detail"]),
+            (
+                &json!("stopped"),
+                &json!("Stopped because you dropped its task.")
+            )
+        );
+        assert_eq!(task["stage"], "dropped");
+        let (path, body) = resume(&task, BUILD);
+        let (_, why) = orchard.refused(&path, &body);
+        assert_eq!(why, "This task was dropped. Take it up again first.");
+    }
+    let task = orchard.task(&tasks[0]);
+    let mut change = new.clone();
+    change["version"] = orchard.get(&it)["version"].clone();
+    let (_, why) = orchard.refused(&it, &change);
+    assert_eq!(why, "“Nights” is complete. Open it again first.");
+    assert_eq!(phase(&task, BUILD)["save"]["note"], "Half");
+}
+
+/// Why the owner cannot set something is said with the titles of the tasks.
+#[test]
+fn a_plan_that_cannot_work_says_why() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let [alarms, bells] = ["Alarms", "Bells"].map(|title| orchard.add_task(&project, title));
+    let wait = |on: &str, step: &str, until: &str| match step {
+        "designing" | "merging" => json!({ "on": on, "step": step, "until": until }),
+        phase => json!({ "on": on, "step": "phase", "phase": phase, "until": until }),
+    };
+    let set = |task: &str, version: i64, flag: Option<&str>, waits: &[Value]| {
+        let mut body = json!({ "version": version, "waits": waits });
+        if let Some(flag) = flag {
+            body["flag"] = flag.into();
+        }
+        (format!("/api/tasks/{task}/waits"), body)
+    };
+    let no = |(path, body): (String, Value), expected: &str| {
+        let (status, why) = orchard.refused(&path, &body);
+        assert_eq!(
+            ([400, 404, 422].contains(&status), &*why),
+            (true, expected),
+            "{body}"
+        );
+    };
+    let (path, body) = set(&alarms, 0, Some("quiet"), &[wait(&bells, BUILD, "merged")]);
+    orchard.tap(&path, &body);
+    no(
+        set(&bells, 0, None, &[wait(&alarms, BUILD, "accepted")]),
+        "None of these could ever start. Implement of “Bells” waits until “Alarms” is accepted. \
+         Implement of “Alarms” waits until “Bells” is merged.",
+    );
+    let (path, body) = set(
+        &bells,
+        0,
+        None,
+        &[wait(&alarms, "merging", "design_approved")],
+    );
+    orchard.tap(&path, &body);
+    let twice = [
+        wait(&alarms, BUILD, "design_approved"),
+        wait(&alarms, "merging", "design_approved"),
+    ];
+    no(
+        set(&bells, 1, None, &twice),
+        "Another wait in the list holds this back for as long already: Merging of “Bells” waits \
+         until the design of “Alarms” is approved.",
+    );
+    let cannot = "A task cannot wait for itself.";
+    no(
+        set(&bells, 1, None, &[wait(&bells, BUILD, "merged")]),
+        cannot,
+    );
+    let none = "“Bells” ships behind no flag, so nothing can wait for one.";
+    no(
+        set(
+            &alarms,
+            1,
+            Some("quiet"),
+            &[wait(&bells, BUILD, "flag_some")],
+        ),
+        none,
+    );
+    let gone = "Orchard has no such task to wait for.";
+    no(set(&bells, 1, None, &[wait("t99", BUILD, "merged")]), gone);
+    let phase = "This task has no phase with the name Paint.";
+    no(
+        set(&bells, 1, None, &[wait(&alarms, "Paint", "merged")]),
+        phase,
+    );
+    let many = vec![wait(&alarms, BUILD, "merged"); 21];
+    no(set(&bells, 1, None, &many), "A task has at most 20 waits.");
+
+    let shown = orchard.add_task(&project, "Shown");
+    let (path, body) = set(&shown, 0, None, &[wait(&alarms, BUILD, "flag_everyone")]);
+    orchard.tap(&path, &body);
+    let needed = "The flag has to stay, because these tasks wait for it: “Shown”.";
+    no(
+        set(&alarms, 1, None, &[wait(&bells, BUILD, "merged")]),
+        needed,
+    );
+
+    let say = json!({ "resultId": "r1", "newest": 0, "point": "merged", "reached": true });
+    let (status, _) = orchard.refused(&format!("/api/tasks/{bells}/points"), &say);
+    assert_eq!(status, 409, "there is no such result");
+    let new = |day: &str| {
+        json!({
+            "name": "Nights", "goal": "Quiet.", "reachedWhen": "Nothing rings.", "wantedBy": day,
+        })
+    };
+    let path = format!("/api/projects/{project}/initiatives");
+    no(
+        (path.clone(), new("2027-02-30")),
+        "This day does not exist.",
+    );
+    let mut long = new("2027-02-28");
+    long["name"] = "x".repeat(81).into();
+    no(
+        (path.clone(), long),
+        "The name is longer than 80 characters.",
+    );
+    let mut empty = new("2027-02-28");
+    empty["goal"] = " ".into();
+    no((path, empty), "The goal is empty.");
+    assert_eq!(orchard.get("/api/initiatives"), json!([]));
+}
+
+/// What was read before a restart counts again once it is read again. A Host that is older than the
+/// data says so and ends.
+#[test]
+fn a_host_that_starts_trusts_no_old_reading_and_no_newer_data() {
+    let place = Place::new();
+    place.script(
+        "default",
+        "call finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n",
+    );
+    place.script(
+        "implement",
+        "call finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n",
+    );
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Alarms");
+    for name in ["Implement", "Verify", "Review"] {
+        orchard.start_phase(&task, name);
+        orchard.until_status(&task, name, "result");
+        orchard.accept(&task, name, true);
+    }
+    let shown = orchard.task(&task);
+    let result = text(&phase(&shown, "Review")["result"]["id"]).to_owned();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let database = place.data().join("private/orchard.db");
+    let report = async || {
+        let store = Store::open(&database).await.unwrap();
+        let merged = Report {
+            space: "home",
+            task: &task,
+            source: Source::Repository,
+            result: &result,
+            flag: None,
+            points: &[(Point::Merged, true)],
+            on_for: None,
+            proof: "main has it",
+            first: false,
+        };
+        assert_eq!(store.report(merged).await.unwrap(), Taken::New);
+        store.close().await;
+    };
+    let fresh = |orchard: &Orchard| orchard.task(&task)["plan"]["words"][0]["fresh"].clone();
+    runtime.block_on(report());
+    assert_eq!(fresh(&orchard), true);
+    // It is all that its initiative has, so the owner is asked whether that is complete.
+    let new = json!({ "name": "Nights", "goal": "Quiet.", "reachedWhen": "Nothing rings." });
+    let made = orchard.tap(&format!("/api/projects/{project}/initiatives"), &new);
+    assert_eq!(orchard.get("/api/inbox")["initiatives"], 0);
+    let to = json!({ "initiativeId": made["id"] });
+    orchard.tap(&format!("/api/tasks/{task}/initiative"), &to);
+    assert_eq!(orchard.get("/api/inbox")["initiatives"], 1);
+    orchard.stop();
+    let orchard = Orchard::start(&place);
+    assert_eq!(fresh(&orchard), false);
+    assert_eq!(orchard.task(&task)["stage"], "done", "nobody took it back");
+    runtime.block_on(report());
+    orchard.stop();
+
+    place.rows("PRAGMA user_version = 99");
+    let said = Command::new(env!("CARGO_BIN_EXE_orchard"))
+        .args(["serve", "--port", "0", "--data"])
+        .arg(place.data())
+        .output()
+        .unwrap();
+    assert!(!said.status.success());
+    let why = String::from_utf8_lossy(&said.stderr);
+    assert!(why.contains("Start the newer Orchard instead."), "{why}");
 }

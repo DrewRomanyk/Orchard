@@ -15,9 +15,11 @@ from product import Away, Product
 
 # How long a call waits for another one of the same run, in seconds.
 PATIENCE = 0.3
+SIGNED_OUT = "Nobody is signed in."
 CAN = {
     "ownTools": "yes", "cleanSetup": "yes", "ownerSetup": "no", "sandbox": "unknown",
     "model": "yes", "effort": "no", "seesSent": "yes", "confirmStop": "yes",
+    "goesOn": "yes",
 }
 
 
@@ -32,6 +34,11 @@ class Unfit(Exception):
 class Runner:
     def __init__(self, product):
         self.product = product
+        self.data = Path(os.environ["ORCHARD_PLUGIN_DATA"])
+
+    def is_signed_in(self):
+        """The sign-in lasts longer than a run, so it is in the folder that Orchard keeps for it."""
+        return (self.data / "sign-in").exists()
 
     def reply(self, ask):
         call = ask["call"]
@@ -111,17 +118,20 @@ class Runner:
 
     def describe(self, _):
         now = self.product.read()
+        ready = {"is": "yes"} if self.is_signed_in() else {"is": "no", "why": SIGNED_OUT}
         account = {
             # Whoever signs in, pays or gets the data is part of the ID, so a change is a new one.
             "id": f"script-{now['who']}-{now['pays']}-{now['to']}", "name": "Script",
             "version": None, "pays": now["pays"], "reach": "orchard_only",
-            "about": f"It is a script. What it reads goes {now['to']}.", "ready": {"is": "yes"},
+            "about": f"It is a script. What it reads goes {now['to']}.", "ready": ready,
             "can": CAN, "calls": ["hint", "decide", "answer"],
         }
         return {"format": 1, "name": "Fake", "version": "1", "accounts": [account]}
 
     def why_not(self, ask):
         (account,) = self.describe(None)["accounts"]
+        if not self.is_signed_in():
+            return SIGNED_OUT
         for field in ("pays", "reach"):
             if ask[field] != account[field]:
                 return f"{field} is not what the owner confirmed."
@@ -146,7 +156,9 @@ class Runner:
         if not notes:
             session = self.product.open()
             self.note(ask, {
-                "demands": ask, "session": session, "went": False, "closed": False, "seen": [],
+                "demands": ask, "session": session, "went": False, "seen": [],
+                # Asked to close, so it never starts again. And closed, as the product confirmed.
+                "closed": False, "shut": False,
             })
         return {"is": "prepared"}
 
@@ -167,13 +179,24 @@ class Runner:
     def look(self, ask):
         notes = self.notes(ask)
         agent = self.product.get(notes["session"])["agent"]
+        if not notes["shut"] and (notes["closed"] or agent and agent["end"]):
+            notes = self.shut(ask, notes)
+            agent = self.product.get(notes["session"])["agent"]
         if agent:
             return self.picture(ask, notes, agent)
-        if notes["closed"]:
+        if notes["shut"]:
             return self.seen({"is": "over", "turn": None, "end": {"is": "interrupted"}}, last=True)
         if notes["went"]:
             return {"is": "unseen", "why": "The start can still be on its way."}
         return self.seen({"is": "prepared"})
+
+    def shut(self, ask, notes):
+        """Before it says over or nothing, because until then its product could still go on."""
+        self.note(ask, {**notes, "closed": True})
+        self.product.close(notes["session"])
+        notes = {**notes, "closed": True, "shut": True}
+        self.note(ask, notes)
+        return notes
 
     def picture(self, ask, notes, agent):
         after, count = ask["after"], agent["count"]
@@ -203,7 +226,8 @@ class Runner:
     def seen(self, state, lines=(), next_="0", missing="nothing", last=False):
         facts = dict.fromkeys(("model", "effort", "tokens", "context", "agents", "commands"))
         lines = [
-            {"kind": "said", "text": line["text"], "sent": line["sent"]} for line in lines
+            {"kind": line.get("kind", "said"), "text": line["text"], "sent": line["sent"]}
+            for line in lines
         ]
         return {
             "is": "seen", "thread": None, "state": state, "facts": facts,
@@ -211,13 +235,11 @@ class Runner:
         }
 
     def stop(self, ask):
-        notes = self.notes(ask)
+        notes = self.shut(ask, self.notes(ask))
         session = notes["session"]
-        self.note(ask, {**notes, "closed": True})
-        self.product.close(session)
         # Written down before anything ends, because afterwards nothing leads to it.
         seen = sorted({*notes["seen"], *self.product.programs(session)})
-        self.note(ask, {**notes, "closed": True, "seen": seen})
+        self.note(ask, {**notes, "seen": seen})
         for program in seen:
             self.product.kill(session, program)
         left = [one for one in seen if self.product.is_alive(session, one)]
@@ -248,10 +270,12 @@ class Runner:
 
 
 def serve(runner):
-    for line in sys.stdin:
-        ask = json.loads(line)
-        print(json.dumps({"call": ask["call"], **runner.reply(ask)}), flush=True)
+    """One process for each call, so nothing stays in its head."""
+    ask = json.loads(sys.stdin.readline())
+    print(json.dumps({"call": ask["call"], **runner.reply(ask)}), flush=True)
 
 
 if __name__ == "__main__":
-    serve(Runner(Product(sys.argv[1], mortal=True)))
+    # The cases name the folder of the product. A plugin gets it as its manifest says.
+    folder = sys.argv[1] if sys.argv[1:] else os.environ["FAKE_PRODUCT"]
+    serve(Runner(Product(folder, mortal=True)))

@@ -21,9 +21,9 @@ use orchard_store::{
     Act, Answered, Approve, Asked, Asking, Attached, Begun, Call, CheckOn, CheckState, CheckView,
     Choice, Decide, Ending, Finished, Handed, LeadShown, LeadStarted, LeadStatus, LeadView,
     LogKind, MOST_EVIDENCE, MessageView, Moved, NewPhase, NewProject, NewTask, Order, PhaseSummary,
-    PhaseView, Process, Progress, Published, Reach, Receipt, Receiver, Refusal, Reported,
-    RequestView, Role, Saving, SetAside, Shown, Store, Tap, Tapped, TaskView, Undoes, Verdict,
-    Wording, Worker,
+    PhaseView, Process, Progress, ProjectCheck, Published, Reach, Receipt, Receiver, Refusal,
+    Reported, RequestView, Role, Saving, SetAside, Shown, Store, Tap, Tapped, TaskView, Undoes,
+    Verdict, Wording, Worker,
 };
 use sqlx::Result;
 
@@ -85,6 +85,7 @@ fn on(account: &str, publication: i64) -> Order<'_> {
     Order {
         account,
         publication,
+        plan: 0,
         policy: OPEN,
         reach: Reach::HostOnly,
     }
@@ -256,6 +257,7 @@ impl Screen {
             results: &self.accepted,
             closes: &self.closes,
             saves: &self.saves,
+            opens: None,
         }
     }
 }
@@ -292,7 +294,7 @@ impl Team {
         done(one.set_balanced(tap(), "codex", true, false).await?);
         let checks: Vec<_> = checks
             .iter()
-            .map(|name| (name.to_string(), vec!["true".to_string()]))
+            .map(|name| (name.to_string(), vec!["true".to_string()]).into())
             .collect();
         let mut team = Self {
             one,
@@ -309,7 +311,7 @@ impl Team {
         Ok(team)
     }
 
-    async fn new_project(&self, name: &str, checks: &[(String, Vec<String>)]) -> Result<String> {
+    async fn new_project(&self, name: &str, checks: &[ProjectCheck]) -> Result<String> {
         let project = NewProject {
             name,
             repo: "/repo",
@@ -361,6 +363,7 @@ impl Team {
             revision,
             newest: screen.newest,
             publication,
+            plan: 0,
             closes,
             stops: &screen.stops,
             outdates: &screen.outdates,
@@ -819,6 +822,7 @@ async fn an_answer_and_an_approval_at_once_leave_one_of_them() -> Result<()> {
             revision: 1,
             newest: 1,
             publication: 1,
+            plan: 0,
             closes: &closes,
             stops: &[],
             outdates: &[],
@@ -976,6 +980,7 @@ async fn an_approval_stops_work_and_outdates_results_and_leaves_finished_phases(
         revision: 2,
         newest: 2,
         publication: 1,
+        plan: 0,
         closes: &[],
         stops: &[(review.clone(), 1)],
         outdates: &[],
@@ -1975,6 +1980,7 @@ async fn a_crash_during_a_tap_leaves_the_whole_change_or_none_of_it() -> Result<
                 revision: 1,
                 newest: 1,
                 publication: 1,
+                plan: 0,
                 closes: &[],
                 stops: &[(phase.into(), 1)],
                 outdates: &[],
@@ -3157,6 +3163,45 @@ async fn a_restart_finds_a_worker_whose_start_was_cut_short() -> Result<()> {
 }
 
 #[tokio::test]
+async fn a_lead_does_not_start_by_itself_on_an_account_at_its_limit() -> Result<()> {
+    let team = Team::open().await?;
+    let project = &team.project;
+    team.set_lead(project, Some("codex")).await?;
+    let waiting = team_question(&team, "A?").await?;
+    assert_eq!(team.with(&waiting).await?, WITH_LEAD);
+    // A worker, not the Lead, uses the account up while that question still waits.
+    let start = async || {
+        let task = team.new_task(project).await?;
+        let phase = team.phases_of(&task).await?.remove(0);
+        let start = (team.one).start(tap(), &phase, "base", &[], &[], on("codex", 1));
+        Ok::<_, sqlx::Error>(done(start.await?).worker)
+    };
+    let (worker, other) = (start().await?, start().await?);
+    let late = Some(32_503_680_000);
+    team.one
+        .end_run(&worker, Ending::Failed, "Limit", late)
+        .await?;
+    team.one.confirm_stopped(&worker).await?;
+    let limited = LeadStarted::Skipped(Skip::AtLimit);
+    assert_eq!(team.wake(project).await?, limited);
+    assert_eq!(team.with(&waiting).await?, skipped(Skip::AtLimit));
+
+    // Nor for a new question of a run from before. The owner may start it anyway.
+    let next = team.ask_as(&other, 0, &asking("B?")).await?;
+    assert_eq!(team.with(&next).await?, skipped(Skip::AtLimit));
+    assert_eq!(team.wake(project).await?, LeadStarted::NothingWaits);
+    let asked = team.ask_lead(&next, 1, on("codex", 0)).await?;
+    let lead = done(asked).unwrap().worker;
+    // It got to an end, so the limit is over, and the next question starts it by itself.
+    team.one.finish_lead(&lead, saving(0, "notes")).await?;
+    team.one.confirm_stopped(&lead).await?;
+    let last = team_question(&team, "C?").await?;
+    assert_eq!(team.with(&last).await?, WITH_LEAD);
+    assert!(matches!(team.wake(project).await?, LeadStarted::New(_)));
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_lead_comes_back_by_itself_only_after_a_normal_end() -> Result<()> {
     let limit = Some(1);
     let failed = Ending::Failed;
@@ -3751,6 +3796,7 @@ async fn an_approval_stops_and_outdates_only_what_was_on_screen() -> Result<()> 
             revision: 1,
             newest: 1,
             publication: 1,
+            plan: 0,
             closes: &screen.closes,
             stops: &screen.stops,
             outdates: &screen.outdates,
@@ -3790,6 +3836,7 @@ async fn an_approval_stops_and_outdates_only_what_was_on_screen() -> Result<()> 
         revision: 1,
         newest: 1,
         publication: 2,
+        plan: 0,
         closes: &[],
         stops: &[],
         outdates: &[],

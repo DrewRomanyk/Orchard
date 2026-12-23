@@ -89,6 +89,11 @@ impl Place {
         self.path("repo")
     }
 
+    /// Each folder in here is attached as a bundle.
+    pub fn bundles(&self) -> PathBuf {
+        self.path("bundles")
+    }
+
     pub fn data(&self) -> PathBuf {
         self.path("data")
     }
@@ -100,6 +105,22 @@ impl Place {
     /// What every agent of a phase does, such as `implement`, or `<task>.implement`.
     pub fn script(&self, name: &str, steps: &str) {
         fs::write(self.scripts().join(format!("{name}.txt")), steps).unwrap();
+    }
+
+    /// Orchard's git runs this part of a shell script first. `$git` is the real one.
+    pub fn before_git(&self, script: &str) {
+        let path = path();
+        let mut real = env::split_paths(&path).map(|folder| folder.join("git"));
+        let real = real.find(|git| git.is_file()).unwrap();
+        fs::create_dir_all(self.path("tools")).unwrap();
+        let new = self.path("tools/new");
+        let all = format!(
+            "#!/bin/sh\ngit={}\n{script}\nexec $git \"$@\"\n",
+            real.display()
+        );
+        fs::write(&new, all).unwrap();
+        fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::rename(new, self.path("tools/git")).unwrap();
     }
 
     /// Git in the owner's repository, as the owner would use it.
@@ -276,21 +297,25 @@ impl Orchard {
         if packs.is_dir() {
             own.extend(["--packs".as_ref(), packs.as_os_str()]);
         }
-        Self::serve(
-            &own,
-            variable,
-            Some(place.path("tools")).filter(|own| own.is_dir()),
-        )
+        // And private bundles, each in a folder of its own.
+        let bundles = fs::read_dir(place.bundles()).into_iter().flatten();
+        let mut bundles: Vec<_> = bundles.map(|entry| entry.unwrap().path()).collect();
+        bundles.sort();
+        for bundle in &bundles {
+            own.extend(["--bundle".as_ref(), bundle.as_os_str()]);
+        }
+        // Programs that take the place of real ones.
+        let tools = place.path("tools");
+        let path = format!("{}:{}", tools.display(), path());
+        Self::serve(&own, variable, &path)
     }
 
     /// A made-up project in a folder of its own, for a first look.
     pub fn demo() -> Self {
-        Self::serve(&["--demo".as_ref()], None, None)
+        Self::serve(&["--demo".as_ref()], None, &path())
     }
 
-    /// `tools` is a folder with made-up agent tools, if a case wrote any.
-    fn serve(more: &[&OsStr], variable: Option<(&str, &str)>, tools: Option<PathBuf>) -> Self {
-        let tools = tools.map_or(String::new(), |own| format!("{}:", own.display()));
+    fn serve(more: &[&OsStr], variable: Option<(&str, &str)>, path: &str) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_orchard"));
         command
             .args(["serve", "--port", "0", "--print-link", "--web", "/nowhere"])
@@ -302,7 +327,7 @@ impl Orchard {
                     .iter()
                     .filter_map(|name| Some((name, env::var_os(name)?))),
             )
-            .env("PATH", tools + &path())
+            .env("PATH", path)
             .env("USER", "Drew")
             .stdin(Stdio::null())
             .stdout(Stdio::piped());
@@ -455,7 +480,8 @@ impl Orchard {
         let id = task["id"].as_str().unwrap();
         assert_eq!(task["phaseDetails"][0]["status"], "blocked");
         let approval = json!({
-            "revision": 1, "newest": 1, "publication": 0, "closes": [], "stops": [], "outdates": [],
+            "revision": 1, "newest": 1, "publication": 0, "plan": 0, "closes": [], "stops": [],
+            "outdates": [],
         });
         let task = self.tap(&format!("/api/tasks/{id}/approve"), &approval);
         assert_eq!(task["phaseDetails"][0]["status"], "ready");
@@ -535,6 +561,20 @@ impl Orchard {
         self.tap(&path, &body)
     }
 
+    /// Runs and accepts each phase that is left. The scripts have to finish.
+    pub fn accept_all(&self, task: &str) -> Value {
+        let phases = self.task(task)["phases"].clone();
+        for phase in phases.as_array().unwrap() {
+            if phase["status"] != "done" {
+                let name = text(&phase["name"]);
+                self.start_phase(task, name);
+                self.until_status(task, name, "result");
+                self.accept(task, name, true);
+            }
+        }
+        self.task(task)
+    }
+
     pub fn signal(&self, signal: &str) {
         let id = self.id().to_string();
         let sent = Command::new("/bin/kill").args([signal, &id]).status();
@@ -608,12 +648,48 @@ pub fn start(task: &Value, name: &str) -> (String, Value) {
     let body = json!({
         "accountId": STAND_IN,
         "publication": task["design"]["publication"]["number"],
+        "plan": task["plan"]["version"],
         "generation": phase["run"]["generation"].as_i64().unwrap_or(0),
         "baseCommit": phase["baseCommit"],
         "earlier": phase["earlier"],
         "waiting": waiting(phase),
     });
     (format!("/api/phases/{}/start", text(&phase["id"])), body)
+}
+
+/// Dropping a task, with everything on screen that it ends.
+pub fn dropping(task: &Value) -> Value {
+    let approval = approval(task);
+    let mut body = json!({
+        "publication": approval["publication"], "stops": approval["stops"],
+        "waitedForBy": task["waitedForBy"],
+    });
+    if let Some(result) = accepted(task) {
+        body["resultId"] = result.into();
+    }
+    body
+}
+
+/// The accepted result of the last phase.
+pub fn accepted(task: &Value) -> Option<&str> {
+    let last = task["phaseDetails"].as_array()?.last()?;
+    let done = last["status"] == "done";
+    last["result"]["id"].as_str().filter(|_| done)
+}
+
+/// Completing an initiative, with the warning that is on screen.
+pub fn completing(initiative: &Value) -> Value {
+    let warning = &initiative["warning"];
+    let states = |list: &Value| {
+        let tasks = list.as_array().unwrap().iter();
+        let seen = |task: &Value| json!({ "taskId": task["taskId"], "state": task["state"] });
+        tasks.map(seen).collect::<Vec<_>>()
+    };
+    json!({
+        "version": initiative["version"], "results": warning["results"],
+        "open": states(&warning["open"]), "unchecked": states(&warning["unchecked"]),
+        "waitedForBy": warning["waitedForBy"],
+    })
 }
 
 /// The messages on screen that the next worker gets.
@@ -633,6 +709,7 @@ pub fn approval(task: &Value) -> Value {
         "revision": task["design"]["latest"]["number"],
         "newest": task["design"]["latest"]["number"],
         "publication": task["design"]["publication"]["number"].as_i64().unwrap_or(0),
+        "plan": task["plan"]["version"],
         "closes": open.map(|r| json!({ "id": r["id"], "version": r["version"] }))
             .collect::<Vec<_>>(),
         "stops": working
@@ -688,4 +765,36 @@ pub fn answer(task: &Value, question: &Value) -> (String, Value) {
     body["responseId"] = question["options"][0]["responseId"].clone();
     let id = text(&question["id"]);
     (format!("/api/requests/{id}/answer"), body)
+}
+
+/// Calls a tool as the agent of a phase's newest worker would. The agent itself hangs.
+pub fn call(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<Value, String> {
+    let (id, generation) = (text(&phase["id"]), &phase["run"]["generation"]);
+    let run = format!("private/runs/{id}-{generation}/secret/token");
+    let path = place.data().join(run);
+    let began = Instant::now();
+    while !path.is_file() {
+        assert!(began.elapsed().as_secs() < 20, "no run");
+        sleep(Duration::from_millis(30));
+    }
+    let run = orchard_host::RunFile::read(&path).unwrap();
+    let (host, token, body) = (run.host, &run.token, given.to_string());
+    let request = format!(
+        "POST /worker/tools/{tool} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n\
+         X-Orchard-Call: {}\r\nX-Orchard-Nonce: 0123456789abcdef\r\n\
+         Content-Type: application/json\r\nConnection: close\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        new_id(),
+        body.len()
+    );
+    let mut stream = TcpStream::connect(host).unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    let (_, answer) = answer.split_once("\r\n\r\n").unwrap();
+    let answer: Value = serde_json::from_str(answer).unwrap();
+    match answer["text"].as_str() {
+        Some(told) => Ok(serde_json::from_str(told.rsplit_once("\n\n").unwrap().0).unwrap()),
+        None => Err(text(&answer["message"]).into()),
+    }
 }

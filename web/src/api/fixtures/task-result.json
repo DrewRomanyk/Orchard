@@ -123,7 +123,8 @@
           "The refusal says “outdated” after a restart, where the test expects “stopped”.",
           "Not tried with two Orchards on one computer."
         ]
-      }
+      },
+      "wentAhead": false
     },
     {
       "id": "t-late-review",
@@ -140,8 +141,18 @@
       "evidence": [],
       "earlier": [],
       "waiting": [],
-      "blockedBy": "Build has to be accepted first."
+      "blockedBy": "Build has to be accepted first.",
+      "wentAhead": false
     }
   ],
-  "requests": []
+  "requests": [],
+  "stage": "open",
+  "waits": [],
+  "waitedForBy": [],
+  "plan": {
+    "version": 0,
+    "flagByOwner": false,
+    "waits": [],
+    "words": []
+  }
 }

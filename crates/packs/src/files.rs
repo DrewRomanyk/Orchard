@@ -9,12 +9,15 @@ use std::{
 };
 
 use crate::{
-    Invalid, is_unsafe,
+    Invalid, is_unsafe, named,
     open::{self, Handle},
+    quote,
 };
 
 /// Large enough for a long skill, small enough to hand to a worker.
 const LONGEST: usize = 64 * 1024;
+
+pub(crate) const MISSING: &str = "is missing";
 
 /// The folder itself may be reached through a link, because the caller chose it. Nothing
 /// read inside it may be one. It stays open, so everything comes from the same folder.
@@ -30,7 +33,14 @@ impl Folder {
             let root = Arc::new(open::root(&path)?);
             Ok(Self { path, root })
         });
-        opened.map_err(|error| invalid(path, error.to_string()))
+        opened.map_err(|error| invalid(path, told(&error)))
+    }
+
+    /// A folder in this one, which stays open too. It must not be a link.
+    pub fn inside(&self, name: &str) -> Result<Self, Invalid> {
+        let root = Arc::new(self.reach(name, open::folder)?);
+        let path = self.path.join(name);
+        Ok(Self { path, root })
     }
 
     pub fn path(&self) -> &Path {
@@ -75,7 +85,13 @@ impl Folder {
         for name in found {
             let name = name.to_string_lossy();
             if !name.starts_with('.') && !names.contains(&&*name) {
-                let why = format!("may hold only {}, not {name:?}", names.join(" and "));
+                let why = {
+                    let name = named(&name, ".");
+                    format!(
+                        "may hold only {}, and there is also something else{name}",
+                        names.join(" and ")
+                    )
+                };
                 return Err(self.invalid(inside, why));
             }
         }
@@ -88,7 +104,12 @@ impl Folder {
         inside: &str,
         last: impl Fn(&Handle, &OsStr) -> io::Result<T>,
     ) -> Result<T, Invalid> {
-        let outside = || self.invalid("", format!("{inside:?} must stay inside the folder"));
+        let outside = || {
+            self.invalid(
+                "",
+                format!("{} must stay inside the folder", quote(inside, "./")),
+            )
+        };
         let steps = Path::new(inside).components().map(|step| match step {
             Component::Normal(name) => Ok(name),
             _ => Err(outside()),
@@ -99,17 +120,26 @@ impl Folder {
         let mut path = self.path.clone();
         for folder in folders {
             path.push(folder);
-            let next = open::folder(&parent, folder);
-            parent = Arc::new(next.map_err(|error| invalid(&path, error.to_string()))?);
+            let next = open::folder(&parent, folder).map_err(|error| match error.kind() {
+                // What was wanted helps more than the name of a folder above it.
+                io::ErrorKind::NotFound => self.invalid(inside, MISSING),
+                _ => invalid(&path, told(&error)),
+            });
+            parent = Arc::new(next?);
         }
         path.push(name);
-        last(&parent, name).map_err(|error| invalid(&path, error.to_string()))
+        last(&parent, name).map_err(|error| invalid(&path, told(&error)))
+    }
+}
+
+/// The system's own words name a number, which helps nobody who forgot a file.
+fn told(error: &io::Error) -> String {
+    match error.kind() {
+        io::ErrorKind::NotFound => MISSING.into(),
+        _ => error.to_string(),
     }
 }
 
 fn invalid(path: &Path, why: impl Into<String>) -> Invalid {
-    Invalid {
-        path: path.into(),
-        why: why.into(),
-    }
+    Invalid::new(path, &why.into())
 }

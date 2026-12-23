@@ -1,0 +1,134 @@
+[
+  {
+    "byOwner": true,
+    "notInBase": false,
+    "on": "t-2",
+    "reads": "reached",
+    "step": "merging",
+    "until": "merged",
+    "why": "It uses the same clock."
+  },
+  {
+    "byOwner": true,
+    "notInBase": false,
+    "on": "t-2",
+    "reads": "not_yet",
+    "step": "merging",
+    "until": "merged",
+    "why": "It uses the same clock."
+  },
+  {
+    "byOwner": true,
+    "notInBase": false,
+    "on": "t-2",
+    "reads": "unknown",
+    "step": "merging",
+    "until": "merged",
+    "why": "It uses the same clock."
+  },
+  {
+    "byOwner": true,
+    "notInBase": false,
+    "on": "t-2",
+    "reads": "dropped",
+    "step": "merging",
+    "until": "merged",
+    "why": "It uses the same clock."
+  },
+  {
+    "byOwner": true,
+    "notInBase": false,
+    "on": "t-2",
+    "reads": "no_flag",
+    "step": "merging",
+    "until": "merged",
+    "why": "It uses the same clock."
+  },
+  {
+    "byOwner": true,
+    "notInBase": false,
+    "on": "t-2",
+    "reads": "not_yet",
+    "step": "merging",
+    "until": "design_approved",
+    "why": "It uses the same clock."
+  },
+  {
+    "byOwner": true,
+    "notInBase": false,
+    "on": "t-2",
+    "reads": "not_yet",
+    "step": "merging",
+    "until": "accepted",
+    "why": "It uses the same clock."
+  },
+  {
+    "byOwner": true,
+    "notInBase": false,
+    "on": "t-2",
+    "reads": "not_yet",
+    "step": "merging",
+    "until": "merged",
+    "why": "It uses the same clock."
+  },
+  {
+    "byOwner": true,
+    "notInBase": false,
+    "on": "t-2",
+    "reads": "not_yet",
+    "step": "merging",
+    "until": "flag_some",
+    "why": "It uses the same clock."
+  },
+  {
+    "byOwner": true,
+    "notInBase": false,
+    "on": "t-2",
+    "reads": "not_yet",
+    "step": "merging",
+    "until": "flag_everyone",
+    "why": "It uses the same clock."
+  },
+  {
+    "byOwner": true,
+    "notInBase": false,
+    "on": "t-2",
+    "reads": "not_yet",
+    "step": "merging",
+    "until": "done",
+    "why": "It uses the same clock."
+  },
+  {
+    "byOwner": true,
+    "notInBase": false,
+    "on": "t-2",
+    "phase": "Build",
+    "reads": "not_yet",
+    "says": "Build waits until “Alarms” is merged.",
+    "step": "designing",
+    "until": "merged",
+    "why": "It uses the same clock."
+  },
+  {
+    "byOwner": true,
+    "notInBase": false,
+    "on": "t-2",
+    "phase": "Build",
+    "reads": "not_yet",
+    "says": "Build waits until “Alarms” is merged.",
+    "step": "phase",
+    "until": "merged",
+    "why": "It uses the same clock."
+  },
+  {
+    "byOwner": true,
+    "notInBase": false,
+    "on": "t-2",
+    "phase": "Build",
+    "reads": "not_yet",
+    "says": "Build waits until “Alarms” is merged.",
+    "step": "merging",
+    "until": "merged",
+    "why": "It uses the same clock."
+  }
+]

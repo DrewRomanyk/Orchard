@@ -307,6 +307,11 @@ fn a_task_goes_through_all_seven_steps_beside_another_one() {
 
     // Nothing is left behind, and the owner's repository has only the new branches.
     let own = [orchard.id()];
+    // A guard ends shortly after its agent, also when the result was accepted before that.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !place.processes(&own).is_empty() && Instant::now() < deadline {
+        sleep(Duration::from_millis(50));
+    }
     assert_eq!(place.processes(&own), Vec::<String>::new());
     assert!(orchard.stop().success());
     for folder in ["work", "scratch", "readable", "private/runs"] {

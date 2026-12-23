@@ -6,17 +6,21 @@
 
 mod accounts;
 mod brief;
+mod bundles;
 mod checks;
 mod demo;
 mod fault;
 mod lead;
+mod merges;
 mod owner;
 mod places;
+mod plans;
 mod programs;
 mod projects;
 mod repair;
 mod runs;
 mod show;
+mod trials;
 mod worker;
 
 use std::{
@@ -64,6 +68,8 @@ pub struct Options {
     pub program: PathBuf,
     /// Each is a pack or a folder of packs.
     pub packs: Vec<PathBuf>,
+    /// Private folders that the owner attached. A pack in one is text, and nothing else counts yet.
+    pub bundles: Vec<PathBuf>,
     /// The pack that comes with Orchard. How to work in a run is only ever read from here.
     pub own_pack: PathBuf,
     /// The folder of the `run-checks` extension.
@@ -91,7 +97,9 @@ pub struct Parts {
     owner_turn: tokio::sync::Mutex<()>,
     live: runs::Live,
     checks: checks::Checks,
+    trials: trials::Trials,
     heads: Mutex<HashMap<String, projects::Head>>,
+    looked: Mutex<HashMap<String, Arc<tokio::sync::Mutex<merges::Looked>>>>,
     /// Git locks a file while it makes a copy or reads a branch, and refuses a second one.
     copies: tokio::sync::Mutex<HashMap<PathBuf, orchard_runner::Project>>,
     reading_head: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -138,10 +146,12 @@ async fn runner<T: Send + 'static>(
 
 impl From<orchard_store::Error> for Refusal {
     fn from(error: orchard_store::Error) -> Self {
-        Self::new(
-            Problem::Failed,
-            format!("Orchard's database did not take this: {error}."),
-        )
+        let message = match error {
+            // It says itself what to do.
+            orchard_store::Error::Configuration(why) => why.to_string(),
+            error => format!("Orchard's database did not take this: {error}."),
+        };
+        Self::new(Problem::Failed, message)
     }
 }
 
@@ -172,10 +182,12 @@ fn sentence(text: &str) -> String {
 }
 
 impl Orchard {
-    /// Opens the data and makes the tools known. Nothing runs yet.
+    /// Opens the data and makes the tools known. Nothing runs yet. The caller holds the lock on the
+    /// data folder, so there is no other Host.
     pub async fn open(options: Options) -> Reply<Self> {
         let places = Places::open(&options.data)?;
         let store = Store::open(&places.database()).await?;
+        store.forget_reads().await?;
         let stand_in = options.stand_in.as_deref();
         let stand_in = stand_in.map(|scripts| (&*options.program, scripts));
         let tools = match stand_in.filter(|_| options.demo.is_some()) {
@@ -194,7 +206,9 @@ impl Orchard {
             owner_turn: tokio::sync::Mutex::default(),
             live: runs::Live::default(),
             checks: checks::Checks::default(),
+            trials: trials::Trials::default(),
             heads: Mutex::default(),
+            looked: Mutex::default(),
             copies: tokio::sync::Mutex::default(),
             reading_head: Mutex::default(),
             giving: Mutex::default(),
@@ -300,6 +314,7 @@ impl Orchard {
         let mut closing = self.closing.subscribe();
         let mut round = 0_u32;
         let mut giving: Option<JoinHandle<()>> = None;
+        let mut looking: Option<JoinHandle<()>> = None;
         loop {
             self.stop_overdue_leads().await;
             self.ask_tools(Ask::Due);
@@ -307,6 +322,10 @@ impl Orchard {
                 if giving.as_ref().is_none_or(JoinHandle::is_finished) {
                     let give = |orchard: Self| async move { orchard.give_all_accepted().await };
                     giving = Some(self.spawn(give));
+                }
+                if looking.as_ref().is_none_or(JoinHandle::is_finished) {
+                    let look = |orchard: Self| async move { orchard.look_everywhere().await };
+                    looking = Some(self.spawn(look));
                 }
                 if let Err(refusal) = self.settle_loose().await {
                     eprintln!(

@@ -11,7 +11,7 @@ use orchard_runner::{Adapter, Antigravity, Claude, Codex, StandIn, WhyNot};
 use orchard_store::{AccountView, Reach};
 
 use super::{fault, sentence, show};
-use crate::types::{Account, AccountKind, KeptAnswer, Starts};
+use crate::types::{Account, AccountKind, KeptAnswer, Starts, UsageLimit};
 
 /// Tools change rarely, and asking one takes up to half a minute.
 const FRESH: Duration = Duration::from_secs(60);
@@ -291,7 +291,10 @@ impl Tools {
     }
 
     pub fn show(&self, account: &AccountView) -> Account {
-        let why = self.why_not(&account.id);
+        let broken = self.why_not(&account.id);
+        // Waiting does not help against anything else.
+        let limit = account.limit.as_ref().filter(|_| broken.is_none());
+        let why = broken.or_else(|| limit.map(|limit| limit.said.clone()));
         let tool = self.find(&account.id);
         let kind = show::plan(account.kind);
         Account {
@@ -309,6 +312,10 @@ impl Tools {
             },
             why,
             kept: tool.and_then(|tool| lock(&tool.answer).kept()),
+            limit: limit.map(|limit| UsageLimit {
+                until: limit.until.clone(),
+                guessed: limit.guessed,
+            }),
         }
     }
 }
@@ -425,6 +432,8 @@ impl Tool {
 
 #[cfg(test)]
 mod tests {
+    use orchard_store::AtLimit;
+
     use super::{
         super::{Options, Orchard, Outside},
         *,
@@ -449,6 +458,42 @@ mod tests {
         let tools = Tools::new("/nowhere", None);
         let balanced = tools.all().filter(|tool| tool.3).map(|tool| tool.0);
         assert_eq!(balanced.collect::<Vec<_>>(), ["codex", "antigravity"]);
+    }
+
+    #[test]
+    fn an_account_at_its_limit_is_not_available_and_says_until_when() {
+        let said = "Usage limit reached.";
+        let shown = |tools: &Tools, id: &str| {
+            tools.show(&AccountView {
+                id: id.into(),
+                name: id.into(),
+                kind: Plan::StandIn,
+                budget: Spending::NoLimit,
+                balanced: false,
+                limit: Some(AtLimit {
+                    said: said.into(),
+                    until: "2026-12-27T09:30:00Z".into(),
+                    guessed: true,
+                }),
+            })
+        };
+        let limited = shown(
+            &Tools::of_demo(Path::new("/orchard"), Path::new("/s")),
+            STAND_IN,
+        );
+        assert!(!limited.available);
+        assert_eq!(limited.why.unwrap(), said);
+        let limit = limited.limit.unwrap();
+        assert_eq!(
+            (&*limit.until, limit.guessed),
+            ("2026-12-27T09:30:00Z", true)
+        );
+        // Trying anyway cannot help against this, so nothing offers it.
+        let tools = Tools::new("/nowhere", None);
+        assert!(tools.ask("codex", Ask::Often, AT));
+        let missing = shown(&tools, "codex");
+        assert!(missing.why.unwrap().contains("not installed"));
+        assert_eq!(missing.limit, None);
     }
 
     #[test]
@@ -592,6 +637,7 @@ mod tests {
             data: dir.path().into(),
             program: PathBuf::new(),
             packs: vec![],
+            bundles: vec![],
             own_pack: PathBuf::new(),
             run_checks: PathBuf::new(),
             path: String::new(),

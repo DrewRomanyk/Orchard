@@ -13,6 +13,10 @@ use std::{
 use orchard_packs::{
     Extension, Item, Job, Observation, Problem, Report, Request, Why, load_extensions,
 };
+use rustix::{
+    io::Errno,
+    process::{Pid, getpgid},
+};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -100,10 +104,12 @@ fn values(observation: &Observation) -> Vec<(&str, &str)> {
 }
 
 fn is_running(pid: &str) -> bool {
-    let found = Command::new("ps").args(["-o", "stat=", "-p", pid]).output();
-    let state = String::from_utf8(found.unwrap().stdout).unwrap();
     // One that has ended stays until its new parent collects it, which in a container may be never.
-    !state.trim().is_empty() && !state.trim().starts_with('Z')
+    // Linux says so here. macOS does not find such a process below. Nothing asks `ps`, because no
+    // check in a sandbox may start it.
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    let id = Pid::from_raw(pid.parse().unwrap()).unwrap();
+    !stat.contains(") Z ") && getpgid(Some(id)) != Err(Errno::SRCH)
 }
 
 /// The process gets a moment, because its new parent has to collect it.
@@ -652,6 +658,8 @@ impl Repo {
         let result = found.run(&job, &mut |r| {
             heard.push(format!("{} {}", r.about, r.value))
         });
+        // A check that prints is told more than once.
+        heard.dedup();
         (heard, result)
     }
 }
@@ -833,6 +841,46 @@ fn run_checks_finds_an_edit_that_git_was_told_to_hide() {
     }
 }
 
+/// It is all that is left of a check that hangs, because a stopped run gives no result.
+#[test]
+fn run_checks_tells_the_end_of_the_output_while_a_check_runs() {
+    let repo = Repo::new();
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    let folder = TempDir::new().unwrap();
+    let own = repository().join("extensions/run-checks");
+    for file in fs::read_dir(own).unwrap().map(Result::unwrap) {
+        fs::copy(file.path(), folder.path().join(file.file_name())).unwrap();
+    }
+    let manifest = folder.path().join("extension.json");
+    let mut short: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    short["timeLimitSeconds"] = json!(4);
+    fs::write(&manifest, short.to_string()).unwrap();
+    let extension = Extension::load(folder.path()).unwrap();
+    let told = |script: &str| {
+        let job = Job {
+            folder: repo.folder.path(),
+            request: &request(&head, &[("hangs", sh(script))]),
+            wrapper: &[],
+            env: &[path()],
+            stop: &AtomicBool::new(false),
+        };
+        let mut told = Vec::new();
+        let result = extension.run(&job, &mut |r| {
+            assert_eq!(r.value, "running");
+            told.extend(r.output.clone());
+        });
+        assert!(matches!(result.unwrap_err().why, Why::TimeLimit(_)));
+        told
+    };
+    let hangs = "printf '\\033[31mfirst\\033[0m\\n'; sleep 0.2; echo last >&2; sleep 300";
+    assert_eq!(told(hangs).last().unwrap(), "first\nlast\n");
+    // Orchard refuses a run that writes too much, so this one is told less often.
+    let much = told("yes");
+    assert!((1..=2).contains(&much.len()), "{}", much.len());
+    assert!(much.iter().all(|output| output.len() <= 8000));
+    assert_eq!(told("sleep 300"), Vec::<String>::new());
+}
+
 #[test]
 fn run_checks_ends_everything_a_check_started_before_going_on() {
     let repo = Repo::new();
@@ -841,7 +889,11 @@ fn run_checks_ends_everything_a_check_started_before_going_on() {
         (trap '' TERM HUP; while :; do echo bad > first; sleep 0.1; printf first > first; sleep 0.1; done) &
         echo $! > .git/child; sleep 0.05; printf first > first";
     let watches = "
-        ps -o stat= -p $(cat .git/child) | grep -v Z && exit 1
+        child=$(cat .git/child)
+        case $(cat /proc/$child/stat 2>/dev/null) in
+            *') Z '*) ;;
+            *) kill -0 $child 2>/dev/null && exit 1 ;;
+        esac
         for i in 1 2 3 4 5 6 7 8 9 10; do test \"$(cat first)\" = first || exit 1; sleep 0.05; done";
     let items = [("meddles", sh(meddles)), ("watches", sh(watches))];
     // The first check may be caught in the act. It must never reach the second.
@@ -873,16 +925,24 @@ fn a_check_does_not_outlive_run_checks() {
         env: &[path()],
         stop: &stop,
     };
-    let result = thread::scope(|scope| {
-        scope.spawn(|| {
+    let (running, result) = thread::scope(|scope| {
+        let watch = scope.spawn(|| {
             let give_up = Instant::now() + Duration::from_secs(20);
             while !pids.exists() && Instant::now() < give_up {
                 thread::sleep(Duration::from_millis(10));
             }
+            let pids = fs::read_to_string(&pids).unwrap_or_default();
+            let running = pids
+                .split_whitespace()
+                .filter(|pid| is_running(pid))
+                .count();
             stop.store(true, Ordering::Relaxed);
+            running
         });
-        extension.run(&job, &mut |_| {})
+        let result = extension.run(&job, &mut |_| {});
+        (watch.join().unwrap(), result)
     });
+    assert_eq!(running, 2, "or nobody could tell that they ended");
     assert_eq!(result.unwrap_err().why, Why::Stopped);
     let pids = fs::read_to_string(pids).unwrap();
     assert_eq!(pids.split_whitespace().count(), 2);

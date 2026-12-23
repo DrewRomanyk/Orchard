@@ -37,3 +37,15 @@ path = "../../journeys/answer-once.rs"
 [[test]]
 name = "told-once"
 path = "../../journeys/told-once.rs"
+
+[[test]]
+name = "change-checks"
+path = "../../journeys/change-checks.rs"
+
+[[test]]
+name = "wait-for-others"
+path = "../../journeys/wait-for-others.rs"
+
+[[test]]
+name = "end-an-initiative"
+path = "../../journeys/end-an-initiative.rs"
