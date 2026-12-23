@@ -279,6 +279,7 @@ export class Mock {
       if (part === "lead" && more === "notes") return { of: "now", from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: 0 } satisfies Changes;
     }
     if (kind === "tasks") {
+      if (!id) return w.tasks.map(summary);
       const task = this.task(id);
       if (!part) return full(task);
       if (part === "design") return { number: Number(more), text: found(w.texts.get(id)?.get(Number(more))) };
