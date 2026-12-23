@@ -1,11 +1,16 @@
-use std::path::{Path, PathBuf};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 use orchard_core::document::{PROTECTED, protected_name};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     Checked, Invalid, Loaded, check_format, check_line, check_list, check_name, check_version,
-    ensure, files::Folder, load_all, not_null, object, same_name,
+    ensure,
+    files::{Folder, MISSING},
+    load_all, not_null, object, real, same_name, unopened,
 };
 
 /// Every design has these first ones of the protected sections.
@@ -18,6 +23,8 @@ const MOST_PHASES: usize = 12;
 /// Text that is ready to hand out. Later changes on disk do not reach it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pack {
+    /// The real path.
+    pub folder: PathBuf,
     pub name: String,
     pub version: String,
     pub description: String,
@@ -102,6 +109,41 @@ pub fn load_packs(folders: &[PathBuf]) -> Loaded<Pack> {
     load_all(folders, Pack::load, |pack| &pack.name)
 }
 
+/// Each place is a pack, or a folder that holds packs. One without any is refused too, because
+/// somebody expects something of it.
+pub fn load_places(places: &[PathBuf]) -> Loaded<Pack> {
+    let (mut folders, mut refused) = (Vec::new(), Vec::new());
+    for place in places {
+        match packs_in(place) {
+            Ok(found) => folders.extend(found),
+            Err(invalid) => refused.push(invalid),
+        }
+    }
+    let mut loaded = load_packs(&folders);
+    loaded.refused.splice(0..0, refused);
+    loaded
+}
+
+fn packs_in(place: &Path) -> Result<Vec<PathBuf>, Invalid> {
+    let is_pack = |folder: &PathBuf| folder.join("pack.json").is_file();
+    if is_pack(&place.into()) {
+        return Ok(vec![place.into()]);
+    }
+    let inside = fs::read_dir(place).map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => unopened(place, MISSING),
+        _ => unopened(place, &error.to_string()),
+    })?;
+    let inside = inside.flatten().map(|entry| entry.path());
+    let mut inside: Vec<_> = inside.filter(is_pack).collect();
+    inside.sort();
+    if inside.is_empty() {
+        let why = "There is no pack.json in it, nor in a folder inside it. Give a pack, or the \
+                   folder that holds your packs.";
+        return Err(Invalid::new(&real(place), why));
+    }
+    Ok(inside)
+}
+
 impl Pack {
     pub fn load(folder: &Path) -> Result<Self, Invalid> {
         Self::read(&Folder::open(folder)?)
@@ -124,6 +166,7 @@ impl Pack {
             workflows.push(new);
         }
         Ok(Self {
+            folder: folder.path().into(),
             name: file.name,
             version: file.version,
             description: file.description,

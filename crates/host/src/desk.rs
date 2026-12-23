@@ -61,7 +61,7 @@ desk! {
         feedback(project: &str) -> Vec<Feedback>;
         accounts() -> Vec<Account>;
         packs() -> Vec<Pack>;
-        bundles() -> Vec<Bundle>;
+        bundles() -> Bundles;
 
         add_project(owner: &str, new: NewProject) -> Project;
         set_lead(owner: &str, project: &str, set: SetLead) -> Project;

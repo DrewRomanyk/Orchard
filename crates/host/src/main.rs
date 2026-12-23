@@ -246,7 +246,7 @@ async fn host(
         }
         None => println!("It keeps its data in {}", data.path().display()),
     }
-    orchard.tell_bundles();
+    orchard.tell_attached();
     if serve.print_link || io::stdout().is_terminal() {
         offer_links(host.door(), host.port());
     } else {

@@ -6,7 +6,8 @@ use std::{
 };
 
 use orchard_packs::{
-    Pack, Part, RunnerPlugin, Snapshot, load_bundle, load_bundles, load_packs, load_runners,
+    Pack, Part, RunnerPlugin, Snapshot, load_bundle, load_bundles, load_packs, load_places,
+    load_runners,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -430,6 +431,37 @@ fn one_bad_folder_does_not_take_the_others_down() {
     let refused: Vec<_> = loaded.refused.iter().map(ToString::to_string).collect();
     assert_eq!(refused.len(), 3);
     assert!(refused[1].contains("already provides"), "{}", refused[1]);
+}
+
+/// The owner reads these on the page, so each says what to do.
+#[test]
+fn a_place_without_a_pack_is_refused_with_a_sentence() {
+    let (good, broken) = (example(), example());
+    let empty = tempfile::tempdir().unwrap();
+    let pack = broken.path().join("pack");
+    change(&pack, "pack.json", &json!({"color": "green"}));
+    let missing = empty.path().join("missing");
+
+    let places = [&missing, empty.path(), broken.path(), good.path()].map(PathBuf::from);
+    let loaded = load_places(&places);
+    assert_eq!(loaded.ready.len(), 1);
+    let real = |folder: &Path| fs::canonicalize(folder).unwrap();
+    assert_eq!(loaded.ready[0].folder, real(&good.path().join("pack")));
+    let refused: Vec<_> = (loaded.refused.iter())
+        .map(|refused| (refused.path.clone(), &*refused.why))
+        .collect();
+    let nothing = "There is no pack.json in it, nor in a folder inside it. Give a pack, or the \
+                   folder that holds your packs.";
+    let newer = "pack.json has the field 'color', which this Orchard does not know. It is a \
+                 mistake, or it needs a newer Orchard.";
+    assert_eq!(
+        refused,
+        [
+            (missing, "There is no such folder."),
+            (real(empty.path()), nothing),
+            (real(&pack), newer),
+        ]
+    );
 }
 
 #[test]

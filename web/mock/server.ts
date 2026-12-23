@@ -270,6 +270,7 @@ export class Mock {
     if (kind === "inbox") return { items: this.inbox() };
     if (kind === "accounts") return w.accounts;
     if (kind === "packs") return w.packs;
+    if (kind === "bundles") return w.bundles;
     if (kind === "projects") {
       if (!id) return w.projects;
       this.project(id);

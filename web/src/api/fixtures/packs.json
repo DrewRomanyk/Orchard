@@ -1,24 +1,30 @@
 [
   {
+    "from": "orchard",
+    "folder": "/Users/drew/orchard/packs/engineering",
     "name": "engineering",
     "version": "0.3.0",
     "description": "Design first, then build, then have someone else look.",
     "skills": [
       {
         "name": "design",
-        "description": "Use when a change needs an agreed direction before code."
+        "description": "Use when a change needs an agreed direction before code.",
+        "text": "# design\n\nRead this first.\n"
       },
       {
         "name": "implement",
-        "description": "Use when an approved design is ready to build."
+        "description": "Use when an approved design is ready to build.",
+        "text": "# implement\n\nRead this first.\n"
       },
       {
         "name": "verify",
-        "description": "Use when a result needs proof on the exact commit."
+        "description": "Use when a result needs proof on the exact commit.",
+        "text": "# verify\n\nRead this first.\n"
       },
       {
         "name": "review",
-        "description": "Use when finished work needs an independent critique."
+        "description": "Use when finished work needs an independent critique.",
+        "text": "# review\n\nRead this first.\n"
       }
     ],
     "workflows": [

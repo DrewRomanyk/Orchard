@@ -5,7 +5,7 @@
   { "why": "a newer format", "file": "bundle.json", "change": { "format": 2, "themes": ["dark"] },
     "says": "bundle.json has format 2, and this Orchard reads format 1. Update Orchard, or go back to an older version of the bundle." },
   { "why": "a part this Orchard does not know", "file": "bundle.json", "change": { "themes": ["dark"] },
-    "says": "bundle.json has the field 'themes', which this Orchard does not know. It is a mistake, or the bundle needs a newer Orchard." },
+    "says": "bundle.json has the field 'themes', which this Orchard does not know. It is a mistake, or it needs a newer Orchard." },
   { "why": "a setting for everybody's safety", "file": "bundle.json", "change": { "settings": { "sandbox": "off" } } },
   { "why": "a field that writes into the terminal", "file": "bundle.json", "change": { "\u001b[2J\u202eko": true } },
   { "why": "a description with words that only an agent sees", "file": "bundle.json", "change": { "description": "Ours\udb40\udc49\udb40\udc67" } },

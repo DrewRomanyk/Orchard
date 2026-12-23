@@ -16,7 +16,7 @@ mod runner;
 
 pub use bundle::{Bundle, Later, Part, load_bundle, load_bundles};
 pub use extension::{Extension, Item, Request, load_extensions};
-pub use pack::{Pack, Phase, Skill, Snapshot, Workflow, load_packs};
+pub use pack::{Pack, Phase, Skill, Snapshot, Workflow, load_packs, load_places};
 pub use run::{CHECK_CHANGED, Job, Observation, Problem, Report, Why};
 pub use runner::{RunnerPlugin, load_runners};
 
@@ -71,7 +71,8 @@ pub struct Loaded<T> {
     pub refused: Vec<Invalid>,
 }
 
-/// If two folders claim one name, the first keeps it. The caller's order decides.
+/// If two folders claim one name, the first keeps it. The caller's order decides. Each refusal has
+/// the folder as its path and one sentence that names the file inside it.
 fn load_all<T>(
     folders: &[PathBuf],
     load: impl Fn(&std::path::Path) -> Result<T, Invalid>,
@@ -80,15 +81,53 @@ fn load_all<T>(
     let (mut ready, mut refused) = (Vec::new(), Vec::new());
     for folder in folders {
         match load(folder) {
-            Err(invalid) => refused.push(invalid),
-            Ok(new) if ready.iter().any(|old| name(old) == name(&new)) => refused.push(Invalid {
-                path: folder.clone(),
-                why: format!("another folder already provides \"{}\"", name(&new)),
+            Err(error) => refused.push(match error.path == *folder {
+                true => unopened(folder, &error.why),
+                false => Invalid::new(&real(folder), &sentence(&real(folder), &error)),
             }),
+            Ok(new) if ready.iter().any(|old| name(old) == name(&new)) => {
+                let name = name(&new);
+                let why =
+                    format!("Another folder already provides '{name}'. Leave one of them out.");
+                refused.push(Invalid::new(&real(folder), &why));
+            }
             Ok(new) => ready.push(new),
         }
     }
     Loaded { ready, refused }
+}
+
+fn real(folder: &Path) -> PathBuf {
+    std::fs::canonicalize(folder).unwrap_or_else(|_| folder.into())
+}
+
+fn unopened(folder: &Path, why: &str) -> Invalid {
+    let why = match why {
+        MISSING => "There is no such folder.".into(),
+        why => format!("The folder cannot be opened: {why}."),
+    };
+    Invalid::new(folder, &why)
+}
+
+fn sentence(folder: &Path, error: &Invalid) -> String {
+    let path = error.path.strip_prefix(folder);
+    let path = path.unwrap_or(&error.path).display().to_string();
+    match &*error.why {
+        MISSING => format!("{path} is missing."),
+        why => unfit(&path, why),
+    }
+}
+
+/// An unknown field is the one mistake that may be no mistake.
+fn unfit(path: &str, why: &str) -> String {
+    let field = why.strip_prefix("unknown field `");
+    match field.and_then(|rest| rest.split_once('`')) {
+        Some((field, _)) => format!(
+            "{path} has the field '{field}', which this Orchard does not know. It is a mistake, \
+             or it needs a newer Orchard."
+        ),
+        None => format!("{path} does not fit: {}.", why.trim_end_matches('.')),
+    }
 }
 
 type Checked = Result<(), String>;

@@ -60,7 +60,8 @@ fn work_that_began_with_a_private_workflow_goes_on_without_it() {
 
     // The page can show what counts, and that the rest does nothing yet.
     let shown = host.get("/api/bundles");
-    let [shown] = &shown.as_array().unwrap()[..] else {
+    assert_eq!(shown["refused"], json!([]));
+    let [shown] = &shown["attached"].as_array().unwrap()[..] else {
         panic!("one bundle: {shown}");
     };
     assert_eq!(shown["folder"], json!(bundle));
@@ -79,6 +80,23 @@ fn work_that_began_with_a_private_workflow_goes_on_without_it() {
         ]
     );
 
+    // Whose words an agent gets, and the words themselves.
+    let packs = host.get("/api/packs");
+    let whose = packs.as_array().unwrap().iter();
+    let whose: Vec<_> = whose
+        .map(|pack| (text(&pack["name"]), text(&pack["from"])))
+        .collect();
+    assert_eq!(
+        whose,
+        [
+            ("engineering", "orchard"),
+            ("orchard", "orchard"),
+            ("example-tools-incidents", "bundle"),
+        ]
+    );
+    let told = text(&packs[2]["skills"][0]["text"]);
+    assert!(told.contains("Mark what you concluded"), "{told}");
+
     let project = host.add_project_with(&place, &json!([]));
     let task = host.add_task_with(&project, "Cards were refused", LOOK_BACK);
     let phases = |task: &Value| -> Vec<(Value, Value)> {
@@ -94,7 +112,8 @@ fn work_that_began_with_a_private_workflow_goes_on_without_it() {
     // The folder is gone, and Orchard starts without a word about it.
     fs::remove_dir_all(&bundle).unwrap();
     let host = Orchard::start(&place);
-    assert_eq!(host.get("/api/bundles"), json!([]));
+    let nothing = json!({ "refused": [], "attached": [] });
+    assert_eq!(host.get("/api/bundles"), nothing);
     assert!(!names(&host).contains(&"example-tools-incidents".to_owned()));
     assert_eq!(phases(&host.task(&task)), before);
 
@@ -132,10 +151,22 @@ fn a_bundle_that_does_not_fit_stops_nothing_else() {
     let newer = manifest.replace("\"format\": 1", "\"format\": 2");
     assert_ne!(newer, manifest);
     fs::write(bundle.join("bundle.json"), newer).unwrap();
+    fs::create_dir_all(place.path("packs/own")).unwrap();
+    let pack = json!({ "format": 1, "name": "own", "version": "1.0.0", "description": "Mine.",
+        "skills": ["look"], "workflows": [] });
+    fs::write(place.path("packs/own/pack.json"), pack.to_string()).unwrap();
     let host = Orchard::start(&place);
     let says = "bundle.json has format 2, and this Orchard reads format 1. Update Orchard, or go \
                 back to an older version of the bundle.";
-    let shown = json!([{ "folder": bundle, "packs": [], "later": [], "refused": says }]);
+    // A pack that somebody gave with --packs says it in the same place.
+    let own = place.path("packs/own");
+    let shown = json!({
+        "refused": [
+            { "what": "bundle", "folder": bundle, "why": says },
+            { "what": "pack", "folder": own, "why": "skills/look/SKILL.md is missing." },
+        ],
+        "attached": [],
+    });
     assert_eq!(host.get("/api/bundles"), shown);
     assert_eq!(names(&host), ["engineering", "orchard"]);
     let project = host.add_project_with(&place, &json!([]));

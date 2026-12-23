@@ -401,14 +401,27 @@ impl OwnerDesk for Orchard {
     }
 
     async fn packs(&self) -> Reply<Vec<Pack>> {
-        let (own, packs) = self.all_packs().await?;
-        Ok(packs.iter().map(|pack| show::pack(pack, &own)).collect())
+        let own = self.own_pack().await?;
+        let orchard = self.clone();
+        let (alone, bundles) = blocking(move || orchard.attached()).await?;
+        // By its place, because any pack can call itself anything.
+        let from = |pack: &packs::Pack| match pack.folder.parent() == own.folder.parent() {
+            true => PackFrom::Orchard,
+            false => PackFrom::Folder,
+        };
+        let alone = alone.ready.iter().map(|pack| (pack, from(pack)));
+        let bundled = bundles.ready.iter().flat_map(|bundle| &bundle.packs);
+        let bundled = bundled.map(|pack| (pack, PackFrom::Bundle));
+        let all = alone.chain(bundled);
+        Ok(all
+            .map(|(pack, from)| show::pack(pack, from, &own))
+            .collect())
     }
 
-    async fn bundles(&self) -> Reply<Vec<Bundle>> {
+    async fn bundles(&self) -> Reply<Bundles> {
         let orchard = self.clone();
-        let loaded = blocking(move || Self::bundles(&orchard, &orchard.packs_alone())).await?;
-        Ok(bundles::shown(loaded))
+        let (alone, bundles) = blocking(move || orchard.attached()).await?;
+        Ok(bundles::shown(alone.refused, bundles))
     }
 
     async fn repository(&self, folder: &str) -> Reply<Repository> {

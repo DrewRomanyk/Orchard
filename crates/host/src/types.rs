@@ -83,6 +83,9 @@ words! {
     /// - `continue`: an answer, a note or a new design waits for the next worker.
     /// - `result`: a result waits for the owner.
     enum PhaseStatus { Blocked, Ready, Working, Asks, Stopped, Continue, Result, Done, }
+    /// Whose words a pack is made of. `folder` is one that the owner gave with `--packs`.
+    enum PackFrom { Orchard, Bundle, Folder, }
+    enum Attached { Bundle, Pack, }
     enum PartKind { Extension, Kind, Connector, Runner, }
     enum LeadStatus { Idle, Working, Stopped, }
     enum Ending { Finished, Asked, Stopped, Failed, Lost, }
@@ -435,6 +438,9 @@ sent! {
     }
 
     struct Pack {
+        from: PackFrom,
+        /// Absolute real path.
+        folder: String,
         name: String,
         version: String,
         description: String,
@@ -442,10 +448,28 @@ sent! {
         workflows: Vec<Workflow>,
     }
 
-    struct Skill { name: String, description: String, }
+    struct Skill {
+        name: String,
+        description: String,
+        /// The whole `SKILL.md`, as an agent gets it.
+        text: String,
+    }
 
-    /// A private folder that the owner attached when they started Orchard. It fits as a whole or
-    /// nothing of it counts.
+    struct Bundles {
+        /// These come first, because something is to be done about them.
+        refused: Vec<Refused>,
+        attached: Vec<Bundle>,
+    }
+
+    /// A folder that the owner gave, of which nothing counts.
+    struct Refused {
+        what: Attached,
+        folder: String,
+        /// One sentence or two that say what to do.
+        why: String,
+    }
+
+    /// A private folder that the owner attached when they started Orchard.
     struct Bundle {
         /// Absolute real path.
         folder: String,
@@ -453,12 +477,9 @@ sent! {
         packs: Vec<String>,
         /// Listed, but Orchard does nothing with them yet. Say so, or somebody waits for them.
         later: Vec<BundlePart>,
-        ;
         name: String,
         version: String,
         description: String,
-        /// Why nothing of it counts, in one sentence that says what to do. Then there is no name.
-        refused: String,
     }
 
     struct BundlePart { part: PartKind, name: String, description: String, }

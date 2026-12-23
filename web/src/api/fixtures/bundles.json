@@ -1,0 +1,21 @@
+{
+  "refused": [
+    {
+      "what": "bundle",
+      "folder": "/Users/drew/half-done",
+      "why": "bundle.json is missing. Give the folder that holds it."
+    }
+  ],
+  "attached": [
+    {
+      "folder": "/Users/drew/example-tools",
+      "packs": ["example-tools-incidents"],
+      "later": [
+        { "part": "connector", "name": "incident-desk", "description": "Reads incidents from the incident desk." }
+      ],
+      "name": "example-tools",
+      "version": "1.0.0",
+      "description": "A fictional bundle."
+    }
+  ]
+}

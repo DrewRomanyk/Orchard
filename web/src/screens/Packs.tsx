@@ -1,52 +1,189 @@
+import { useId, type ReactNode } from "react";
+import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import { Inert } from "../text/Text.tsx";
-import { More, Title, Wait } from "../ui/parts.tsx";
+import type { Bundle, BundlePart, Bundles, Pack, Refused, Skill, Workflow } from "../api/types.ts";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/collapsible.tsx";
+import { Inert, Said } from "../text/Text.tsx";
+import { Title, Wait } from "../ui/parts.tsx";
+import { go, href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
-import { count } from "../ui/words.ts";
+import { count, packFrom } from "../ui/words.ts";
 
-export function PacksPage() {
+/** What is unfolded stands in the address, so that Back and a bookmark find it again. */
+export function PacksPage({ params }: { params: URLSearchParams }) {
+  const all = together({ packs: useRead(paths.read.packs), bundles: useRead(paths.read.bundles) });
+  const open = new Set(params.get("open")?.split(" "));
+  const fold: Fold = {
+    isOpen: (id) => open.has(id),
+    set: (id, isOpen) => {
+      const next = [...open].filter((one) => one !== id).concat(isOpen ? id : []).join(" ");
+      go(href(["packs"], { open: next || undefined }), { replace: true });
+    },
+  };
   return (
-    <div className="page">
-      <Title name="Packs">Packs</Title>
-      <p className="lede">A pack brings workflows for new tasks and skills that workers read. You can look at them here. They change on disk, not on this page.</p>
-      <Wait of={useRead(paths.read.packs)} what="packs">
-        {(packs) => packs.length === 0 ? <p>No packs are installed.</p> : (
-          <ul className="plain rows">
-            {packs.map((pack) => (
-              <li key={pack.name}>
-                <h2><Inert text={pack.name} /> <span className="quiet"><Inert text={pack.version} /></span></h2>
-                <p><Inert text={pack.description} /></p>
-                <h3>Workflows</h3>
-                {pack.workflows.map((flow) => (
-                  <More key={flow.id} title={<><Inert text={flow.name} /> <span className="quiet">version <Inert text={flow.version} />, {count(flow.phases.length, "phase")}</span></>}>{() => <>
-                    <p><Inert text={flow.description} /></p>
-                    <ol className="steps">
-                      {flow.phases.map((phase, i) => (
-                        <li key={i}>
-                          <b><Inert text={phase.name} /></b> <Inert text={phase.purpose} />
-                          <span className="quiet">
-                            {" "}Done when: <Inert text={phase.proof} />
-                            {phase.readOnly ? " Reads only, changes no files." : ""}
-                            {phase.skills.length ? <> Skills: <Inert text={phase.skills.join(", ")} /></> : null}
-                          </span>
-                        </li>
-                      ))}
-                    </ol>
-                  </>}</More>
-                ))}
-                <h3>Skills</h3>
-                <More title={count(pack.skills.length, "skill")}>{() => (
-                  <dl className="terms">
-                    {pack.skills.map((skill) => (
-                      <div key={skill.name}><dt><Inert text={skill.name} /></dt><dd><Inert text={skill.description} /></dd></div>
-                    ))}
-                  </dl>
-                )}</More>
-              </li>
-            ))}
-          </ul>
+    <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-4 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
+      <div className="grid gap-1">
+        <Title name="Packs and bundles" className="font-sans text-xl font-bold tracking-normal">Packs and bundles</Title>
+        <p className="text-muted-foreground">
+          A pack brings workflows for new tasks and skills. A skill is a text that an agent gets to read. Here you see them word for word. They change on disk, not on this page.
+        </p>
+      </div>
+      <Wait of={all} what="packs and bundles">
+        {({ packs, bundles }) => (
+          <div className="grid grid-cols-[minmax(0,1fr)] divide-y divide-border">
+            {bundles.refused.length > 0 && <LeftOut refused={bundles.refused} />}
+            <Attached bundles={bundles.attached} />
+            {packs.map((pack) => <PackPart key={pack.folder} pack={pack} bundles={bundles} fold={fold} />)}
+          </div>
         )}
       </Wait>
     </div>
+  );
+}
+
+interface Fold {
+  isOpen: (id: string) => boolean;
+  set: (id: string, isOpen: boolean) => void;
+}
+
+const HEAD = "font-sans text-lg font-semibold tracking-normal";
+const QUIET = "text-sm text-muted-foreground";
+
+function Part({ name, children }: { name: ReactNode; children: ReactNode }) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="grid grid-cols-[minmax(0,1fr)] gap-2.5 py-4">
+      <h2 id={id} className={HEAD}>{name}</h2>
+      {children}
+    </section>
+  );
+}
+
+const Folder = ({ path }: { path: string }) => <span className="font-mono text-sm wrap-anywhere"><Inert text={path} /></span>;
+
+function LeftOut({ refused }: { refused: Refused[] }) {
+  return (
+    <Part name="Left out">
+      <p className={QUIET}>Nothing in these folders counts. Orchard reads them again each time, so after a repair you only load this page again.</p>
+      <ul className="grid list-none gap-2">
+        {refused.map((one) => (
+          <li key={`${one.what} ${one.folder}`} className="grid gap-1 rounded-md bg-destructive-soft px-3 py-2.5">
+            <p className="font-semibold text-destructive">{one.what === "bundle" ? "Bundle" : "Pack"} <Folder path={one.folder} /></p>
+            <p><Inert text={one.why} /></p>
+          </li>
+        ))}
+      </ul>
+    </Part>
+  );
+}
+
+const partWord: Record<BundlePart["part"], string> = { extension: "Extension", kind: "Kind", connector: "Connector", runner: "Runner" };
+
+function Attached({ bundles }: { bundles: Bundle[] }) {
+  return (
+    <Part name="Bundles">
+      {bundles.length === 0 ? <>
+        <p>A bundle is a private folder with your own packs, which Orchard uses beside its own. None is attached. Attach one when you start Orchard:</p>
+        <p><code>orchard serve --bundle &lt;folder&gt;</code></p>
+      </> : bundles.map((bundle) => (
+        <article key={bundle.folder} className="grid gap-1.5">
+          <h3 className="font-sans text-base font-semibold"><Inert text={bundle.name} /> <Version of={bundle.version} /></h3>
+          <p><Inert text={bundle.description} /></p>
+          <dl className="grid gap-x-4 gap-y-1.5 sm:grid-cols-[7rem_minmax(0,1fr)]">
+            <Fact name="Folder"><Folder path={bundle.folder} /></Fact>
+            <Fact name="Packs">{bundle.packs.length ? <Inert text={bundle.packs.join(", ")} /> : "None"}</Fact>
+            {bundle.later.length > 0 && (
+              <Fact name="Comes later">
+                <p>Orchard reads these parts and does nothing with them yet. None of them runs.</p>
+                <ul className="mt-1 grid list-none gap-1">
+                  {bundle.later.map((part) => (
+                    <li key={`${part.part} ${part.name}`}>
+                      {partWord[part.part]} <b className="font-semibold"><Inert text={part.name} /></b>: <Inert text={part.description} />
+                    </li>
+                  ))}
+                </ul>
+              </Fact>
+            )}
+          </dl>
+        </article>
+      ))}
+    </Part>
+  );
+}
+
+const Version = ({ of }: { of: string }) => <span className={QUIET}><Inert text={of} /></span>;
+
+function Fact({ name, children }: { name: string; children: ReactNode }) {
+  return <div className="contents"><dt className="text-muted-foreground max-sm:-mb-1.5">{name}</dt><dd>{children}</dd></div>;
+}
+
+function PackPart({ pack, bundles, fold }: { pack: Pack; bundles: Bundles; fold: Fold }) {
+  const bundle = pack.from === "bundle" ? bundles.attached.find((one) => one.packs.includes(pack.name)) : undefined;
+  // A name has only small letters, digits and "-", so it cannot pass for more words of Orchard's.
+  const words = pack.from === "orchard" ? "Orchard’s words" : bundle ? `Words of the bundle ${bundle.name}` : `Words of the pack ${pack.name}`;
+  return (
+    <Part name={<><Inert text={pack.name} /> <Version of={pack.version} /></>}>
+      <p className={QUIET}>{packFrom[pack.from]}{bundle && <> <Inert text={bundle.name} /></>}{pack.from === "folder" && <>: <Folder path={pack.folder} /></>}</p>
+      <p><Inert text={pack.description} /></p>
+      {pack.workflows.length > 0 && (
+        <Rows name={count(pack.workflows.length, "workflow")}>
+          {pack.workflows.map((flow) => (
+            <Row key={flow.id} id={flow.id} fold={fold} name={flow.name} about={flow.description}>
+              <Said by={words}><Phases flow={flow} /></Said>
+            </Row>
+          ))}
+        </Rows>
+      )}
+      {pack.skills.length > 0 && (
+        <Rows name={count(pack.skills.length, "skill")}>
+          {pack.skills.map((skill) => <SkillRow key={skill.name} skill={skill} id={`${pack.name}/skills/${skill.name}`} words={words} fold={fold} />)}
+        </Rows>
+      )}
+    </Part>
+  );
+}
+
+function Rows({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
+      <h3 className="font-sans text-sm font-semibold text-muted-foreground">{name}</h3>
+      <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-2">{children}</ul>
+    </div>
+  );
+}
+
+function Row({ id, name, about, fold, children }: { id: string; name: string; about: string; fold: Fold; children: ReactNode }) {
+  return (
+    <li>
+      <Collapsible open={fold.isOpen(id)} onOpenChange={(open) => fold.set(id, open)}>
+        <CollapsibleTrigger className="text-left"><Inert text={name} /></CollapsibleTrigger>
+        <p className="pl-5.5 text-muted-foreground"><Inert text={about} /></p>
+        <CollapsibleContent><div className="pt-2 pb-1 sm:pl-5.5">{children}</div></CollapsibleContent>
+      </Collapsible>
+    </li>
+  );
+}
+
+function Phases({ flow }: { flow: Workflow }) {
+  return (
+    <ol className="grid list-decimal gap-2.5 pl-5">
+      {flow.phases.map((phase, i) => (
+        <li key={i}>
+          <p><b className="font-semibold"><Inert text={phase.name} /></b>{phase.readOnly && <span className={QUIET}> reads only, changes no files</span>}</p>
+          <p><Inert text={phase.purpose} /></p>
+          <p className={QUIET}>Done when: <Inert text={phase.proof} /></p>
+          {phase.skills.length > 0 && <p className={QUIET}>Skills: <Inert text={phase.skills.join(", ")} /></p>}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** The whole file as it is, not as a document, because this is where one checks what an agent is told. */
+function SkillRow({ skill, id, words, fold }: { skill: Skill; id: string; words: string; fold: Fold }) {
+  return (
+    <Row id={id} fold={fold} name={skill.name} about={skill.description}>
+      <Said by={words}><pre className="exact"><Inert text={skill.text} /></pre></Said>
+    </Row>
   );
 }
