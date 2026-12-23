@@ -14,7 +14,10 @@ from jsonschema import Draft202012Validator
 sys.dont_write_bytecode = True
 import runner_cases  # noqa: E402
 from runner_cases import FAKE, RunnerCases  # noqa: E402
-from runner_rules import ANSWER, REQUEST, Contradiction, Talk  # noqa: E402
+from runner_rules import (  # noqa: E402
+    ANSWER, EACH_ASKED, LONGEST_LINE, MOST_ACCOUNTS, MOST_ASKED, REQUEST, Contradiction, Talk,
+    read,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACTS = ROOT / "contracts"
@@ -45,6 +48,8 @@ CAUGHT = {
     "Shares_the_tools": "only_this_agent_gets_the_tools_and_nobody_the_token",
     "Shows_the_token": "only_this_agent_gets_the_tools_and_nobody_the_token",
     "Stops_only_now": "a_start_that_comes_late_cannot_follow_a_stop",
+    "Holds_while_it_waits": "a_stop_gets_past_a_look_that_waits",
+    "Prepares_what_is_closed": "it_may_die_before_and_after_every_effect",
     "Notes_too_late": "it_may_die_before_and_after_every_effect",
     "Forgets_what_got_away": "it_may_die_before_and_after_every_effect",
     "Always_done": "what_is_left_is_told_until_it_is_gone",
@@ -318,20 +323,23 @@ class ContractTests(unittest.TestCase):
         self.assertGreaterEqual(len(files), 4)
         for filename in files:
             with self.subTest(filename=filename):
-                talk, asked = Talk(), None
+                # Calls can overlap, so each request keeps the moment at which it was sent.
+                talk, asked = Talk(), {}
                 for step in load("runner", filename)["steps"]:
                     if "orchard" in step:
-                        self.assertIsNone(asked)
-                        asked = step["orchard"]
-                        REQUEST.validate(asked)
+                        request = read(json.dumps(step["orchard"]).encode())
+                        REQUEST.validate(request)
+                        self.assertNotIn(request["call"], asked)
+                        asked[request["call"]] = request, talk.now()
                     elif "runner" in step:
-                        talk.exchange(asked, step["runner"])
-                        asked = None
+                        answer = read(json.dumps(step["runner"]).encode())
+                        request, sent = asked.pop(answer["call"])
+                        talk.exchange(request, answer, sent)
                     elif "lost" in step:
-                        asked = None
+                        asked.popitem()
                     else:
                         self.assertTrue(step["then"])
-                self.assertIsNone(asked)
+                self.assertFalse(asked)
 
     def said(self, call, changes):
         """The first exchange of this call in the example, with some of it changed."""
@@ -364,6 +372,63 @@ class ContractTests(unittest.TestCase):
                     talk.exchange(*exchange)
                 with self.assertRaises(Contradiction):
                     talk.exchange(*last)
+
+                # Nobody can hold something against an answer that was not known when it was asked.
+                talk = Talk()
+                for exchange in before:
+                    talk.exchange(*exchange)
+                try:
+                    talk.exchange(*last, sent=0)
+                    older = "fits"
+                except Contradiction:
+                    older = "refused"
+                self.assertEqual(older, story["older"])
+
+    def test_runner_lines_that_languages_read_differently(self):
+        for case in load("runner", "refused-lines.json"):
+            (side,) = {"request", "answer"} & case.keys()
+            with self.subTest(why=case["why"]):
+                try:
+                    line = read(case[side].encode("utf-8", "surrogatepass"))
+                except Contradiction:
+                    continue
+                self.assertFalse({"request": REQUEST, "answer": ANSWER}[side].is_valid(line))
+        for number in (b"NaN", b"Infinity", b"-Infinity"):
+            with self.subTest(number=number), self.assertRaises(Contradiction):
+                read(b'{"wait": %s}' % number)
+        line = b'{"call": "stop", "left": "nothing"}'
+        self.assertTrue(ANSWER.is_valid(read(line.ljust(LONGEST_LINE))))
+        with self.assertRaises(Contradiction):
+            read(line.ljust(LONGEST_LINE + 1))
+
+    def test_what_one_run_asks_is_not_endless(self):
+        """Forgetting an old ID would make it usable again, so there is an end instead."""
+        def ask(talk, number, size):
+            wish = {"id": f"{number:03}", "for": "permission", "text": "x" * size}
+            talk.exchange(*self.said("look", {"answer": {
+                "lines": [], "state": {"is": "waiting", "turn": None, "on": [wish]},
+            }}))
+
+        each = 4000 + 3 + EACH_ASKED
+        full, rest = divmod(MOST_ASKED, each)
+        for more, fits in ((0, True), (1, False)):
+            talk = Talk()
+            for number in range(full):
+                ask(talk, number, 4000)
+            ask(talk, 0, 4000)  # The same one again costs nothing.
+            if fits:
+                ask(talk, 999, rest - 3 - EACH_ASKED + more)
+            else:
+                with self.assertRaises(Contradiction):
+                    ask(talk, 999, rest - 3 - EACH_ASKED + more)
+
+    def test_a_runner_has_only_so_many_accounts(self):
+        talk, (request, answer) = Talk(), self.said("describe", {})
+        for number in range(MOST_ACCOUNTS):
+            talk.describe([answer["accounts"][0] | {"id": f"account-{number}"}])
+        talk.exchange(request, answer | {"accounts": [answer["accounts"][0] | {"id": "account-0"}]})
+        with self.assertRaises(Contradiction):
+            talk.exchange(request, answer)
 
     def play(self, pairs):
         """Runs one case with one version of the fake runner each, a few at the same time."""
