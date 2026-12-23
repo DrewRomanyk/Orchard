@@ -184,6 +184,28 @@ CREATE TABLE IF NOT EXISTS plugin_accounts (
     FOREIGN KEY (space, plugin) REFERENCES plugins (space, id)
 ) STRICT;
 
+-- The owner accepted that nobody can prove that everything of a run on this account has ended. It
+-- counts for each run that began before they took it back, and for the ones that already wait.
+CREATE TABLE IF NOT EXISTS accepted_risks (
+    space TEXT NOT NULL,
+    account TEXT NOT NULL,
+    accepted_at TEXT NOT NULL,
+    taken_back_at TEXT,
+    PRIMARY KEY (space, account),
+    FOREIGN KEY (space, account) REFERENCES plugin_accounts (space, account)
+) STRICT;
+
+-- Runs whose place was given away because of that, and not because nothing was left of them.
+CREATE TABLE IF NOT EXISTS unproven_ends (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    accepted_at TEXT NOT NULL,
+    why TEXT NOT NULL,
+    PRIMARY KEY (space, phase, generation),
+    FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation)
+) STRICT;
+
 -- What each run was on. `let_go` is the only answer to whether an agent of it can have run.
 CREATE VIEW IF NOT EXISTS ran_on AS
 SELECT r.space, r.phase, r.generation, p.plugin, p.run, p.after,

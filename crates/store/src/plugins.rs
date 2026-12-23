@@ -60,6 +60,8 @@ pub struct PluginAccount {
     pub pays: String,
     pub reach: String,
     pub confirmed_at: String,
+    /// Since when the owner accepts an end that nobody can prove. See [`Store::accept_risk`].
+    pub risk_accepted_at: Option<String>,
 }
 
 impl Store {
@@ -194,27 +196,114 @@ impl Store {
 
     /// Every account of a plugin that the owner confirmed.
     pub async fn plugin_accounts(&self, space: &str) -> Result<Vec<PluginAccount>> {
-        type Row = (String, String, String, String, String, String);
+        type Row = (
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            Option<String>,
+        );
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT account,plugin,theirs,pays,reach,confirmed_at FROM plugin_accounts
+            "SELECT account,plugin,theirs,pays,reach,confirmed_at,
+                iif(taken_back_at IS NULL,accepted_at,NULL)
+            FROM plugin_accounts LEFT JOIN accepted_risks USING(space,account)
             WHERE space=? ORDER BY account",
         )
         .bind(space)
         .fetch_all(&self.0)
         .await?;
-        let accounts =
-            rows.into_iter()
-                .map(
-                    |(account, plugin, theirs, pays, reach, confirmed_at)| PluginAccount {
-                        account,
-                        plugin,
-                        theirs,
-                        pays,
-                        reach,
-                        confirmed_at,
-                    },
-                );
+        let accounts = rows.into_iter().map(
+            |(account, plugin, theirs, pays, reach, confirmed_at, risk)| PluginAccount {
+                account,
+                plugin,
+                theirs,
+                pays,
+                reach,
+                confirmed_at,
+                risk_accepted_at: risk,
+            },
+        );
         Ok(accounts.collect())
+    }
+
+    /// The owner accepts for this account that a run's place is given away once all that its plugin
+    /// ever saw has ended, although something could have got away unseen. Or they take that back,
+    /// and then it still counts for the runs that began before.
+    pub async fn accept_risk(
+        &self,
+        tap: Tap<'_>,
+        account: &str,
+        accept: bool,
+    ) -> Result<Tapped<()>> {
+        let what = json(&("risk", account, accept));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let known: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM plugin_accounts WHERE space=? AND account=?)",
+        )
+        .bind(tap.space)
+        .bind(account)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !known {
+            return Ok(Refusal::Missing.into());
+        }
+        // Twice the same keeps the first date.
+        let change = if accept {
+            "INSERT INTO accepted_risks(space,account,accepted_at)
+            VALUES (?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+            ON CONFLICT DO UPDATE SET accepted_at=excluded.accepted_at, taken_back_at=NULL
+            WHERE taken_back_at IS NOT NULL"
+        } else {
+            "UPDATE accepted_risks SET taken_back_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+            WHERE space=? AND account=? AND taken_back_at IS NULL"
+        };
+        sqlx::query(change)
+            .bind(tap.space)
+            .bind(account)
+            .execute(&mut *tx)
+            .await?;
+        tap.record(&mut tx, &what, account, None).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
+    /// When the owner accepted an end of this run that nobody can prove, if they did.
+    pub async fn accepted_risk(&self, worker: &Worker) -> Result<Option<String>> {
+        sqlx::query_scalar(&format!(
+            "SELECT accepted_at FROM runs JOIN accepted_risks USING(space,account)
+            WHERE {OF} AND (taken_back_at IS NULL OR started_at < taken_back_at)"
+        ))
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_optional(&self.0)
+        .await
+    }
+
+    /// Record that this run's place is given away because of that. `why` is what the plugin said.
+    pub async fn record_unproven_end(
+        &self,
+        worker: &Worker,
+        accepted_at: &str,
+        why: &str,
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO unproven_ends(space,phase,generation,accepted_at,why)
+            VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .bind(accepted_at)
+        .bind(why)
+        .execute(&self.0)
+        .await?;
+        Ok(())
     }
 
     /// Record which plugin gets a worker, before the plugin hears of it. Without a true answer,
