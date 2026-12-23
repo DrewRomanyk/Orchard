@@ -518,7 +518,7 @@ impl Store {
         sqlx::query(
             "UPDATE checks SET state='cancelled', output='' WHERE space=?1 AND project=?2
             AND state IN ('waiting','running') AND (files,name) NOT IN
-                (SELECT files,name FROM check_states WHERE space=?1 AND project=?2)",
+                (SELECT files,name FROM check_states WHERE space=?1 AND project=?2 AND counts)",
         )
         .bind(space)
         .bind(project)
