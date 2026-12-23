@@ -699,8 +699,7 @@ CREATE TABLE IF NOT EXISTS plans (
     version INTEGER NOT NULL DEFAULT 0,
     flag TEXT CHECK (flag <> ''),
     flag_by_owner INTEGER NOT NULL DEFAULT 0 CHECK (flag_by_owner IN (0, 1)),
-    announced TEXT CHECK (announced IN
-        ('design_approved', 'accepted', 'merged', 'flag_some', 'flag_everyone')),
+    announced TEXT,
     step TEXT,
     free INTEGER NOT NULL DEFAULT 0 CHECK (free IN (0, 1)),
     done INTEGER,
@@ -708,15 +707,16 @@ CREATE TABLE IF NOT EXISTS plans (
     FOREIGN KEY (space, task) REFERENCES tasks (space, id)
 ) STRICT;
 
--- A step is `designing`, `phase` with its position, or `merging`.
+-- A step is `designing`, `phase` with its position, or `merging`. The points have no CHECK, here and
+-- below, because SQLite cannot change one later and there will be more points. An unknown name is an
+-- error when it is read.
 CREATE TABLE IF NOT EXISTS waits (
     space TEXT NOT NULL,
     task TEXT NOT NULL,
     place INTEGER NOT NULL,
     step TEXT NOT NULL,
     other TEXT NOT NULL CHECK (other <> task),
-    until TEXT NOT NULL CHECK (until IN
-        ('design_approved', 'accepted', 'merged', 'flag_some', 'flag_everyone', 'done')),
+    until TEXT NOT NULL,
     why TEXT NOT NULL,
     by_owner INTEGER NOT NULL CHECK (by_owner IN (0, 1)),
     PRIMARY KEY (space, task, place),
@@ -738,7 +738,7 @@ CREATE TABLE IF NOT EXISTS words (
     task TEXT NOT NULL,
     source TEXT NOT NULL CHECK (source IN ('repository', 'connector', 'owner')),
     name TEXT NOT NULL,
-    point TEXT NOT NULL CHECK (point IN ('merged', 'flag_some', 'flag_everyone')),
+    point TEXT NOT NULL,
     reached INTEGER NOT NULL CHECK (reached IN (0, 1)),
     result TEXT NOT NULL,
     flag TEXT,
