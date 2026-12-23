@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Note as NoteBody, Phase, Project, Reopen as ReopenBody, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -6,7 +6,7 @@ import { cardVariants } from "../components/card.tsx";
 import { SidePanel } from "../components/icons.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/tabs.tsx";
 import { Inert } from "../text/Text.tsx";
-import { Act, Facts, Field, More, OldWords, Place, Quote, WaitPage, When } from "../ui/parts.tsx";
+import { Act, Field, More, OldWords, Place, Quote, WaitPage, When } from "../ui/parts.tsx";
 import { back, go, href, type Params } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead, useWide, useWords } from "../ui/use.ts";
@@ -16,6 +16,7 @@ import { approved, designChanged, undecided, worker, workerChanged } from "./fac
 import { Outdates, Question } from "./Question.tsx";
 import { Beside, Shown, SHOWS, type Show } from "./Shown.tsx";
 import { Head, Phases } from "./TaskHead.tsx";
+import { TaskSide } from "./TaskSide.tsx";
 import { Result } from "./Result.tsx";
 
 export interface TaskView {
@@ -123,7 +124,8 @@ function Loaded({ task, project, accounts, params }: {
             )}
           </div>
           {/* It stays while another tab is open, so that nothing the owner chose or wrote in it is lost. */}
-          <TabsContent value={OVERVIEW} keepMounted className="grid max-w-180 grid-cols-[minmax(0,1fr)] gap-4">
+          <TabsContent value={OVERVIEW} keepMounted className={`grid items-start gap-x-6.5 gap-y-5 ${wide && !beside ? "grid-cols-[minmax(0,45rem)_minmax(0,16rem)] justify-between" : "max-w-180 grid-cols-[minmax(0,1fr)]"}`}>
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
             {needsApproval && (
               <section className={cardVariants({ tone: "needs" })} aria-labelledby="design-waits">
                 <h3 id="design-waits" className="text-lg font-semibold">{publication ? `r${latest.number} of the design needs your approval` : "The design is not approved yet"}</h3>
@@ -140,6 +142,8 @@ function Loaded({ task, project, accounts, params }: {
               </section>
             )}
             {project && !project.lead && <p className="quiet">This project has no Lead, so questions come straight to you.</p>}
+            </div>
+            {phase && <TaskSide phase={phase} project={project} />}
           </TabsContent>
           {tab && <TabsContent key={tab} value={tab}><Shown id="shown" view={view} phase={phase} show={tab} revision={revision} of={of} /></TabsContent>}
         </Tabs>
@@ -194,28 +198,6 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
 
       {begins && <Begin phase={phase} view={view} />}
       {isRunning(phase) && <Stop phase={phase} view={view} />}
-
-      {phase.branch && (
-        <Facts rows={[
-          ["Branch", <code><Inert text={phase.branch} /></code>],
-          ...(phase.baseCommit ? [["Started from", <>
-            <code>{short(phase.baseCommit)}</code>
-            {phase.baseMoved
-              ? <span className="warn"> {view.project ? <code><Inert text={view.project.base} /></code> : "The base branch"} has newer commits since. This work does not include them.</span>
-              : ", still the newest"}
-          </>] as [string, ReactNode]] : []),
-          ...(phase.save ? [["Last save", <>
-            <code>{short(phase.save.commit)}</code> <When at={phase.save.at} />, <Quote text={phase.save.note} />
-          </>] as [string, ReactNode]] : []),
-        ]} />
-      )}
-      {phase.run && (
-        <p className="links">
-          <button type="button" className="link" onClick={() => view.show("changes")}>Changes</button>
-          <button type="button" className="link" onClick={() => view.show("checks")}>Checks and evidence</button>
-          <button type="button" className="link" onClick={() => view.show("log")}>Log</button>
-        </p>
-      )}
 
       <More title={phase.run ? "What the worker was told" : "What the worker will be told"}>{() => (
         <p><Inert text={phase.purpose} />{phase.readOnly && " It reads and reports. It changes no files."} <b>Done when:</b> <Inert text={phase.proof} /></p>

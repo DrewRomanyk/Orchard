@@ -185,8 +185,13 @@ export function More({ title, children }: { title: ReactNode; children: () => Re
 
 export function Facts({ rows }: { rows: [string, ReactNode][] }) {
   return (
-    <dl className="facts">
-      {rows.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
+    <dl className="grid w-full grid-cols-[minmax(0,1fr)] gap-y-2 font-sans text-base sm:gap-y-1.5">
+      {rows.map(([name, value]) => (
+        <div key={name} className="grid grid-cols-[minmax(0,1fr)] sm:grid-cols-[7.25rem_minmax(0,1fr)] sm:gap-x-3.5">
+          <dt className="font-normal text-muted-foreground">{name}</dt>
+          <dd className="min-w-0">{value}</dd>
+        </div>
+      ))}
     </dl>
   );
 }

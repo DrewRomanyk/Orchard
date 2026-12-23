@@ -50,8 +50,7 @@ test("something in the way of the branch can stay, and the commit gets another n
   await card.getByRole("button", { name: "Add it under this name" }).click();
   await expect(card).toContainText(`Orchard added it to your repository as the branch ${otherName}`);
   // The phase says where its work is now, and not the name that belongs to somebody else.
-  const branch = page.locator("dt", { hasText: /^Branch$/ }).locator("xpath=following-sibling::dd[1]");
-  await expect(branch).toHaveText(otherName!);
+  await expect(page.getByRole("region", { name: "Where Build is kept" }).locator("code").first()).toHaveText(otherName!);
   expect(orchard.sent().at(-1)!.body).toMatchObject({ resultId: phase.result!.id, branch: otherName });
 });
 

@@ -256,14 +256,14 @@ test("edit a design, and see which work an approval would stop", async ({ page, 
 test("start shows who pays first, sends one request, and can be stopped", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
-  await expect(start.getByText("Choose an account first.")).toBeVisible();
+  await expect(start.getByText("Choose an agent first.")).toBeVisible();
   await expect(start.getByRole("radio", { name: /Antigravity/ })).toBeDisabled();
   await start.getByRole("radio", { name: /Codex/ }).check();
   await expect(start).toContainText("Design r1, approved");
   await expect(start.getByRole("definition").filter({ hasText: "Your ChatGPT plan." })).toBeVisible();
   await expect(start).toContainText("No network, and none of your other tools.");
   orchard.mock.slow = 300;
-  await start.getByRole("button", { name: "Start on Codex" }).dblclick();
+  await start.getByRole("button", { name: "Start with Codex" }).dblclick();
   await expect(page.getByRole("button", { name: /Build Working/ })).toBeVisible();
   expect(orchard.sent()).toHaveLength(1);
   expect(orchard.sent()[0]!.body).toMatchObject({ accountId: "acc-codex", publication: 1, generation: 0 });
@@ -281,7 +281,7 @@ test("continue shows what was left and asks you to look first", async ({ page, o
   await expect(next).toContainText("The last worker failed at");
   await expect(next).toContainText("The next one starts from save 2, c90d224");
   await expect(next.getByRole("radio", { name: /Codex/ })).toBeChecked();
-  const go = next.getByRole("button", { name: "Continue on Codex" });
+  const go = next.getByRole("button", { name: "Continue with Codex" });
   await expect(go).toHaveAttribute("aria-disabled", "true");
 
   await next.getByRole("button", { name: "See what was set aside" }).click();
@@ -373,7 +373,7 @@ test("offline is plain to see, turns actions off and keeps nothing for later", a
   await start.getByRole("radio", { name: /Codex/ }).check();
   orchard.mock.stop();
   await expect(page.getByText("Orchard is not answering.")).toBeVisible();
-  const go = start.getByRole("button", { name: "Start on Codex" });
+  const go = start.getByRole("button", { name: "Start with Codex" });
   await expect(go).toHaveAttribute("aria-disabled", "true");
   await go.click({ force: true });
   await audit(page);

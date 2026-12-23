@@ -97,7 +97,7 @@ test("what the owner chose and wrote in the overview is still there after anothe
   await expect(page.getByRole("tabpanel")).toContainText("Approved r1");
   await page.goBack();
   await expect(page.getByRole("radio", { name: /Codex/ })).toBeChecked();
-  await expect(page.getByRole("button", { name: "Start on Codex" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Start with Codex" })).toBeEnabled();
 });
 
 test("tabs work with the arrow keys, and the chosen one is in sight with large text", async ({ page, orchard }) => {
@@ -137,4 +137,43 @@ test("the overview asks for the approval of a design only while one waits, and t
   await expect(page.getByRole("region", { name: "r4 of the design needs your approval" })).toContainText("Work continues on r3 until you approve it.");
   await page.getByRole("button", { name: "Open r3" }).click();
   await expect(opened(page)).toContainText("Approved r3");
+});
+
+test("the button says who starts, with room for the way, on a small phone with large text", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await (await page.context().newCDPSession(page)).send("Page.setFontSizes", { fontSizes: { standard: 32, fixed: 26 } });
+  orchard.mock.world.accounts[1]!.name = "Claude Code, through T3 Code";
+  await orchard.open("tasks/t-logs");
+  const start = page.getByRole("region", { name: "Start Build" });
+  await start.getByRole("radio", { name: /Claude Code/ }).check();
+  await expect(start).toContainText("An agent starts as soon as you tap.");
+  const go = start.getByRole("button", { name: "Start with Claude Code, through T3 Code" });
+  await expect(go).toHaveAttribute("aria-disabled", "false");
+  const [inside, around] = [(await go.boundingBox())!, (await start.boundingBox())!];
+  expect(inside.x + inside.width).toBeLessThanOrEqual(around.x + around.width);
+  expect(await go.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+  await audit(page);
+});
+
+test("a start that the owner cannot make here does not ask for them", async ({ page, orchard }) => {
+  const edge = (name: string) => page.getByRole("region", { name }).evaluate((el) => getComputedStyle(el).borderTopColor);
+  await orchard.open("tasks/t-logs");
+  const asks = await edge("Start Build");
+  orchard.mock.phase("t-logs-build")[0].handoffBlocked = "The accepted commit is missing.";
+  orchard.mock.changed();
+  await expect(page.getByText("Not possible yet. The reason is above.")).toBeVisible();
+  expect(await edge("Start Build")).not.toBe(asks);
+});
+
+test("where the work is kept stands at the side, and below as soon as there is no room", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-drafts");
+  const place = async () => {
+    const [main, side] = [(await page.getByRole("region", { name: "Continue Build" }).boundingBox())!, (await page.getByRole("region", { name: "Where Build is kept" }).boundingBox())!];
+    return side.x >= main.x + main.width ? "side" : side.y >= main.y + main.height ? "below" : "over it";
+  };
+  expect(await place()).toBe(wide() ? "side" : "below");
+  if (!wide()) return;
+  await page.getByRole("button", { name: "Open something beside the task" }).click();
+  await expect(opened(page)).toBeVisible();
+  expect(await place()).toBe("below");
 });

@@ -78,15 +78,15 @@ const note = (text: string) => ({ id: "m-new", kind: "note" as const, text, at: 
 
 const CASES: Record<string, Case> = {
   start: {
-    at: "tasks/t-logs", ready: pick(/Codex/), button: "Start on Codex",
+    at: "tasks/t-logs", ready: pick(/Codex/), button: "Start with Codex",
     change: (o) => approveAgain(o, "t-logs"), says: /design.*r1.*r2/, sends: { publication: 2, generation: 0 },
   },
   "start, when the price changes": {
-    at: "tasks/t-logs", ready: pick(/Codex/), button: "Start on Codex",
+    at: "tasks/t-logs", ready: pick(/Codex/), button: "Start with Codex",
     change: (o) => (o.mock.world.accounts[0]!.pays = "Your own card. Each run costs money."), says: /Codex/, sends: { accountId: "acc-codex" },
   },
   "start, when it would start from another commit": {
-    at: "tasks/t-logs", ready: pick(/Codex/), button: "Start on Codex",
+    at: "tasks/t-logs", ready: pick(/Codex/), button: "Start with Codex",
     change: (o) => (o.mock.phase("t-logs-build")[0].baseCommit = "bbbbbbb12345"), says: /commit.*a4576e1.*bbbbbbb/, sends: { baseCommit: "bbbbbbb12345" },
   },
   "start, when an earlier result was replaced by one with the same commit": {
@@ -96,7 +96,7 @@ const CASES: Record<string, Case> = {
       phase.status = "ready";
       delete phase.run;
     },
-    ready: pick(/Codex/), button: "Start on Codex",
+    ready: pick(/Codex/), button: "Start with Codex",
     change: (o) => Object.assign(o.mock.phase("t-pays-build")[0].result!, { id: "res-again", summary: "Another finding" }),
     says: /Build has another result/, sends: { earlier: ["res-again"] },
   },
@@ -129,7 +129,7 @@ const CASES: Record<string, Case> = {
     at: "tasks/t-drafts", ready: async (page) => {
       await readWorkerLog(page);
       await page.getByRole("checkbox", { name: /I looked/ }).check();
-    }, button: "Continue on Codex",
+    }, button: "Continue with Codex",
     change: (o) => {
       const [phase] = o.mock.phase("t-drafts-build");
       phase.history.push(structuredClone(phase.run!));
@@ -237,12 +237,12 @@ const CASES: Record<string, Case> = {
     then: { ready: (page) => page.getByRole("button", { name: "Use it here" }).click() }, sends: { publication: 2 },
   },
   "start, when a message arrives": {
-    at: "tasks/t-logs", ready: pick(/Codex/), button: "Start on Codex",
+    at: "tasks/t-logs", ready: pick(/Codex/), button: "Start with Codex",
     change: (o) => o.mock.phase("t-logs-build")[0].waiting.push(note("Start with the newest lines.")), says: /what the next worker is told/,
     sends: { waiting: ["m-new"] },
   },
   "continue, when a message arrives": {
-    at: "tasks/t-drafts", before: (o) => (o.mock.phase("t-drafts-build")[0].needsReview = false), button: "Continue on Codex",
+    at: "tasks/t-drafts", before: (o) => (o.mock.phase("t-drafts-build")[0].needsReview = false), button: "Continue with Codex",
     change: (o) => o.mock.phase("t-drafts-build")[0].waiting.push(note("Leave the drafts alone.")), says: /what the next worker is told/,
     sends: { generation: 1, waiting: ["m-new"] },
   },
@@ -395,9 +395,9 @@ test("a check that ends does not stop the owner from continuing", async ({ page,
   orchard.mock.changed();
   const panel = page.getByRole("region", { name: "Continue Build" });
   await expect(panel).toContainText("Repository checks: fail");
-  await page.getByRole("button", { name: "Continue on Codex" }).click();
+  await page.getByRole("button", { name: "Continue with Codex" }).click();
   await expect.poll(() => orchard.sent().length).toBe(1);
-  await expect(page.getByText("is working on Codex")).toBeAttached();
+  await expect(page.getByText("Codex is working on Build")).toBeAttached();
 });
 
 test("what the owner writes names the result that it makes outdated", async ({ page, orchard }) => {
@@ -422,12 +422,12 @@ test("a change that was undone again still has to be read", async ({ page, orcha
     await expect(page.getByText(`Who pays: ${pays}`)).toBeVisible();
   }
   await expect(page.getByRole("group", { name: "What changed" })).toContainText("Codex");
-  await page.getByRole("button", { name: "Start on Codex" }).click({ force: true });
+  await page.getByRole("button", { name: "Start with Codex" }).click({ force: true });
   expect(orchard.sent()).toEqual([]);
 });
 
 for (const [name, { at, button, last }] of Object.entries({
-  "a start": { at: "tasks/t-drafts", button: "Continue on Codex", last: true },
+  "a start": { at: "tasks/t-drafts", button: "Continue with Codex", last: true },
   "asking the Lead": { at: "tasks/t-council", button: "Ask the Lead", last: false },
   "a budget": { at: "accounts", button: "Remove “no limit”", last: false },
   "the choice of a Lead": { at: "projects/prj-pack", button: "Save without a Lead", last: false },
@@ -851,7 +851,7 @@ test("a new session behind this tab's back drops the old draft and token", async
 test("offline starts when the stream drops and ends after everything is loaded", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
   await page.getByRole("radio", { name: /Codex/ }).check();
-  const start = page.getByRole("button", { name: "Start on Codex" });
+  const start = page.getByRole("button", { name: "Start with Codex" });
   await expect(start).toHaveAttribute("aria-disabled", "false");
   await page.evaluate(() => {
     const seen: string[] = [];
@@ -1004,6 +1004,6 @@ test("a log from another day keeps its columns apart", async ({ page, orchard })
   const kind = (await row.locator("b").boundingBox())!;
   expect(time.x + time.width).toBeLessThan(kind.x);
   if (!wide()) return;
-  const starts = await page.locator(".log .what").evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().x)));
+  const starts = await page.locator("[data-slot=what]").evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().x)));
   expect(new Set(starts).size).toBe(1);
 });

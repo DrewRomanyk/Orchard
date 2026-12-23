@@ -30,7 +30,7 @@ test("from an empty Orchard to an accepted branch", async ({ page, real }) => {
 
   const start = page.getByRole("region", { name: "Start Implement" });
   await start.getByRole("radio", { name: /Stand-in/ }).check();
-  await start.getByRole("button", { name: "Start on Stand-in" }).click();
+  await start.getByRole("button", { name: "Start with Stand-in" }).click();
 
   const card = page.getByRole("article", { name: "Which clock counts?" });
   await card.getByRole("radio", { name: /The phone/ }).check();
@@ -38,7 +38,7 @@ test("from an empty Orchard to an accepted branch", async ({ page, real }) => {
   await expect(card).toContainText("Your decision for r1");
 
   const next = page.getByRole("region", { name: "Continue Implement" });
-  await next.getByRole("button", { name: "Continue on Stand-in" }).click();
+  await next.getByRole("button", { name: "Continue with Stand-in" }).click();
 
   const accept = page.getByRole("button", { name: /^Accept commit [0-9a-f]{7}$/ });
   await expect(page.getByRole("listitem").filter({ hasText: "Says something" }).first()).toContainText(/passed/i);

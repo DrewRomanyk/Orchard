@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Read } from "../api/host.ts";
 import type { LogLine, Run } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Wait, When } from "../ui/parts.tsx";
 import { useHost, useRead } from "../ui/use.ts";
@@ -39,13 +40,15 @@ function Lines({ path, lines, run, whole }: { path: Read<LogLine[]>; lines: LogL
     <>
       {!lines.length && <p>Nothing logged yet.</p>}
       {shown.length > 0 && (
-        <p className="links">
-          {first > 1 && <button type="button" className="btn plain" onClick={back}>Show {first - 1 > PAGE ? `${PAGE} of ` : ""}{count(first - 1, "earlier line")}</button>}
-          <button type="button" className="link" onClick={() => end.current?.focus()}>Go to the end</button>
+        <p className="flex flex-wrap gap-x-3 gap-y-2">
+          {first > 1 && <Button variant="outline" onClick={back}>Show {first - 1 > PAGE ? `${PAGE} of ` : ""}{count(first - 1, "earlier line")}</Button>}
+          <Button variant="outline" onClick={() => end.current?.focus()}>Go to the end</Button>
         </p>
       )}
-      <ol className="log">{shown.map((line) => <Line key={line.n} line={line} />)}</ol>
-      <p ref={end} tabIndex={-1} className="quiet">{run && isOver(run) ? `The log of worker ${run.generation} ends here.` : "More follows while it works."}</p>
+      <div className="@container w-full font-sans text-base">
+        <ol className="grid list-none grid-cols-[auto_minmax(0,1fr)] gap-x-3.5 @lg:grid-cols-[auto_auto_minmax(0,1fr)]">{shown.map((line) => <Line key={line.n} line={line} />)}</ol>
+      </div>
+      <p ref={end} tabIndex={-1} className="text-base text-muted-foreground">{run && isOver(run) ? `The log of worker ${run.generation} ends here.` : "More follows while it works."}</p>
       {run && isOver(run) && whole && <Seen key={logOf(path, run)} run={logOf(path, run)} />}
     </>
   );
@@ -60,17 +63,19 @@ function Seen({ run }: { run: string }) {
     look.observe(mark.current!);
     return () => look.disconnect();
   }, [host, run]);
-  return <span ref={mark} className="end" />;
+  return <span ref={mark} className="block h-px" />;
 }
+
+const LOOKS: Partial<Record<LogLine["kind"], string>> = { problem: "text-destructive", orchard: "text-primary" };
 
 function Line({ line }: { line: LogLine }) {
   const [all, setAll] = useState(false);
   const long = line.text.length > LONG && !all;
   return (
-    <li className={line.kind}>
-      <span className="when"><When at={line.at} /></span>
-      <b>{logWord[line.kind]}</b>
-      <span className="what">
+    <li className="col-span-full grid grid-cols-subgrid border-t border-border py-1.75">
+      <span className="text-muted-foreground"><When at={line.at} /></span>
+      <b className={`font-semibold ${LOOKS[line.kind] ?? "text-muted-foreground"}`}>{logWord[line.kind]}</b>
+      <span data-slot="what" className={`col-span-full min-w-0 @lg:col-span-1 ${line.kind === "ran" || line.kind === "edited" ? "font-mono text-sm" : ""}`}>
         <Inert text={long ? line.text.slice(0, LONG) : line.text} />
         {long && <button type="button" className="link" onClick={() => setAll(true)}>Show the rest</button>}
       </span>
