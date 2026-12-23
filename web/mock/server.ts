@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
-  Account, Answer, Approval, AskLead, Changed, Changes, Continue, HelpRequest, InboxItem, LogLine, Message, NewProject, NewRevision,
-  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, Task, TaskSummary,
+  Account, Answer, Approval, AskLead, Changed, Changes, Check, Continue, HelpRequest, InboxItem, LogLine, Message, NewProject, NewRevision,
+  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StopCheck, Task, TaskSummary, ToolAnswer,
 } from "../src/api/types.ts";
 import { NEWEST, alone, editOf, story, type World } from "./story.ts";
 
@@ -39,6 +39,8 @@ export class Mock {
   up = true;
   /** What a tool says when the owner asks it again. Without it, nothing is new. */
   toolSays: Partial<Account> = {};
+  /** The tools do not answer in time, so nothing starts on one with an older answer. */
+  toolsHang = false;
   /** Drops every connection after its change was made, so the answer never arrives. */
   loseAnswers = false;
   /** Folders that belong to a repository somewhere else. */
@@ -54,6 +56,8 @@ export class Mock {
   readonly cursors: (string | undefined)[] = [];
 
   readonly #live: boolean;
+  /** How each check ends the next time it runs. */
+  readonly #ends = new Map<string, Pick<Check, "state" | "output">>();
   #sessions = new Map<string, string>();
   /** Every change made, with the ID of what it created. */
   #seen = new Map<string, string>();
@@ -286,7 +290,7 @@ export class Mock {
     if (kind === "tasks") {
       if (!id) return summaries(w.tasks);
       const task = this.task(id);
-      if (!part) return full(task);
+      if (!part) return this.#full(task);
       if (part === "design") return { number: Number(more), text: found(w.texts.get(id)?.get(Number(more))) };
     }
     if (kind === "phases") {
@@ -308,16 +312,16 @@ export class Mock {
   #change(path: string[], body: never, repeat: string | undefined): unknown {
     const [kind, id = "", part, more] = path;
     if (kind === "projects" && !id) return repeat ? this.project(repeat) : this.#newProject(body);
-    if (kind === "projects" && part === "tasks") return repeat ? full(this.task(repeat)) : this.#newTask(id, body);
+    if (kind === "projects" && part === "tasks") return repeat ? this.#full(this.task(repeat)) : this.#newTask(id, body);
     if (kind === "projects" && part === "lead") {
       const project = this.project(id);
       if (!repeat) more === "stop" ? this.#stopLead(project, body) : this.#setLead(project, body);
       return project;
     }
     if (kind === "accounts" && part === "ask") {
-      const account = Object.assign(this.#account(id), this.toolSays);
+      const account = Object.assign(this.#account(id), this.toolsHang ? {} : this.toolSays);
       this.changed();
-      return account;
+      return { account, at: iso(), answered: !this.toolsHang } satisfies ToolAnswer;
     }
     if (kind === "accounts" && part === "budget") {
       const account = this.#account(id);
@@ -339,7 +343,7 @@ export class Mock {
     } else {
       const [phase, owner] = this.phase(id);
       task = owner;
-      act = () => this.#work(part ?? "", phase, task, body);
+      act = () => (part === "checks" && more === "stop" ? this.#stopCheck(phase, body) : this.#work(part ?? "", phase, task, body));
     }
     if (!repeat) {
       act();
@@ -348,7 +352,7 @@ export class Mock {
       task.updatedAt = iso();
       this.changed([task.id], [task.projectId]);
     }
-    return full(task);
+    return this.#full(task);
   }
 
   #repository(folder: string): Repository {
@@ -384,7 +388,7 @@ export class Mock {
     this.world.tasks.push(task);
     project.openTasks++;
     this.changed([id], [projectId]);
-    return full(task);
+    return this.#full(task);
   }
 
   #newRevision(task: Task, body: NewRevision): void {
@@ -557,6 +561,7 @@ export class Mock {
       }
       const account = this.#account(b.accountId);
       if (!account.available && !account.limit) throw new Refused("blocked", account.why ?? "This account is not available.");
+      if (account.kept && this.toolsHang) throw new Refused("blocked", `${account.name} is too slow at the moment. That can pass, so try again.`);
       if (phase.run) phase.history.unshift(phase.run);
       if (phase.result?.decision?.kind !== "accepted") delete phase.result;
       phase.run = { generation: b.generation + 1, accountId: account.id, startedAt: iso(), publication, revision: task.design.publication!.revision };
@@ -593,12 +598,12 @@ export class Mock {
       const { commit, checks } = body as RunChecks;
       if (commit !== phase.save?.commit) throw outdated("There is a newer save than the one on your screen.");
       if (seenAs(checks) !== seenAs(this.#required(phase, task, commit))) throw outdated("The checks changed after this was shown.");
-      const before = phase.checks;
-      phase.checks = before.map(({ name, attempt }) => ({ name, state: "running", commit, attempt: attempt + 1 }));
-      this.#later(5, () => {
-        phase.checks = before.map((check) => ({ ...check, attempt: check.attempt + 1 }));
-        this.changed([task.id]);
+      phase.checks = this.#required(phase, task, commit).map(({ name, state, output, attempt }) => {
+        // Each ends as it did before.
+        this.#ends.set(`${phase.id} ${name}`, state === "waiting" || state === "running" ? { state: "pass" } : { state, ...(output && { output }) });
+        return { name, commit, state: "waiting", attempt: attempt + 1 };
       });
+      this.#nextCheck(phase);
       return;
     }
     if (what === "reopen") {
@@ -642,9 +647,43 @@ export class Mock {
     throw new Refused("not_found", "There is nothing at this address.");
   }
 
-  #required(phase: Phase, task: Task, commit: string): SeenCheck[] {
-    return this.project(task.projectId).checks.map(({ name }) => ({
-      name, state: "waiting" as const, attempt: 0, ...phase.checks.find((c) => c.name === name && c.commit === commit),
+  #stopCheck(phase: Phase, { name, commit, attempt }: StopCheck): void {
+    const now = phase.checks.find((c) => c.name === name && c.attempt === attempt);
+    if (!now || phase.save?.commit !== commit) throw outdated("This check runs for another save or a newer try now.");
+    if (now.state === "waiting") throw outdated("This check does not run at this moment. Look at it again.");
+    if (now.state !== "running") return;
+    // Like the Host, this answers while the check is still ending.
+    this.#later(2, () => this.endCheck(phase, now, { state: "cancelled", output: STOPPED }));
+  }
+
+  /** One at a time, and only the one that runs says since when. */
+  #nextCheck(phase: Phase): void {
+    const next = phase.checks.find((c) => c.state === "waiting");
+    if (!next) return;
+    Object.assign(next, { state: "running", startedAt: iso() });
+    this.#later(5, () => this.endCheck(phase, next, this.#ends.get(`${phase.id} ${next.name}`) ?? { state: "pass" }));
+  }
+
+  /** Ends exactly this run of a check, if it did not end before. Then the next one starts. */
+  endCheck(phase: Phase, { name, attempt }: Pick<Check, "name" | "attempt">, how: Pick<Check, "state" | "output">): void {
+    const now = phase.checks.find((c) => c.name === name && c.attempt === attempt && c.state === "running");
+    if (!now) return;
+    delete now.startedAt;
+    Object.assign(now, how);
+    this.#nextCheck(phase);
+    this.changed([phase.taskId]);
+  }
+
+  #full(task: Task): Task {
+    // Like the Host, each phase names every check that counts for its save, also one that did not run yet.
+    const phaseDetails = task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p), checks: p.save ? this.#required(p, task, p.save.commit) : [] }));
+    return { ...task, ...summary(task), phaseDetails };
+  }
+
+  #required(phase: Phase, task: Task, commit: string): Check[] {
+    const { checks, olderChecks } = this.project(task.projectId);
+    return (olderChecks?.find((older) => older.taskId === task.id)?.checks ?? checks).map(({ name }) => ({
+      name, state: "waiting" as const, commit, attempt: 0, ...phase.checks.find((c) => c.name === name && c.commit === commit),
     }));
   }
 
@@ -705,6 +744,8 @@ function sameReceiver(phase: Phase, shown: Receiver): void {
   if (waits !== shown.outdates) throw outdated("Another result waits for you than the page showed.");
 }
 
+export const STOPPED = "You stopped it.\nThe end of what it printed until then:\nrunning 11 tests";
+
 const seenAs = (checks: SeenCheck[]) => checks.map((c) => `${c.name}\n${c.state}\n${c.attempt}`).sort().join("\n");
 
 /** A set-aside ref names a commit, and the Host says which one. */
@@ -723,9 +764,6 @@ const summaries = (tasks: Task[]): TaskSummary[] => tasks.map(summary)
 /** Every workflow here tells a phase about all the accepted results before it. */
 const earlier = (task: Task, phase: Phase): string[] =>
   task.phaseDetails.slice(0, task.phaseDetails.indexOf(phase)).flatMap((p) => (p.result?.decision?.kind === "accepted" ? [p.result.id] : []));
-
-const full = (task: Task): Task =>
-  ({ ...task, ...summary(task), phaseDetails: task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p) })) });
 
 async function read(req: IncomingMessage): Promise<unknown> {
   let text = "";

@@ -3,18 +3,18 @@ import type { Account, SetBudget } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Title, Wait } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
-import { useChange, useRead } from "../ui/use.ts";
+import { useChange } from "../ui/use.ts";
 import { budgetWord } from "../ui/words.ts";
 import { AskAgain, Kept } from "./AskAgain.tsx";
 import { terms } from "./facts.ts";
-import { Limit } from "./Limit.tsx";
+import { Limit, useAccounts } from "./Limit.tsx";
 
 export function AccountsPage() {
   return (
     <div className="page">
       <Title name="Accounts">Accounts</Title>
       <p className="lede">Agents run with tools you already signed in to. Orchard never reads their passwords or keys.</p>
-      <Wait of={useRead(paths.read.accounts)} what="accounts">
+      <Wait of={useAccounts()} what="accounts">
         {(accounts) => accounts.length
           ? <ul className="plain rows">{accounts.map((a) => <Row key={a.id} account={a} />)}</ul>
           : <p>No agent tool was found on this computer. Install one, sign in to it, then restart Orchard.</p>}
@@ -25,8 +25,10 @@ export function AccountsPage() {
 
 function Budget({ account, budget, children }: { account: Account; budget: SetBudget["budget"]; children: string }) {
   const change = useChange();
-  const shown = useShown(terms(account), {
-    id: "the account", name: "the name", ready: (was) => was && "whether it is available", pays: "who pays",
+  // Whether it is ready now says nothing about what it may spend, and the owner may just have asked for that.
+  const { ready: _, ...rests } = terms(account);
+  const shown = useShown(rests, {
+    id: "the account", name: "the name", pays: "who pays",
     reach: "what it can reach", budget: "the budget", starts: "how it starts",
   });
   return (
@@ -43,7 +45,7 @@ function Row({ account }: { account: Account }) {
       <Limit account={account} />
       {!account.available && !account.limit && <p className="note">{!account.asking && "Not available. "}<Inert text={account.why ?? ""} /></p>}
       <Kept account={account} />
-      {(account.kept || (!account.available && !account.limit)) && <AskAgain account={account} focus={`account-${account.id}`} />}
+      <AskAgain account={account} useful={!account.needsRestart && (account.kept !== undefined || (!account.available && !account.limit))} />
       <Facts rows={[
         ["Who pays", <Inert text={account.pays} />],
         ["Can reach", <Inert text={account.reach} />],

@@ -282,6 +282,12 @@ export class Host {
     return this.#unsure.has(path);
   }
 
+  /** Loads something on screen once more. For what ends by the clock, because no event says so. */
+  again(path: Read<unknown>): void {
+    const entry = this.#entries.get(path);
+    if (entry && entry.users > 0 && this.#status.online) void this.#load(path, entry);
+  }
+
   /** The owner moved on, so the next tap at this address is a new one. */
   forget(path: string): void {
     if (this.#unsure.delete(path)) this.#tell();

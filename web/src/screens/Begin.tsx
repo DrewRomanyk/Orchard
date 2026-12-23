@@ -99,7 +99,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     earlier: earlierChanged,
     needsReview: "whether you have to look at its log",
     waiting: "what the next worker is told",
-    accounts: accountsChanged,
+    accounts: (was, now) => accountsChanged(was, now, chosen ?? ""),
   });
   const [reviewed, setReviewed] = useConfirmed(shown);
   const account = accounts?.find((a) => a.id === chosen);
@@ -158,7 +158,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
         </div>
       )}
       <fieldset>
-        <legend id={`agents-${phase.id}`} tabIndex={-1} className="font-semibold">Which agent {last ? "goes on with it" : "does it"}?</legend>
+        <legend className="font-semibold">Which agent {last ? "goes on with it" : "does it"}?</legend>
         {!accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p>
           : accounts.length === 0 ? <p className="text-muted-foreground">No agent tool was found. Look at <a href={href(["accounts"])}>Accounts</a>.</p> : (
           <Choices>
@@ -171,7 +171,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
         )}
       </fieldset>
       {/* Nobody knows yet whether these are ready, so asking can help. One that is signed out needs more than that. */}
-      {accounts?.filter((a) => a.asking).map((a) => <AskAgain key={a.id} account={a} focus={`agents-${phase.id}`} />)}
+      {accounts?.map((a) => <AskAgain key={a.id} account={a} useful={Boolean(a.asking) && !a.needsRestart} />)}
       <Facts rows={what(account, task, phase)} />
       <Plan task={task} />
       {account && <p className="text-muted-foreground">{last ? "A new agent" : "An agent"} starts as soon as you tap. It works until it has a result, needs an answer or you stop it.</p>}

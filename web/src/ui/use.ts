@@ -88,7 +88,8 @@ export interface Change {
 }
 
 export interface Then<T> {
-  say: string;
+  /** What to say, or how to say it once the answer is known. */
+  say: string | ((value: T) => string);
   shows?: Read<T>;
   /** The draft that was sent. It is dropped unless the owner has written more since. */
   sent?: string;
@@ -130,7 +131,7 @@ export function useChange(near = FRAME, keep = false): Change {
     const samePage = parse(location.hash).path.join("/") === parse(from).path.join("/");
     if (mounted.current) setBusy(false);
     if (outcome.kind === "done") {
-      say(then.say);
+      say(typeof then.say === "string" ? then.say : then.say(outcome.value));
       if (then.sent !== undefined) host.dropDraft(then.sent, draft);
       then.done?.(outcome.value);
       if (stayed) then.next?.(outcome.value);
