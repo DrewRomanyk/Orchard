@@ -513,9 +513,10 @@ impl Lead {
         type Run = (i64, String, bool, bool, Option<String>, bool, String);
         let run: Option<Run> = sqlx::query_as(
             "SELECT generation, state,
-            stopped=1 AND (process_group IS NULL OR aside_files IS NOT NULL),
+            stopped=1 AND (let_go=0 OR aside_files IS NOT NULL),
             own_logins=0 OR reviewed_by IS NOT NULL, ending, limited_until IS NOT NULL, account
             FROM workers JOIN runs USING(space,phase,generation)
+            JOIN ran_on USING(space,phase,generation)
             WHERE space=? AND phase=? ORDER BY generation DESC LIMIT 1",
         )
         .bind(space)
