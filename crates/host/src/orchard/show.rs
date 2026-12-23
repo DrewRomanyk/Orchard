@@ -123,6 +123,7 @@ fn task_plan(task: &store::TaskSummary) -> TaskPlan {
             },
             why: one.why.clone(),
             by_owner: one.by_owner,
+            not_in_base: one.not_in_base,
             phase,
             says: one.says.clone(),
         }

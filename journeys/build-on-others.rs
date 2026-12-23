@@ -1,0 +1,210 @@
+//! One task builds on another one, from waiting to a complete initiative. The real program, git and
+//! the owner's repository. The agents follow scripts, and the owner merges by hand, as they would.
+
+mod program;
+
+use std::{
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
+use program::*;
+use serde_json::{Value, json};
+
+/// `Implement` adds a line, and the later phases only look. The owner has nothing unfinished in the
+/// repository, so they can merge.
+fn scripts(place: &Place) {
+    place.git(&["reset", "--quiet", "--hard"]);
+    place.git(&["checkout", "--quiet", "main"]);
+    let done = "call finish_phase {\"summary\": \"Done\", \"gaps\": [], \"handled\": \"$ids\"}";
+    place.script(
+        "default",
+        &format!("call take_messages {{}}\n{done}\nfinish\n"),
+    );
+    let edit = format!("call take_messages {{}}\nappend notes.txt x\n{done}\nfinish\n");
+    place.script("implement", &edit);
+}
+
+fn waits_for(orchard: &Orchard, task: &str, other: &str) {
+    let version = orchard.task(task)["plan"]["version"].clone();
+    let wait = json!({ "on": other, "step": "phase", "phase": "Implement", "until": "merged" });
+    let plan = json!({ "version": version, "waits": [wait] });
+    orchard.tap(&format!("/api/tasks/{task}/waits"), &plan);
+}
+
+/// Waits until the branch of the accepted work is in the owner's repository.
+fn branch_of(orchard: &Orchard, place: &Place, task: &str) -> String {
+    let task = orchard.until(task, "Implement", |phase| {
+        phase["delivery"]["state"] == "delivered"
+    });
+    let branch = text(&phase(&task, "Implement")["branch"]).to_owned();
+    assert!(!place.git(&["branch", "--list", &branch]).is_empty());
+    branch
+}
+
+fn until(what: &str, is: impl Fn() -> bool) {
+    let began = Instant::now();
+    while !is() {
+        assert!(began.elapsed() < Duration::from_secs(30), "{what}");
+        sleep(Duration::from_millis(40));
+    }
+}
+
+fn texts(news: &Value) -> Vec<&str> {
+    news.as_array()
+        .unwrap()
+        .iter()
+        .map(|one| text(&one["text"]))
+        .collect()
+}
+
+#[test]
+fn a_task_waits_for_a_merge_and_its_initiative_ends() {
+    let place = Place::new();
+    scripts(&place);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let [alarms, bells, chimes] =
+        ["Alarms", "Bells", "Chimes"].map(|title| orchard.add_task(&project, title));
+    let new = json!({ "name": "Nights", "goal": "Quiet.", "reachedWhen": "Nothing rings." });
+    let made = orchard.tap(&format!("/api/projects/{project}/initiatives"), &new);
+    let it = format!("/api/initiatives/{}", text(&made["id"]));
+    for task in [&alarms, &bells, &chimes] {
+        let to = json!({ "initiativeId": made["id"] });
+        orchard.tap(&format!("/api/tasks/{task}/initiative"), &to);
+    }
+    waits_for(&orchard, &bells, &alarms);
+    waits_for(&orchard, &chimes, &bells);
+
+    // Accepted is not merged, and a start asks the repository itself.
+    orchard.accept_all(&alarms);
+    let branch = branch_of(&orchard, &place, &alarms);
+    let (path, body) = start(&orchard.task(&bells), "Implement");
+    let (_, why) = orchard.refused(&path, &body);
+    assert_eq!(why, "This phase still waits for another task.");
+    let shown = orchard.task(&bells);
+    let says = text(&phase(&shown, "Implement")["blockedBy"]);
+    assert!(
+        says.starts_with("Implement waits until “Alarms” is merged."),
+        "{says}"
+    );
+
+    // The Host dies, and the owner merges meanwhile. The next one sees it by itself and says so.
+    orchard.signal("-9");
+    orchard.died();
+    place.git(&["merge", "--quiet", "--no-ff", "-m", "Alarms", &branch]);
+    let orchard = Orchard::start(&place);
+    until("the merge is seen", || {
+        orchard.task(&alarms)["stage"] == "done"
+    });
+    let news = orchard.get("/api/news");
+    let freed = "“Alarms” is merged. That frees Implement of “Bells”.";
+    assert_eq!(
+        texts(&news).iter().filter(|text| **text == freed).count(),
+        1,
+        "{news:#}"
+    );
+    let word = &orchard.task(&alarms)["plan"]["words"][0];
+    assert_eq!(
+        (&word["by"], &word["reached"]),
+        (&json!("repository"), &json!(true))
+    );
+    assert!(text(&word["proof"]).starts_with("main at "), "{word}");
+
+    // The owner squashes the next one. No branch shows that, so they say it.
+    orchard.accept_all(&bells);
+    let branch = branch_of(&orchard, &place, &bells);
+    place.git(&["merge", "--quiet", "--squash", &branch]);
+    place.git(&["commit", "--quiet", "-m", "Bells"]);
+    let (path, body) = start(&orchard.task(&chimes), "Implement");
+    orchard.refused(&path, &body);
+    let shown = orchard.task(&bells);
+    let say = json!({
+        "resultId": accepted(&shown), "newest": 0, "point": "merged", "reached": true,
+        "note": "I squashed it.",
+    });
+    orchard.tap(&format!("/api/tasks/{bells}/points"), &say);
+    let shown = orchard.task(&chimes);
+    assert_eq!(phase(&shown, "Implement")["status"], "ready");
+    assert_eq!(shown["plan"]["waits"][0]["notInBase"], true);
+
+    // The repository goes away while the last one runs. Nothing is undone and nobody hears of it.
+    orchard.accept_all(&chimes);
+    let branch = branch_of(&orchard, &place, &chimes);
+    place.git(&["merge", "--quiet", "--no-ff", "-m", "Chimes", &branch]);
+    orchard.stop();
+    let orchard = Orchard::start(&place);
+    until("all of it is done", || orchard.get(&it)["state"] == "asks");
+    assert_eq!(orchard.get("/api/inbox")["initiatives"], 1);
+    let ended = orchard.tap(&format!("{it}/complete"), &completing(&orchard.get(&it)));
+    assert!(
+        ["completing", "completed"].contains(&text(&ended["state"])),
+        "{ended}"
+    );
+    until("it is complete", || {
+        orchard.get(&it)["state"] == "completed"
+    });
+    let news = orchard.get("/api/news");
+    assert!(
+        !texts(&news)
+            .iter()
+            .any(|text| text.contains("any more") || text.contains("again"))
+    );
+}
+
+/// Somebody rewrites the base branch, and the folder is gone for a while.
+#[test]
+fn what_the_repository_takes_back_or_cannot_show_holds_a_start() {
+    let place = Place::new();
+    scripts(&place);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let [alarms, bells] = ["Alarms", "Bells"].map(|title| orchard.add_task(&project, title));
+    waits_for(&orchard, &bells, &alarms);
+    let before = place.git(&["rev-parse", "main"]);
+    orchard.accept_all(&alarms);
+    let branch = branch_of(&orchard, &place, &alarms);
+    place.git(&["merge", "--quiet", "--no-ff", "-m", "Alarms", &branch]);
+    let merged = place.git(&["rev-parse", "main"]);
+    let try_start = || {
+        let (path, body) = start(&orchard.task(&bells), "Implement");
+        orchard.try_tap(&path, &body).unwrap().0
+    };
+
+    // It cannot be read, so nothing starts, and that is no news.
+    let away = place.path("away");
+    let count = || orchard.get("/api/news").as_array().unwrap().len();
+    let told = count();
+    std::fs::rename(place.repo(), &away).unwrap();
+    assert_ne!(try_start(), 200);
+    assert_eq!(count(), told);
+    std::fs::rename(&away, place.repo()).unwrap();
+
+    // The page believes for a moment that it cannot be read.
+    until("the base branch shows again", || {
+        phase(&orchard.task(&bells), "Implement")["baseCommit"].is_string()
+    });
+
+    // Each start looks for itself: at the merge, and then at a base branch without it. The first one
+    // comes from a page that is older than the merge.
+    let (path, mut body) = start(&orchard.task(&bells), "Implement");
+    body["baseCommit"] = before.trim().into();
+    let (_, why) = orchard.refused(&path, &body);
+    assert!(why.contains("commit this would start from"), "{why}");
+    assert_eq!(orchard.task(&alarms)["stage"], "done");
+    place.git(&["reset", "--quiet", "--hard", before.trim()]);
+    assert_ne!(try_start(), 200);
+    let shown = orchard.task(&bells);
+    assert_eq!(phase(&shown, "Implement")["status"], "blocked");
+    let news = orchard.get("/api/news");
+    let last = *texts(&news).last().unwrap();
+    assert_eq!(
+        last,
+        "“Alarms” is not merged any more. Implement of “Bells” waits again."
+    );
+
+    place.git(&["reset", "--quiet", "--hard", merged.trim()]);
+    // The page shows the commit it starts from, which changed back.
+    until("it starts", || try_start() == 200);
+    orchard.until_status(&bells, "Implement", "result");
+}

@@ -244,6 +244,10 @@ sent! {
         /// It counts as the owner's, so the Lead cannot loosen it. That is also true for a
         /// stricter one that the Lead put in place of one of the owner's.
         by_owner: bool,
+        /// Somebody said that the other task is merged, such as the owner after a squash, and
+        /// Orchard does not see its commit in the base branch. A worker that starts now may not get
+        /// that code, so say it beside Start.
+        not_in_base: bool,
         ;
         /// The name of the phase, if `step` is one.
         phase: String,

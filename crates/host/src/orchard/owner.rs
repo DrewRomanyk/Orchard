@@ -609,6 +609,9 @@ impl OwnerDesk for Orchard {
         } else {
             None
         };
+        if !self.store.was_made(tap).await? {
+            self.look_before_start(&view).await?;
+        }
         let _turn = self.owner_turn.lock().await;
         let (view, position) = self.phase_in_task(phase).await?;
         let account = if self.store.was_made(tap).await? {
@@ -633,8 +636,13 @@ impl OwnerDesk for Orchard {
     }
 
     async fn resume(&self, owner: &str, phase: &str, resume: Continue) -> Reply<Task> {
-        let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &resume.request_id);
+        // This can take long, so no other tap waits for it.
+        if !self.store.was_made(tap).await? {
+            self.look_before_start(&self.phase_in_task(phase).await?.0)
+                .await?;
+        }
+        let _turn = self.owner_turn.lock().await;
         let (view, position) = self.phase_in_task(phase).await?;
         let account = if self.store.was_made(tap).await? {
             self.account(&resume.account_id).await?

@@ -288,6 +288,7 @@ pub fn wait(reads: PointRead) -> Wait {
         reads,
         why: s("It uses the same clock."),
         by_owner: true,
+        not_in_base: false,
         phase: None,
         says: None,
     }

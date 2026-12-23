@@ -51,6 +51,9 @@ pub struct WaitView {
     pub why: String,
     /// The owner set it, or the Lead put this stricter one in place of one that they set.
     pub by_owner: bool,
+    /// It counts as merged, and the base branch of its project does not show the accepted commit. So
+    /// a worker that starts now may not get that code.
+    pub not_in_base: bool,
     /// The first step that this still holds back or will, in a sentence. `None` once the point is
     /// reached or the task is finished.
     pub says: Option<String>,
@@ -254,6 +257,16 @@ impl Known {
             ..heard.word()
         });
         words.collect()
+    }
+
+    /// The base branch of its project has the accepted commit, as far as the repository said.
+    fn in_base(&self) -> bool {
+        let words = self.heard.iter().map(|heard| &heard.view);
+        let merged = words
+            .filter(|word| word.by == Speaker::Repository && Some(&*word.result) == self.result());
+        merged
+            .max_by_key(|word| word.at)
+            .is_some_and(|word| word.reached)
     }
 
     pub fn list(&self) -> Vec<Wait<String>> {
@@ -567,6 +580,12 @@ impl<'a> Look<'a> {
                 reads,
                 why: why.clone(),
                 by_owner: listed.by_owner,
+                not_in_base: reads == Reading::Reached
+                    && wait.until >= Point::Merged
+                    && self
+                        .board
+                        .find(&wait.on)
+                        .is_some_and(|other| !other.in_base()),
                 says: at.and_then(|at| self.says_of(known, at, wait, reads)),
             }
         });
@@ -600,6 +619,7 @@ impl<'a> Look<'a> {
         let task = self.find(&known.id).expect("it is on this board");
         let own = all.entry(known.id.clone()).or_insert(known.said);
         let (announced, news) = task.news(own.announced);
+        let news = news.filter(|_| !new.quiet);
         own.announced = announced;
         own.done = task.done(own.done, now);
         let mut steps = Vec::new();
@@ -663,6 +683,8 @@ pub(crate) struct New {
     pub waits: bool,
     /// The task was dropped.
     pub dropped: bool,
+    /// What it says about the task itself is old and no news.
+    pub quiet: bool,
 }
 
 impl New {
@@ -670,6 +692,7 @@ impl New {
         flag: false,
         waits: false,
         dropped: true,
+        quiet: false,
     };
 }
 
@@ -697,21 +720,7 @@ pub(crate) async fn settle(
         let Some((says, about)) = look.settle(known, new, now, &mut all) else {
             continue;
         };
-        let seq: i64 =
-            sqlx::query_scalar("INSERT INTO news(space,says,at) VALUES (?,?,?) RETURNING seq")
-                .bind(space)
-                .bind(says)
-                .bind(now)
-                .fetch_one(&mut *tx)
-                .await?;
-        for id in about {
-            sqlx::query("INSERT INTO news_tasks(seq,space,task) VALUES (?,?,?)")
-                .bind(seq)
-                .bind(space)
-                .bind(id)
-                .execute(&mut *tx)
-                .await?;
-        }
+        tell(tx, space, &says, now, &about).await?;
     }
     for (id, said) in &all {
         // The tasks themselves are written also without a difference, which tells the clients.
@@ -730,6 +739,32 @@ pub(crate) async fn settle(
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    }
+    Ok(())
+}
+
+/// Save one piece of news, with the tasks that it is about.
+pub(crate) async fn tell(
+    tx: &mut SqliteConnection,
+    space: &str,
+    says: &str,
+    now: i64,
+    about: &[String],
+) -> Result<()> {
+    let seq: i64 =
+        sqlx::query_scalar("INSERT INTO news(space,says,at) VALUES (?,?,?) RETURNING seq")
+            .bind(space)
+            .bind(says)
+            .bind(now)
+            .fetch_one(&mut *tx)
+            .await?;
+    for id in about {
+        sqlx::query("INSERT INTO news_tasks(seq,space,task) VALUES (?,?,?)")
+            .bind(seq)
+            .bind(space)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
     }
     Ok(())
 }

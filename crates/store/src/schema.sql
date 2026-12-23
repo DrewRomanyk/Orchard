@@ -768,6 +768,15 @@ CREATE TABLE IF NOT EXISTS words (
 
 CREATE INDEX IF NOT EXISTS words_by_task ON words (space, task);
 
+-- When the Host first looked which accepted results are in the project's base branch.
+CREATE TABLE IF NOT EXISTS first_looks (
+    space TEXT NOT NULL,
+    project TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (space, project),
+    FOREIGN KEY (space, project) REFERENCES projects (space, id)
+) STRICT;
+
 -- What the Lead and the owner are told, once and in this order. It is saved with the change that it
 -- is about, so a crash loses none. `news_tasks` are the tasks that it names.
 CREATE TABLE IF NOT EXISTS news (

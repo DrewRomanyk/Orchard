@@ -1018,6 +1018,12 @@ export type Wait = {
    * stricter one that the Lead put in place of one of the owner's.
    */
   byOwner: boolean,
+  /**
+   * Somebody said that the other task is merged, such as the owner after a squash, and
+   * Orchard does not see its commit in the base branch. A worker that starts now may not get
+   * that code, so say it beside Start.
+   */
+  notInBase: boolean,
   /** The name of the phase, if `step` is one. */
   phase?: string,
   /** Absent once the point is reached or the task is finished. */

@@ -274,7 +274,8 @@ impl Project {
         swap_reference(|| self.git(), reference, from, to)
     }
 
-    fn is_ancestor(&self, old: &Commit, new: &Commit) -> Result<bool> {
+    /// Whether `new` contains `old`. Both are in this copy.
+    pub fn is_ancestor(&self, old: &Commit, new: &Commit) -> Result<bool> {
         let output = self
             .git()
             .args(["merge-base", "--is-ancestor", old.as_str(), new.as_str()])
