@@ -7,9 +7,9 @@ import { audit, expect, test, type Orchard } from "./orchard.ts";
 test.use({ launchOptions: { args: ["--disable-features=SystemNotifications"] } });
 
 const choices = (page: Page) => page.getByRole("radiogroup", { name: "Notifications" });
-/** What the system shows of Orchard now, without the first one that only shows what they look like. */
+/** What the system shows of Orchard now, without the test. */
 const shown = (page: Page) => page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications())
-  .filter(({ tag }) => tag !== "first").map(({ title, body }) => `${title}: ${body}`));
+  .filter(({ tag }) => tag !== "test").map(({ title, body }) => `${title}: ${body}`));
 
 /** A test's pages always say that they have the focus. This one says what the owner does. */
 async function lookAway(page: Page): Promise<void> {
@@ -43,7 +43,6 @@ async function turnOn(page: Page, orchard: Orchard, how = "With what it is", loo
 
 test("a new question comes as a notification that leads to it, and goes once it is answered", async ({ page, orchard }) => {
   await turnOn(page, orchard);
-  await expect(page.getByText("A first one should be there now.")).toBeVisible();
   await audit(page);
   expect(await shown(page)).toEqual([]);
   const question = ask(orchard);
@@ -61,7 +60,7 @@ test("a new question comes as a notification that leads to it, and goes once it 
   // What the browser does when the owner taps it. Only a real tap may also bring the window to the front.
   await page.context().serviceWorkers()[0]!.evaluate(async () => {
     const worker = globalThis as unknown as { registration: ServiceWorkerRegistration };
-    const [notification] = (await worker.registration.getNotifications()).filter(({ tag }) => tag !== "first");
+    const [notification] = (await worker.registration.getNotifications()).filter(({ tag }) => tag !== "test");
     dispatchEvent(new (globalThis as unknown as { NotificationEvent: new (type: string, init: object) => Event }).NotificationEvent("notificationclick", { notification }));
   });
   const opened = () => [page, other].filter((one) => /tasks\/.*question=/.test(one.url()));
@@ -84,6 +83,21 @@ test("a notification goes when its question is settled elsewhere, and all of the
   await expect.poll(() => shown(page)).toHaveLength(1);
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect.poll(() => shown(page)).toEqual([]);
+});
+
+test("a test comes at once and as often as the owner wants, with what to do if it does not", async ({ page, orchard }) => {
+  await turnOn(page, orchard);
+  const tests = () => page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications({ tag: "test" })).map(({ title, body, timestamp }: Notification & { timestamp?: number }) => ({ title, body, timestamp })));
+  await expect(page.getByText("A test is sent. Nothing appears? Allow your browser in the system’s notification settings.")).toBeVisible();
+  const [first] = await tests();
+  expect(first).toMatchObject({ title: "Orchard", body: "This is a test. Like this, once something needs you" });
+  await page.getByRole("button", { name: "Send a test" }).click();
+  await expect.poll(async () => (await tests())[0]!.timestamp).toBeGreaterThan(first!.timestamp!);
+  expect(await tests()).toHaveLength(1);
+  await page.reload();
+  await expect(page.getByText("Nothing appears? Allow your browser")).toBeVisible();
+  await choices(page).getByRole("radio", { name: "Off" }).click();
+  await expect(page.getByRole("button", { name: "Send a test" })).toHaveCount(0);
 });
 
 test("nothing comes while the owner looks at Orchard", async ({ page, orchard }) => {

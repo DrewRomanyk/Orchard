@@ -5,7 +5,7 @@ import { NEEDS_YOU } from "./route.ts";
 
 /** What a notification of ours remembers. It outlives the page that showed it. */
 interface Told {
-  /** Missing on the first one, which only shows what they look like. */
+  /** Missing on a test. */
   things?: string[];
   to: string;
 }
@@ -85,8 +85,13 @@ export const usePermission = (): Permission => useSyncExternalStore((listener) =
 /** Asks the owner through the browser. Only right after a tap. */
 export const askToNotify = (): Promise<NotificationPermission> => Notification.requestPermission();
 
-/** The first one, right after they were turned on. If it does not come, something else on this computer holds them back. */
-export async function showFirst(): Promise<void> {
+/**
+ * Shows one now. The computer can hold back everything a browser may show, and no page can find that out:
+ * the browser says "granted" and counts the notification as shown. Only the owner sees whether it came.
+ */
+export async function sendTest(): Promise<void> {
   const data: Told = { to: NEEDS_YOU };
-  await (await navigator.serviceWorker.ready).showNotification("Orchard", { body: "Like this, once something needs you", tag: "first", icon: "/icon.svg", data });
+  // With `renotify` a second test makes itself heard too. TypeScript's own list does not have it.
+  const options: NotificationOptions & { renotify: boolean } = { body: "This is a test. Like this, once something needs you", tag: "test", renotify: true, icon: "/icon.svg", data };
+  await (await navigator.serviceWorker.ready).showNotification("Orchard", options);
 }

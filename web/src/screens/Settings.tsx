@@ -5,7 +5,7 @@ import { Inert } from "../text/Text.tsx";
 import { Title } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
-import { askToNotify, showFirst, usePermission } from "../ui/teller.ts";
+import { askToNotify, sendTest, usePermission } from "../ui/teller.ts";
 import { useHost, useStatus } from "../ui/use.ts";
 import { clock, usualHours } from "../ui/words.ts";
 
@@ -32,29 +32,31 @@ const NOTIFY = { off: "Off", all: "With what it is", bare: "Only that something 
 function Notifications() {
   const { notify } = useSettings();
   const allowed = usePermission();
-  const [asked, setAsked] = useState<NotificationPermission>();
+  const [unanswered, setUnanswered] = useState(false);
+  const [sent, setSent] = useState(false);
   const value = allowed === "granted" ? notify ?? "off" : "off";
+  const test = () => sendTest().then(() => setSent(true), () => setSent(false));
   const pick = async (next: keyof typeof NOTIFY) => {
-    if (next === "off") {
-      setAsked(undefined);
-      return choose({ notify: undefined });
-    }
-    const answer = await askToNotify();
-    setAsked(value === "off" ? answer : undefined);
+    const answer = next === "off" ? undefined : await askToNotify();
+    setUnanswered(answer === "default");
+    if (next === "off") return choose({ notify: undefined });
     if (answer !== "granted") return;
     choose({ notify: next });
-    if (value === "off") await showFirst();
+    if (value === "off") await test();
   };
   const hint = allowed === "missing" ? "This browser cannot show any for Orchard."
     : allowed === "denied" ? "This browser refuses them. Allow notifications for Orchard in the browser’s settings for this page, then choose again."
-    : asked === "default" ? "The browser has no answer from you yet. Choose again, and allow them when it asks."
-    : asked === "granted" && value !== "off" ? "A first one should be there now. If it is not, allow notifications of your browser or of the app Orchard in the settings of your computer."
+    : value !== "off" ? `${sent ? "A test is sent. " : ""}Nothing appears? Allow your browser in the system’s notification settings.`
+    : unanswered ? "The browser has no answer from you yet. Choose again, and allow them when it asks."
     : undefined;
   return (
     <Setting name="Notifications" about="When something new needs you while you look at something else. They come only as long as a window or tab with Orchard is open. Kept in this browser.">
       {(names) => (<>
         {allowed !== "missing" && <Segmented {...names} options={NOTIFY} value={value} onValueChange={(next) => void pick(next)} />}
-        <p role="status" className="basis-full text-sm empty:hidden">{hint}</p>
+        <div className="flex basis-full flex-wrap items-center gap-x-4 gap-y-2 has-[p:empty]:hidden">
+          <p role="status" className="text-sm">{hint}</p>
+          {value !== "off" && <Button variant="outline" onClick={() => void test()}>Send a test</Button>}
+        </div>
       </>)}
     </Setting>
   );
