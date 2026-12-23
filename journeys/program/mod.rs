@@ -138,6 +138,29 @@ impl Place {
         git(&self.repo(), args)
     }
 
+    /// The owner's branch and unfinished changes stay as they are.
+    pub fn add_to_main(&self, name: &str, text: &str) {
+        let index = self.path("another-index");
+        let file = self.path("another-file");
+        fs::write(&file, text).unwrap();
+        let blob = self.git(&["hash-object", "-w", file.to_str().unwrap()]);
+        let entry = format!("\n100644 blob {}\t{name}\n", blob.trim());
+        let tree = self.git(&["ls-tree", "main"]).trim_end().to_owned() + &entry;
+        fs::write(&index, tree).unwrap();
+        let made = Command::new("git")
+            .arg("mktree")
+            .current_dir(self.repo())
+            .stdin(fs::File::open(&index).unwrap())
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        let tree = String::from_utf8(made.stdout).unwrap();
+        let commit = self.git(&["commit-tree", "-p", "main", "-m", name, tree.trim()]);
+        self.git(&["update-ref", "refs/heads/main", commit.trim()]);
+        // One of the hooks that only Orchard must not run.
+        let _ = fs::remove_file(self.hook_ran());
+    }
+
     /// Every file of the owner's repository with its rights and content, except what Orchard may
     /// add: its own branches and the objects they need.
     pub fn untouched_part(&self) -> BTreeMap<PathBuf, (u32, Vec<u8>)> {

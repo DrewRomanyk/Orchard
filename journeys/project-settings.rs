@@ -29,7 +29,10 @@ struct Settings {
 
 impl Settings {
     fn new(checks: &Value) -> Self {
-        let place = Place::new();
+        Self::on(Place::new(), checks)
+    }
+
+    fn on(place: Place, checks: &Value) -> Self {
         place.script("implement", FINISH);
         let orchard = Orchard::start(&place);
         let project = orchard.add_project_with(&place, checks);
@@ -247,6 +250,27 @@ fn a_trial_runs_once_alone_and_until_the_owner_stops_it() {
     let began = Instant::now();
     assert!(settings.orchard.stop().success());
     assert!(began.elapsed().as_secs() < 15, "{:?}", began.elapsed());
+}
+
+/// mise asks whether it may trust a folder, and nobody can answer a check or a worker.
+#[test]
+fn mise_may_use_the_projects_settings_in_a_check_and_the_worker_is_told_how() {
+    let place = Place::new();
+    place.add_to_main(".mise.toml", "[env]\nBELL = 'low'\n");
+    let settings = Settings::on(place, &json!([]));
+    let (place, orchard) = (&settings.place, &settings.orchard);
+    let trusted = settings.try_command("test \"$MISE_TRUSTED_CONFIG_PATHS\" = \"$(pwd -P)\"");
+    assert_eq!(trusted["state"], "pass", "{trusted:#}");
+
+    place.script("implement", "hang\n");
+    let task = orchard.add_task(settings.path.rsplit('/').next().unwrap(), "Quiet");
+    let view = orchard.start_phase(&task, BUILD);
+    let brief = call(place, phase(&view, BUILD), "get_brief", &json!({})).unwrap();
+    let first = text(&brief["commands"]["first"]);
+    let run = format!("{}-1", text(&phase(&view, BUILD)["id"]));
+    let folder = place.data().join("work").join(run);
+    let set = format!("`MISE_TRUSTED_CONFIG_PATHS='{}'`", folder.display());
+    assert!(first.contains(&set), "{first}");
 }
 
 /// The port belongs to this test, so the trial only has to reach it.

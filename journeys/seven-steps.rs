@@ -527,6 +527,7 @@ mcp) echo "No MCP servers configured." ;;
 plugin) echo "[]" ;;
 models) echo "Gemini" ;;
 *)
+    { env; ls; } > "$HOME/given"
     echo '{"event":"init","init":{"tools":["run_command"]}}'
     echo '{"event":"step_update","step_update":{"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"parameters":{"CommandLine":"ls -la"},"output":"Command exited with code 0."}}}'
     exec sleep 600 ;;
@@ -547,6 +548,7 @@ esac
         assert!(began.elapsed().as_secs() < 60, "{account}");
         sleep(Duration::from_millis(100));
     }
+    place.add_to_main("mise.toml", "[env]\nBELL = 'low'\n");
     let project = orchard.add_project(&place);
     let task = orchard.add_task(&project, "Quiet hours");
     let (path, mut body) = start(&orchard.task(&task), "Implement");
@@ -559,6 +561,10 @@ esac
         (&run["ending"], text(&run["detail"])),
         (&json!("failed"), why)
     );
+    // The tool runs outside its sandbox, and mise there would run what a worker wrote.
+    let given = std::fs::read_to_string(home.join("given")).unwrap();
+    assert!(given.lines().any(|line| line == "mise.toml"), "{given}");
+    assert!(!given.contains("MISE_"), "{given}");
     assert!(orchard.stop().success());
 }
 

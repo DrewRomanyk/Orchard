@@ -22,6 +22,9 @@ use crate::{
 /// How long one program may take to say its version.
 const PATIENCE: Duration = Duration::from_secs(10);
 
+/// Where mise looks for a project's settings. It reads others too, but a project has one of these.
+const MISE: [&str; 3] = ["mise.toml", ".mise.toml", ".config/mise.toml"];
+
 /// The programs that the commands of workers and checks find.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Toolbox {
@@ -87,6 +90,18 @@ impl Toolbox {
         }
         toolbox
     }
+}
+
+/// The variable that lets mise use the settings in this folder without asking, if the project has
+/// any. Only for commands inside a sandbox: mise then runs what these settings say, and a worker
+/// may have written them. So it is no part of [`Toolbox::env`], which the agent tool gets too, and
+/// that runs outside its sandbox. Nothing is written into mise's own list of trusted folders.
+pub fn mise_trust(project: &Path) -> Option<(String, String)> {
+    let uses_mise = MISE
+        .iter()
+        .any(|name| project_file(project, name).is_some());
+    let folder = project.to_str().filter(|_| uses_mise)?;
+    Some(("MISE_TRUSTED_CONFIG_PATHS".into(), folder.into()))
 }
 
 /// Where Rust's tools really are if not in their usual place, as in Rust's own container or
@@ -255,8 +270,7 @@ fn open_first(path: &str, readable: &[PathBuf]) -> String {
 fn pins(project: &Path) -> Vec<(String, String)> {
     let read = |name: &str| project_file(project, name);
     let mut pins: Vec<(String, String)> = Vec::new();
-    let files = ["mise.toml", ".mise.toml", ".config/mise.toml"];
-    let settings = files.iter().filter_map(|name| read(name));
+    let settings = MISE.iter().filter_map(|name| read(name));
     let versions = read(".tool-versions");
     let listed = settings.flat_map(|text| mise_tools(&text)).chain(
         versions
@@ -532,6 +546,12 @@ mod tests {
         );
         assert_eq!(toolbox.env, [("RUSTUP_TOOLCHAIN".into(), "1.95.0".into())]);
         assert_eq!(toolbox.missing, ["uv 9", "go 1.2"]);
+        // The agent tool gets `env` outside its sandbox, where nobody may trust a worker's file.
+        let folder = project.path().to_str().unwrap();
+        let trust = ("MISE_TRUSTED_CONFIG_PATHS".into(), folder.into());
+        assert_eq!(mise_trust(project.path()), Some(trust));
+        fs::remove_file(project.path().join("mise.toml")).unwrap();
+        assert_eq!(mise_trust(project.path()), None);
     }
 
     /// The agent tool itself looks for programs on this path, outside every sandbox.

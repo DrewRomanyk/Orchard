@@ -13,7 +13,7 @@ use std::{
 };
 
 use orchard_packs::{Extension, Item, Job, Observation, Request, Why};
-use orchard_runner::{Attempt, CheckRoom, Commit, GuardCommand, Sandbox};
+use orchard_runner::{Attempt, CheckRoom, Commit, GuardCommand, Sandbox, mise_trust};
 use orchard_store::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 use tokio::time::sleep;
 
@@ -264,6 +264,8 @@ impl Orchard {
                 copy.copy(&at, &attempt.copy())?;
                 let mut tools = orchard.programs.of(&orchard.options.path, &attempt.copy());
                 tools.readable.push(extension.folder().canonicalize()?);
+                // Everything that gets it runs inside the sandbox.
+                tools.env.extend(mise_trust(&attempt.copy()));
                 let room = CheckRoom {
                     copy: attempt.copy(),
                     scratch: attempt.scratch(),
