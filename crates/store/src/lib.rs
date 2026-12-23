@@ -1,4 +1,5 @@
 mod actions;
+mod board;
 mod checks;
 mod commands;
 mod comments;
@@ -13,9 +14,12 @@ mod runs;
 mod sessions;
 mod tasks;
 mod values;
+mod waits;
+mod words;
 mod workers;
 
 pub use actions::{Act, Outcome as ActionOutcome};
+pub use board::{NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState};
 pub use commands::{Refusal, Tap, Tapped};
 pub use comments::Who;
@@ -35,6 +39,8 @@ pub use runs::{Ending, LogKind, Process, SetAside};
 pub use sessions::Role;
 pub use sqlx::Error;
 pub use tasks::{Approve, NewPhase, NewTask, Published};
+pub use waits::{Impossible, NewWait, Plan, Planned};
+pub use words::{Report, Says, Taken};
 pub use workers::{Batch, Handed, Order, Progress, Reach, Replaced, Saving, Shown, Worker};
 
 use std::path::Path;
@@ -79,6 +85,10 @@ impl Store {
             .execute(&pool)
             .await?;
         sqlx::raw_sql(include_str!("host.sql"))
+            .execute(&pool)
+            .await?;
+        // Nobody has looked since. What a source said counts again once it says it again.
+        sqlx::query("UPDATE words SET fresh=0 WHERE fresh=1 AND source<>'owner'")
             .execute(&pool)
             .await?;
         Ok(Self(pool))

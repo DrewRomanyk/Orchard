@@ -1,6 +1,52 @@
-use orchard_core::phase::{Facts, Outcome, Status, Worker, status};
+use orchard_core::{
+    phase::{Facts, Outcome, Status, Worker, status},
+    point::Point,
+    wait::Step,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use sqlx::{Error, Result, Row, SqliteConnection, sqlite::SqliteRow};
+
+use crate::board::Board;
+
+const POINTS: [(Point, &str); 6] = [
+    (Point::DesignApproved, "design_approved"),
+    (Point::Accepted, "accepted"),
+    (Point::Merged, "merged"),
+    (Point::FlagSome, "flag_some"),
+    (Point::FlagEveryone, "flag_everyone"),
+    (Point::Done, "done"),
+];
+
+/// As in `contracts/waits`.
+pub(crate) fn point_name(point: Point) -> &'static str {
+    let found = POINTS.iter().find(|(known, _)| *known == point);
+    found.expect("every point has a name").1
+}
+
+pub(crate) fn point_named(name: &str) -> Result<Point> {
+    let found = POINTS.iter().find(|(_, known)| *known == name);
+    let found = found.ok_or_else(|| Error::Decode(format!("no point {name}").into()))?;
+    Ok(found.0)
+}
+
+pub(crate) fn step_name(step: Step) -> String {
+    match step {
+        Step::Designing => "designing".into(),
+        Step::Phase(position) => format!("phase {position}"),
+        Step::Merging => "merging".into(),
+    }
+}
+
+pub(crate) fn step_named(name: &str) -> Result<Step> {
+    let position = || name.strip_prefix("phase ")?.parse().ok();
+    match name {
+        "designing" => Ok(Step::Designing),
+        "merging" => Ok(Step::Merging),
+        _ => position()
+            .map(Step::Phase)
+            .ok_or_else(|| Error::Decode(format!("no step {name}").into())),
+    }
+}
 
 /// A new ID. The letter says what it names, so an ID used in the wrong place finds nothing.
 pub(crate) async fn new_id(tx: &mut SqliteConnection, letter: &str) -> Result<String> {
@@ -61,12 +107,22 @@ impl PhaseFacts {
         let row = sqlx::query("SELECT * FROM phase_facts WHERE space=? AND phase=?")
             .bind(space)
             .bind(phase)
-            .fetch_optional(tx)
+            .fetch_optional(&mut *tx)
             .await?;
-        row.map(|row| Self::from(&row)).transpose()
+        let Some(row) = row else { return Ok(None) };
+        let task: Option<&str> = row.try_get("task")?;
+        let board = match task {
+            Some(task) => Board::if_waiting(tx, space, Some(task)).await?,
+            None => None,
+        };
+        Self::from(&row, board.as_ref()).map(Some)
     }
 
-    pub fn from(row: &SqliteRow) -> Result<Self> {
+    /// `board` has the task, unless that waits for nothing.
+    pub fn from(row: &SqliteRow, board: Option<&Board>) -> Result<Self> {
+        let task: Option<String> = row.try_get("task")?;
+        let position: i64 = row.try_get("position")?;
+        let holds = |board: &Board| task.as_deref().is_some_and(|t| board.holds(t, position));
         let publication: i64 = row.try_get("publication")?;
         let base: Option<String> = row.try_get("base")?;
         let generation = row.try_get::<Option<i64>, _>("generation")?.unwrap_or(0);
@@ -74,9 +130,9 @@ impl PhaseFacts {
         let new_base = generation > 0 && generation == row.try_get::<i64, _>("redo_after")?;
         let facts = Facts {
             approved: publication > 0,
-            previous_done: row.try_get::<i64, _>("position")? <= 1 || base.is_some(),
-            // Nothing stores what a task waits for or was designed against yet.
-            held: false,
+            previous_done: position <= 1 || base.is_some(),
+            held: board.is_some_and(holds),
+            // Nothing stores yet which other design one was written against.
             read_again: false,
             worker: if generation == 0 {
                 Worker::Never
@@ -97,7 +153,7 @@ impl PhaseFacts {
         };
         Ok(Self {
             project: row.try_get("project")?,
-            task: row.try_get("task")?,
+            task,
             publication,
             started_from: row
                 .try_get::<Option<_>, _>("started_from")?
