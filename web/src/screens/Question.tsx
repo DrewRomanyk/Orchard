@@ -3,7 +3,7 @@ import * as paths from "../api/paths.ts";
 import type { Answer, AskLead as Ask, HelpRequest, Lead, Phase, Task } from "../api/types.ts";
 import { Inert, Said } from "../text/Text.tsx";
 import { Act, Field, More, OldWords, Place, Quote, When } from "../ui/parts.tsx";
-import { go, href, returnTo } from "../ui/route.ts";
+import { go, href, NEEDS_YOU, returnTo } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useSeenEnd, useWords } from "../ui/use.ts";
 import { accountName, count, howItEnded, requestWord } from "../ui/words.ts";
@@ -253,7 +253,7 @@ function Form({ request: r, phase, view, replaces, cancel }: {
         }}>{replaces ? `Record my answer for r${r.revision}` : `Record for r${r.revision}`}</Act>
         {replaces
           ? <button type="button" className="btn plain" onClick={() => { drop(); cancel(); }}>Keep the Lead’s answer</button>
-          : <a className="btn plain" href={href([])} onClick={(e) => { e.preventDefault(); returnTo(href([])); }}>Not now</a>}
+          : <a className="btn plain" href={NEEDS_YOU} onClick={(e) => { e.preventDefault(); returnTo(NEEDS_YOU); }}>Not now</a>}
       </div>
       {outdates && <Outdates />}
       <p className="quiet">Recording starts nothing. The next worker gets your answer.</p>

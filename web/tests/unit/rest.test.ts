@@ -47,10 +47,14 @@ test("a command becomes a program and its arguments", () => {
 });
 
 test("addresses survive odd IDs and cannot leave their place", () => {
-  const route = parse(href(["tasks", "a/b?c#d"], { phase: "x&y=z" }));
-  assert.deepEqual(route.path, ["tasks", "a/b?c#d"]);
-  assert.equal(route.params.get("phase"), "x&y=z");
+  const address = href(["tasks", "a/b?c#d"], { phase: "x&y=z", show: undefined });
+  assert.equal(address, "#/tasks/a%2Fb%3Fc%23d?phase=x%26y%3Dz");
+  assert.deepEqual(parse(address).path, ["tasks", "a/b?c#d"]);
+  assert.equal(parse(address).query.get("phase"), "x&y=z");
   assert.deepEqual(parse("#/tasks/%").path, ["tasks", "%"]);
+  assert.deepEqual(parse("#projects//a#b/").path, ["projects", "a#b"]);
+  assert.deepEqual(parse("").path, []);
+  assert.equal(parse("#/tasks/a?question=why?&of=1234e56").query.get("question"), "why?");
   for (const id of ["..", ".", "", "../session"]) {
     const url = new URL(paths.task(id), "http://orchard");
     assert.match(url.pathname, /^\/api\/tasks\/[^/]+$/, id);

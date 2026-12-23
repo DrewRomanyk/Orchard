@@ -2,7 +2,7 @@ import { useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { NewTask, Task, Workflow } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
-import { Act, Field, Title, Unsure, Wait } from "../ui/parts.tsx";
+import { Act, Field, Missing, Title, Unsure, Wait, WaitPage } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead, useUnsure } from "../ui/use.ts";
@@ -16,16 +16,24 @@ interface Draft {
 }
 
 export function NewTaskPage({ projectId }: { projectId: string }) {
-  const project = useRead(paths.read.projects).value?.find((p) => p.id === projectId);
+  const packs = useRead(paths.read.packs);
   return (
-    <div className="page form">
-      <p className="crumb"><a href={href(["projects", projectId])}>{project ? <Inert text={project.name} /> : "Project"}</a></p>
-      <Title name="New task">Write a task</Title>
-      <p className="lede">Say what should be true at the end. No agent sees it until you approve the design and start the work.</p>
-      <Wait of={useRead(paths.read.packs)} what="workflows">
-        {(packs) => <Form projectId={projectId} workflows={packs.flatMap((p) => p.workflows)} />}
-      </Wait>
-    </div>
+    <WaitPage of={useRead(paths.read.projects)} name="project">
+      {(projects) => {
+        const project = projects.find((p) => p.id === projectId);
+        if (!project) return <Missing title="This project does not exist" />;
+        return (
+          <div className="page form">
+            <p className="crumb"><a href={href(["projects", projectId])}><Inert text={project.name} /></a></p>
+            <Title name="New task">Write a task</Title>
+            <p className="lede">Say what should be true at the end. No agent sees it until you approve the design and start the work.</p>
+            <Wait of={packs} what="workflows">
+              {(all) => <Form projectId={projectId} workflows={all.flatMap((p) => p.workflows)} />}
+            </Wait>
+          </div>
+        );
+      }}
+    </WaitPage>
   );
 }
 
