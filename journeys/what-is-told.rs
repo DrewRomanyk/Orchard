@@ -97,6 +97,45 @@ fn edits_that_were_set_aside_can_be_opened_by_their_name() {
     assert_eq!((&saved["of"], &saved["to"]), (commit, commit));
 }
 
+/// Only its plugin knows whether anything of such a run still works. No Orchard starts one yet, so
+/// this turns a run into one while no Host is there.
+#[test]
+fn a_new_orchard_leaves_what_a_run_of_a_plugin_may_still_use() {
+    let (place, orchard, _, task) = a_task("call get_brief {}\nhang");
+    let view = orchard.start_phase(&task, BUILD);
+    let id = text(&phase(&view, BUILD)["id"]).to_owned();
+    let folders = ["work", "scratch", "private/runs"]
+        .map(|folder| place.data().join(folder).join(format!("{id}-1")));
+    let began = Instant::now();
+    while !orchard
+        .log_text(phase(&orchard.task(&task), BUILD))
+        .contains("get_brief")
+    {
+        assert!(began.elapsed().as_secs() < 20, "it never asked");
+        sleep(Duration::from_millis(40));
+    }
+    orchard.signal("-KILL");
+    orchard.died();
+    place.sql(
+        "INSERT INTO plugin_runs (space, phase, generation, plugin, run, go_at)
+        SELECT space, phase, generation, 't3', 'run-1', started_at FROM runs",
+    );
+    place.sql("UPDATE runs SET process_group = NULL, process_started = NULL");
+
+    let orchard = Orchard::start(&place);
+    for folder in &folders {
+        assert!(folder.is_dir(), "{} is gone", folder.display());
+    }
+    assert_eq!(
+        place.rows("SELECT CAST(stopped AS TEXT) FROM workers"),
+        ["0"]
+    );
+    let (path, tap) = resume(&orchard.task(&task), BUILD);
+    let (status, _) = orchard.refused(&path, &tap);
+    assert_eq!(status, 409);
+    orchard.stop();
+}
+
 /// Git cannot take the edits, so the folder is moved. The Host dies before it writes that down.
 #[test]
 fn a_folder_that_was_moved_away_before_a_crash_is_still_named() {

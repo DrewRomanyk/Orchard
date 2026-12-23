@@ -140,6 +140,27 @@ CREATE TABLE IF NOT EXISTS kept (
     FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation)
 ) STRICT;
 
+-- Runs that a plugin looks after. One without a row is Orchard's own. `run` is the name that every
+-- call to the plugin carries. `go_at` is written before the plugin is told to go, so from then on
+-- its agent may run. `after` is how far its lines are in the log.
+CREATE TABLE IF NOT EXISTS plugin_runs (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    plugin TEXT NOT NULL CHECK (plugin <> ''),
+    run TEXT NOT NULL UNIQUE CHECK (run <> ''),
+    go_at TEXT,
+    after TEXT CHECK (after <> ''),
+    PRIMARY KEY (space, phase, generation),
+    FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation)
+) STRICT;
+
+-- What each run was on. `let_go` is the only answer to whether an agent of it can have run.
+CREATE VIEW IF NOT EXISTS ran_on AS
+SELECT r.space, r.phase, r.generation, p.plugin, p.run, p.after,
+    r.process_group IS NOT NULL OR p.go_at IS NOT NULL AS let_go
+FROM runs r LEFT JOIN plugin_runs p USING (space, phase, generation);
+
 CREATE TRIGGER IF NOT EXISTS kept_insert AFTER INSERT ON kept BEGIN
     INSERT INTO changes (space, project, task)
         SELECT space, iif(task IS NULL, project, ''), coalesce(task, '') FROM phases

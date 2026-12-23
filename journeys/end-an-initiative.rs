@@ -931,7 +931,7 @@ impl Desk {
 }
 
 /// What can still happen while a task is dropped, and why.
-const STILL: [(&str, &str); 53] = [
+const STILL: [(&str, &str); 56] = [
     ("was_made", "only reads"),
     ("take_up", "ends it"),
     ("say", "a word about what is outside"),
@@ -966,6 +966,8 @@ const STILL: [(&str, &str); 53] = [
     ("repeat_save", "needs a worker that is not cut off"),
     ("keep_feedback", "needs a worker that is not cut off"),
     ("record_process", "needs a worker that is not cut off"),
+    ("record_plugin", "needs a worker that is not cut off"),
+    ("record_go", "needs a worker that is not cut off"),
     ("settle", "how an action of the last worker ended"),
     ("end_run", "how the last worker ended"),
     ("fence", "how the last worker ended"),
@@ -975,6 +977,7 @@ const STILL: [(&str, &str); 53] = [
     ("record_kept", "how the last worker ended"),
     ("keep_left_running", "how the last worker ended"),
     ("log", "how the last worker ended"),
+    ("log_from_plugin", "how the last worker ended"),
     ("reach", "how the last worker ended"),
     ("start_check", "a check that began before"),
     ("end_check", "a check that began before"),

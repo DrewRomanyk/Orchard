@@ -557,9 +557,9 @@ async fn a_check_that_nobody_needs_any_more_ends() -> Result<()> {
     Ok(())
 }
 
-/// Takes away everything that this change added to the database, which leaves a store as the
-/// version before made it.
-const AS_BEFORE: &str = "DROP TRIGGER projects_settings; DROP TRIGGER task_checks_insert;
+/// Takes away everything that this change and later ones added to the database, which leaves a
+/// store as the version before made it.
+const AS_BEFORE: &str = "DROP VIEW ran_on; DROP TABLE plugin_runs; DROP TRIGGER projects_settings; DROP TRIGGER task_checks_insert;
     DROP TRIGGER task_checks_delete; DROP VIEW check_states; DROP VIEW checks_of;
     DROP TABLE result_checks; DROP TABLE check_commands; DROP TABLE task_checks;
     PRAGMA user_version = 2;";
