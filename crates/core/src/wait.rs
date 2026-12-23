@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use crate::point::{self, Point, Reading};
+use crate::point::{self, News, Point, Reading};
 
 /// In the order in which a task takes them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -25,7 +25,7 @@ impl Step {
     /// merged or dropped is at none. `accepted` is how many phases in a row have a result that
     /// was accepted.
     pub fn of(task: &point::Task<'_>, accepted: u32) -> Option<Self> {
-        if task.dropped || task.reads(Point::Merged).stood() {
+        if task.dropped || task.stands(Point::Merged) {
             None
         } else if !task.approved {
             Some(Self::Designing)
@@ -230,40 +230,24 @@ pub fn need_flag<'a, Id: Ord>(all: &'a BTreeMap<Id, Vec<Wait<Id>>>, task: &Id) -
     found.map(|(id, _)| id).collect()
 }
 
-/// What changed for the tasks that wait, because something was reached or undone. Each task is
-/// named with the step it is at.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Turned<Id> {
-    /// No other task holds these back any more.
-    pub freed: Vec<(Id, Step)>,
-    /// These are held back now and were not before.
-    pub held: Vec<(Id, Step)>,
-}
-
-/// `at` is the step of a task, see [`Step::of`]. As in [`point::change`], a source that cannot be
-/// read or can be read again turns nothing.
-pub fn turned<Id: Ord + Clone>(
-    all: &BTreeMap<Id, Vec<Wait<Id>>>,
-    at: impl Fn(&Id) -> Option<Step>,
-    before: impl Fn(&Id, Point) -> Reading,
-    after: impl Fn(&Id, Point) -> Reading,
-) -> Turned<Id> {
-    let mut turned = Turned {
-        freed: Vec::new(),
-        held: Vec::new(),
-    };
-    for (id, waits) in all {
-        let Some(step) = at(id) else { continue };
-        let stood = |(_, reading): &(_, Reading)| reading.stood();
-        let was_free = holding(waits, step, &before).iter().all(stood);
-        let now = holding(waits, step, &after);
-        if !was_free && now.is_empty() {
-            turned.freed.push((id.clone(), step));
-        } else if was_free && !now.iter().all(stood) {
-            turned.held.push((id.clone(), step));
-        }
+/// Whether it is news that the step a task is `at` is free or waits again, see [`Step::of`].
+/// `free` is what was said last. For another step or another list it is what is true then.
+///
+/// A source that cannot be read keeps a step from starting, but that is no news.
+pub fn turned<'a, Id: 'a>(
+    waits: &[Wait<Id>],
+    at: Option<Step>,
+    free: bool,
+    find: impl Fn(&Id) -> Option<point::Task<'a>>,
+) -> Option<bool> {
+    let step = at?;
+    let reads = |id: &Id, point| find(id).map_or(Reading::Unknown, |task| task.reads(point));
+    let holding = holding(waits, step, reads);
+    if !free {
+        return holding.is_empty().then_some(true);
     }
-    turned
+    let undone = |(wait, _): &(&Wait<Id>, _)| find(&wait.on).is_some_and(|t| !t.stands(wait.until));
+    holding.iter().any(undone).then_some(false)
 }
 
 /// What a waiting step says. `step` is its name and `title` gives the title of a task. `None` if
@@ -273,10 +257,9 @@ pub fn sentence<'a, Id: PartialEq>(
     holding: &[(&Wait<Id>, Reading)],
     title: impl Fn(&Id) -> &'a str,
 ) -> Option<String> {
-    let unseen = |reading| matches!(reading, Reading::Unknown | Reading::Unread);
     let until = clause(holding, &title, |_| true)?;
     let mut text = format!("{step} waits until {until}.");
-    if let Some(unseen) = clause(holding, &title, unseen) {
+    if let Some(unseen) = clause(holding, &title, |reading| reading == Reading::Unknown) {
         text += &format!(" Orchard cannot see whether {unseen}. Say so once it is true.");
     }
     let mut never: Vec<(&Id, &str)> = Vec::new();
@@ -284,7 +267,7 @@ pub fn sentence<'a, Id: PartialEq>(
         let why = match reading {
             Reading::Dropped => "was dropped",
             Reading::NoFlag => "has no flag",
-            Reading::Reached | Reading::Unread | Reading::NotYet | Reading::Unknown => continue,
+            Reading::Reached | Reading::NotYet | Reading::Unknown => continue,
         };
         if !never.contains(&(&wait.on, why)) {
             never.push((&wait.on, why));
@@ -357,11 +340,9 @@ pub struct Affected<'a> {
     pub begun: bool,
 }
 
-/// What is said when a task reached a point, with the steps this freed, or when that was undone,
-/// with the steps that are held back now.
-pub fn news(title: &str, point: Point, reached: bool, steps: &[Affected<'_>]) -> String {
-    let (who, are, state) = in_words(point, &[title]);
-    let who = who.replacen("the ", "The ", usize::from(who.starts_with("the ")));
+/// What is said with [`point::Task::news`] about the task `title`, and with the steps that turned.
+/// Steps can also be free without such news, when a source can be read again.
+pub fn news(about: Option<(&str, News)>, steps: &[Affected<'_>]) -> String {
     let named = |begun: Option<bool>| {
         let which = steps
             .iter()
@@ -371,13 +352,19 @@ pub fn news(title: &str, point: Point, reached: bool, steps: &[Affected<'_>]) ->
             .collect();
         (and(&names), names.len())
     };
-    if reached {
-        return match named(None) {
-            (_, 0) => format!("{who} {are} {state}."),
-            (freed, _) => format!("{who} {are} {state}. That frees {freed}."),
-        };
-    }
-    let mut text = format!("{who} {are} not {state} any more.");
+    let Some((title, news)) = about else {
+        return format!("Nothing holds {} back any more.", named(None).0);
+    };
+    let (who, are, state) = in_words(news.point, &[title]);
+    let who = who.replacen("the ", "The ", usize::from(who.starts_with("the ")));
+    let mut text = match (news.reads, named(None)) {
+        (Reading::Reached, (_, 0)) => return format!("{who} {are} {state}."),
+        (Reading::Reached, (freed, _)) => {
+            return format!("{who} {are} {state}. That frees {freed}.");
+        }
+        (Reading::Dropped, _) => format!("“{title}” was dropped."),
+        _ => format!("{who} {are} not {state} any more."),
+    };
     text += &match named(Some(false)) {
         (_, 0) => String::new(),
         (held, 1) => format!(" {held} waits again."),
@@ -607,7 +594,9 @@ mod tests {
         }
         let weaker = wait(Step::Phase(2), 1, Point::Accepted);
         let both = [Wait::on(1), weaker.clone()];
-        assert_eq!(ask(&both), Err(Refused::Repeated(weaker)));
+        assert_eq!(ask(&both), Err(Refused::Repeated(weaker.clone())));
+        let both = [weaker.clone(), Wait::on(1)];
+        assert_eq!(ask(&both), Err(Refused::Repeated(weaker)), "in any order");
         let later = wait(Step::Merging, 1, Point::Done);
         assert_eq!(ask(&[Wait::on(1), later]), Ok(()), "merging waits for more");
         let twice = [Wait::on(1), Wait::on(1)];
@@ -643,78 +632,52 @@ mod tests {
         assert!(need_flag(&all, &0).is_empty());
     }
 
+    /// Two waits hold one step, and each other task is merged, was merged when somebody last
+    /// looked, or is not.
     #[test]
-    fn it_says_what_is_freed_and_what_waits_again() {
-        let all = BTreeMap::from([
-            (1, vec![Wait::on(0)]),
-            (2, vec![Wait::on(0), Wait::on(1)]),
-            (
-                3,
-                vec![
-                    wait(FIRST, 0, Point::Accepted),
-                    wait(Step::Merging, 0, Point::Merged),
-                ],
-            ),
-            (4, vec![Wait::on(1)]),
-        ]);
-        let (accepted, merged) = ([2, 0, 0, 0, 0], [3, 0, 0, 0, 0]);
-        let at = |id: &usize| [FIRST, FIRST, Step::Merging, FIRST].get(id - 1).copied();
-        let now = turned(&all, at, reads(&accepted), reads(&merged));
-        let freed = [(1, FIRST), (3, Step::Merging)];
-        assert_eq!(now.freed, freed, "2 still waits for 1");
-        assert!(now.held.is_empty());
-        let undone = turned(&all, at, reads(&merged), reads(&accepted));
-        assert_eq!(undone.held, freed);
-        assert!(undone.freed.is_empty());
-        // One that is at no step is not named, whatever it waited for.
-        let nobody = turned(&all, |_| None, reads(&accepted), reads(&merged));
-        assert!(nobody.freed.is_empty());
-        for seed in 1..=300 {
-            let mut random = Random::new(seed);
-            let all: BTreeMap<usize, Waits> = (0..4)
-                .map(|id| (id, some_waits(&mut random, 4, 3)))
-                .collect();
-            let mut state = || (0..4).map(|_| random.below(7)).collect::<Vec<_>>();
-            let (one, other) = (state(), state());
-            let steps = [0; 4].map(|_| random.one_of(&STEPS));
-            let at = |id: &usize| Some(steps[*id]);
-            let there = turned(&all, at, reads(&one), reads(&other));
-            let back = turned(&all, at, reads(&other), reads(&one));
-            assert_eq!(
-                (there.freed, there.held),
-                (back.held, back.freed),
-                "seed {seed}"
-            );
-        }
-    }
-
-    /// Two waits hold one step: every pair of readings before and after.
-    #[test]
-    fn only_a_changed_answer_turns_a_step() {
-        const ALL: [Reading; 6] = [
-            Reading::Reached,
-            Reading::Unread,
-            Reading::NotYet,
-            Reading::Unknown,
-            Reading::Dropped,
-            Reading::NoFlag,
-        ];
-        let all = BTreeMap::from([(2, vec![Wait::on(0), Wait::on(1)])]);
-        for one in ALL {
-            for other in ALL {
-                for then in [Reading::Reached, Reading::Unread] {
-                    let (before, after) = ([one, other], [one, then]);
-                    let now = turned(&all, |_| Some(FIRST), |t, _| before[*t], |t, _| after[*t]);
-                    let free = after == [Reading::Reached; 2];
-                    let freed = free && !(one.stood() && other.stood());
-                    assert_eq!(!now.freed.is_empty(), freed, "{before:?} {after:?}");
-                    assert!(now.held.is_empty(), "{before:?} {after:?}");
-                    let back = turned(&all, |_| Some(FIRST), |t, _| after[*t], |t, _| before[*t]);
-                    let held = one.stood() && !other.stood();
-                    assert_eq!(!back.held.is_empty(), held, "{after:?} {before:?}");
+    fn only_a_real_answer_turns_a_step() {
+        let word = |reached, fresh| point::Word {
+            source: point::Source::Repository,
+            point: Point::Merged,
+            reached,
+            result: "r1",
+            flag: None,
+            at: 1,
+            fresh,
+        };
+        let (yes, failed, no) = ([word(true, true)], [word(true, false)], [word(false, true)]);
+        let waits = [Wait::on(0), Wait::on(1)];
+        let turns = |free, at, words: [&[point::Word<'static>]; 2]| {
+            let find = |id: &usize| {
+                Some(Task {
+                    approved: true,
+                    result: Some("r1"),
+                    words: words[*id],
+                    ..Task::default()
+                })
+            };
+            turned(&waits, at, free, find)
+        };
+        for (one, other, freed, held) in [
+            (&yes, &yes, true, false),
+            (&yes, &failed, false, false),
+            (&failed, &failed, false, false),
+            (&yes, &no, false, true),
+            (&failed, &no, false, true),
+            (&no, &no, false, true),
+        ] {
+            for words in [[&one[..], &other[..]], [&other[..], &one[..]]] {
+                assert_eq!(turns(false, Some(FIRST), words), freed.then_some(true));
+                assert_eq!(turns(true, Some(FIRST), words), held.then_some(false));
+                for free in [true, false] {
+                    assert_eq!(turns(free, None, words), None, "it is at no step");
                 }
+                assert_eq!(turns(true, Some(Step::Designing), words), None);
+                assert_eq!(turns(false, Some(Step::Designing), words), Some(true));
             }
         }
+        let nobody = |free| turned(&waits, Some(FIRST), free, |_| None);
+        assert_eq!((nobody(true), nobody(false)), (None, None));
     }
 
     #[test]
@@ -774,15 +737,25 @@ mod tests {
             step("C", false),
             step("D", true),
         ];
+        let undone = News {
+            point: Point::DesignApproved,
+            reads: Reading::NotYet,
+            said: None,
+        };
         assert_eq!(
-            news("X", Point::DesignApproved, false, &all),
+            news(Some(("X", undone)), &all),
             "The design of “X” is not approved any more. Verify of “A” and Verify of “C” wait again. \
             Verify of “B” and Verify of “D” have begun and go on."
         );
         // A title is never changed, also if it begins like the sentence.
+        let accepted = News {
+            point: Point::Accepted,
+            reads: Reading::Reached,
+            said: Some(Point::Accepted),
+        };
         assert_eq!(
-            news("the end", Point::Done, true, &[]),
-            "“the end” is done."
+            news(Some(("the end", accepted)), &[]),
+            "“the end” is accepted."
         );
     }
 

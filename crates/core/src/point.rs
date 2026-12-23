@@ -13,8 +13,14 @@ pub enum Point {
     Done,
 }
 
-/// The points that happen outside Orchard, so somebody has to say so.
-const OUTSIDE: [Point; 3] = [Point::Merged, Point::FlagSome, Point::FlagEveryone];
+/// What is worth a word. Done is the last of these that a task has.
+const TOLD: [Point; 5] = [
+    Point::DesignApproved,
+    Point::Accepted,
+    Point::Merged,
+    Point::FlagSome,
+    Point::FlagEveryone,
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source<'a> {
@@ -56,10 +62,8 @@ pub struct Task<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reading {
     Reached,
-    /// Somebody said so who cannot be read now.
-    Unread,
     NotYet,
-    /// Nobody said anything. The owner can.
+    /// Nobody who can be read says so. The owner can.
     Unknown,
     /// It will not happen, because the task was dropped before.
     Dropped,
@@ -67,21 +71,14 @@ pub enum Reading {
     NoFlag,
 }
 
-impl Reading {
-    /// It was reached when somebody last looked.
-    pub fn stood(self) -> bool {
-        matches!(self, Self::Reached | Self::Unread)
-    }
-}
-
-/// Whether it is news that a point was reached, or that it was undone. That a source cannot be
-/// read or can be read again is neither.
-pub fn change(before: Reading, after: Reading) -> Option<bool> {
-    match (before.stood(), after) {
-        (false, Reading::Reached) => Some(true),
-        (true, after) if !after.stood() => Some(false),
-        _ => None,
-    }
+/// One piece of news about a task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct News {
+    pub point: Point,
+    /// [`Reading::Reached`], or how a point that was announced reads since it was undone.
+    pub reads: Reading,
+    /// The furthest point that is announced from now on.
+    pub said: Option<Point>,
 }
 
 /// The number that `word` gets. A source that gives the same answer again keeps the one it has,
@@ -92,7 +89,7 @@ pub fn number(words: &[Word<'_>], word: &Word<'_>) -> i64 {
         old.source == word.source
             && old.point == word.point
             && old.result == word.result
-            && old.flag == word.flag
+            && (word.point == Point::Merged || old.flag == word.flag)
     };
     let last = words.iter().filter(same).max_by_key(|old| old.at);
     match last {
@@ -108,7 +105,6 @@ pub enum Stage {
     Open,
     /// Accepted, but not merged or not on for everyone, as far as anybody said.
     OnItsWay,
-    /// Also while nobody can read it, or each restart would open it again.
     Done,
     Dropped,
 }
@@ -117,12 +113,51 @@ impl<'a> Task<'a> {
     pub fn reads(&self, point: Point) -> Reading {
         let now = self.without_dropping(point);
         // What was merged stays merged. Nothing will come of the rest.
-        let kept = now.stood() && self.without_dropping(Point::Merged).stood();
-        if self.dropped && !kept && now != Reading::NoFlag {
+        if self.dropped && now != Reading::NoFlag && !self.stands(point) {
             Reading::Dropped
         } else {
             now
         }
+    }
+
+    /// Whether everything that was said still adds up to `point`, also if nobody can be read now.
+    /// This starts nothing. It only tells a source that fails from something that was undone.
+    pub(crate) fn stands(&self, point: Point) -> bool {
+        let fresh = |word: &Word<'a>| Word {
+            fresh: true,
+            ..*word
+        };
+        let words: Vec<_> = self.words.iter().map(fresh).collect();
+        let last = Task {
+            words: &words,
+            ..*self
+        };
+        let reached = |point| last.without_dropping(point) == Reading::Reached;
+        reached(point) && (!self.dropped || reached(Point::Merged))
+    }
+
+    /// What there is to say, if `said` is the furthest point that was announced. A source that
+    /// cannot be read makes no news, and neither does one that says the same again.
+    pub fn news(&self, said: Option<Point>) -> Option<News> {
+        let furthest = |is: &dyn Fn(Point) -> bool| TOLD.into_iter().take_while(|p| is(*p)).last();
+        let reached = furthest(&|point| self.reads(point) == Reading::Reached);
+        let stands = furthest(&|point| self.stands(point));
+        let (point, said) = if reached > said {
+            (reached?, reached)
+        } else if stands < said {
+            (TOLD.into_iter().find(|p| Some(*p) > stands)?, stands)
+        } else {
+            return None;
+        };
+        let reads = self.reads(point);
+        Some(News { point, reads, said })
+    }
+
+    /// Since when it is done, if that was `since` before. It gets done only when that is read.
+    pub fn done(&self, since: Option<i64>, now: i64) -> Option<i64> {
+        let reached = self.reads(Point::Done) == Reading::Reached;
+        let still = since.filter(|_| self.stands(Point::Done));
+        still.or(reached.then_some(now))
     }
 
     fn without_dropping(&self, point: Point) -> Reading {
@@ -132,18 +167,20 @@ impl<'a> Task<'a> {
         if !self.approved || (point >= Point::Accepted && self.result.is_none()) {
             return Reading::NotYet;
         }
-        // What is missing says more than what cannot be read.
+        // A no about any of them says more than what nobody knows.
         let readings: Vec<_> = self.outside(point).map(|p| self.said(p)).collect();
-        let missing = readings.iter().find(|reading| !reading.stood());
-        let unread = readings.iter().find(|reading| **reading == Reading::Unread);
-        *missing.or(unread).unwrap_or(&Reading::Reached)
+        let missing = [Reading::NotYet, Reading::Unknown];
+        let missing = missing.into_iter().find(|one| readings.contains(one));
+        missing.unwrap_or(Reading::Reached)
     }
 
     /// The points outside Orchard that `point` needs, itself included, in order.
     fn outside(&self, point: Point) -> impl Iterator<Item = Point> + use<> {
         let flag = self.flag.is_some();
         let needed = move |p: &Point| *p <= point && (flag || *p == Point::Merged);
-        OUTSIDE.into_iter().filter(needed)
+        TOLD.into_iter()
+            .filter(|p| *p > Point::Accepted)
+            .filter(needed)
     }
 
     /// The newest word of each source about `point`, for the result and the flag of now.
@@ -172,17 +209,14 @@ impl<'a> Task<'a> {
 
     /// A yes counts only while its source can be read, but an old no goes on counting, or a flag
     /// that was turned off would come back on when its connector fails.
-    fn said(&self, point: Point) -> Reading {
-        let heard = self.heard(point);
-        let mut yes = heard.iter().filter(|word| word.reached).peekable();
+    pub(crate) fn said(&self, point: Point) -> Reading {
+        let mut heard = self.heard(point).into_iter();
         if self.noes(point).next().is_some() {
             Reading::NotYet
-        } else if yes.peek().is_none() {
-            Reading::Unknown
-        } else if yes.any(|word| word.fresh) {
+        } else if heard.any(|word| word.reached && word.fresh) {
             Reading::Reached
         } else {
-            Reading::Unread
+            Reading::Unknown
         }
     }
 
@@ -192,15 +226,17 @@ impl<'a> Task<'a> {
         let mut earlier = results.filter(|result| Some(*result) != self.result);
         earlier.any(|result| {
             let then = Self {
+                approved: true,
                 result: Some(result),
                 ..*self
             };
-            then.said(Point::Merged).stood()
+            then.stands(Point::Merged)
         })
     }
 
-    pub fn stage(&self) -> Stage {
-        if self.reads(Point::Done).stood() {
+    /// `done` is whether [`Task::done`] has a time.
+    pub fn stage(&self, done: bool) -> Stage {
+        if done {
             Stage::Done
         } else if self.dropped {
             Stage::Dropped
@@ -270,7 +306,7 @@ pub fn read_again(read: i64, approved: Option<i64>) -> bool {
 mod tests {
     use super::*;
     use crate::random::Random;
-    use Reading::{Dropped, NoFlag, NotYet, Reached, Unknown, Unread};
+    use Reading::{Dropped, NoFlag, NotYet, Reached, Unknown};
 
     const POINTS: [Point; 6] = [
         Point::DesignApproved,
@@ -325,8 +361,6 @@ mod tests {
             NotYet
         } else if stand.contains(&Some((Stands::Yes, true))) {
             Reached
-        } else if stand.contains(&Some((Stands::Yes, false))) {
-            Unread
         } else {
             Unknown
         }
@@ -336,14 +370,29 @@ mod tests {
     /// what each source says once or again, sources that cannot be read, other flags and dropping.
     #[test]
     fn a_reached_point_stands_only_as_long_as_what_it_rests_on() {
+        let seen = std::thread::scope(|scope| {
+            let parts =
+                [1, 751, 1501, 2251].map(|from| scope.spawn(move || replays(from..from + 750)));
+            parts.map(|part| part.join().unwrap())
+        });
+        for point in 0..POINTS.len() {
+            let seen: usize = seen.iter().map(|part| part[point]).sum();
+            assert!(seen > 500, "{:?} was reached {seen} times", POINTS[point]);
+        }
+    }
+
+    fn replays(seeds: std::ops::Range<u64>) -> [usize; POINTS.len()] {
         const RESULTS: [&str; 6] = ["r1", "r2", "r3", "r4", "r5", "r6"];
         let mut seen = [0; 6];
-        for seed in 1..=3000 {
+        for seed in seeds {
             let mut random = Random::new(seed);
             let mut words: Vec<Word> = Vec::new();
             let mut task = Task::default();
             let (mut accepted, mut at) = (0, 0);
+            // What the store keeps.
+            let (mut said, mut since) = (None, None);
             for _ in 0..40 {
+                let mut failing = false;
                 // Two words can get the same number, but the owner's always comes after the others.
                 at += i64::from(random.below(3) > 0);
                 match random.below(20) {
@@ -366,11 +415,12 @@ mod tests {
                         let fresh = random.below(2) == 0;
                         let its = words.iter_mut().filter(|word| word.source == source);
                         its.for_each(|word| word.fresh = fresh);
+                        failing = !fresh;
                     }
                     _ => {
                         let Some(result) = task.result else { continue };
                         let (source, reached) = (random.one_of(&SOURCES), random.below(3) > 0);
-                        let point = random.one_of(&OUTSIDE);
+                        let point = random.one_of(&TOLD[2..]);
                         at += i64::from(source == Source::Owner);
                         let word = |point| Word {
                             source,
@@ -416,10 +466,15 @@ mod tests {
                     words: &words,
                     ..task
                 };
-                for point in OUTSIDE {
+                for point in TOLD.into_iter().filter(|p| *p > Point::Accepted) {
                     assert_eq!(now.said(point), replay(&now, point), "seed {seed}, {at}");
                 }
-                holds_together(&now, seed);
+                let failed = failing.then_some((said, since));
+                (said, since) = remembers(&now, said, since, at, seed);
+                if let Some(before) = failed {
+                    assert_eq!(before, (said, since), "seed {seed}: a failure is no news");
+                }
+                holds_together(&now, since, seed);
                 for (seen, point) in seen.iter_mut().zip(POINTS) {
                     *seen += usize::from(now.reads(point) == Reached);
                 }
@@ -433,10 +488,59 @@ mod tests {
                 assert_eq!(POINTS.map(|p| other.reads(p)), POINTS.map(|p| now.reads(p)));
             }
         }
-        assert!(seen.iter().all(|seen| *seen > 500), "{seen:?}");
+        seen
     }
 
-    fn holds_together(task: &Task, seed: u64) {
+    /// Nobody fails in this one, so it says what still stands.
+    fn when_last_read(task: &Task, point: Point) -> Reading {
+        let mut words = task.words.to_vec();
+        words.iter_mut().for_each(|word| word.fresh = true);
+        Task {
+            words: &words,
+            ..*task
+        }
+        .reads(point)
+    }
+
+    /// Says all the news there is and checks each. Gives back what the store keeps.
+    fn remembers(
+        task: &Task,
+        mut said: Option<Point>,
+        since: Option<i64>,
+        at: i64,
+        seed: u64,
+    ) -> (Option<Point>, Option<i64>) {
+        while let Some(news) = task.news(said) {
+            let is = task.reads(news.point);
+            assert_eq!(is, news.reads, "seed {seed}");
+            if is == Reached {
+                assert!(Some(news.point) > said, "seed {seed}: said twice");
+                assert_eq!(news.said, Some(news.point), "seed {seed}");
+            } else {
+                assert!(Some(news.point) <= said, "seed {seed}: it was never said");
+                assert!(news.said < Some(news.point), "seed {seed}");
+                let last = when_last_read(task, news.point);
+                assert_ne!(last, Reached, "seed {seed}: it only fails");
+            }
+            said = news.said;
+        }
+        for point in TOLD {
+            if Some(point) <= said {
+                let last = when_last_read(task, point);
+                assert_eq!(last, Reached, "seed {seed}: it was undone in silence");
+            } else {
+                assert_ne!(task.reads(point), Reached, "seed {seed}: nobody was told");
+            }
+        }
+        let done = task.done(since, at);
+        let began = task.reads(Point::Done) == Reached;
+        let stays = since.is_some() && when_last_read(task, Point::Done) == Reached;
+        let expected = if stays { since } else { began.then_some(at) };
+        assert_eq!(done, expected, "seed {seed}");
+        (said, done)
+    }
+
+    fn holds_together(task: &Task, since: Option<i64>, seed: u64) {
         let reads = POINTS.map(|point| task.reads(point));
         // A point is reached only if each one before it is, apart from a flag it does not have.
         let mut whole = true;
@@ -451,15 +555,16 @@ mod tests {
         if task.result.is_none() {
             assert!(!reads[1..].contains(&Reached), "seed {seed}: {reads:?}");
         }
-        if task.dropped && !reads[2].stood() {
+        if task.dropped && when_last_read(task, Point::Merged) != Reached {
             assert!(!reads.contains(&Reached), "seed {seed}: {reads:?}");
         }
         if !task.dropped {
             assert!(!reads.contains(&Dropped), "seed {seed}: {reads:?}");
         }
-        let stage = task.stage();
-        assert_eq!(stage == Stage::Done, reads[5].stood(), "seed {seed}");
-        let accepted = reads[1] == Reached && !reads[5].stood() && !task.dropped;
+        let stage = task.stage(since.is_some());
+        assert_eq!(stage == Stage::Done, since.is_some(), "seed {seed}");
+        assert!(since.is_some() || reads[5] != Reached, "seed {seed}");
+        let accepted = reads[1] == Reached && since.is_none() && !task.dropped;
         assert_eq!(stage == Stage::OnItsWay, accepted, "seed {seed}: {reads:?}");
     }
 

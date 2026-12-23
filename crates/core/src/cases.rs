@@ -5,9 +5,12 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use crate::{
-    initiative::{self, Refused as NotComplete, Standing, complete, standing, what_stays},
+    initiative::{
+        self, Refused as NotComplete, Standing, Warning, complete, could_not_check, standing,
+        what_stays,
+    },
     phase::{self, Blocker, Outcome, Status, Worker, went_ahead},
-    point::{Point, Reading, Source, Stage, Task, Word, change, number},
+    point::{Point, Reading, Source, Stage, Task, Word, number},
     wait::{
         Affected, Flag, Listed, Other, Refused, Step, Wait, check, holding, lead_may_set, news,
         sentence, turned,
@@ -53,7 +56,6 @@ fn point(name: &str) -> Point {
 fn reading(name: &str) -> Reading {
     match name {
         "reached" => Reading::Reached,
-        "unread" => Reading::Unread,
         "not_yet" => Reading::NotYet,
         "unknown" => Reading::Unknown,
         "dropped" => Reading::Dropped,
@@ -114,11 +116,15 @@ fn word(word: &Value) -> Word<'_> {
 }
 
 fn task<'a>(case: &'a Value, words: &'a [Word<'a>]) -> Task<'a> {
+    known(&case["task"], words)
+}
+
+fn known<'a>(task: &'a Value, words: &'a [Word<'a>]) -> Task<'a> {
     Task {
-        approved: yes(&case["task"]["approved"]),
-        result: case["task"]["result"].as_str(),
-        flag: case["task"]["flag"].as_str(),
-        dropped: yes(&case["task"]["dropped"]),
+        approved: yes(&task["approved"]),
+        result: task["result"].as_str(),
+        flag: task["flag"].as_str(),
+        dropped: yes(&task["dropped"]),
         words,
     }
 }
@@ -144,7 +150,8 @@ fn a_point_is_reached_when_somebody_who_can_know_says_so() {
             "dropped" => Stage::Dropped,
             other => panic!("no stage {other}"),
         };
-        assert_eq!(task.stage(), stage, "{}", case["name"]);
+        let done = task.done(case["doneSince"].as_i64(), 9);
+        assert_eq!(task.stage(done.is_some()), stage, "{}", case["name"]);
     }
 }
 
@@ -204,54 +211,68 @@ fn a_waiting_step_says_what_it_waits_for() {
 fn the_news_say_what_is_freed_and_what_waits_again() {
     let all: Value = serde_json::from_str(WAITS).unwrap();
     let title = |id: &str| text(&all["titles"], id);
-    let phases = all["phases"].as_array().unwrap();
     for case in waits_cases("news") {
-        let lists = case["waits"].as_object().unwrap().iter();
-        let lists = lists.map(|(id, list)| (id.clone(), waits(list))).collect();
-        let (task, until) = (text(&case, "task"), point(text(&case, "point")));
-        let (was, is) = (reading(text(&case, "was")), reading(text(&case, "is")));
-        // Everything before the point stays reached, and no other task reached anything.
-        let reads = |reading: Reading| {
-            move |on: &String, point: Point| {
-                if on == task && point == until {
-                    reading
-                } else if on == task && point < until {
-                    Reading::Reached
-                } else {
-                    Reading::NotYet
+        let lists = case["waits"].as_object().unwrap();
+        let mut tasks = case["tasks"].as_object().unwrap().clone();
+        let mut words: BTreeMap<String, Value> = BTreeMap::new();
+        // What the store keeps from one event to the next.
+        let mut said: BTreeMap<_, _> = tasks
+            .keys()
+            .map(|id| (id.clone(), case["announced"][id].as_str().map(point)))
+            .collect();
+        let listed = |field: &str, id: &str| {
+            let list = case[field].as_array();
+            list.is_some_and(|list| list.iter().any(|one| one == id))
+        };
+        let mut free: BTreeMap<_, _> = lists
+            .keys()
+            .map(|id| (id.clone(), listed("free", id)))
+            .collect();
+        for (number, event) in case["events"].as_array().unwrap().iter().enumerate() {
+            let changed = |field: &str| event[field].as_object().cloned().unwrap_or_default();
+            tasks.extend(changed("tasks"));
+            words.extend(changed("words"));
+            let words: BTreeMap<_, Vec<_>> = words
+                .iter()
+                .map(|(id, said)| (id, said.as_array().unwrap().iter().map(word).collect()))
+                .collect();
+            let find = |id: &String| {
+                let words = words.get(id).map_or(&[][..], |words| &words[..]);
+                Some(
+                    tasks
+                        .get(id)
+                        .map_or(Task::default(), |task| known(task, words)),
+                )
+            };
+            let mut about = None;
+            for (id, said) in &mut said {
+                if let Some(news) = find(id).unwrap().news(*said) {
+                    assert!(about.is_none(), "{}: one at a time", case["name"]);
+                    about = Some((title(id), news));
+                    *said = news.said;
                 }
             }
-        };
-        let at = |id: &String| case["at"][id].as_str().map(|name| step(name).0);
-        let now = turned(&lists, at, reads(was), reads(is));
-        let Some(reached) = change(was, is) else {
-            assert!(now.freed.is_empty(), "{}", case["name"]);
-            assert!(now.held.is_empty(), "{}", case["name"]);
-            assert!(case["says"].is_null(), "{}", case["name"]);
-            continue;
-        };
-        let (steps, none) = if reached {
-            (now.freed, now.held)
-        } else {
-            (now.held, now.freed)
-        };
-        assert!(none.is_empty(), "{}", case["name"]);
-        let begun = |id: &String| {
-            let begun = case["begun"].as_array();
-            begun.is_some_and(|begun| begun.iter().any(|one| one == id))
-        };
-        let steps = steps.iter().map(|(id, step)| Affected {
-            step: match step {
-                Step::Designing => "Designing",
-                Step::Phase(at) => phases[*at as usize - 1].as_str().unwrap(),
-                Step::Merging => "Merging",
-            },
-            title: title(id),
-            begun: begun(id),
-        });
-        let steps: Vec<_> = steps.collect();
-        let says = news(title(task), until, reached, &steps);
-        assert_eq!(says, text(&case, "says"), "{}", case["name"]);
+            let mut steps = Vec::new();
+            for (id, free) in &mut free {
+                let at = case["at"][id].as_str().map(step);
+                let kind = at.as_ref().map(|(step, _)| *step);
+                if let Some(now) = turned(&waits(&lists[id]), kind, *free, find) {
+                    *free = now;
+                    steps.push((at.unwrap().1, title(id), listed("begun", id)));
+                }
+            }
+            let steps: Vec<_> = steps
+                .iter()
+                .map(|(step, title, begun)| Affected {
+                    step,
+                    title,
+                    begun: *begun,
+                })
+                .collect();
+            let says = (about.is_some() || !steps.is_empty()).then(|| news(about, &steps));
+            let name = &case["name"];
+            assert_eq!(says.as_deref(), event["says"].as_str(), "{name}: {number}");
+        }
     }
 }
 
@@ -368,12 +389,17 @@ fn an_initiative_asks_and_only_the_owner_completes_it() {
     }
     for case in cases(INITIATIVES, "completing") {
         let tasks = |field: &str| -> BTreeMap<String, String> {
-            let tasks = case[field].as_object().unwrap().iter();
+            let tasks = case[field].as_object().into_iter().flatten();
             tasks
-                .map(|(id, state)| (id.clone(), state.as_str().unwrap().into()))
+                .map(|(id, state)| (id.clone(), state.to_string()))
                 .collect()
         };
-        let (open, named) = (tasks("open"), tasks("named"));
+        let warning = |open, unchecked| Warning {
+            open: tasks(open),
+            unchecked: tasks(unchecked),
+        };
+        let now = warning("open", "unchecked");
+        let named = warning("named", "namedUnchecked");
         let expected = match text(&case, "answer") {
             "confirmed" => {
                 let drops = case["drops"].as_array().unwrap().iter();
@@ -383,7 +409,7 @@ fn an_initiative_asks_and_only_the_owner_completes_it() {
             "already" => Err(NotComplete::Already),
             other => panic!("no answer {other}"),
         };
-        let is = complete(yes(&case["confirmed"]), &open, &named);
+        let is = complete(yes(&case["confirmed"]), &now, &named);
         let is = is.map(|drops| drops.into_iter().map(String::as_str).collect::<Vec<_>>());
         assert_eq!(is, expected, "{}", case["name"]);
     }
@@ -391,6 +417,10 @@ fn an_initiative_asks_and_only_the_owner_completes_it() {
 
 #[test]
 fn the_warning_says_what_stays() {
+    for case in cases(INITIATIVES, "unchecked") {
+        let says = could_not_check("Draw with the new engine", text(&case, "lastRead"));
+        assert_eq!(says, text(&case, "says"), "{}", case["name"]);
+    }
     for case in cases(INITIATIVES, "stays") {
         let words = words(&case);
         let says = what_stays(

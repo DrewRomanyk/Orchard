@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use crate::point::{self, Point, Reading};
 
-/// A task of an initiative, as its [`point::Stage`] says. `at` is when it got done or was
-/// dropped, in the order in which everything happened. It is not when it came into the initiative.
+/// A task of an initiative, as its [`point::Stage`] says. `at` is when it got done, see
+/// [`point::Task::done`], or was dropped. It is not when it came into the initiative.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Task {
     /// Neither done nor dropped. An accepted one that is still on its way is open.
@@ -67,44 +67,60 @@ pub fn standing(facts: Facts<'_>) -> Standing {
     }
 }
 
+/// What the owner sees before the tap.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Warning<Id: Ord, State> {
+    /// Each open task with everything that its state consists of.
+    pub open: BTreeMap<Id, State>,
+    /// Each task that is done and cannot be read now, with when it was last read.
+    pub unchecked: BTreeMap<Id, State>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refused {
     /// The owner confirmed it before.
     Already,
-    /// The open tasks or their states are not the ones in the warning. Warn again.
+    /// The warning would say something else now. Warn again.
     AskAgain,
 }
 
 /// Whether the owner's tap confirms it, and which tasks that drops.
 ///
-/// A task is open until it is done or dropped, see [`point::Stage`]. `open` are those of now and
-/// `named` those in the warning, each with everything that its state consists of. So nothing in
-/// it stays open, and nothing is dropped in a state that the owner did not see.
+/// A task is open until it is done or dropped, see [`point::Stage`]. `now` is what the warning
+/// would say and `named` what it said. So nothing in it stays open, and nothing is dropped in a
+/// state that the owner did not see. A done task that cannot be read is named and not dropped.
 pub fn complete<'a, Id: Ord, State: PartialEq>(
     confirmed: bool,
-    open: &'a BTreeMap<Id, State>,
-    named: &BTreeMap<Id, State>,
+    now: &'a Warning<Id, State>,
+    named: &Warning<Id, State>,
 ) -> Result<Vec<&'a Id>, Refused> {
     if confirmed {
         Err(Refused::Already)
-    } else if open != named {
+    } else if now != named {
         Err(Refused::AskAgain)
     } else {
-        Ok(open.keys().collect())
+        Ok(now.open.keys().collect())
     }
 }
 
+/// What the warning says about a done task that cannot be read. `last_read` is a date and a time.
+pub fn could_not_check(title: &str, last_read: &str) -> String {
+    format!(
+        "“{title}” was done when Orchard last looked, on {last_read}. Orchard could not check it \
+        since."
+    )
+}
+
 /// What the warning says about one open task: what cancelling keeps, and what it cannot take back.
-/// `on_for` is how far the flag is on, in the words of a connector.
+/// `on_for` is how far the flag is on, if a connector can say so now.
 pub fn what_stays(title: &str, task: &point::Task<'_>, on_for: Option<&str>) -> String {
-    let flag = match (task.flag, task.reads(Point::FlagSome)) {
+    let on_for = match task.said(Point::FlagSome) {
+        Reading::Reached => on_for.or(Some("some people")),
+        _ => on_for,
+    };
+    let flag = match (task.flag, on_for) {
         (None, _) => String::new(),
-        (_, Reading::Reached) => {
-            format!(
-                " Its flag stays on for {}.",
-                on_for.unwrap_or("some people")
-            )
-        }
+        (_, Some(on_for)) => format!(" Its flag stays on for {on_for}."),
         _ => " Its flag stays as it is.".into(),
     };
     let now = if task.reads(Point::Accepted) != Reading::Reached {
