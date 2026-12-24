@@ -998,6 +998,7 @@ CREATE TABLE IF NOT EXISTS sendings (
     kind TEXT NOT NULL CHECK (kind = 'github'),
     host TEXT NOT NULL,
     repository TEXT NOT NULL,
+    public INTEGER NOT NULL CHECK (public IN (0, 1)),
     base TEXT NOT NULL,
     branch TEXT NOT NULL,
     parent TEXT NOT NULL,

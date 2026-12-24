@@ -1,9 +1,15 @@
 import { useState } from "react";
-import type { Changes } from "../api/types.ts";
+import type { Changes, FileKind } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Summary } from "../ui/parts.tsx";
 import { count } from "../ui/words.ts";
+
+const BECOMES: Record<FileKind, string> = {
+  program: "It can be run now.",
+  ordinary: "It cannot be run any more, and is an ordinary file.",
+  link: "It is a link to another file now.",
+};
 
 export function Files({ changes: { files, more } }: { changes: Changes }) {
   return (
@@ -15,6 +21,7 @@ export function Files({ changes: { files, more } }: { changes: Changes }) {
             <Inert text={file.path} />
             <span className="ml-2.5 text-sm font-normal"><span className="text-done">{file.added} added</span>, <span className="text-destructive">{file.removed} removed</span></span>
           </Summary>
+          {file.becomes && <p className="px-3 pb-2.5">{BECOMES[file.becomes]}</p>}
           {file.patch === undefined
             ? <p className="px-3 pb-2.5 text-muted-foreground">Too large to show here, or not text.</p>
             : <Patch text={file.patch} />}

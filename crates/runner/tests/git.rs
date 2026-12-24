@@ -2,11 +2,17 @@
 
 mod common;
 
-use std::{fs, os::unix::fs::PermissionsExt, os::unix::fs::symlink, path::Path, process::Command};
+use std::{
+    fs,
+    os::unix::fs::{PermissionsExt, symlink},
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use common::{Desk, branch, fingerprint, git, phase};
 use orchard_runner::{
-    Chosen, Commit, Error, Name, Project, Reason, Repository, author, park, remove,
+    Becomes, Chosen, Commit, Error, Name, OneCommit, Project, Reason, Repository, Request, SignIn,
+    Upstream, author, park, remove,
 };
 
 fn refused<T: std::fmt::Debug>(result: Result<T, Error>) -> String {
@@ -1803,4 +1809,221 @@ fn an_author_is_only_who_the_owner_says() {
     fs::write(home.join(".gitconfig"), settings).unwrap();
     // Many people have another address for the folders of their work.
     assert_eq!(author(&own, &env).unwrap(), "Kim <kim@work.example>");
+}
+
+#[test]
+fn a_file_that_can_be_run_now_is_named_also_if_nobody_can_read_it() {
+    let desk = Desk::with(|owner| {
+        fs::write(owner.join("bin"), "a\0b").unwrap();
+        fs::write(owner.join("run"), "a\0b").unwrap();
+        let runs = fs::Permissions::from_mode(0o755);
+        fs::set_permissions(owner.join("run"), runs).unwrap();
+    });
+    let mode = |name: &str, mode| {
+        let to = fs::Permissions::from_mode(mode);
+        fs::set_permissions(desk.folder.join(name), to).unwrap();
+    };
+    mode("bin", 0o755);
+    mode("run", 0o644);
+    desk.write("new", "a\0b");
+    mode("new", 0o755);
+    desk.write("plain", "x\n");
+    symlink("plain", desk.folder.join("way")).unwrap();
+    let changes = desk.project.changes(&desk.base, &desk.save()).unwrap();
+    let said = changes.files.iter().map(|one| (&*one.path, one.becomes));
+    assert_eq!(
+        said.collect::<Vec<_>>(),
+        [
+            ("bin", Some(Becomes::Program)),
+            ("new", Some(Becomes::Program)),
+            ("plain", None),
+            ("run", Some(Becomes::Ordinary)),
+            ("way", Some(Becomes::Link)),
+        ]
+    );
+    assert_eq!(changes.files[0].patch, None);
+}
+
+/// A folder in place of GitHub, and a script in place of `gh`. Nothing leaves this computer.
+struct There {
+    desk: Desk,
+    /// The repository there.
+    git: PathBuf,
+    one: Request,
+}
+
+impl There {
+    fn new() -> Self {
+        let desk = Desk::new();
+        let git_dir = desk.root().join("there/github.com/tide/timer.git");
+        fs::create_dir_all(git_dir.parent().unwrap()).unwrap();
+        let (from, to) = (desk.owner.to_str().unwrap(), git_dir.to_str().unwrap());
+        git(&desk.owner, &["clone", "--quiet", "--bare", from, to]);
+        desk.write("b.txt", "mine\n");
+        let commit = desk.project.commit_to_send(&one_commit(&desk)).unwrap();
+        let place = Upstream::at("github.com", "tide/timer", "main").unwrap();
+        let there = Self {
+            one: Request {
+                place: place.stand_in(&desk.root().join("there")),
+                sign_in: SignIn {
+                    program: desk.root().join("gh"),
+                    env: vec![],
+                },
+                branch: "orchard/t1-alarms".into(),
+                commit,
+                title: "Alarms".into(),
+                text: "They \"ring\".\n".into(),
+            },
+            git: git_dir,
+            desk,
+        };
+        fs::write(there.path("all"), "[]").unwrap();
+        there.gh("");
+        there
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.desk.root().join(name)
+    }
+
+    /// Lists what is in `all`, and opens number 7. `then` is what it does after that.
+    fn gh(&self, then: &str) {
+        let opened = format!(r#"{{"number":7,"head":{{"sha":"{}"}}}}"#, self.one.commit);
+        let script = format!(
+            "#!/bin/sh\ncd '{}'\necho \"$*\" >> asked\ncase \"$*\" in\n\
+             *POST*) cat > posted; echo '[{opened}]' > all; {then}\necho '{opened}';;\n\
+             *) cat all;;\nesac\n",
+            self.desk.root().display()
+        );
+        fs::write(self.path("gh"), script).unwrap();
+        fs::set_permissions(self.path("gh"), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    fn send(&self) -> Result<u64, orchard_runner::Half> {
+        self.desk.project.send(&self.one)
+    }
+
+    fn branches(&self) -> String {
+        let format = "--format=%(refname:short) %(objectname)";
+        git(&self.git, &["for-each-ref", format])
+    }
+
+    fn posts(&self) -> usize {
+        let asked = fs::read_to_string(self.path("asked")).unwrap();
+        asked.matches("POST").count()
+    }
+}
+
+fn one_commit(desk: &Desk) -> OneCommit {
+    OneCommit {
+        parent: desk.base.clone(),
+        files: desk.save(),
+        author: "Kim <kim@example.com>".into(),
+        at: 1_700_000_000,
+        title: "Alarms".into(),
+        credit: "Made with Orchard by Codex".into(),
+    }
+}
+
+#[test]
+fn one_commit_one_branch_and_one_pull_request_however_often_it_is_asked_for() {
+    let there = There::new();
+    let main = there.branches();
+    let again = there.desk.project.commit_to_send(&one_commit(&there.desk));
+    assert_eq!(again.unwrap(), there.one.commit);
+    for _ in 0..2 {
+        assert_eq!(there.send(), Ok(7));
+    }
+    assert_eq!(there.posts(), 1);
+    let added = format!("{main}orchard/t1-alarms {}\n", there.one.commit);
+    assert_eq!(there.branches(), added);
+
+    let format = "--format=%an <%ae> %at%n%cn <%ce> %ct%n%P%n%B";
+    let said = git(&there.git, &["log", "-1", format, "orchard/t1-alarms"]);
+    let who = "Kim <kim@example.com> 1700000000";
+    let base = &there.desk.base;
+    let wanted = format!("{who}\n{who}\n{base}\nAlarms\n\nMade with Orchard by Codex\n");
+    assert_eq!(said.trim_end(), wanted.trim_end());
+    let files = git(&there.git, &["show", "orchard/t1-alarms:b.txt"]);
+    assert_eq!(files, "mine\n");
+
+    let posted = fs::read_to_string(there.path("posted")).unwrap();
+    let posted: serde_json::Value = serde_json::from_str(&posted).unwrap();
+    let wanted = serde_json::json!({
+        "title": "Alarms", "body": "They \"ring\".\n", "head": "orchard/t1-alarms", "base": "main",
+    });
+    assert_eq!(posted, wanted);
+    let asked = fs::read_to_string(there.path("asked")).unwrap();
+    assert!(
+        !asked.contains("ring"),
+        "The text is in no list of processes"
+    );
+}
+
+#[test]
+fn a_lost_answer_is_looked_for() {
+    let there = There::new();
+    // It was opened, and nobody heard of it.
+    there.gh("exit 1");
+    assert_eq!(there.send(), Ok(7));
+    assert_eq!(there.posts(), 1);
+
+    // It was not opened. The commit is there, and the next try goes on from it.
+    let there = There::new();
+    there.gh("echo '[]' > all; echo 'gh: Bad (HTTP 502)' >&2; exit 1");
+    let half = there.send().unwrap_err();
+    assert!(half.pushed && half.why.contains("HTTP 502"), "{half:?}");
+    let before = there.branches();
+    there.gh("");
+    assert_eq!(there.send(), Ok(7));
+    assert_eq!(there.branches(), before);
+}
+
+#[test]
+fn what_somebody_else_has_there_stays_as_it_is() {
+    let there = There::new();
+    git(&there.git, &["branch", "orchard/t1-alarms", "main"]);
+    let before = there.branches();
+    let half = there.send().unwrap_err();
+    assert!(
+        !half.pushed && half.why.contains("something else"),
+        "{half:?}"
+    );
+    assert_eq!((there.branches(), there.posts()), (before, 0));
+
+    // Somebody makes the branch between the look and the push, so only the push can see it.
+    let there = There::new();
+    git(&there.git, &["branch", "orchard/t1-alarms", "main"]);
+    let hidden = ["config", "uploadpack.hideRefs", "refs/heads/orchard"];
+    git(&there.git, &hidden);
+    let half = there.send().unwrap_err();
+    assert!(
+        !half.pushed && half.why.contains("could not be sent"),
+        "{half:?}"
+    );
+    let main = git(&there.git, &["rev-parse", "main"]);
+    let now = git(&there.git, &["rev-parse", "orchard/t1-alarms"]);
+    assert_eq!((now, there.posts()), (main, 0));
+}
+
+#[test]
+fn a_branch_that_was_merged_and_removed_does_not_come_back() {
+    let there = There::new();
+    let main = there.branches();
+    let ours = there.one.commit.as_str();
+    // The older one is from another commit of a branch with the same name.
+    let all = serde_json::json!([
+        { "number": 3, "head": { "sha": "1".repeat(40) } },
+        { "number": 5, "head": { "sha": ours } },
+    ]);
+    fs::write(there.path("all"), all.to_string()).unwrap();
+    assert_eq!(there.send(), Ok(5));
+    assert_eq!((there.branches(), there.posts()), (main, 0));
+
+    fs::write(
+        there.path("all"),
+        all.to_string().replace(ours, &"2".repeat(40)),
+    )
+    .unwrap();
+    assert_eq!(there.send(), Ok(7));
 }

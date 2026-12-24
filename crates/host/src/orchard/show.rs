@@ -346,6 +346,49 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
                 number: shown.number,
                 holds: shown.holds,
             }),
+        pull_request: view.sending.as_ref().map(sent),
+    }
+}
+
+pub fn whole(number: u64) -> i64 {
+    i64::try_from(number).unwrap_or(i64::MAX)
+}
+
+pub fn sending(one: &store::SendingView) -> SendingShown {
+    SendingShown {
+        id: one.id.clone(),
+        tries: one.tries,
+    }
+}
+
+fn sent(one: &store::SendingView) -> SentPullRequest {
+    let what = &one.what;
+    let (state, number, problem) = match &one.state {
+        store::SendingState::Sending => (SendingState::Sending, None, None),
+        store::SendingState::Open(number) => (SendingState::Open, Some(*number), None),
+        store::SendingState::Half { pushed: true, why } => {
+            let why = format!(
+                "The commit is at {}, but there is no pull request yet. {why}",
+                what.repository
+            );
+            (SendingState::Half, None, Some(why))
+        }
+        store::SendingState::Half { why, .. } => (SendingState::Half, None, Some(why.clone())),
+    };
+    SentPullRequest {
+        shown: sending(one),
+        state,
+        // Put together here, so that no answer from outside leads the owner anywhere else.
+        address: number.map(|n| format!("https://{}/{}/pull/{n}", what.host, what.repository)),
+        number,
+        host: what.host.clone(),
+        repository: what.repository.clone(),
+        base: what.base.clone(),
+        branch: what.branch.clone(),
+        commit: what.commit.clone(),
+        title: what.title.clone(),
+        sent_at: moment(what.at * 1000),
+        problem,
     }
 }
 

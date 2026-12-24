@@ -142,6 +142,8 @@ words! {
     enum Starts { Ask, Balanced, }
     /// `half` did not get to the end. It goes on only with Finish.
     enum SendingState { Sending, Half, Open, }
+    /// `program` can be run, and `ordinary` cannot be run any more.
+    enum FileKind { Program, Ordinary, Link, }
     enum LogKind { Said, Ran, Edited, Orchard, Problem, }
     /// `outdated` means that what was on screen is no longer current.
     /// `busy` means that the same can work in a moment.
@@ -1004,6 +1006,8 @@ sent! {
         ;
         /// Unified diff. Absent when the file is binary or too large.
         patch: String,
+        /// What kind of file it is from now on, if that is news.
+        becomes: FileKind,
     }
 
     /// All that a pull request for a finished task would send, before anything is sent. If
@@ -1024,6 +1028,9 @@ sent! {
         title_problem: String,
         /// One that did not get to the end, and that this one would replace. Send it back too.
         instead: SendingShown,
+        /// GitHub takes the files in `programs` only from some sign-ins, and did not say whether
+        /// from this one. If not, sending fails.
+        programs_unsure: bool,
     }
 
     /// Any refusal. Nothing changed. Show `message`, then load the state again.

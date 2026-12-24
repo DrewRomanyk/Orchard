@@ -14,11 +14,13 @@ Accepted by the project lead on 2026-12-23. Drew's word on [two questions](#ques
 
 **A project first gets a place.** In its settings the owner chooses where its work goes: GitHub, `owner/name`, branch. Orchard suggests what the base branch follows in the owner's folder. From then on Orchard also reads that branch, and nothing else changes.
 
-**The tap shows all that leaves this computer:** the repository, the branch, the base, title, text, the commit with its author, and the changed files. If anything but title and text changed since, the tap is refused and the page shows the new state. Where it applies, it also says:
+**The tap shows all that leaves this computer:** the repository, the branch, the base, title, text, the commit with its author, and the changed files. If anything of this but title and text changed since, the tap is refused and the page shows the new state. A newer commit on the base branch alone does not refuse it. The page shows that commit, but the same things are sent, because GitHub compares with the commit that ours starts from. Where it applies, it also says:
 
 - "Everybody can read this," for a public repository.
 - "Sending may start programs on GitHub with the secrets of this repository, before anybody merges." It names changed files below `.github/workflows`. It always says "may", because GitHub can also take a program from another branch, and other services listen too.
 - Which checks failed or were missing at Accept.
+- "Orchard could not check whether your sign-in may send workflow files," if some changed and GitHub does not say it. GitHub takes them only from a sign-in with the scope `workflow`. If it says that the scope is missing, that is a refusal, with the command that adds it. Orchard never runs that command.
+- Which files can be run from now on, or not any more. Of a file that is not text, nothing else would show it.
 
 **One commit, with the files that were accepted.** Its message is the title, and at most one line that Orchard writes itself, such as "Made with Orchard by Antigravity". **No text of an agent goes into it.** GitHub does not read a commit as Markdown, so nothing there can be made harmless with backticks: `Fixes #12` closes the issue, and `[skip ci]` or `skip-checks: true` turns the project's checks off. Its parent is the commit that the task started from. Author and committer are both the author that the owner's git says, so `Orchard <orchard@localhost>` is never sent. The agent's saves stay in Orchard. "Implemented the Needs you empty-state rule in … Next: attach evidence" is a note to the next worker and no history. The files are the same to the byte, so the checks still speak for them.
 
@@ -49,8 +51,9 @@ The tap is written down before anything is sent, with everything that goes into 
 | The same tap again, or from a second page | Shows the first one |
 | The answer to the push is lost | Looks at the branch. If it is at our commit, it goes on. |
 | The answer about the pull request is lost | Looks for one from this branch, also among closed and merged ones. Otherwise a branch that was deleted after its merge would be made again. GitHub allows only one open for the same two branches. |
-| Orchard is stopped in between | Looks, and shows how far it came. The rest needs a tap, "Finish", which is refused for the same reasons as the first one. |
-| A branch of this name has something else | Changes nothing there, and offers another name |
+| Orchard is stopped in between, or a step takes longer than its time limit | Looks, and shows how far it came. The rest needs a tap, "Finish", which is refused for the same reasons as the first one. |
+| A branch of this name has something else, also if somebody made it a moment before the push | Changes nothing there, and offers another name |
+| A pull request from a branch of the same name, but of another commit | Does not count as ours |
 | A later result, and the pull request is open | The next commit on top of the one that was sent, never a forced push. It needs its own tap. |
 | A later result, and the pull request is merged or closed | A new branch and a new pull request. Its commit goes on top of the one that was sent, if the base branch has that, and otherwise on the commit that the task started from. |
 | Somebody moved the branch on GitHub, such as with "Update branch" | Says so, sends nothing there, and offers a new pull request that names the old one. The old one has to be closed first, because a task has only one open. |
@@ -85,7 +88,7 @@ Each is one small or medium pull request.
 
 1. A project's place, reading its base branch, and starting from the newer one. **This alone helps at once,** also for merges that somebody made by hand. Built, without two things: the owner types the repository, because Orchard does not read the settings of their folder yet, and only the project's settings say that GitHub cannot be read, not the place beside Start.
 2. What would be sent, only to read, with every refusal. Built, except for the refusals about an earlier pull request of the same task, which need the record of step 3.
-3. The tap: record, commit, push, pull request, and going on after a stop. Tested against a folder as the place and a stand-in for `gh`, so no test reaches GitHub.
+3. The tap: record, commit, push, pull request, and going on after a stop. Built is the part that commits, pushes and opens. Nothing calls it yet. Tested against a folder as the place and a stand-in for `gh`, so no test reaches GitHub.
 4. The page.
 5. Merges by squash, and the state of the pull request.
 

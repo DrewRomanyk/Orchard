@@ -572,6 +572,14 @@ const DOES: [(&str, &str); 62] = [
     ("POST /api/tasks/:id/drop", "Drew drop_task x 1"),
     ("POST /api/tasks/:id/take-up", "Drew take_up x 1"),
     (
+        "POST /api/tasks/:id/pull-request",
+        "Drew send_pull_request x 1",
+    ),
+    (
+        "POST /api/tasks/:id/pull-request/finish",
+        "Drew finish_pull_request x 1",
+    ),
+    (
         "POST /api/tasks/:id/start-by-itself",
         "Drew start_by_itself x 1",
     ),

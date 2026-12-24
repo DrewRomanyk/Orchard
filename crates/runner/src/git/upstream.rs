@@ -17,7 +17,7 @@ pub struct Upstream {
     pub(super) host: String,
     pub(super) repository: String,
     pub(super) address: String,
-    branch: String,
+    pub(super) branch: String,
     /// All of it for people.
     pub(super) name: String,
 }

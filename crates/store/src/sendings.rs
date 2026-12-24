@@ -17,6 +17,8 @@ pub struct NewSending {
     pub result: String,
     pub host: String,
     pub repository: String,
+    /// Everybody could read it when the owner agreed.
+    pub public: bool,
     pub base: String,
     pub branch: String,
     pub parent: String,
@@ -133,7 +135,7 @@ impl Store {
         // Without the time and what follows from it, because a repeated tap has a later one.
         let what = json(&(
             ("send", task, &new.result, instead),
-            (&new.host, &new.repository, &new.base, &new.branch),
+            (&new.host, &new.repository, new.public, &new.base, &new.branch),
             (&new.parent, &new.author, &new.credit),
             (&new.title, &new.text),
         ));
@@ -166,9 +168,9 @@ impl Store {
         // One tap, one of these.
         let id = tap.request;
         sqlx::query(
-            "INSERT INTO sendings(space,id,task,result,kind,host,repository,base,branch,parent,
+            "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
                 files,author,title,text,credit,at,sent_by,commit_id,state)
-            VALUES (?,?,?,?,'github',?,?,?,?,?,?,?,?,?,?,?,?,?,'sending')",
+            VALUES (?,?,?,?,'github',?,?,?,?,?,?,?,?,?,?,?,?,?,?,'sending')",
         )
         .bind(space)
         .bind(id)
@@ -176,6 +178,7 @@ impl Store {
         .bind(&new.result)
         .bind(&new.host)
         .bind(&new.repository)
+        .bind(new.public)
         .bind(&new.base)
         .bind(&new.branch)
         .bind(&new.parent)
