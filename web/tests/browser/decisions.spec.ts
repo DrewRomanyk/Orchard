@@ -509,7 +509,7 @@ test("the owner brings in exactly what they read about", async ({ page, orchard 
   await expect.poll(() => orchard.sent().length).toBe(1);
   expect(orchard.sent()[0]!.body).toMatchObject({ newerBase: "bbbbbbb12345", save: 2, baseCommit: "66714c6e02ab" });
   await expect(page.getByText("Codex is working on Build")).toBeAttached();
-  const note = "Brought in the newest main. Somebody took work of this task out there again: scripts/drafts.py.";
+  const note = "Brought in the newest next. Somebody took work of this task out there again: scripts/drafts.py.";
   expect(phase).toMatchObject({ baseCommit: "bbbbbbb12345", save: { number: 3, note } });
 });
 
