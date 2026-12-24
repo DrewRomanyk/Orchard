@@ -518,12 +518,16 @@ mod tests {
     fn a_token_that_stands_in_the_account_is_not_shown_and_not_saved() {
         let desk = Desk::new();
         let maker = ["--address", "maker", "--"];
-        for command in [&["echo", "secret-1"][..], &["sh", "-c", "echo secret-1"]] {
+        for command in [
+            &["echo", "secret-1"][..],
+            &["sh", "-c", "echo secret-1"],
+            &["bash", "-lc", "cd /; echo secret-1"],
+        ] {
             let (outcome, said) = desk.run(&[&ADD[..4], &maker, command].concat(), "y\n");
             let Err(Told::Usage(why)) = outcome else {
                 panic!("{outcome:?}")
             };
-            assert!(why.contains("is a fixed token") && !why.contains("secret-1"));
+            assert!(why.contains("a fixed token") && !why.contains("secret-1"));
             assert_eq!(said, "");
         }
         desk.setup(

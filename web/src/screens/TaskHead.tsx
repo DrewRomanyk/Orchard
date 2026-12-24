@@ -7,6 +7,7 @@ import { Title } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { accountName, phaseWord } from "../ui/words.ts";
+import { nextOf } from "./Next.tsx";
 
 /** What the inbox says about this task. Nothing until it is here, because only it knows whether something needs the owner. */
 function useAbout(task: Task) {
@@ -21,7 +22,9 @@ export function Head({ task, project, accounts }: { task: Task; project: Project
   const group = useRead(task.initiativeId === undefined ? undefined : paths.read.initiatives).value?.find((one) => one.id === task.initiativeId);
   const state = about && statesOf([task], about).get(task.id);
   const words = state && inWords(task, state, about);
-  const by = task.phaseDetails.flatMap(({ run }) => run ?? []).reduce<Run | undefined>((last, run) => (last && last.startedAt > run.startedAt ? last : run), undefined);
+  // Nobody works on a phase before its first worker starts, also if it waits or starts by itself.
+  const next = nextOf(task);
+  const by = next && !next.run ? undefined : task.phaseDetails.flatMap(({ run }) => run ?? []).reduce<Run | undefined>((last, run) => (last && last.startedAt > run.startedAt ? last : run), undefined);
   return (
     <header className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-1.5 font-sans text-base">
       <div className="-my-1.5 flex flex-wrap items-center gap-x-1.5 text-sm text-muted-foreground">

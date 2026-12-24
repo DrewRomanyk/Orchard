@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   AcceptProposal, AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, BringBack, ByItself, ChangeInitiative, ChangeProject, Changed, Changes, Check, CheckCommand, Complete,
   ConfirmAccount, Continue, DeclineProposal, DropTask, FinishPullRequest, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LeaveOut, LeavePullRequest, LogLine, Message, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
-  OpenInitiative, Phase, Plugin, Preview, Project, Proposal, PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetHowToTry, SetLead, SetPlan, SetUpstream, SkillText, Start,
+  OpenInitiative, Phase, PhaseResult, Plugin, Preview, Project, Proposal, PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetHowToTry, SetLead, SetPlan, SetUpstream, SkillText, Start,
   StartByItself, StartPreview, StopCheck, StopPreview, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
 } from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
@@ -11,7 +11,7 @@ import { ownerSays } from "../src/ui/points.ts";
 import { isFinished, withoutOf } from "../src/ui/words.ts";
 import { BY_OWNER, DECIDED, Previews, storedHow } from "./previews.ts";
 import { holding, impossible, invalid, nameOf, placed, reads, sentence, stands, starts as startsWhen, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
-import { NEWEST, SIGN_IN, alone, editOf, newTasks, offered, story, type World } from "./story.ts";
+import { NEWEST, SIGN_IN, alone, editOf, newTasks, offered, preparedAt, story, type World } from "./story.ts";
 
 const STATUS: Record<Refusal["error"], number> = {
   signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, busy: 503, failed: 500,
@@ -62,6 +62,8 @@ export class Mock {
   loseAnswers = false;
   /** Folders that belong to a repository somewhere else. */
   readonly elsewhere = new Map<string, string>();
+  /** The branch each folder stands on, if that is not `main`. Nothing stands for none. */
+  readonly standsOn = new Map<string, string | undefined>();
   /** Holds every change for this long. */
   slow = 0;
   /** Why the owner's repository takes no branch, as Git would say it. */
@@ -621,8 +623,10 @@ export class Mock {
     this.changed([id], [task.projectId]);
   }
 
+  /** The number of the next pull request at GitHub. */
+  #nextNumber = 7;
   /** What was sent for each task. */
-  #texts = new Map<string, { title: string; text: string }>();
+  #texts = new Map<string, { title: string; text: string; parent: string }>();
 
   #proposed(task: Task): PullRequest {
     if (typeof this.wouldSend === "string") throw new Refused("blocked", this.wouldSend);
@@ -631,20 +635,28 @@ export class Mock {
     if (!upstream || !last.result) throw new Refused("blocked", "Name the repository in the project’s settings first.");
     const { host, repository, branch } = upstream;
     const earlier = task.pullRequest;
-    if (earlier && earlier.state !== "half") throw new Refused("blocked", `Pull request #${earlier.number} was opened for this task already. Orchard cannot send a later result to it yet.`);
+    if (earlier?.state === "sending") throw new Refused("blocked", "Orchard is sending this task's work right now.");
+    if (earlier?.stands === "merged" && earlier.resultId === last.result.id) throw new Refused("blocked", `Pull request #${earlier.number} was merged with this result, so there is nothing to send. If Orchard does not find your work in ${earlier.base}, say it by hand.`);
+    if (earlier?.stands === "open" && earlier.resultId === last.result.id) throw new Refused("blocked", `Pull request #${earlier.number} was opened for this result already.`);
+    if (earlier?.stands === "open" && earlier.changed) throw new Refused("blocked", `Somebody changed the branch ${earlier.branch} at ${repository}, for example with “Update branch”. This result does not have that, so Orchard sends nothing there. Close pull request #${earlier.number} at GitHub. Then Orchard can open a new one.`);
     if (task.stage === "done" || this.#merged(task).includes(last.result.id)) throw new Refused("blocked", "This task is merged already.");
     const own = `orchard/${task.id}`;
     const { sends, ...more } = this.wouldSend;
-    const before = earlier?.resultId === last.result.id ? this.#texts.get(task.id) : undefined;
+    // An open one gets the next commit. Also if that did not get to the end before.
+    const onto = earlier?.stands === "open" || (earlier?.state === "half" && earlier.onto) ? earlier?.number : undefined;
+    // A later commit has no text of its own.
+    const before = earlier?.resultId === last.result.id && earlier.onto === Boolean(onto) ? this.#texts.get(task.id) : undefined;
+    const over = earlier?.stands && !onto ? `It comes after #${earlier.number}, which was ${earlier.stands}.\n\n` : "";
+    const parent = onto ? (earlier?.state === "half" ? this.#texts.get(task.id)?.parent : earlier?.commit) : earlier?.stands === "merged" ? earlier.commit : task.phaseDetails[0]?.baseCommit;
     return {
       sends: {
-        resultId: last.result.id, host, repository, public: false, internal: false, base: branch, branch: earlier ? `${own}-2` : own, parent: found(task.phaseDetails[0]?.baseCommit),
-        author: "Drew <drew@example.com>", credit: "Made with Orchard by Codex and Claude Code", programs: [], notPassed: [], ...sends,
+        resultId: last.result.id, host, repository, public: false, internal: false, base: branch, branch: onto ? found(earlier).branch : earlier ? `${own}-2` : own, parent: found(parent),
+        author: "Drew <drew@example.com>", credit: "Made with Orchard by Codex and Claude Code", programs: [], notPassed: [], ...(onto && { onto }), ...sends,
       },
       baseCommit: NEWEST, baseReadAt: iso(), ...(!this.gitIsSlow && { conflicts: [] }),
-      changes: { of: "sent", from: found(task.phaseDetails[0]?.baseCommit), to: last.result.commit, files: this.world.changes.get(last.result.commit) ?? [], more: [] },
-      title: task.title, text: `${task.outcome}\n\n${last.result.summary}${task.leftOut ? `\n\n**Not done:** ${withoutOf(task.phaseDetails).slice(", without ".length)}. The owner went on without them.` : ""}\n\nChecks:\n${last.checks.map((c) => `- ${c.name}: passed`).join("\n")}\n\nMade with Orchard by Codex and Claude Code`,
-      leaves: earlier ? [{ host, repository, branch: earlier.branch }] : [], ...(earlier && { instead: earlier.shown }), ...before, ...more,
+      changes: { of: "sent", from: found(parent), to: last.result.commit, files: this.world.changes.get(last.result.commit) ?? [], more: [] },
+      title: onto ? `${task.title}: later changes` : task.title, text: onto ? "" : `${over}${task.outcome}\n\n${last.result.summary}${task.leftOut ? `\n\n**Not done:** ${withoutOf(task.phaseDetails).slice(", without ".length)}. The owner went on without them.` : ""}\n\nChecks:\n${last.checks.map((c) => `- ${c.name}: passed`).join("\n")}\n\nMade with Orchard by Codex and Claude Code`,
+      leaves: earlier && !onto && earlier.stands !== "merged" ? [{ host, repository, branch: earlier.branch }] : [], ...(earlier && { instead: earlier.shown }), ...(before && { title: before.title, text: before.text.includes(over) ? before.text : `${over}${before.text}` }), ...more,
     };
   }
 
@@ -654,10 +666,12 @@ export class Mock {
     if (!title || title !== title.trim() || /\s{2}|[\n\t]/.test(title)) throw new Refused("invalid", "The title has to be one line of plain text.");
     if (does) throw new Refused("invalid", `The title says "${does}", and GitHub would do something with it. Write it in another way.`);
     const now = this.#proposed(task);
+    if (sends.onto && text) throw new Refused("invalid", "The text of a pull request that is open stays as it is. Change it at GitHub.");
     if (JSON.stringify([now.sends, now.instead]) !== JSON.stringify([sends, instead])) throw outdated("What would be sent has changed.");
     const { host, repository, base, branch } = sends;
-    task.pullRequest = { shown: { id: requestId, tries: 1 }, state: "sending", resultId: sends.resultId, host, repository, base, branch, commit: commitOf(requestId), title, sentAt: iso(), letBe: false, left: now.leaves, changed: false };
-    this.#texts.set(task.id, { title, text });
+    task.pullRequest = { shown: { id: requestId, tries: 1 }, state: "sending", resultId: sends.resultId, host, repository, base, branch, commit: commitOf(requestId), title, sentAt: iso(), letBe: false, left: now.leaves, changed: false, onto: false };
+    if (sends.onto) Object.assign(task.pullRequest, { onto: true, number: sends.onto, address: `https://${host}/${repository}/pull/${sends.onto}` });
+    this.#texts.set(task.id, { title, text, parent: sends.parent });
     if (task.leftOut) task.leftOut.sent = true;
     this.#later(3, () => this.sent(task));
   }
@@ -680,7 +694,9 @@ export class Mock {
   /** GitHub answered, or not. */
   sent(task: Task): void {
     const one = found(task.pullRequest);
-    if (this.github === "takes") Object.assign(one, { state: "opened", stands: "open", number: 7, address: `https://${one.host}/${one.repository}/pull/7` });
+    const number = one.onto ? one.number : this.#nextNumber;
+    if (this.github === "takes" && !one.onto) this.#nextNumber++;
+    if (this.github === "takes") Object.assign(one, { state: "opened", stands: "open", number, address: `https://${one.host}/${one.repository}/pull/${number}` });
     else if (this.github === "refuses") Object.assign(one, { state: "half", problem: `gh: Validation Failed (HTTP 422). The branch was sent to ${one.repository}, and no pull request for ${one.base} has this commit.` });
     else Object.assign(one, { state: "half", problem: `gh did not finish within 30 seconds. The branch was sent to ${one.repository}. Nobody knows whether the pull request was opened.` });
     this.changed([task.id], [task.projectId]);
@@ -945,13 +961,15 @@ export class Mock {
   #repository(folder: string): Repository {
     if (folder.includes("nowhere")) throw new Refused("invalid", `There is no folder ${folder}.`);
     const git = this.elsewhere.get(folder);
-    return { git: git ?? `${folder}/.git`, inside: !git };
+    const branch = this.standsOn.has(folder) ? this.standsOn.get(folder) : "main";
+    return { git: git ?? `${folder}/.git`, inside: !git, ...(branch !== undefined && { branch }) };
   }
 
   #newProject(body: NewProject): Project {
     if (!body.repo.startsWith("/")) throw new Refused("invalid", "Enter the full path of the repository, starting with “/”.");
     if (body.git !== this.#repository(body.repo).git) throw outdated("This folder belongs to another repository than the one the page showed.");
-    const project: Project = { id: `prj-${randomUUID()}`, name: body.name, repo: body.repo, git: body.git, base: body.base, checks: body.checks, openTasks: 0 };
+    const id = `prj-${randomUUID()}`;
+    const project: Project = { id, prepared: preparedAt(id), name: body.name, repo: body.repo, git: body.git, base: body.base, checks: body.checks, openTasks: 0 };
     this.world.projects.push(project);
     this.changed([], [project.id]);
     return project;
@@ -1386,7 +1404,7 @@ export class Mock {
     const [one] = this.previews.list();
     const still = (state: Preview["state"]) => this.previews.one?.id === id && this.previews.one.state === state;
     if (!phase) this.#later(1, () => still("stopping") && this.previewIs("ended", { why: BY_OWNER, output: "Ready." }));
-    else if (!known) this.#later(2, () => still("starting") && this.previewIs("open"));
+    else if (!known) this.#later(2, () => still("starting") && this.previewIs("open", { output: "Ready." }));
     this.changed([], [one!.projectId]);
     return this.previews.list();
   }
@@ -1579,8 +1597,20 @@ export class Mock {
 
   #full(task: Task): Task {
     // Like the Host, each phase names every check that counts for its save, also one that did not run yet.
-    const phaseDetails = task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p), checks: p.save ? this.#required(p, task, p.save.commit) : [] }));
+    const phaseDetails = task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p), checks: p.save ? this.#required(p, task, p.save.commit) : [], ...(p.result && { result: this.#toTest(task, p, p.result) }) }));
     return { ...task, ...summary(task), plan: { ...task.plan, merged: this.#merged(task) }, phaseDetails, ...this.#says(task), ...this.#rest(task) };
+  }
+
+  #toTest(task: Task, phase: Phase, result: PhaseResult): PhaseResult {
+    if (result.decision || phase.readOnly || result.commit === phase.baseCommit) return result;
+    const { id, repo } = this.project(task.projectId);
+    const [git, folder] = [`git -C ${repo}`, `${repo}-try-${result.commit.slice(0, 7)}`];
+    const quiet = "-c core.hooksPath=/dev/null -c core.fsmonitor=false";
+    const copy = `/Users/drew/.orchard/private/projects/${id}.git`;
+    return { ...result, testIt: {
+      folder, remove: `${git} ${quiet} worktree remove ${folder}`,
+      take: `${git} fetch --quiet --no-tags --no-recurse-submodules --no-write-fetch-head ${copy} ${result.commit} && ${git} ${quiet} worktree add --detach ${folder} ${result.commit}`,
+    } };
   }
 
   #required(phase: Phase, task: Task, commit: string): Check[] {
