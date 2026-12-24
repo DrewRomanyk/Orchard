@@ -1025,6 +1025,8 @@ CREATE TABLE IF NOT EXISTS threads (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
     phase TEXT NOT NULL,
+    -- The last message that the owner had on screen, on any of their devices.
+    seen INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (space, id),
     UNIQUE (space, phase),
     FOREIGN KEY (space, phase) REFERENCES phases (space, id)
@@ -1052,6 +1054,10 @@ CREATE INDEX IF NOT EXISTS thread_messages_by_phase ON thread_messages (space, p
 -- For the list of all threads, which says in each whether something waits.
 CREATE INDEX IF NOT EXISTS thread_messages_waiting ON thread_messages (space, phase)
     WHERE speaker = 'owner' AND answer IS NULL;
+
+CREATE TRIGGER IF NOT EXISTS threads_seen AFTER UPDATE OF seen ON threads BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.id);
+END;
 
 CREATE TRIGGER IF NOT EXISTS thread_messages_insert AFTER INSERT ON thread_messages BEGIN
     INSERT INTO changes (space, project) SELECT space, id FROM threads

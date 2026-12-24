@@ -33,6 +33,8 @@ pub struct ThreadView {
     pub at: String,
     /// The owner wrote something that has no answer.
     pub waits: bool,
+    /// An agent wrote something that the owner did not have on screen yet.
+    pub unread: bool,
     /// `Idle` if its newest run ended normally.
     pub status: LeadStatus,
     /// The next run needs the owner's word that they looked at what this one did.
@@ -167,6 +169,28 @@ impl Store {
         Ok(Tapped::Done(handed))
     }
 
+    /// The owner had the thread on screen up to this message, and nothing that came after it. That
+    /// never goes back, so a page that is behind changes nothing. `false` if there is no such thread.
+    pub async fn see_thread(&self, space: &str, thread: &str, newest: i64) -> Result<bool> {
+        let mut tx = self.write().await?;
+        let Some(phase) = phase_of(&mut tx, space, thread).await? else {
+            return Ok(false);
+        };
+        sqlx::query(
+            "UPDATE threads SET seen=n.seq FROM (SELECT max(seq) AS seq FROM thread_messages
+                WHERE space=?1 AND phase=?3 AND seq<=?4) AS n
+            WHERE space=?1 AND id=?2 AND seen<n.seq",
+        )
+        .bind(space)
+        .bind(thread)
+        .bind(&phase)
+        .bind(newest)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+
     /// Every thread, the one with the newest message first.
     pub async fn threads(&self, space: &str) -> Result<Vec<ThreadView>> {
         let rows = sqlx::query(THREADS).bind(space).bind(None::<&str>);
@@ -242,7 +266,9 @@ const THREADS: &str = concat!(
         (SELECT says FROM thread_messages m WHERE m.space=t.space AND m.phase=t.phase
             ORDER BY m.seq LIMIT 1) AS begins,
         EXISTS (SELECT 1 FROM thread_messages m WHERE m.space=t.space AND m.phase=t.phase
-            AND m.speaker='owner' AND m.answer IS NULL) AS waits, ",
+            AND m.speaker='owner' AND m.answer IS NULL) AS waits,
+        EXISTS (SELECT 1 FROM thread_messages m WHERE m.space=t.space AND m.phase=t.phase
+            AND m.seq>t.seen AND m.speaker='agent') AS unread, ",
     models!(),
     "
     FROM threads t JOIN runs r ON r.space=t.space AND r.phase=t.phase AND r.generation=
@@ -270,6 +296,7 @@ impl ThreadView {
             newest: row.try_get("newest")?,
             at: row.try_get("at")?,
             waits: row.try_get("waits")?,
+            unread: row.try_get("unread")?,
             needs_review: status == LeadStatus::Stopped && row.try_get("unseen")?,
             status,
             run: RunView::from(row)?,
