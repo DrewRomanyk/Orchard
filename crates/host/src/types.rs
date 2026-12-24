@@ -193,6 +193,8 @@ sent! {
         upstream: Upstream,
         /// Absent if the owner did not say how.
         how_to_try: HowToTry,
+        /// Absolute path of the folder whose downloads every check gets. It may not be there yet.
+        prepared: String,
         /// Absent means every question goes to the owner.
         lead: Lead,
         /// Tasks under way that keep the checks from their first approval, because the
@@ -268,6 +270,9 @@ sent! {
         git: String,
         /// If not, the owner has to confirm `git` before the folder is connected.
         inside: bool,
+        ;
+        /// The branch the folder stands on. Absent if it stands on none, or if that cannot be told.
+        branch: String,
     }
 
     /// Questions go to the project's Lead first. It cannot decide a design or give permission.

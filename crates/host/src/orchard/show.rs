@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use orchard_core::{
@@ -990,7 +990,12 @@ fn upstream(of: &store::UpstreamView, asked: &Asked) -> Upstream {
     }
 }
 
-pub fn project(project: &store::ProjectView, needs_review: bool, asked: &Asked) -> Project {
+pub fn project(
+    project: &store::ProjectView,
+    needs_review: bool,
+    asked: &Asked,
+    prepared: &Path,
+) -> Project {
     let checks = |checks: &[store::ProjectCheck]| checks.iter().map(check_command).collect();
     let older = project.older.iter().map(|older| OlderChecks {
         task_id: older.task.clone(),
@@ -1007,6 +1012,7 @@ pub fn project(project: &store::ProjectView, needs_review: bool, asked: &Asked) 
         upstream: project.upstream.as_ref().map(|of| upstream(of, asked)),
         checks: checks(&project.checks),
         how_to_try: project.how_to_try.as_ref().map(how_to_try),
+        prepared: prepared.to_str().map(Into::into),
         open_tasks: project.open_tasks,
         older_checks: Some(older).filter(|older| !older.is_empty()),
         lead: project.lead.as_ref().map(|lead| Lead {
