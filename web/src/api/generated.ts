@@ -4,6 +4,7 @@
 /** What the Host refuses is longer than this, by `length`. Say it before the tap. */
 export const LONGEST_TITLE = 200;
 export const LONGEST_DESIGN = 100000;
+export const LONGEST_MESSAGE = 4000;
 
 /** All tasks of the list on screen, or nothing. */
 export type AcceptProposal = {
@@ -1089,9 +1090,14 @@ export type ProposalStarts = {
 export type ProposalState = "open" | "accepted" | "declined";
 
 export type ProposalWait = {
-  /** The whole sentence is Orchard's. */
+  /** The whole sentence is Orchard's. It also says so if this is reached. */
   says: string,
   why: string,
+  /**
+   * It holds nothing back any more, or the tap that accepts the list ends it. So a phase that waits
+   * for nothing else can start right after the tap.
+   */
+  reached: boolean,
   /** The other task if it exists already. */
   on?: string,
   /** The other line of the list. */

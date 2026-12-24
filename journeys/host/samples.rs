@@ -926,6 +926,7 @@ pub fn proposal_wait(on: Option<Id>, on_new: Option<String>) -> ProposalWait {
     ProposalWait {
         says: s("Implement waits until “Write a month as CSV” is merged."),
         why: s("It calls that code."),
+        reached: false,
         on,
         on_new,
     }

@@ -6,6 +6,7 @@ import type {
   OpenInitiative, Phase, Plugin, Project, Proposal, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SeenCheck, SeenInitiative, SetBudget, SetLead, SetUpstream, SkillText, Start,
   StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
 } from "../src/api/types.ts";
+import { LONGEST_MESSAGE } from "../src/api/generated.ts";
 import { NEWEST, SIGN_IN, alone, editOf, offered, story, type World } from "./story.ts";
 
 const STATUS: Record<Refusal["error"], number> = {
@@ -23,7 +24,6 @@ class Refused extends Error {
 /** Like the Host, never more lines than this at once. */
 const LOG_PAGE = 500;
 const TALK = 100;
-const LONGEST_MESSAGE = 4_000;
 
 const outdated = (message: string) => new Refused("outdated", message);
 /** A question's words, as they were before the Lead changed them. */
@@ -177,6 +177,7 @@ export class Mock {
     this.changed([], [projectId]);
   }
 
+  /** It has to look at every message before it can finish. */
   leadReplies(projectId: string, text: string): void {
     const talk = this.#talk(projectId);
     for (const one of talk) if (one.state) one.state = "answered";
@@ -698,42 +699,78 @@ export class Mock {
   }
 
   #openList(projectId: string, number: number): Proposal {
-    const list = found(this.proposals(projectId)[0]);
-    if (list.number !== number || list.state !== "open") throw outdated("This has changed since the page showed it. Look at it again.");
+    const lists = this.proposals(projectId);
+    const list = lists.find((one) => one.number === number);
+    if (!list) throw new Refused("not_found", "Orchard has no such list.");
+    if (list !== lists[0] || list.state !== "open") throw outdated("This has changed since the page showed it. Look at it again.");
+    return list;
+  }
+
+  /** Everything that the Host refuses, looked at before the first task is made. So a refused tap creates nothing. */
+  #fittingList(projectId: string, { proposal, base, flags, starts }: AcceptProposal): Proposal {
+    const list = this.#openList(projectId, proposal);
+    const no = (why: string) => new Refused("blocked", `Nothing was created. ${why}`);
+    for (const { key, accountId, signedIn } of starts) {
+      const line = list.tasks.find((one) => one.key === key);
+      if (!line) throw new Refused("invalid", "This list has no such task, so nothing of it can start.");
+      const account = this.world.accounts.find(({ id }) => id === accountId);
+      if (!account) throw new Refused("not_found", "Orchard has no such account.");
+      if (account.plugin) throw no(`“${line.title}” cannot start by itself on this account of a plugin, because each run there needs a tap of its own.`);
+      const cannot = (why: string) => no(`“${line.title}” cannot start by itself. ${why} Or choose “Ask me first” for it.`);
+      const unpaid = this.#maySpend(account);
+      if (unpaid) throw cannot(unpaid);
+      this.#samePerson(accountId, signedIn);
+      if (!account.available && !account.limit) throw cannot("This account cannot be used now.");
+      if (this.nobodyNamed && account.kind === "claude") throw cannot("This tool does not say who is signed in at the moment. So nothing can start by itself on it, only with a tap on Start.");
+    }
+    if (new Set(starts.map(({ key }) => key)).size !== starts.length) throw new Refused("invalid", "A task of the list is named twice.");
+    if (base !== list.base || JSON.stringify(flags) !== JSON.stringify(list.flags) || starts.some(({ accountId, kind }) => this.#account(accountId).kind !== kind)) {
+      throw outdated("This has changed since the page showed it. Look at it again.");
+    }
+    const again = "since the Lead made this list. Ask it for a new one.";
+    const flows = this.world.packs.flatMap((pack) => pack.workflows);
+    for (const { workflow } of list.tasks) {
+      if (JSON.stringify(flows.find(({ id }) => id === workflow.id)?.phases) !== JSON.stringify(workflow.phases)) throw no(`The workflow ${workflow.name} has changed ${again}`);
+    }
+    if (JSON.stringify(list.checks) !== JSON.stringify(this.project(projectId).checks)) throw no(`The checks of this project have changed ${again}`);
+    for (const { title, initiativeId, waits } of list.tasks) {
+      const into = this.initiatives.find(({ id }) => id === initiativeId);
+      if (into?.confirmedAt) throw no(`“${title}” cannot go into “${into.name}”, because that initiative is complete.`);
+      const dropped = waits.flatMap(({ on }) => this.world.tasks.filter(({ id, stage }) => id === on && stage === "dropped"))[0];
+      if (dropped) throw no(`“${title}” waits for “${dropped.title}”, which was dropped.`);
+    }
+    const draft = list.tasks.find((line) => starts.some(({ key }) => key === line.key) && !(line.approves && line.starts));
+    if (draft) throw no(`“${draft.title}” cannot start by itself, because the list does not have its design approved or names no phase.`);
     return list;
   }
 
   /** All of its tasks or none. What waits here says so only, because the story's tasks reach nothing. */
-  #acceptList(projectId: string, { proposal, base, flags, starts }: AcceptProposal): void {
-    const list = this.#openList(projectId, proposal);
-    if (base !== list.base || JSON.stringify(flags) !== JSON.stringify(list.flags) || starts.some(({ accountId, kind }) => this.#account(accountId).kind !== kind)) {
-      throw outdated("This has changed since the page showed it. Look at it again.");
-    }
-    for (const { key, accountId, signedIn } of starts) {
-      this.#samePerson(accountId, signedIn);
-      const why = this.#maySpend(this.#account(accountId));
-      if (why) throw new Refused("blocked", `Nothing was created. “${found(list.tasks.find((line) => line.key === key)).title}” cannot start by itself. ${why} Or choose “Ask me first” for it.`);
-    }
-    if (JSON.stringify(list.checks) !== JSON.stringify(this.project(projectId).checks)) {
-      throw new Refused("blocked", "Nothing was created. The checks of this project have changed since the Lead made this list. Ask it for a new one.");
-    }
+  #acceptList(projectId: string, tap: AcceptProposal): void {
+    const list = this.#fittingList(projectId, tap);
     const flows = this.world.packs.flatMap((pack) => pack.workflows);
     for (const line of list.tasks) {
       const { id: workflow, fingerprint } = found(flows.find(({ id }) => id === line.workflow.id));
       const task = this.task(this.#newTask(projectId, { requestId: "", title: line.title, outcome: line.outcome, design: line.design, workflow, fingerprint }).id);
       line.taskId = task.id;
+      task.plan.version = 1;
+      if (line.flag !== undefined) Object.assign(task.plan, { flag: line.flag, flagByOwner: true });
       if (line.initiativeId) {
         task.initiativeId = line.initiativeId;
         this.initiative(line.initiativeId).tasks.push(task.id);
       }
-      task.waits = line.waits.map(({ on, onNew, says }) => ({ on: on ?? found(list.tasks.find(({ key }) => key === onNew)?.taskId), says }));
-      const start = starts.find(({ key }) => key === line.key);
+    }
+    // A line can wait for a later one, so every task is there first.
+    for (const line of list.tasks) {
+      const task = this.task(found(line.taskId));
+      const holding = line.waits.filter(({ reached }) => !reached);
+      task.waits = holding.map(({ on, onNew, says }) => ({ on: on ?? found(list.tasks.find(({ key }) => key === onNew)?.taskId), says }));
+      const start = tap.starts.find(({ key }) => key === line.key);
       const phaseIds = task.phaseDetails.filter(({ name }) => line.starts?.phases.includes(name)).map(({ id }) => id);
       if (start && line.starts) line.starts.accountId = start.accountId;
       else delete line.starts;
       if (line.approves) {
         this.#approve(task, {
-          requestId: "", revision: 1, newest: 1, publication: 0, plan: 0, closes: [], stops: [], outdates: [],
+          requestId: "", revision: 1, newest: 1, publication: 0, plan: 1, closes: [], stops: [], outdates: [],
           ...(start && { startsItself: { accountId: start.accountId, phaseIds, ...(start.signedIn !== undefined && { signedIn: start.signedIn }), before: { number: 0, holds: false } } }),
         });
       }

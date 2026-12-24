@@ -220,7 +220,10 @@ export function story(now = Date.now()): World {
   const logs: World["logs"] = new Map();
   const changes: World["changes"] = new Map();
   const leadNotes: World["leadNotes"] = new Map();
-  const leadTalk: World["leadTalk"] = new Map();
+  const leadTalk: World["leadTalk"] = new Map([["prj-orchard", [
+    { n: 1, from: "owner", by: "Drew", at: ago(190), text: "Which task should I look at first?", state: "answered" },
+    { n: 2, from: "lead", by: "acc-codex", at: ago(188), text: "The question about kept edits. Two other tasks need its answer.\n\nThe first-run guide can wait until tomorrow." },
+  ]]]);
   const tasks: Task[] = [];
 
   const run = (generation: number, accountId: string, from: number, more: Partial<Run> = {}): Run =>
@@ -668,8 +671,8 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
         key: "button", title: "Export button", outcome: "Somebody can export the month that they look at.", workflow, approves: false, flag: "export",
         design: "## Outcome\n\nOne button exports the month on screen.\n\n## Acceptance\n\n1. The file has the month on screen.\n\nNot known: where the button goes on a phone.\n",
         waits: [
-          { onNew: "format", says: "Build waits until “Write a month as CSV” is merged.", why: "It calls the code that writes the file." },
-          { on: "t-late", says: "Build waits until “Refuse late saves from a stopped worker” is merged.", why: "Both change the same screen." },
+          { onNew: "format", says: "Build waits until “Write a month as CSV” is merged.", why: "It calls the code that writes the file.", reached: false },
+          { on: "t-late", says: "Build waits until “Refuse late saves from a stopped worker” is merged.", why: "Both change the same screen.", reached: false },
         ],
       },
     ],

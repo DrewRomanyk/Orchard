@@ -667,17 +667,20 @@ impl WorkerDesk for Orchard {
         call: &str,
         list: ProposeTasks,
     ) -> Reply<ListProposed> {
+        let lead = holder(worker);
+        let _call = self.live.arrives(&lead).ok_or_else(over)?;
         // The list keeps the call itself, so there is nothing to begin.
         let (own, packs) = self.all_packs().await?;
         let workflows = lists::workflows(&list, &own, &packs);
         let list = lists::list(list, &workflows)?;
-        let lead = holder(worker);
         let proposed = self.store.propose(&lead, call, &list, &workflows).await?;
         let proposal = match proposed {
             store::Proposed::Open(number) => number,
             store::Proposed::Empty => return Err(lists::nothing_kept("This list has no task.")),
             store::Proposed::Misfit(why) => {
+                let project = self.standing(&lead).await?.project;
                 let tasks = self.store.task_lines(SPACE, None).await?;
+                let tasks = lists::known_to_lead(&project, tasks);
                 return Err(lists::not_proposed(&why, &list, &workflows, &tasks));
             }
             store::Proposed::Fenced | store::Proposed::WrongRole => return Err(over()),
