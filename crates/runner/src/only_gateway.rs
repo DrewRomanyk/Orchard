@@ -2,8 +2,9 @@
 //! but its network has nothing in it except one way out to the gateway and one to Orchard's tools
 //! for this run. The sandbox that a tool makes for its commands stands inside of it. Linux only.
 //!
-//! What this does not close: a socket that is a file. A program could ask a service of the owner
-//! that listens on one to do something outside.
+//! What this does not close: other programs on this computer. A program could ask a service that
+//! listens on a socket that is a file to do something outside, or change a file that another program
+//! runs later.
 
 use std::{collections::BTreeMap, path::Path};
 
@@ -15,7 +16,7 @@ use crate::{
     private::RunFolder,
     run::{GuardCommand, Launch},
     sandbox::{Sandbox, text},
-    way_out::{Reach, Tools, WayOut, leads, local},
+    way_out::{Reach, Secret, Tools, WayOut, leads, local},
 };
 
 /// Where the program of a run may go.
@@ -48,7 +49,7 @@ impl OnlyGateway {
     /// to stay with the run, because the way out ends with it.
     pub fn around(
         &self,
-        launch: Launch,
+        mut launch: Launch,
         reader: Box<dyn Reader>,
         helper: &GuardCommand,
         goal: Goal<'_>,
@@ -76,7 +77,9 @@ impl OnlyGateway {
         args.extend([inside, text(&launch.program)?]);
         args.extend(launch.args);
         let files = WayOut::files(&servers, Some(&tools))?;
-        let way_out = WayOut::open(&door, servers, Some(tools), files)?;
+        let secret = Secret::new()?;
+        launch.env.push(secret.variable());
+        let way_out = WayOut::open(&door, servers, Some(tools), files, secret)?;
         let launch = Launch {
             program: bwrap,
             args,

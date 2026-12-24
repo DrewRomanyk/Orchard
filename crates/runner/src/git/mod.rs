@@ -1,5 +1,5 @@
 mod changes;
-mod command;
+pub(crate) mod command;
 mod files;
 mod folder;
 pub mod incoming;

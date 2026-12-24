@@ -21,7 +21,7 @@ use crate::{
     private::RunFolder,
     run::{Event, GuardCommand, Launch, Run, Waiting},
     sandbox::{Sandbox, text},
-    way_out::{DOOR, Reach, Tools, WayOut, leads, local},
+    way_out::{DOOR, Reach, Secret, Tools, WayOut, leads, local},
 };
 
 /// In the run's private folder. Written before anything starts, and never replaced. So a run gets
@@ -149,10 +149,13 @@ impl AgentRoom {
         args.extend(helper.args.iter().cloned());
         args.extend([inside, plan.program.to_string()]);
         args.extend(plan.args.iter().map(|word| word.to_string()));
+        let secret = Secret::new()?;
+        let mut env = environment(&text(needs.home)?);
+        env.push(secret.variable());
         let launch = Launch {
             program: bwrap,
             args,
-            env: environment(&text(needs.home)?),
+            env,
             folder: needs.folder.into(),
             stdin: None,
         };
@@ -167,7 +170,7 @@ impl AgentRoom {
             return refused("This run had a room already, or was ended before it got one");
         }
         // Only now, so that no second start gets as far as this.
-        let way_out = WayOut::open(&door, servers, Some(needs.tools.clone()), files)?;
+        let way_out = WayOut::open(&door, servers, Some(needs.tools.clone()), files, secret)?;
         let said = Said {
             last: String::new(),
             way_out,

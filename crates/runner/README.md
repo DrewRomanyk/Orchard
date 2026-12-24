@@ -190,8 +190,10 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 `OnlyGateway` holds the program of a run to one server. Linux only. The Host does not use it yet. It is for runs on an account that is paid by use.
 
 - **Only the network is another one.** Bubblewrap shows the same files, variables and processes. `orchard room` starts first, hands the ports to the Host and starts the tool, as in the [closed room](#a-closed-room-for-an-agent) below. The way out, its limits and its lines in the log are the same.
-- **`OnlyGateway::try_out`** builds one and a second network in it, as a tool does for its commands. It refuses with the reason and the next step if that does not work, before anything starts.
-- **It also closes** sockets without a file, which belong to a network, and sockets to the computer around a virtual machine. A socket that is a file stays open.
+- **`OnlyGateway::try_out`** builds one and a second network in it, as a tool does for its commands. It refuses with the reason and the next step if that does not work, before anything starts. One try takes at most 10 seconds, and then everything of it is ended.
+- **It also closes** sockets without a file, which belong to a network, and sockets to the computer around a virtual machine. The program is in a session of its own, so it cannot write into the terminal that Orchard runs in.
+- **What stays open:** other programs on this computer. The program can use a service through a socket that is a file, such as Docker or systemd, or change a file that another program runs later. Two such services look up names for whoever asks, `systemd-resolved` and `nscd`, and a name can carry something out. The sockets of these two are covered. Another one with the same job is not.
+- **Any program of the owner can find the socket for the ports,** also the held one of another run. So Orchard and `orchard room` share a random secret, in a variable that a held program cannot read. Each proves that it knows it, together with the network that the ports are from. Whoever comes first without it gets nothing, and that run does not start. The closed room does the same.
 - **The guard sees everything below it,** because the process list stays the same. A stop gives the tool its time, as without this.
 - **Ubuntu 24.04 with its restriction for AppArmor was not tried.** The profile for bubblewrap there may forbid the second network. Then `try_out` refuses.
 - **Not as root.** Linux gives root without its extra rights no second network inside the first, so it is refused there too.
