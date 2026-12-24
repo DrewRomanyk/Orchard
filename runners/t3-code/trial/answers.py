@@ -324,8 +324,16 @@ class Answers(unittest.TestCase):
         project = self.t3.begin()["projectId"]
         self.t3.instead["t3_thread_list"] = lambda _, usual: (self.helpers(project, 1), usual())[1]
         began, told = time.monotonic(), self.t3.ask("stop")
-        self.assertEqual((told["left"], told["because"]), ("unknown", "other"))
+        self.assertEqual((told["left"], told["because"]), ("unknown", "other"), told["why"])
+        self.assertIn("takes too long", told["why"])
         self.assertLess(time.monotonic() - began, 30)
+
+    def test_one_question_that_hangs_is_no_answer(self):
+        self.t3.begin()
+        self.t3.instead["t3_thread_list"] = lambda _, usual: (time.sleep(7), usual())[1]
+        began, told = time.monotonic(), self.t3.ask("stop")
+        self.assertEqual((told["left"], told["because"]), ("unknown", "unreachable"), told["why"])
+        self.assertLess(time.monotonic() - began, 15)
 
     def test_a_thread_that_comes_after_everything_ended_is_told(self):
         thread, lists = self.t3.begin(), []
