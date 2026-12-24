@@ -105,7 +105,7 @@ function left(orchard: Orchard) {
   return { task, review };
 }
 
-test("reopening says that the phases come back, and so does another design", async ({ page, orchard }) => {
+test("reopening says that the phases come back, and a note does not wait for a worker", async ({ page, orchard }) => {
   const { task, review } = left(orchard);
   task.startsBefore = { number: 1, holds: false };
   review.waiting = [{ id: "m-note", kind: "note", text: "Look at the links.", at: "2026-12-21T09:00:00Z" }];
