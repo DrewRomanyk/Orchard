@@ -361,6 +361,7 @@ const PARTS: &[&str] = &[
     "Sends",
     "SendingShown",
     "LeftBranch",
+    "Model",
     "Original",
     "PhaseLine",
     "RevisionLine",
