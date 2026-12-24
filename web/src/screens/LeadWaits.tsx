@@ -43,10 +43,10 @@ function StartLead({ project, lead, talk, focus }: { project: string; lead: Lead
   const account = useAccounts().value?.find((one) => one.id === lead.accountId);
   const { run } = lead;
   // The inbox can be ahead of the project, which still says that the Lead is at work. That is nothing to decide on.
-  const shown = useShown(account && lead.status !== "working" && {
-    lead: terms(account), needsReview: lead.needsReview, working: lead.status === "working", newest: talk.at(-1)?.n ?? 0, run: ranAs(run),
-  }, {
-    lead: leadChanged, needsReview: "whether you have to look at the Lead’s log", working: "whether the Lead is at work",
+  const shown = useShown(account && lead.status !== "working" ? {
+    lead: terms(account), needsReview: lead.needsReview, newest: talk.at(-1)?.n ?? 0, run: ranAs(run),
+  } : undefined, {
+    lead: leadChanged, needsReview: "whether you have to look at the Lead’s log",
     newest: "what you and the Lead wrote", run: "the last run of the Lead",
   });
   const [reviewed, setReviewed] = useConfirmed(shown);
@@ -60,7 +60,7 @@ function StartLead({ project, lead, talk, focus }: { project: string; lead: Lead
       {account && <Kept account={account} />}
       <Act change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) =>
         void change.send<LeadMessage[], WriteToLead>(paths.leadTalk(project), {
-          accountId: was.lead.id, generation: was.run?.generation ?? 0, working: was.working, newest: was.newest, reviewed,
+          accountId: was.lead.id, generation: was.run?.generation ?? 0, working: false, newest: was.newest, reviewed,
         }, { say: "The Lead has started and gets your message", shows: paths.read.leadTalk(project), focus })}>
         {account?.limit ? <>Try anyway with <Inert text={account.name} /></> : "Start the Lead"}
       </Act>
