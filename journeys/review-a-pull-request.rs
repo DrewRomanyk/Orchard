@@ -144,9 +144,26 @@ fn starting(shown: &Value, checks: &Value) -> Value {
     })
 }
 
+/// The owner agrees to the plugin and confirms its account, whose agent has all that they have.
+fn through_a_plugin(orchard: &Orchard) -> String {
+    let plugin = plugin_when(orchard, "attached", |plugin| !plugin.is_null());
+    let id = text(&plugin["id"]).to_owned();
+    let data = PathBuf::from(text(&plugin["data"]));
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("sign-in"), "").unwrap();
+    let agree = json!({ "needs": plugin["needs"] });
+    orchard.tap(&format!("/api/plugins/{id}/agree"), &agree);
+    let is_ready = |plugin: &Value| !plugin["accounts"][0].is_null();
+    let offered = plugin_when(orchard, "described", is_ready)["accounts"][0].clone();
+    let confirm = json!({ "theirs": offered["theirs"], "shown": offered["shown"] });
+    let confirmed = orchard.tap(&format!("/api/plugins/{id}/accounts"), &confirm);
+    text(&confirmed["accounts"][0]["account"]).to_owned()
+}
+
 #[test]
 fn one_tap_reviews_exactly_what_was_shown() {
     let place = Place::new();
+    attach_the_fake(&place);
     place.add_to_main("AGENTS.md", "Be kind.\n");
     let github = GitHub::new(&place);
     github.install(&place);
@@ -203,6 +220,12 @@ fn one_tap_reviews_exactly_what_was_shown() {
         let (_, why) = orchard.refused(&path, &body);
         assert!(why.contains("Look at it again"), "{field}: {why}");
     }
+    // An agent that nothing holds back never reads what a stranger wrote.
+    let through = through_a_plugin(&orchard);
+    let mut body = good.clone();
+    orchard.choose(&mut body, &through);
+    let (_, why) = orchard.refused(&path, &body);
+    assert!(why.contains("outside of Orchard's sandbox"), "{why}");
     let tasks = orchard.get(&format!("/api/projects/{project}/tasks"));
     assert_eq!(tasks, json!([]));
 
@@ -253,6 +276,11 @@ fn one_tap_reviews_exactly_what_was_shown() {
     let aside = &done["run"]["setAside"];
     assert_eq!(aside["files"], 1, "{done:#}");
     assert_eq!(changed(text(&aside["ref"])), ["ring.txt"]);
+
+    let (again, mut body) = resume(&task, "Review");
+    orchard.choose(&mut body, &through);
+    let (_, why) = orchard.refused(&again, &body);
+    assert!(why.contains("outside of Orchard's sandbox"), "{why}");
 
     // Their program never starts here, and its checks stay what the owner chose.
     let how = json!({ "command": ["true"], "opens": "/" });

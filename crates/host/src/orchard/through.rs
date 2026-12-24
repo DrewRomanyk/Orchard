@@ -132,6 +132,10 @@ impl Orchard {
         let mut patience = Patience { told, until: None };
 
         let standing = self.standing(worker).await?;
+        if let Some(task) = &standing.task {
+            // Whoever started it, the owner or Orchard itself.
+            self.may_go_on(&self.task_view(task).await?, &known.account)?;
+        }
         let (task, phase, _) = self.names(&standing, worker).await?;
         let title = match &standing.task {
             Some(_) => format!("{task}: {phase}"),

@@ -6,7 +6,7 @@ use std::{sync::Arc, time::Duration};
 
 use orchard_runner::incoming::Held;
 use orchard_store::{
-    self as store, CopyOf, NewReview, Order, ProjectView, ReviewView, Whose as From,
+    self as store, CopyOf, NewReview, Order, ProjectView, ReviewView, TaskView, Whose as From,
     can_run_on_others,
 };
 use serde_json::json;
@@ -19,7 +19,9 @@ use super::{
     runner,
     show::moment,
 };
-use crate::types::{Incoming, LONGEST_TITLE, Review, StartReview, VersionOf, Whose};
+use crate::types::{
+    Incoming, LONGEST_TITLE, Problem, Refusal, Review, StartReview, VersionOf, Whose,
+};
 
 /// In Orchard's own pack, so that nobody can start it without a pull request.
 const WORKFLOW: &str = "orchard/review-a-pull-request";
@@ -78,6 +80,25 @@ impl Orchard {
         Ok(shown)
     }
 
+    /// The commands of an agent through a plugin run outside of Orchard's sandbox, with all that the
+    /// owner can reach. `anybodys` means that nobody whom the owner knows let the author in.
+    fn may_read_theirs(&self, anybodys: bool, account: &str) -> Reply<()> {
+        if !anybodys || self.of_plugin(account).is_none() {
+            return Ok(());
+        }
+        let why = "This pull request comes from somebody else's copy. An agent through a plugin works \
+                   outside of Orchard's sandbox, and a text in there could talk it into using your \
+                   sign-ins. Choose an account that Orchard starts itself.";
+        Err(Refusal::new(Problem::Blocked, why))
+    }
+
+    /// The same for a task that is there, and nothing for one that reviews no pull request.
+    pub(super) fn may_go_on(&self, view: &TaskView, account: &str) -> Reply<()> {
+        let review = view.review.as_ref();
+        let anybodys = review.is_some_and(|one| matches!(one.whose, CopyOf::OthersCopy(_)));
+        self.may_read_theirs(anybodys, account)
+    }
+
     /// Its folder goes with the last who holds it.
     fn forget_offer(&self, project: &str, one: &Arc<Offered>) {
         let mut offered = lock(&self.offered);
@@ -99,6 +120,8 @@ impl Orchard {
             None
         } else {
             let offered = self.still_offered(project, &new)?;
+            let anybodys = offered.shown.whose == Whose::OthersCopy;
+            self.may_read_theirs(anybodys, &new.account_id)?;
             self.ask_before_start(&new.account_id).await?;
             let account = self.account(&new.account_id).await?;
             self.can_ask(&account, &asks, For::Tap).await?;

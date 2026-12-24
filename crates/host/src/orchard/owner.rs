@@ -1358,6 +1358,7 @@ impl OwnerDesk for Orchard {
             None
         } else {
             let (view, position) = self.phase_in_task(phase).await?;
+            self.may_go_on(&view, &resume.account_id)?;
             let attempt = self.look_and_ask(&view, &resume.account_id).await?;
             let account = self.account(&resume.account_id).await?;
             self.can_ask(&account, &asks, For::Tap).await?;
