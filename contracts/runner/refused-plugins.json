@@ -11,6 +11,12 @@
   {"why": "two ways to write one file", "change": {"command": ["python3", "././runner.py"]}},
   {"why": "the same with a gap", "change": {"command": ["python3", ".//runner.py"]}},
   {"why": "a way out of another system", "change": {"command": ["./..\\outside"]}},
+  {"why": "a program in what Git keeps", "change": {"command": ["python3", "./.git/runner.py"]}},
+  {"why": "the same for a sign-in", "change": {"signIn": ["node", "./.GIT/sign-in.mjs"]}},
+  {"why": "the same without a path", "change": {"command": ["python3", ".git"]}},
+  {"why": "the same inside an argument", "change": {"command": ["awk", "-f.git"]}},
+  {"why": "a program in what the Finder writes", "change": {"command": ["python3", "./.DS_Store"]}},
+  {"why": "the same for a sign-in without a path", "change": {"signIn": ["python3", ".ds_store"]}},
   {"why": "a file with a line end", "change": {"command": ["python3", "./runner.py\n"]}},
   {"why": "a name with a line end", "change": {"name": "fake\n"}},
   {"why": "a version with a line end", "change": {"version": "1.0.0\n"}},
@@ -25,6 +31,9 @@
   {"why": "one variable twice", "change": {"environment": ["HOME", "HOME"]}},
   {"why": "one variable without a list", "change": {"environment": "HOME"}},
   {"why": "no word about variables", "change": {"environment": null}},
+  {"why": "a sign-in outside the folder", "change": {"signIn": ["node", "../sign-in.mjs"]}},
+  {"why": "a sign-in as a shell string", "change": {"signIn": "node ./sign-in.mjs"}},
+  {"why": "a sign-in without a program", "change": {"signIn": []}},
   {"why": "a grant", "change": {"mayStart": true}},
   {"why": "an account that nobody asked it about", "change": {"accounts": ["codex-1"]}}
 ]

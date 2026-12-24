@@ -37,4 +37,4 @@ pub use private::RunFolder;
 pub use run::{Ended, Event, GuardCommand, Launch, Run, Waiting};
 pub use sandbox::{CheckRoom, Sandbox};
 pub use text::plain;
-pub use toolbox::{Outcome, Toolbox, Tried, Where, try_programs};
+pub use toolbox::{Outcome, Toolbox, Tried, Where, before_mise, mise_trust, try_programs};

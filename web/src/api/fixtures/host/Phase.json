@@ -126,6 +126,7 @@
     "run": {
       "accountId": "codex",
       "generation": 2,
+      "lastSign": "2026-12-21T22:20:00Z",
       "publication": 3,
       "revision": 1,
       "startedAt": "2026-12-21T22:20:00Z"
