@@ -68,6 +68,10 @@ function clause(holds: Held[], title: (id: string) => string, which: (now: Point
   }));
 }
 
+/** What the first phase says if nobody can see these merges in `branch`. The mock has no commits, so it knows nothing about later phases. */
+export const startsWithout = (phase: string, branch: string, unseen: string[]): string | undefined =>
+  unseen.length ? `${phase} starts from ${branch}, and Orchard cannot see whether ${and(unseen.map((title) => `“${title}”`))} ${unseen.length > 1 ? "are" : "is"} in it.` : undefined;
+
 /** What a waiting step says, or nothing if nothing holds it. */
 export function sentence(step: string, holds: Held[], title: (id: string) => string): string | undefined {
   if (!holds.length) return undefined;

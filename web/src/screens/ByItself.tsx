@@ -1,6 +1,6 @@
 import { useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { Account, AskFirst, ByItself, Id, StartByItself, Task } from "../api/types.ts";
+import type { Account, AskFirst, ByItself, Id, StartByItself, Task, WithoutMerge } from "../api/types.ts";
 import { cardVariants } from "../components/card.tsx";
 import { Choice, Choices, Tick } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
@@ -13,7 +13,6 @@ import { Kept } from "./AskAgain.tsx";
 import { Plan } from "./Begin.tsx";
 import { accountsChanged, approved, chosenAccount, designChanged, notReady, terms, type Terms } from "./facts.ts";
 import { Limit } from "./Limit.tsx";
-import { Unseen, useUnseen } from "./Waits.tsx";
 
 /** What the owner chose so far. */
 interface Chosen {
@@ -24,28 +23,25 @@ interface Chosen {
 /** Only a phase without a worker so far can start by itself. */
 const unstarted = (task: Task) => task.phaseDetails.filter((p) => !p.run).map(({ id, name }) => ({ id, name }));
 
-/** The merged tasks whose code the first phase may not get. */
-interface Unseeing { by: Id | undefined; tasks: Id[] }
+/** What each of these phases would start without, in the Host's words. */
+interface Without extends WithoutMerge { id: Id }
+const without = (task: Task): Without[] => task.phaseDetails.flatMap(({ id, run, startsWithout }) => (run || !startsWithout ? [] : [{ id, ...startsWithout }]));
 
 const NONE = { number: 0, holds: false };
 /** What is on screen beside the choice, for `useShown`. */
-export const useStartingFacts = (task: Task, accounts: Account[] | undefined) => {
-  const [first] = task.phaseDetails;
-  const unseen = useUnseen(task, first).map(({ id }) => id);
-  return { unstarted: unstarted(task), before: task.startsBefore ?? NONE, accounts: accounts?.map(terms), unseen: { by: first?.id, tasks: unseen } };
-};
+export const startingFacts = (task: Task, accounts: Account[] | undefined) =>
+  ({ unstarted: unstarted(task), before: task.startsBefore ?? NONE, accounts: accounts?.map(terms), without: without(task) });
 
 /** How to say that one of these changed. While the owner chose nothing, none of it is news. */
 export const startingNames = (chosen: Chosen | undefined) => ({
   unstarted: () => (chosen ? "which phases had no worker yet" : undefined),
   before: () => (chosen ? "what you approved to start by itself" : undefined),
-  // Only the first phase starts from the base branch.
-  unseen: (was: Unseeing, now: Unseeing) => (now.by !== undefined && chosen?.phaseIds.includes(now.by) && now.tasks.some((id) => !was.tasks.includes(id)) ? "which merged code it may not get" : undefined),
+  without: (was: Without[], now: Without[]) => (now.some(({ id, says, asksFirst }) => chosen?.phaseIds.includes(id) && !was.some((one) => one.id === id && one.says === says && one.asksFirst === asksFirst)) ? "which merged code it may not get" : undefined),
   accounts: (was: Terms[] | undefined, now: Terms[] | undefined) => (chosen && was && now ? accountsChanged(was, now, chosen.accountId ?? "") : undefined),
 });
 
 /** What the tap sends, from what was read. */
-export function starting(was: ReturnType<typeof useStartingFacts>, chosen: Chosen): ByItself | undefined {
+export function starting(was: ReturnType<typeof startingFacts>, chosen: Chosen): ByItself | undefined {
   const { accountId } = chosen;
   const account = was.accounts?.find((a) => a.id === accountId);
   if (!account || accountId === undefined) return undefined;
@@ -75,7 +71,6 @@ export function Starting({ id, task, accounts, chosen, choose }: { id: string; t
   const phases = unstarted(task);
   const account = accounts?.find((a) => a.id === chosen.accountId);
   const names = phases.filter((p) => chosen.phaseIds.includes(p.id));
-  const unseen = useUnseen(task, task.phaseDetails.find((p) => p.id === names[0]?.id));
   return (
     <>
       {phases.length > 1 && (
@@ -109,7 +104,9 @@ export function Starting({ id, task, accounts, chosen, choose }: { id: string; t
             {account.starts === "ask" && " Anything you did not approve like this still asks you."}
           </p>
           <Facts rows={[["Who pays", <Inert text={account.pays} />], ["Can reach", <Inert text={account.reach} />]]} />
-          <Unseen tasks={unseen} />
+          {without(task).filter(({ id }) => chosen.phaseIds.includes(id)).map(({ id, says, asksFirst }) => (
+            <p key={id} className="note"><Inert text={says} />{asksFirst && " So it asks you first."}</p>
+          ))}
           {account.runsAs !== undefined && <p className="note"><Inert text={account.runsAs} /></p>}
           <p className="text-sm text-muted-foreground">
             If a phase fails, only that phase asks you again; later ones still start by themselves. All of it ends if the design, the flag, what this task waits for or the account changes.
@@ -164,7 +161,7 @@ function AskMeFirst({ task, number }: { task: Task; number: number }) {
 function Arrange({ task, accounts }: { task: Task; accounts: Account[] | undefined }) {
   const change = useChange();
   const [chosen, choose] = useState(() => all(task));
-  const facts = useStartingFacts(task, accounts);
+  const facts = startingFacts(task, accounts);
   const shown = useShown(accounts && { ...facts, design: approved(task), newest: task.design.latest.number, plan: task.plan.version }, {
     ...startingNames(chosen), design: designChanged, newest: "the newest revision", plan: "what this task waits for",
   });
