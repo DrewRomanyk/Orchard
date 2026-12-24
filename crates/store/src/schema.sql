@@ -994,6 +994,8 @@ CREATE TABLE IF NOT EXISTS members (
 -- also if somebody removed it. `seen` is what a look found that somebody else did with it. `as_sent`
 -- is 0 if somebody went on with the branch before Orchard saw the pull request, and `stood` is how
 -- that one was then. `unsure_since` is in milliseconds, from when nobody knew.
+-- Everybody could read it when the owner agreed if it was `public`, and everybody in the company that
+-- owns the repository if it was `internal`.
 CREATE TABLE IF NOT EXISTS sendings (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -1024,6 +1026,7 @@ CREATE TABLE IF NOT EXISTS sendings (
     unsure_since INTEGER,
     seen TEXT NOT NULL DEFAULT '',
     problem TEXT NOT NULL DEFAULT '',
+    internal INTEGER NOT NULL DEFAULT 0 CHECK (internal IN (0, 1)),
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, result) REFERENCES results (space, id),

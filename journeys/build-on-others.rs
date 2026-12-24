@@ -435,7 +435,7 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
 }
 
 /// In place of GitHub's program. It opens number 7 for whatever the branch has there. The files
-/// `public`, `refuses`, `broken` and `slow` change how it answers.
+/// `public`, `internal`, `refuses`, `broken` and `slow` change how it answers.
 const GH: &str = r#"#!/bin/sh
 cd 'HERE'
 echo "$*" >> asked
@@ -443,7 +443,8 @@ case "$*" in
 *--include*)
     printf 'HTTP/2.0 200 OK\n\n'
     private=true; [ ! -e public ] || private=false
-    echo "{\"full_name\":\"tide/timer\",\"private\":$private,\"permissions\":{\"push\":true}}";;
+    who=private; [ ! -e internal ] || who=internal
+    echo "{\"full_name\":\"tide/timer\",\"private\":$private,\"visibility\":\"$who\",\"permissions\":{\"push\":true}}";;
 *POST*)
     cat > posted
     while [ -e slow ]; do sleep 0.05; done
@@ -702,9 +703,20 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
     ));
     let half = orchard.task(&task)["pullRequest"].clone();
 
-    // The owner agreed to send it to a repository that only a few could read.
-    answers("public", true);
+    // The owner agreed to send it to a repository that only a few could read. The data is of a
+    // version that did not ask whether the company can.
+    let orchard = {
+        orchard.stop();
+        place.sql("ALTER TABLE sendings DROP COLUMN internal; PRAGMA user_version = 13; UPDATE clock SET last=last");
+        Orchard::start(&place)
+    };
+    assert_eq!(orchard.task(&task)["pullRequest"], half);
     let shown = json!({ "shown": half["shown"] });
+    answers("internal", true);
+    let (code, why) = orchard.refused(&finish, &shown);
+    assert!(code == 422 && why.contains("in the company"), "{why}");
+    answers("internal", false);
+    answers("public", true);
     let (code, why) = orchard.refused(&finish, &shown);
     assert!(code == 422 && why.contains("Everybody can read"), "{why}");
 

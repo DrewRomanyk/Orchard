@@ -4,7 +4,7 @@
 use std::{collections::BTreeSet, env, fmt::Write as _, path::PathBuf, time::Duration};
 
 use orchard_core::{
-    loose_words::{Does, apart, in_title},
+    loose_words::{Does, apart, in_title, seen},
     point::{Point, Stage},
 };
 use orchard_runner::{
@@ -377,7 +377,7 @@ impl Orchard {
         let (title, text) = match before.filter(|old| old.result == finished.last.id) {
             Some(old) => (old.title.clone(), old.text.clone()),
             None => (
-                one_line(&view.summary.title),
+                one_line(&seen(&view.summary.title)),
                 finished.text(checks, &credit),
             ),
         };
@@ -430,6 +430,7 @@ impl Orchard {
             host: send.sends.host.clone(),
             repository: send.sends.repository.clone(),
             public: send.sends.public,
+            internal: send.sends.internal,
             base: send.sends.base.clone(),
             branch: send.sends.branch.clone(),
             parent: send.sends.parent.clone(),
@@ -554,14 +555,19 @@ impl Orchard {
             ));
         }
         let there = self.there(&project, &Finished::of(view)?).await?;
-        if there.said.public && !one.what.public {
-            return Err(blocked(format!(
-                "Everybody can read {} now, and that was not so when you sent this. Look at all \
-                 of it again and send it anew.",
-                one.what.repository
-            )));
-        }
-        Ok(())
+        let (what, said) = (&one.what, &there.said);
+        let who = if said.public && !what.public {
+            "Everybody"
+        } else if said.internal && !what.internal && !what.public {
+            "Everybody in the company that owns it"
+        } else {
+            return Ok(());
+        };
+        Err(blocked(format!(
+            "{who} can read {} now, and that was not so when you sent this. Look at all of it \
+             again and send it anew.",
+            what.repository
+        )))
     }
 
     /// Asks what is there of one that is half there, and writes it down. It sends nothing.

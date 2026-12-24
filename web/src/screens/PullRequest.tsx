@@ -87,8 +87,10 @@ function Proposal({ task, project, look, sent }: { task: Task; project: Project;
   const { value, refusal } = useRead(path);
   const [asking, setAsking] = useState(false);
   const again = () => { setAsking(true); void host.again(path).finally(() => setAsking(false)); };
-  // Asking GitHub takes a while, so no event does it. This is all that Orchard itself knows of it.
-  const rests = JSON.stringify([delivered(task), task.pullRequest, project.upstream?.host, project.upstream?.repository, project.upstream?.branch]);
+  // Asking GitHub takes a while, so no event does it. This is all that Orchard itself knows of it. The words of a
+  // failure are not in it: the question itself can change them, and would be asked without end.
+  const { shown: tried, state } = sent ?? {};
+  const rests = JSON.stringify([delivered(task), tried, state, project.upstream?.host, project.upstream?.repository, project.upstream?.branch]);
   const asked = useRef(rests);
   useEffect(() => {
     if (asked.current === rests) return;

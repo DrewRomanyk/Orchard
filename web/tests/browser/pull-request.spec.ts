@@ -8,6 +8,7 @@ function accepted({ mock }: Orchard) {
   mock.project("prj-orchard").upstream = { host: "github.com", repository: "tide/timer", branch: "next", readAt: "2026-12-21T09:00:00Z" };
   const task = mock.task("t-index");
   task.stage = "on_its_way";
+  task.plan.words = [];
   return task;
 }
 
@@ -178,6 +179,26 @@ test("another one takes the place of what stopped, once, and says what stays at 
   await page.goBack();
   mock.sent(task);
   await expect(part.getByRole("button", { name: "Finish" })).toBeVisible();
+});
+
+test("other words about a failure do not ask GitHub again", async ({ page, orchard }) => {
+  const task = accepted(orchard);
+  const { mock } = orchard;
+  mock.github = "lost";
+  const part = await look(page, orchard);
+  await part.getByRole("button", { name: "Send it to tide/timer" }).click();
+  await expect(part).toContainText("is sending it");
+  mock.sent(task);
+  await part.getByRole("button", { name: "Send it anew…" }).click();
+  await expect(part).toContainText("With this tap it leaves your computer.");
+  let asked = 0;
+  page.on("request", (request) => { if (request.method() === "GET" && request.url().endsWith(PATH)) asked++; });
+  for (const after of ["21 ms", "34 ms", "19 ms"]) {
+    task.pullRequest!.problem = `The host did not answer after ${after}.`;
+    mock.changed([task.id], [task.projectId]);
+    await expect(part).toContainText(after);
+  }
+  expect(asked).toBe(0);
 });
 
 test("an address that was left open hides neither how it went nor Finish", async ({ page, orchard }) => {

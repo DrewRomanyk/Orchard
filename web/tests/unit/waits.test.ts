@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { circle, holding, invalid, MERGING, placed, reads, sentence, stands, stepOf, type Known, type Waits } from "../../mock/waits.ts";
+import type { Point, PointRead, StepKind } from "../../src/api/types.ts";
+
+interface Listed { on: string; step?: StepKind; phase?: string; until?: Point }
+interface Said { by: string; point: Point; yes: boolean; result: string; flag?: string; at: number; fresh?: boolean }
+interface Cases {
+  phases: string[];
+  titles: Record<string, string>;
+  said: { name: string; task: { approved: boolean; result: string | null; flag?: string; dropped?: boolean }; words: Said[]; reads: Partial<Record<Point, PointRead>> }[];
+  waiting: { name: string; step: string; waits: Listed[]; reads: Record<string, Partial<Record<Point, PointRead>>>; says: string | null }[];
+  circles: { name: string; waits: Record<string, Listed[]>; circle: boolean }[];
+}
+const cases = JSON.parse(readFileSync(new URL("../../../contracts/waits/cases.json", import.meta.url), "utf8")) as Cases;
+// The contract names "Review" in one circle, which stands for any later phase.
+const wait = ({ on, step = "phase", phase = cases.phases[0]!, until = "merged" }: Listed): Waits =>
+  placed([...cases.phases, "Review"], { on, step, until, ...(step === "phase" && { phase }) });
+
+test("the mock reads what was said about a task as the Host does", () => {
+  for (const { name, task, words, reads: expected } of cases.said) {
+    const known: Known = {
+      approved: task.approved, result: task.result ?? undefined, flag: task.flag, dropped: task.dropped ?? false,
+      words: words.map((w) => ({
+        number: w.at, by: w.by === "owner" || w.by === "repository" ? w.by : "connector", name: w.by, point: w.point, reached: w.yes, resultId: w.result, fresh: w.fresh ?? true, ...(w.flag !== undefined && { flag: w.flag }),
+      })),
+    };
+    for (const [point, now] of Object.entries(expected)) assert.equal(reads(known, point as Point), now, `${name}: ${point}`);
+    // What was merged stays behind it, also while the repository cannot be read, as after a restart.
+    if (known.words.some((w) => w.point === "merged") && stands(known, "merged")) assert.equal(stepOf(known, cases.phases.length), undefined, name);
+  }
+  const words = [{ number: 1, by: "repository" as const, point: "merged" as const, reached: true, resultId: "r1", fresh: false }];
+  assert.equal(reads({ approved: true, result: "r1", dropped: false, words }, "merged"), "unknown");
+  assert.equal(stepOf({ approved: true, result: "r1", dropped: false, words }, 2), undefined);
+  assert.equal(stepOf({ approved: true, result: "r1", dropped: false, words: [] }, 2), MERGING);
+});
+
+test("the mock refuses a list with the words of the Host before it compares anything", () => {
+  const build = { on: "a", step: "phase", phase: "Build", until: "merged" } as const;
+  assert.equal(invalid(["Build"], "new-charts", [build, { on: "a", step: "merging", until: "done" }]), undefined);
+  assert.equal(invalid(["Build"], "-new", []), "The name of a flag has letters, digits, dots, slashes, hyphens and underscores.");
+  assert.equal(invalid(["Build"], "a b", []), "The name of a flag has letters, digits, dots, slashes, hyphens and underscores.");
+  assert.equal(invalid(["Build"], undefined, [{ ...build, step: "designing" }]), "Name the phase that waits, and only for a phase.");
+  assert.equal(invalid(["Build"], undefined, [{ on: "a", step: "phase", until: "merged" }]), "Name the phase that waits, and only for a phase.");
+  assert.equal(invalid(["Build"], undefined, [{ ...build, phase: "Ship" }]), "This task has no phase with the name Ship.");
+  assert.equal(invalid(["Build"], undefined, [{ ...build, why: "x".repeat(301) }]), "The reason is longer than 300 characters.");
+  assert.equal(invalid(["Build"], undefined, Array.from({ length: 21 }, () => build)), "A task has at most 20 waits.");
+});
+
+test("a step that waits says so in the Host's words", () => {
+  for (const { name, step, waits, reads: now, says } of cases.waiting) {
+    const at = step === "designing" ? 0 : step === "merging" ? MERGING : cases.phases.indexOf(step) + 1;
+    const title = at === 0 ? "Designing" : at === MERGING ? "Merging" : step;
+    assert.equal(sentence(title, holding(waits.map(wait), at, (on, point) => now[on]![point]!), (id) => cases.titles[id]!), says ?? undefined, name);
+  }
+});
+
+test("the mock finds the same circles as the Host", () => {
+  for (const { name, waits, circle: closed } of cases.circles) {
+    const all = new Map(Object.entries(waits).map(([id, list]) => [id, list.map(wait)]));
+    assert.equal([...all.keys()].some((id) => circle(all, id) !== undefined), closed, name);
+  }
+});

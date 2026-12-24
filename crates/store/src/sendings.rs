@@ -20,6 +20,8 @@ pub struct NewSending {
     pub repository: String,
     /// Everybody could read it when the owner agreed.
     pub public: bool,
+    /// Everybody in the company that owns the repository could, and nobody else.
+    pub internal: bool,
     pub base: String,
     pub branch: String,
     pub parent: String,
@@ -170,6 +172,7 @@ pub(crate) async fn sending(
             host: row.try_get("host")?,
             repository: row.try_get("repository")?,
             public: row.try_get("public")?,
+            internal: row.try_get("internal")?,
             base: row.try_get("base")?,
             branch: row.try_get("branch")?,
             parent: row.try_get("parent")?,
@@ -252,7 +255,7 @@ impl Store {
             (
                 &new.host,
                 &new.repository,
-                new.public,
+                (new.public, new.internal),
                 &new.base,
                 &new.branch,
             ),
@@ -296,9 +299,9 @@ impl Store {
         // One tap, one of these.
         let id = tap.request;
         sqlx::query(
-            "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
+            "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,internal,base,branch,parent,
                 files,author,title,text,credit,at,sent_by,commit_id,state)
-            VALUES (?,?,?,?,'github',?,?,?,?,?,?,?,?,?,?,?,?,?,?,'sending')",
+            VALUES (?,?,?,?,'github',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'sending')",
         )
         .bind(space)
         .bind(id)
@@ -307,6 +310,7 @@ impl Store {
         .bind(&new.host)
         .bind(&new.repository)
         .bind(new.public)
+        .bind(new.internal)
         .bind(&new.base)
         .bind(&new.branch)
         .bind(&new.parent)
