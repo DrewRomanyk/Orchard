@@ -105,3 +105,62 @@ test("the last accepted result leads to its pull request", async ({ page, orchar
   await expect(page.getByRole("heading", { name: "Pull request" })).toBeFocused();
   await expect(page.locator("#next-t-late-build")).toHaveCount(0);
 });
+
+test("the last accepted result of a project without GitHub leads to where its repository is named", async ({ page, orchard }) => {
+  passing(orchard);
+  const { mock } = orchard;
+  delete mock.project("prj-orchard").upstream;
+  mock.task("t-late").phaseDetails.splice(1);
+  await orchard.open("tasks/t-late?phase=t-late-build");
+  await accept(page).click();
+  await expect(page.locator("#pull-request")).toBeFocused();
+  await expect(page.locator("#pull-request")).toContainText("name the repository on GitHub in the settings of the project");
+});
+
+for (const decision of ["accept", "send back"]) {
+  test(`an older pull request does not take the focus from the next phase after "${decision}"`, async ({ page, orchard }) => {
+    passing(orchard);
+    const task = orchard.mock.task("t-late");
+    // The phase was sent to GitHub once and reopened since.
+    task.pullRequest = {
+      shown: { id: "s", tries: 1 }, letBe: false, state: "opened", stands: "closed", resultId: "res-older", host: "github.com", repository: "tide/timer",
+      base: "next", branch: "orchard/t-late", commit: "8fb29250", title: "Late saves", sentAt: "2026-12-20T10:00:00Z", left: [], changed: false, number: 7,
+    };
+    // Without a phase in the address the page goes to the next one by itself, so the card of the result is gone.
+    await orchard.open("tasks/t-late");
+    await expect(page.getByRole("heading", { name: "Pull request" })).toBeVisible();
+    if (decision === "accept") await accept(page).click();
+    else {
+      await page.getByRole("button", { name: "Send back…" }).click();
+      await page.getByLabel("What should change?").fill("Use the new wording.");
+      await page.getByRole("button", { name: "Send back", exact: true }).click();
+    }
+    await expect(decision === "accept" ? page.getByRole("heading", { name: "Start Review" }) : page.locator("#next-t-late-build")).toBeFocused();
+  });
+}
+
+test("a next step that cannot begin yet says why", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [build] = mock.phase("t-guide-build");
+  build.handoffBlocked = "The agent of another phase of this task may still be working.";
+  await orchard.open("tasks/t-guide?show=design");
+  await page.getByRole("button", { name: "Approve r1" }).click();
+  const next = page.locator("#approved");
+  await expect(next).toHaveText("Approved. Build cannot start yet: The agent of another phase of this task may still be working.Go to Build");
+  await expect(next).toBeFocused();
+  await audit(page);
+
+  delete build.handoffBlocked;
+  delete build.baseCommit;
+  build.baseProblem = "Each has commits that the other has not.";
+  mock.changed(["t-guide"], []);
+  await expect(next).toHaveText("Approved. Build cannot start yet: Each has commits that the other has not.Go to Build");
+  await next.getByRole("button").click();
+  await expect(page.getByRole("region", { name: "Start Build" })).toContainText("Each has commits that the other has not.");
+
+  // A phase that does have a commit to start from does not wait for the newest one.
+  build.baseCommit = "8fb29250";
+  mock.changed(["t-guide"], []);
+  await orchard.open("tasks/t-guide?show=design");
+  await expect(next).toHaveText("Approved. Build is ready to start.Go to Build");
+});
