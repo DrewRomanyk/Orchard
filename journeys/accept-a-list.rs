@@ -36,10 +36,12 @@ fn workflows() -> BTreeMap<String, Workflow> {
         skills: vec!["review".into()],
     });
     let change = Workflow {
+        name: "Build a change".into(),
         snapshot: r#"{"version":1}"#.into(),
         phases: phases.into(),
     };
     let unused = Workflow {
+        name: "Unused".into(),
         snapshot: "{}".into(),
         phases: vec![],
     };
@@ -204,6 +206,7 @@ async fn one_tap_creates_exactly_the_list_and_keeps_who_decided() -> Result<()> 
 
     let first = store.task("home", format).await?.unwrap();
     assert_eq!(first.summary.title, "Write a month as CSV");
+    assert_eq!(first.summary.workflow, "Build a change");
     assert_eq!(first.text, "How Write a month as CSV works");
     assert_eq!(first.revisions[0].author, "codex", "the Lead wrote it");
     assert_eq!(first.summary.publication.unwrap().by, "drew");

@@ -37,6 +37,7 @@ pub struct Line {
     pub key: String,
     pub title: String,
     pub outcome: String,
+    /// As the project's settings name it.
     pub workflow: String,
     pub initiative: Option<String>,
     pub flag: Option<String>,
@@ -108,6 +109,8 @@ impl TryFrom<KeptWait> for LineWait {
 /// A workflow as it was when the list was made. Its tasks get exactly this one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Workflow {
+    /// What a person reads.
+    pub name: String,
     /// The whole of it as JSON.
     pub snapshot: String,
     pub phases: Vec<WorkflowPhase>,
@@ -194,7 +197,7 @@ pub struct ProposalView {
     pub run: Worker,
     pub at: String,
     pub list: List,
-    /// By name.
+    /// Each by what the lines call it.
     pub workflows: BTreeMap<String, Workflow>,
     /// The checks that test each line whose design the tap approves.
     pub checks: Vec<ProjectCheck>,
@@ -551,7 +554,7 @@ async fn create(
         title: &line.title,
         outcome: &line.outcome,
         design: &line.design,
-        workflow: &line.workflow,
+        workflow: &workflow.name,
         snapshot: &workflow.snapshot,
         phases: &phases.collect::<Vec<_>>(),
     };
