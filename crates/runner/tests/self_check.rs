@@ -135,6 +135,7 @@ impl Bench {
             output: attempt.output(),
             sandbox: Sandbox::try_out(&self.private).unwrap(),
             readable: tools.readable,
+            files: tools.files,
             loopback: false,
             path: tools.path,
             env: tools.env,
@@ -277,6 +278,7 @@ fn as_a_worker() {
         run,
         generation: 1,
         readable: tools.readable,
+        files: tools.files,
         task: String::new(),
         mcp: McpCommand {
             program: "/usr/bin/true".into(),

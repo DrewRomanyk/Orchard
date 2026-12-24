@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
-  Account, Answer, Approval, AskLead, ChangeProject, Changed, Changes, Check, CheckCommand, Continue, HelpRequest, InboxItem, LogLine, Message, NewProject, NewRevision,
+  Account, Answer, Approval, AskLead, ChangeProject, Changed, Changes, Check, CheckCommand, Continue, HelpRequest, InboxItem, InitiativeSummary, LogLine, Message, NewProject, NewRevision,
   AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, RenewChecks, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StopCheck, StopTrial, Task, TaskSummary, ToolAnswer, Trial, TryCheck,
 } from "../src/api/types.ts";
 import { NEWEST, alone, editOf, story, type World } from "./story.ts";
@@ -41,6 +41,7 @@ export class Mock {
   silent = false;
   /** What a later build changes in the page. */
   build = (html: string) => html;
+  initiatives: InitiativeSummary[] = [];
   /** What a tool says when the owner asks it again. Without it, nothing is new. */
   toolSays: Partial<Account> = {};
   /** The tools do not answer in time, so nothing starts on one with an older answer. */
@@ -278,11 +279,11 @@ export class Mock {
       return all.filter((l) => l.n < Number(query.get("before") ?? Infinity)).slice(-LOG_PAGE);
     };
     if (kind === "repository") return this.#repository(query.get("folder") ?? "");
-    if (kind === "inbox") return { items: this.inbox(), initiatives: 0 };
+    if (kind === "inbox") return { items: this.inbox(), initiatives: this.initiatives.filter(({ state }) => state === "asks").length };
     if (kind === "accounts") return w.accounts;
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies SkillText : w.packs;
     if (kind === "bundles") return w.bundles;
-    if (kind === "initiatives" && !id) return [];
+    if (kind === "initiatives" && !id) return this.initiatives;
     if (kind === "news") return [];
     if (kind === "projects") {
       if (!id) return w.projects;

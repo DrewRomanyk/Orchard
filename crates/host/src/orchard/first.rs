@@ -1,0 +1,115 @@
+//! What is checked before the first worker of a phase. The owner's tap on Start and a start that
+//! they approved beforehand both go through here, so a check that is added counts for both. The
+//! store checks the rest in the transaction that makes the worker.
+
+use std::collections::BTreeSet;
+
+use orchard_core::phase::Blocker;
+use orchard_store::{AccountView, Refusal as No, TaskView};
+use tokio::time::timeout;
+
+use super::{
+    Orchard, Reply, brief,
+    merges::{PATIENCE, no_answer},
+    owner::refused,
+};
+use crate::types::*;
+
+#[derive(Clone, Copy)]
+pub(super) enum StartedBy {
+    /// They look at the page, which says when the tool answered last. So a good answer from a
+    /// moment ago will do.
+    Tap,
+    /// Nobody looks. The tool has to say right now that it is as the owner approved it.
+    Itself,
+}
+
+/// What a first worker starts with, as it is under the owner's turn.
+pub(super) struct Ready {
+    pub view: TaskView,
+    pub account: AccountView,
+    pub base: String,
+    /// The results that the worker is told about.
+    pub earlier: BTreeSet<Id>,
+}
+
+impl Orchard {
+    /// What only the repositories and the tool know. This can take long, so call it before any
+    /// lock. Gives where the base branch is now, for [`Self::ready_to_start`].
+    pub(super) async fn look_before_first(
+        &self,
+        phase: &str,
+        account: &str,
+        by: StartedBy,
+    ) -> Reply<Option<String>> {
+        let (view, position) = self.phase_in_task(phase).await?;
+        // What is known already comes first, so that no tool is asked for nothing.
+        told(&view, position)?;
+        if let StartedBy::Itself = by
+            && let Some(why) = self.tools.just_said_no(account)
+        {
+            // Or a tool that is signed out would be asked again after every change here.
+            return Err(Refusal::new(Problem::Blocked, why));
+        }
+        match by {
+            StartedBy::Tap => {
+                let asked = self.ask_before_start(account);
+                let (head, asked) = tokio::join!(self.look_and_read(&view, position), asked);
+                asked.and(head)
+            }
+            StartedBy::Itself => {
+                let head = self.look_and_read(&view, position).await?;
+                self.ask_right_now(account).await?;
+                Ok(head)
+            }
+        }
+    }
+
+    /// The merges come first. If one is found that came after the page, the base branch is read
+    /// after it, and the commit on the page is an older one.
+    async fn look_and_read(&self, view: &TaskView, position: usize) -> Reply<Option<String>> {
+        self.look_before_start(view).await?;
+        if view.phases[position].base.is_some() {
+            return Ok(None);
+        }
+        let project = self.project_view(&view.summary.project).await?;
+        let (orchard, name) = (self.clone(), project.name.clone());
+        // It goes on without us if it takes long, and the next try may find it done.
+        let read = tokio::spawn(async move { orchard.read_head(&project).await });
+        let read = timeout(PATIENCE, read)
+            .await
+            .map_err(|_| no_answer(&name))?;
+        let failed = |_| Refusal::new(Problem::Failed, "Orchard could not finish this.");
+        read.map_err(failed)?.map(Some)
+    }
+
+    /// Everything again under the owner's turn, without waiting for anybody. `head` is from
+    /// [`Self::look_before_first`].
+    pub(super) async fn ready_to_start(
+        &self,
+        phase: &str,
+        account: &str,
+        head: Option<String>,
+    ) -> Reply<Ready> {
+        let (view, position) = self.phase_in_task(phase).await?;
+        let account = self.usable(account).await?;
+        let base = view.phases[position].base.clone();
+        // Only a first phase starts at the base branch.
+        let base = base.or(head.filter(|_| position == 0));
+        let base = base.ok_or_else(|| refused(No::PhaseBlocked(Blocker::PreviousPhase)))?;
+        let earlier = told(&view, position)?;
+        Ok(Ready {
+            view,
+            account,
+            base,
+            earlier,
+        })
+    }
+}
+
+/// The results that a worker of this phase is told about.
+pub(super) fn told(view: &TaskView, position: usize) -> Reply<BTreeSet<Id>> {
+    let snapshot = brief::snapshot(view)?;
+    let told = brief::told_about(view, position, &snapshot);
+    Ok(told.map(|(.., result)| result.id.clone()).collect())
+}

@@ -1,0 +1,212 @@
+import type { Page } from "@playwright/test";
+import { audit, expect, test, type Orchard } from "./orchard.ts";
+
+// Else Chrome hands them to the system, where they show up for whoever works on this computer, and where
+// every other Chrome that starts or ends takes them away. Playwright's own list of features goes with it, so
+// only these tests do this.
+test.use({
+  launchOptions: { args: ["--disable-features=SystemNotifications"] },
+  // Without Chrome, the smaller Chromium that the other tests get refuses every notification.
+  channel: ({ channel }, use) => use(channel ?? "chromium"),
+});
+// One after the other: with several of these browsers at once, notifications sometimes vanish.
+test.describe.configure({ mode: "default" });
+
+const choices = (page: Page) => page.getByRole("radiogroup", { name: "Notifications" });
+/** What the system shows of Orchard now, without the test. */
+const shown = (page: Page) => page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications())
+  .filter(({ tag }) => tag !== "test").map(({ title, body }) => `${title}: ${body}`));
+
+/** A test's pages always say that they have the focus. This one says what the owner does. */
+async function lookAway(page: Page): Promise<void> {
+  const [worker] = page.context().serviceWorkers();
+  await worker!.evaluate(() => {
+    const { clients } = globalThis as unknown as { clients: { matchAll: (options: object) => Promise<object[]> } };
+    const all = clients.matchAll.bind(clients);
+    clients.matchAll = async (options) => (await all(options)).map((one) => new Proxy(one, {
+      get: (target, name) => name === "focused" ? false : typeof target[name as never] === "function" ? (target[name as never] as () => void).bind(target) : target[name as never],
+    }));
+  });
+}
+
+/** The Lead hands a question to the owner, who then has one more thing to do. */
+function ask(orchard: Orchard): string {
+  const { mock } = orchard;
+  const id = mock.inbox().find((item) => item.kind === "question" && item.section === "waiting")!.requestId!;
+  mock.leadPassesUp(id, { leadNote: "This is yours." });
+  return mock.request(id)[0].ask;
+}
+
+/** All tasks of an initiative are done, and only the owner can say that it is complete. */
+function asksWhetherComplete({ mock }: Orchard): void {
+  mock.initiatives.push({ id: "i-1", version: 1, projectId: "prj-orchard", name: "Quiet nights", goal: "Nobody is woken.", reachedWhen: "A quiet week.", state: "asks", tasks: [], running: [] });
+  mock.changed([], ["prj-orchard"]);
+}
+
+/** What the browser does when the owner taps the notification. Only a real tap may also bring the window to the front. */
+const tap = (page: Page) => page.context().serviceWorkers()[0]!.evaluate(async () => {
+  const worker = globalThis as unknown as { registration: ServiceWorkerRegistration };
+  const [notification] = (await worker.registration.getNotifications()).filter(({ tag }) => tag !== "test");
+  dispatchEvent(new (globalThis as unknown as { NotificationEvent: new (type: string, init: object) => Event }).NotificationEvent("notificationclick", { notification }));
+});
+
+async function turnOn(page: Page, orchard: Orchard, how = "With what it is", looks = false): Promise<void> {
+  await page.context().grantPermissions(["notifications"], { origin: orchard.url });
+  await orchard.open("settings");
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+  await expect(choices(page).getByRole("radio", { name: "Off" })).toBeChecked();
+  await choices(page).getByRole("radio", { name: how }).click();
+  await expect(choices(page).getByRole("radio", { name: how })).toBeChecked();
+  if (!looks) await lookAway(page);
+}
+
+test("a new question comes as a notification that leads to it, and goes once it is answered", async ({ page, orchard }) => {
+  await turnOn(page, orchard);
+  await audit(page);
+  await page.setViewportSize({ width: 360, height: 740 });
+  await audit(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  expect(await shown(page)).toEqual([]);
+  const question = ask(orchard);
+  await expect.poll(() => shown(page)).toHaveLength(1);
+  expect((await shown(page))[0]).toMatch(/^Question · \S.*: .+\nAsked: “.+”$/s);
+  expect((await shown(page))[0]).toContain(question);
+
+  // Neither loading the page again nor a second window tells it again.
+  const other = await page.context().newPage();
+  await other.goto(`${orchard.url}#/work`);
+  await page.reload();
+  await expect(page).toHaveTitle(/^\(9\)/);
+  expect(await shown(page)).toHaveLength(1);
+
+  // An open search does not stay over the place that the tap leads to.
+  for (const one of [page, other]) {
+    await one.keyboard.press("ControlOrMeta+k");
+    await expect(one.getByRole("dialog")).toBeVisible();
+  }
+  await tap(page);
+  const opened = () => [page, other].filter((one) => /tasks\/.*question=/.test(one.url()));
+  await expect.poll(() => opened().length).toBe(1);
+  await expect(opened()[0]!.getByRole("dialog")).toHaveCount(0);
+  await expect(opened()[0]!.getByRole("heading", { name: question })).toBeVisible();
+  expect(page.context().pages()).toHaveLength(2);
+  expect(await shown(page)).toEqual([]);
+});
+
+test("a notification goes when its question is settled elsewhere, and all of them after signing out", async ({ page, orchard }) => {
+  await turnOn(page, orchard, "Only that something waits");
+  const question = ask(orchard);
+  await expect.poll(() => shown(page)).toEqual(["Orchard: Something needs you"]);
+  const [request, task] = orchard.mock.request(orchard.mock.inbox().find((item) => item.title === question)!.requestId!);
+  request.with = "lead";
+  orchard.mock.changed([task.id], [task.projectId]);
+  await expect.poll(() => shown(page)).toEqual([]);
+  request.with = "owner";
+  orchard.mock.changed([task.id], [task.projectId]);
+  await expect.poll(() => shown(page)).toHaveLength(1);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect.poll(() => shown(page)).toEqual([]);
+});
+
+test("a test comes at once and as often as the owner wants, with what to do if it does not", async ({ page, orchard }) => {
+  await turnOn(page, orchard);
+  const tests = () => page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications({ tag: "test" })).map(({ title, body, timestamp }: Notification & { timestamp?: number }) => ({ title, body, timestamp })));
+  await expect(page.getByText("A test is sent. Nothing appears? Allow your browser in the system’s notification settings.")).toBeVisible();
+  const [first] = await tests();
+  expect(first).toMatchObject({ title: "Orchard", body: "This is a test. Like this, once something needs you" });
+  await page.getByRole("button", { name: "Send a test" }).click();
+  await expect.poll(async () => (await tests())[0]!.timestamp).toBeGreaterThan(first!.timestamp!);
+  expect(await tests()).toHaveLength(1);
+  await page.reload();
+  await expect(page.getByText("Nothing appears? Allow your browser")).toBeVisible();
+  await choices(page).getByRole("radio", { name: "Off" }).click();
+  await expect(page.getByRole("button", { name: "Send a test" })).toHaveCount(0);
+});
+
+test("nothing comes while the owner looks at Orchard", async ({ page, orchard }) => {
+  await turnOn(page, orchard, "With what it is", true);
+  ask(orchard);
+  await expect(page).toHaveTitle(/^\(9\)/);
+  // Something else has to come after it, or this would only show that it is not there yet.
+  await lookAway(page);
+  asksWhetherComplete(orchard);
+  await expect.poll(() => shown(page)).toEqual(["Initiative · Orchard: Is it complete? Quiet nights"]);
+  await expect(page).toHaveTitle(/^\(10\)/);
+});
+
+test("of two windows only one tells", async ({ page, orchard }) => {
+  await page.context().addInitScript(() => {
+    const { prototype } = ServiceWorkerRegistration;
+    const show = prototype.showNotification;
+    prototype.showNotification = function (...said) {
+      document.documentElement.dataset.told = `${Number(document.documentElement.dataset.told ?? 0) + 1}`;
+      return show.apply(this, said);
+    };
+  });
+  await turnOn(page, orchard); // Shows a test.
+  const other = await page.context().newPage();
+  await other.goto(`${orchard.url}#/work`);
+  await expect(other).toHaveTitle(/^\(8\)/);
+  const told = async () => (await Promise.all([page, other].map((one) => one.evaluate(() => Number(document.documentElement.dataset.told ?? 0))))).reduce((a, b) => a + b);
+  expect(await told()).toBe(1);
+  ask(orchard);
+  await expect.poll(() => shown(page)).toHaveLength(1);
+  for (const one of [page, other]) await expect(one).toHaveTitle(/^\(9\)/);
+  // If the other window told the question too, that is counted by now.
+  asksWhetherComplete(orchard);
+  await expect.poll(() => shown(page)).toHaveLength(2);
+  for (const one of [page, other]) await expect(one).toHaveTitle(/^\(10\)/);
+  expect(await told()).toBe(3);
+});
+
+test("a session that ends by itself says so, and that goes after the next sign-in", async ({ page, orchard }) => {
+  await turnOn(page, orchard);
+  ask(orchard);
+  await expect.poll(() => shown(page)).toHaveLength(1);
+  orchard.mock.endSessions();
+  await expect.poll(() => shown(page)).toEqual(["Orchard: Sign in again to hear what needs you"]);
+  await page.getByLabel("One-time code").fill(orchard.mock.code);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveTitle(/^\(9\)/);
+  await expect.poll(() => shown(page)).toEqual([]);
+});
+
+test("what an old session left on show goes, even if no page was there when it ended", async ({ page, orchard }) => {
+  await turnOn(page, orchard);
+  ask(orchard);
+  await expect.poll(() => shown(page)).toHaveLength(1);
+  await page.goto("about:blank");
+  orchard.mock.endSessions();
+  await page.goto(orchard.url);
+  await expect(page).toHaveTitle("Sign in · Orchard");
+  await expect.poll(() => shown(page)).toEqual([]);
+});
+
+test("a tap while Orchard is away opens its place once Orchard is back", async ({ page, orchard }) => {
+  await turnOn(page, orchard);
+  const question = ask(orchard);
+  await expect.poll(() => shown(page)).toHaveLength(1);
+  orchard.mock.up = false;
+  orchard.mock.dropStreams();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Orchard is not answering" })).toBeVisible();
+  await tap(page);
+  await expect(page).toHaveURL(/tasks\/.*question=/);
+  orchard.mock.up = true;
+  await expect(page.getByRole("heading", { name: question })).toBeVisible({ timeout: 10_000 });
+});
+
+test("without a choice nothing comes, and a browser that refuses is explained", async ({ page, orchard }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(Notification, "permission", { get: () => "denied" });
+    Notification.requestPermission = async () => "denied";
+  });
+  await orchard.open("settings");
+  await expect(page.getByText("This browser refuses them.")).toBeVisible();
+  await choices(page).getByRole("radio", { name: "With what it is" }).click();
+  await expect(choices(page).getByRole("radio", { name: "Off" })).toBeChecked();
+  await audit(page);
+  ask(orchard);
+  await expect(page).toHaveTitle(/^\(9\)/);
+  expect(await shown(page)).toEqual([]);
+});

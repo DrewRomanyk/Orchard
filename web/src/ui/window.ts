@@ -1,4 +1,5 @@
 import { plain } from "../text/inert.ts";
+import { go } from "./route.ts";
 
 // What the browser shows of Orchard outside the page: the title, the icon of the installed app with a
 // number on it, and what stands there while the Host is away.
@@ -28,7 +29,15 @@ export function countOnWindow(next: number | undefined): void {
   void navigator.setAppBadge?.(count).catch(() => undefined);
 }
 
-/** Lets public/sw.js stand in for the Host while it is away. Without it the browser says so in its own words. */
+/**
+ * Lets public/sw.js stand in for the Host while it is away. Without it the browser says so in its own words.
+ * It also sends the place of a notification that the owner tapped.
+ */
 export function openWindow(): void {
-  void navigator.serviceWorker?.register("/sw.js").catch(() => undefined);
+  const { serviceWorker } = navigator;
+  if (!serviceWorker) return;
+  void serviceWorker.register("/sw.js").catch(() => undefined);
+  serviceWorker.addEventListener("message", ({ data }) => {
+    if (typeof data === "string" && data.startsWith("#/") && data !== location.hash) go(data);
+  });
 }

@@ -11,6 +11,7 @@ use sqlx::{Executor, Result, Sqlite, SqliteConnection};
 use crate::{
     Store,
     actions::has_unknown_outcome,
+    beforehand::started_on,
     checks::expect_checks,
     commands::{Refusal, Tap, Tapped, Touches},
     comments::take_chosen,
@@ -22,7 +23,7 @@ use crate::{
 };
 
 /// One worker of one phase. Take it from the worker's session, never from its messages.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Worker {
     pub space: String,
     pub phase: String,
@@ -137,7 +138,8 @@ impl Store {
     /// get, as shown. See [`crate::PhaseView::waiting`]. Only the Host knows the workflow, so it
     /// makes sure that none is missing. Here every one of them must still stand.
     ///
-    /// Only this, [`Store::resume`], [`Store::replace`] and the project's Lead make a worker.
+    /// Only this, [`Store::start_approved`], [`Store::resume`], [`Store::replace`] and the project's
+    /// Lead make a worker.
     pub async fn start(
         &self,
         tap: Tap<'_>,
@@ -160,36 +162,18 @@ impl Store {
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Phase(phase)).await? {
             return Ok(earlier.into());
         }
-        let facts = match startable(&mut tx, tap.space, phase, &order).await? {
-            Ok(facts) => facts,
+        let by = Trigger::OwnerRequest;
+        let first = first_worker(&mut tx, tap.space, phase, base, &order, by).await?;
+        let (handed, project) = match first {
+            Ok(first) => first,
             Err(refusal) => return Ok(refusal.into()),
         };
-        let expected = facts.base.as_deref().unwrap_or(base);
         let seen = sees_waiting(&mut tx, tap.space, phase, &waiting).await?
             && still_stand(&mut tx, tap.space, phase, &earlier).await?;
-        if facts.status != Status::Ready || expected != base || !seen {
+        if !seen {
             return Ok(Refusal::Outdated.into());
         }
-        let by_owner = Trigger::OwnerRequest;
-        let policy = dispatch(&mut tx, tap.space, order.account, order.policy, by_owner).await?;
-        let Some(policy) = policy else {
-            return Ok(Refusal::Missing.into());
-        };
-        if policy != Disposition::EligibleForDispatch {
-            return Ok(Refusal::Handoff(Blocked::Denied).into());
-        }
-        let handed = Handed {
-            worker: Worker {
-                space: tap.space.into(),
-                phase: phase.into(),
-                generation: 1,
-            },
-            after: 0,
-            files: base.into(),
-        };
-        insert_worker(&mut tx, &handed, &order, false).await?;
-        tap.record(&mut tx, &what, phase, Some(&facts.project))
-            .await?;
+        tap.record(&mut tx, &what, phase, Some(&project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(handed))
     }
@@ -583,6 +567,42 @@ async fn still_stand(
     Ok(true)
 }
 
+/// Make a phase's first worker, and name its project. The caller commits, or gives it up.
+pub(crate) async fn first_worker(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+    base: &str,
+    order: &Order<'_>,
+    trigger: Trigger,
+) -> Result<std::result::Result<(Handed, String), Refusal>> {
+    let facts = match startable(tx, space, phase, order).await? {
+        Ok(facts) => facts,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let expected = facts.base.as_deref().unwrap_or(base);
+    if facts.status != Status::Ready || expected != base {
+        return Ok(Err(Refusal::Outdated));
+    }
+    match dispatch(tx, space, order.account, order.policy, trigger).await? {
+        None => return Ok(Err(Refusal::Missing)),
+        Some(Disposition::EligibleForDispatch) => {}
+        Some(_) => return Ok(Err(Refusal::Handoff(Blocked::Denied))),
+    }
+    let handed = Handed {
+        worker: Worker {
+            space: space.into(),
+            phase: phase.into(),
+            generation: 1,
+        },
+        after: 0,
+        files: base.into(),
+    };
+    let automatic = trigger != Trigger::OwnerRequest;
+    insert_worker(tx, &handed, order, automatic).await?;
+    Ok(Ok((handed, facts.project)))
+}
+
 /// The phase an order is for, if it is still what was on screen and work may go on there.
 async fn startable(
     tx: &mut SqliteConnection,
@@ -733,9 +753,9 @@ pub(crate) async fn insert_worker(
     .bind(order.account)
     .bind(order.publication)
     .bind(&handed.files)
-    .execute(tx)
+    .execute(&mut *tx)
     .await?;
-    Ok(())
+    started_on(tx, space, phase, order.account).await
 }
 
 /// What the Host knows about a fenced worker. `None` if it is active, replaced or unknown.

@@ -108,13 +108,52 @@ fn signal_all(signal: Option<Signal>, down: bool) -> usize {
         let Some(pid) = Pid::from_raw(id).filter(|pid| *pid != own) else {
             return false;
         };
-        // Anyone may signal a process that has ended and was not collected yet. It is in no group
-        // any more. Asked first, because the signal can end it at once.
-        getpgid(Some(pid)).is_ok()
-            && match signal {
-                Some(signal) => kill_process(pid, signal).is_ok(),
-                None => test_kill_process(pid).is_ok(),
-            }
+        match signal {
+            Some(signal) => is_there(pid) && kill_process(pid, signal).is_ok(),
+            None => stays_in_reach(pid, || test_kill_process(pid).is_ok()),
+        }
     };
     (2..=LAST_ID).filter(reach).count()
+}
+
+/// Anyone may signal a process that has ended and was not collected yet. It is in no group any
+/// more. Asked before a signal, because the signal can end it at once.
+fn is_there(pid: Pid) -> bool {
+    getpgid(Some(pid)).is_ok()
+}
+
+/// Asked again after the test, because a process of somebody else can end between the two. Then
+/// the system allows the signal, and it would look like one in this sandbox.
+fn stays_in_reach(pid: Pid, allowed: impl FnOnce() -> bool) -> bool {
+    is_there(pid) && allowed() && is_there(pid)
+}
+
+#[cfg(test)]
+mod tests {
+    use rustix::process::{WaitId, WaitIdOptions, waitid};
+
+    use super::*;
+
+    #[test]
+    fn a_process_that_ends_while_it_is_asked_about_is_not_in_reach() {
+        let start = || spawning(Command::new("/bin/sleep").arg("60")).unwrap();
+        let (mut stays, mut ends) = (start(), start());
+        let pid = Pid::from_child(&stays);
+        assert!(stays_in_reach(pid, || test_kill_process(pid).is_ok()));
+        let pid = Pid::from_child(&ends);
+        let mut allowed = false;
+        let reached = stays_in_reach(pid, || {
+            kill_process(pid, Signal::KILL).unwrap();
+            // Over, but not collected.
+            let over = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+            waitid(WaitId::Pid(pid), over).unwrap();
+            allowed = test_kill_process(pid).is_ok();
+            allowed
+        });
+        ends.wait().unwrap();
+        stays.kill().unwrap();
+        stays.wait().unwrap();
+        assert!(allowed, "The system allows it by then");
+        assert!(!reached);
+    }
 }
