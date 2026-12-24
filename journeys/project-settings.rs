@@ -331,8 +331,9 @@ fn the_owner_gets_the_command_that_prepares_the_downloads() {
         "pwd; printf '%s\\n' \"$BUN_INSTALL_CACHE_DIR\" \"$*\"",
     );
     let prepare = || {
+        // Some people forbid their shell to replace a file with `>`.
         std::process::Command::new("sh")
-            .args(["-c", text(&one["command"])])
+            .args(["-Cc", text(&one["command"])])
             .env(
                 "PATH",
                 format!("{}:/usr/bin:/bin", settings.place.scripts().display()),

@@ -213,7 +213,7 @@ fn preparing(
     // In brackets, so the terminal stays where it is.
     let command = match tool.is_lock() {
         true => format!(
-            "(cd {at} && mkdir -p {} && {prepare} && git hash-object {} > {})",
+            "(cd {at} && mkdir -p {} && {prepare} && git hash-object {} >| {})",
             word(&notes.join(folder)),
             word(Path::new(name)),
             word(&notes.join(&file))
@@ -252,7 +252,7 @@ mod tests {
             format!(
                 "(cd /code/bells/apps/web && mkdir -p '{own}/orchard/apps/web' && \
                  XDG_CACHE_HOME='{own}' pnpm fetch --store-dir '{own}'/pnpm-store && \
-                 git hash-object pnpm-lock.yaml > '{own}/orchard/apps/web/pnpm-lock.yaml')"
+                 git hash-object pnpm-lock.yaml >| '{own}/orchard/apps/web/pnpm-lock.yaml')"
             )
         );
         assert!(pnpm.check[2].starts_with("cd apps/web && "), "{pnpm:?}");
