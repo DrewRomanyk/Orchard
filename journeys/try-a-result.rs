@@ -6,7 +6,8 @@ mod program;
 #[cfg(target_os = "macos")]
 mod on_a_mac {
     use std::{
-        fs,
+        env,
+        fs::{self, File},
         io::{Read, Write},
         net::{TcpListener, TcpStream},
         path::Path,
@@ -46,6 +47,9 @@ finish
         orchard: Orchard,
         task: Value,
         how: Value,
+        /// Several Orchards of tests would choose the same port now and then, and each is a stranger
+        /// for the others. The owner has one.
+        turn: File,
     }
 
     impl Shown {
@@ -77,11 +81,13 @@ finish
             orchard.start_phase(&id, BUILD);
             orchard.until_status(&id, BUILD, "result");
             let task = orchard.task(&id);
+            let turn = File::create(env::temp_dir().join("orchard-tries-a-result.lock"));
             Self {
                 place,
                 orchard,
                 task,
                 how,
+                turn: turn.unwrap(),
             }
         }
 
@@ -99,6 +105,7 @@ finish
         }
 
         fn tap(&self) -> Value {
+            self.turn.lock().unwrap();
             let (path, body) = self.start();
             self.orchard.tap(&path, &body)[0].clone()
         }
@@ -195,6 +202,7 @@ finish
         }
         assert_eq!(orchard.get("/api/previews"), json!([]), "nothing started");
 
+        shown.turn.lock().unwrap();
         let first = orchard.tap(&path, &body)[0].clone();
         assert_eq!(first["state"], "starting");
         assert_eq!(first["title"], "Quiet hours");
@@ -285,7 +293,7 @@ finish
         let (path, body) = shown.start();
         assert_eq!(orchard.refused(&path, &body).0, 409);
         orchard.until(id, BUILD, |phase| {
-            phase["status"] == "continue" && phase["run"].get("closing").is_none()
+            phase["status"] == "continue" && phase.get("handoffBlocked").is_none()
         });
         orchard.resume(id, BUILD);
         orchard.until_status(id, BUILD, "asks");
