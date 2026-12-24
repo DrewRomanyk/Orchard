@@ -1856,10 +1856,11 @@ async fn nothing_starts_by_itself_through_a_plugin() -> Result<()> {
     )
     .execute(&desk.raw)
     .await?;
-    let no = Refusal::Handoff(Blocked::AskOwner);
     let phase = desk.phases(&task).await?.remove(0).0;
     let start = store.start_approved("home", &phase, "base", order(), Some("drew"));
+    let no = Refusal::Handoff(Blocked::Denied);
     assert_eq!(start.await?.unwrap_err(), no);
+    let no = Refusal::Handoff(Blocked::AskOwner);
     assert_eq!(desk.by_itself(&task, &[0]).await?, Tapped::Refused(no));
     done(desk.start(&task, 0).await?);
     Ok(())

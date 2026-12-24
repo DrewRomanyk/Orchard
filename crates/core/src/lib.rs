@@ -246,11 +246,14 @@ mod tests {
     fn each_run_through_a_plugin_needs_its_own_tap() {
         let on = |trigger| allowed(ExecutionRoute::Plugin).evaluate(trigger);
         assert_eq!(on(Trigger::OwnerRequest), Disposition::EligibleForDispatch);
+        // A Lead that wakes, a restart after a failure, and all the rest. A Lead starts no worker.
         for by in [
-            Trigger::ApprovedStart,
-            Trigger::Replacement,
-            Trigger::ChosenComment,
             Trigger::LeadQuestion,
+            Trigger::Replacement,
+            Trigger::ApprovedStart,
+            Trigger::ChosenComment,
+            Trigger::ExternalMessage,
+            Trigger::FollowUp,
         ] {
             assert_eq!(on(by), Disposition::Inbox, "{by:?}");
         }
