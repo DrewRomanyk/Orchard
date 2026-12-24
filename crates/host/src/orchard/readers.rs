@@ -47,6 +47,8 @@ impl Orchard {
         for view in &views {
             // Not always: at a start the file could not be written, or somebody changed it since.
             if let Ok(file) = RunFile::read(&self.reader_file(&view.id))
+                && let Some(outside) = self.outside.get()
+                && file == RunFile::new(outside.port, file.token.clone(), &outside.key)
                 && self.store.reader(SPACE, &hash(&file.token)).await?.as_ref() == Some(&view.id)
             {
                 can_read.insert(view.id.clone());

@@ -357,10 +357,19 @@ async fn each_side_answers_only_at_its_own_name() {
     let signed = host.signed(&host.sign_in().await);
     let port = host.port;
     let own = format!("orchard.localhost:{port}");
-    let bearer = |name: &str| {
-        let token = format!("Bearer {WORKER}");
+    let with_token = |token: &str, name: &str| {
+        let token = format!("Bearer {token}");
         vec![("Host", name.to_string()), ("Authorization", token)]
     };
+    let bearer = |name: &str| with_token(WORKER, name);
+    let reader = |name: &str| {
+        with(
+            &with_token(READER, name),
+            "Content-Type",
+            "application/json",
+        )
+    };
+    let needs = "/reader/tools/what_needs_me";
     let ours = [
         format!("localhost:{port}"),
         format!("127.0.0.1:{port}"),
@@ -396,9 +405,13 @@ async fn each_side_answers_only_at_its_own_name() {
         if *name != host.address() {
             let answer = host.ask("GET", "/worker/tools", &bearer(name), "").await;
             assert!([400, 403].contains(&answer.status), "{name}");
+            let answer = host.ask("POST", needs, &reader(name), "{}").await;
+            assert!([400, 403].contains(&answer.status), "{name}");
         }
     }
     let at_own = host.ask("GET", "/worker/tools", &bearer(&own), "").await;
+    assert_eq!(at_own.status, 403);
+    let at_own = host.ask("POST", needs, &reader(&own), "{}").await;
     assert_eq!(at_own.status, 403);
     let mut twice = signed.clone();
     twice.push(("Host", "evil.example".into()));
@@ -410,6 +423,10 @@ async fn each_side_answers_only_at_its_own_name() {
     let worker = bearer(&host.address());
     let tools = host.ask("GET", "/worker/tools", &worker, "").await;
     assert_eq!(tools.status, 200);
+    let read = host
+        .ask("POST", needs, &reader(&host.address()), "{}")
+        .await;
+    assert_eq!(read.status, 200, "{}", read.body);
     assert_eq!(host.ask("GET", "/api/inbox", &signed, "").await.status, 200);
 }
 
