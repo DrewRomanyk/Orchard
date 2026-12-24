@@ -5,7 +5,9 @@ mod common;
 use std::{fs, os::unix::fs::PermissionsExt, os::unix::fs::symlink, path::Path, process::Command};
 
 use common::{Desk, branch, fingerprint, git, phase};
-use orchard_runner::{Chosen, Commit, Error, Name, Project, Reason, Repository, park, remove};
+use orchard_runner::{
+    Chosen, Commit, Error, Name, Project, Reason, Repository, author, park, remove,
+};
 
 fn refused<T: std::fmt::Debug>(result: Result<T, Error>) -> String {
     match result {
@@ -1755,4 +1757,50 @@ fn what_a_crash_left_in_the_copy_goes_at_the_next_start() {
     assert!(theirs.exists() && !dead.exists());
     other.kill().unwrap();
     other.wait().unwrap();
+}
+
+#[test]
+fn work_is_there_also_after_a_squash() {
+    let desk = Desk::new();
+    let project = &desk.project;
+    desk.write("b.txt", "mine\n");
+    let work = desk.save();
+    let there = |files: &[(&str, &str)]| {
+        for (name, text) in files {
+            fs::write(desk.owner.join(name), text).unwrap();
+        }
+        git(&desk.owner, &["add", "-A"]);
+        git(&desk.owner, &["commit", "-qm", "On GitHub"]);
+        project.fetch_base(&desk.owner, "main").unwrap()
+    };
+    let other = there(&[("c.txt", "theirs\n")]);
+    assert!(!project.has_the_work(&other, &work).unwrap());
+    let half = there(&[("b.txt", "other\n")]);
+    assert!(!project.has_the_work(&half, &work).unwrap());
+    let squashed = there(&[("b.txt", "mine\n")]);
+    assert!(project.has_the_work(&squashed, &work).unwrap());
+}
+
+#[test]
+fn an_author_is_only_who_the_owner_says() {
+    let desk = Desk::new();
+    let own = desk.owner.join(".git");
+    let home = desk.root().join("home");
+    fs::create_dir(&home).unwrap();
+    let env = [("HOME".to_owned(), home.display().to_string())];
+    assert!(refused(author(&own, &env)).contains("Set user.name"));
+    fs::write(home.join(".gitconfig"), "[user\n").unwrap();
+    let broken = refused(author(&own, &env));
+    assert!(broken.contains("bad config"), "{broken}");
+    let work = home.join("work");
+    fs::write(&work, "[user]\nemail = kim@work.example\n").unwrap();
+    let real = own.canonicalize().unwrap();
+    let settings = format!(
+        "[user]\nname = Kim\nemail = kim@example.com\n[includeIf \"gitdir:{}\"]\npath = {}\n",
+        real.display(),
+        work.display()
+    );
+    fs::write(home.join(".gitconfig"), settings).unwrap();
+    // Many people have another address for the folders of their work.
+    assert_eq!(author(&own, &env).unwrap(), "Kim <kim@work.example>");
 }

@@ -30,8 +30,8 @@ pub use adapter::{
 pub use attempt::Attempt;
 pub use error::{Error, Result};
 pub use git::{
-    Aside, Branch, Changes, Chosen, Commit, FileChange, Kept, LeftOut, Name, Newer, Project,
-    Reason, Repository, SignIn, Upstream, Written, park, remove,
+    Aside, Branch, Changes, Chosen, Commit, FileChange, Kept, LeftOut, Name, Newer, Place, Project,
+    Reason, Repository, SignIn, Upstream, Written, author, park, remove,
 };
 pub use group::{Recorded, Seen, State, Stopped, stop_recorded};
 pub use guard::stop_guarded;

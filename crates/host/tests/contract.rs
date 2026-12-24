@@ -229,6 +229,11 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         vec![json(&file(None)), json(&file(Some(s("+x"))))],
     );
     add("Changes", vec![json(&changes())]);
+    let fine = PullRequest {
+        title_problem: None,
+        ..pull_request()
+    };
+    add("PullRequest", vec![json(&pull_request()), json(&fine)]);
     add(
         "Refusal",
         all(Problem::ALL, |error| json(&Refusal::new(error, "No."))),
@@ -301,6 +306,7 @@ const PARTS: &[&str] = &[
     "Decided",
     "HelpOption",
     "LeadShown",
+    "NotPassed",
     "Original",
     "PhaseLine",
     "RevisionLine",

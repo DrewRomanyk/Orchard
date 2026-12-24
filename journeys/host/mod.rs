@@ -193,6 +193,7 @@ impl OwnerDesk for Desk {
         read initiative(initiative: &str) -> Initiative = samples::initiative();
         read design_revision(task: &str, revision: i64) -> DesignRevision = samples::revision();
         read changes(phase: &str, of: &str) -> Changes = samples::changes();
+        read pull_request(task: &str) -> PullRequest = samples::pull_request();
         read lead_notes(project: &str) -> Changes = samples::changes();
         read trials(project: &str) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
@@ -414,6 +415,21 @@ impl WorkerDesk for Desk {
             })
         })
         .await
+    }
+
+    async fn read_plan(&self, _: &Worker) -> Reply<ProjectPlan> {
+        Ok(ProjectPlan {
+            tasks: vec![],
+            tasks_left_out: 0,
+            finished: vec![],
+            finished_left_out: 0,
+            initiatives: vec![],
+            workflows: vec![],
+            accounts: vec![OfferedAccount {
+                id: "stand-in".into(),
+                name: "Stand-in".into(),
+            }],
+        })
     }
 
     async fn answer_question(

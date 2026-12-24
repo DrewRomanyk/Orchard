@@ -982,6 +982,43 @@ sent! {
         patch: String,
     }
 
+    /// All that a pull request for a finished task would send, before anything is sent. If
+    /// something speaks against it, the answer is a refusal that says what.
+    struct PullRequest {
+        /// The accepted result that it is about.
+        result_id: Id,
+        host: String,
+        repository: String,
+        /// Everybody can read it.
+        public: bool,
+        /// The branch it is for, and the newest commit there.
+        base: String,
+        base_commit: String,
+        branch: String,
+        /// The one commit starts from this one and has exactly the accepted files.
+        parent: String,
+        /// Name and address, as the owner's own git says. The commit names them as its author and
+        /// as its committer.
+        author: String,
+        /// The last line of the commit. The rest is the title.
+        credit: String,
+        changes: Changes,
+        /// The changed files that GitHub itself can run. Sending may also start programs that the
+        /// task does not change, with the repository's secrets and before anybody merges.
+        programs: Vec<String>,
+        /// Checks that had not passed when it was accepted.
+        not_passed: Vec<NotPassed>,
+        /// What the owner can change before it is sent. In the text Orchard broke words apart that
+        /// would do something on GitHub.
+        title: String,
+        text: String,
+        ;
+        /// Why this title cannot be sent as it is.
+        title_problem: String,
+    }
+
+    struct NotPassed { name: String, state: CheckState, }
+
     /// Any refusal. Nothing changed. Show `message`, then load the state again.
     struct Refusal { error: Problem, message: String, }
 

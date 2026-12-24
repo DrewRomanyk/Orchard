@@ -63,6 +63,8 @@ desk! {
         phase_log(phase: &str, part: LogPart) -> Vec<LogLine>;
         /// `of` is one exact commit or one ref of unfinished edits.
         changes(phase: &str, of: &str) -> Changes;
+        /// What would be sent. This asks the project's place, and changes nothing there.
+        pull_request(task: &str) -> PullRequest;
         lead_log(project: &str, part: LogPart) -> Vec<LogLine>;
         lead_notes(project: &str) -> Changes;
         lead_talk(project: &str, part: LogPart) -> Vec<LeadMessage>;
@@ -176,6 +178,7 @@ desk! {
         /// Saves, proposes the result and ends the run in the same step.
         finish_phase(worker: &Worker, call: &str, finish: FinishPhase) -> Proposed;
 
+        read_plan(worker: &Worker) -> ProjectPlan;
         answer_question(worker: &Worker, call: &str, answer: AnswerQuestion) -> Settled;
         pass_up(worker: &Worker, call: &str, pass: PassUp) -> Settled;
         reply_to_owner(worker: &Worker, call: &str, reply: ReplyToOwner) -> Replied;
@@ -337,6 +340,63 @@ told! {
         /// The approval the question is about.
         design: ApprovedDesign,
     }
+
+    /// What there is in a Lead's project, and what a new task there could use.
+    struct ProjectPlan {
+        /// Those that are not finished, newest change first.
+        tasks: Vec<PlannedTask>,
+        #[serde(skip_serializing_if = "is_zero")]
+        tasks_left_out: i64,
+        /// Those that are done or dropped, newest change first.
+        finished: Vec<FinishedTask>,
+        #[serde(skip_serializing_if = "is_zero")]
+        finished_left_out: i64,
+        /// Those that can still get tasks.
+        initiatives: Vec<PlannedInitiative>,
+        workflows: Vec<OfferedWorkflow>,
+        accounts: Vec<OfferedAccount>,
+    }
+
+    struct PlannedTask {
+        id: Id,
+        title: String,
+        workflow: String,
+        stage: TaskStage,
+        phases: Vec<PlannedPhase>,
+        /// Only what is not reached.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        waits: Vec<WaitLine>,
+        /// Another task can wait until it is on, and only if there is one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        flag: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        initiative: Option<Id>,
+    }
+
+    struct PlannedPhase { name: String, status: PhaseStatus, }
+
+    struct FinishedTask { id: Id, title: String, stage: TaskStage, }
+
+    struct PlannedInitiative {
+        id: Id,
+        name: String,
+        goal: String,
+        reached_when: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        wanted_by: Option<String>,
+    }
+
+    struct OfferedWorkflow {
+        id: Id,
+        name: String,
+        description: String,
+        phases: Vec<OfferedPhase>,
+    }
+
+    struct OfferedPhase { name: String, purpose: String, }
+
+    /// One on which a phase may start by itself once the owner approved that.
+    struct OfferedAccount { id: Id, name: String, }
 
     #[derive(Deserialize)]
     struct Saved {
