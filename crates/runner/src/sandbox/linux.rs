@@ -8,7 +8,10 @@ use std::{
     fs,
     os::{
         fd::AsRawFd,
-        unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+        unix::{
+            fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+            process::CommandExt,
+        },
     },
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -95,6 +98,10 @@ pub(super) struct How {
 
 /// Builds an empty room with each bubblewrap and starts a program in it, because no setting and no
 /// file says whether that works.
+///
+/// It ends by itself, also if Orchard dies meanwhile. So it is not told to die with Orchard: the
+/// inner half of bubblewrap waits for a sign from the outer one, and would wait for ever if that
+/// one died right before it. In a group of its own, because Ctrl-C would do the same.
 pub(super) fn try_out(private: &Path) -> Result<Sandbox> {
     let written = Written::to(private)?;
     let path = env::var_os("PATH").unwrap_or_default();
@@ -109,12 +116,13 @@ pub(super) fn try_out(private: &Path) -> Result<Sandbox> {
             command
                 .args(["-c", OPEN_FILTER, "sh"])
                 .args([&written.filter, bwrap])
-                .args(flags())
+                .args(FLAGS)
                 .args(system(way, &written.hosts))
                 .args(ending(way))
                 .args(["--", "/usr/bin/true"])
                 .env_clear()
                 .current_dir("/")
+                .process_group(0)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped());
@@ -246,7 +254,8 @@ pub(super) fn command(
     };
     let mut all: Vec<PathBuf> = ["-c", script, "sh"].map(Into::into).into();
     all.extend([written.filter.clone(), bwrap.clone()]);
-    all.extend(flags().map(Into::into));
+    all.extend(FLAGS.map(Into::into));
+    all.push("--die-with-parent".into());
     if leashed {
         all.push("--as-pid-1".into());
     }
@@ -267,11 +276,16 @@ pub(super) fn command(
     Ok((SHELL.into(), all))
 }
 
-fn flags() -> impl Iterator<Item = &'static str> {
-    // The first is also part of the second, but there it is skipped where it does not work.
-    "--unshare-user --unshare-all --cap-drop ALL --die-with-parent --new-session --seccomp 9"
-        .split(' ')
-}
+/// The first is also part of the second, but there it is skipped where it does not work.
+const FLAGS: [&str; 7] = [
+    "--unshare-user",
+    "--unshare-all",
+    "--cap-drop",
+    "ALL",
+    "--new-session",
+    "--seccomp",
+    "9",
+];
 
 /// What is the same for every check.
 fn system(way: Way, hosts: &Path) -> Vec<PathBuf> {
