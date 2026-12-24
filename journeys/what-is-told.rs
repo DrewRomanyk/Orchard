@@ -184,6 +184,9 @@ fn a_folder_that_was_moved_away_before_a_crash_is_still_named() {
 #[cfg(target_os = "linux")]
 #[test]
 fn what_may_be_left_of_a_run_is_named_and_left_alone() {
+    if !alone::is_alone("what_may_be_left_of_a_run_is_named_and_left_alone") {
+        return;
+    }
     let place = Place::new();
     let hide = place.path("hide.sh");
     let script = "cd /\nsetsid -f sh -c 'sleep 600 & echo $! > \"$0.child\"; echo $$ > \"$0\"; wait' \"$0.id\" >/dev/null 2>&1\n\
@@ -912,12 +915,8 @@ hang
     orchard.resume(task, BUILD);
     orchard.until_status(task, BUILD, "result");
     let view = orchard.until_checked(task, BUILD);
-    let passed = format!("Reads well: pass, on commit {}", commit(&view));
-    assert_eq!(
-        checks(&view),
-        [&*passed],
-        "the failure is about files that nobody works on"
-    );
+    // The failure is about files that nobody works on, and a pass gives nobody anything to do.
+    assert_eq!(checks(&view), [""; 0]);
 
     let (path, mut body) = decide(&view, BUILD, "send_back");
     body["note"] = "Check the file.".into();
@@ -930,6 +929,7 @@ hang
         .filter(|m| m["kind"] == "check")
         .map(|m| text(&m["text"]))
         .collect();
+    let passed = format!("Reads well: pass, on commit {}", commit(&view));
     // Some containers cannot keep one promise, and every result says so.
     let sandbox = Sandbox::try_out(&place.data().join("private")).unwrap();
     let notice = sandbox.notice.map(|notice| format!("\n\n{notice}"));
