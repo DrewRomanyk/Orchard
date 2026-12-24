@@ -2,6 +2,7 @@ use std::{
     env,
     fs::{self, File},
     io::Read,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Stdio,
     thread,
@@ -53,7 +54,10 @@ pub struct Toolbox {
 impl Toolbox {
     /// What this computer has on this `PATH`. Asks Apple's tools where they really are.
     pub fn new(path: &str, home: &Path) -> Self {
-        let (readable, files) = installed(home).into_iter().partition(|path| path.is_dir());
+        let (readable, mut files): (Vec<_>, Vec<_>) =
+            installed(home).into_iter().partition(|path| path.is_dir());
+        let mise = mise_itself(path, home);
+        files.extend(mise.clone());
         let mut toolbox = Self {
             path: path.into(),
             // OpenSSL, and so Node, ends at once if its settings are there and closed to it.
@@ -71,6 +75,9 @@ impl Toolbox {
             if let Some(place) = moved(name, usual, home) {
                 toolbox.env.push((name.into(), place));
             }
+        }
+        if mise.is_some() {
+            toolbox.path = links_last(&toolbox.path, home);
         }
         toolbox.path = open_first(&toolbox.path, &toolbox.readable);
         toolbox
@@ -95,15 +102,34 @@ impl Toolbox {
             }
         }
         folders.dedup();
-        folders.extend(env::split_paths(&self.path));
-        if let Some(path) = env::join_paths(folders)
-            .ok()
-            .and_then(|p| p.into_string().ok())
-        {
-            toolbox.path = path;
-        }
+        toolbox.path = first(folders, &self.path);
         toolbox
     }
+}
+
+/// These folders and then the path.
+fn first(mut folders: Vec<PathBuf>, path: &str) -> String {
+    folders.extend(env::split_paths(path).filter(|folder| folder.is_absolute()));
+    let joined = env::join_paths(folders).ok();
+    joined
+        .and_then(|path| path.into_string().ok())
+        .unwrap_or_else(|| path.into())
+}
+
+/// The mise that this path leads to, without links.
+fn mise_on(path: &str) -> Option<PathBuf> {
+    let mut folders = env::split_paths(path).filter(|folder| folder.is_absolute());
+    let runs = |file: &PathBuf| {
+        fs::metadata(file).is_ok_and(|f| f.is_file() && f.permissions().mode() & 0o111 != 0)
+    };
+    folders.find_map(|folder| fs::canonicalize(folder.join("mise")).ok().filter(runs))
+}
+
+/// mise's own program, if it is where its installer for Linux puts it. All its links lead there.
+/// Only that file, because anything can lie beside it.
+fn mise_itself(path: &str, home: &Path) -> Option<PathBuf> {
+    let usual = fs::canonicalize(home.join(".local/bin/mise")).ok()?;
+    (mise_on(path)? == usual).then_some(usual)
 }
 
 /// The variables that let mise use the settings in this folder without asking, if the project has
@@ -150,6 +176,11 @@ fn moved(name: &str, usual: &str, home: &Path) -> Option<String> {
     moved.then(|| real.into_os_string().into_string().ok())?
 }
 
+/// Where mise keeps each version of each tool.
+const INSTALLS: &str = ".local/share/mise/installs";
+/// One link to mise for each program of any of them.
+const SHIMS: &str = ".local/share/mise/shims";
+
 /// Where Rust, Node, Python and Homebrew's tools and their downloads usually are, as far as they
 /// exist here. Leaves out what lies beside them and can hold logins or data, such as
 /// `~/.cargo/credentials.toml`, uv's `credentials`, mise's `tracked-configs` with the paths of
@@ -160,8 +191,8 @@ fn installed(home: &Path) -> Vec<PathBuf> {
         ".cargo/registry",
         ".cargo/git",
         ".rustup",
-        ".local/share/mise/installs",
-        ".local/share/mise/shims",
+        INSTALLS,
+        SHIMS,
         ".local/share/uv/python",
         ".local/share/uv/tools",
         ".npm/_cacache",
@@ -278,6 +309,17 @@ fn project_file(project: &Path, name: &str) -> Option<String> {
     read.is_ok().then_some(text)
 }
 
+/// The path with mise's links behind all others. They start mise, which refuses a project that it
+/// does not trust and a tool whose version only the owner's closed settings name. Without mise the
+/// shell skipped them, so another program of the same name still has to come first.
+fn links_last(path: &str, home: &Path) -> String {
+    let links = fs::canonicalize(home.join(SHIMS)).ok();
+    let is_link = |folder: &PathBuf| links.is_some() && fs::canonicalize(folder).ok() == links;
+    let (links, mut others): (Vec<_>, Vec<_>) = env::split_paths(path).partition(is_link);
+    others.extend(links);
+    first(others, "")
+}
+
 /// The path without relative folders, and with those last that a sandbox may close. Some programs
 /// look for others only up to the first folder that is closed to them, or that a closed link leads
 /// to. The rest stays, because an agent tool itself may be started from there.
@@ -367,12 +409,35 @@ fn mise_tools(text: &str) -> Vec<(String, String)> {
 /// Only what is really in the owner's own folders of tools, whatever the project says. mise links
 /// to what it leaves to others: Rust to rustup, and the rest perhaps to Homebrew.
 fn installed_version(home: &Path, tool: &str, version: &str) -> Option<PathBuf> {
-    let all = home.join(".local/share/mise/installs");
-    let found = fs::canonicalize(all.join(tool).join(version)).ok()?;
-    let programs = fs::canonicalize(found.join("bin")).unwrap_or(found);
+    let all = home.join(INSTALLS);
+    let named = all.join(tool).join(version);
+    let found = fs::canonicalize(&named).ok()?;
+    let programs = match fs::canonicalize(found.join("bin")) {
+        Ok(programs) => programs,
+        // A link such as `0.10` leads to the newest one here, and the project's lock file may name
+        // an older one. mise's own link knows that, so it is left to find the program.
+        Err(_) if named.is_symlink() => found,
+        Err(_) => unpacked(found),
+    };
     let known = installed(home);
     let known = known.iter().any(|folder| programs.starts_with(folder));
     known.then_some(programs)
+}
+
+/// The folder with the programs of a version without `bin`: the one with mise's own links to them, or
+/// the only folder if nothing lies beside it, as uv is packed.
+fn unpacked(version: PathBuf) -> PathBuf {
+    let own = fs::canonicalize(version.join(".mise-bins")).ok();
+    if let Some(folder) = own.filter(|folder| folder.is_dir()) {
+        return folder;
+    }
+    let entries = fs::read_dir(&version).into_iter().flatten().flatten();
+    let mut seen = entries.filter(|entry| !entry.file_name().as_encoded_bytes().starts_with(b"."));
+    let only = seen.next().filter(|_| seen.next().is_none());
+    let only = only.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()));
+    // A colon would end the folder on `PATH`.
+    let only = only.filter(|entry| !entry.file_name().as_encoded_bytes().contains(&b':'));
+    only.map_or(version, |entry| entry.path())
 }
 
 /// One program that was started inside a worker's sandbox.
@@ -691,6 +756,101 @@ mod tests {
         assert_eq!(toolbox.missing, [""; 0]);
         let uv = uv.canonicalize().unwrap();
         assert!(toolbox.path.starts_with(uv.to_str().unwrap()));
+    }
+
+    /// As mise unpacks them. Without `bin`, the version's own folder is on `PATH` only if a program
+    /// can be right in it.
+    #[test]
+    fn a_pinned_tool_is_found_in_every_form_that_mise_unpacks() {
+        let (home, project) = (home(), tempfile::tempdir().unwrap());
+        let all = home.path().join(".local/share/mise/installs");
+        for file in [
+            "links/1/.mise-bins/links",
+            "links/1/links-x86_64/links",
+            "deep/1/.hidden",
+            "deep/1/deep-x86_64/deep",
+            "flat/1/flat",
+            "flat/1/dist/other",
+            "two/1/a/one",
+            "two/1/b/two",
+            "colon/1/a:b/colon",
+            "part/1.2.3/part-x86_64/part",
+        ] {
+            fs::create_dir_all(all.join(file).parent().unwrap()).unwrap();
+            fs::write(all.join(file), "").unwrap();
+        }
+        fs::create_dir(all.join("away")).unwrap();
+        fs::create_dir(all.join("away/1")).unwrap();
+        let secret = home.path().join("secret");
+        std::os::unix::fs::symlink(&secret, all.join("away/1/.mise-bins")).unwrap();
+        fs::create_dir_all(all.join("out/1")).unwrap();
+        std::os::unix::fs::symlink(&secret, all.join("out/1/only")).unwrap();
+        std::os::unix::fs::symlink("./1.2.3", all.join("part/1.2")).unwrap();
+        let text = "[tools]\nlinks = '1'\ndeep = '1'\nflat = '1'\ntwo = '1'\naway = '1'\nout = '1'\n\
+            colon = '1'\npart = '1.2'\n\"npm:x\" = '1'\n";
+        fs::write(project.path().join("mise.toml"), text).unwrap();
+        let toolbox = plain().for_project(project.path(), home.path());
+        let all = format!("{}/", all.canonicalize().unwrap().display());
+        assert_eq!(
+            toolbox.path.replace(&all, ""),
+            "links/1/.mise-bins:deep/1/deep-x86_64:flat/1:two/1:out/1:colon/1:\
+             part/1.2.3:/opt/homebrew/bin:/usr/bin"
+        );
+        assert_eq!(toolbox.missing, ["away 1"]);
+    }
+
+    fn program(at: &Path, script: &str) {
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        fs::write(at, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(at, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// A link that starts mise can fail where another program of the same name works.
+    #[test]
+    fn mises_links_come_behind_every_open_folder_only_if_mise_was_opened() {
+        let home = home();
+        let root = home.path().canonicalize().unwrap();
+        for folder in [SHIMS, ".cargo/bin", ".local/bin"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        let folder = |name: &str| root.join(name).display().to_string();
+        let (links, cargo, bin) = (folder(SHIMS), folder(".cargo/bin"), folder(".local/bin"));
+        let before = format!("{links}:{cargo}:{bin}:/usr/bin:/bin");
+        let behind = format!("{links}:{bin}:/usr/bin:/bin:{cargo}");
+        assert!(Toolbox::new(&before, &root).path.starts_with(&links));
+        program(&root.join(".local/bin/mise"), "");
+        for path in [before, behind] {
+            let last = format!(":{links}:{bin}");
+            let path = Toolbox::new(&path, &root).path;
+            assert!(path.contains(&cargo) && path.ends_with(&last), "{path}");
+        }
+    }
+
+    /// Everything beside it stays closed, and so does a file there that Orchard does not run.
+    #[test]
+    fn only_the_mise_that_orchard_uses_is_opened() {
+        let home = home();
+        let root = home.path().canonicalize().unwrap();
+        let (usual, other) = (root.join(".local/bin/mise"), root.join("other/mise"));
+        program(&usual, "");
+        program(&root.join(".local/bin/gh"), "");
+        program(&other, "");
+        let bin = |file: &Path| file.parent().unwrap().display().to_string();
+        let opened = |path: &str| -> Vec<PathBuf> {
+            let toolbox = Toolbox::new(path, &root);
+            let own = |list: Vec<PathBuf>| list.into_iter().filter(|p| p.ends_with("mise"));
+            assert_eq!(own(toolbox.readable).count(), 0);
+            own(toolbox.files).collect()
+        };
+        assert_eq!(opened(&bin(&usual)), [&*usual]);
+        let nothing: [PathBuf; 0] = [];
+        assert_eq!(opened("/usr/bin"), nothing);
+        assert_eq!(opened(&format!("{}:{}", bin(&other), bin(&usual))), nothing);
+        fs::remove_file(&usual).unwrap();
+        std::os::unix::fs::symlink(&other, &usual).unwrap();
+        assert_eq!(opened(&bin(&usual)), [&*other], "the file behind the link");
+        fs::set_permissions(&other, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(opened(&bin(&usual)), nothing, "no program");
     }
 
     #[test]

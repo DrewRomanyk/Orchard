@@ -321,7 +321,9 @@ impl Adapter for Claude {
         args.extend(["--append-system-prompt".into(), INSTRUCTIONS.into()]);
         args.extend(["--mcp-config".into(), text(&mcp)]);
         args.extend(["--settings".into(), text(&settings)]);
-        for path in &assignment.readable {
+        // It says of this flag that each one has to be a folder. Its commands read the single files,
+        // such as mise, through its sandbox, like its own program.
+        for path in assignment.readable.iter().filter(|path| path.is_dir()) {
             args.extend(["--add-dir".into(), text(path)]);
         }
         if let Some(model) = &assignment.model {
