@@ -1122,6 +1122,14 @@ pub fn changes() -> Changes {
     }
 }
 
+pub fn would_bring() -> WouldBring {
+    WouldBring {
+        branch: s("next"),
+        commits: 3,
+        conflicts: vec![s("src/lib.rs")],
+    }
+}
+
 pub fn pull_request() -> PullRequest {
     PullRequest {
         sends: Sends {

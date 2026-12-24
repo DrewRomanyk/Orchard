@@ -1567,6 +1567,15 @@ fn the_newest_base_branch_comes_into_open_work_when_the_owner_wants_it() {
     reopen("Quieter.");
     is_offered(&theirs);
 
+    let would_bring = |save: i64| {
+        let id = text(&before["id"]).to_owned();
+        format!("/api/phases/{id}/newer-base?of={theirs}&save={save}")
+    };
+    let name = "main at github.com/tide/timer";
+    let said = json!({ "branch": name, "commits": 2, "conflicts": ["notes.txt"] });
+    let save = before["save"]["number"].as_i64().unwrap();
+    assert_eq!(orchard.get(&would_bring(save)), said);
+
     // Handing it in at once is refused. The run goes on, and solves it.
     script(&format!("{finish}\nwrite notes.txt Mine and theirs"));
     let (to, mut body) = bring(&theirs);
@@ -1576,7 +1585,6 @@ fn the_newest_base_branch_comes_into_open_work_when_the_owner_wants_it() {
     orchard.until_status(&task, "Implement", "result");
     let now = of("Implement");
     let log = orchard.log_text(&now);
-    let name = "main at github.com/tide/timer";
     let says = format!("Brought in the newest {name}. This did not fit: notes.txt.");
     assert!(log.contains(&says), "{log}");
     assert!(

@@ -63,6 +63,9 @@ desk! {
         phase_log(phase: &str, part: LogPart) -> Vec<LogLine>;
         /// `of` is one exact commit or one ref of unfinished edits.
         changes(phase: &str, of: &str) -> Changes;
+        /// `of` is `Phase.newerBase` and `save` the number of the newest save, or 0. An answer about
+        /// other ones is refused.
+        newer_base(phase: &str, of: &str, save: i64) -> WouldBring;
         /// What would be sent. This asks the project's place, and changes nothing there.
         pull_request(task: &str) -> PullRequest;
         lead_log(project: &str, part: LogPart) -> Vec<LogLine>;

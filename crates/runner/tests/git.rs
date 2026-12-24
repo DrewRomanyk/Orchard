@@ -1915,16 +1915,20 @@ fn a_newer_base_comes_into_the_work_with_both_sides_of_a_conflict() {
     let join = |work: &Commit, newer: &Commit| project.join(LONG, work, newer, "Newest main");
     let bare = desk.root().join("private/project.git");
     let show = |what: &str| git(&bare, &["show", what]);
+    let would = |work: &Commit, newer: &Commit| project.would_join(LONG, work, newer).unwrap();
 
     let fits = there("c.txt", "theirs\n");
     // Without any work of its own there is nothing to bring together.
     let only = join(&desk.base, &fits).unwrap().unwrap();
     assert_eq!((only.commit, only.conflicts.len()), (fits.clone(), 0));
+    assert_eq!(would(&desk.base, &fits), (1, vec![]));
 
     desk.write("b.txt", "mine\n");
     fs::remove_file(desk.folder.join("gone.txt")).unwrap();
     let work = desk.save();
     assert_eq!(join(&work, &desk.base).unwrap(), None);
+    assert_eq!(would(&work, &desk.base), (0, vec![]));
+    assert_eq!(would(&work, &fits), (1, vec![]));
     let both = join(&work, &fits).unwrap().unwrap();
     assert!(both.conflicts.is_empty());
     let parents = git(&bare, &["show", "-s", "--format=%P", both.commit.as_str()]);
@@ -1935,7 +1939,13 @@ fn a_newer_base_comes_into_the_work_with_both_sides_of_a_conflict() {
 
     there("gone.txt", "theirs\n");
     let apart = there("b.txt", "theirs\n");
+    let said = would(&both.commit, &apart);
     let both = join(&both.commit, &apart).unwrap().unwrap();
+    assert_eq!(
+        said,
+        (2, both.conflicts.clone()),
+        "what it says is what happens"
+    );
     assert_eq!(both.conflicts, ["b.txt", "gone.txt"]);
     let sides = show(&format!("{}:b.txt", both.commit));
     assert!(sides.contains("mine\n=======\ntheirs\n>>>>>>> "), "{sides}");

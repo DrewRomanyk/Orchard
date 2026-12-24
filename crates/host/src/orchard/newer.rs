@@ -4,7 +4,7 @@
 
 use orchard_core::phase::Status;
 use orchard_runner::{Commit, Joined};
-use orchard_store::{JoinedView, Joins, LogKind, TaskView, Worker};
+use orchard_store::{JoinedView, Joins, LogKind, ProjectView, TaskView, Worker};
 use tokio::time::timeout;
 
 use super::{
@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{
     desk::NewerBase,
-    types::{Continue, Problem, Refusal},
+    types::{Continue, Problem, Refusal, WouldBring},
 };
 
 /// As many files as a sentence can name.
@@ -63,6 +63,54 @@ pub(super) fn can_get(view: &TaskView, position: usize) -> bool {
         && matches!(line.status, Status::Stopped | Status::Continue)
 }
 
+fn outdated(why: &str) -> Refusal {
+    Refusal::new(Problem::Outdated, why)
+}
+
+/// What would come together, if it is still what the owner saw.
+struct Sides {
+    branch: String,
+    work: Commit,
+    newer: Commit,
+}
+
+impl Sides {
+    fn of(
+        view: &TaskView,
+        position: usize,
+        project: &ProjectView,
+        head: Head,
+        (newer, save): (&str, i64),
+    ) -> Reply<Self> {
+        if !can_get(view, position) {
+            return Err(blocked(format!(
+                "The newest base branch can only come into the work where that begins, and only if \
+                 the phase may change files and nobody works on it. Reopen {} and continue there.",
+                view.summary.phases[0].name
+            )));
+        }
+        if head.commit? != newer {
+            let why = "The base branch has another newest commit now. Look again.";
+            return Err(outdated(why));
+        }
+        let theirs = head.theirs.ok().flatten();
+        let upstream = project.upstream.as_ref();
+        let upstream = upstream.filter(|_| theirs.as_deref() == Some(newer));
+        let full = &view.phases[position];
+        let (number, work) = match &full.save {
+            Some(save) => (save.number, Some(&save.commit)),
+            None => (0, full.base.as_ref()),
+        };
+        let work = work.filter(|_| number == save);
+        let work = work.ok_or_else(|| outdated("This phase has another save now. Look again."))?;
+        Ok(Self {
+            branch: upstream.map_or_else(|| project.base.clone(), upstream::name),
+            work: Commit::parse(work)?,
+            newer: Commit::parse(newer)?,
+        })
+    }
+}
+
 /// What the brief says as long as no result was handed in since.
 pub(super) fn told(joined: &JoinedView) -> NewerBase {
     let JoinedView {
@@ -101,7 +149,7 @@ impl Orchard {
     /// The newest commit of the base branch, read now.
     pub(super) async fn newest_base(
         &self,
-        project: &orchard_store::ProjectView,
+        project: &ProjectView,
         attempt: &Attempt,
     ) -> Reply<Head> {
         self.ask_upstream_now(project).await;
@@ -117,6 +165,34 @@ impl Orchard {
         }
     }
 
+    /// What a tap on Continue would bring in, for the owner to see before it.
+    pub(super) async fn would_bring(&self, phase: &str, of: &str, save: i64) -> Reply<WouldBring> {
+        let (view, position) = self.phase_in_task(phase).await?;
+        let project = self.project_view(&view.summary.project).await?;
+        let limit = fault::patience().unwrap_or(COMPARING);
+        let ask = async {
+            let head = self.read_heads(&project).await;
+            let sides = Sides::of(&view, position, &project, head, (of, save))?;
+            let copy = self.copy_of(&project.id).await?;
+            let Sides {
+                branch,
+                work,
+                newer,
+            } = sides;
+            let (commits, conflicts) =
+                runner(move || copy.would_join(limit, &work, &newer)).await?;
+            Ok(WouldBring {
+                branch,
+                commits: i64::try_from(commits).unwrap_or(i64::MAX),
+                conflicts,
+            })
+        };
+        timeout(limit, ask).await.unwrap_or_else(|_| {
+            let why = "Git did not answer in time.";
+            Err(Refusal::new(Problem::Failed, why))
+        })
+    }
+
     /// Brings together what the owner saw. This can take long, so call it before any lock. The store
     /// compares the last save again.
     pub(super) async fn bring_together(
@@ -129,36 +205,18 @@ impl Orchard {
         let Some(newer) = &shown.newer_base else {
             return Ok(None);
         };
-        if !can_get(view, position) {
-            return Err(blocked(format!(
-                "The newest base branch can only come into the work where that begins, and only if \
-                 the phase may change files and nobody works on it. Reopen {} and continue there.",
-                view.summary.phases[0].name
-            )));
-        }
-        let outdated = |why: &str| Refusal::new(Problem::Outdated, why);
         let project = self.project_view(&view.summary.project).await?;
         let head = self.newest_base(&project, attempt).await?;
-        if head.commit? != *newer {
-            let why = "The base branch has another newest commit now. Look again.";
-            return Err(outdated(why));
-        }
-        let theirs = head.theirs.ok().flatten();
-        let upstream = project.upstream.as_ref();
-        let upstream = upstream.filter(|_| theirs.as_ref() == Some(newer));
-        let branch = upstream.map_or_else(|| project.base.clone(), upstream::name);
-        let full = &view.phases[position];
-        let (number, work) = match &full.save {
-            Some(save) => (save.number, Some(&save.commit)),
-            None => (0, full.base.as_ref()),
-        };
-        let work = work.filter(|_| number == shown.save);
-        let work = work.ok_or_else(|| outdated("This phase has another save now. Look again."))?;
-        let (work, start) = (Commit::parse(work)?, Commit::parse(newer)?);
+        let sides = Sides::of(view, position, &project, head, (newer, shown.save))?;
+        let Sides {
+            branch,
+            work,
+            newer,
+        } = sides;
         let said = format!("Brought in the newest {branch}.");
         let (copy, note) = (self.copy_of(&project.id).await?, said.clone());
         let limit = fault::patience().unwrap_or(COMPARING);
-        let joined = runner(move || copy.join(limit, &work, &start, &note)).await?;
+        let joined = runner(move || copy.join(limit, &work, &newer, &note)).await?;
         let Some(joined) = joined else {
             return Err(outdated("This work has the newest base branch already."));
         };

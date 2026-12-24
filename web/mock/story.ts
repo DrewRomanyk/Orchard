@@ -417,7 +417,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     revisions: ["# Package skills without drafts\n\n## Outcome\n\nThe package holds only finished skills.\n\n## Scope\n\n- In: the build script and its check\n- Out: publishing the package\n\n## Acceptance\n\n1. Given a skill marked as a draft, when the package is built, then it is left out and named in the output.\n2. Given the same files, when it is built twice, then both files are equal.\n"],
     phases: [
       phase("t-drafts", "Build", "stopped", {
-        branch: "orchard/package-skills-build", baseCommit: "66714c6e02ab", baseMoved: true, needsReview: true,
+        branch: "orchard/package-skills-build", baseCommit: "66714c6e02ab", baseMoved: true, newerBase: NEWEST, needsReview: true,
         run: run(1, "acc-codex", 80, {
           endedAt: ago(31), ending: "failed", detail: "Usage limit reached. It resets at 23:40.",
           setAside: { ref: "refs/orchard/aside/t-drafts-build/1", files: 2 },

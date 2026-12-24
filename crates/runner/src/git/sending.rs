@@ -272,7 +272,7 @@ impl Project {
 
     /// The tree of both together, and the files that do not fit. Git writes that tree and the files
     /// in it, and nobody needs them afterwards. So they go into a folder of their own.
-    fn together(
+    pub(super) fn together(
         &self,
         limit: Duration,
         from: Option<&Commit>,

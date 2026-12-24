@@ -1194,6 +1194,16 @@ sent! {
         more: Vec<ChangedName>,
     }
 
+    /// What Continue would bring into the work with one `newerBase`. It is refused if nobody can tell.
+    struct WouldBring {
+        /// The branch as the owner knows it.
+        branch: String,
+        /// How many commits the work does not have yet. With 0 there is nothing to bring in.
+        commits: i64,
+        /// The files that would not fit. The next worker would get both sides and solve that.
+        conflicts: Vec<String>,
+    }
+
     /// The same as in a `FileChange`.
     struct ChangedName {
         path: String,

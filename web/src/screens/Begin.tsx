@@ -1,6 +1,7 @@
 import { useEffect, useReducer, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import type { Account, Continue, Phase, Start, Task } from "../api/types.ts";
+import type { Loaded } from "../api/host.ts";
+import type { Account, Continue, Phase, Start, Task, WouldBring } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Choice, Choices, Tick } from "../components/choice.tsx";
@@ -8,7 +9,7 @@ import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Quote, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useHost, useSeenEnd, useStatus } from "../ui/use.ts";
+import { focusOn, useChange, useHost, useRead, useSeenEnd, useStatus } from "../ui/use.ts";
 import { accountName, count, howItEnded, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { accountsChanged, approved, chosenAccount, designChanged, instructions, notReady, terms } from "./facts.ts";
@@ -69,14 +70,46 @@ export function Plan({ task }: { task: Task }) {
   );
 }
 
+/** More of them say no more, and the next worker gets all of them. */
+const MOST = 5;
+
+/** What others merged since. It comes into the work only if the owner wants it. */
+function Newer({ of, phase, wanted, onWant }: { of: Loaded<WouldBring>; phase: Phase; wanted: boolean; onWant: (yes: boolean) => void }) {
+  const { value, refusal } = of;
+  if (!value && !refusal) return <p className="text-muted-foreground">Orchard is looking at what others merged since.</p>;
+  if (value?.commits === 0) return null;
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-1 border-t border-border pt-3">
+      {value
+        ? <p><code><Inert text={value.branch} /></code> has {count(value.commits, "commit")} that this work does not include.</p>
+        : <p>The base branch has commits that this work does not include. Nobody knows whether they fit: <Inert text={refusal!.message} /></p>}
+      <Tick checked={wanted} onTick={onWant}>Bring them into this work first</Tick>
+      {value && (value.conflicts.length > 0 ? (
+        <>
+          <p>They conflict with this work in {value.conflicts.length === 1 ? "this file" : "these files"}. If you bring them in, the next worker gets both sides and solves that first:</p>
+          <ul className="pl-4.5">{value.conflicts.slice(0, MOST).map((name) => <li key={name}><code><Inert text={name} /></code></li>)}</ul>
+          {value.conflicts.length > MOST && <p>And {count(value.conflicts.length - MOST, "more file")}.</p>}
+        </>
+      ) : phase.save
+        ? <p>No file conflicts. That does not prove that both work together, so the next worker would check it.</p>
+        : <p>Nothing was saved, so the next worker would simply start there.</p>)}
+    </div>
+  );
+}
+
 /** Start the first worker of a phase, or continue with the next one. */
 export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const { task, accounts } = view;
   const change = useChange(`phase ${phase.id}`);
   const last = phase.run;
   const [chosen, setChosen] = useState(last?.accountId);
+  const newer = last && phase.newerBase;
+  const would = useRead(newer ? paths.read.newerBase(phase.id, newer, phase.save?.number ?? 0) : undefined);
+  const [wanted, want] = useState(false);
+  const brings = wanted && newer !== undefined && would.value?.commits !== 0;
   const shown = useShown(accounts && {
     design: approved(task),
+    newer,
     base: phase.baseCommit,
     plan: task.plan.version,
     worker: last && { generation: last.generation, ending: last.ending, endedAt: last.endedAt, detail: last.detail },
@@ -91,6 +124,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   }, {
     design: designChanged,
     base: (was, now) => (was && now ? `the commit it starts at, from ${short(was)} to ${short(now)}` : "the commit it starts at"),
+    newer: () => (wanted ? "what others merged since" : undefined),
     plan: "what this task waits for",
     worker: "the last worker",
     save: (was, now) => (was && now ? `the newest save, from save ${was.number} to save ${now.number}` : "what is saved"),
@@ -116,6 +150,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     : notReady(account) ? notReady(account)
     : account.budget === "spent" ? "This account’s budget is used up."
     : last && phase.needsReview && !reviewed ? "First confirm that you looked at the last worker’s log."
+    : brings && !would.value && !would.refusal ? "Off until it is known what comes in."
     : undefined;
 
   // It waits for the owner only if they can do something about it here.
@@ -153,6 +188,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           )}
         </>
       )}
+      {newer && <Newer of={would} phase={phase} wanted={wanted} onWant={want} />}
       <Waiting phase={phase} title="The next worker gets this first" />
       {last && phase.needsReview && (
         <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2 border-y border-border py-3">
@@ -199,6 +235,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
         if (!was.worker) return void change.send<Task, Start>(paths.phase(phase.id) + "/start", start, then);
         void change.send<Task, Continue>(paths.phase(phase.id) + "/continue", {
           ...start, reviewed, save: was.save?.number ?? 0, ...(was.aside ? { setAside: was.aside.ref } : {}),
+          ...(brings && was.newer ? { newerBase: was.newer } : {}),
         }, then);
       }}>
         {/* The way will stand behind it: "Start with Claude Code, through T3 Code". */}

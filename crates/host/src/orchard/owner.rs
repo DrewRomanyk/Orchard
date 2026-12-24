@@ -521,6 +521,10 @@ impl OwnerDesk for Orchard {
         .await
     }
 
+    async fn newer_base(&self, phase: &str, of: &str, save: i64) -> Reply<WouldBring> {
+        self.would_bring(phase, of, save).await
+    }
+
     async fn pull_request(&self, task: &str) -> Reply<PullRequest> {
         self.would_send(task).await
     }

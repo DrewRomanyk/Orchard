@@ -2056,6 +2056,16 @@ export type WorkflowPhase = {
   skills: Array<string>,
 };
 
+/** What Continue would bring into the work with one `newerBase`. It is refused if nobody can tell. */
+export type WouldBring = {
+  /** The branch as the owner knows it. */
+  branch: string,
+  /** How many commits the work does not have yet. With 0 there is nothing to bring in. */
+  commits: number,
+  /** The files that would not fit. The next worker would get both sides and solve that. */
+  conflicts: Array<string>,
+};
+
 /** Starts the Lead with the same tap, unless it is at work. Then the message waits for it. */
 export type WriteToLead = {
   requestId: string,

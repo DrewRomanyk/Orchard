@@ -461,6 +461,66 @@ test("a check that ends does not stop the owner from continuing", async ({ page,
   await expect(page.getByText("Codex is working on Build")).toBeAttached();
 });
 
+/** The panel of an open phase, when the base branch has something newer. */
+async function besideContinue(page: Page, orchard: Orchard, would: Orchard["mock"]["wouldBring"]) {
+  orchard.mock.phase("t-drafts-build")[0].needsReview = false;
+  orchard.mock.wouldBring = would;
+  await orchard.open("tasks/t-drafts");
+  const panel = page.getByRole("region", { name: "Continue Build" });
+  return { panel, bring: panel.getByRole("checkbox", { name: "Bring them into this work first" }), go: panel.getByRole("button", { name: "Continue with Codex" }) };
+}
+
+test("the newest base branch comes in only if the owner wants it", async ({ page, orchard }) => {
+  const { panel, bring, go } = await besideContinue(page, orchard, { conflicts: ["1", "2", "3", "4", "5", "6", "7"] });
+  await expect(panel).toContainText("has 3 commits that this work does not include");
+  await expect(panel).toContainText("They conflict with this work in these files. If you bring them in, the next worker gets both sides and solves that first:");
+  await expect(panel).toContainText("And 2 more files.");
+  await expect(bring).not.toBeChecked();
+  await audit(page);
+
+  // Nobody chose it, so a newer one is nothing that they have to read.
+  const [phase] = orchard.mock.phase("t-drafts-build");
+  phase.newerBase = "bbbbbbb12345";
+  const looked = page.waitForResponse((answer) => answer.url().includes("of=bbbbbbb12345"));
+  orchard.mock.changed();
+  await looked;
+  await expect(page.getByText("Changed while you were here:")).toHaveCount(0);
+  await go.click();
+  await expect.poll(() => orchard.sent().length).toBe(1);
+  expect(orchard.sent()[0]!.body).not.toHaveProperty("newerBase");
+});
+
+test("the owner brings in exactly what they read about", async ({ page, orchard }) => {
+  const { panel, bring, go } = await besideContinue(page, orchard, { commits: 1, conflicts: [] });
+  await expect(panel).toContainText("No file conflicts. That does not prove that both work together");
+  await bring.check();
+  const [phase] = orchard.mock.phase("t-drafts-build");
+  phase.newerBase = "bbbbbbb12345";
+  orchard.mock.changed();
+  await expect(page.getByRole("group", { name: "What changed" })).toContainText("what others merged since");
+  await go.click({ force: true });
+  expect(orchard.sent()).toEqual([]);
+  await page.getByRole("button", { name: /I read/ }).click();
+  await go.click();
+  await expect.poll(() => orchard.sent().length).toBe(1);
+  expect(orchard.sent()[0]!.body).toMatchObject({ newerBase: "bbbbbbb12345", save: 2, baseCommit: "66714c6e02ab" });
+  await expect(page.getByText("Codex is working on Build")).toBeAttached();
+  expect(phase).toMatchObject({ baseCommit: "bbbbbbb12345", save: { number: 3 } });
+});
+
+test("nothing is offered if nothing comes in, and it is said if nobody can tell", async ({ page, orchard }) => {
+  const { panel, bring, go } = await besideContinue(page, orchard, "Git did not answer in time.");
+  await expect(panel).toContainText("Nobody knows whether they fit: Git did not answer in time.");
+  await bring.check();
+  await expect(go).toHaveAttribute("aria-disabled", "false");
+  orchard.mock.wouldBring = { commits: 0, conflicts: [] };
+  orchard.mock.changed();
+  await expect(bring).toHaveCount(0);
+  await go.click();
+  await expect.poll(() => orchard.sent().length).toBe(1);
+  expect(orchard.sent()[0]!.body).not.toHaveProperty("newerBase");
+});
+
 test("what the owner writes names the result that it makes outdated", async ({ page, orchard }) => {
   const [phase] = orchard.mock.phase("t-late-build");
   await orchard.open("tasks/t-late");

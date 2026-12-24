@@ -46,6 +46,25 @@ impl Project {
         Ok(Some(Joined { commit, conflicts }))
     }
 
+    /// What [`Project::join`] would bring in: how many commits, and the files that would not fit.
+    /// Nothing is written that stays.
+    pub fn would_join(
+        &self,
+        limit: Duration,
+        work: &Commit,
+        newer: &Commit,
+    ) -> Result<(usize, Vec<String>)> {
+        let Some(commits) = self.more_than(work, newer)? else {
+            return failed("Orchard's copy of the project does not hold both commits");
+        };
+        // Without any work of its own, nothing has to fit.
+        if commits == 0 || self.is_ancestor(work, newer)? {
+            return Ok((commits, vec![]));
+        }
+        let (_, conflicts) = self.together(limit, None, work, newer)?;
+        Ok((commits, conflicts))
+    }
+
     /// The files that still have marks of [`Project::join`] with one of these commits. Other lines
     /// that look like marks do not count.
     pub fn marks_left(&self, commit: &Commit, joined: &[Commit]) -> Result<Vec<String>> {

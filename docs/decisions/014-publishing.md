@@ -81,6 +81,8 @@ Accepted by the project lead on 2026-12-24, as [issue 252](https://github.com/Dr
 
 **The owner chooses it with Continue, also after a reopen. It never happens by itself.** Orchard merges the last save and the newest base branch in its own copy, as it does to look for conflicts: no program of the project runs. The merge commit is the first save of the next worker, with both as its parents.
 
+**The page says before the tap what would come in:** how many commits, and which files do not fit. It is a choice beside Continue, off until the owner takes it. If git cannot tell in time, the page says that and the owner can still choose it.
+
 **From that save on, the work counts as begun at the newer commit.** "What this task changed" is then everything on top of what others did. One place answers it for the page, the brief, the reviewers, the conflict check and the parent of a pull request. An earlier save keeps the start that it had, so what was accepted before looks the same afterwards.
 
 | Case | What happens |

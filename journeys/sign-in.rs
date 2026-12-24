@@ -565,7 +565,7 @@ async fn no_credential_works_on_the_other_side() {
         let path = path
             .replace("{revision}", "1")
             .replace("{tool}", "get_brief");
-        let path = path.replace("{id}", "x") + "?of=c1";
+        let path = path.replace("{id}", "x") + "?of=c1&save=2";
         let ask = async |headers: &[(&'static str, String)]| {
             host.ask(method.as_str(), &path, headers, "{}").await
         };
@@ -615,7 +615,7 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 74] = [
+const DOES: [(&str, &str); 75] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
@@ -662,6 +662,7 @@ const DOES: [(&str, &str); 74] = [
         "phase_log x LogPart { after: None, before: None }",
     ),
     ("GET /api/phases/:id/changes", "changes x c1"),
+    ("GET /api/phases/:id/newer-base", "newer_base x c1 2"),
     ("POST /api/projects", "Drew add_project 1"),
     ("GET /api/projects/:id/trials", "trials x"),
     ("POST /api/projects/:id/settings", "Drew change_project x 1"),
@@ -786,6 +787,7 @@ fn sample_of(answer: &str) -> Value {
         "DesignRevision" => json!(samples::revision()),
         "LogLine" => json!(samples::log()[0]),
         "Changes" => json!(samples::changes()),
+        "WouldBring" => json!(samples::would_bring()),
         "PullRequest" => json!(samples::pull_request()),
         "HelpRequest" => json!(samples::request()),
         "Account" => json!(samples::an_account()),
@@ -826,7 +828,8 @@ async fn every_route_does_its_own_work_for_the_owner() {
                 .replace(":revision", "1")
                 .replace(":pack", "x")
                 .replace(":skill", "x")
-                .replace("=x", "=c1"),
+                .replace("=x", "=c1")
+                .replace("=n", "=2"),
             about,
         );
         let answers = about.split('→').next_back().unwrap().split([' ', ',']);
@@ -952,6 +955,7 @@ async fn unknown_addresses_and_methods_are_refused_plainly() {
         "/api/tasks/x/design/none",
         "/api/phases/x/log?after=x",
         "/api/phases/x/changes",
+        "/api/phases/x/newer-base?of=c1",
         "/api/tasks/%ff",
     ] {
         let answer = host.ask("GET", path, &signed, "").await;
