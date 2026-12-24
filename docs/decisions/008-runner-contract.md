@@ -227,6 +227,19 @@ This does not cover somebody with the owner's rights who changes a file between 
 
 For an account Orchard keeps all that the plugin said about it. If something else is said later under the same ID, nothing starts with it until the owner confirms it again. What they accepted about the risk then ends too, and counts only for the runs that are there. If somebody else pays, its budget is gone. The versions of the product and its tool do not count, because they change often and mean nothing here. One more optional call, such as `models`, does not count either, but a missing one does. `room` counts both ways.
 
+#### Taking a yes back
+
+The owner can take back their yes to one account, or to a plugin with all of its accounts, for [issue 356](https://github.com/DrewRomanyk/Orchard/issues/356). It works also while the plugin is silent, broken or another one by now.
+
+- **From the tap on nothing starts there.** The store decides that in the transaction of the start itself, so a start and a taking back at the same moment never both happen. The page names every worker on it, also one whose agent is not there yet, and the tap ends exactly those. If another one began since, the tap is refused.
+- **Orchard still calls the plugin to end them,** with `stop` and `look` and nothing else. Neither can start anything: only `go` does, and after a `stop` it is refused. Without this an agent would work on after the owner's no. It does so only while everything in the folder is what the owner had agreed to. Otherwise not even that runs, and the log tells the owner to stop the agent in the product.
+- **A run is over when the plugin says so, and not before.** Until then it stays closed but not proven, and nothing takes its place, as after every other stop.
+- **It counts as new.** The owner reads and confirms everything again, also the closed room, which is part of the yes to the account. The budget and the accepted risk end too. The risk still counts for the runs that are there. The account keeps its ID, because earlier runs name it.
+- **A page from before changes nothing.** A tap names the time of the yes that it takes back, so it never ends a newer one. What the page sends with a yes is another mark after each taking back, so an old page cannot bring one back either.
+- **The record stays:** what was allowed, since when, and who took it back at what time. Nothing in the plugin's folder or its own data is changed.
+
+Without the plugin attached, its yes rests and cannot be taken back on the page. It counts again when the plugin comes back unchanged. The yes to one of its accounts can be taken back all the same.
+
 #### When a start or a look goes wrong
 
 - **`prepare` without an answer** is asked up to three times, because twice is fine. Then the run ends, and nothing was started.

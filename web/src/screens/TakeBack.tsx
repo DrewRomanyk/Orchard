@@ -56,14 +56,14 @@ function Ask({ yes, cancel }: { yes: Yes; cancel: () => void }) {
   return (
     <section ref={box} className={`${cardVariants()} font-sans text-base`} aria-labelledby={`back-${heading}`}>
       <Heading id={`back-${heading}`} tabIndex={-1} className="font-semibold">Take back your yes to <Inert text={name} />?</Heading>
-      <p>{ENDS[of]} What you decided about its budget and about how its runs end is gone too.</p>
+      <p>{ENDS[of]} What you decided about the budget and about the end of its runs is gone too.</p>
       <Wait of={read} what="who is at work there">
         {() => running.length === 0 ? <p>Nothing is at work there now.</p> : (
           <div className="grid gap-1.5">
             <p className="font-semibold">{running.length === 1 ? "One is at work there now, and Orchard ends it:" : `${running.length} are at work there now, and Orchard ends them:`}</p>
             <ul className="list-disc pl-4.5">{running.map((worker) => <li key={oneWorker(worker)}><Who of={worker} /></li>)}</ul>
             <p>What was saved is kept. Anything newer is set aside as unfinished. What was used so far still counts, on your plan or on the bill.</p>
-            <p>Only the plugin can stop an agent. If it does not answer, or something in its folder has changed, the agent may work on, and Orchard says so at its task. Nothing of it counts, and nothing takes its place before that is settled.</p>
+            <p>Only the plugin can stop an agent. If it does not answer, or something in its folder has changed, the agent may work on, and Orchard says so at its task. Nothing it does from then on counts, and nothing takes its place before that is settled.</p>
           </div>
         )}
       </Wait>
