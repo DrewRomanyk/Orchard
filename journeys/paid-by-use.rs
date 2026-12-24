@@ -875,20 +875,21 @@ import json, os, re, runpy, socket, subprocess, sys
 here = os.path.dirname(os.path.abspath(__file__))
 if sys.argv[1] == "exec":
     def ask(to, line):
-        try:
-            with socket.create_connection(to, 3) as one:
-                one.settimeout(10); one.sendall(line.encode())
-                return one.recv(300).decode().split("\r\n")[0]
-        except OSError as error: return "closed"
-    proxy = os.environ["HTTPS_PROXY"].rsplit("/", 1)[1].split(":")
+        try: one = socket.create_connection(to, 3)
+        except OSError: return "closed"
+        with one:
+            one.settimeout(3); one.sendall(line.encode())
+            try: return one.recv(300).decode().split("\r\n")[0]
+            except OSError: return "reached"
+    proxy = os.environ.get("HTTPS_PROXY", "none/127.0.0.1:1").rsplit("/", 1)[1].split(":")
     run = re.search(r'"mcp","--run","([^"]+)"', " ".join(sys.argv))[1]
     port = int(json.load(open(run))["host"].rsplit(":", 1)[1])
     try: name = str(socket.getaddrinfo("elsewhere.example", 443))
     except OSError: name = "closed"
     json.dump({
         "asked": ask(proxy, "CONNECT elsewhere.example:443 HTTP/1.1\r\n\r\n"),
-        "direct": ask(("192.0.2.1", 443), ""),
-        "other": ask(("127.0.0.1", OTHER), "hello"),
+        "network": ask(("ADDRESS", OTHER), "hello"),
+        "computer": ask(("127.0.0.1", OTHER), "hello"),
         "name": name,
         "page": ask(("127.0.0.1", port), f"GET /api/projects HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"),
     }, open(here + "/tried", "w"))
@@ -900,11 +901,16 @@ runpy.run_path(here + "/codex-itself", run_name="__main__")
 fn a_tool_that_tries_another_address_does_not_get_there_and_the_owner_reads_it() {
     let (place, gateway) = (Place::lasting(), Gateway::that_takes(100));
     install(&place);
-    let other = TcpListener::bind("127.0.0.1:0").unwrap();
+    let other = TcpListener::bind("0.0.0.0:0").unwrap();
     let port = other.local_addr().unwrap().port();
+    // Where this computer is in its network. It sends nothing to find that out.
+    let look = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    look.connect("192.0.2.1:9").unwrap();
+    let address = look.local_addr().unwrap().ip().to_string();
     let tool = place.path("tools/codex");
     fs::rename(&tool, place.path("tools/codex-itself")).unwrap();
-    fs::write(&tool, CURIOUS.replace("OTHER", &port.to_string())).unwrap();
+    let curious = CURIOUS.replace("OTHER", &port.to_string());
+    fs::write(&tool, curious.replace("ADDRESS", &address)).unwrap();
     fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
     keep(&place, "codex", &gateway.address, &counts(&place));
     let host = Orchard::start(&place);
@@ -914,10 +920,10 @@ fn a_tool_that_tries_another_address_does_not_get_there_and_the_owner_reads_it()
 
     let tried = fs::read_to_string(place.path("tools/tried")).unwrap_or_else(|_| panic!("{log}"));
     let tried: Value = serde_json::from_str(&tried).unwrap();
-    assert_eq!(tried["asked"], "HTTP/1.1 403 Not a server of this room");
-    for what in ["direct", "other", "name"] {
-        assert_eq!(tried[what], "closed", "{what}");
+    for what in ["network", "computer", "name"] {
+        assert_eq!(tried[what], "closed", "{what} in {tried}");
     }
+    assert_eq!(tried["asked"], "HTTP/1.1 403 Not a server of this room");
     assert!(!text(&tried["page"]).contains(" 200 "), "{tried}");
     other.set_nonblocking(true).unwrap();
     assert!(other.accept().is_err(), "nobody came there");
