@@ -27,7 +27,7 @@ test("a tool leaves a draft over its own line, and the owner makes a task of it"
 
   await page.goto(`${real.url}#/needs-you`);
   await page.getByRole("link", { name: /Read a draft by My laptop/ }).click();
-  await expect(page.locator(".note").first()).toContainText("Its design says something under Money.");
+  await expect(page.locator(".note").first()).toContainText("It says something under Money.");
   await expect(page.getByLabel("Title")).toHaveValue("Quiet \\u{202e} hours");
   await page.getByLabel("Title").fill("Quiet hours");
   await page.getByRole("radio", { name: /^Build a change/ }).check();

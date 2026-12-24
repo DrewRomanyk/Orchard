@@ -3,7 +3,7 @@ import { audit, expect, test } from "./orchard.ts";
 
 const FILE = "'/Users/drew/Library/Application Support/Orchard/private/readers/e1'";
 
-test("the owner lets a tool read, copies its line and takes it back", async ({ page, orchard }) => {
+test("the owner lets a tool read, copies its line and disconnects it", async ({ page, orchard }) => {
   await orchard.open("settings");
   await page.getByRole("link", { name: "Connected tools" }).click();
   await expect(page.locator("h1")).toHaveText("Connected tools");
@@ -27,7 +27,7 @@ test("the owner lets a tool read, copies its line and takes it back", async ({ p
   await expect(tool.locator("code:not(p code)")).toHaveText([`claude mcp add --scope user orchard -- ${plain}`, `codex mcp add orchard -- ${plain}`, plain]);
   await audit(page);
 
-  await tool.getByRole("button", { name: "Take back from My laptop" }).click();
+  await tool.getByRole("button", { name: "Disconnect My laptop" }).click();
   await expect(page.getByText("No tool is connected.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "May read now" })).toBeFocused();
   const [given, taken] = orchard.sent();
@@ -45,7 +45,7 @@ test("each tool says when it read last, and whether it still can", async ({ page
   await expect(one("Used").locator("code").first()).toBeHidden();
   await one("Used").getByText("Its line").click();
   await expect(one("Used").locator("code").first()).toBeVisible();
-  await expect(one("Cut off")).toContainText("Its file could not be written, or somebody changed it. Take it back, then connect it again.");
+  await expect(one("Cut off")).toContainText("Its file could not be written, or somebody changed it. Disconnect it, then connect it again.");
   await expect(one("Cut off").getByText("Its line")).toHaveCount(0);
   await audit(page);
 });

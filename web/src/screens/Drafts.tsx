@@ -1,12 +1,13 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { Loaded } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
 import type { Draft, Project, ThrowAwayDraft } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
+import { Button } from "../components/button.tsx";
 import { Act, Quote, When } from "../ui/parts.tsx";
 import { go, href, NEEDS_YOU } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { useChange, useHost, useRead } from "../ui/use.ts";
+import { focusOn, useChange, useHost, useRead, useStatus } from "../ui/use.ts";
 import { count, list } from "../ui/words.ts";
 import { Line } from "./Needs.tsx";
 
@@ -66,8 +67,10 @@ export function useLeft(number: number): { drafts: Loaded<Draft[]>; draft: Draft
   const [last, keep] = useState(now);
   if (now && now !== last) keep(now);
   const here = now !== undefined;
+  // A page that just loaded reads before it counts as online, and nothing is sent until then.
+  const opened = useStatus().online && here;
   // Nothing depends on the answer: at worst it goes as early as it would have.
-  useEffect(() => { if (here) void host.change(`${paths.draft(number)}/opened`, {}, paths.read.drafts); }, [host, number, here]);
+  useEffect(() => { if (opened) void host.change(`${paths.draft(number)}/opened`, {}, paths.read.drafts); }, [host, number, opened]);
   return { drafts, draft: now ?? last, gone: drafts.value !== undefined && !here };
 }
 
@@ -79,10 +82,30 @@ export function AboutDraft({ draft, project, others }: { draft: Draft; project: 
     <div className="note">
       <p><b>Written by <Inert text={draft.tool} />, a connected tool,</b> at <When at={draft.at} />. It is no task yet, and no worker and no Lead has read it.</p>
       <p>This tool also reads what workers wrote, so a worker’s wish can be in here. Read all of it, change what you want, then create the task or throw the draft away.</p>
-      {under.length > 0 && <p>Its design says something under <b>{list(under)}</b>. Look there first. That decides nothing.</p>}
-      {somewhere.length > 0 && <p>Its design speaks of <b>{list(somewhere)}</b>, and where is not certain. That decides nothing.</p>}
+      {under.length > 0 && <p>It says something under <b>{list(under)}</b>. Look there first. This is only a hint.</p>}
+      {somewhere.length > 0 && <p>It speaks of <b>{list(somewhere)}</b>, and where is not certain. This is only a hint.</p>}
       {!project ? <p><b>The project that it was for is not here.</b> Pick another one.</p>
         : project.paused && <p><b><Inert text={project.name} /> is paused.</b> Until it goes on, only your own taps start something there.{pick}</p>}
+    </div>
+  );
+}
+
+/** Before the owner's own words go, one tap asks for another. `children` is what then does it. */
+export function AsksFirst({ asks, what, says, children }: { asks: boolean; what: string; says: string; children: ReactNode }) {
+  const [asked, ask] = useState(false);
+  const id = useId();
+  const keep = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (asked) keep.current?.focus({ preventScroll: true }); }, [asked]);
+  if (!asks && asked) ask(false);
+  if (!asks) return children;
+  if (!asked) return <div className="act"><Button id={id} variant="outline" onClick={() => ask(true)}>{what}</Button></div>;
+  return (
+    <div className="note">
+      <p>{says}</p>
+      <div className="btns">
+        <Button ref={keep} variant="outline" onClick={() => { ask(false); focusOn(id); }}>Keep my changes</Button>
+        {children}
+      </div>
     </div>
   );
 }

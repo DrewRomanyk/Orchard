@@ -58,7 +58,7 @@ function Connect({ connected }: { connected: (id: string) => void }) {
       </Fields>
       <p><b>The names, titles, questions and summaries of every project go to the provider of that tool’s model.</b> Who that is depends on the tool. Designs, changes and logs are not among them.</p>
       <p>Its credential is in a file that only your own account on this computer can open. Whoever can open it can do the same as this tool, and so can every program that you start.</p>
-      {unsure && <Unsure path={paths.readers} what="connection" where="the list below" />}
+      {unsure && <Unsure at={paths.readers} what="connection" where="the list below" />}
       <Act look="go" change={change} shown={useNothingShown()} off={off} onAct={() => void change.send<Reader[], AllowReader>(paths.readers, { name: clean }, {
         say: "It may read now. Your tool still needs its line.", sent: DRAFT, shows: paths.read.readers, done: (all) => connected(all.at(-1)!.id), focus: (all) => [`tool-${all.at(-1)!.id}`],
       })}>Let it read</Act>
@@ -72,7 +72,7 @@ function One({ reader, fresh }: { reader: Reader; fresh: boolean }) {
     <article className={cardVariants({ tone: "calm" })} aria-labelledby={`tool-${id}`}>
       <h3 id={`tool-${id}`} tabIndex={-1} className="font-semibold"><Inert text={name} /></h3>
       {cutOff ? (
-        <p className="note"><b>It can’t read any more.</b> Its file could not be written, or somebody changed it. Take it back, then connect it again.</p>
+        <p className="note"><b>It can’t read any more.</b> Its file could not be written, or somebody changed it. Disconnect it, then connect it again.</p>
       ) : (
         <p className="text-muted-foreground">You connected it at <When at={allowedAt} />. {lastUsedAt === undefined ? "It has not read since Orchard started." : <>It read last at <When at={lastUsedAt} />.</>}</p>
       )}
@@ -121,7 +121,7 @@ function MayDraft({ reader: { id, name, mayDraft, choice } }: { reader: Reader }
   if (mayDraft) {
     return (
       <>
-        <p><b>It may leave drafts of new tasks.</b> They wait under <a href={href(["needs-you"], { kind: "draft" })} className="text-primary">Needs you</a>, at most 5 at once. If you end this, those that are there stay.</p>
+        <p><b>It may leave drafts of new tasks.</b> They wait under <a href={href(["needs-you"], { kind: "draft" })} className="text-primary">Needs you</a>, or below if the project is paused. At most 5 wait at once. If you end this, those that are there stay.</p>
         <Act change={change} shown={shown} onAct={set(false)}><span>No more drafts from <Inert text={name} /></span></Act>
       </>
     );
@@ -144,11 +144,11 @@ function TakeBack({ reader: { id, name, drafts } }: { reader: Reader }) {
   const shown = useShown({ id, name, drafts }, { id: "the tool", name: "its name", drafts: "how many of its drafts wait" });
   return (
     <>
-    {drafts > 0 && <p>If you take it back, its {count(drafts, "draft")} {drafts === 1 ? "is" : "are"} thrown away too.</p>}
+    {drafts > 0 && <p>If you disconnect it, its {count(drafts, "draft")} {drafts === 1 ? "is" : "are"} thrown away too.</p>}
     <Act change={change} shown={shown} onAct={(was) => void change.send<Reader[], TakeBackReader>(`${paths.reader(was.id)}/take-back`, {}, {
       say: `${was.name} can’t read any more`, shows: paths.read.readers, focus: "connected",
     })}>
-      <span>Take back from <Inert text={name} /></span>
+      <span>Disconnect <Inert text={name} /></span>
     </Act>
     </>
   );

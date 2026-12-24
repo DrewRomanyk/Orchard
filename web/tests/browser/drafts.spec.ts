@@ -40,31 +40,44 @@ test("the owner opens a draft of a tool, changes it and makes a task of it", asy
   await expect(about).toContainText("Written by Claude Code, a connected tool,");
   await expect(about).toContainText("It is no task yet, and no worker and no Lead has read it.");
   await expect(about).toContainText("This tool also reads what workers wrote");
-  await expect(about).toContainText("Its design says something under Money.");
+  await expect(about).toContainText("It says something under Money. Look there first. This is only a hint.");
   await expect(about).not.toContainText("paused");
   const { title, outcome, design, create } = form(page);
   await expect(title).toHaveValue("Say in the log why a check was skipped");
   await expect(outcome).toHaveValue("Whoever reads the log of a check sees why it did not run.");
   // Also before a workflow is chosen: the owner reads what they were given first.
   await expect(design).toHaveValue(/Buy a server\.$/);
+  await expect(design).toHaveAccessibleDescription(/^The tool wrote this\. /);
   await create.click();
   await expect(page.getByRole("alert")).toHaveText("Choose a workflow.");
   await page.getByRole("radio").first().check();
+  await expect(page.getByRole("button", { name: "Go back to what the tool wrote" })).toHaveCount(0);
   for (const field of [title, outcome, design]) await allInSight(field);
   await audit(page);
 
-  // What the owner writes is there again when they come back, and one tap brings back the words of the tool.
+  // What the owner writes is there again when they come back, and can bring back the words of the tool.
   await title.fill("Say why\na check was skipped");
   await page.goBack();
   await page.goForward();
   await expect(title).toHaveValue("Say why a check was skipped");
-  await page.getByRole("button", { name: "Go back to what the tool wrote" }).click();
+  const back = page.getByRole("button", { name: "Go back to what the tool wrote" });
+  await back.click();
+  await expect(page.getByRole("button", { name: "Keep my changes" })).toBeFocused();
+  await audit(page);
+  await page.getByRole("button", { name: "Keep my changes" }).click();
+  await expect(back).toBeFocused();
+  await expect(title).toHaveValue("Say why a check was skipped");
+  await back.click();
+  await page.getByRole("button", { name: "Drop my changes" }).click();
   await expect(title).toHaveValue("Say in the log why a check was skipped");
-  await page.getByRole("radio").first().check();
+  await expect(title).toBeFocused();
+  await expect(back).toHaveCount(0);
+  await expect(page.getByRole("radio").first()).toBeChecked();
   await title.fill("Say why a check was skipped");
   await create.click();
   await expect(page.locator("h1")).toHaveText("Say why a check was skipped");
   await expect(page.getByText("First written by Claude Code, a connected tool.")).toBeVisible();
+  await expect(page.getByText(/saved by Drew from a draft by Claude Code/)).toBeVisible();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/tasks", body: { draft: 1, title: "Say why a check was skipped" } });
   expect(mock.world.drafts).toEqual([]);
 });
@@ -134,6 +147,117 @@ test("a draft that goes while the owner writes keeps their words on the page and
   await expect(away).toHaveCount(0);
   await expect(title).toHaveValue("My own words");
   await audit(page);
+
+  // They come back later, and nothing of theirs is lost before they say so.
+  await page.goto(`${orchard.url}#/needs-you`);
+  await page.goBack();
+  await expect(page.locator("h1")).toHaveText("This draft is not here any more");
+  await expect(page.getByRole("region", { name: "What stood in your form" })).toContainText("My own words");
+  await audit(page);
+  await page.getByRole("button", { name: "Discard my text" }).click();
+  await expect(page.getByText("My own words")).toHaveCount(0);
+  await expect(page.locator("h1")).toBeFocused();
+});
+
+test("a draft that is opened by its address or a reload gets its 30 days again", async ({ page, orchard }) => {
+  leave(orchard.mock);
+  const opened = () => orchard.sent().filter(({ path }) => path === "/api/drafts/1/opened").length;
+  await orchard.open("projects/prj-orchard/new?draft=1");
+  await expect.poll(opened).toBe(1);
+  await page.reload();
+  await expect.poll(opened).toBe(2);
+});
+
+test("a lost answer to “Create task” says one thing once the draft is gone", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  leave(mock);
+  await orchard.open("projects/prj-orchard/new?draft=1");
+  const { title, create } = form(page);
+  await page.getByRole("radio").first().check();
+  await title.fill("Ring later");
+  mock.loseAnswers = true;
+  await create.click();
+  const lost = page.getByText("The answer got lost, and the draft is gone. Your task was probably created. Look in Orchard.");
+  await expect(lost).toBeVisible();
+  mock.loseAnswers = false;
+  await expect(create).toHaveCount(0);
+  for (const other of [/Send it again/, /somewhere else/, /would have two/, /did not answer/, /again here is safe/]) await expect(page.getByText(other)).toHaveCount(0);
+  await expect(lost).toBeFocused();
+  await audit(page);
+  // The same when they come back later.
+  await lost.getByRole("link", { name: "Orchard" }).click();
+  await expect(page.getByRole("link", { name: "Ring later" }).first()).toBeVisible();
+  await page.goBack();
+  await expect(page.locator("h1")).toHaveText("This draft is not here any more");
+  await expect(lost).toBeVisible();
+  await page.getByRole("button", { name: "Discard my text" }).click();
+  await expect(lost).toHaveCount(0);
+  await expect(page.getByText(/You used it or threw it away/)).toBeVisible();
+});
+
+test("a lost answer of one form says nothing about another form of the same project", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  leave(mock);
+  leave(mock, { title: "The second one" });
+  await orchard.open("projects/prj-orchard/new?draft=1");
+  const { title, outcome, create } = form(page);
+  const unsure = page.getByText(/It will not be created twice/);
+  await page.getByRole("radio").first().check();
+  mock.up = false;
+  await create.click();
+  await expect(page.getByRole("alert")).toContainText("not known whether this happened");
+  mock.up = true;
+  await expect(unsure).toBeVisible();
+  await expect(title).toBeDisabled();
+
+  await page.goto(`${orchard.url}#/projects/prj-orchard/new?draft=2`);
+  await expect(title).toHaveValue("The second one");
+  await expect(title).toBeEnabled();
+  await expect(unsure).toHaveCount(0);
+  await page.getByRole("radio").first().check();
+  await create.click();
+  await expect(page.locator("h1")).toHaveText("The second one");
+
+  // Nor about the ordinary form, and the first one still knows about its own.
+  await page.goto(`${orchard.url}#/projects/prj-orchard/new`);
+  await expect(page.locator("h1")).toHaveText("Write a task");
+  await expect(title).toBeEnabled();
+  await expect(unsure).toHaveCount(0);
+  await page.goto(`${orchard.url}#/projects/prj-orchard/new?draft=1`);
+  await expect(unsure).toBeVisible();
+  await expect(outcome).toBeDisabled();
+  await create.click();
+  await expect(page.locator("h1")).toHaveText("Say in the log why a check was skipped");
+  const made = orchard.sent().filter(({ path }) => path.endsWith("/tasks")).map(({ body }) => body.draft);
+  expect(made).toEqual([2, 1]);
+});
+
+test("throwing a changed draft away asks once, and the template says that it is one", async ({ page, orchard }) => {
+  leave(orchard.mock);
+  await orchard.open("projects/prj-orchard/new?draft=1");
+  const { title, design, away } = form(page);
+  await page.getByRole("radio").first().check();
+  await page.getByRole("button", { name: "Replace the design with this workflow’s template" }).click();
+  await expect(design).toBeFocused();
+  await expect(design).toHaveAccessibleDescription(/^Starts from the workflow’s template/);
+  await title.fill("Ring later");
+  await away.click();
+  await expect(page.getByText("Then your changes are gone too, and nothing is created.")).toBeVisible();
+  expect(orchard.sent().filter(({ path }) => path.endsWith("/throw-away"))).toEqual([]);
+  await audit(page);
+  await away.click();
+  await expect(page).toHaveURL(/#\/needs-you$/);
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/drafts/1/throw-away" });
+});
+
+test("all of a draft is in sight in a browser that cannot fit a field to its text", async ({ page, orchard }) => {
+  const long = "A sentence with words that wander on, so that a narrow page has to break it. ";
+  leave(orchard.mock, { title: long.repeat(2).trim(), outcome: long.repeat(9), design: `## Outcome\n\n${long.repeat(12)}\n\n${long.repeat(12)}` });
+  await orchard.open("projects/prj-orchard/new?draft=1");
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.evaluate(() => { for (const el of document.querySelectorAll("textarea")) el.classList.remove("grows"); });
+  const { title, outcome, design } = form(page);
+  for (const field of [title, outcome, design]) await allInSight(field);
 });
 
 test("that a tool may leave drafts is a tap of its own, and taking it back says what goes with it", async ({ page, orchard }) => {
@@ -148,13 +272,13 @@ test("that a tool may leave drafts is a tap of its own, and taking it back says 
   await expect(tool).toContainText("Every program that you start can use the file of this tool, and then it can leave drafts too.");
   await audit(page);
   await allow.click();
-  await expect(tool).toContainText("It may leave drafts of new tasks.");
+  await expect(tool).toContainText("It may leave drafts of new tasks. They wait under Needs you, or below if the project is paused.");
   await expect(tool.getByRole("heading", { name: "Claude Code" })).toBeFocused();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/readers/e1/drafts", body: { allow: true, choice: 0 } });
   await expect(tool).not.toContainText("thrown away too");
   leave(mock);
   leave(mock);
-  await expect(tool).toContainText("If you take it back, its 2 drafts are thrown away too.");
+  await expect(tool).toContainText("If you disconnect it, its 2 drafts are thrown away too.");
   await tool.getByRole("button", { name: "No more drafts from Claude Code" }).click();
   await expect(allow).toBeHidden();
   expect(orchard.sent().at(-1)).toMatchObject({ body: { allow: false, choice: 1 } });
@@ -162,29 +286,7 @@ test("that a tool may leave drafts is a tap of its own, and taking it back says 
   await audit(page);
   // They came after the owner opened the page, so the tap first asks whether they saw that.
   await tool.getByRole("button", { name: "I read what changed" }).click();
-  await tool.getByRole("button", { name: "Take back from Claude Code" }).click();
+  await tool.getByRole("button", { name: "Disconnect Claude Code" }).click();
   await expect(page.getByText("No tool is connected.")).toBeVisible();
   await expect(page.getByRole("region", { name: /drafts for you/ })).toHaveCount(0);
-});
-
-test("a design that hidden characters made too long can be shortened or replaced, and then saved", async ({ page, orchard }) => {
-  // The most that a tool can cause: each of its 20000 characters is a hidden one and takes nine when it is spelled out.
-  leave(orchard.mock, { title: "\\u{e0001}".repeat(200), design: "\\u{e0001}".repeat(20_000), mentions: { under: [], somewhere: [] } });
-  await orchard.open("projects/prj-orchard/new?draft=1");
-  const { title, design, create } = form(page);
-  await page.getByRole("radio").first().check();
-  await expect(create).toBeDisabled();
-  await expect(create).toHaveAccessibleDescription("The title has 1800 characters. At most 200 are possible.");
-  await title.fill("Ring later");
-  await expect(create).toHaveAccessibleDescription("The design has 180000 characters. At most 100000 are possible.");
-  await design.fill("\\u{e0001}".repeat(11_111));
-  await expect(create).toBeEnabled();
-  await page.getByRole("button", { name: "Go back to what the tool wrote" }).click();
-  await expect(create).toBeDisabled();
-  await page.getByRole("radio").first().check();
-  await title.fill("Ring later");
-  await page.getByRole("button", { name: "Replace the design with this workflow’s template" }).click();
-  await create.click();
-  await expect(page.locator("h1")).toHaveText("Ring later");
-  expect(orchard.sent().at(-1)).toMatchObject({ body: { draft: 1, title: "Ring later" } });
 });

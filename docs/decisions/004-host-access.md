@@ -10,7 +10,7 @@ Decided while building the MVP Host, not yet accepted by Drew. The rules are in 
 
 - **A table of its own.** A draft is no task and no message. A Lead that starts for a worker's question also reads the messages that wait for it, so a draft among them would reach a Lead without any tap.
 - **A tap of its own, off at first.** Whoever connected a tool was told that it can only read. The permission goes back on the same page, and what the tool left before stays.
-- **Few, and not for ever.** Five drafts of one tool can wait. One that nobody opens for 30 days is thrown away, and so are all of a tool that is taken back. The text goes with the draft. What stays is that it was there, so the repeat of a call never leaves a second one, and is told when the first has ended.
+- **Few, and not for ever.** Five drafts of one tool can wait. One that nobody opens for 30 days is thrown away, and so are all of a tool that the owner disconnects. The text goes with the draft. What stays is that it was there, so the repeat of a call never leaves a second one, and is told when the first has ended.
 - **Another project is no obstacle.** The project can be paused by the time the owner reads the draft. A paused project asks for nothing, so its drafts only count in its pause. The form says so, and another project can be picked.
 
 The risks, and what is done about each:

@@ -91,6 +91,8 @@ export interface Then<T> {
   /** What to say, or how to say it once the answer is known. */
   say: string | ((value: T) => string);
   shows?: Read<T>;
+  /** What a repeat is known by, where several forms send to one address. */
+  at?: string;
   /** The draft that was sent. It is dropped unless the owner has written more since. */
   sent?: string;
   done?: (value: T) => void;
@@ -116,20 +118,21 @@ export function useChange(near = FRAME, keep = false): Change {
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
-    const paths = used.current;
+    const all = used.current;
     return () => {
       mounted.current = false;
-      if (!keep) for (const path of paths) host.forget(path);
+      if (!keep) for (const at of all) host.forget(at);
     };
   }, [host, keep]);
 
   const send: Change["send"] = async (path, body, then) => {
-    used.current.add(path);
+    const at = then.at ?? path;
+    used.current.add(at);
     setBusy(true);
     troubles.set(undefined);
     const from = location.hash;
     const draft = then.sent === undefined ? undefined : host.draft(then.sent);
-    const outcome = await host.change(path, body, then.shows);
+    const outcome = await host.change(path, body, then.shows, at);
     const stayed = location.hash === from;
     const samePage = parse(location.hash).path.join("/") === parse(from).path.join("/");
     if (mounted.current) setBusy(false);
@@ -150,10 +153,10 @@ export function useChange(near = FRAME, keep = false): Change {
   return { busy, place, send };
 }
 
-/** True while nobody knows whether the creation at this address happened. */
-export function useUnsure(path: string): boolean {
+/** True while nobody knows whether the creation at this address, or by this form, happened. */
+export function useUnsure(at: string): boolean {
   const host = useHost();
-  const snapshot = () => host.isUnsure(path) && !host.isBusy(path);
+  const snapshot = () => host.isUnsure(at) && !host.isBusy(at);
   return useSyncExternalStore(host.subscribe, snapshot, snapshot);
 }
 
