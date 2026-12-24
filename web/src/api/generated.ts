@@ -781,6 +781,12 @@ export type MissingPlugin = {
   folder: string,
 };
 
+export type Model = {
+  name: string,
+  /** It worked. Otherwise the tool was only asked for it, and did not say which one worked. */
+  answered: boolean,
+};
+
 /** Tasks go only into an open initiative, and only out of an open one. */
 export type MoveTask = {
   requestId: string,
@@ -936,6 +942,12 @@ export type Phase = {
    * because nobody has to do anything about it. The worker still hears of it.
    */
   waiting: Array<Message>,
+  /**
+   * What the owner or the Lead said since the last accepted result and a worker marked as
+   * handled, oldest first. The brief has it, so the next worker can still read it. What is
+   * from before an accepted result does not come back if that is reopened.
+   */
+  takenUp: Array<Message>,
   blockedBy?: string,
   /**
    * Set if the next worker would start without a merge that this phase waited for, or if
@@ -1271,6 +1283,11 @@ export type PullRequest = {
    * Orchard removes none.
    */
   leaves: Array<LeftBranch>,
+  /**
+   * What one reads now at the pull request that it goes onto. This tap does not change it, so
+   * say that the owner should look if it still fits.
+   */
+  stays?: StaysThere,
   /** Why this title cannot be sent as it is. */
   titleProblem?: string,
   /**
@@ -1374,6 +1391,7 @@ export type ResultDecision = {
   /** Needed to accept while a check failed, is missing or is still running. */
   despiteChecks?: boolean,
   decision: Verdict,
+  /** What should change, if it goes back. If it is accepted, what the owner tested themselves. */
   note?: string,
 };
 
@@ -1423,6 +1441,11 @@ export type Run = {
    * nobody has read all of it yet.
    */
   closing?: boolean,
+  /**
+   * Those that a plugin named, in that order. None if it named none. Absent for a run that
+   * Orchard looked after itself.
+   */
+  models?: Array<Model>,
 };
 
 export type RunChecks = {
@@ -1765,6 +1788,12 @@ export type StartsItself = {
 export type StartsShown = {
   number: number,
   holds: boolean,
+};
+
+/** The words of a pull request at GitHub. Somebody else can have written them. */
+export type StaysThere = {
+  title: string,
+  text: string,
 };
 
 /** What of a task waits. `merging` can wait only in words, because the owner merges. */

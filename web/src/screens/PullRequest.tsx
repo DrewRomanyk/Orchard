@@ -5,7 +5,7 @@ import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { seen } from "../text/inert.ts";
-import { Inert } from "../text/Text.tsx";
+import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Act, Facts, Field, OldWords, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { heard } from "../ui/points.ts";
@@ -118,6 +118,25 @@ function Proposal({ task, project, look, sent }: { task: Task; project: Project;
 type Read = Pick<PullRequest, "sends" | "changes" | "leaves" | "title" | "text"> & { instead: PullRequest["instead"]; programsUnsure: boolean; mergedUnsure: boolean };
 const factsOf = ({ sends, instead, changes, leaves, title, text, programsUnsure, mergedUnsure }: PullRequest): Read => ({ sends, instead, changes, leaves, title, text, programsUnsure: programsUnsure === true, mergedUnsure: mergedUnsure === true });
 
+/** Where one reads it, if that is at the host that Orchard sent it to. */
+const addressOf = (sent: SentPullRequest | undefined) => (sent?.address?.startsWith(`https://${sent.host}/`) ? sent.address : undefined);
+
+/** What stands at GitHub and that a later commit does not change. It was written for what was sent before. */
+function Stays({ number, says, address }: { number: number; says: { title: string; text: string }; address: string | undefined }) {
+  const there = `#${number} on GitHub`;
+  return (
+    <section className="grid grid-cols-[minmax(0,1fr)] gap-2 border-t border-border pt-3" aria-labelledby="stays-there">
+      <h4 id="stays-there" className="font-semibold">Title and text of #{number}</h4>
+      <p>
+        <b>They stay as they are. Look if they still fit what you send now.</b> You can change them
+        at {address ? <a className="text-primary" href={address} target="_blank" rel="noreferrer">{there}</a> : there}.
+      </p>
+      <Said by="Title now"><p><Inert text={says.title} /></p></Said>
+      {says.text.trim() ? <Said by="Text now"><Doc text={says.text} top={5} /></Said> : <p className="text-muted-foreground">It has no text.</p>}
+    </section>
+  );
+}
+
 function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullRequest; shown: Shown<Read>; again: boolean; leave: () => void }) {
   const { sends, changes, leaves, instead } = of;
   const { onto } = sends;
@@ -143,10 +162,11 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
       {instead && task.pullRequest?.state === "half" && <p className="note">It takes the place of the one that did not get to the end.</p>}
       <Branches all={leaves} now />
       {written.oldTitle && <OldWords words={{ about: written.about, text: written.title ?? "", old: written.oldTitle }} set={({ text }) => write({ ...(text !== undefined && { title: text.replaceAll("\n", " ") }), oldTitle: "" })} />}
-      <Field label={onto ? "First line of the commit" : "Title"} hint={onto ? `The title and text of #${onto} stay as they are. You can change them on GitHub.` : "It is also the first line of the commit."}>
+      <Field label={onto ? "First line of the commit" : "Title"} hint={onto ? "It starts with what a worker wrote about its result. Say in it what changed." : "It is also the first line of the commit."}>
         {(ids) => <input {...ids} value={title} readOnly={change.busy} autoComplete="off" onChange={(e) => write({ title: e.target.value })} />}
       </Field>
       {problem && <p className="note bad"><Inert text={problem} /></p>}
+      {onto && of.stays && <Stays number={onto} says={of.stays} address={addressOf(task.pullRequest)} />}
       {!onto && written.old && <OldWords words={{ about: written.about, text: written.text ?? "", old: written.old }} set={({ text, old }) => write({ ...(text !== undefined && { text }), old: old ?? "" })} />}
       {!onto && <Field label="Text" hint={again ? `It is what you sent before${of.text.startsWith("It comes after #") ? ", and the first line names the pull request that it comes after" : ""}. It is sent as it is.` : "Orchard took words apart that would do something on GitHub, such as close an issue. What you write yourself is sent as it is."}>
         {(ids) => <Textarea {...ids} rows={9} value={text} readOnly={change.busy} onChange={(e) => write({ text: e.target.value })} />}
@@ -231,7 +251,7 @@ function Unseen({ title, text, clear }: { title: string; text: string; clear: ()
 
 function Sent({ task, project, sent, result, may, looking, look }: Looking & { task: Task; project: Project | undefined; sent: SentPullRequest; result: string | undefined; may: boolean }) {
   // The Host puts it together from the place. Nothing else of an answer becomes a link.
-  const address = sent.address?.startsWith(`https://${sent.host}/`) ? sent.address : undefined;
+  const address = addressOf(sent);
   const problem = sent.problem && <p className={sent.state === "half" ? "note bad" : "note"}><Inert text={sent.problem} /></p>;
   const own = result === sent.resultId;
   // An open one has what was accepted then. A closed one can be followed by another one for the same result.
