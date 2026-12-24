@@ -46,6 +46,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/tasks/:id/take-up TakeUpTask → Task
  * POST   /api/tasks/:id/pull-request SendPullRequest → Task  Sends it to GitHub, after the answer
  * POST   /api/tasks/:id/pull-request/finish FinishPullRequest → Task  Goes on with one that is half there
+ * POST   /api/tasks/:id/pull-request/leave LeavePullRequest → Task  Leaves that one as it is
  * GET    /api/news                         NewsLine[]   The newest 100, oldest first. See below.
  * GET    /api/tasks/:id/design/:revision   DesignRevision
  * POST   /api/tasks/:id/design   NewRevision → Task

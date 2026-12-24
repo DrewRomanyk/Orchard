@@ -69,7 +69,7 @@ test("the owner sees all that would leave the computer, sends it, and hears of t
   mock.sent(task);
   const link = part.getByRole("link", { name: "#7 at tide/timer" });
   await expect(link).toHaveAttribute("href", "https://github.com/tide/timer/pull/7");
-  await expect(part).toContainText("After a squash or a rebase it cannot tell yet");
+  await expect(part).toContainText("Merge it on GitHub, in whichever way you like. Orchard sees it by itself.");
   await audit(page);
   mock.merged("t-index");
   // The work can be there in some other way, so that says nothing about the pull request.
@@ -160,6 +160,17 @@ test("one that waits for the owner stands under what needs them, and leads to it
   await audit(page);
   await row.click();
   await expect(card(page)).toContainText("It did not get to the end.");
+  // They leave it as it is, and can still finish it later.
+  await card(page).getByRole("button", { name: "Leave it" }).click();
+  await expect(card(page)).toContainText("You left it as it is.");
+  await expect(card(page)).toContainText("Nobody knows whether the pull request was opened.");
+  await expect(card(page).getByRole("heading", { name: "Pull request" })).toBeFocused();
+  await expect(card(page).getByRole("button")).toHaveText(["Finish", "Send it anew…"]);
+  expect(orchard.sent().at(-1)).toMatchObject({ path: `${PATH}/leave`, body: { shown: { tries: 1 }, problem: expect.stringContaining("Nobody knows") } });
+  await page.goto(`${orchard.url}#/needs-you`);
+  await expect(others.first()).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await page.goBack();
   mock.github = "takes";
   await card(page).getByRole("button", { name: "Finish" }).click();
   await expect(card(page)).toContainText("is sending it");
@@ -258,7 +269,7 @@ test("an address that was left open hides neither how it went nor Finish", async
   const part = await look(page, orchard);
   task.pullRequest = {
     shown: { id: "elsewhere", tries: 1 }, state: "sending", resultId: "res-index-r", host: "github.com", repository: "tide/timer", base: "next",
-    branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [],
+    branch: "orchard/t-index", commit: "8fb29250", title: "One index", letBe: false, sentAt: "2026-12-23T10:00:00Z", left: [], changed: false,
   };
   mock.sent(task);
   await expect(page).toHaveURL(/send=1/);
@@ -316,8 +327,8 @@ test("the card says what is true of a pull request once the task went on", async
   const task = accepted(orchard);
   const { mock } = orchard;
   const one = task.pullRequest = {
-    shown: { id: "s", tries: 1 }, state: "opened" as "opened" | "half", stands: "open" as "open" | "closed" | "merged", resultId: "res-index-r", host: "github.com", repository: "tide/timer",
-    base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], number: 7, address: "https://github.com.example/tide/timer/pull/7",
+    shown: { id: "s", tries: 1 }, letBe: false, state: "opened" as "opened" | "half", stands: "open" as "open" | "closed" | "merged", resultId: "res-index-r", host: "github.com", repository: "tide/timer",
+    base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false as boolean, number: 7, address: "https://github.com.example/tide/timer/pull/7",
   };
   await orchard.open("tasks/t-index");
   const part = card(page);
@@ -326,17 +337,20 @@ test("the card says what is true of a pull request once the task went on", async
     mock.changed([task.id], [task.projectId]);
     await expect(part).toContainText(what);
   };
-  await says("Merge it on GitHub.", () => {});
+  await says("Merge it on GitHub, in whichever way you like.", () => {});
+  await says("choose “Create a merge commit”", () => { one.changed = true; });
+  one.changed = false;
   // Only an address at the host that it was sent to is a link.
   await expect(part.getByRole("link")).toHaveCount(0);
   await says("Closed: #7", () => { one.stands = "closed"; });
-  await says("Orchard has not found it in next.", () => { one.stands = "merged"; });
-  await expect(part).not.toContainText("Merge it on GitHub.");
+  await says("Orchard has not found your work in next.", () => { one.stands = "merged"; });
+  await expect(part).not.toContainText("Merge it on GitHub");
   await says("The pull request has the older one", () => { one.stands = "open"; later(task); });
-  await expect(part).not.toContainText("Merge it on GitHub.");
+  await expect(part).not.toContainText("Merge it on GitHub");
   await says("So this one goes no further.", () => { one.state = "half"; });
-  await expect(part.getByRole("button")).toHaveText(["Send it anew…"]);
+  await expect(part.getByRole("button")).toHaveText(["Send it anew…", "Leave it"]);
+  await expect(part).toContainText("What is at GitHub stays there.");
   await says("Orchard sends nothing more of it.", () => { task.stage = "dropped"; });
   await expect(part.getByRole("button")).toHaveCount(0);
-  await says("close it on GitHub if nobody should merge it", () => { one.state = "opened"; });
+  await says("was open when Orchard looked last. Close it on GitHub if nobody should merge it", () => { one.state = "opened"; });
 });

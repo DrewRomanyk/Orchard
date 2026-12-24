@@ -37,6 +37,8 @@ pub struct AcceptedCommit {
     pub task: String,
     pub result: String,
     pub commit: String,
+    /// The pull request that GitHub names it for, if it is the one that a merge there made.
+    pub merged_by: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,16 +222,19 @@ impl Store {
         space: &str,
         project: &str,
     ) -> Result<Vec<AcceptedCommit>> {
-        let rows: Vec<(String, String, String)> = sqlx::query_as(
+        let rows: Vec<(String, String, String, Option<i64>)> = sqlx::query_as(
             "WITH accepted AS (SELECT p.space, p.task, r.id, r.files, r.rowid AS turn
                 FROM phases p JOIN results r
                 ON r.space=p.space AND r.phase=p.id AND r.decision='accepted' AND r.superseded=0
                 WHERE p.space=? AND p.project=? AND p.task IS NOT NULL AND p.position=
                     (SELECT max(l.position) FROM phases l WHERE l.space=p.space AND l.task=p.task))
-            SELECT task, id, files FROM (
-                SELECT task, id, files, turn FROM accepted
-                UNION SELECT a.task, a.id, s.commit_id, a.turn FROM accepted a
-                    JOIN sendings s ON s.space=a.space AND s.result=a.id)
+            SELECT task, id, files, number FROM (
+                SELECT task, id, files, NULL AS number, turn FROM accepted
+                UNION SELECT a.task, a.id, s.commit_id, NULL, a.turn FROM accepted a
+                    JOIN sendings s ON s.space=a.space AND s.result=a.id
+                UNION SELECT a.task, a.id, s.merged_as, s.number, a.turn FROM accepted a
+                    JOIN sendings s ON s.space=a.space AND s.result=a.id
+                    WHERE s.merged_as IS NOT NULL)
             ORDER BY turn",
         )
         .bind(space)
@@ -238,10 +243,11 @@ impl Store {
         .await?;
         let rows = rows
             .into_iter()
-            .map(|(task, result, commit)| AcceptedCommit {
+            .map(|(task, result, commit, merged_by)| AcceptedCommit {
                 task,
                 result,
                 commit,
+                merged_by,
             });
         Ok(rows.collect())
     }

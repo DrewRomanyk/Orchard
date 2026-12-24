@@ -931,10 +931,11 @@ impl Desk {
 }
 
 /// What can still happen while a task is dropped, and why.
-const STILL: [(&str, &str); 73] = [
+const STILL: [(&str, &str); 74] = [
     ("sent", "how a tap from before went"),
     ("stopped_sending", "how a tap from before went"),
     ("looked", "what GitHub says of a tap from before"),
+    ("stands", "what GitHub says of a tap from before"),
     ("was_made", "only reads"),
     ("take_up", "ends it"),
     ("say", "a word about what is outside"),
@@ -1142,6 +1143,8 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("send", said == Tapped::Refused(NO)).await?;
     let said = store.send_on(tap(), &undecided, ("s1", 1)).await?;
     check("send_on", said == Tapped::Refused(NO)).await?;
+    let said = store.leave_sending(tap(), &undecided, ("s1", 1), None);
+    check("leave_sending", said.await? == Tapped::Refused(NO)).await?;
     let said = store
         .rerun_checks(tap(), &of_undecided, "base", &[])
         .await?;

@@ -1914,6 +1914,7 @@ impl There {
             desk,
         };
         fs::write(there.path("all"), "[]").unwrap();
+        fs::write(there.path("instead"), "").unwrap();
         there.gh("");
         there
     }
@@ -1933,6 +1934,7 @@ impl There {
             "#!/bin/sh\ncd '{}'\necho \"$*\" >> asked\ncase \"$*\" in\n\
              *POST*) cat > posted; echo '[{opened}]' > all; {then}\necho '{opened}';;\n\
              */commits*) n=${{6%/commits}}; cat parts-${{n##*/}};;\n\
+             *pulls/7) . ./instead; cat one;;\n\
              *state=all*head=tide:orchard/t1-alarms*) [ ! -e away ] || exit 1; cat all;;\n\
              *) echo '[]';;\nesac\n",
             self.desk.root().display()
@@ -2098,6 +2100,7 @@ fn one_that_somebody_went_on_with_is_found_by_our_commit() {
         number: 9,
         stood: Stood::Closed,
         as_sent: false,
+        merged_as: None,
     };
     assert_eq!(there.send_after(sent), Ok(found));
 
@@ -2157,6 +2160,7 @@ fn ours(number: u64) -> Opened {
         number,
         stood: Stood::Open,
         as_sent: true,
+        merged_as: None,
     }
 }
 
@@ -2259,6 +2263,7 @@ fn what_somebody_changed_in_between_is_said() {
         number: 7,
         stood: Stood::Open,
         as_sent: false,
+        merged_as: None,
     };
     assert_eq!(has(&[ours_there, &other]), Ok(opened));
     let without = has(&[&other]).unwrap_err();
@@ -2328,6 +2333,53 @@ fn a_look_says_what_is_there_and_sends_nothing() {
         ..ours(7)
     };
     assert_eq!(look(), (Found::Ours(merged), all));
+}
+
+#[test]
+fn only_a_merge_of_exactly_our_commit_names_the_one_to_look_for() {
+    let there = There::new();
+    let squashed = "2".repeat(40);
+    let stands = |head: &str, merged_at: Option<&str>| {
+        let one = serde_json::json!({
+            "number": 7, "state": "closed", "merged_at": merged_at,
+            "base": { "ref": "main", "repo": { "full_name": "Tide/timer" } },
+            "merge_commit_sha": squashed, "head": { "sha": head },
+        });
+        fs::write(there.path("one"), one.to_string()).unwrap();
+        there.one.stands(7).unwrap().unwrap()
+    };
+    let (ours, when) = (there.one.commit.as_str(), Some("2026-01-01T00:00:00Z"));
+    let merged = stands(ours, when);
+    assert_eq!(merged.stood, Stood::Merged);
+    assert_eq!(merged.merged_as, Some(Commit::parse(&squashed).unwrap()));
+    // Before a merge it names a trial of GitHub's own.
+    let closed = stands(ours, None);
+    assert_eq!((closed.stood, closed.merged_as), (Stood::Closed, None));
+    let other = stands(&"1".repeat(40), when);
+    assert_eq!((other.as_sent, other.merged_as), (false, None));
+
+    // The repository has another name now, or another one has its old name.
+    let one = fs::read_to_string(there.path("one")).unwrap();
+    for (was, is) in [("Tide/timer", "tide/clock"), (":7", ":8")] {
+        let answer = one.replace(was, is);
+        assert_ne!(answer, one);
+        fs::write(there.path("one"), answer).unwrap();
+        let why = there.one.stands(7).unwrap().unwrap_err();
+        assert!(why.contains("asked about #7 at tide/timer and"), "{why}");
+    }
+    // An answer about this one, and none at all.
+    let says = |what: &str| fs::write(there.path("instead"), what).unwrap();
+    says("echo 'gh: Not Found (HTTP 404)' >&2; exit 1");
+    let why = there.one.stands(7).unwrap().unwrap_err();
+    assert!(why.contains("There is no tide/timer"), "{why}");
+    for silence in [
+        "echo 'error connecting to api.github.com' >&2; exit 1",
+        "echo 'gh: Bad credentials (HTTP 401)' >&2; exit 1",
+        "exit 4",
+    ] {
+        says(silence);
+        assert!(there.one.stands(7).is_err(), "{silence}");
+    }
 }
 
 #[test]

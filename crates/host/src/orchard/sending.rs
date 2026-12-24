@@ -24,7 +24,8 @@ use super::{
     show,
 };
 use crate::types::{
-    FinishPullRequest, NotPassed, Problem, PullRequest, Refusal, SendPullRequest, Sends,
+    FinishPullRequest, LeavePullRequest, NotPassed, Problem, PullRequest, Refusal, SendPullRequest,
+    Sends,
 };
 
 /// How long something can still arrive after its answer was lost. GitHub ends its own work on a
@@ -175,7 +176,7 @@ fn named(project: &ProjectView) -> Reply<&UpstreamView> {
     })
 }
 
-fn opened(one: orchard_runner::Opened) -> SendingState {
+pub(super) fn opened(one: orchard_runner::Opened) -> SendingState {
     SendingState::Opened {
         number: i64::try_from(one.number).unwrap_or(i64::MAX),
         as_sent: one.as_sent,
@@ -184,6 +185,7 @@ fn opened(one: orchard_runner::Opened) -> SendingState {
             orchard_runner::Stood::Closed => Stood::Closed,
             orchard_runner::Stood::Merged => Stood::Merged,
         },
+        merged_as: one.merged_as.map(|commit| commit.as_str().into()),
     }
 }
 
@@ -530,6 +532,26 @@ impl Orchard {
         .await
     }
 
+    /// The owner leaves the one as it is that did not get to the end.
+    pub(super) async fn leave(
+        &self,
+        owner: &str,
+        task: &str,
+        leave: LeavePullRequest,
+    ) -> Reply<()> {
+        let tap = tap(owner, &leave.request_id);
+        let was = self.task_view(task).await?.sending;
+        let says = was.as_ref().and_then(|one| show::sent(one, None).problem);
+        if says.as_ref() != Some(&leave.problem) && !self.store.was_made(tap).await? {
+            return Err(outdated("More is known about it now."));
+        }
+        let shown = (&*leave.shown.id, leave.shown.tries);
+        let left = self.store.leave_sending(tap, task, shown, was.as_ref());
+        did(left.await?)?;
+        self.changed();
+        Ok(())
+    }
+
     async fn may_finish(&self, view: &TaskView, shown: &str) -> Reply<()> {
         let project = self.project_view(&view.summary.project).await?;
         let Some(one) = view.sending.as_ref().filter(|one| one.id == shown) else {
@@ -664,7 +686,7 @@ impl Orchard {
         runner(move || copy.commit_to_send(&one)).await
     }
 
-    fn request(&self, one: &SendingView) -> Reply<Request> {
+    pub(super) fn request(&self, one: &SendingView) -> Reply<Request> {
         let what = &one.what;
         let sign_in = self.sign_in_for(&what.host);
         Ok(Request {
