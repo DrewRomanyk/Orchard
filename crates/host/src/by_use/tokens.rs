@@ -107,7 +107,11 @@ mod tests {
 
     fn counting(folder: &std::path::Path, then: &str) -> Vec<String> {
         let runs = folder.join("runs");
-        let script = format!("echo >> '{0}'; {then}; wc -l < '{0}'", runs.display());
+        // On a Mac `wc` puts blanks before the number.
+        let script = format!(
+            "echo >> '{0}'; {then}; echo $(($(wc -l < '{0}')))",
+            runs.display()
+        );
         ["sh", "-c", &script].map(String::from).into()
     }
 
