@@ -2839,8 +2839,13 @@ fn a_paused_project_starts_nothing_over_a_restart() {
         &pause,
         &json!({ "newest": shown["newest"], "stops": stops }),
     );
-    let task = orchard.until_status(&echoes, "Implement", "stopped");
-    assert_eq!(phase(&task, "Implement")["run"]["ending"], "stopped");
+    orchard.until_status(&echoes, "Implement", "stopped");
+    // It is recorded once nothing of the agent is left.
+    until("the worker ended", || run(&echoes)["ending"].is_string());
+    assert_eq!(run(&echoes)["ending"], "stopped");
+    let why = "Stopped because you paused its project.";
+    assert_eq!(run(&echoes)["detail"], why);
+    let task = orchard.task(&echoes);
     assert_eq!(phase(&task, "Implement")["result"], Value::Null);
 }
 
