@@ -56,7 +56,9 @@ pub struct Copied {
 impl Copied {
     /// Branches, files and settings of the owner stay as they are. Git would run their own hook for
     /// a checkout in the new folder, and that could start what the agent wrote, such as with an
-    /// installation. So it runs none. Later commands inside that folder do run hooks, and with a
+    /// installation. So it runs none from a folder of hooks. Hooks and filters that the owner's
+    /// settings name by a command still run, as for every checkout, because without the filters the
+    /// files could be different ones. Later commands inside that folder do run hooks, and with a
     /// relative `core.hooksPath` those are the agent's.
     fn test_it(&self, commit: &str) -> TestIt {
         let mut folder = self.repo.clone().into_os_string();
