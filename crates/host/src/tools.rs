@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use orchard_runner::LONGEST_ANSWER;
 use serde_json::{Value, json};
 
 use crate::{desk::Role, schema};
@@ -321,6 +322,8 @@ impl Tool {
             "name": about.name,
             "description": format!("{description}{}", limits(&schema)),
             "inputSchema": schema,
+            // Claude Code puts a longer answer than its own limit into a file. Others ignore this.
+            "_meta": { "anthropic/maxResultSizeChars": LONGEST_ANSWER },
         })
     }
 }
@@ -419,6 +422,15 @@ mod tests {
             for (name, field) in schema["properties"].as_object().into_iter().flatten() {
                 assert!(field["type"].is_string(), "{} {name}", tool.name());
             }
+        }
+    }
+
+    /// <https://code.claude.com/docs/en/mcp> has this name and the highest number it takes.
+    #[test]
+    fn claude_code_is_asked_to_take_a_long_answer_whole() {
+        for tool in Tool::ALL {
+            let meta = &tool.listed(Role::Worker)["_meta"];
+            assert_eq!(meta, &json!({ "anthropic/maxResultSizeChars": 500_000 }));
         }
     }
 
