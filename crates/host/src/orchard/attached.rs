@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use orchard_core::{AccountKind as Plan, RoutePolicy};
+use orchard_core::{AccountKind as Plan, ExecutionRoute, RoutePolicy};
 use orchard_packs::{Invalid, RunnerPlugin, load_runners};
 use orchard_runner::contract::{
     self, Ability, Bridge, Description, Limit, Pays, Reach as Reached, Ready, Runner,
@@ -618,14 +618,14 @@ impl Orchard {
             .or_else(|| Some("Orchard cannot start work through a plugin yet.".into()))
     }
 
-    /// What the Host itself allows. An account of a plugin never starts by itself.
+    /// What the Host itself allows. Each run through a plugin needs its own tap.
     pub(super) fn policy(&self, account: &AccountView) -> RoutePolicy {
         let policy = self.tools.policy(account);
         match self.of_plugin(&account.id) {
             None => policy,
             Some(known) => RoutePolicy {
+                route: ExecutionRoute::Plugin,
                 provider_allowed: self.why_no_plugin(&known).is_none(),
-                balanced: false,
                 ..policy
             },
         }

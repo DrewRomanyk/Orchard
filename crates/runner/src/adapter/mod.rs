@@ -51,6 +51,8 @@ pub struct Availability {
     pub version: Option<String>,
     /// Why it cannot be used. `None` means it can.
     pub why_not: Option<WhyNot>,
+    /// Who is signed in, if the tool says so. This is personal: never keep, show or log it.
+    pub who: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

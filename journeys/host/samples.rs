@@ -432,6 +432,8 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         phase_details,
         requests,
         plan: plan(),
+        starts_itself: None,
+        starts_before: None,
     }
 }
 
@@ -723,7 +725,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "Approval",
             json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
-            "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"]}),
+            "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"],
+            "startsItself": {"accountId": "a", "phaseIds": ["p"], "before": {"number": 1, "holds": false}}}),
         ),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
         ("SeenTask", json!({"taskId": "t", "state": "[3]"})),
@@ -768,6 +771,17 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "publication": 1, "resultId": "r",
             "opens": {"id": "i", "version": 2}}),
         ),
+        (
+            "ByItself",
+            json!({"accountId": "a", "phaseIds": ["p"], "before": {"number": 0, "holds": false}}),
+        ),
+        ("StartsShown", json!({"number": 1, "holds": true})),
+        (
+            "StartByItself",
+            json!({"requestId": "1", "accountId": "a", "phaseIds": ["p"], "before": {"number": 1, "holds": true},
+            "publication": 1, "newest": 1, "plan": 1}),
+        ),
+        ("AskFirst", json!({"requestId": "1", "number": 1})),
         ("SeenRequest", json!({"id": "q", "version": 2})),
         ("SeenWorker", json!({"phaseId": "p", "generation": 3})),
         ("SeenSave", json!({"phaseId": "p", "number": 3})),
@@ -888,7 +902,24 @@ pub fn an_account() -> Account {
 }
 
 pub fn full_task() -> Task {
-    task(full_design(), vec![phase(), full_phase()], vec![request()])
+    let task = task(full_design(), vec![phase(), full_phase()], vec![request()]);
+    Task {
+        starts_itself: Some(StartsItself {
+            number: 3,
+            account_id: s("codex"),
+            phase_ids: vec![s("p-1")],
+            by: s("Drew"),
+            at: s(AT),
+            holds: true,
+            says: s("Build starts by itself with Codex once “Alarms” is merged."),
+            stuck: Some(s("Codex has reached its limit for now.")),
+        }),
+        starts_before: Some(StartsShown {
+            number: 3,
+            holds: true,
+        }),
+        ..task
+    }
 }
 
 pub fn log() -> Vec<LogLine> {

@@ -1,3 +1,4 @@
+pub mod beforehand;
 #[cfg(test)]
 mod cases;
 pub mod delivery;
@@ -33,7 +34,12 @@ impl Subscription {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExecutionRoute {
     PersonalSubscription(Subscription),
-    Managed { allow_automatic: bool },
+    Managed {
+        allow_automatic: bool,
+    },
+    /// A program of others starts the agent and may not be able to prove that nothing is left. So
+    /// each run needs its own tap, also where the owner approved others beforehand.
+    Plugin,
 }
 
 /// The tools Orchard can run work with, each with its own sign-in.
@@ -57,6 +63,15 @@ impl AccountKind {
             Self::Claude => ExecutionRoute::PersonalSubscription(Subscription::Claude),
         }
     }
+
+    /// Whether the tool can say who is signed in. An approval beforehand then needs that, see
+    /// decision 003.
+    pub fn says_who(self) -> bool {
+        match self {
+            Self::Claude => true,
+            Self::StandIn | Self::Codex | Self::Antigravity => false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +86,8 @@ pub enum Trigger {
     ChosenComment,
     /// A worker asked its project's Lead something.
     LeadQuestion,
+    /// The owner approved this start beforehand, with the account. See [`beforehand`].
+    ApprovedStart,
 }
 
 /// From strictest to loosest, so the smaller of two answers is the one that holds.
@@ -118,9 +135,16 @@ impl RoutePolicy {
         let may_start_itself = match self.route {
             ExecutionRoute::PersonalSubscription(plan) => plan.may_start_itself(),
             ExecutionRoute::Managed { .. } => true,
+            ExecutionRoute::Plugin => false,
         };
         match (self.route, trigger) {
-            (ExecutionRoute::PersonalSubscription(_), Trigger::SharedJob) => Disposition::Block,
+            (
+                ExecutionRoute::PersonalSubscription(_) | ExecutionRoute::Plugin,
+                Trigger::SharedJob,
+            ) => Disposition::Block,
+            (ExecutionRoute::Plugin, trigger) if trigger != Trigger::OwnerRequest => {
+                Disposition::Inbox
+            }
             (_, trigger) if self.budget == Budget::NotSet && trigger != Trigger::OwnerRequest => {
                 Disposition::Inbox
             }
@@ -130,9 +154,12 @@ impl RoutePolicy {
             {
                 Disposition::Inbox
             }
+            // The last one is the owner's own request too, only earlier. So Ask me does not count
+            // for it, and a Claude plan takes it as well.
             (
                 _,
                 Trigger::OwnerRequest
+                | Trigger::ApprovedStart
                 | Trigger::Replacement
                 | Trigger::ChosenComment
                 | Trigger::LeadQuestion,
@@ -196,6 +223,38 @@ mod tests {
             assert!(!asks(key, true));
             assert!(asks(key, false), "Ask me also covers an API key");
         }
+    }
+
+    #[test]
+    fn what_the_owner_approved_starts_on_every_plan_but_not_without_a_budget() {
+        let on = |plan, budget| {
+            let policy = RoutePolicy {
+                balanced: false,
+                budget,
+                ..allowed(ExecutionRoute::PersonalSubscription(plan))
+            };
+            policy.evaluate(Trigger::ApprovedStart)
+        };
+        for plan in PLANS {
+            assert_eq!(on(plan, Budget::Left), Disposition::EligibleForDispatch);
+            assert_eq!(on(plan, Budget::NotSet), Disposition::Inbox);
+            assert_eq!(on(plan, Budget::Spent), Disposition::Block);
+        }
+    }
+
+    #[test]
+    fn each_run_through_a_plugin_needs_its_own_tap() {
+        let on = |trigger| allowed(ExecutionRoute::Plugin).evaluate(trigger);
+        assert_eq!(on(Trigger::OwnerRequest), Disposition::EligibleForDispatch);
+        for by in [
+            Trigger::ApprovedStart,
+            Trigger::Replacement,
+            Trigger::ChosenComment,
+            Trigger::LeadQuestion,
+        ] {
+            assert_eq!(on(by), Disposition::Inbox, "{by:?}");
+        }
+        assert_eq!(on(Trigger::SharedJob), Disposition::Block);
     }
 
     #[test]

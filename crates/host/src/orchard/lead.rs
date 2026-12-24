@@ -67,10 +67,11 @@ impl Orchard {
         let base = self.empty_notes(project).await?;
         let (mut policy, reach) = (self.policy(&account), self.reach(&account));
         policy.provider_allowed &= ready && self.why_not_start(&account.id).is_none();
+        let who = self.tools.who(&account.id);
         let started = (self.store).start_lead(SPACE, project, &base, policy, reach);
         if let LeadStarted::New(handed) = started.await? {
             fault::point("lead started");
-            self.launch(handed.worker, account.id);
+            self.launch(handed.worker, account.id, who);
         }
         Ok(())
     }

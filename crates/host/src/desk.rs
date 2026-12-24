@@ -87,6 +87,8 @@ desk! {
         add_task(owner: &str, project: &str, new: NewTask) -> Task;
         edit_design(owner: &str, task: &str, new: NewRevision) -> Task;
         approve(owner: &str, task: &str, approval: Approval) -> Task;
+        start_by_itself(owner: &str, task: &str, start: StartByItself) -> Task;
+        ask_first(owner: &str, task: &str, ask: AskFirst) -> Task;
         start(owner: &str, phase: &str, start: Start) -> Task;
         resume(owner: &str, phase: &str, resume: Continue) -> Task;
         stop(owner: &str, phase: &str, stop: Stop) -> Task;

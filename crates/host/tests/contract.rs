@@ -64,12 +64,20 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let full = Task {
         summary: summaries().remove(0),
         plan: full_plan(),
-        ..task(full_design(), vec![phase(), full_phase()], vec![request()])
+        ..full_task()
     };
     add(
         "Task",
         vec![json(&task(design(), vec![], vec![])), json(&full)],
     );
+    let starts = full.starts_itself.unwrap();
+    let over = StartsItself {
+        holds: false,
+        says: s("It does not start by itself any more, because its design changed."),
+        stuck: None,
+        ..full_task().starts_itself.unwrap()
+    };
+    add("StartsItself", vec![json(&over), json(&starts)]);
     add("TaskPlan", vec![json(&plan()), json(&full_plan())]);
     add("Wait", waits().iter().map(json).collect());
     add("Word", words().iter().map(json).collect());
@@ -378,6 +386,10 @@ fn the_host_reads_what_the_client_sends() {
             "NewWait" => reads::<NewWait>(name, &body, required),
             "SayPoint" => reads::<SayPoint>(name, &body, required),
             "DropTask" => reads::<DropTask>(name, &body, required),
+            "ByItself" => reads::<ByItself>(name, &body, required),
+            "StartsShown" => reads::<StartsShown>(name, &body, required),
+            "StartByItself" => reads::<StartByItself>(name, &body, required),
+            "AskFirst" => reads::<AskFirst>(name, &body, required),
             "TakeUpTask" => reads::<TakeUpTask>(name, &body, required),
             other => panic!("{other} is not read"),
         }

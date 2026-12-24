@@ -1,4 +1,5 @@
 mod actions;
+mod beforehand;
 mod board;
 mod checks;
 mod commands;
@@ -22,6 +23,7 @@ mod words;
 mod workers;
 
 pub use actions::{Act, Outcome as ActionOutcome};
+pub use beforehand::{ByItself, StartsByItself, StartsShown, StartsView, ToStart};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};

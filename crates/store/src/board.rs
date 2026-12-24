@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use orchard_core::{
+    beforehand::Ended,
     point::{self, News, Point, Reading, Source, Stage, Word},
     wait::{self, Affected, Flag, Listed, Step, Wait, holding, in_vain, sentence, turned},
 };
@@ -11,6 +12,7 @@ use sqlx::{Error, Result, Row, SqliteConnection};
 
 use crate::{
     Store,
+    beforehand::{self, Beforehand, StartsShown, StartsView},
     leads::may_act,
     values::{json, point_name, point_named, step_name, step_named},
     workers::Worker,
@@ -34,6 +36,10 @@ pub struct PlanView {
     pub dropped: Option<Dropped>,
     /// The tasks that wait for it and are not finished.
     pub waited_for_by: Vec<String>,
+    /// What the owner approved to start by itself, as long as something of it did not start.
+    pub starts: Option<StartsView>,
+    /// The newest such approval, also if all of it has started.
+    pub starts_shown: StartsShown,
 }
 
 /// The owner dropped the task and did not take it up again.
@@ -261,6 +267,7 @@ pub(crate) struct Known {
     /// Each with its reason.
     pub waits: Vec<(Listed<String>, String)>,
     pub heard: Vec<Heard>,
+    beforehand: Option<Beforehand>,
 }
 
 impl Known {
@@ -401,6 +408,7 @@ impl Board {
                 },
                 waits: Vec::new(),
                 heard: Vec::new(),
+                beforehand: None,
             })
         });
         let tasks = tasks.collect::<Result<Vec<_>>>()?;
@@ -432,6 +440,10 @@ impl Board {
             };
             let listed = Listed { wait, by_owner };
             tasks[place(&task)?].waits.push((listed, why));
+        }
+
+        for (task, one) in beforehand::read(tx, space, None).await? {
+            tasks[place(&task)?].beforehand = Some(one);
         }
 
         let words = sqlx::query("SELECT * FROM words WHERE space=? ORDER BY id")
@@ -611,6 +623,62 @@ impl<'a> Look<'a> {
         says.collect()
     }
 
+    /// What the owner approved to start by itself, for the next phase that it is about.
+    fn starts(&self, known: &Known) -> Option<StartsView> {
+        let one = known.beforehand.as_ref()?;
+        let position = one.phases.first()?.1;
+        let place = position as usize - 1;
+        let says = match one.ended {
+            Some(why) => {
+                let mut says = format!(
+                    "It does not start by itself any more, because {}.",
+                    why.words()
+                );
+                if let (Ended::TakenBack, Some(phase)) = (why, &one.working) {
+                    says += &format!(" {phase} has already started. Stop it there.");
+                }
+                says
+            }
+            None => {
+                let list = known.list();
+                let reads = |on: &String, point| self.reads(on, point);
+                let holding = holding(&list, Step::Phase(position), reads);
+                let before = place.checked_sub(1).map(|before| &known.phases[before]);
+                let before = before.filter(|phase| phase.accepted.is_none());
+                let before = before.map(|phase| &*phase.name);
+                let phases = one.phases.iter();
+                let mut steps = phases.map(|at| &*known.phases[at.1 as usize - 1].name);
+                let step = steps.next()?;
+                let later: Vec<_> = steps.collect();
+                let title = |id: &String| self.title(id);
+                let mut says = wait::starts(step, &one.name, before, &holding, &later, title);
+                if one.signed_in.is_none() {
+                    says += &format!(
+                        " Orchard cannot tell who is signed in to {}, so it runs as whoever that \
+                         is then.",
+                        one.name
+                    );
+                }
+                match one.may_spend {
+                    true => says,
+                    false => format!(
+                        "{says} But first decide what {} may spend. Until then nothing starts.",
+                        one.name
+                    ),
+                }
+            }
+        };
+        Some(StartsView {
+            number: one.number,
+            account: one.account.clone(),
+            by: one.by.clone(),
+            at: one.at,
+            phases: one.phases.iter().map(|(id, _)| id.clone()).collect(),
+            ended: one.ended,
+            says,
+        })
+    }
+
     pub fn view(&self, known: &Known) -> PlanView {
         let list = known.list();
         let at = self.step(known);
@@ -643,6 +711,9 @@ impl<'a> Look<'a> {
             says,
             words: known.heard.iter().map(|heard| heard.view.clone()).collect(),
             stage: self.stage(known),
+            starts: self.starts(known),
+            starts_shown: (known.beforehand.as_ref())
+                .map_or_else(StartsShown::default, Beforehand::shown),
             done: known.said.done,
             dropped: known.dropped.clone(),
             waited_for_by: self
