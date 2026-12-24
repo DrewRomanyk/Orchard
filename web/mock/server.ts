@@ -1931,7 +1931,7 @@ export class Mock {
 }
 
 /** The Host knows it from the mark in the workflow. In this story it is the phase with this name. */
-const isReview = (phase: Phase) => phase.readOnly && phase.name === "Review";
+const isReview = (phase: T.Phase) => phase.readOnly && phase.name === "Review";
 
 /** A tap may only pass on what its screen showed. Results of checks are no instructions. */
 function unseen(waiting: T.Message[], shown: string[]): void {
