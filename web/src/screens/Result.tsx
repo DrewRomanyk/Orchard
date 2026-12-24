@@ -11,6 +11,7 @@ import { focusOn, useChange, useWords } from "../ui/use.ts";
 import { checkWord, count, list, short } from "../ui/words.ts";
 import { Delivery } from "./Delivery.tsx";
 import { approved, designChanged } from "./facts.ts";
+import { begins, Next, nextOf } from "./Next.tsx";
 import { commandsOf, olderOf, Unread } from "./OlderChecks.tsx";
 import type { TaskView } from "./Task.tsx";
 import { TryIt } from "./TryIt.tsx";
@@ -88,7 +89,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
           Check output and {count(claims, "claim")}{old ? `, ${old} outdated` : ""}
         </Button>
       </p>
-      {result.decision ? <Decided result={result} phase={phase} dropped={task.stage === "dropped"} />
+      {result.decision ? <Decided result={result} phase={phase} view={view} />
         : task.stage === "dropped" ? <p className="note">You had not decided about this before the task was dropped.</p>
         : phase.status === "left_out" ? <p className="note"><b>Outdated.</b> You went on without this phase, so nobody decides about this any more.</p>
         : current && overtaken ? <p className="note"><b>Outdated.</b> The next worker first handles what you wrote after this was made. Then it proposes a result again.</p>
@@ -100,13 +101,16 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
   );
 }
 
-function Decided({ result, phase, dropped }: { result: PhaseResult; phase: Phase; dropped: boolean }) {
+function Decided({ result, phase, view: { task, open } }: { result: PhaseResult; phase: Phase; view: TaskView }) {
   const d = result.decision!;
+  const next = nextOf(task);
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-1 border-t border-border pt-3">
       <p><b>{d.kind === "accepted" ? "Accepted" : "Sent back"}</b> <span className="text-muted-foreground">by <Inert text={d.by} />, <When at={d.at} /></span></p>
       {d.note && <p>With the note <Quote text={d.note} /></p>}
-      {d.kind === "accepted" && phase.delivery && <Delivery phase={phase} dropped={dropped} />}
+      {d.kind === "accepted" && phase.delivery && <Delivery phase={phase} dropped={task.stage === "dropped"} />}
+      {/* What a worker of this phase does now stands right below. */}
+      {next && (next.id !== phase.id || begins(next)) && <Next id={`next-${phase.id}`} task={task} phase={next} open={open} />}
     </div>
   );
 }
@@ -170,7 +174,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   const send = (was: NonNullable<typeof shown.facts>, body: Pick<ResultDecision, "decision" | "note" | "despiteChecks">, say: string) =>
     void change.send<Task, ResultDecision>(paths.phase(phase.id) + "/result", {
       resultId: was.result.id, commit: was.result.commit, publication: was.result.publication, checks: was.checks, ...body,
-    }, { say, shows: paths.read.task(task.id), focus: `phase-${phase.id}`, ...(body.note === undefined ? {} : { sent: key }) });
+    }, { say, shows: paths.read.task(task.id), focus: [`next-${phase.id}`, "pull-request", `phase-${phase.id}`], ...(body.note === undefined ? {} : { sent: key }) });
   const leave = () => {
     setDespite(false);
     setReturning(undefined);

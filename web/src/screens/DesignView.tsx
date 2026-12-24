@@ -15,6 +15,7 @@ import { Plan } from "./Begin.tsx";
 import { all, canStart, Starting, starting, startingFacts, startingNames, whyNotStarting } from "./ByItself.tsx";
 import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
 import { approved as approvedOf, designChanged, LEFT_OUT, leftOut, undecided } from "./facts.ts";
+import { Next, nextOf } from "./Next.tsx";
 import type { TaskView } from "./Task.tsx";
 
 interface Draft {
@@ -37,13 +38,14 @@ export interface Reading {
  * `heading` is the ID of the heading above it, which gets the focus after a change. `kept` holds what is
  * being read while the owner looks at something else, so that no other revision takes its place unseen.
  */
-export function DesignView({ task, project, projectUnread, accounts, revision, show, heading, kept }: {
+export function DesignView({ task, project, projectUnread, accounts, revision, show, open, heading, kept }: {
   kept: RefObject<Reading | undefined>;
-  task: Task; project: Project | undefined; projectUnread: boolean; accounts: Account[] | undefined; revision: number | undefined; show: TaskView["show"]; heading: string;
+  task: Task; project: Project | undefined; projectUnread: boolean; accounts: Account[] | undefined; revision: number | undefined; show: TaskView["show"]; open: TaskView["open"]; heading: string;
 }) {
   const { design } = task;
   const { latest, publication, edit } = design;
   const dropped = task.stage === "dropped";
+  const next = nextOf(task);
   // What is on screen stays on screen. A newer revision is offered, never swapped in under a tap.
   const [at, setAt] = useState<Reading>(() => kept.current ?? { opened: latest.number, revision: latest.number });
   const { opened } = at;
@@ -138,6 +140,7 @@ export function DesignView({ task, project, projectUnread, accounts, revision, s
         </div>
       )}
       {isLatest && !approved && !dropped && <Approve key={shown} task={task} project={project} projectUnread={projectUnread} accounts={accounts} shown={shown} off={off} heading={heading} />}
+      {isLatest && approved && next && <Next id={APPROVED} task={task} phase={next} done="Approved." open={open} />}
       {isLatest && !draft && !dropped && <p><Button variant="outline" onClick={write}>Edit the design</Button></p>}
     </div>
   );
@@ -148,6 +151,8 @@ function nameOf(n: number, approved: number | undefined, newest: number): string
   return `r${n}${marks.length ? ` (${marks.join(", ")})` : ""}`;
 }
 
+/** What takes the place of the card once its revision is approved. */
+const APPROVED = "approved";
 const CHECKS = "the checks that count for this task";
 
 function Approve({ task, project, projectUnread, accounts, shown: revision, off, heading }: {
@@ -219,7 +224,7 @@ function Approve({ task, project, projectUnread, accounts, shown: revision, off,
           ...(itself && { startsItself: starting(was, itself)! }),
         }, {
           say: (now) => `Approved r${was.revision}. ${itself ? now.startsItself?.says ?? "It has started." : "Nothing has started."}`,
-          shows: paths.read.task(task.id), focus: heading, refused: () => setRefused(true),
+          shows: paths.read.task(task.id), focus: [APPROVED, heading], refused: () => setRefused(true),
         });
       }}>Approve r{revision}{itself && " and let agents start"}</Act>
       {itself && refused && <p className="note"><b>The design is not approved yet.</b> Choose another agent, or take away the tick and approve.</p>}
