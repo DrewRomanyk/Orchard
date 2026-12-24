@@ -111,10 +111,10 @@ impl Tool {
                 description: "Save the files in your folder and mark messages as handled, both or \
                     neither. Call this whenever something works and before anything slow or risky, \
                     because another worker continues from the last save if you stop. Orchard makes \
-                    the commit and then runs the project's checks, so do not commit yourself. The \
-                    results arrive with take_messages. In a read-only phase the save holds the \
-                    files you were given, without your edits, and you still need one before \
-                    attach_evidence. Your run continues.",
+                    the commit, so do not commit yourself. If your task has checks, it then runs \
+                    them. Do not wait for them: new results arrive with take_messages. In a \
+                    read-only phase the save holds the files you were given, without your edits, \
+                    and you still need one before attach_evidence. Your run continues.",
                 schema: contract!("worker-tools/save_progress.schema.json"),
             },
             Self::RequestHelp => About {
@@ -428,12 +428,8 @@ mod tests {
     #[test]
     fn a_lead_is_not_told_that_its_notes_are_checked() {
         let said = |role| Tool::SaveProgress.listed(role)["description"].to_string();
-        assert!(said(Role::Worker).contains("runs the project's checks"));
-        assert!(
-            !said(Role::Lead).contains("project's checks"),
-            "{}",
-            said(Role::Lead)
-        );
+        assert!(said(Role::Worker).contains("If your task has checks"));
+        assert!(!said(Role::Lead).contains("checks"), "{}", said(Role::Lead));
         assert!(said(Role::Lead).contains("notes"));
     }
 

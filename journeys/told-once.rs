@@ -402,6 +402,29 @@ async fn only_checks_on_a_current_save_run() -> Result<()> {
     Ok(())
 }
 
+/// The skill says so to every worker, so that none waits for a check or asks for it again.
+#[tokio::test]
+async fn a_check_result_that_nobody_took_does_not_hold_up_a_finish() -> Result<()> {
+    let desk = Desk::open().await?;
+    let worker = desk.start(0, "base").await?;
+    desk.one.save(&worker, saving(0, "c1")).await?;
+    let on = CheckOn {
+        space: "home",
+        project: &desk.project,
+        commit: "c1",
+        name: "test",
+    };
+    let attempt = desk.one.start_check(on).await?.unwrap();
+    let ended = desk.one.end_check(on, attempt, CheckState::Fail, "Quiet.");
+    assert!(ended.await?);
+    let untaken = "SELECT count(*) FROM deliveries WHERE state='pending'";
+    let untaken: i64 = sqlx::query_scalar(untaken).fetch_one(&desk.raw).await?;
+    assert_eq!(untaken, 1);
+    let finished = desk.one.finish(&worker, saving(1, "c1"), "Louder", &[]);
+    assert!(matches!(finished.await?, Finished::Proposed(_)));
+    Ok(())
+}
+
 /// The newer save is not checked yet, so the older result is still the newest. It keeps its own
 /// commit and output.
 #[tokio::test]
