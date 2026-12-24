@@ -44,6 +44,11 @@ export const askingFirst = (account: Account | undefined): { sending?: string; l
     : account.kept ? { sending: `Asking ${account.name} first. This can take half a minute.` }
     : { late: `Orchard may be asking ${account.name} first. This can take half a minute.` };
 
+/** That Orchard cannot tell for whom a start runs, in the Host's words. It belongs beside who pays. */
+export function RunsAs({ account: { runsAs } }: { account: Account }) {
+  return runsAs !== undefined && <p className="text-muted-foreground"><Inert text={runsAs} /></p>;
+}
+
 /** That an account counts as ready from an older answer, because its tool was only slow since. */
 export function Kept({ account: { kept, limit } }: { account: Account }) {
   return kept && (

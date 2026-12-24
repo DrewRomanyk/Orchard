@@ -1,4 +1,4 @@
-import { expect, opened, overview, readWorkerLog, test } from "./orchard.ts";
+import { audit, expect, opened, overview, readWorkerLog, test } from "./orchard.ts";
 
 // What the page says is what happened, also when it went wrong.
 
@@ -233,4 +233,60 @@ test("an accepted phase promises no next worker for what still waits there", asy
   await expect(page.getByText("Recovery journey: pass, on commit b7c4410e9d2f")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Only if you reopen this phase, its next worker gets this" })).toBeVisible();
   await expect(page.getByText("Waiting for the next worker")).toHaveCount(0);
+});
+
+test("every tap that starts an agent says if nobody can tell who is signed in", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const whoever = "Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.";
+  mock.project("prj-pack").lead!.accountId = "acc-codex";
+  const main = page.getByRole("main");
+
+  await orchard.open("tasks/t-logs");
+  const start = main.getByRole("region", { name: "Start Build" });
+  await start.getByRole("radio", { name: "Claude Code" }).check();
+  await expect(start).toContainText("Your Claude plan.");
+  await expect(start).not.toContainText("cannot tell who is signed in");
+  await start.getByRole("radio", { name: "Codex" }).check();
+  await expect(start).toContainText(whoever);
+  // A tool that names the person can stop doing so while the owner reads.
+  await start.getByRole("radio", { name: "Claude Code" }).check();
+  mock.world.accounts.find((one) => one.id === "acc-claude")!.runsAs = whoever.replace("Codex", "Claude Code");
+  mock.changed();
+  await expect(start).toContainText("Changed while you were here: what Claude Code costs or may do");
+  await expect(start).toContainText("Orchard cannot tell who is signed in to Claude Code");
+
+  await page.goto(`${orchard.url}#/tasks/t-names`);
+  mock.phase("t-names-build")[0].status = "stopped";
+  mock.changed(["t-names"]);
+  const again = main.getByRole("region", { name: "Continue Build" });
+  await again.getByRole("radio", { name: "Codex" }).check();
+  await expect(again).toContainText(whoever);
+
+  await page.goto(`${orchard.url}#/tasks/t-council`);
+  await expect(main.getByRole("article", { name: /Is a change to a public contract/ })).toContainText(whoever);
+  await page.goto(`${orchard.url}#/projects/prj-pack/lead`);
+  await expect(main.getByText(whoever)).toBeVisible();
+  await audit(page);
+
+  // Saving this lets questions start the Lead without another tap.
+  await page.goto(`${orchard.url}#/projects/prj-pack`);
+  await main.getByRole("button", { name: "Change the Lead" }).click();
+  const settings = main.locator(".panel").filter({ hasText: "Who sees questions first?" });
+  await settings.getByRole("radio", { name: "Codex" }).check();
+  await expect(settings).toContainText(whoever);
+});
+
+test("what a start costs holds back no question to a Lead that is at work", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const { lead } = mock.project("prj-pack");
+  Object.assign(lead!, { status: "working", run: { generation: 1, accountId: lead!.accountId, startedAt: new Date().toISOString(), publication: 0, revision: 0 } });
+  await orchard.open("tasks/t-council");
+  const card = page.getByRole("article", { name: /Is a change to a public contract/ });
+  const ask = card.getByRole("button", { name: "Ask the Lead" });
+  await expect(ask).toHaveAttribute("aria-disabled", "false");
+  mock.world.accounts.find((one) => one.id === lead!.accountId)!.pays = "Your Claude plan, which has changed.";
+  mock.changed();
+  await expect(card).toContainText("Your Claude plan, which has changed.");
+  await expect(ask).toHaveAttribute("aria-disabled", "false");
+  await expect(card).not.toContainText("Changed while you were here");
 });
