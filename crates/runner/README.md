@@ -178,7 +178,12 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 - **`AgentRoom::try_out`** builds one and a second one in it, as Codex does for its commands. If either fails, it refuses with one reason, and there is no weaker room. A person can see that before: `sh scripts/try-linux-sandbox.sh` ends with a line about it. Ubuntu 24.04 with its restriction for AppArmor was not tried. The profile for bubblewrap there may forbid the second one.
 - **`AgentRoom::start`** looks at the plan and the disk again, starts a guard, writes the guard's number and the run's folder into `room.json` in that folder, and only then lets it go. `orchard room` is the first program inside. It compares the number of each file and folder with what was looked at, so nothing that was exchanged meanwhile is used. That a start worked does not mean that the program in the room is ready.
 - **A run gets one room at most.** The note never replaces one, so a second start is refused, and so is any start after an end.
-- **It has no network.** A plan that names a server is refused until a room can reach exactly that one.
+- **It has a network with nothing but itself, and one way out.** `orchard room` opens the ports of the room, hands them once to the Host through a socket, and only then starts the program. By then the socket is gone. If anything about that goes wrong, or something else was there first, nothing starts. The ports belong to the network of the room, so a second room with its own network does not have them.
+- **The way out is a small proxy in the Host's process.** Programs find it through the usual variables, and one that ignores them reaches nothing. It knows only `CONNECT name:port`, exactly as the owner confirmed it, and never looks up any other name. A confirmed server on this computer also has its own number in the room.
+- **An address has one of three kinds:** on the internet, in the owner's own network, or on this computer. The owner confirms the kind with the name. The Host asks for the addresses once for each connection, and uses only those of this kind. So a name may change its address, but not lead somewhere else. Addresses of tunnels count as the own network, and all addresses of this computer's interfaces as this computer. No room reaches the addresses of a single cable, such as 169.254.169.254, where clouds answer with sign-ins.
+- **The Host's port leads only to the tools of this run,** see `room_tools` in the Host. In the room it has the same number, but the Host's own port is never behind it. No page, no other route and no token of another run works there, and the proxy refuses that number too, whatever was confirmed.
+- **The log has each connection** with its server, how long it was open and how much went each way, up to 200, and after that the sums. It names at most 20 refused servers, without anything but the characters of a name. It never has any content. A sum is lost if the Host is killed.
+- **A room can hold up only itself.** It has at most 100 connections, 10 seconds and 8 KB for a question, and threads of its own. All rooms together use at most half of the files that the Host may open. When the guard has ended, the Host closes all of it.
 - **The end has a grace.** When the Host stops a run or is gone itself, the guard tells everything in the room to end, and the room stays until its program has ended or the time is over. `end_room` does not ask. If another Host still holds the room, it waits for the grace and then ends it by force.
 - **The room ends with its guard, whatever ends the guard.** Bubblewrap asks the kernel for that too late to rely on it: ended while it starts, it can leave a room that goes on. So the guard holds a pipe open, as for a check, and the first program inside ends the room once it closes.
 - **`end_room`** is for whoever comes next, also after a restart. It needs only the run's folder. Without a note there never was a room, and now none can start. With a note of another run, or evidence that cannot be read, it fails, and then nobody may take the place. Whatever is from before the computer started has ended.
@@ -188,6 +193,9 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 
 What stays open:
 
+- **A confirmed server can receive anything that the agent can read.** Large providers also have many names behind one address. A program can connect to a confirmed name there and then ask for another one. Orchard does not look into the connection, so it does not see that.
+- Codex closes the network for its own commands. If somebody opens it, they reach the confirmed servers too. Orchard does not do that. The plugin could, with the settings that it prepares in the room's home, and so could whoever allows a command to run without that sandbox.
+- A computer that reaches the internet only through a proxy, as some at work do, cannot use such a room for servers there. The connection fails, and the log names the proxy as the likely reason.
 - `/proc` can be written to as far as the system lets an ordinary user, and `/proc/keys` shows the names of the owner's keys, not what is in them. An agent mounts it again for its own commands, so covering it here would not help.
 - A closed folder that is mounted a second time is recognized, and so is the home folder. A folder from inside a closed one, mounted elsewhere, is not. The owner confirms each path.
 - In namespaces of its own, an agent reaches more of the kernel than a check does.
@@ -195,7 +203,7 @@ What stays open:
 - `/tmp` is memory and has no limit of its own. Bubblewrap can set one only from 0.7.0 on, and the rest works with older ones.
 - If the guard is killed in the first milliseconds, bubblewrap's other half can stay behind. It waits forever and starts nothing, but `end_room` cannot tell. It says that something may be left, and the place stays taken until somebody ends that process.
 
-`tests/agent_room.rs` attacks it from inside and kills the Host at 37 moments, from before the guard to after the end, and the guard at 30 while the room starts.
+`tests/agent_room.rs` attacks it from inside and kills the Host at 37 moments, from before the guard to after the end, and the guard at 30 while the room starts. `tests/agent_room/way_out.rs` looks for ways past the proxy, and [closed-room](../../journeys/closed-room.rs) for ways to the rest of the Host.
 
 ## Checks
 

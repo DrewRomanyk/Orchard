@@ -2,7 +2,7 @@
 //! in it. It needs no rights, but the system must let it make namespaces.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     env,
     ffi::OsStr,
     fs,
@@ -24,7 +24,12 @@ use super::{
 };
 use crate::{
     error::{Result, refused},
+    git::{remove, unique},
     group::spawning,
+    in_room::Inside,
+    leash::lifeline,
+    run::GuardCommand,
+    way_out::{DOOR, SOCKET, WayOut},
 };
 
 const SHELL: &str = "/bin/sh";
@@ -344,6 +349,7 @@ const SECOND_ROOM: &str = "--unshare-all --ro-bind / / --proc /proc --dev /dev -
 /// when everything is asked to stop, so that the agent has its time to end.
 fn agent(
     shown: &[(&'static str, &Path)],
+    door: &Path,
     sandbox: &Sandbox,
     folder: &Path,
     with_parent: Option<&str>,
@@ -362,6 +368,7 @@ fn agent(
     // Before the folders, because one of them can lie in there.
     all.extend(AGENT_OWN.split(' ').map(PathBuf::from));
     all.extend(folders(shown, &sandbox.private, Way::Whole));
+    all.extend(["--ro-bind".into(), door.into(), DOOR.into()]);
     all.extend(ending(Way::Whole).map(PathBuf::from));
     all.extend(["--chdir".into(), folder.into(), "--".into()]);
     all
@@ -370,6 +377,7 @@ fn agent(
 /// The program that builds the room, its arguments, and what each path in it was made of.
 pub(super) fn agent_command(
     shown: &[(&'static str, &Path)],
+    door: &Path,
     sandbox: &Sandbox,
     folder: &Path,
 ) -> Result<(PathBuf, Vec<PathBuf>, Ids)> {
@@ -377,43 +385,55 @@ pub(super) fn agent_command(
         .iter()
         .map(|(_, path)| Ok(((*path).into(), at(path)?)))
         .collect();
-    let args = agent(shown, sandbox, folder, Some(WITH_PARENT));
+    let args = agent(shown, door, sandbox, folder, Some(WITH_PARENT));
     Ok((SHELL.into(), args, ids?))
 }
 
-/// Builds such a room and a second one in it, as an agent does. It ends by itself, like
-/// [`try_out`].
-pub(super) fn try_agent(sandbox: &Sandbox) -> Result<()> {
+/// Builds such a room and a second one in it, as an agent does. `helper` starts the program in every
+/// room, once somebody has taken over its ports. Here they lead nowhere. It ends by itself, like [`try_out`].
+pub(super) fn try_agent(sandbox: &Sandbox, helper: &GuardCommand) -> Result<()> {
     if sandbox.how.way != Way::Whole {
         return refused("this container does not let it have a process list of its own.");
     }
     let bwrap = &sandbox.program;
-    let output = spawning(
-        Command::new(SHELL)
-            .args(agent(
-                &[("--ro-bind", bwrap)],
-                sandbox,
-                Path::new("/"),
-                None,
-            ))
-            .arg(bwrap)
-            .args(SECOND_ROOM.split(' '))
-            .env_clear()
-            .current_dir("/")
-            .process_group(0)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped()),
-    )?
-    .wait_with_output()?;
+    let program = helper.program.canonicalize()?;
+    let door = sandbox.private.join(format!("door-{}", unique()));
+    fs::create_dir(&door)?;
+    let way_out = WayOut::open(&door, BTreeMap::new(), None);
+    let shown = [bwrap.as_path(), &program].map(|path| ("--ro-bind", path));
+    let inside = Inside {
+        made_of: vec![],
+        door: Path::new(DOOR).join(SOCKET),
+        ports: vec![],
+    };
+    let mut command = Command::new(SHELL);
+    command
+        .args(agent(&shown, &door, sandbox, Path::new("/"), None))
+        .arg(&program)
+        .args(&helper.args)
+        .arg(serde_json::to_string(&inside).unwrap_or_default())
+        .arg(bwrap)
+        .args(SECOND_ROOM.split(' '))
+        .env_clear()
+        .current_dir("/")
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let output = way_out.and_then(|_way_out| {
+        let _held = lifeline(&mut command)?;
+        Ok(spawning(&mut command)?.wait_with_output()?)
+    });
+    remove(&door)?;
+    let output = output?;
     if output.status.success() {
         return Ok(());
     }
     let said = String::from_utf8_lossy(&output.stderr);
     let said = said.lines().next().unwrap_or("nothing").trim();
     refused(format!(
-        "an agent has to close in its own commands there, and this system does not let it. \
-         Bubblewrap said: {said}"
+        "it has to hand over its ports, and an agent has to close in its own commands there. This \
+         system does not let it. It said: {said}"
     ))
 }
 

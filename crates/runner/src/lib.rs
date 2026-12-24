@@ -26,6 +26,7 @@ mod serve;
 pub mod stand_in;
 mod text;
 mod toolbox;
+mod way_out;
 
 pub use adapter::{
     Adapter, Answer, Answered, Antigravity, Assignment, Availability, ByUse, Claude, Codex, Effort,
@@ -50,3 +51,4 @@ pub use sandbox::{CheckRoom, Network, Sandbox};
 pub use serve::Served;
 pub use text::plain;
 pub use toolbox::{Outcome, Toolbox, Tried, Where, before_mise, mise_trust, try_programs};
+pub use way_out::{Reach, Tools};

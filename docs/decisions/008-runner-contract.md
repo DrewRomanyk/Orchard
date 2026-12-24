@@ -149,6 +149,8 @@ To write safely, a room would need the owner's whole `.codex` folder. That holds
 
 The price: a run that outlasts the sign-in fails, and a plugin has to see to it before the start that enough time is left. How long OpenAI lets an old sign-in work after a newer one was given is not known here. An agent in the room can still read the file, also the part that renews, and the shared server can through it.
 
+**One way out, in the Host.** The room gives its ports to the Host, and a proxy in the Host's process answers there. It ends with the Host, and no second process has to be guarded. The price is that the Host reads up to 8 KB of a question that an agent wrote. A socket in the room was tried first. A second sandbox with its own network still reached it, while it does not reach a port. The kind of address belongs to what the owner confirms, because a shared server can stand in a private network, and a name can be made to lead there. The proxy does not check the name inside TLS: that needs a parser for foreign data, and encrypted greetings get around it.
+
 **What stays open:** whoever runs a confirmed server can steer the program in the room. The owner has to read that before they confirm.
 
 ## 4. What each runner has today
