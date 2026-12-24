@@ -540,6 +540,7 @@ dies_once! {
     owner_stops: Decision true "stop recorded",
     stopped_run_is_gone: Decision true "run stopped",
     stopped_edits_kept: Decision true "aside kept",
+    lead_not_woken: Routine false "asked",
     lead_started: Routine false "lead started",
     lead_copied: Routine false "copied:2",
     lead_runs: Routine false "agent runs:2",
