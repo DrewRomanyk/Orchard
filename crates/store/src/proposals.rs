@@ -269,7 +269,8 @@ impl Store {
         } = lead;
         let mut tx = self.write().await?;
         let project: Option<String> = sqlx::query_scalar(
-            "SELECT project FROM phases WHERE space=? AND id=? AND task IS NULL",
+            "SELECT project FROM phases WHERE space=? AND id=? AND task IS NULL
+            AND project IS NOT NULL",
         )
         .bind(space)
         .bind(phase)

@@ -483,7 +483,7 @@ pub(crate) async fn end_overdue(
     let fenced: Vec<(String, i64)> = sqlx::query_as(
         "UPDATE workers AS w SET state='fenced' WHERE space=?1 AND state='active'
         AND phase IN (SELECT id FROM phases WHERE space=?1 AND task IS NULL
-            AND id=coalesce(?2,id))
+            AND project IS NOT NULL AND id=coalesce(?2,id))
         AND (EXISTS (SELECT 1 FROM lead_queue q WHERE q.space=w.space AND q.lead=w.phase
                 AND q.taken=1 AND q.deadline<=?3)
             AND NOT EXISTS (SELECT 1 FROM lead_messages m WHERE m.space=w.space

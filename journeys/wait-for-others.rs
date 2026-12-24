@@ -15,9 +15,9 @@ use orchard_core::{
     wait::{Refused, Step, Wait},
 };
 use orchard_store::{
-    Ending, Impossible, LeadSaid, LeadShown, LeadStarted, NO_RESET, NewWait, Order, Plan, Planned,
-    Progress, Refusal, Report, Rest, Role, Saving, Says, Speaker, StartsShown, Store, Taken,
-    TalkShown, TalkState, Tapped, TaskSummary, WaitView, Worker,
+    Ending, Impossible, LeadSaid, LeadShown, LeadStarted, List, NO_RESET, NewWait, Order, Plan,
+    Planned, Progress, Proposed, Refusal, Report, Rest, Role, Saving, Says, Speaker, StartsShown,
+    Store, Taken, TalkShown, TalkState, Tapped, TaskSummary, WaitView, Worker,
 };
 use serde_json::Value;
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
@@ -2090,7 +2090,21 @@ async fn a_run_can_be_for_neither_a_task_nor_a_lead() -> Result<()> {
         .await?;
     assert_eq!(changes, [("home".into(), String::new(), String::new())]);
 
+    // A Lead's limits are not its own.
+    sqlx::raw_sql("UPDATE runs SET started_at='2000-01-01T00:00:00.000Z' WHERE phase='one'")
+        .execute(&desk.raw)
+        .await?;
+    assert_eq!(store.hand_up_overdue("home").await?, []);
+    assert!(store.is_active(&worker).await?);
+
     // What only a Lead does is refused, and its end gives nobody's questions away.
+    let list = List {
+        why: String::new(),
+        tasks: vec![],
+    };
+    let none = BTreeMap::new();
+    let proposed = store.propose(&worker, "call", &list, &none).await?;
+    assert_eq!(proposed, Proposed::WrongRole);
     let saving = Saving {
         after: 0,
         files: "notes",
