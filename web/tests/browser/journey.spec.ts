@@ -571,7 +571,7 @@ test("the outcome stays the same in a design that was edited, until the owner wr
   await page.getByRole("radio", { name: /Build and review/ }).check();
   const before = await design.inputValue();
   await edit("## Acceptance", "## Acceptance\n\nMine.");
-  await page.getByRole("radio", { name: /Follow up/ }).check();
+  await page.getByRole("radio", { name: /Look back at an incident/ }).check();
   await outcome.fill("Bells rest.");
   await expect(design).toHaveValue(/## Outcome\n\nBells rest\.\n\n## [^]*Mine\./);
   await page.getByRole("radio", { name: /Investigate/ }).check();
