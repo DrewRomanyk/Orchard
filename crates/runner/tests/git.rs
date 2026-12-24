@@ -1402,6 +1402,8 @@ fn a_real_worktree_works_once_it_is_confirmed() {
     assert_eq!((&found.git, found.inside), (&common, false));
     let own = Repository::of(&desk.owner).unwrap();
     assert_eq!((&own.git, own.inside), (&common, true));
+    let on = [&found.branch, &own.branch].map(|branch| branch.as_deref());
+    assert_eq!(on, [Some("topic"), Some("main")]);
     let chosen = Chosen {
         folder: &tree,
         confirmed: Some(&common),
@@ -1424,6 +1426,50 @@ fn a_real_worktree_works_once_it_is_confirmed() {
 }
 
 #[test]
+fn the_branch_a_folder_stands_on_is_the_one_of_git_or_none() {
+    let desk = Desk::new();
+    let on = || Repository::of(&desk.owner).unwrap().branch;
+    let head = desk.owner.join(".git/HEAD");
+    git(&desk.owner, &["checkout", "-q", "-b", "feature/größe"]);
+    assert_eq!(on().as_deref(), Some("feature/größe"));
+    // A branch without a commit is one too.
+    git(&desk.owner, &["checkout", "-q", "--orphan", "empty"]);
+    assert_eq!(on().as_deref(), Some("empty"));
+    git(&desk.owner, &["checkout", "-q", "-f", "main"]);
+    git(&desk.owner, &["checkout", "-q", "--detach"]);
+    assert_eq!(on(), None);
+
+    let odd = [
+        "ref: refs/heads/.invalid",
+        "ref: refs/heads/a..b",
+        "ref: refs/heads/a.lock",
+        "ref: refs/heads/a//b",
+        "ref: refs/heads/a b",
+        "ref: refs/heads/a\nb",
+        "ref: refs/heads/a\u{1b}[2J",
+        "ref: refs/heads/",
+        "ref: refs/remotes/origin/main",
+        "refs/heads/main",
+        "",
+    ];
+    for line in odd {
+        fs::write(&head, format!("{line}\n")).unwrap();
+        assert_eq!(on(), None, "{line:?}");
+    }
+    fs::write(&head, [b"ref: refs/heads/".as_slice(), &[0xff]].concat()).unwrap();
+    assert_eq!(on(), None);
+    // Git goes by the name of a link: this folder stands on `other`.
+    git(
+        &desk.owner,
+        &["update-ref", "refs/heads/other", desk.base.as_str()],
+    );
+    fs::write(desk.owner.join(".git/next"), "ref: refs/heads/main\n").unwrap();
+    fs::remove_file(&head).unwrap();
+    symlink("next", &head).unwrap();
+    assert_eq!(on(), None);
+}
+
+#[test]
 fn a_bare_repository_and_packed_branches_work() {
     let desk = Desk::new();
     git(
@@ -1433,6 +1479,8 @@ fn a_bare_repository_and_packed_branches_work() {
     let bare = desk.root().join("bare.git");
     git(&bare, &["pack-refs", "--all"]);
     assert_eq!(desk.project.fetch_base(&bare, "main").unwrap(), desk.base);
+    let found = Repository::of(&bare).unwrap();
+    assert_eq!(found.branch.as_deref(), Some("main"));
     desk.write("b.txt", "b");
     let saved = desk.save();
     desk.project.accept(&bare, &branch(), &saved, None).unwrap();
@@ -1462,6 +1510,14 @@ fn a_repository_stored_in_a_form_we_cannot_read_is_refused() {
         fs::write(table.join("a"), "a").unwrap();
         git(&table, &["add", "."]);
         git(&table, &["commit", "-qm", "a"]);
+        git(&table, &["worktree", "add", "-q", "../leaf", "-b", "topic"]);
+        for folder in [&table, &desk.root().join("leaf")] {
+            assert_eq!(Repository::of(folder).unwrap().branch, None);
+        }
+        // Whatever its HEAD says, it is not the one that counts.
+        fs::write(table.join(".git/HEAD"), "ref: refs/heads/old\n").unwrap();
+        assert_eq!(Repository::of(&table).unwrap().branch, None);
+        fs::write(table.join(".git/HEAD"), "ref: refs/heads/.invalid\n").unwrap();
         assert!(refused(desk.project.fetch_base(&table, "main")).contains("reftable"));
         refused(desk.project.accept(&table, &branch(), &desk.base, None));
     }

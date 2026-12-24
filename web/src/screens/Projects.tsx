@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { NewProject, Project, TaskSummary } from "../api/types.ts";
+import type { Loaded } from "../api/host.ts";
+import type { NewProject, Project, Repository, TaskSummary } from "../api/types.ts";
 import { Glyph } from "../frame/Glyph.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Field, Missing, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
@@ -145,7 +146,8 @@ const PROJECTS = "/api/projects";
 interface ProjectDraft {
   name: string;
   repo: string;
-  base: string;
+  /** Absent until the owner types one. Until then it is the branch that the folder stands on. */
+  base?: string;
   checks: { name: string; line: string }[];
 }
 
@@ -163,29 +165,35 @@ export function NewProjectPage() {
 }
 
 function ProjectForm() {
-  const [draft = { name: "", repo: "", base: "main", checks: [{ name: "", line: "" }] }, set] = useDraft<ProjectDraft>("new-project");
+  const [draft = { name: "", repo: "", checks: [{ name: "", line: "" }] }, set] = useDraft<ProjectDraft>("new-project");
   const [asked, setAsked] = useState(false);
   const change = useChange(undefined, true);
   const unsure = useUnsure(PROJECTS);
   const shown = useNothingShown();
   const used = draft.checks.filter((c) => c.name.trim() || c.line.trim());
+  const repo = draft.repo.trim();
+  const settled = useSettled(repo);
+  const found = useRead(settled === repo && repo.startsWith("/") ? paths.read.repository(repo) : undefined);
+  const base = draft.base ?? found.value?.branch ?? "";
   const missing =
     !draft.name.trim() ? "Give the project a name."
-    : !draft.repo.trim() ? "Enter the folder of the repository."
-    : !draft.repo.trim().startsWith("/") ? "Enter the full path of the folder, starting with “/”."
-    : !draft.base.trim() ? "Enter the branch new work starts from."
+    : !repo ? "Enter the folder of the repository."
+    : !repo.startsWith("/") ? "Enter the full path of the folder, starting with “/”."
+    // Without a repository there, that is what to say first.
+    : !base.trim() && (found.value || draft.base !== undefined) ? "Enter the branch new work starts from."
     : used.some((c) => !c.name.trim() || !splitCommand(c.line).length) ? "Every check needs a name and a command."
     : undefined;
   const edit = (i: number, next: Partial<ProjectDraft["checks"][number]>) =>
     set({ ...draft, checks: draft.checks.map((c, n) => (n === i ? { ...c, ...next } : c)) });
-  const repo = draft.repo.trim();
-  const settled = useSettled(repo);
-  const save = (git: string) => {
+  const save = (git: string, stands: string | undefined) => {
+    const wanted = (draft.base ?? stands ?? "").trim();
+    // If the answer gets lost, the same is asked again, wherever the folder stands by then.
+    set({ ...draft, base: wanted });
     void change.send<Project, NewProject>(PROJECTS, {
       name: draft.name.trim(),
       repo,
       git,
-      base: draft.base.trim(),
+      base: wanted,
       checks: used.map((c) => ({ name: c.name.trim(), command: splitCommand(c.line) })),
     }, {
       say: "Project added", sent: "new-project", next: (project) => go(href(["projects", project.id])),
@@ -203,8 +211,10 @@ function ProjectForm() {
         {(ids) => <input {...ids} value={draft.repo} placeholder="/Users/you/code/project" spellCheck={false}
           onChange={(e) => set({ ...draft, repo: e.target.value })} />}
       </Field>
-      <Field label="Branch new work starts from">
-        {(ids) => <input {...ids} value={draft.base} spellCheck={false} onChange={(e) => set({ ...draft, base: e.target.value })} />}
+      <Field label="Branch new work starts from" hint={!found.value ? "Once the folder is found, this is the branch it stands on."
+        : found.value.branch === undefined ? "Orchard cannot tell which branch this folder stands on, so enter one."
+        : <>This folder stands on <code><Inert text={found.value.branch} /></code>.</>}>
+        {(ids) => <input {...ids} value={base} spellCheck={false} onChange={(e) => set({ ...draft, base: e.target.value })} />}
       </Field>
       <fieldset>
         <legend>Checks</legend>
@@ -238,7 +248,7 @@ function ProjectForm() {
       {unsure && <Unsure path={PROJECTS} what="project" where="Projects" />}
       {missing
         ? <Act look="go" change={change} shown={shown} onAct={() => setAsked(true)}>Add project</Act>
-        : <Connect key={repo} folder={settled === repo ? repo : undefined} change={change} onAct={save} />}
+        : <Connect key={repo} found={found} typed={draft.base !== undefined} change={change} onAct={save} />}
     </div>
   );
 }
@@ -254,11 +264,12 @@ function useSettled(text: string): string {
 }
 
 /** Adds the project, for exactly the repository that is on screen. */
-function Connect({ folder, change, onAct }: { folder: string | undefined; change: Change; onAct: (git: string) => void }) {
-  const found = useRead(folder === undefined ? undefined : paths.read.repository(folder));
-  const shown = useShown(found.value ?? (found.refusal && { git: "", inside: true }), {
+function Connect({ found, typed, change, onAct }: { found: Loaded<Repository>; typed: boolean; change: Change; onAct: (git: string, branch: string | undefined) => void }) {
+  const { git, inside, branch } = found.value ?? { git: "", inside: true };
+  const shown = useShown(found.value || found.refusal ? { git, inside, branch: typed ? undefined : branch } : undefined, {
     git: (_, now) => (now ? `the folder belongs to the repository at ${now}` : "the folder has no repository"),
     inside: "whether the repository is inside the folder",
+    branch: (was, now) => (was !== undefined && now !== undefined ? "the branch the folder stands on" : undefined),
   });
   const [confirmed, setConfirmed] = useConfirmed(shown);
   const { value } = found;
@@ -281,7 +292,7 @@ function Connect({ folder, change, onAct }: { folder: string | undefined; change
           </label>
         </div>
       )}
-      <Act look="go" change={change} shown={shown} off={off} onAct={(was) => onAct(was.git)}>Add project</Act>
+      <Act look="go" change={change} shown={shown} off={off} onAct={(was) => onAct(was.git, was.branch)}>Add project</Act>
     </>
   );
 }

@@ -1140,6 +1140,8 @@ export type Project = {
   upstream?: Upstream,
   /** Absent if the owner did not say how. */
   howToTry?: HowToTry,
+  /** Absolute path of the folder whose downloads every check gets. It may not be there yet. */
+  prepared?: string,
   /** Absent means every question goes to the owner. */
   lead?: Lead,
   /**
@@ -1344,6 +1346,8 @@ export type Repository = {
   git: string,
   /** If not, the owner has to confirm `git` before the folder is connected. */
   inside: boolean,
+  /** The branch the folder stands on. Absent if it stands on none, or if that cannot be told. */
+  branch?: string,
 };
 
 /**

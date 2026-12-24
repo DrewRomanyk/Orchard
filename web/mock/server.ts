@@ -11,7 +11,7 @@ import { ownerSays } from "../src/ui/points.ts";
 import { isFinished, withoutOf } from "../src/ui/words.ts";
 import { BY_OWNER, DECIDED, Previews, storedHow } from "./previews.ts";
 import { holding, impossible, invalid, nameOf, placed, reads, sentence, stands, starts as startsWhen, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
-import { NEWEST, SIGN_IN, alone, editOf, newTasks, offered, story, type World } from "./story.ts";
+import { NEWEST, SIGN_IN, alone, editOf, newTasks, offered, preparedAt, story, type World } from "./story.ts";
 
 const STATUS: Record<Refusal["error"], number> = {
   signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, busy: 503, failed: 500,
@@ -62,6 +62,8 @@ export class Mock {
   loseAnswers = false;
   /** Folders that belong to a repository somewhere else. */
   readonly elsewhere = new Map<string, string>();
+  /** The branch each folder stands on, if that is not `main`. Nothing stands for none. */
+  readonly standsOn = new Map<string, string | undefined>();
   /** Holds every change for this long. */
   slow = 0;
   /** Why the owner's repository takes no branch, as Git would say it. */
@@ -959,13 +961,15 @@ export class Mock {
   #repository(folder: string): Repository {
     if (folder.includes("nowhere")) throw new Refused("invalid", `There is no folder ${folder}.`);
     const git = this.elsewhere.get(folder);
-    return { git: git ?? `${folder}/.git`, inside: !git };
+    const branch = this.standsOn.has(folder) ? this.standsOn.get(folder) : "main";
+    return { git: git ?? `${folder}/.git`, inside: !git, ...(branch !== undefined && { branch }) };
   }
 
   #newProject(body: NewProject): Project {
     if (!body.repo.startsWith("/")) throw new Refused("invalid", "Enter the full path of the repository, starting with “/”.");
     if (body.git !== this.#repository(body.repo).git) throw outdated("This folder belongs to another repository than the one the page showed.");
-    const project: Project = { id: `prj-${randomUUID()}`, name: body.name, repo: body.repo, git: body.git, base: body.base, checks: body.checks, openTasks: 0 };
+    const id = `prj-${randomUUID()}`;
+    const project: Project = { id, prepared: preparedAt(id), name: body.name, repo: body.repo, git: body.git, base: body.base, checks: body.checks, openTasks: 0 };
     this.world.projects.push(project);
     this.changed([], [project.id]);
     return project;
