@@ -971,8 +971,12 @@ pub fn changes() -> Changes {
         from: s("c0"),
         to: s("c1"),
         files: vec![file(None), file(Some(s("+x")))],
-        more: 3,
-        more_become: Some(1),
+        more: vec![ChangedName {
+            path: s("tools/run"),
+            added: 1,
+            removed: 0,
+            becomes: Some(FileKind::Program),
+        }],
     }
 }
 

@@ -989,7 +989,7 @@ test("changes named by an address stay the ones it names", async ({ page, orchar
 });
 
 test("an answer about another commit is not shown", async ({ page, orchard }) => {
-  await page.route("**/changes?**", (route) => route.fulfill({ json: { of: "bbbbbbbbbbbb", from: "aaa", to: "a41f09c2be70", files: [{ path: "wrong.rs", added: 1, removed: 0 }], more: 0 } }));
+  await page.route("**/changes?**", (route) => route.fulfill({ json: { of: "bbbbbbbbbbbb", from: "aaa", to: "a41f09c2be70", files: [{ path: "wrong.rs", added: 1, removed: 0 }], more: [] } }));
   await orchard.open("tasks/t-late?show=changes");
   await expect(page.getByText("Orchard answered about another commit")).toBeVisible();
   await expect(page.getByText("wrong.rs")).toHaveCount(0);

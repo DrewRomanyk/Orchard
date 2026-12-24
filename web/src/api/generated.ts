@@ -223,6 +223,14 @@ export type Changed = {
   projects: Array<string>,
 };
 
+/** The same as in a `FileChange`. */
+export type ChangedName = {
+  path: string,
+  added: number,
+  removed: number,
+  becomes?: FileKind,
+};
+
 /** Says itself what it compares, so files can never be shown under another commit's name. */
 export type Changes = {
   /** The commit or set-aside ref that was asked for, exactly as asked. */
@@ -231,10 +239,8 @@ export type Changes = {
   /** The commit that `of` names. */
   to: string,
   files: Array<FileChange>,
-  /** Files changed beyond the ones listed. */
-  more: number,
-  /** How many of those can be run from now on, or not any more, or are links. */
-  moreBecome?: number,
+  /** All others that changed, without what changed in them. */
+  more: Array<ChangedName>,
 };
 
 export type Check = {
@@ -537,7 +543,8 @@ export type InboxItem = {
   requestId?: string,
 };
 
-export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch";
+/** `pull_request` is one that did not get to the end. It waits for Finish or for another one. */
+export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request";
 
 export type Initiative = {
   warning: CompletionWarning,

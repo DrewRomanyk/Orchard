@@ -375,8 +375,8 @@ fn sent(one: &store::SendingView) -> SentPullRequest {
         } => {
             let changed = (!as_sent).then(|| {
                 format!(
-                    "Somebody changed {} there before Orchard saw #{number}. So it has something \
-                     else than what you sent.",
+                    "Somebody went on with {} there before Orchard saw #{number}. So it has your \
+                     commit and something else too.",
                     what.branch
                 )
             });
@@ -1066,7 +1066,11 @@ pub fn other_name(branch: &str, result: &str) -> String {
 
 /// Everything that waits for the owner or goes on without them, newest first. Nothing about a
 /// task that was dropped.
-pub fn inbox(tasks: &[store::TaskSummary], around: &Around) -> Vec<InboxItem> {
+pub fn inbox(
+    tasks: &[store::TaskSummary],
+    around: &Around,
+    half_sent: &[(String, store::SendingView)],
+) -> Vec<InboxItem> {
     let tasks = tasks.iter().filter(|task| task.plan.dropped.is_none());
     let mut items: Vec<_> = tasks.clone().flat_map(|task| about(task, around)).collect();
     for given in around.owed.iter().filter(|given| !given.problem.is_empty()) {
@@ -1083,8 +1087,38 @@ pub fn inbox(tasks: &[store::TaskSummary], around: &Around) -> Vec<InboxItem> {
             ..item(task)
         });
     }
+    for (id, one) in half_sent {
+        let task = tasks.clone().find(|task| task.id == *id);
+        let Some(task) = task.filter(|task| may_go_on(task)) else {
+            continue;
+        };
+        items.push(InboxItem {
+            // Another try that ends like this one is news.
+            id: format!("{}:{}", one.id, one.tries),
+            section: Section::NeedsYou,
+            kind: InboxKind::PullRequest,
+            detail: sent(one).problem.unwrap_or_default(),
+            at: moment(one.what.at * 1000),
+            ..item(task)
+        });
+    }
     items.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
     items
+}
+
+/// All of it is accepted, and nobody saw it merged. Otherwise there is nothing to send any more.
+fn may_go_on(task: &store::TaskSummary) -> bool {
+    let last = task.phases.last().and_then(|phase| phase.result.as_ref());
+    let merged = last.is_some_and(|last| is_merged(&task.plan.words, &last.id));
+    task.plan.stage == Stage::OnItsWay && !merged
+}
+
+/// The newest word counts, because a merge can be taken back.
+pub fn is_merged(words: &[store::WordView], result: &str) -> bool {
+    let mut about = words.iter().rev().filter(|word| word.result == result);
+    about
+        .find(|word| word.point == Reached::Merged)
+        .is_some_and(|word| word.reached)
 }
 
 fn item(task: &store::TaskSummary) -> InboxItem {
@@ -1239,6 +1273,31 @@ fn phase_item(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_newest_word_says_whether_a_result_is_merged() {
+        let word = |result: &str, point, reached| store::WordView {
+            by: store::Speaker::Repository,
+            point,
+            reached,
+            result: result.into(),
+            flag: None,
+            at: 0,
+            read_at: 0,
+            fresh: true,
+            on_for: None,
+            proof: String::new(),
+        };
+        let (yes, no) = (
+            word("r", Reached::Merged, true),
+            word("r", Reached::Merged, false),
+        );
+        assert!(!is_merged(&[], "r"));
+        assert!(is_merged(&[no.clone(), yes.clone()], "r"));
+        assert!(!is_merged(&[yes.clone(), no], "r"));
+        assert!(is_merged(&[yes, word("r", Reached::FlagSome, false)], "r"));
+        assert!(!is_merged(&[word("other", Reached::Merged, true)], "r"));
+    }
 
     #[test]
     fn a_moment_is_written_as_the_contract_says() {

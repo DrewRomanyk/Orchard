@@ -991,9 +991,10 @@ CREATE TABLE IF NOT EXISTS members (
 -- anything leaves this computer, with all that goes into the commit, so a second try makes the same
 -- one. `at` is in seconds, as in the commit. `tries` goes up with every tap that sends.
 -- `branch_there` and `request_there` say what arrived there, as far as anybody knows, and `yes` stays
--- also if somebody removed it. `seen` is what a look found that somebody else did with it. `as_sent`
--- is 0 if somebody went on with the branch before Orchard saw the pull request, and `stood` is how
--- that one was then. `unsure_since` is in milliseconds, from when nobody knew.
+-- also if somebody removed it. `seen` is what a look found that somebody else did with it, or why it
+-- could not look. `as_sent` is 0 if somebody went on with the branch before Orchard saw the pull
+-- request, and `stood` is how that one was then. `unsure_since` is in milliseconds, from when nobody
+-- knew.
 -- Everybody could read it when the owner agreed if it was `public`, and everybody in the company that
 -- owns the repository if it was `internal`. Nothing writes the last two yet: the commit that a merge
 -- made of it, and whether the owner let one be that did not get to the end.

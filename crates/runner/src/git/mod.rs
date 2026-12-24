@@ -16,7 +16,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-pub use changes::{Becomes, Changes, FileChange};
+pub use changes::{Becomes, ChangedName, Changes, FileChange};
 pub use files::{LeftOut, Reason};
 pub(crate) use folder::empty_repository;
 pub use folder::{park, remove};
