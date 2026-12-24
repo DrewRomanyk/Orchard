@@ -6,7 +6,7 @@ import { Button, buttonVariants } from "../components/button.tsx";
 import { ArrowLeft, ArrowRight, Plus, Search as SearchIcon } from "../components/icons.tsx";
 import { OneLine } from "../text/Text.tsx";
 import { href, NEEDS_YOU, step, usePlace } from "../ui/route.ts";
-import { useRead } from "../ui/use.ts";
+import { useKeepPlace, useRead } from "../ui/use.ts";
 import { stateWord } from "../ui/words.ts";
 import { cn } from "cn";
 import { Glyph, Logo } from "./Glyph.tsx";
@@ -105,6 +105,31 @@ export function Sidebar({ work, here, folds, onSearch }: { work: Work; here: Her
     else if (inside.bottom > around.bottom - 14) list.scrollTop += inside.bottom - around.bottom + 14;
   });
 
+  useKeepPlace(
+    box,
+    (el) => {
+      const task = el.getAttribute("data-task");
+      if (!task) return undefined;
+      const project = work.tasks?.find((one) => one.id === task)?.projectId;
+      return project === undefined ? undefined : { task, project };
+    },
+    ({ task, project }) => {
+      const list = box.current;
+      if (!list) return undefined;
+      const row = [...list.querySelectorAll<HTMLElement>("a[data-task]")].find((el) => el.getAttribute("data-task") === task);
+      if (row) return row;
+      const place = homes?.get(task);
+      const state = states?.get(task);
+      if (place !== undefined && state !== undefined && isQuiet(state)) {
+        const key = foldOf(place, state);
+        const button = [...list.querySelectorAll<HTMLElement>("button[data-fold]")].find((el) => el.getAttribute("data-fold") === key);
+        if (button) return button;
+      }
+      const of = work.tasks?.find((one) => one.id === task)?.projectId ?? project;
+      return [...list.querySelectorAll<HTMLElement>("a[data-project]")].find((el) => el.getAttribute("data-project") === of);
+    },
+  );
+
   const page = (...names: string[]) => (names.includes(here.page) ? "page" : undefined);
   return (
     <nav aria-label="Orchard" className="flex h-full flex-col bg-muted font-sans text-base text-foreground">
@@ -176,7 +201,7 @@ function Initiatives({ all, work, states, here, folds }: { all: InitiativeSummar
 
 function ProjectRow({ project, current }: { project: Project; current: "page" | "true" | undefined }) {
   return (
-    <a href={href(["projects", project.id])} aria-current={current} className={cn(ROW, "font-bold")}>
+    <a href={href(["projects", project.id])} data-project={project.id} aria-current={current} className={cn(ROW, "font-bold")}>
       <OneLine text={project.name} className="flex-1" />
     </a>
   );
@@ -197,7 +222,7 @@ function Tasks({ of, tasks, states, here, folds: [open, setOpen] }: {
     const state = states.get(task.id)!;
     return (
       <li key={task.id}>
-        <a href={href(["tasks", task.id])} aria-current={here === task.id ? "page" : undefined} className={cn(ROW, "pl-5")}>
+        <a href={href(["tasks", task.id])} data-task={task.id} aria-current={here === task.id ? "page" : undefined} className={cn(ROW, "pl-5")}>
           <Glyph state={state} />
           <OneLine text={task.title} className="flex-1" /><span className="sr-only">, {stateWord[state].toLowerCase()}</span>
         </a>
@@ -212,7 +237,7 @@ function Tasks({ of, tasks, states, here, folds: [open, setOpen] }: {
       {quiet.length > 0 && (
         <div className="flex flex-wrap gap-0.75 pt-0.5 pl-5">
           {quiet.map(({ state, key, list }) => (
-            <button key={key} type="button" aria-expanded={open.has(key)} aria-label={`${stateWord[state]}, ${list.length}`} title={stateWord[state]}
+            <button key={key} type="button" data-fold={key} aria-expanded={open.has(key)} aria-label={`${stateWord[state]}, ${list.length}`} title={stateWord[state]}
               aria-current={!open.has(key) && list.some((task) => task.id === here) ? "true" : undefined}
               onClick={() => setOpen(key, !open.has(key))}
               className="flex min-h-6 cursor-pointer items-center gap-1.25 rounded-md border border-transparent px-1.5 text-xs text-muted-foreground hover:bg-border/50 aria-[current]:border-border aria-[current]:bg-background aria-expanded:border-border aria-expanded:bg-background aria-expanded:text-foreground touch:min-h-touch touch:min-w-touch touch:justify-center">

@@ -176,6 +176,72 @@ export function useHandsOver(box: RefObject<HTMLElement | null>, to: string): vo
   }, [box, to]);
 }
 
+/**
+ * Keeps the owner's place when the focused row inside `box` moves or goes away by itself.
+ * `of` names the row from its element; `find` picks where the focus goes, without scrolling.
+ * Leaves the focus alone if the owner moved it somewhere else.
+ */
+export function useKeepPlace<T>(
+  box: RefObject<HTMLElement | null>,
+  of: (el: Element) => T | undefined,
+  find: (was: T) => HTMLElement | null | undefined,
+): void {
+  const held = useRef<{ el: Element; was: T } | undefined>(undefined);
+  const read = useRef(of);
+  const pick = useRef(find);
+  read.current = of;
+  pick.current = find;
+
+  useLayoutEffect(() => {
+    const area = box.current;
+    if (!area) return;
+    const track = (el: Element | null) => {
+      const was = el && area.contains(el) ? read.current(el) : undefined;
+      held.current = was === undefined ? undefined : { el: el!, was };
+    };
+    const onFocusIn = (event: FocusEvent) => track(event.target as Element | null);
+    const onFocusOut = (event: FocusEvent) => {
+      const row = held.current;
+      if (!row || row.el !== event.target) return;
+      // Chrome fires focusout before it disconnects a row being removed.
+      queueMicrotask(() => {
+        if (held.current === row && row.el.isConnected && document.activeElement !== row.el) held.current = undefined;
+      });
+    };
+    const onClick = (event: MouseEvent) => {
+      if (held.current?.el.contains(event.target as Node | null) && read.current(held.current.el) === undefined) held.current = undefined;
+    };
+    track(document.activeElement);
+    document.addEventListener("focusin", onFocusIn, true);
+    area.addEventListener("focusout", onFocusOut);
+    area.addEventListener("click", onClick, true);
+    return () => {
+      held.current = undefined;
+      document.removeEventListener("focusin", onFocusIn, true);
+      area.removeEventListener("focusout", onFocusOut);
+      area.removeEventListener("click", onClick, true);
+    };
+  }, [box]);
+
+  useLayoutEffect(() => {
+    const area = box.current;
+    const was = held.current;
+    if (!area || !was) return;
+    const now = document.activeElement;
+    if (now !== was.el && now !== null && now !== document.body && now !== area.closest("[role=dialog]")) {
+      held.current = undefined;
+      return;
+    }
+    const next = pick.current(was.was);
+    if (!next) {
+      if (now !== was.el) held.current = undefined;
+      return;
+    }
+    if (next !== now) next.focus({ preventScroll: true });
+    held.current = document.activeElement === next ? { el: next, was: was.was } : undefined;
+  });
+}
+
 export function useWide(query = "(min-width: 1000px)"): boolean {
   return useSyncExternalStore(
     (listener) => {

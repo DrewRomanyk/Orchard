@@ -905,3 +905,128 @@ test("the tasks of a project wait for the place of its initiatives, so nothing j
   await expect(page.getByRole("region", { name: "Initiatives" })).toContainText("None yet.");
   expect(await tasks.boundingBox()).toEqual(before);
 });
+
+test("a focused task row in all work keeps the focus when it moves to another initiative or group", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [first] = mock.initiatives;
+  mock.initiatives.push({ ...structuredClone(first!), id: "i-packs", name: "Packs anyone can write", tasks: [], state: "empty" });
+  await orchard.open("work");
+  const from = page.getByRole("region", { name: first!.name });
+  const to = page.getByRole("region", { name: "Packs anyone can write" });
+  await from.getByRole("link", { name: "Refuse late saves from a stopped worker" }).focus();
+  await page.evaluate(() => {
+    (window as unknown as { __focuses: number }).__focuses = 0;
+    document.addEventListener("focusin", () => { (window as unknown as { __focuses: number }).__focuses++; }, true);
+  });
+  first!.tasks = first!.tasks.filter((id) => id !== "t-late");
+  mock.initiatives[1]!.tasks.push("t-late");
+  mock.initiatives[1]!.state = "under_way";
+  mock.task("t-late").initiativeId = "i-packs";
+  mock.changed(["t-late"], ["prj-orchard"]);
+  await expect(to.getByRole("link", { name: "Refuse late saves from a stopped worker" })).toBeFocused();
+  expect(await page.evaluate(() => (window as unknown as { __focuses: number }).__focuses)).toBe(1);
+  await expect(page.locator("p.unseen[role=status]")).toHaveText("");
+
+  await page.getByRole("radio", { name: "By state" }).check();
+  await page.getByRole("region", { name: "Under way" }).getByRole("link", { name: "Show who pays before every start" }).focus();
+  await page.evaluate(() => { (window as unknown as { __focuses: number }).__focuses = 0; });
+  mock.phase("t-pays-review")[0].status = "blocked";
+  mock.changed(["t-pays"], ["prj-orchard"]);
+  await expect(page.getByRole("region", { name: "Waiting" }).getByRole("link", { name: "Show who pays before every start" })).toBeFocused();
+  expect(await page.evaluate(() => (window as unknown as { __focuses: number }).__focuses)).toBe(1);
+  await expect(page.locator("p.unseen[role=status]")).toHaveText("");
+});
+
+test("a focused task row in all work hands focus to the heading when the filter no longer fits it", async ({ page, orchard }) => {
+  await orchard.open("work?state=working");
+  await page.getByRole("main").getByRole("link", { name: "Show who pays before every start" }).focus();
+  orchard.mock.phase("t-pays-review")[0].status = "blocked";
+  orchard.mock.changed(["t-pays"], ["prj-orchard"]);
+  await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1, name: "All work" })).toBeFocused();
+});
+
+test("keeping the focus in all work does not scroll the page and says nothing twice", async ({ page, orchard }) => {
+  many(orchard.mock);
+  await orchard.open("work?state=working");
+  const middle = page.getByRole("main").locator("a[href='#/tasks/p15-2']");
+  await middle.scrollIntoViewIfNeeded();
+  await middle.focus();
+  const before = await page.evaluate(() => window.scrollY);
+  expect(before).toBeGreaterThan(0);
+  await page.evaluate(() => {
+    (window as unknown as { __focuses: number }).__focuses = 0;
+    document.addEventListener("focusin", () => { (window as unknown as { __focuses: number }).__focuses++; }, true);
+  });
+  orchard.mock.phase("p15-2-review")[0].status = "blocked";
+  orchard.mock.changed(["p15-2"], ["p15"]);
+  await expect(page.getByRole("heading", { level: 1, name: "All work" })).toBeFocused();
+  expect(await page.evaluate(() => window.scrollY)).toBe(before);
+  expect(await page.evaluate(() => (window as unknown as { __focuses: number }).__focuses)).toBe(1);
+  await expect(page.locator("p.unseen[role=status]")).toHaveText("");
+});
+
+test("moving a task in all work does not take the focus from elsewhere or after the owner moves it", async ({ page, orchard }) => {
+  await orchard.open("work?state=working");
+  const radio = page.getByRole("radio", { name: "Under way" });
+  await radio.focus();
+  orchard.mock.phase("t-pays-review")[0].status = "blocked";
+  orchard.mock.changed(["t-pays"], ["prj-orchard"]);
+  await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(0);
+  await page.waitForTimeout(150);
+  await expect(radio).toBeFocused();
+
+  orchard.mock.phase("t-pays-review")[0].status = "working";
+  orchard.mock.changed(["t-pays"], ["prj-orchard"]);
+  const row = page.getByRole("main").locator("a[href='#/tasks/t-pays']");
+  await expect(row).toBeVisible();
+  await row.focus();
+  await page.evaluate(() => {
+    const main = document.getElementById("main")!;
+    const target = main.querySelector<HTMLElement>("input[type=radio][value=working]")!;
+    const observer = new MutationObserver(() => {
+      if (!main.querySelector("a[href='#/tasks/t-pays']")) {
+        observer.disconnect();
+        target.focus();
+      }
+    });
+    observer.observe(main, { childList: true, subtree: true });
+  });
+  orchard.mock.phase("t-pays-review")[0].status = "blocked";
+  orchard.mock.changed(["t-pays"], ["prj-orchard"]);
+  await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(0);
+  await page.waitForTimeout(150);
+  await expect(radio).toBeFocused();
+});
+
+test("an all work row that only changes its text or sign keeps focus without refocusing", async ({ page, orchard }) => {
+  await orchard.open("work");
+  const row = page.getByRole("main").locator("a[href='#/tasks/t-pays']");
+  await row.focus();
+  await page.evaluate(() => {
+    (window as unknown as { __focuses: number }).__focuses = 0;
+    document.addEventListener("focusin", () => { (window as unknown as { __focuses: number }).__focuses++; }, true);
+  });
+  orchard.mock.task("t-pays").title = "Show who pays first";
+  orchard.mock.phase("t-pays-review")[0].status = "blocked";
+  orchard.mock.changed(["t-pays"], ["prj-orchard"]);
+  await expect(row).toHaveText("Show who pays first");
+  await expect(row).toBeFocused();
+  await page.waitForTimeout(150);
+  expect(await page.evaluate(() => (window as unknown as { __focuses: number }).__focuses)).toBe(0);
+});
+
+test("mouse and touch interactions in all work are unchanged when tasks move", async ({ page, orchard }) => {
+  await orchard.open("work");
+  const row = page.getByRole("main").locator("a[href='#/tasks/t-pays']");
+  await row.focus();
+  const done = page.getByRole("radio", { name: "Done" });
+  await done.click();
+  await expect(row).toHaveCount(0);
+  await page.waitForTimeout(150);
+  await expect(done).toBeFocused();
+  await page.getByRole("radio", { name: "All" }).click();
+  await row.click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Show who pays before every start");
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+});
