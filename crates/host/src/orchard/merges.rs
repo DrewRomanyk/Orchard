@@ -5,10 +5,10 @@ use std::{collections::BTreeSet, time::Duration};
 
 use orchard_core::point::{Point, Source};
 use orchard_runner::Commit;
-use orchard_store::{AcceptedCommit, ProjectView, Report, Taken, TaskView};
+use orchard_store::{ProjectView, Report, Taken, TaskView};
 use tokio::time::{Instant, timeout_at};
 
-use super::{Orchard, Reply, SPACE, lock, runner};
+use super::{Orchard, Reply, SPACE, lock, runner, upstream::name};
 use crate::types::{Problem, Refusal};
 
 /// How long a start waits for all the repositories that it asks.
@@ -18,6 +18,7 @@ pub(super) const PATIENCE: Duration = Duration::from_secs(10);
 /// change until the branch does.
 #[derive(Default)]
 pub struct Looked {
+    /// The branches and where they were.
     head: String,
     results: BTreeSet<String>,
     /// When the last look began.
@@ -29,7 +30,10 @@ impl Orchard {
     pub(super) async fn look_everywhere(&self) {
         let projects = self.store.projects(SPACE).await.unwrap_or_default();
         let looks = projects.into_iter().map(|project| {
-            self.spawn(|orchard| async move { orchard.look_for_merges(&project).await })
+            self.spawn(|orchard| async move {
+                orchard.ask_upstream(&project, false).await;
+                orchard.look_for_merges(&project).await;
+            })
         });
         for one in looks.collect::<Vec<_>>() {
             let _ = one.await;
@@ -51,7 +55,10 @@ impl Orchard {
         let projects = projects.into_iter().filter(|one| of.contains(&one.id));
         let looks = projects.map(|project| {
             let name = project.name.clone();
-            let look = |orchard: Self| async move { orchard.look_for_merges(&project).await };
+            let look = |orchard: Self| async move {
+                orchard.ask_upstream_now(&project).await;
+                orchard.look_for_merges(&project).await;
+            };
             (name, self.spawn(look))
         });
         let until = Instant::now() + PATIENCE;
@@ -102,9 +109,29 @@ impl Orchard {
             if first {
                 self.store.end_first_look(SPACE, &project.id, &[]).await?;
             }
+            // Also so that the settings say if the two branches do not fit together.
+            if project.upstream.is_some() {
+                self.read_heads(project).await;
+            }
             return Ok(());
         }
-        let head = self.read_head(project).await?;
+        // Each branch by itself, because also of two that went apart each has what it has.
+        let heads = self.read_heads(project).await;
+        let own = heads.own.map(|own| (project.base.clone(), own));
+        let theirs = heads
+            .theirs
+            .map(|theirs| project.upstream.as_ref().map(name).zip(theirs));
+        let all = own.is_ok() && theirs.is_ok();
+        let mut branches = Vec::new();
+        match (own, theirs) {
+            (Err(refusal), Ok(None) | Err(_)) => return Err(refusal),
+            (own, theirs) => {
+                branches.extend(own.ok());
+                branches.extend(theirs.ok().flatten());
+            }
+        }
+        let at = branches.iter().map(|(name, at)| format!("{name} at {at}"));
+        let head = at.collect::<Vec<_>>().join(", ");
         if looked.head != head {
             *looked = Looked {
                 head: head.clone(),
@@ -119,18 +146,28 @@ impl Orchard {
         let copy = self.copy_of(&project.id).await?;
         let commits = new.iter().map(|one| Commit::parse(&one.commit));
         let commits = commits.collect::<orchard_runner::Result<Vec<_>>>()?;
-        let at = Commit::parse(&head)?;
-        let has = runner(move || copy.contained(&commits, &at)).await?;
-        let proof = |one: &AcceptedCommit, reached| {
-            let word = if reached { "has" } else { "does not have" };
-            format!("{} at {head} {word} {}", project.base, one.commit)
-        };
+        let heads = branches.iter().map(|(_, at)| Commit::parse(at));
+        let heads = heads.collect::<orchard_runner::Result<Vec<_>>>()?;
+        let has = runner(move || {
+            let has = heads.iter().map(|at| copy.contained(&commits, at));
+            has.collect::<orchard_runner::Result<Vec<_>>>()
+        });
+        let has = has.await?;
         let mut said = Vec::new();
-        for (one, has) in new.iter().zip(has) {
-            match has {
-                Some(true) => said.push((one, proof(one, true), &[(Point::Merged, true)])),
-                Some(false) => said.push((one, proof(one, false), &[(Point::Merged, false)])),
-                // The history is cut off, so nobody can tell. It is asked again next time.
+        for (at, one) in new.iter().enumerate() {
+            let by_branch = || branches.iter().zip(has.iter().map(|has| has[at]));
+            let holder = by_branch().find(|(_, has)| *has == Some(true));
+            match holder {
+                Some(((name, at), _)) => {
+                    let proof = format!("{name} at {at} has {}", one.commit);
+                    said.push((one, proof, &[(Point::Merged, true)]));
+                }
+                None if all && by_branch().all(|(_, has)| has == Some(false)) => {
+                    let proof = format!("{head} does not have {}", one.commit);
+                    said.push((one, proof, &[(Point::Merged, false)]));
+                }
+                // A branch cannot be read, or its history is cut off, so nobody can tell. It is
+                // asked again next time.
                 None => {
                     let (task, source) = (Some(&*one.task), Source::Repository);
                     let unread = self.store.cannot_read(SPACE, source, &project.id, task);

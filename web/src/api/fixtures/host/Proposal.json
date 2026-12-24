@@ -2,6 +2,7 @@
   {
     "accountId": "claude",
     "at": "2026-12-21T22:20:00Z",
+    "base": "main",
     "checks": [
       {
         "command": [
@@ -9,6 +10,12 @@
           "test"
         ],
         "name": "test"
+      }
+    ],
+    "flags": [
+      {
+        "flag": "new-export",
+        "taskId": "t-2"
       }
     ],
     "number": 4,
@@ -36,6 +43,7 @@
   {
     "accountId": "claude",
     "at": "2026-12-21T22:20:00Z",
+    "base": "main",
     "checks": [
       {
         "command": [
@@ -47,6 +55,12 @@
     ],
     "decidedAt": "2026-12-21T22:20:00Z",
     "decidedBy": "Drew",
+    "flags": [
+      {
+        "flag": "new-export",
+        "taskId": "t-2"
+      }
+    ],
     "number": 4,
     "projectId": "project-1",
     "state": "accepted",
@@ -81,6 +95,7 @@
   {
     "accountId": "claude",
     "at": "2026-12-21T22:20:00Z",
+    "base": "main",
     "checks": [
       {
         "command": [
@@ -92,6 +107,12 @@
     ],
     "decidedAt": "2026-12-21T22:20:00Z",
     "decidedBy": "Drew",
+    "flags": [
+      {
+        "flag": "new-export",
+        "taskId": "t-2"
+      }
+    ],
     "number": 4,
     "projectId": "project-1",
     "state": "declined",

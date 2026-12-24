@@ -19,9 +19,11 @@ A design in a list has at most 20,000 characters, fewer than one that the owner 
 
 The Host refuses the whole list and says which line and why, if
 
+- it has no task, or a task has no title,
 - a key is there twice, or `onNew` names no other line,
 - a workflow, a phase, an account, an initiative or a task does not exist, the initiative is not open or belongs to another project, or the other task was dropped,
-- the waits break a rule of [waits](../waits/README.md), for example with a circle.
+- the waits break a rule of [waits](../waits/README.md), for example with a circle,
+- `design.accept` is `true` and designing still waits for something. Then the design stays a draft, or it waits only for a design that the same tap approves.
 
 A missing budget or a signed-out tool is no reason to refuse it. The owner can repair both and sees them beside the line. An account of a plugin in `starts` is refused, from the Lead and in the tap, because [each run there needs its own tap](../../docs/decisions/003-dispatch.md#what-the-owner-approved-beforehand).
 
@@ -30,10 +32,11 @@ A project has at most one open proposal, and a newer one replaces it. Each has a
 ## What the owner taps
 
 ```json
-{ "requestId": "r1", "proposal": 4, "starts": [{ "key": "format", "accountId": "claude" }] }
+{ "requestId": "r1", "proposal": 4, "base": "main", "flags": [],
+  "starts": [{ "key": "format", "accountId": "claude", "kind": "claude" }] }
 ```
 
-`starts` has each line that starts by itself, with its account. A line that is not in it says “Ask me first”. The owner can take another account or “Ask me first” without a new list, because that is the owner's choice and no part of the work. Phases, texts and waits change only with a new list from the Lead.
+`base` and `flags` come from the list that the page read, and `kind` from the account. So a tap from an unchanged page is never outdated. `starts` has each line that starts by itself, with its account. A line that is not in it says “Ask me first”. The owner can take another account or “Ask me first” without a new list, because that is the owner's choice and no part of the work. Phases, texts and waits change only with a new list from the Lead.
 
 The page shows the whole list first, and at each line what the tap does:
 
@@ -44,9 +47,11 @@ The page shows the whole list first, and at each line what the tap does:
 
 In one step the Host then
 
-1. looks whether proposal 4 is the newest, is open and still passes every check above, and whether the workflows and the project's checks are the ones shown,
+1. looks whether proposal 4 is the newest, is open and still passes every check above, and whether the workflows, the project's checks, its base branch, the flags of other tasks that a line waits for and the tool of each chosen account are the ones shown,
 2. looks at each start as at [any other approval beforehand](../../docs/decisions/003-dispatch.md): the account has a budget or No limit, and a tool that says who is signed in names somebody,
 3. creates the tasks with their designs, waits, flags and initiatives, and approves the designs with `accept: true`, with their starts.
+
+The base branch, the flags and the tools are those of today, so the tap carries what the page showed. If one differs, the page is old: it reads the list again, and the owner can tap again without a new list. All lines on one account start for the same person.
 
 Nothing starts inside the tap. What may start by itself does so afterwards by the rules of decision 003. The same tap twice works once. Its waits count as the owner's from then on, so loosening one needs the owner.
 
@@ -70,7 +75,7 @@ Nothing is created, and the list stays open unless it is another one now. The pa
 
 | Reason | Problem | Sentence |
 |---|---|---|
-| A newer list, or somebody decided already | `outdated` | This has changed since the page showed it. Look at it again. |
+| A newer list, or somebody decided already, or the base branch, an awaited flag or the tool of an account is another one now | `outdated` | This has changed since the page showed it. Look at it again. |
 | No such list in this project | `not_found` | Orchard has no such list. |
 | The account of a line has no budget | `blocked` | Nothing was created. “…” cannot start by itself. Decide first what Claude may spend. Until then nothing starts by itself on it. Or choose “Ask me first” for it. |
 | Its budget is used up | `blocked` | Nothing was created. “…” cannot start by itself. Claude has used up what you allowed. Allow it more under Accounts. Until then nothing starts by itself on it. Or choose “Ask me first” for it. |
@@ -81,6 +86,7 @@ Nothing is created, and the list stays open unless it is another one now. The pa
 | The checks changed | `blocked` | Nothing was created. The checks of this project have changed since the Lead made this list. Ask it for a new one. |
 | An initiative was completed | `blocked` | Nothing was created. “…” cannot go into “…”, because that initiative is complete. |
 | A task that a line waits for was dropped | `blocked` | Nothing was created. “…” waits for “…”, which was dropped. |
+| Designing of a line with `accept: true` waits again | `blocked` | Nothing was created. The design of “…” cannot be approved with this list, because designing still waits for “…”. It has to stay a draft. |
 | Its waits no longer fit, for example with a circle | `blocked` | Nothing was created. The waits of “…” do not fit. And then the reason, as when the owner sets waits. |
 
 ## A case that fails

@@ -4,6 +4,8 @@
 
 mod host;
 mod lasting;
+#[path = "../crates/runner/tests/common/own_program.rs"]
+mod own_program;
 mod taps;
 
 use std::{
@@ -22,6 +24,7 @@ use orchard_host::{
     Access, Files, Host, HostKey, Limits, Settings, own_name, routes,
     types::{Budget, Changed, LeadStatus},
 };
+use own_program::own;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::{
@@ -494,7 +497,7 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 63] = [
+const DOES: [(&str, &str); 64] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
@@ -543,6 +546,7 @@ const DOES: [(&str, &str); 63] = [
     ("POST /api/projects", "Drew add_project 1"),
     ("GET /api/projects/:id/trials", "trials x"),
     ("POST /api/projects/:id/settings", "Drew change_project x 1"),
+    ("POST /api/projects/:id/upstream", "Drew set_upstream x 1"),
     ("POST /api/projects/:id/trials", "Drew try_check x 1"),
     ("POST /api/projects/:id/trials/stop", "Drew stop_trial x 1"),
     ("POST /api/tasks/:id/checks", "Drew renew_checks x 1"),
@@ -1083,7 +1087,7 @@ struct Serve {
 
 impl Serve {
     fn start(data: &Path, more: &[&str]) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_orchard"))
+        let mut child = Command::new(own(env!("CARGO_BIN_EXE_orchard")))
             .args(["serve", "--port", "0", "--data"])
             .arg(data)
             .args(more)
@@ -1245,7 +1249,7 @@ async fn another_terminal_gets_a_link_to_the_orchard_that_runs() {
     let dir = lasting_folder("it's ");
     let data = dir.path().join("orchard");
     let link = |more: &[&str]| {
-        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_orchard"));
+        let mut command = std::process::Command::new(own(env!("CARGO_BIN_EXE_orchard")));
         command.args(["link", "--data"]).arg(&data).args(more);
         let ended = command.env("PATH", "/usr/bin:/bin").output().unwrap();
         let text = |bytes| String::from_utf8(bytes).unwrap();
@@ -1354,7 +1358,7 @@ async fn an_orchard_that_cannot_give_links_says_so_and_runs() {
 #[test]
 fn the_program_says_how_to_use_it_and_which_one_it_is() {
     let said = |args: &[&str]| {
-        let ended = std::process::Command::new(env!("CARGO_BIN_EXE_orchard"))
+        let ended = std::process::Command::new(own(env!("CARGO_BIN_EXE_orchard")))
             .args(args)
             .env("PATH", "/usr/bin:/bin")
             .output()

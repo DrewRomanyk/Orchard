@@ -139,6 +139,7 @@ pub fn phase() -> Phase {
         blocked_by: None,
         branch: None,
         base_commit: None,
+        base_problem: None,
         run: None,
         save: None,
         result: None,
@@ -185,6 +186,7 @@ pub fn full_phase() -> Phase {
         blocked_by: Some(s("Its design is not approved.")),
         branch: Some(s("orchard/task-build")),
         base_commit: Some(s("c0")),
+        base_problem: Some(s("Each has commits that the other has not.")),
         run: Some(run()),
         save: Some(Save {
             number: 1,
@@ -469,7 +471,19 @@ pub fn project(lead: Option<Lead>) -> Project {
         }],
         open_tasks: 1,
         older_checks: lead.as_ref().map(|_| vec![older_checks()]),
+        upstream: lead.as_ref().map(|_| upstream()),
         lead,
+    }
+}
+
+pub fn upstream() -> Upstream {
+    Upstream {
+        host: s("github.com"),
+        repository: s("tide/timer"),
+        branch: s("main"),
+        read_at: Some(s(AT)),
+        problem: Some(s("The branch could not be read.")),
+        problem_since: Some(s(AT)),
     }
 }
 
@@ -742,6 +756,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "was": {"name": "m", "base": "main", "checks": []}}),
         ),
         (
+            "SetUpstream",
+            json!({"requestId": "1",
+            "upstream": {"host": "github.com", "repository": "tide/timer", "branch": "next"},
+            "was": {"host": "github.com", "repository": "tide/timer", "branch": "main"}}),
+        ),
+        (
             "RenewChecks",
             json!({"requestId": "1", "checks": [{"name": "test", "command": ["true"]}], "was": []}),
         ),
@@ -817,6 +837,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "ByItself",
             json!({"accountId": "a", "phaseIds": ["p"], "before": {"number": 0, "holds": false}}),
         ),
+        (
+            "AwaitedFlag",
+            json!({"taskId": "t-1", "flag": "new-export"}),
+        ),
         ("StartsShown", json!({"number": 1, "holds": true})),
         (
             "StartByItself",
@@ -881,9 +905,13 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "AcceptProposal",
-            json!({"requestId": "1", "proposal": 4, "starts": [{"key": "format", "accountId": "a"}]}),
+            json!({"requestId": "1", "proposal": 4, "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
+            "starts": [{"key": "format", "accountId": "a", "kind": "codex"}]}),
         ),
-        ("LineStart", json!({"key": "format", "accountId": "a"})),
+        (
+            "LineStart",
+            json!({"key": "format", "accountId": "a", "kind": "codex"}),
+        ),
         ("DeclineProposal", json!({"requestId": "1", "proposal": 4})),
         (
             "AskLead",
@@ -932,6 +960,11 @@ pub fn proposal(state: ProposalState) -> Proposal {
         why: s("Times can leave Tide."),
         tasks: vec![proposal_line(state == ProposalState::Accepted)],
         checks: project(None).checks,
+        base: s("main"),
+        flags: vec![AwaitedFlag {
+            task_id: s("t-2"),
+            flag: Some(s("new-export")),
+        }],
         decided_by: decided.then(|| s("Drew")),
         decided_at: decided.then(|| s(AT)),
     }

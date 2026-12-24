@@ -1370,6 +1370,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "opens" => json!({ "id": "i99", "version": 1 }),
         "closes" => json!({ "id": "q99", "version": 1 }),
         "stops" => json!({ "phaseId": "p99", "generation": 1 }),
+        "flags" => json!({ "taskId": "t99", "flag": "new-export" }),
         "saves" => json!({ "phaseId": "p99", "number": 1 }),
         "checks" => json!({ "name": "Another", "state": "pass", "attempt": 1 }),
         "setAside" => json!("refs/orchard/aside/p99/1"),
@@ -1511,7 +1512,11 @@ fn tap_a_list(taps: &mut Taps, place: &Place, project: &str) {
     list["tasks"][0]["waits"] = json!([]);
     for (tap, more, state) in [
         ("decline", json!({}), "declined"),
-        ("accept", json!({ "starts": [] }), "accepted"),
+        (
+            "accept",
+            json!({ "starts": [], "base": "main", "flags": [] }),
+            "accepted",
+        ),
     ] {
         let sent = call(place, &lead, "propose_tasks", &list).unwrap();
         let mut body = more;
@@ -1666,6 +1671,17 @@ finish
     let stop = json!({ "trialId": trial["id"] });
     let path = format!("{trials}/stop");
     taps.tap("POST /api/projects/:id/trials/stop", &path, &stop);
+    let there = place.scripts().join("upstreams/github.com/tide/timer.git");
+    fs::create_dir_all(there.parent().unwrap()).unwrap();
+    place.git(&["clone", "--quiet", "--bare", ".", there.to_str().unwrap()]);
+    let upstream = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
+    let path = format!("{project}/upstream");
+    orchard.tap(&path, &json!({ "upstream": upstream }));
+    taps.tap(
+        "POST /api/projects/:id/upstream",
+        &path,
+        &json!({ "was": upstream }),
+    );
     let budget = json!({ "budget": "no_limit", "was": "not_set" });
     let path = "/api/accounts/stand-in/budget";
     taps.tap("POST /api/accounts/:id/budget", path, &budget);
@@ -1853,6 +1869,7 @@ finish
 "#,
     );
     place.script("lead", "hang\n");
+    attach_the_fake(&place);
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
     orchard.add_lead(&project);
@@ -1860,7 +1877,7 @@ finish
         ["Alarms", "Bells", "Quiet hours"].map(|title| orchard.add_task(&project, title));
     let wait = json!({ "on": alarms, "step": "phase", "phase": BUILD, "until": "merged" });
     let version = orchard.task(&bells)["plan"]["version"].clone();
-    let plan = json!({ "version": version, "waits": [wait] });
+    let plan = json!({ "version": version, "flag": "bells", "waits": [wait] });
     orchard.tap(&format!("/api/tasks/{bells}/waits"), &plan);
     let drop = dropping(&orchard.task(&alarms));
     orchard.tap(&format!("/api/tasks/{alarms}/drop"), &drop);
@@ -1899,7 +1916,19 @@ finish
     let made = orchard.tap(&path, &new);
     let to = json!({ "initiativeId": made["id"] });
     orchard.tap(&format!("/api/tasks/{bells}/initiative"), &to);
-    // Another project is none of its business.
+    // Nothing can be added to a completed one, and nothing starts by itself on a plugin's account.
+    let old = json!({ "name": "Days", "goal": "Loud.", "reachedWhen": "It rings." });
+    let old = orchard.tap(&path, &old);
+    let old = format!("/api/initiatives/{}", text(&old["id"]));
+    orchard.tap(&format!("{old}/complete"), &completing(&orchard.get(&old)));
+    let mut taps = Taps {
+        orchard: &orchard,
+        left: vec![],
+    };
+    tap_a_plugin(&mut taps, &place);
+    let of_plugin = |plugin: &Value| plugin["accounts"][0]["account"].is_string();
+    let of_plugin = plugin_when(&orchard, "confirmed", of_plugin)["accounts"][0]["account"].clone();
+    // Tasks and initiatives of another project are not in this list.
     place.git(&["branch", "next", "main"]);
     let other = json!({
         "name": "Chimes", "repo": place.repo(), "git": place.repo().join(".git"), "base": "next",
@@ -1921,6 +1950,8 @@ finish
     let bells = &plan["tasks"][0];
     assert_eq!(bells["initiative"], made["id"]);
     assert_eq!(bells["waits"][0]["on"], alarms.as_str());
+    assert_eq!(bells["flag"], "bells");
+    assert!(plan["tasks"][1].get("flag").is_none(), "{plan:#}");
     let first = &bells["phases"][0];
     assert_eq!(
         (&first["name"], &first["status"]),
@@ -1933,6 +1964,7 @@ finish
         "{workflows:?}"
     );
     assert!(ids("accounts").contains(&STAND_IN), "{plan:#}");
+    assert!(!ids("accounts").contains(&text(&of_plugin)), "{plan:#}");
 }
 
 /// The Lead sends a list for work that the owner asked for. One part that does not fit refuses all of
@@ -2017,7 +2049,13 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
     let count = |what: &str| place.rows(&format!("SELECT count(*) || '' FROM {what}"));
     assert_eq!(count("proposals"), ["0"]);
 
-    let wait = json!({ "on": alarms, "why": "Both change the same screen." });
+    let ships_behind = |flag: &str| {
+        let version = orchard.task(&alarms)["plan"]["version"].clone();
+        let plan = json!({ "version": version, "flag": flag, "waits": [] });
+        orchard.tap(&format!("/api/tasks/{alarms}/waits"), &plan);
+    };
+    ships_behind("alarms");
+    let wait = json!({ "on": alarms, "until": "flag_everyone", "why": "People see both." });
     list["tasks"][1]["waits"].as_array_mut().unwrap().push(wait);
     assert_eq!(orchard.get("/api/inbox")["proposals"], json!([]));
     let first = call(&place, &lead, "propose_tasks", &list).unwrap();
@@ -2044,13 +2082,26 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
         says(0),
         "Implement waits until “Write a month as CSV” is merged."
     );
-    assert_eq!(says(1), "Implement waits until “Alarms” is merged.");
+    assert_eq!(
+        says(1),
+        "Implement waits until the flag of “Alarms” is on for everyone."
+    );
 
     // What stands in the way is said, and then the same list can still be accepted.
     let accept = format!("{path}/accept");
+    // Made only of what the page reads, as it is at that moment.
     let yes = |account: Option<&str>| {
-        let starts = account.map(|account| json!({ "key": "format", "accountId": account }));
-        json!({ "proposal": second["proposal"], "starts": Vec::from_iter(starts) })
+        let list = orchard.get(&path)[0].clone();
+        let known = orchard.get("/api/accounts");
+        let start = |id: &str| {
+            let mut known = known.as_array().unwrap().iter();
+            let kind = &known.find(|one| one["id"] == id).unwrap()["kind"];
+            json!({ "key": list["tasks"][0]["key"], "accountId": id, "kind": kind })
+        };
+        json!({
+            "proposal": list["number"], "base": list["base"], "flags": list["flags"],
+            "starts": Vec::from_iter(account.map(start)),
+        })
     };
     let elsewhere = orchard.refused("/api/projects/none/proposals/accept", &yes(None));
     assert_eq!(elsewhere, (404, "Orchard has no such list.".into()));
@@ -2063,7 +2114,33 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
     );
     assert!(said.contains("Decide first what"), "{said}");
     orchard.tap(budget, &json!({ "budget": "no_limit", "was": "not_set" }));
+
+    // An older read is outdated, and the last tap below shows that a fresh one never is.
     let settings = format!("/api/projects/{project}/settings");
+    let is_old = |tap: &Value| {
+        let (status, said) = orchard.refused(&accept, tap);
+        assert_eq!(status, 409);
+        assert!(said.starts_with("This has changed"), "{said}");
+    };
+    let mut other_tool = yes(Some(STAND_IN));
+    other_tool["starts"][0]["kind"] = "codex".into();
+    is_old(&other_tool);
+    let read = yes(None);
+    ships_behind("bells");
+    is_old(&read);
+    let read = yes(None);
+    let [main, next] =
+        ["main", "next"].map(|base| json!({ "name": "Bells", "base": base, "checks": [] }));
+    place.git(&["branch", "next", "main"]);
+    let branch = |to: &Value, was: &Value| {
+        let mut change = to.clone();
+        change["was"] = was.clone();
+        orchard.tap(&settings, &change);
+    };
+    branch(&next, &main);
+    is_old(&read);
+    branch(&main, &next);
+
     let checks = json!([{ "name": "Quick", "command": ["true"] }]);
     let change = |checks: &Value, was: &Value| {
         let was = json!({ "name": "Bells", "base": "main", "checks": was });
@@ -2811,7 +2888,7 @@ fn a_host_that_starts_trusts_no_old_reading_and_no_newer_data() {
     orchard.stop();
 
     place.rows("PRAGMA user_version = 99");
-    let said = Command::new(env!("CARGO_BIN_EXE_orchard"))
+    let said = Command::new(own(env!("CARGO_BIN_EXE_orchard")))
         .args(["serve", "--port", "0", "--data"])
         .arg(place.data())
         .output()

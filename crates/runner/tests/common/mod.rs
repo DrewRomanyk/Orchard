@@ -2,6 +2,7 @@
 
 #[cfg(target_os = "linux")]
 pub mod alone;
+pub mod own_program;
 pub mod room;
 
 use std::{

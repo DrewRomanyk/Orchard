@@ -16,15 +16,15 @@ use super::{brief, owner::refused, plans, show};
 use crate::{
     desk::{ProposeTasks, ProposedTask, ProposedWait, Reply},
     types::{
-        Problem, Proposal, ProposalLine, ProposalStarts, ProposalState, ProposalWait, Refusal,
-        StepKind,
+        AwaitedFlag, Problem, Proposal, ProposalLine, ProposalStarts, ProposalState, ProposalWait,
+        Refusal, StepKind,
     },
 };
 
 /// By what the lines call each.
 pub type Workflows = BTreeMap<String, Workflow>;
 
-fn nothing_kept(why: &str) -> Refusal {
+pub fn nothing_kept(why: &str) -> Refusal {
     let message = format!("{why} Nothing was proposed.");
     Refusal::new(Problem::Blocked, message)
 }
@@ -161,6 +161,10 @@ pub fn shown(view: ProposalView, tasks: &[TaskLine]) -> Proposal {
         at: view.at,
         why: view.list.why,
         checks: view.checks.iter().map(show::check_command).collect(),
+        base: view.base,
+        flags: (view.flags.into_iter())
+            .map(|(task_id, flag)| AwaitedFlag { task_id, flag })
+            .collect(),
         decided_by: decision.as_ref().map(|decision| decision.who.clone()),
         decided_at: decision.map(|decision| decision.at),
     }
@@ -269,6 +273,12 @@ fn misfit(why: &Misfit, names: &Names) -> String {
         Unfit::Dropped(id) => format!(
             "“{its}” waits for “{}”, which was dropped.",
             plans::title_of(names.tasks, id)
+        ),
+        Unfit::EmptyTitle => format!("The task {} of this list has no title.", why.line),
+        Unfit::DesignWaits(on) => format!(
+            "The design of “{its}” cannot be approved with this list, because designing still \
+             waits for “{}”. It has to stay a draft.",
+            names.title(on)
         ),
         Unfit::EmptyFlag => format!("The flag of “{its}” has no name."),
         Unfit::Wait(orchard_core::wait::Refused::NoSuchTask(On::New(key))) => {

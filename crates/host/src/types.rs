@@ -173,6 +173,8 @@ sent! {
         checks: Vec<CheckCommand>,
         open_tasks: i64,
         ;
+        /// Where its work goes outside of this computer. Absent means nowhere.
+        upstream: Upstream,
         /// Absent means every question goes to the owner.
         lead: Lead,
         /// Tasks under way that keep the checks from their first approval, because the
@@ -197,6 +199,25 @@ sent! {
         ;
         commit: String,
         output: String,
+    }
+
+    /// A branch on GitHub, or on a GitHub of a company. Orchard reads it with the owner's own
+    /// sign-in. If it is newer than `base`, new work starts from it.
+    struct Upstream {
+        /// Such as `github.com`.
+        host: String,
+        /// Such as `tide/timer`.
+        repository: String,
+        branch: String,
+        ;
+        /// When it was last read. Absent if it was not since Orchard started.
+        read_at: String,
+        /// Why it cannot be used now, in plain words. While it cannot be read, what was read last
+        /// counts. Without `problem_since` it was read, but does not fit to `base`, and nothing new
+        /// starts.
+        problem: String,
+        /// Since when it cannot be read. Absent if it can.
+        problem_since: String,
     }
 
     /// Where a folder's branches really are. A `.git` file or link can name any repository.
@@ -493,6 +514,8 @@ sent! {
         branch: String,
         /// The exact commit the work started from or would start from.
         base_commit: String,
+        /// Why nobody knows what it would start from, and what to do.
+        base_problem: String,
         run: Run,
         save: Save,
         result: PhaseResult,
@@ -700,6 +723,9 @@ sent! {
         tasks: Vec<ProposalLine>,
         /// They will test each line with `approves`, so accepting the list approves them too.
         checks: Vec<CheckCommand>,
+        /// The project's base branch and the flags that lines wait for, both as they are now.
+        base: String,
+        flags: Vec<AwaitedFlag>,
         ;
         decided_by: String,
         decided_at: String,
@@ -1040,6 +1066,17 @@ pub struct CheckCommand {
     pub loopback: Option<bool>,
 }
 
+/// The flag of a task that exists and that a line of a Lead's list waits for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AwaitedFlag {
+    pub task_id: Id,
+    /// Absent if it has none any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flag: Option<String>,
+}
+
 /// The newest approval of a task to start by itself: its number, and whether it still held.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -1097,6 +1134,17 @@ received! {
         /// The settings on screen before the change.
         was: SettingsShown,
     }
+
+    /// Reads the branch before anything is changed, so a wrong name is refused.
+    struct SetUpstream {
+        request_id: RequestId,
+        /// Absent takes it away.
+        upstream: Option<UpstreamAt>,
+        /// What was on screen. Absent if there was none.
+        was: Option<UpstreamAt>,
+    }
+
+    struct UpstreamAt { host: String, repository: String, branch: String, }
 
     struct SettingsShown { name: String, base: String, checks: Vec<CheckCommand>, }
 
@@ -1466,11 +1514,19 @@ received! {
     struct AcceptProposal {
         request_id: RequestId,
         proposal: i64,
+        /// Both from `Proposal`. If one is another one now, the tap is outdated.
+        base: String,
+        flags: Vec<AwaitedFlag>,
         /// Each line that starts by itself. The others ask the owner first.
         starts: Vec<LineStart>,
     }
 
-    struct LineStart { key: String, account_id: Id, }
+    struct LineStart {
+        key: String,
+        account_id: Id,
+        /// `Account.kind` on screen.
+        kind: AccountKind,
+    }
 
     struct DeclineProposal { request_id: RequestId, proposal: i64, }
 

@@ -11,9 +11,9 @@ use std::{
 use orchard_core::{Budget as Spending, handoff::Blocked, phase::Blocker, question::Refused};
 use orchard_runner::Commit;
 use orchard_store::{
-    self as store, Approve, AutoStart, Choice, Completing, Decide, Dropping, LeadShown, NewPhase,
+    self as store, Accept, Approve, Choice, Completing, Decide, Dropping, LeadShown, NewPhase,
     Order, Plan, ProjectView, Receiver, Refusal as No, Says, Settings, Shown, StartsByItself,
-    TakingUp, TalkShown, Tap, Tapped, TaskView, Undoes,
+    StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView, Undoes,
 };
 
 use super::{
@@ -257,7 +257,7 @@ impl Orchard {
     async fn full_project(&self, project: &str) -> Reply<Project> {
         let view = self.project_view(project).await?;
         let needs_review = self.store.lead_needs_review(SPACE, project).await?;
-        Ok(show::project(&view, needs_review))
+        Ok(show::project(&view, needs_review, &self.asked(&view)))
     }
 
     /// The task of a phase. A Lead's phase has none, and nothing here is about one.
@@ -406,7 +406,7 @@ impl OwnerDesk for Orchard {
         let mut projects = Vec::new();
         for view in self.store.projects(SPACE).await? {
             let needs_review = self.store.lead_needs_review(SPACE, &view.id).await?;
-            projects.push(show::project(&view, needs_review));
+            projects.push(show::project(&view, needs_review, &self.asked(&view)));
         }
         Ok(projects)
     }
@@ -650,6 +650,36 @@ impl OwnerDesk for Orchard {
         self.full_project(project).await
     }
 
+    async fn set_upstream(&self, owner: &str, project: &str, set: SetUpstream) -> Reply<Project> {
+        let tap = tap(owner, &set.request_id);
+        let stored = |at: UpstreamAt| store::UpstreamView {
+            host: at.host.trim().to_lowercase(),
+            repository: at.repository.trim().into(),
+            branch: at.branch.trim().into(),
+        };
+        let (new, was) = (set.upstream.map(stored), set.was.map(stored));
+        if let Some(new) = &new
+            && !self.store.was_made(tap).await?
+        {
+            self.project_view(project).await?;
+            // This can take long, so no other tap waits for it.
+            let read = self.read_upstream(project, new).await;
+            read.map_err(|refusal| Refusal::new(Problem::Invalid, refusal.message))?;
+        }
+        let _turn = self.owner_turn.lock().await;
+        let set = self
+            .store
+            .set_upstream(tap, project, new.as_ref(), was.as_ref());
+        did(set.await?)?;
+        self.forget_head(project);
+        self.changed();
+        let view = self.project_view(project).await?;
+        self.ask_upstream_now(&view).await;
+        // Says right away if it does not fit to the branch in the folder.
+        self.head(&view).await;
+        self.full_project(project).await
+    }
+
     async fn renew_checks(&self, owner: &str, task: &str, renew: RenewChecks) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &renew.request_id);
@@ -780,14 +810,20 @@ impl OwnerDesk for Orchard {
             let policy = self.tools.policy(&account);
             chosen.push((one, policy, self.tools.who(&one.account_id)));
         }
-        let starts = chosen.iter().map(|(one, policy, who)| {
-            let start = AutoStart {
-                account: &one.account_id,
+        let mut accounts = BTreeMap::new();
+        for (one, policy, who) in &chosen {
+            let on = StartsOn {
+                kind: show::kind(one.kind),
                 policy: *policy,
                 signed_in: who.as_deref(),
             };
-            (&*one.key, start)
-        });
+            let same = accounts.entry(&*one.account_id).or_insert(on);
+            if same.kind != on.kind {
+                return Err(refused(store::Refusal::Outdated));
+            }
+        }
+        let starts = accept.starts.iter();
+        let starts = starts.map(|one| (&*one.key, &*one.account_id));
         let starts: BTreeMap<_, _> = starts.collect();
         if starts.len() != accept.starts.len() {
             let why = "A task of the list is named twice.";
@@ -798,9 +834,16 @@ impl OwnerDesk for Orchard {
             Some((id.clone(), kept.text))
         });
         let today = today.collect();
-        let accepted = self
-            .store
-            .accept_proposal(tap, accept.proposal, &starts, &today);
+        let flags = accept.flags.into_iter();
+        let flags = flags.map(|one| (one.task_id, one.flag)).collect();
+        let screen = Accept {
+            number: accept.proposal,
+            starts: &starts,
+            accounts: &accounts,
+            base: &accept.base,
+            flags: &flags,
+        };
+        let accepted = self.store.accept_proposal(tap, screen, &today);
         match accepted.await? {
             Ok(tapped) => did(tapped)?,
             Err(why) => {

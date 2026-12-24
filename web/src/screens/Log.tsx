@@ -49,7 +49,7 @@ function Lines({ path, lines, run, whole }: { path: Read<LogLine[]>; lines: LogL
       <div className="@container w-full font-sans text-base">
         <ol className="grid list-none grid-cols-[auto_minmax(0,1fr)] gap-x-3.5 @lg:grid-cols-[auto_auto_minmax(0,1fr)]">{shown.map((line) => <Line key={line.n} line={line} />)}</ol>
       </div>
-      <p ref={end} tabIndex={-1} className="text-base text-muted-foreground">{run && isOver(run) ? `The log of worker ${run.generation} ends here.` : "More follows while it works."}</p>
+      <p ref={end} tabIndex={-1} className="text-base text-muted-foreground">{run && isOver(run) ? `The log of worker ${run.generation} ends here.` : run?.endedAt ? "It ended, and its last lines can still come." : "More follows while it works."}</p>
       {run && isOver(run) && whole && atEnd && <Seen key={logOf(path, run)} run={logOf(path, run)} />}
     </>
   );

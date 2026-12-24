@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+use signal_hook::consts::{SIGCHLD, SIGHUP, SIGINT, SIGTERM};
 
 use crate::{
     group::{Recorded, Seen, Stopped, spawning},
@@ -43,8 +43,10 @@ pub fn main(args: &[String]) -> ExitCode {
 
 fn guard(record: &Path) -> io::Result<ExitCode> {
     // The Host signals the whole group. The guard outlives that, to finish the job if the Host
-    // dies halfway. A caught signal goes back to normal in the program started below.
-    for signal in [SIGTERM, SIGINT, SIGHUP] {
+    // dies halfway. If whoever started the Host ignores the ends of children, the system collects
+    // them by itself, and a number could be used again before a signal to it. So those are caught
+    // too. A caught signal goes back to normal in the program started below.
+    for signal in [SIGTERM, SIGINT, SIGHUP, SIGCHLD] {
         signal_hook::flag::register(signal, Arc::new(AtomicBool::new(false)))?;
     }
     let mut stdin = io::BufReader::new(io::stdin());

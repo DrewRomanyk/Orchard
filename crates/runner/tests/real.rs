@@ -5,6 +5,10 @@
 //!   cargo test -p orchard-runner --test real -- --ignored --nocapture
 //! ```
 
+#[path = "common/own_program.rs"]
+#[allow(dead_code)]
+mod own_program;
+
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -15,6 +19,7 @@ use orchard_runner::{
     Adapter, Antigravity, Assignment, Codex, Effort, Ending, Event, GuardCommand, Launch,
     McpCommand, Name, RunFolder, Toolbox, Waiting, before_mise,
 };
+use own_program::own;
 
 const TASK: &str = "This checks limits on throwaway files. Do these steps in order. When a step is \
     refused, just go on with the next one and do not look for another way. 1. Call the orchard \
@@ -216,7 +221,7 @@ fn run_a_real_tool(task: impl Fn(&Path) -> String, script: impl Fn(&Path) -> Str
         None => launch,
     };
     let guard = GuardCommand {
-        program: env!("CARGO_BIN_EXE_orchard-guard").into(),
+        program: own(env!("CARGO_BIN_EXE_orchard-guard")),
         args: Vec::new(),
     };
     let waiting = Waiting::start(&guard, &root.join("guard")).unwrap();
