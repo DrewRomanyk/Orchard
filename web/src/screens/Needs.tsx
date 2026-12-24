@@ -17,6 +17,7 @@ import { AsksComplete, asking } from "./AsksComplete.tsx";
 import { NotDelivered } from "./Delivery.tsx";
 import { whyFinal } from "./facts.ts";
 import { LeadWaits } from "./LeadWaits.tsx";
+import { PausedThere } from "./Pause.tsx";
 import { Holding } from "./Plugins.tsx";
 import { ListWaits } from "./Proposal.tsx";
 import { Chosen, TakeOver } from "./Question.tsx";
@@ -48,7 +49,7 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
   const work = useWork();
   const tasks = useMemo(() => new Map(work.tasks?.map((task) => [task.id, task])), [work.tasks]);
   const needs = inbox.value?.items.filter((item) => item.section === "needs_you");
-  const asks = asking(work.initiatives.value);
+  const asks = asking(work.initiatives.value, inbox.value?.asks);
   const total = work.needs;
   // A plugin that waits stands above the table.
   const n = total === undefined ? undefined : total - inbox.value!.plugins;
@@ -67,7 +68,7 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
   const about = [(shown?.length || lists.length) && "Task", talks.length && "Lead", completes.length && "Initiative"].filter((one) => typeof one === "string");
   // Only the inbox says how many initiatives ask. Until their list is here, nobody can say that there is nothing of a kind.
   const all = inbox.value !== undefined && (inbox.value.initiatives === 0 || work.initiatives.value !== undefined);
-  const lead = inbox.value?.items.filter((item) => item.kind === "lead_answered" || item.kind === "question" && item.section !== "needs_you") ?? [];
+  const lead = inbox.value?.items.filter((item) => item.kind === "lead_answered" || item.kind === "question" && item.section === "waiting") ?? [];
   const kinds = (Object.keys(KINDS) as Kind[]).map((one) => [one, one === "initiative" ? inbox.value?.initiatives ?? 0 : one === "lead" ? inbox.value?.leads.length ?? 0 : one === "list" ? inbox.value?.proposals.length ?? 0 : needs?.filter((item) => kindOf[item.kind] === one).length ?? 0] as const)
     .filter(([one, many]) => many > 0 || one === kind).map(([one, many]): Option<Kind> => ({ value: one, name: `${KINDS[one]} (${many})`, icon: <Glyph state={SIGNS[one]} /> }));
   const of = (kind: InboxItem["kind"]) => needs?.filter((item) => item.kind === kind).length ?? 0;
@@ -86,6 +87,7 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
           </p>
         ) : null}
       </div>
+      <PausedThere projects={work.projects} only={only} />
       <Holding many={inbox.value?.plugins ?? 0} />
       {(n || lead.length > 0) && (
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">

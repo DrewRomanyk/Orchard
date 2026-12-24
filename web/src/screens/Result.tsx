@@ -10,7 +10,7 @@ import { same, useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useWords } from "../ui/use.ts";
 import { checkWord, count, list, short } from "../ui/words.ts";
 import { Delivery } from "./Delivery.tsx";
-import { approved, designChanged } from "./facts.ts";
+import { approved, designChanged, isHeld } from "./facts.ts";
 import { begins, Next, nextOf } from "./Next.tsx";
 import { commandsOf, olderOf, Unread } from "./OlderChecks.tsx";
 import type { TaskView } from "./Task.tsx";
@@ -61,7 +61,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
   const [testing, setTesting] = useState(false);
   const waits = open && current && !overtaken && task.stage !== "dropped";
   return (
-    <article className={cardVariants({ tone: open && current && !overtaken ? "needs" : "calm" })} aria-labelledby={`r-${phase.id}`}>
+    <article className={cardVariants({ tone: open && current && !overtaken && !isHeld(task, view.project) ? "needs" : "calm" })} aria-labelledby={`r-${phase.id}`}>
       <div className="grid gap-0.5">
         <h4 id={`r-${phase.id}`} tabIndex={-1} className="text-lg font-semibold">Result of <Inert text={phase.name} /></h4>
         <p className="flex flex-wrap gap-x-3.5 text-sm text-muted-foreground">

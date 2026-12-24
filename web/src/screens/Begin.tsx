@@ -11,7 +11,7 @@ import { useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHost, useSeenEnd, useStatus } from "../ui/use.ts";
 import { accountName, count, howItEnded, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
-import { accountsChanged, approved, chosenAccount, designChanged, instructions, notReady, terms } from "./facts.ts";
+import { accountsChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms } from "./facts.ts";
 import { Limit } from "./Limit.tsx";
 import { logOf } from "./Log.tsx";
 import { Through } from "./Plugins.tsx";
@@ -82,11 +82,14 @@ export function Plan({ task }: { task: Task }) {
 
 /** Start the first worker of a phase, or continue with the next one. */
 export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
-  const { task, accounts } = view;
+  const { task, accounts, project } = view;
+  const held = isHeld(task, project);
   const change = useChange(`phase ${phase.id}`);
   const last = phase.run;
   const [chosen, setChosen] = useState(last?.accountId);
-  const shown = useShown(accounts && {
+  // Without the project nobody knows whether it is paused. If the Host refuses to name it, it still refuses a start that needs that.
+  const shown = useShown(accounts && (project || view.projectUnread) ? {
+    pause: pauseFor(project, task),
     design: approved(task),
     base: phase.baseCommit,
     plan: task.plan.version,
@@ -99,7 +102,8 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     waiting: instructions(phase.waiting),
     without: phase.startsWithout?.says,
     accounts: accounts.map(terms),
-  }, {
+  } : undefined, {
+    pause: pauseChanged,
     design: designChanged,
     base: (was, now) => (was && now ? `the commit it starts at, from ${short(was)} to ${short(now)}` : "the commit it starts at"),
     plan: "what this task waits for",
@@ -131,14 +135,14 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
 
   // It waits for the owner only if they can do something about it here.
   const itself = task.startsItself?.holds && task.startsItself.phaseIds.includes(phase.id) ? task.startsItself : undefined;
-  const tone = task.design.publication && !phase.handoffBlocked && (!itself || itself.stuck) ? "needs" : "calm";
+  const tone = task.design.publication && !phase.handoffBlocked && (!itself || itself.stuck) && !held ? "needs" : "calm";
 
   return (
     <section className={cardVariants({ tone })} aria-label={`${verb} ${phase.name}`}>
       <h4 id={`begin-${phase.id}`} tabIndex={-1} className="scroll-mt-16 text-lg font-semibold">{verb} <Inert text={phase.name} /></h4>
       {phase.handoffBlocked && <p className="note"><Inert text={phase.handoffBlocked} /></p>}
       {!phase.baseCommit && phase.baseProblem && <p className="note"><Inert text={phase.baseProblem} /></p>}
-      {itself && <p><b>You approved that this starts by itself</b> on <Inert text={accountName(accounts, itself.accountId)} />. {itself.stuck ? "It could not yet, see below." : "You need not tap."}</p>}
+      {itself && <p><b>You approved that this starts by itself</b> on <Inert text={accountName(accounts, itself.accountId)} />. {itself.stuck ? "It could not yet, see below." : held ? "Not before the project goes on." : "You need not tap."}</p>}
       {last && (
         <>
           <p>
@@ -204,6 +208,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           {!last && phase.id === task.phaseDetails[0]?.id && " If you bring the merge into the base branch first, the worker gets that code."}
         </p>
       )}
+      {held && <p className="note"><b><Inert text={project!.name} /> is paused.</b> With this tap this task goes on, and the others stay paused.</p>}
       {account && <p className="text-muted-foreground">{last ? "A new agent" : "An agent"} starts as soon as you tap. It works until it has a result, needs an answer or you stop it.</p>}
       {account && <Limit account={account} />}
       {account && <Kept account={account} />}
@@ -211,7 +216,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       <Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === chosen);
         if (!was.design || !was.base || !on) return;
-        const start = { ...chosenAccount(on), publication: was.design.number, plan: was.plan, generation: was.worker?.generation ?? 0, baseCommit: was.base, earlier: was.earlier.map((r) => r.id), waiting: was.waiting.map((m) => m.id) };
+        const start = { ...chosenAccount(on), publication: was.design.number, plan: was.plan, generation: was.worker?.generation ?? 0, baseCommit: was.base, earlier: was.earlier.map((r) => r.id), waiting: was.waiting.map((m) => m.id), ...was.pause };
         const then = { say: `${on.name} is working on ${phase.name}`, shows: paths.read.task(task.id), focus: `phase-${phase.id}` };
         if (!was.worker) return void change.send<Task, Start>(paths.phase(phase.id) + "/start", start, then);
         void change.send<Task, Continue>(paths.phase(phase.id) + "/continue", {

@@ -1,17 +1,17 @@
 import { useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { Account, AskFirst, ByItself, Id, StartByItself, Task, WithoutMerge } from "../api/types.ts";
+import type { Account, AskFirst, ByItself, Id, Project, StartByItself, Task, WithoutMerge } from "../api/types.ts";
 import { cardVariants } from "../components/card.tsx";
 import { Choice, Choices, Tick } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { useChange } from "../ui/use.ts";
+import { useChange, useRead } from "../ui/use.ts";
 import { accountName, list } from "../ui/words.ts";
 import { Kept } from "./AskAgain.tsx";
 import { Plan } from "./Begin.tsx";
-import { accountsChanged, approved, chosenAccount, designChanged, notReady, terms, type Terms } from "./facts.ts";
+import { accountsChanged, approved, chosenAccount, designChanged, isHeld, notReady, terms, type Terms } from "./facts.ts";
 import { Limit } from "./Limit.tsx";
 
 /** What the owner chose so far. */
@@ -71,6 +71,7 @@ export function Starting({ id, task, accounts, chosen, choose }: { id: string; t
   const phases = unstarted(task);
   const account = accounts?.find((a) => a.id === chosen.accountId);
   const names = phases.filter((p) => chosen.phaseIds.includes(p.id));
+  const held = isHeld(task, useRead(paths.read.projects).value?.find((one) => one.id === task.projectId));
   return (
     <>
       {phases.length > 1 && (
@@ -100,7 +101,7 @@ export function Starting({ id, task, accounts, chosen, choose }: { id: string; t
         <>
           <p>
             <b>This starts {names.length === 1 ? "an agent" : `${names.length} agents`} on <Inert text={account.name} /> without another tap,</b> for <Inert text={list(names.map((p) => p.name))} />.{" "}
-            {names.length === 1 ? "It" : "Each one"} starts once the phase before it is accepted and nothing else holds it back. {account.limit ? <>Not before <Inert text={account.name} /> is past its limit.</> : "That can be right after your tap."}
+            {names.length === 1 ? "It" : "Each one"} starts once the phase before it is accepted and nothing else holds it back. {account.limit ? <>Not before <Inert text={account.name} /> is past its limit.</> : held ? "Not before the project goes on, because it is paused." : "That can be right after your tap."}
             {account.starts === "ask" && " Anything you did not approve like this still asks you."}
           </p>
           <Facts rows={[["Who pays", <Inert text={account.pays} />], ["Can reach", <Inert text={account.reach} />]]} />
@@ -122,7 +123,7 @@ export function Starting({ id, task, accounts, chosen, choose }: { id: string; t
 }
 
 /** What starts by itself in an approved task, with the way back, or the offer to let its phases do so. */
-export function StartsItself({ task, accounts }: { task: Task; accounts: Account[] | undefined }) {
+export function StartsItself({ task, project, accounts }: { task: Task; project: Project | undefined; accounts: Account[] | undefined }) {
   const { startsItself: now } = task;
   const { publication, edit } = task.design;
   const offered = publication && !edit && canStart(task) && !now?.holds;
@@ -130,7 +131,7 @@ export function StartsItself({ task, accounts }: { task: Task; accounts: Account
   const offer = offered && <More title={now ? "Let them start by themselves again" : "Let phases start by themselves"}>{() => <Arrange task={task} accounts={accounts} />}</More>;
   if (!now) return offer;
   return (
-    <section className={cardVariants({ tone: now.stuck ? "needs" : "calm" })} aria-labelledby="itself">
+    <section className={cardVariants({ tone: now.stuck && !isHeld(task, project) ? "needs" : "calm" })} aria-labelledby="itself">
       <h3 id="itself" tabIndex={-1} className="text-lg font-semibold">{now.holds ? "Starts by itself" : "Asks you before each start"}</h3>
       {now.stuck && <p className="note"><b>It could not start yet:</b> <Inert text={now.stuck} /> Orchard tries again.</p>}
       <p><Inert text={now.says} /></p>

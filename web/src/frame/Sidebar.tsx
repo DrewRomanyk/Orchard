@@ -187,14 +187,14 @@ export function Sidebar({ work, here, folds, onSearch }: { work: Work; here: Her
 function Initiatives({ all, work, states, here, folds }: { all: InitiativeSummary[]; work: Work; states: Map<string, State>; here: Here; folds: Folds }) {
   return all.length > 0 && (
     <ul className="list-none">
-      {all.map(({ id, name, state }) => {
+      {all.map(({ id, name }) => {
         const tasks = work.at(id);
         const accepted = tasks.filter(({ stage }) => stage === "on_its_way" || stage === "done").length;
         return (
           <li key={id} className="pt-1">
             <a data-initiative={id} href={href(["initiatives", id])} aria-current={here.initiative === id ? "page" : undefined} className={cn(ROW, "pl-5 font-semibold")}>
               <OneLine text={name} className="flex-1" />
-              {state === "asks" ? <><span className="sr-only">, ready to complete</span><Glyph state="complete" /></>
+              {work.inbox?.asks.includes(id) ? <><span className="sr-only">, ready to complete</span><Glyph state="complete" /></>
                 : tasks.length > 0 && <span className="text-xs font-normal text-muted-foreground">{accepted} of {tasks.length}<span className="sr-only"> accepted</span></span>}
             </a>
             <Tasks of={id} tasks={tasks} states={states} here={here.task} folds={folds} />
@@ -209,6 +209,7 @@ function ProjectRow({ project, current }: { project: Project; current: "page" | 
   return (
     <a href={href(["projects", project.id])} data-project={project.id} aria-current={current} className={cn(ROW, "font-bold")}>
       <OneLine text={project.name} className="flex-1" />
+      {project.paused && <span className="text-xs font-normal text-muted-foreground"><span className="sr-only">, </span>Paused</span>}
     </a>
   );
 }
