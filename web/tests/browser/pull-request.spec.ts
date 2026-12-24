@@ -72,14 +72,15 @@ test("the owner sees all that would leave the computer, sends it, and hears of t
   await expect(part).toContainText("After a squash or a rebase it cannot tell yet");
   await audit(page);
   mock.merged("t-index");
-  await expect(part).toContainText("Merged: #7 at tide/timer");
-  await expect(part).toContainText("Orchard found it in next.");
+  // The work can be there in some other way, so that says nothing about the pull request.
+  await expect(part).toContainText("Your work is in next.");
+  await expect(part).toContainText("Opened: #7 at tide/timer");
   // The newest word counts. Somebody took the merge back.
   const merged = task.plan.words.at(-1)!;
   task.plan.words.push({ ...merged, number: merged.number + 1, reached: false });
   task.stage = "on_its_way";
   mock.changed([task.id], [task.projectId]);
-  await expect(part).toContainText("Opened: #7 at tide/timer");
+  await expect(part).not.toContainText("Your work is in next.");
 });
 
 function sends() {
@@ -289,8 +290,10 @@ test("what changed behind a refusal is still a change, and a new place or result
   mock.changed([task.id], [task.projectId]);
   await expect(part.getByLabel("Title")).toHaveValue("List every journey in one index");
   await expect(part.getByRole("blockquote")).toHaveText(["My title", "My text"]);
+  // What they wrote meanwhile stays too.
+  await part.getByLabel("Title").fill("New title,");
   await part.getByRole("button", { name: "Use it here" }).first().click();
-  await expect(part.getByLabel("Title")).toHaveValue("My title");
+  await expect(part.getByLabel("Title")).toHaveValue("New title, My title");
   await expect(part.getByRole("blockquote")).toHaveText(["My text"]);
 });
 
