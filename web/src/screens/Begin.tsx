@@ -10,7 +10,7 @@ import { Act, Facts, More, Quote, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHost, useRead, useSeenEnd, useStatus } from "../ui/use.ts";
-import { accountName, count, howItEnded, list, messageWord, modelWord, short, silence, sureSilence } from "../ui/words.ts";
+import { accountName, count, howItEnded, leadAccepts, list, messageWord, modelWord, short, silence, sureSilence } from "../ui/words.ts";
 import { ChooseAsks, InWords, notNamed, sentAsks, useAsks } from "./Asks.tsx";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { accountsChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen } from "./facts.ts";
@@ -271,6 +271,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       )}
       {held && <p className="note"><b><Inert text={project!.name} /> is paused.</b> With this tap this task goes on, and the others stay paused.</p>}
       {account && <p className="text-muted-foreground">{last ? "A new agent" : "An agent"} starts as soon as you tap. It works until it has a result, needs an answer or you stop it.</p>}
+      {phase.leadAcceptsIf && <p className="text-muted-foreground">{leadAccepts(phase.leadAcceptsIf)}</p>}
       {account && <Limit account={account} />}
       {account && <Kept account={account} />}
       {account && <Through account={account} who="worker" />}

@@ -342,7 +342,7 @@ export class Mock {
         if (phase.status === "asks" && open) {
           add({ ...at, section: open.with === "lead" ? "waiting" : "needs_you", kind: "question", title: open.ask, detail: task.title, requestId: open.id, at: open.askedAt });
         } else if (phase.status === "result") {
-          add({ ...at, section: "needs_you", kind: "result", title: name, detail: phase.result!.summary, at: phase.result!.at });
+          add({ ...at, section: phase.result!.offer?.with === "lead" ? "waiting" : "needs_you", kind: "result", title: name, detail: phase.result!.summary, at: phase.result!.at });
         } else if (phase.status === "stopped") {
           add({ ...at, section: "needs_you", kind: "stopped", title: name, detail: phase.run?.detail ?? "It ended without a result.", at: phase.run?.endedAt ?? task.updatedAt });
         } else if (phase.status === "continue") {
@@ -759,7 +759,7 @@ export class Mock {
     } else {
       const [phase, owner] = this.phase(id);
       task = owner;
-      act = () => (part === "checks" && more === "stop" ? this.#stopCheck(phase, body) : this.#work(part ?? "", phase, task, body));
+      act = () => (part === "checks" && more === "stop" ? this.#stopCheck(phase, body) : part === "result" && more === "take" ? this.#takeResult(phase, body) : this.#work(part ?? "", phase, task, body));
     }
     if (!repeat) {
       // What touches no work, or opens the initiative again itself, as `Touches` in the Host's store.
@@ -1911,6 +1911,12 @@ export class Mock {
       return this.#unblock(task);
     }
     throw new Refused("not_found", "There is nothing at this address.");
+  }
+
+  #takeResult(phase: T.Phase, { resultId }: T.TakeResult): void {
+    const { result } = phase;
+    if (phase.status !== "result" || result?.id !== resultId || result.offer?.with !== "lead") throw outdated("This result is not with the Lead any more.");
+    result.offer = { with: "owner", because: "You took it over from the Lead." };
   }
 
   #stopCheck(phase: T.Phase, { name, commit, attempt }: T.StopCheck): void {
