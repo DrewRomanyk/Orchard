@@ -181,14 +181,19 @@ impl Tools {
                 answer: Mutex::default(),
             },
         ];
-        // No work with Codex starts on such an account yet.
-        let by_use = by_use.iter().filter(|one| one.program == Program::Claude);
-        known.extend(by_use.map(|one| {
-            let claude = Claude {
-                by_use: Some(one.for_runs()),
-                ..Claude::installed(path)
+        known.extend(by_use.iter().map(|one| {
+            let by_use = Some(one.for_runs());
+            let (program, adapter): (_, Arc<dyn Adapter>) = match one.program {
+                Program::Claude => {
+                    let Claude { program, .. } = Claude::installed(path);
+                    ("claude", Arc::new(Claude { program, by_use }))
+                }
+                Program::Codex => {
+                    let Codex { program, .. } = Codex::installed(path);
+                    ("codex", Arc::new(Codex { program, by_use }))
+                }
             };
-            Tool::by_use(one, installed("claude", Arc::new(claude)))
+            Tool::by_use(one, installed(program, adapter))
         }));
         known.extend(stand_in.map(|(program, scripts)| Tool::stand_in(program, scripts)));
         Self::with(known)
@@ -477,15 +482,23 @@ impl Tool {
     fn by_use(account: &ByUse, how: How) -> Self {
         let address = account.for_runs().address;
         let models = account.models.join(", ");
+        // What the sandbox of the tool does is the same as on a plan.
+        let (kind, reach) = match account.program {
+            Program::Claude => (Plan::Claude, CLAUDE),
+            Program::Codex => (Plan::Codex, CODEX),
+        };
+        let name = account.program.name();
+        let sandbox = reach
+            .split(&format!("{name} itself"))
+            .next()
+            .unwrap_or(reach);
         Self {
             id: account.id(),
             name: account.name.clone(),
-            kind: Plan::Claude,
+            kind,
             reach: format!(
-                "Its own copy of the project. By its documentation, commands it runs have no \
-                 network and cannot read your home folder, but Orchard has not tested that yet. \
-                 Claude Code itself runs as you and sends what it reads to {address}. It gets a \
-                 token of this account and not your sign-in."
+                "{sandbox}{name} itself runs as you and sends what it reads to {address}. It gets \
+                 a token of this account and not your sign-in."
             ),
             pays: format!(
                 "By use, whoever gets the bill of {address}. Orchard does not count it. Models: \

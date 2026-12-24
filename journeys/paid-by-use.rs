@@ -16,7 +16,7 @@ use std::{
 use program::{Orchard, Place, phase, start, text};
 use serde_json::{Value, json};
 
-/// Takes only the newest token, and each for two requests. Remembers everything.
+/// Takes each token for some requests. Remembers everything.
 struct Gateway {
     address: String,
     asked: Arc<Mutex<Vec<Asked>>>,
@@ -46,6 +46,11 @@ impl Asked {
 
 impl Gateway {
     fn open() -> Self {
+        Self::that_takes(2)
+    }
+
+    /// Refuses a token after so many requests.
+    fn that_takes(most: usize) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}/anthropic", listener.local_addr().unwrap());
         let asked = Arc::<Mutex<Vec<Asked>>>::default();
@@ -69,13 +74,19 @@ impl Gateway {
                 let mut all = all.lock().unwrap();
                 let token = one.header("authorization").to_owned();
                 let used = all.iter().filter(|a| a.header("authorization") == token);
-                one.answered = if used.count() < 2 { 200 } else { 401 };
+                one.answered = match used.count() < most {
+                    // Codex asks for this list at first. Many gateways have none.
+                    _ if one.path.contains("/models") => 404,
+                    true => 200,
+                    false => 401,
+                };
                 let (kind, said) = match one.body["stream"] == true && one.answered == 200 {
                     true => (
                         "text/event-stream",
                         stream_of(&one.body, &next.lock().unwrap()),
                     ),
-                    false => ("application/json", "{}".into()),
+                    // Some gateways repeat a token that they refuse.
+                    false => ("application/json", json!({ "error": token }).to_string()),
                 };
                 let answer = format!(
                     "HTTP/1.1 {} So\r\nContent-Type: {kind}\r\nConnection: close\r\n\
@@ -100,8 +111,42 @@ impl Gateway {
     }
 }
 
-/// An answer in Anthropic's format: the next of the commands, or a last word after all of them.
+/// The next of the commands, or a last word after all of them.
 fn stream_of(body: &Value, commands: &[String]) -> String {
+    let events = match body.get("input") {
+        Some(_) => for_codex(body, commands),
+        None => for_claude(body, commands).into(),
+    };
+    let line = |event: &Value| format!("event: {}\ndata: {event}\n\n", text(&event["type"]));
+    events.iter().map(line).collect()
+}
+
+fn for_codex(body: &Value, commands: &[String]) -> Vec<Value> {
+    let input = body["input"].as_array().into_iter().flatten();
+    let done = input.filter(|one| one["type"] == "function_call_output");
+    let done = done.count();
+    let item = match commands.get(done) {
+        Some(command) => json!({ "type": "function_call", "id": format!("fc_{done}"),
+            "call_id": format!("call_{done}"), "name": "exec_command", "status": "completed",
+            "arguments": json!({ "cmd": command }).to_string() }),
+        None => json!({ "type": "message", "id": "m", "role": "assistant", "status": "completed",
+            "content": [{ "type": "output_text", "text": "All done", "annotations": [] }] }),
+    };
+    let answer = |status: &str, output: &[&Value]| {
+        json!({ "id": format!("resp_{done}"), "object": "response", "status": status,
+            "output": output, "usage": { "input_tokens": 1, "output_tokens": 1,
+            "total_tokens": 2, "input_tokens_details": { "cached_tokens": 0 },
+            "output_tokens_details": { "reasoning_tokens": 0 } } })
+    };
+    vec![
+        json!({ "type": "response.created", "response": answer("in_progress", &[]) }),
+        json!({ "type": "response.output_item.added", "output_index": 0, "item": item }),
+        json!({ "type": "response.output_item.done", "output_index": 0, "item": item }),
+        json!({ "type": "response.completed", "response": answer("completed", &[&item]) }),
+    ]
+}
+
+fn for_claude(body: &Value, commands: &[String]) -> [Value; 6] {
     let messages = body["messages"].as_array().into_iter().flatten();
     let parts = messages.filter_map(|one| one["content"].as_array());
     let done = parts.flatten().filter(|one| one["type"] == "tool_result");
@@ -120,7 +165,7 @@ fn stream_of(body: &Value, commands: &[String]) -> String {
         ),
     };
     let usage = json!({ "input_tokens": 1, "output_tokens": 1 });
-    let events = [
+    [
         json!({ "type": "message_start", "message": { "id": "msg_1", "type": "message",
             "role": "assistant", "model": body["model"], "content": [], "stop_reason": null,
             "stop_sequence": null, "usage": usage } }),
@@ -130,9 +175,7 @@ fn stream_of(body: &Value, commands: &[String]) -> String {
         json!({ "type": "message_delta", "usage": usage,
             "delta": { "stop_reason": why, "stop_sequence": null } }),
         json!({ "type": "message_stop" }),
-    ];
-    let lines = events.map(|event| format!("event: {}\ndata: {event}\n\n", text(&event["type"])));
-    lines.concat()
+    ]
 }
 
 /// What Orchard uses of Claude Code 2.1.357, as it was measured: where it goes, its helper through a
@@ -172,26 +215,92 @@ def ask(token, model):
     try:
         return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request).status
     except urllib.error.HTTPError as error:
-        return error.code
+        print(json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "Refused: " + (said := error.read().decode())}]}}))
+        return said
 token = fresh()
 for model in [args[args.index("--model") + 1], env["ANTHROPIC_DEFAULT_HAIKU_MODEL"]] * 2:
-    if ask(token, model) == 401:
+    if ask(token, model) != 200:
         token = fresh()
-        ask(token, model)
+        said = ask(token, model)
+        if said != 200:
+            print(json.dumps({"type": "result", "subtype": "success", "is_error": True,
+                              "result": "Failed to authenticate. API Error: 401 " + said}))
+            sys.exit(1)
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "Done"}))
+# cmd-shim-target=/usr/bin/true
+"#;
+
+/// The same of Codex 0.180.0. It runs the command for a token without a shell, and sends the token
+/// only in the usual place.
+const CODEX: &str = r#"#!/usr/bin/env python3
+import json, os, re, subprocess, sys, urllib.request, urllib.error
+args, env = sys.argv[1:], os.environ
+if args == ["--version"]:
+    print("codex-cli 0.180.0"); sys.exit()
+settings = "\n".join(args[i + 1] for i, arg in enumerate(args) if arg == "--config")
+def setting(start, more=""):
+    found = re.search(start + r'("(?:[^"\\]|\\.)*"|\[.*?\]|\{.*?\}|\d+)' + more, settings)
+    return found and found[1]
+address = setting("base_url=")
+if args[0] == "login":
+    print("Logged in using ChatGPT"); sys.exit()
+if args[0] == "doctor":
+    place = json.loads(address) if address else "https://chatgpt.com/backend-api"
+    print(json.dumps({"checks": {
+        "config.load": {"details": {"model provider": "orchard" if address else "openai"}},
+        "network.provider_reachability": {"details": {"x inference URL": place + "/<redacted>"}}}}))
+    sys.exit()
+here, address = os.path.dirname(os.path.abspath(__file__)), json.loads(address)
+json.dump({"args": args, "env": dict(env), "left": os.listdir(env["CODEX_HOME"])},
+          open(here + "/seen", "w"))
+assert 'model_provider="orchard"' in settings and int(setting("timeout_ms=")) > 60000
+helper = settings[settings.index("auth={"):]
+helper = [json.loads(re.search('command=("[^"]*")', helper)[1])] \
+    + json.loads(re.search(r"args=(\[.*?\])", helper)[1])
+def fresh():
+    asked = subprocess.run(helper, capture_output=True, text=True)
+    open(here + "/helper", "a").write(f"{asked.returncode} {asked.stderr}\n")
+    if asked.returncode:
+        print(json.dumps({"type": "turn.failed", "error": {"message":
+            f"provider auth command `{helper[0]}` exited with status 1: …"}})); sys.exit(1)
+    return asked.stdout.strip()
+def ask(token):
+    more = json.loads(re.sub('"=', '":', setting("http_headers=")))
+    request = urllib.request.Request(address + "/responses",
+        json.dumps({"model": args[args.index("--model") + 1]}).encode(),
+        {"Authorization": "Bearer " + token, **more})
+    try:
+        return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request).status
+    except urllib.error.HTTPError as error:
+        print(json.dumps({"type": "item.completed", "item": {"type": "error",
+            "message": "Refused: " + (said := error.read().decode())}}))
+        return said
+token = fresh()
+for _ in range(4):
+    if ask(token) != 200:
+        token = fresh()
+        said = ask(token)
+        if said != 200:
+            print(json.dumps({"type": "turn.failed", "error": {"message":
+                "unexpected status 401 Unauthorized: " + said}}))
+            sys.exit(1)
+print(json.dumps({"type": "turn.completed"}))
 # cmd-shim-target=/usr/bin/true
 "#;
 
 fn install(place: &Place) {
     let tools = place.path("tools");
     fs::create_dir_all(&tools).unwrap();
-    let claude = tools.join("claude");
-    fs::write(&claude, CLAUDE).unwrap();
-    fs::set_permissions(claude, fs::Permissions::from_mode(0o755)).unwrap();
+    for (name, script) in [("claude", CLAUDE), ("codex", CODEX)] {
+        let tool = tools.join(name);
+        fs::write(&tool, script).unwrap();
+        fs::set_permissions(tool, fs::Permissions::from_mode(0o755)).unwrap();
+    }
 }
 
 /// As `orchard account add` writes it. Its own tests are beside it, because it needs a terminal.
-fn keep(place: &Place, address: &str, script: &str) {
+fn keep(place: &Place, program: &str, address: &str, script: &str) {
     let private = place.data().join("private");
     fs::create_dir_all(&private).unwrap();
     for folder in [place.data(), private.clone()] {
@@ -199,7 +308,7 @@ fn keep(place: &Place, address: &str, script: &str) {
     }
     let accounts = json!([{
         "name": "Work",
-        "program": "claude",
+        "program": program,
         "address": address,
         "models": ["main.models.opus", "main.models.small"],
         "headers": { "x-mode": "coding", "x-team": "bells" },
@@ -250,8 +359,9 @@ fn work(host: &Orchard, place: &Place, account: &str) -> String {
 /// Every file below this folder that holds the text.
 fn holding(folder: &Path, text: &str) -> Vec<String> {
     let mut found = Vec::new();
-    for entry in fs::read_dir(folder).unwrap() {
-        let path = entry.unwrap().path();
+    // Something may go away while this looks.
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let path = entry.path();
         if path.is_dir() && !path.is_symlink() {
             found.extend(holding(&path, text));
         } else if let Ok(bytes) = fs::read(&path)
@@ -266,10 +376,19 @@ fn holding(folder: &Path, text: &str) -> Vec<String> {
 }
 
 #[test]
-fn a_run_reaches_only_the_gateway_and_its_token_is_written_nowhere() {
+fn claude_code_reaches_only_the_gateway_and_its_token_is_written_nowhere() {
+    a_run_reaches_only_the_gateway("claude", "/anthropic/v1/messages");
+}
+
+#[test]
+fn codex_reaches_only_the_gateway_and_its_token_is_written_nowhere() {
+    a_run_reaches_only_the_gateway("codex", "/anthropic/responses");
+}
+
+fn a_run_reaches_only_the_gateway(program: &str, path: &str) {
     let (place, gateway) = (Place::lasting(), Gateway::open());
     install(&place);
-    keep(&place, &gateway.address, &counts(&place));
+    keep(&place, program, &gateway.address, &counts(&place));
     let host = Orchard::start(&place);
     let account = ready(&host);
     assert_eq!(account["available"], true, "{account:#}");
@@ -287,37 +406,46 @@ fn a_run_reaches_only_the_gateway_and_its_token_is_written_nowhere() {
         "a new token went on\n{log}"
     );
     for one in &asked {
-        assert_eq!(one.path, "/anthropic/v1/messages");
+        assert_eq!(one.path, path);
         // Also for the small work on the side.
         assert_eq!(one.body["model"], "main.models.opus");
         assert_eq!(
             (one.header("x-mode"), one.header("x-team")),
             ("coding", "bells")
         );
-        let bearer = format!("Bearer {}", one.header("x-api-key"));
-        assert_eq!(one.header("authorization"), bearer);
+        let bearer = one.header("authorization");
+        assert!(bearer.starts_with("Bearer made-up-token-"));
+        // Claude Code sends it twice.
+        assert!(program == "codex" || bearer.ends_with(one.header("x-api-key")));
     }
-    assert_ne!(asked[2].header("x-api-key"), asked[3].header("x-api-key"));
+    let bearer = |at: usize| asked[at].header("authorization");
+    assert_ne!(bearer(2), bearer(3));
 
     let seen = fs::read_to_string(place.path("tools/seen")).unwrap();
     let seen: Value = serde_json::from_str(&seen).unwrap();
     assert_eq!(seen["left"], json!([]), "nothing of the owner's setup");
     assert_eq!(seen["env"].get("ANTHROPIC_API_KEY"), None);
+    assert_eq!(seen["env"].get("OPENAI_API_KEY"), None);
     assert!(!place.path("tools/loud").exists());
     host.stop();
-    for (name, secret) in [("a token", "made-up-token"), ("one in the log", "Bearer ")] {
-        let found = holding(&place.data(), secret);
-        assert_eq!(found, [""; 0], "{name}");
-    }
+    assert_eq!(holding(&place.data(), "made-up-token"), [""; 0]);
     assert!(!seen.to_string().contains("made-up-token"));
-    assert!(!log.contains("made-up-token"));
+    assert!(
+        log.contains(r#"Refused: {"error":"Bearer (a token)"}"#),
+        "{log}"
+    );
 }
 
 #[test]
 fn a_command_that_gives_no_token_is_said_before_and_during_the_work() {
     let (place, gateway) = (Place::lasting(), Gateway::open());
     install(&place);
-    keep(&place, &gateway.address, "echo secret-words >&2; exit 7");
+    keep(
+        &place,
+        "claude",
+        &gateway.address,
+        "echo secret-words >&2; exit 7",
+    );
     let host = Orchard::start(&place);
     let account = ready(&host);
     let log = work(&host, &place, text(&account["id"]));
@@ -328,27 +456,55 @@ fn a_command_that_gives_no_token_is_said_before_and_during_the_work() {
     host.stop();
 
     // Now only the second and third one of a run fail.
-    let place = Place::lasting();
-    install(&place);
-    let runs = place.path("token-runs");
-    let script = format!(
-        "echo >> '{0}'; [ $(wc -l < '{0}') -lt 3 ] || exit 8; echo $(echo made-up)",
-        runs.display()
-    );
-    keep(&place, &gateway.address, &script);
-    let host = Orchard::start(&place);
-    let account = ready(&host);
-    let log = work(&host, &place, text(&account["id"]));
-    assert!(
-        log.contains("The command for the token failed (code 8)."),
-        "{log}"
-    );
-    let end = "This account's token was missing or refused. Claude Code got no token.";
-    assert!(log.contains(end), "{log}");
-    let helper = fs::read_to_string(place.path("tools/helper")).unwrap();
-    let said: Vec<_> = helper.lines().filter(|line| !line.is_empty()).collect();
-    assert_eq!(said, ["0 ", "1 Orchard has no token for this run."]);
-    host.stop();
+    for (program, said) in [("claude", "Claude Code"), ("codex", "Codex")] {
+        let place = Place::lasting();
+        install(&place);
+        let runs = place.path("token-runs");
+        let script = format!(
+            "echo >> '{0}'; [ $(wc -l < '{0}') -lt 3 ] || exit 8; echo $(echo made-up)",
+            runs.display()
+        );
+        let gateway = Gateway::open();
+        keep(&place, program, &gateway.address, &script);
+        let host = Orchard::start(&place);
+        let account = ready(&host);
+        let log = work(&host, &place, text(&account["id"]));
+        for line in [
+            "The command for the token failed (code 8).",
+            &format!("This account's token was missing or refused. {said} got no token."),
+        ] {
+            assert!(log.contains(line), "{log}");
+        }
+        let helper = fs::read_to_string(place.path("tools/helper")).unwrap();
+        let said: Vec<_> = helper.lines().filter(|line| !line.is_empty()).collect();
+        assert_eq!(said, ["0 ", "1 Orchard has no token for this run."]);
+        host.stop();
+    }
+}
+
+/// The reason of an end and each line of the log have a longest length. What a gateway repeats can be
+/// cut there in the middle of a token.
+#[test]
+fn no_part_of_a_long_token_is_shown_or_stored() {
+    for program in ["claude", "codex"] {
+        let (place, gateway) = (Place::lasting(), Gateway::that_takes(0));
+        install(&place);
+        let long = counts(&place) + "-$(printf %05000d 7)";
+        keep(&place, program, &gateway.address, &long);
+        let host = Orchard::start(&place);
+        let account = ready(&host);
+        let log = work(&host, &place, text(&account["id"]));
+        assert_eq!(gateway.asked().len(), 2);
+        assert!(gateway.asked()[1].header("authorization").len() > 5000);
+        // The last line is the reason.
+        let end = r#" {"error":"Bearer (a token)…."#;
+        assert!(log.trim_end().ends_with(end), "{log}");
+        let start = r#"Refused: {"error":"Bearer (a token)…"#;
+        assert_eq!(log.matches(start).count(), 2, "{log}");
+        assert_eq!(holding(&place.data(), "made-up-token"), [""; 0]);
+        host.stop();
+        assert_eq!(holding(&place.data(), "made-up-token"), [""; 0]);
+    }
 }
 
 #[test]
@@ -362,7 +518,7 @@ fn a_run_that_ended_while_its_command_works_gets_no_token() {
         runs.display(),
         go.display()
     );
-    keep(&place, &gateway.address, &script);
+    keep(&place, "claude", &gateway.address, &script);
     let host = Orchard::start(&place);
     let account = ready(&host);
     let project = host.add_project(&place);
@@ -420,7 +576,7 @@ fn a_host_that_closes_leaves_no_command_for_a_token_behind() {
     install(&place);
     let began = place.path("began");
     let script = format!("echo > '{}'; sleep 40; echo $(true)", began.display());
-    keep(&place, &gateway.address, &script);
+    keep(&place, "claude", &gateway.address, &script);
     let host = Orchard::start(&place);
     let account = ready(&host);
     let project = host.add_project(&place);
@@ -440,7 +596,7 @@ fn a_host_that_closes_leaves_no_command_for_a_token_behind() {
 fn accounts_that_do_not_fit_take_no_other_away() {
     let place = Place::lasting();
     install(&place);
-    keep(&place, "http://gateway.example", "true");
+    keep(&place, "claude", "http://gateway.example", "true");
     let host = Orchard::start(&place);
     let known = host.get("/api/accounts");
     let names: Vec<_> = known
@@ -456,38 +612,79 @@ fn accounts_that_do_not_fit_take_no_other_away() {
     host.stop();
 }
 
-/// With the real Claude Code, in a network where every address in the world is this test. Its folder,
-/// and the one of `socat` that its sandbox needs, have to be in `PATH`. No account is used: the home
-/// folder is an empty one, and the owner's settings and sign-ins are covered.
 #[test]
 #[ignore = "needs Claude Code"]
 #[cfg(target_os = "linux")]
 fn the_real_claude_code_asks_only_the_gateway() {
-    if !real::is_apart("the_real_claude_code_asks_only_the_gateway") {
-        return;
+    if real::is_apart("the_real_claude_code_asks_only_the_gateway") {
+        a_real_one_asks_only_the_gateway("claude");
     }
+}
+
+#[test]
+#[ignore = "needs Codex"]
+#[cfg(target_os = "linux")]
+fn the_real_codex_asks_only_the_gateway() {
+    if real::is_apart("the_real_codex_asks_only_the_gateway") {
+        a_real_one_asks_only_the_gateway("codex");
+    }
+}
+
+/// In a network where every address in the world is this test. The tool, and `socat` that the sandbox
+/// of Claude Code needs, have to be in `PATH`. No account is used: the home folder is an empty one,
+/// and the owner's settings and sign-ins are covered.
+#[cfg(target_os = "linux")]
+fn a_real_one_asks_only_the_gateway(program: &str) {
     let elsewhere = real::everywhere();
     let (place, gateway) = (Place::lasting(), Gateway::open());
     fs::create_dir_all(place.path("tools")).unwrap();
-    for name in ["claude", "socat"] {
+    let needs: &[&str] = match program {
+        "claude" => &["claude", "socat"],
+        other => &[other],
+    };
+    for name in needs {
         std::os::unix::fs::symlink(real::find(name), place.path("tools").join(name)).unwrap();
     }
-    keep(&place, &gateway.address, &counts(&place));
+    keep(&place, program, &gateway.address, &counts(&place));
     let commands = [
         "echo made > here.txt",
         "cat here.txt",
         "env",
         "echo $((40 + 2))",
+        // Codex does this itself, in the sandbox.
+        "apply_patch <<'X'\n*** Begin Patch\n*** Add File: b.txt\n+patched\n*** End Patch\nX",
+        "cat b.txt",
     ];
-    *gateway.commands.lock().unwrap() = commands.map(Into::into).into();
+    let commands = match program {
+        "codex" => &commands[..],
+        _ => &commands[..4],
+    };
+    *gateway.commands.lock().unwrap() = commands.iter().map(|one| (*one).into()).collect();
     let host = Orchard::start(&place);
     let account = ready(&host);
     assert_eq!(account["available"], true, "{account:#}");
+    let data = place.data();
+    let (over, is_over) = std::sync::mpsc::channel::<()>();
+    let looks = thread::spawn(move || {
+        let mut found = Vec::new();
+        let pause = std::time::Duration::from_millis(50);
+        while is_over.recv_timeout(pause) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            found.extend(holding(&data, "made-up-token"));
+        }
+        found
+    });
     let log = work(&host, &place, text(&account["id"]));
+    drop(over);
+    assert_eq!(looks.join().unwrap(), [""; 0], "a token during the work");
     host.stop();
 
     let asked = gateway.asked();
-    let seen = || elsewhere.lock().unwrap().clone();
+    let seen = || {
+        let mut all = elsewhere.lock().unwrap().clone();
+        // Orchard's question about the owner's plan. Codex then looks this name up, no more.
+        all.retain(|one| program != "codex" || !one.starts_with("name: api.openai.com"));
+        all
+    };
     assert_eq!(seen(), [""; 0]);
     // That would have been noticed.
     drop(std::net::TcpStream::connect("203.0.113.1:443").unwrap());
@@ -499,13 +696,19 @@ fn the_real_claude_code_asks_only_the_gateway() {
         log.contains("All done"),
         "it went on with a new token\n{log}"
     );
-    let last = asked.last().unwrap().body["messages"].to_string();
-    for said in ["\"made\"", "PATH=", "\"42\""] {
-        assert!(last.contains(said), "its commands ran\n{last}");
+    let last = asked.last().unwrap().body.to_string();
+    let mut answers = vec!["made", "PATH=", "42"];
+    answers.extend((program == "codex").then_some("patched"));
+    for said in answers {
+        let whole = [format!("\"{said}"), format!("\\n{said}")];
+        let is_there = whole.iter().any(|one| last.contains(one));
+        assert!(is_there, "its commands ran, {said}\n{last}");
     }
     for one in &asked {
-        assert!(one.path.starts_with("/anthropic/v1/messages"), "{one:?}");
-        assert_eq!(one.body["model"], "main.models.opus");
+        assert!(one.path.starts_with("/anthropic/"), "{one:?}");
+        if !one.path.contains("/models") {
+            assert_eq!(one.body["model"], "main.models.opus");
+        }
         assert_eq!(one.header("x-team"), "bells");
         // Its commands see no token.
         assert!(!one.body.to_string().contains("made-up-token"));
@@ -547,10 +750,11 @@ mod real {
             ip route add local 0.0.0.0/0 dev lo
             echo nameserver 127.0.0.1 > "$NEW/names"
             mount --bind "$NEW/names" "$(readlink -f /etc/resolv.conf)"
-            for own in .claude .codex; do
-                if [ -d "$HOME/$own" ]; then mount -t tmpfs none "$HOME/$own"; fi
+            if [ -d "$HOME/.claude" ]; then mount -t tmpfs none "$HOME/.claude"; fi
+            # Codex itself can be in its folder.
+            for own in .claude.json .codex/auth.json .codex/config.toml; do
+                if [ -f "$HOME/$own" ]; then mount --bind /dev/null "$HOME/$own"; fi
             done
-            if [ -f "$HOME/.claude.json" ]; then mount --bind /dev/null "$HOME/.claude.json"; fi
             # A short name, because the sandbox of Claude Code makes sockets below it.
             mount --bind "$NEW" /srv
             HOME=/srv; export HOME
@@ -589,8 +793,12 @@ mod real {
         thread::spawn(move || {
             let mut question = [0; 600];
             while let Ok((read, who)) = names.recv_from(&mut question) {
-                let name = String::from_utf8_lossy(&question[12..read]).into_owned();
-                all.lock().unwrap().push(format!("name: {name:?}"));
+                let name = question[13..read].split(|b| *b == 0).next().unwrap();
+                let name = name
+                    .iter()
+                    .map(|b| if *b < 32 { '.' } else { char::from(*b) });
+                let name = format!("name: {}", name.collect::<String>());
+                all.lock().unwrap().push(name);
                 // One address of the documentation, so that the next step is seen as well.
                 let end = 12 + question[12..read].iter().position(|b| *b == 0).unwrap() + 5;
                 let is_plain = question[end - 3] == 1;

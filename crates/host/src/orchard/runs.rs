@@ -627,7 +627,11 @@ impl Orchard {
         if lines.is_empty() {
             return;
         }
-        if let Err(error) = self.store.log(worker, lines).await {
+        let lines: Vec<_> = (lines.iter())
+            .map(|(kind, text)| (*kind, self.tokens.hide(text)))
+            .collect();
+        let lines: Vec<_> = lines.iter().map(|(kind, text)| (*kind, &**text)).collect();
+        if let Err(error) = self.store.log(worker, &lines).await {
             eprintln!("A log line of {} was lost: {error}", worker.phase);
         }
         self.changed();
@@ -730,6 +734,7 @@ impl Orchard {
             detail,
             limited_until,
         } = end;
+        let detail = self.tokens.hide(&detail);
         // The first ending holds. This also fences, so nothing can be saved from here on.
         let news = self.store.end_run(worker, ending, &detail, limited_until);
         if news.await? && !detail.is_empty() {
