@@ -41,8 +41,8 @@ pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use plugins::{KnownPlugin, Offered, PluginAccount, PluginFolder, PluginRun};
 pub use projects::{NewProject, Settings};
 pub use proposals::{
-    AutoStart, Decision, Line, LineWait, List, Misfit, NotAccepted, On, ProposalView, Proposed,
-    Suggested, Unfit, Workflow, WorkflowPhase,
+    Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, ProposalView, Proposed,
+    StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,
 };
 pub use read::*;
 pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
