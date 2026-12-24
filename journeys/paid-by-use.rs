@@ -704,6 +704,92 @@ fn a_host_that_closes_leaves_no_command_for_a_token_behind() {
     assert!(left.is_empty(), "{left:?}");
 }
 
+/// Every run costs money, so a worker's question starts the Lead there only once the owner said yes
+/// for the account and in the project. Other settings of the account end the first yes.
+#[test]
+fn a_question_starts_the_lead_only_after_the_owner_allowed_the_account() {
+    let (place, gateway) = (Place::lasting(), Gateway::that_takes(9));
+    install(&place);
+    keep(&place, "claude", &gateway.address, "echo $(echo made-up)");
+    place.script(
+        "implement",
+        r#"
+call request_help {"kind": "clarification", "goal": "Test it", "situation": "One file.", "ask": "Where do the cases go?", "blocking": true, "safeDefault": "Wait."}
+finish
+"#,
+    );
+    let host = Orchard::start(&place);
+    let work = ready(&host);
+    assert_eq!(work["starts"], "ask");
+    let path = format!("/api/accounts/{}", text(&work["id"]));
+    let project = host.add_project(&place);
+    host.tap(
+        &format!("{path}/budget"),
+        &json!({ "budget": "no_limit", "was": "not_set" }),
+    );
+    let lead = json!({ "accountId": work["id"], "startsItself": true });
+    let shown = host.tap(&format!("/api/projects/{project}/lead"), &lead);
+    assert_eq!(shown["lead"]["startsItself"], true);
+    let because = |host: &Orchard, title: &str| {
+        let task = host.add_task(&project, title);
+        host.start_phase(&task, "Implement");
+        for _ in 0..400 {
+            if let Some(asked) = host.task(&task)["requests"].get(0) {
+                return asked["ownerBecause"].clone();
+            }
+            thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("the worker asked nothing")
+    };
+    let no = "The Lead may not start by itself on this account.";
+    assert_eq!(because(&host, "One"), no);
+    assert_eq!(gateway.asked().len(), 0);
+
+    let yes = json!({ "starts": "balanced", "was": "ask", "byUse": work["byUse"] });
+    // A plan has no such choice, and an old page allows nothing.
+    for plan in ["claude", "codex"] {
+        let (status, why) = host.refused(&format!("/api/accounts/{plan}/starts"), &yes);
+        assert_eq!(status, 422);
+        assert!(why.contains("is not paid by use"), "{why}");
+    }
+    let starts = format!("{path}/starts");
+    let mut old = yes.clone();
+    old["byUse"] = "another".into();
+    let (status, why) = host.refused(&starts, &old);
+    assert_eq!(
+        (status, &*why),
+        (409, "The settings of this account are other ones now.")
+    );
+    assert_eq!(host.tap(&starts, &yes)["starts"], "balanced");
+    assert_eq!(because(&host, "Two"), Value::Null);
+    let has_asked = || !gateway.asked().is_empty();
+    for _ in 0..400 {
+        if has_asked() {
+            break;
+        }
+        thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(has_asked(), "the Lead did not start");
+    host.stop();
+
+    let host = Orchard::start(&place);
+    assert_eq!(ready(&host)["starts"], "balanced", "nothing changed");
+    host.stop();
+    keep(
+        &place,
+        "claude",
+        &gateway.address,
+        "echo $(echo made-otherwise)",
+    );
+    let host = Orchard::start(&place);
+    let now = ready(&host);
+    assert_eq!((&now["id"], &now["starts"]), (&work["id"], &json!("ask")));
+    assert_ne!(now["byUse"], work["byUse"]);
+    assert_eq!(because(&host, "Three"), no);
+    assert_eq!(host.refused(&starts, &yes).0, 409);
+    host.stop();
+}
+
 #[test]
 fn an_account_that_the_owner_took_away_says_so() {
     let place = Place::lasting();

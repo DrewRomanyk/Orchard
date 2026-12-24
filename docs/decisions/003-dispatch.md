@@ -132,9 +132,15 @@ This is a third thing that may start by itself. It needs all of the following. D
 - **Settings that an organization manages win over the account.** If they send the tool somewhere else, nothing starts, and the owner reads where it would go. Nothing starts either if they give Claude Code a token, a key or a command for one of their own. We tried each with the real tool: it goes along beside the token of the account or in its place, so somebody else would pay and Orchard would not know that token.
 - **An approval beforehand ends** if the address, the models, a header or the command change.
 
-**Not built yet**
+**What may start by itself on it**
 
-- **Such an account will follow the row "API key" above,** also with Claude Code, because the terms of the providers for plans do not speak about it. So far each one follows the row of its tool's plan, so every start of Claude Code asks. One of Codex asks until the owner chose Balanced and a budget. Then the same holds for Claude Code: a comment, a restart after a failure or a question to the Lead can start it, once the owner chose that. It will ask at first, because every run costs money. A shared job and a message from somebody unknown will still never start it by themselves.
+Such an account follows the row "API key" above, also with Claude Code, because the terms of the providers for plans do not speak about it. `core` has that as [`route_by_use`](../../crates/core/src/lib.rs), and no plan can get it: the Host and the store each have to know the account as one that is paid by use, and the stricter answer holds.
+
+- **It asks at first,** unlike the row, because every run costs money and Orchard does not count it. Only the owner's tap under Accounts changes that.
+- **A question starts the Lead only with three decisions of the owner:** that one, the one in the project, and No limit. The limit of 10 questions stays.
+- **Chosen comments and a restart after a failure** follow the same choice in `core`. Nothing in Orchard uses it for them yet.
+- **A shared job and a message from somebody unknown** never start it by themselves.
+- **It asks again** if the address, the models, a header or the command change, like an approval beforehand. The same holds if a plan takes its place.
 
 ### What the providers say
 

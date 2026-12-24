@@ -2586,6 +2586,90 @@ async fn a_question_skips_a_lead_that_may_not_start_and_says_why() -> Result<()>
     Ok(())
 }
 
+/// Decision 003: the owner's yes for the account and the one in the project both have to be there,
+/// and the first one is only for the settings that the account had then.
+#[tokio::test]
+async fn paid_by_use_needs_a_yes_for_the_account_and_one_in_the_project() -> Result<()> {
+    let team = Team::open().await?;
+    let project = &team.project;
+    let claude = AccountKind::Claude;
+    let know = async |id: &str, mark: Option<&str>| {
+        let known = team.one.know_account("home", id, id, claude, false, mark);
+        known.await
+    };
+    let may = async |id: &str| {
+        let all = team.two.accounts("home").await?;
+        Ok::<_, sqlx::Error>(all.into_iter().find(|one| one.id == id).unwrap().balanced)
+    };
+    let ask = async || {
+        let id = team.question_from(project, &asking("Louder?")).await?;
+        team.with(&id).await
+    };
+    let not_allowed = skipped(Skip::NotAllowed);
+
+    know("work", Some("a")).await?;
+    set_budget(&team.one, "work", Budget::NoLimit).await?;
+    team.set_lead(project, Some("work")).await?;
+    let ticked = Some(("work".into(), true));
+    assert_eq!(team.lead_now(project).await?, ticked);
+    assert_eq!(ask().await?, not_allowed, "only the project's yes");
+    done(team.one.set_balanced(tap(), "work", true, false).await?);
+    let was = Some(("work", true));
+    let without = (team.one).set_lead(tap(), project, Some("work"), false, was, None);
+    done(without.await?);
+    assert_eq!(ask().await?, not_allowed, "only the account's yes");
+    team.set_lead(project, Some("work")).await?;
+    set_budget(&team.one, "work", Budget::NotSet).await?;
+    assert_eq!(ask().await?, not_allowed, "no budget");
+    set_budget(&team.one, "work", Budget::NoLimit).await?;
+    // The same settings at the next start change nothing.
+    know("work", Some("a")).await?;
+    assert_eq!(ask().await?, WITH_LEAD);
+
+    // The Host knows it as a plan, whatever is stored.
+    let task = team.new_task(project).await?;
+    let worker = team.start(&team.phases_of(&task).await?[0]).await?;
+    let plan = RoutePolicy {
+        route: claude.route(),
+        ..OPEN
+    };
+    let asked = (team.one).ask(&worker, saving(0, "c"), &asking("?"), plan);
+    let Asked::New(id) = asked.await? else {
+        panic!()
+    };
+    assert_eq!(team.with(&id).await?, not_allowed);
+
+    // Other settings, and then a plan in its place.
+    for mark in [Some("b"), None] {
+        know("work", mark).await?;
+        assert!(!may("work").await?, "{mark:?}");
+        assert_eq!(ask().await?, not_allowed, "{mark:?}");
+        done(team.one.set_balanced(tap(), "work", true, false).await?);
+        let after = if mark.is_some() {
+            WITH_LEAD
+        } else {
+            not_allowed.clone()
+        };
+        assert_eq!(ask().await?, after, "{mark:?}");
+    }
+
+    // Data that calls a plan paid by use is put right before anything starts.
+    let wrong = "UPDATE accounts SET by_use='a', balanced=1 WHERE id='claude'";
+    sqlx::query(wrong).execute(&team.raw).await?;
+    know("claude", None).await?;
+    assert!(!may("claude").await?);
+    set_budget(&team.one, "claude", Budget::NoLimit).await?;
+    team.set_lead(project, Some("claude")).await?;
+    assert_eq!(
+        team.lead_now(project).await?,
+        Some(("claude".into(), false))
+    );
+    assert_eq!(ask().await?, not_allowed);
+    let none = "UPDATE accounts SET kind='antigravity', by_use='a' WHERE id='claude'";
+    assert!(sqlx::query(none).execute(&team.raw).await.is_err());
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_lead_gets_ten_questions_until_the_owner_does_something_there() -> Result<()> {
     let team = Team::open().await?;

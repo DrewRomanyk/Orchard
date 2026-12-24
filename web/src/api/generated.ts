@@ -41,7 +41,8 @@ export type Account = {
   budget: Budget,
   /**
    * "ask" means that only what the owner approved beforehand starts by itself on this account.
-   * No Lead does. On an account of a plugin nothing does.
+   * No Lead does. On an account of a plugin nothing does. The owner can change it only if
+   * `by_use` is there.
    */
   starts: Starts,
   why?: string,
@@ -66,6 +67,11 @@ export type Account = {
    * what to do.
    */
   needsRestart?: boolean,
+  /**
+   * Only on an account that is paid by use: a mark of all its settings. If one of them changes,
+   * it is another mark, and `starts` is "ask" again. The page never shows it.
+   */
+  byUse?: string,
   /**
    * A mark of who is signed in, if the tool says so. It is another one for another person. The page
    * sends it back with every tap that starts something, now or later. It never shows it.
@@ -1731,6 +1737,19 @@ export type SetPlan = {
   /** Absent if the change ships behind no flag. */
   flag?: string,
   waits: Array<NewWait>,
+};
+
+/**
+ * Whether an account that is paid by use may start by itself. A Lead also needs
+ * `SetLead.starts_itself`, and both need a budget.
+ */
+export type SetStarts = {
+  requestId: string,
+  starts: Starts,
+  /** The setting on screen before the change. */
+  was: Starts,
+  /** `Account.by_use` on screen, so a yes never counts for other settings. */
+  byUse: string,
 };
 
 /** Reads the branch before anything is changed, so a wrong name is refused. */

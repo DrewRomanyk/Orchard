@@ -251,8 +251,10 @@ impl Orchard {
                 Tools::new(&options.path, &options.data, stand_in, &by_use)
             }
         };
-        for (id, name, plan, balanced) in tools.all() {
-            store.know_account(SPACE, id, name, plan, balanced).await?;
+        for one in tools.all() {
+            let known =
+                store.know_account(SPACE, one.id, one.name, one.kind, one.itself, one.by_use);
+            known.await?;
         }
         let loaded = attached::load(&options, &places, &store).await?;
         let orchard = Self(Arc::new(Parts {

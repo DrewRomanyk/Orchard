@@ -108,7 +108,8 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
     accounts: accounts.map(terms),
   }, { lead: "the Lead of this project", working: "whether the Lead is at work", accounts: (was, now) => accountsChanged(was, now, chosen) });
   const account = accounts.find((a) => a.id === chosen);
-  const never = account?.starts === "ask";
+  // The owner can change that for an account that is paid by use.
+  const never = account?.starts === "ask" && account.byUse === undefined;
   const startsItself = Boolean(account) && !never && itself;
   const asking = choosing.of(account?.id);
   return (
@@ -154,6 +155,9 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
             a worker’s question may start the Lead on <Inert text={account.name} /> without asking you, up to 10 times
             without an action from you. Who pays: <Inert text={account.pays} />
           </p>
+          {itself && account.starts === "ask" && (
+            <p className="note">This account asks you first, so the Lead will not start by itself until you <a href={href(["accounts"])}>allow that for the account</a> too.</p>
+          )}
           {itself && account.budget === "not_set" && (
             <p className="note">This account has no budget choice yet, so the Lead will not start by itself until you <a href={href(["accounts"])}>make one</a>.</p>
           )}

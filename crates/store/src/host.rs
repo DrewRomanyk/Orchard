@@ -185,6 +185,8 @@ async fn made(tx: &mut SqliteConnection, worker: &Worker, call: &str) -> Result<
 
 impl Store {
     /// Make a tool known. `balanced` holds only for a new one, because later the owner decides.
+    /// `by_use` is a mark of all settings of an account that is paid by use, and `None` for every
+    /// other. With another mark the account asks the owner first again.
     pub async fn know_account(
         &self,
         space: &str,
@@ -192,18 +194,21 @@ impl Store {
         name: &str,
         kind: AccountKind,
         balanced: bool,
+        by_use: Option<&str>,
     ) -> Result<()> {
         self.change(
             sqlx::query(
-                "INSERT INTO accounts(space,id,name,kind,balanced) VALUES (?,?,?,?,?)
-            ON CONFLICT(space,id) DO UPDATE SET name=excluded.name, kind=excluded.kind
-            WHERE name<>excluded.name OR kind<>excluded.kind",
+                "INSERT INTO accounts(space,id,name,kind,balanced,by_use) VALUES (?,?,?,?,?,?)
+            ON CONFLICT(space,id) DO UPDATE SET name=excluded.name, kind=excluded.kind,
+                balanced=balanced AND by_use IS excluded.by_use, by_use=excluded.by_use
+            WHERE name<>excluded.name OR kind<>excluded.kind OR by_use IS NOT excluded.by_use",
             )
             .bind(space)
             .bind(id)
             .bind(name)
             .bind(kind_name(kind))
-            .bind(balanced),
+            .bind(balanced)
+            .bind(by_use),
         )
         .await?;
         Ok(())

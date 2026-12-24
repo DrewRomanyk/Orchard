@@ -119,6 +119,8 @@ desk! {
         take(owner: &str, request: &str, take: Take) -> Task;
         ask_lead(owner: &str, request: &str, ask: AskLead) -> Task;
         set_budget(owner: &str, account: &str, set: SetBudget) -> Account;
+        /// Whether an account that is paid by use may start by itself.
+        set_starts(owner: &str, account: &str, set: SetStarts) -> Account;
         /// Whether a run on it may give its place away without a proof that all of it has ended.
         accept_risk(owner: &str, account: &str, risk: AcceptRisk) -> Account;
         /// From then on Orchard may run this plugin's program, with what was on screen.

@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   AcceptProposal, AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, Asks, BringBack, ByItself, ChangeInitiative, ChangeProject, Changed, Changes, Check, CheckCommand, Complete,
   ConfirmAccount, Continue, DeclineProposal, DropTask, FinishPullRequest, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LeaveOut, LeavePullRequest, LogLine, Message, OfferedModel, Models, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
-  OpenInitiative, Phase, PhaseResult, Plugin, Preview, Project, Proposal, PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetHowToTry, SetLead, SetPlan, SetUpstream, SkillText, Start,
+  OpenInitiative, Phase, PhaseResult, Plugin, Preview, Project, Proposal, PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetStarts, SetHowToTry, SetLead, SetPlan, SetUpstream, SkillText, Start,
   StartByItself, StartPreview, StaysThere, StopCheck, StopPreview, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
 } from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
@@ -549,6 +549,17 @@ export class Mock {
       if (!repeat) part === "agree" ? this.#agree(plugin, body) : this.#confirm(plugin, body);
       this.changed();
       return plugin;
+    }
+    if (kind === "accounts" && part === "starts") {
+      const account = this.#account(id);
+      const { starts, was, byUse } = body as SetStarts;
+      if (repeat) return account;
+      if (account.byUse === undefined) throw new Refused("blocked", `${account.name} is not paid by use, so you cannot choose this for it.`);
+      if (byUse !== account.byUse) throw outdated("The settings of this account are other ones now.");
+      if (was !== account.starts) throw outdated("This was changed after it was shown.");
+      account.starts = starts;
+      this.changed();
+      return account;
     }
     if (kind === "accounts" && part === "budget") {
       const account = this.#account(id);
@@ -1503,7 +1514,7 @@ export class Mock {
     if (!body.accountId) delete project.lead;
     else {
       const account = this.#account(body.accountId);
-      if (body.startsItself && account.starts === "ask") throw new Refused("forbidden", `${account.name} never starts by itself.`);
+      if (body.startsItself && account.starts === "ask" && account.byUse === undefined) throw new Refused("forbidden", `${account.name} never starts by itself.`);
       if (body.startsItself) this.#canAskAlone(account, body.asks);
       else this.#canAsk(account, body.asks);
       const { detail: _, asks: _asks, ...before } = project.lead ?? { status: "idle" as const, left: 10, needsReview: false, waiting: [] };

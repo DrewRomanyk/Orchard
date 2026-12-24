@@ -1,3 +1,4 @@
+import type { Account } from "../../src/api/types.ts";
 import { audit, expect, test } from "./orchard.ts";
 
 test("the page says how to pay by use, and an account that is gone only says that", async ({ page, orchard }) => {
@@ -13,6 +14,46 @@ test("the page says how to pay by use, and an account that is gone only says tha
   await expect(gone.getByRole("button", { name: "Allow without a limit" })).toHaveCount(0);
   await expect(page.getByText("Who pays").first()).toBeVisible();
   await audit(page);
+});
+
+test("an account that is paid by use starts by itself only after the owner allowed that, and says what is missing", async ({ page, orchard }) => {
+  const account: Account = {
+    id: "by-use-0123456789ab", name: "Work", kind: "claude", available: true, budget: "not_set", starts: "ask", byUse: "m1",
+    pays: "By use, whoever gets the bill of https://gateway.example.", reach: "Its own copy of the repository.",
+  };
+  orchard.mock.world.accounts.push(account);
+  await orchard.open("accounts");
+  const row = (name: string) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name, exact: true }) });
+  const work = row("Work");
+  await expect(work).toContainText("Each run costs money, and Orchard does not count it.");
+  await expect(work).toContainText("Nothing would start by itself yet, because you did not allow this account without a limit.");
+  await expect(row("Claude Code").getByRole("button", { name: "Let it start by itself" })).toHaveCount(0);
+  await expect(row("Codex").getByRole("button", { name: "Ask me first again" })).toHaveCount(0);
+  await audit(page);
+
+  // Other settings than those on screen: the owner reads first.
+  account.byUse = "m2";
+  orchard.mock.changed();
+  await expect(work).toContainText("the settings of the account");
+  await page.reload();
+  await work.getByRole("button", { name: "Let it start by itself" }).click();
+  await expect(work).toContainText("You let this account start by itself.");
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/accounts/by-use-0123456789ab/starts", body: { starts: "balanced", was: "ask", byUse: "m2" } });
+  await expect(work).toContainText("Nothing starts by itself yet");
+  await work.getByRole("button", { name: "Allow without a limit" }).click();
+  await expect(work).not.toContainText("Nothing starts by itself yet");
+  await work.getByRole("button", { name: "Ask me first again" }).click();
+  await expect(work).toContainText("This account asks you first.");
+
+  // The project's own yes can be given before, and says what else it needs.
+  await orchard.open("projects/prj-pack");
+  await page.getByRole("button", { name: "Change the Lead" }).click();
+  await page.getByRole("radio", { name: /Work/ }).check();
+  await page.getByRole("checkbox", { name: "A worker’s question may start the Lead" }).check();
+  await expect(page.getByText("This account asks you first, so the Lead will not start by itself until you allow that for the account too.")).toBeVisible();
+  await audit(page);
+  await page.getByRole("button", { name: "Save and let questions start it" }).click();
+  await expect(page.getByText("By itself, when a worker asks")).toBeVisible();
 });
 
 test("an account shows which models its tool offers, and nobody asks before that is opened", async ({ page, orchard }) => {

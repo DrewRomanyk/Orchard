@@ -1455,6 +1455,29 @@ impl OwnerDesk for Orchard {
         Ok(self.show_account(&self.account(account).await?))
     }
 
+    async fn set_starts(&self, owner: &str, account: &str, set: SetStarts) -> Reply<Account> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &set.request_id);
+        let view = self.account(account).await?;
+        // The same tap again only shows what it did.
+        if !self.store.was_made(tap).await? {
+            let Some(mark) = self.tools.by_use(account) else {
+                let why = format!(
+                    "{} is not paid by use, so you cannot choose this for it.",
+                    view.name
+                );
+                return Err(Refusal::new(Problem::Blocked, why));
+            };
+            if mark != set.by_use {
+                return Err(outdated("The settings of this account are other ones now."));
+            }
+        }
+        let [starts, was] = [set.starts, set.was].map(|starts| starts == Starts::Balanced);
+        did(self.store.set_balanced(tap, account, starts, was).await?)?;
+        self.changed();
+        Ok(self.show_account(&self.account(account).await?))
+    }
+
     async fn accept_risk(&self, owner: &str, account: &str, risk: AcceptRisk) -> Reply<Account> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &risk.request_id);

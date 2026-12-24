@@ -3,6 +3,7 @@
     "account": {
       "available": true,
       "budget": "left",
+      "byUse": "m2",
       "id": "codex",
       "kept": {
         "at": "2026-12-21T22:20:00Z",

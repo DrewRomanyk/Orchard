@@ -43,4 +43,5 @@ If Claude Code or Codex already goes through the gateway on this computer, leave
 - **No real gateway was tried so far,** only a stand-in.
 - **Codex says in each log** that it does not know the model of a gateway. It then uses its settings for an unknown one, and that can make its work worse.
 - **It does not work** with a gateway that takes the token only in a header of its own, with one that needs a sign-in in a browser each time, with the own formats of cloud providers such as Amazon Bedrock, or with Antigravity.
-- **A changed account ends what you approved beforehand** on it. Another address is a new account and starts without a budget choice.
+- **It asks you before each start** that you did not approve beforehand. Under Accounts you can let it start by itself. Then a worker's question may start the Lead of a project on it, if you also allow that in the project and allowed the account without a limit.
+- **A changed account asks you again and ends what you approved beforehand** on it. Another address is a new account and starts without a budget choice.

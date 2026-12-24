@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import type { Account, SetBudget } from "../api/types.ts";
+import type { Account, SetBudget, SetStarts } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Title, Wait } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
@@ -47,6 +47,31 @@ function Budget({ account, budget, children }: { account: Account; budget: SetBu
   );
 }
 
+/** Whether an account that is paid by use may start by itself. "No limit" is a decision of its own. */
+function StartsItself({ account }: { account: Account }) {
+  const change = useChange();
+  const { id, name, pays, starts, budget, byUse } = account;
+  const shown = useShown({ id, name, pays, starts, budget, byUse }, {
+    id: "the account", name: "the name", pays: "who pays", starts: "how it starts", budget: "the budget", byUse: "the settings of the account",
+  });
+  const may = starts === "balanced";
+  return (
+    <>
+      <p className="quiet">
+        {may ? "You let this account start by itself. A worker’s question may start the Lead of a project on it"
+          : "This account asks you first. If you let it start by itself, a worker’s question may start the Lead of a project on it"}, but
+        only where you also allow that in the project. <b>Each run costs money, and Orchard does not count it.</b>
+      </p>
+      {budget === "not_set" && <p className="note">Nothing {may ? "starts" : "would start"} by itself yet, because you did not allow this account without a limit.</p>}
+      <Act change={change} shown={shown} onAct={(was) => void change.send<Account, SetStarts>(paths.account(was.id) + "/starts", {
+        starts: may ? "ask" : "balanced", was: was.starts, byUse: was.byUse!,
+      }, { say: may ? "It asks you first again" : "It may start by itself", focus: `account-${was.id}` })}>
+        {may ? "Ask me first again" : "Let it start by itself"}
+      </Act>
+    </>
+  );
+}
+
 function Row({ account }: { account: Account }) {
   return (
     <li>
@@ -60,6 +85,8 @@ function Row({ account }: { account: Account }) {
         ["Who pays", <Inert text={account.pays} />],
         ...(account.plugin === undefined ? [["Can reach", <Inert text={account.reach} />]] as [string, ReactNode][] : []),
         ["Starts", account.plugin !== undefined ? "Only when you tap, each time. Nothing starts by itself on it."
+          : account.starts === "ask" && account.byUse !== undefined
+          ? "When you tap, or where you approved it beforehand. A project’s Lead does not start by itself on it, unless you allow that below."
           : account.starts === "ask"
           ? "When you tap, or where you approved it beforehand. A project’s Lead never starts by itself on it."
           : "When you tap, or where you approved it beforehand. A project’s Lead may start by itself if you allow it there."],
@@ -77,6 +104,7 @@ function Row({ account }: { account: Account }) {
         </>
       )}
       {account.budget === "no_limit" && <Budget account={account} budget="not_set">Remove “no limit”</Budget>}
+      {account.byUse !== undefined && <StartsItself account={account} />}
     </li>
   );
 }
