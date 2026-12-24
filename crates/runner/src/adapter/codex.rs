@@ -10,7 +10,7 @@ use super::{
     Adapter, Answered, Assignment, Availability, ByUse, Ending, Exit, Failure, Kind, LONGEST_CALL,
     LineKind, LogLine, Model, Reader, Stream, Trouble, WhyNot, at, check, environment, failure,
     for_commands, gateway, installed, instructions_stay_inside, models, probe, ran, started_by,
-    text,
+    steers, text,
 };
 use crate::{
     error::{Result, refused},
@@ -230,8 +230,7 @@ impl Adapter for Codex {
 
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
         let assignment = &check(assignment)?;
-        let names = ["agents.md", "agents.override.md", ".codex", ".agents"];
-        instructions_stay_inside(&assignment.folder, &names)?;
+        instructions_stay_inside(&assignment.folder, steers::CODEX)?;
         // The sandbox compares real paths, and the usual one is a link.
         let Ok(program) = fs::canonicalize(&self.program) else {
             return refused("Codex is not installed");

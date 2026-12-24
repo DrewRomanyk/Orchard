@@ -78,6 +78,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     };
     add("Upstream", vec![json(&upstream()), json(&unread)]);
     add("Downloads", vec![json(&downloads())]);
+    let unknown = Incoming {
+        author: None,
+        copy: None,
+        ..incoming()
+    };
+    add("Incoming", vec![json(&incoming()), json(&unknown)]);
     add("Trial", all(CheckState::ALL, |state| json(&trial(state))));
     let mut lines = vec![summary()];
     lines.extend(summaries());
@@ -378,6 +384,8 @@ fn interfaces() -> BTreeMap<String, Fields> {
 const PARTS: &[&str] = &[
     "Answered",
     "Preparing",
+    "TheirFile",
+    "VersionOf",
     "CompletionWarning",
     "Corrected",
     "Decided",

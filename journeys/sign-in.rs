@@ -615,7 +615,7 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 82] = [
+const DOES: [(&str, &str); 83] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
@@ -672,6 +672,7 @@ const DOES: [(&str, &str); 82] = [
     ("POST /api/projects", "Drew add_project 1"),
     ("GET /api/projects/:id/trials", "trials x"),
     ("GET /api/projects/:id/downloads", "downloads x"),
+    ("GET /api/projects/:id/pull-request", "incoming x c1"),
     ("POST /api/projects/:id/settings", "Drew change_project x 1"),
     ("POST /api/projects/:id/upstream", "Drew set_upstream x 1"),
     (
@@ -809,6 +810,7 @@ fn sample_of(answer: &str) -> Value {
         "Plugin" => json!(samples::plugin()),
         "Feedback" => json!(samples::feedback()),
         "Downloads" => json!(samples::downloads()),
+        "Incoming" => json!(samples::incoming()),
         "Trial" => json!(samples::trial(orchard_host::types::CheckState::Pass)),
         "Preview" => json!(samples::preview(orchard_host::types::PreviewState::Open)),
         other => panic!("no sample of {other}"),

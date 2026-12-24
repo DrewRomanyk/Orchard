@@ -908,6 +908,11 @@ impl OwnerDesk for Orchard {
         self.downloads_of(&self.project_view(project).await?).await
     }
 
+    async fn incoming(&self, project: &str, link: &str) -> Reply<Incoming> {
+        self.read_incoming(&self.project_view(project).await?, link)
+            .await
+    }
+
     async fn try_check(&self, _: &str, project: &str, body: TryCheck) -> Reply<Vec<Trial>> {
         check_new("A trial", std::slice::from_ref(&body.check))?;
         self.project_view(project).await?;

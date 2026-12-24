@@ -88,6 +88,9 @@ desk! {
         trials(project: &str) -> Vec<Trial>;
         /// How the owner prepares what its checks download, for the lock files on its base branch.
         downloads(project: &str) -> Downloads;
+        /// Reads the pull request behind a link, now. It keeps its commit in Orchard's copy, and
+        /// nothing else.
+        incoming(project: &str, link: &str) -> Incoming;
         /// The result that the owner tries now, or the last one. One at most.
         previews() -> Vec<Preview>;
 

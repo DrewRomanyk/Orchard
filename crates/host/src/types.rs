@@ -158,6 +158,13 @@ words! {
     enum Stands { Open, Closed, Merged, }
     /// `program` can be run, and `ordinary` cannot be run any more.
     enum FileKind { Program, Ordinary, Link, }
+    /// Whose repository the branch of a pull request is in. In the project's `place` only people
+    /// with the right to do so can push. An `own_copy` belongs to the same owner, and anybody can
+    /// have an `others_copy`.
+    enum Whose { Place, OwnCopy, OthersCopy, }
+    enum FileWas { Added, Changed, Removed, }
+    /// A `submodule` is only the name of a commit elsewhere. Orchard brings nothing of that.
+    enum FileHolds { Ordinary, Program, Link, Submodule, }
     enum LogKind { Said, Ran, Edited, Orchard, Problem, }
     /// `outdated` means that what was on screen is no longer current.
     /// `busy` means that the same can work in a moment.
@@ -301,6 +308,56 @@ sent! {
         command: String,
         /// An example of a check that uses those downloads: a program and its arguments.
         check: Vec<String>,
+    }
+
+    /// An open pull request at the project's place. All texts and names in it are
+    /// theirs, so show them as inert text. The first four fields say what was looked at, as a
+    /// connector will.
+    struct Incoming {
+        /// Such as `github.com`.
+        host: String,
+        id: VersionOf,
+        /// The commit. Everything here is about exactly this one.
+        version: String,
+        read_at: String,
+        link: String,
+        title: String,
+        text: String,
+        /// The text goes on at GitHub.
+        text_cut: bool,
+        /// The branch it is for.
+        onto: String,
+        /// The commit where it left that branch. `files` are what changed since.
+        base: String,
+        whose: Whose,
+        /// Those that a coding tool would follow come first.
+        files: Vec<TheirFile>,
+        /// How many more there are.
+        more: i64,
+        /// How many of all a coding tool would follow.
+        steering: i64,
+        ;
+        /// Absent if that account was removed.
+        author: String,
+        /// The repository with the branch, if that is not the place. Absent if it was removed too.
+        copy: String,
+    }
+
+    /// Which thing at the host, in a part of it.
+    struct VersionOf {
+        /// Such as `tide/timer`.
+        scope: String,
+        /// Such as `12`.
+        name: String,
+    }
+
+    struct TheirFile {
+        path: String,
+        was: FileWas,
+        /// What it is now, or was before it was removed.
+        holds: FileHolds,
+        /// A coding tool would follow what it says, such as `AGENTS.md`.
+        steers: bool,
     }
 
     /// A result that the owner tries in their browser. It proves nothing, and Orchard forgets it when

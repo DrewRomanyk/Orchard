@@ -76,6 +76,11 @@ struct Newer {
 }
 
 #[derive(Deserialize)]
+struct Link {
+    link: String,
+}
+
+#[derive(Deserialize)]
 struct Folder {
     folder: String,
 }
@@ -146,6 +151,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             "/api/projects/{id}/lead/messages",
             async |State(app): Host<D>, Path(id): Given, Query(part): Query<LogPart>| {
                 app.desk.lead_talk(&id, part).await.map(Json)
+            },
+        ),
+        read(
+            "/api/projects/{id}/pull-request",
+            async |State(app): Host<D>, Path(id): Given, Query(Link { link }): Query<Link>| {
+                app.desk.incoming(&id, &link).await.map(Json)
             },
         ),
         read(

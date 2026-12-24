@@ -634,6 +634,41 @@ pub fn downloads() -> Downloads {
     }
 }
 
+pub fn incoming() -> Incoming {
+    let file = |path, was, holds, steers| TheirFile {
+        path: s(path),
+        was,
+        holds,
+        steers,
+    };
+    Incoming {
+        host: s("github.com"),
+        id: VersionOf {
+            scope: s("tide/timer"),
+            name: s("12"),
+        },
+        version: "a1".repeat(20),
+        read_at: s("2026-12-24T10:00:00.000Z"),
+        link: s("https://github.com/tide/timer/pull/12"),
+        title: s("Ring later on Sundays"),
+        text: s("Nobody wants to wake up then."),
+        text_cut: false,
+        onto: s("next"),
+        base: "b2".repeat(20),
+        whose: Whose::OthersCopy,
+        files: vec![
+            file("AGENTS.md", FileWas::Changed, FileHolds::Ordinary, true),
+            file("ring.sh", FileWas::Added, FileHolds::Program, false),
+            file("old", FileWas::Removed, FileHolds::Link, false),
+            file("sounds", FileWas::Added, FileHolds::Submodule, false),
+        ],
+        more: 0,
+        steering: 1,
+        author: Some(s("sam")),
+        copy: Some(s("sam/timer")),
+    }
+}
+
 pub fn trial(state: CheckState) -> Trial {
     let ended = state != CheckState::Running;
     Trial {
