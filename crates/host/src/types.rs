@@ -631,6 +631,10 @@ sent! {
         /// Messages the next or current worker has not handled yet. A check that passed is left out,
         /// because nobody has to do anything about it. The worker still hears of it.
         waiting: Vec<Message>,
+        /// What the owner or the Lead said since the last accepted result and a worker marked as
+        /// handled, oldest first. The brief has it, so the next worker can still read it. What is
+        /// from before an accepted result does not come back if that is reopened.
+        taken_up: Vec<Message>,
         ;
         blocked_by: String,
         /// Set if the next worker would start without a merge that this phase waited for, or if
@@ -678,6 +682,15 @@ sent! {
         /// True while something of an ended one may still run. Its log can still grow until then, so
         /// nobody has read all of it yet.
         closing: bool,
+        /// Those that a plugin named, in that order. None if it named none. Absent for a run that
+        /// Orchard looked after itself.
+        models: Vec<Model>,
+    }
+
+    struct Model {
+        name: String,
+        /// It worked. Otherwise the tool was only asked for it, and did not say which one worked.
+        answered: bool,
     }
 
     struct SetAside { #[serde(rename = "ref")] reference: String, files: i64, }
@@ -1245,6 +1258,9 @@ sent! {
         /// Orchard removes none.
         leaves: Vec<LeftBranch>,
         ;
+        /// What one reads now at the pull request that it goes onto. This tap does not change it, so
+        /// say that the owner should look if it still fits.
+        stays: StaysThere,
         /// Why this title cannot be sent as it is.
         title_problem: String,
         /// The one that was sent before: one that did not get to the end and that this one would
@@ -1261,6 +1277,9 @@ sent! {
         /// tell, or not in time: then nobody knows.
         conflicts: Vec<String>,
     }
+
+    /// The words of a pull request at GitHub. Somebody else can have written them.
+    struct StaysThere { title: String, text: String, }
 
     /// Any refusal. Nothing changed. Show `message`, then load the state again.
     struct Refusal { error: Problem, message: String, }
@@ -1664,6 +1683,7 @@ received! {
         /// Needed to accept while a check failed, is missing or is still running.
         despite_checks: Option<bool>,
         decision: Verdict,
+        /// What should change, if it goes back. If it is accepted, what the owner tested themselves.
         note: Option<String>,
     }
 

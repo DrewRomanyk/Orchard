@@ -1,15 +1,15 @@
 import { useEffect, useReducer, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import type { Account, Continue, Phase, Start, Task } from "../api/types.ts";
+import type { Account, Continue, Message, Phase, Start, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Choice, Choices, Tick } from "../components/choice.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
-import { Act, Facts, Quote, When } from "../ui/parts.tsx";
+import { Act, Facts, More, Quote, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHost, useSeenEnd, useStatus } from "../ui/use.ts";
-import { accountName, count, howItEnded, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
+import { accountName, count, howItEnded, list, messageWord, modelWord, short, silence, sureSilence } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { accountsChanged, approved, chosenAccount, designChanged, instructions, notReady, terms } from "./facts.ts";
 import { Limit } from "./Limit.tsx";
@@ -46,16 +46,27 @@ function what(account: Account | undefined, task: Task, phase?: Phase): [string,
 }
 
 /** The messages that a phase's worker has not dealt with yet. */
-export function Waiting({ phase, title }: { phase: Phase; title: string }) {
-  return phase.waiting.length > 0 && (
+export const Waiting = ({ phase, title }: { phase: Phase; title: string }) => <Told messages={phase.waiting} title={title} />;
+
+/** What was said to a phase, whole and in order. */
+function Told({ messages, title, children }: { messages: Message[]; title: string; children?: ReactNode }) {
+  return messages.length > 0 && (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-1 font-sans text-base">
       <h4 className="font-semibold">{title}</h4>
-      <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-2">
-        {phase.waiting.map((m) => <li key={m.id}><Said by={messageWord[m.kind]}><Doc text={m.text} top={5} /></Said></li>)}
-      </ul>
+      {children}
+      <Messages of={messages} />
     </section>
   );
 }
+
+const Messages = ({ of }: { of: Message[] }) => (
+  <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-2">
+    {of.map((m) => <li key={m.id}><Said by={messageWord[m.kind]}><Doc text={m.text} top={5} /></Said></li>)}
+  </ul>
+);
+
+/** So many of what a worker marked as handled stand open. The rest is folded, and nothing is left out. */
+const WHOLE = 3;
 
 /** What the plan says beside the design. The owner approves it with the design. */
 export function Plan({ task }: { task: Task }) {
@@ -154,6 +165,12 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
         </>
       )}
       <Waiting phase={phase} title="The next worker gets this first" />
+      <Told messages={phase.takenUp.slice(-WHOLE)} title="The next worker can also read this">
+        <p className="text-sm text-muted-foreground">A worker before it marked this as handled. You have not accepted a result since.</p>
+        {phase.takenUp.length > WHOLE && (
+          <More title={`${phase.takenUp.length - WHOLE} earlier ${phase.takenUp.length - WHOLE === 1 ? "one" : "ones"}`}>{() => <Messages of={phase.takenUp.slice(0, -WHOLE)} />}</More>
+        )}
+      </Told>
       {last && phase.needsReview && (
         <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2 border-y border-border py-3">
           <p>The last worker may have used your own logins, and Orchard cannot see everything it did there. Read its log before you go on.</p>
@@ -239,6 +256,7 @@ export function Stop({ phase, view }: { phase: Phase; view: TaskView }) {
   return (
     <section className={cardVariants()} aria-label={`Worker of ${phase.name}`}>
       <h4 className="text-lg font-semibold"><span className="text-working">Working:</span> <Inert text={accountName(accounts, run.accountId)} />, since <When at={run.startedAt} /></h4>
+      {run.models && <p><Inert text={modelWord(run)!} />.</p>}
       {run.lastSign && <Silence of={accountName(accounts, run.accountId)} lastSign={run.lastSign} />}
       <Facts rows={what(account, task).map((row, i) => i === 0 && run.publication !== task.design.publication?.number
         ? ["Works from", `Design r${run.revision}, an earlier approval`] : row)} />

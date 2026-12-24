@@ -27,6 +27,7 @@ pub fn run() -> Run {
         set_aside: None,
         kept: None,
         closing: None,
+        models: None,
     }
 }
 
@@ -38,6 +39,10 @@ pub fn ended(ending: Ending) -> Run {
         detail: Some(s("Usage limit reached until 23:08")),
         kept: Some(s("/Users/drew/Orchard/kept/p-1")),
         closing: Some(true),
+        models: Some(vec![Model {
+            name: s("gpt-6.3-astra"),
+            answered: false,
+        }]),
         set_aside: Some(SetAside {
             reference: s("refs/orchard/aside/p/1"),
             files: 2,
@@ -136,6 +141,7 @@ pub fn phase() -> Phase {
         evidence: vec![],
         earlier: vec![],
         waiting: vec![],
+        taken_up: vec![],
         blocked_by: None,
         starts_without: None,
         branch: None,
@@ -189,6 +195,12 @@ pub fn full_phase() -> Phase {
             text: s("Keep it."),
             at: s(AT),
         }),
+        taken_up: vec![Message {
+            id: s("m-0"),
+            kind: MessageKind::Note,
+            text: s("Keep the old name too."),
+            at: s(AT),
+        }],
         blocked_by: Some(s("Its design is not approved.")),
         starts_without: Some(WithoutMerge {
             says: s(
@@ -1153,6 +1165,10 @@ pub fn pull_request() -> PullRequest {
         changes: changes(),
         title: s("Alarms, fixes #12"),
         text: s("Alarms ring."),
+        stays: Some(StaysThere {
+            title: s("Alarms"),
+            text: s("They ring at eight."),
+        }),
         title_problem: Some(s("The title says \"fixes #12\".")),
         programs_unsure: Some(true),
         merged_unsure: Some(true),

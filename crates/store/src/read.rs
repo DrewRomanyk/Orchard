@@ -14,7 +14,7 @@ use orchard_core::{
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
-    PluginRun, Store,
+    Named, PluginRun, Store,
     board::{Board, Look, PlanView},
     checks::{CheckState, ProjectCheck},
     initiatives::{asking, members},
@@ -27,6 +27,16 @@ use crate::{
     values::{FACTS, PhaseFacts, from_json},
     workers::Worker,
 };
+
+/// The models of the run `r` of a plugin, as JSON. NULL for one of Orchard's own.
+macro_rules! models {
+    () => {
+        "(SELECT (SELECT json_group_array(json_array(model,answered)) FROM (SELECT * FROM run_models m
+            WHERE m.space=o.space AND m.phase=o.phase AND m.generation=o.generation ORDER BY m.rowid))
+        FROM plugin_runs o WHERE o.space=r.space AND o.phase=r.phase AND o.generation=r.generation)
+        AS models"
+    };
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccountView {
@@ -142,6 +152,8 @@ pub struct RunView {
     /// Orchard started it by itself, and not the owner: a Lead, or a phase that the owner approved
     /// beforehand.
     pub automatic: bool,
+    /// What the plugin named, in that order. Nothing if Orchard looked after the run itself.
+    pub models: Option<Vec<Named>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -283,6 +295,9 @@ pub struct PhaseView {
     pub evidence: Vec<EvidenceView>,
     /// What the current or next worker has not handled, oldest first.
     pub waiting: Vec<MessageView>,
+    /// What the owner or the Lead said since the last accepted result and a worker marked as
+    /// handled, oldest first. An answer about an earlier approval is left out: it decides nothing.
+    pub taken_up: Vec<MessageView>,
     /// It began, and now it waits for something in another task. It goes on.
     pub went_ahead: bool,
 }
@@ -333,6 +348,9 @@ pub struct MessageView {
     pub commit: String,
     /// The end of what that run printed, as long as no later run on that commit replaced it.
     pub output: String,
+    /// A note from before the current approval, or before earlier work was reopened, that a worker
+    /// already marked as handled.
+    pub outdated: bool,
     pub author: String,
     pub at: String,
 }
@@ -986,18 +1004,20 @@ async fn lead(
         balanced: true,
     };
     let skip = lead.may_take(tx, open, lead.questions).await?.err();
-    let run = sqlx::query(
-        "SELECT r.*, 0 AS revision, w.stopped, w.automatic
+    let run = sqlx::query(concat!(
+        "SELECT r.*, 0 AS revision, w.stopped, w.automatic, ",
+        models!(),
+        "
         FROM runs r JOIN workers w USING(space,phase,generation)
-        WHERE space=? AND phase=? ORDER BY generation DESC LIMIT 1",
-    )
+        WHERE space=? AND phase=? ORDER BY generation DESC LIMIT 1"
+    ))
     .bind(space)
     .bind(&lead.phase)
     .fetch_optional(&mut *tx)
     .await?;
     let waiting = sqlx::query(
         "SELECT d.id, e.kind, e.artifact AS key, e.value, '' AS consequence,
-        '' AS ran_on, '' AS output, e.author, e.at FROM lead_queue q
+        '' AS ran_on, '' AS output, 0 AS outdated, e.author, e.at FROM lead_queue q
         JOIN events e USING(space,seq) JOIN deliveries d USING(space,seq)
         WHERE q.space=? AND q.lead=? AND d.phase=q.lead ORDER BY q.seq",
     )
@@ -1072,8 +1092,21 @@ impl RunView {
                 .map(|(reference, files)| SetAside { reference, files }),
             stopped: row.try_get("stopped")?,
             automatic: row.try_get("automatic")?,
+            models: named(row.try_get("models")?)?,
         })
     }
+}
+
+fn named(models: Option<&str>) -> Result<Option<Vec<Named>>> {
+    let Some(models) = models else {
+        return Ok(None);
+    };
+    let models: Vec<(String, u8)> = from_json(models)?;
+    let models = models.into_iter().map(|(model, answered)| Named {
+        model,
+        answered: answered == 1,
+    });
+    Ok(Some(models.collect()))
 }
 
 impl ResultView {
@@ -1167,15 +1200,17 @@ async fn phase_summaries(
     task: Option<&str>,
     look: &Look<'_>,
 ) -> Result<BTreeMap<String, Vec<PhaseSummary>>> {
-    let rows = sqlx::query(
-        "SELECT r.*, b.revision, w.stopped, w.automatic
+    let rows = sqlx::query(concat!(
+        "SELECT r.*, b.revision, w.stopped, w.automatic, ",
+        models!(),
+        "
         FROM runs r JOIN workers w USING(space,phase,generation)
         JOIN phases p ON p.space=r.space AND p.id=r.phase
         JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
         WHERE r.space=?1 AND p.task IS NOT NULL AND (?2 IS NULL OR p.task=?2)
         AND r.generation=(SELECT max(n.generation) FROM workers n
-            WHERE n.space=r.space AND n.phase=r.phase)",
-    )
+            WHERE n.space=r.space AND n.phase=r.phase)"
+    ))
     .bind(space)
     .bind(task)
     .fetch_all(&mut *tx)
@@ -1372,11 +1407,15 @@ async fn by_phase<T>(
     Ok(found)
 }
 
-const RUNS: &str = "SELECT r.*, b.revision, w.stopped, w.automatic
+const RUNS: &str = concat!(
+    "SELECT r.*, b.revision, w.stopped, w.automatic, ",
+    models!(),
+    "
     FROM runs r JOIN workers w USING(space,phase,generation)
     JOIN phases p ON p.space=r.space AND p.id=r.phase
     JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
-    WHERE r.space=?1 AND p.task=?2 ORDER BY r.generation DESC";
+    WHERE r.space=?1 AND p.task=?2 ORDER BY r.generation DESC"
+);
 
 /// An accepted result keeps its checks when another list takes their place.
 const CHECKS: &str = "WITH kept AS (SELECT r.phase, c.key AS place, c.value AS item
@@ -1402,7 +1441,7 @@ const EVIDENCE: &str = "SELECT e.*, s.files, f.files IS s.files AND EXISTS (
 /// printed is left out if another command ran under its name since.
 const WAITING: &str = "SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e.at,
     coalesce(o.consequence,'') AS consequence, coalesce(k.output,'') AS output,
-    iif(e.kind='check_changed',e.revision,'') AS ran_on
+    iif(e.kind='check_changed',e.revision,'') AS ran_on, 0 AS outdated
     FROM deliveries d JOIN events e ON e.space=d.space AND e.seq=d.seq
     LEFT JOIN answers a ON a.space=d.space AND a.request=e.artifact AND a.kind=e.kind
     LEFT JOIN responses o ON o.space=a.space AND o.id=a.response
@@ -1421,12 +1460,36 @@ const WAITING: &str = "SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e
     AND e.connection IS NULL AND e.kind IN ('decision','interpretation','note','design','check_changed')
     ORDER BY d.seq";
 
+/// A worker marks a message as handled by itself, and that is no proof. So what was said stays
+/// readable until the owner accepted a result of the worker that took it up, or of a later one. It
+/// does not come back if that result is reopened: it was fulfilled once, and the owner says what is
+/// wrong now. An answer that decides nothing any more is left out, and an old note is marked.
+const TAKEN_UP: &str = "SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e.at,
+    coalesce(o.consequence,'') AS consequence, '' AS output, '' AS ran_on,
+    e.kind='note' AND (d.generation<=p.redo_after OR e.revision<>(SELECT max(b.number)
+        FROM publications b WHERE b.space=p.space AND b.task=p.task)) AS outdated
+    FROM deliveries d JOIN events e ON e.space=d.space AND e.seq=d.seq
+    JOIN phases p ON p.space=d.space AND p.id=d.phase
+    LEFT JOIN requests q ON q.space=d.space AND q.id=e.artifact
+    LEFT JOIN answers a ON a.space=d.space AND a.request=e.artifact AND a.kind=e.kind
+    LEFT JOIN responses o ON o.space=a.space AND o.id=a.response
+    WHERE d.space=?1 AND p.task=?2 AND d.state='done' AND e.connection IS NULL
+    AND d.generation > coalesce((SELECT max(r.generation) FROM results r
+        WHERE r.space=d.space AND r.phase=d.phase AND r.decision='accepted'),0)
+    AND (e.kind='note' OR e.kind IN ('decision','interpretation') AND q.generation>p.redo_after
+        AND q.publication=(SELECT max(b.number) FROM publications b
+            WHERE b.space=p.space AND b.task=p.task))
+    AND NOT (e.kind='interpretation' AND EXISTS (SELECT 1 FROM answers n
+        WHERE n.space=d.space AND n.request=e.artifact AND n.kind='decision'))
+    ORDER BY d.seq";
+
 async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Vec<PhaseView>> {
     let of = (space, task);
     let mut runs = by_phase(tx, RUNS, of, RunView::from).await?;
     let mut checks = by_phase(tx, CHECKS, of, CheckView::from).await?;
     let mut evidence = by_phase(tx, EVIDENCE, of, EvidenceView::from).await?;
     let mut waiting = by_phase(tx, WAITING, of, MessageView::from).await?;
+    let mut taken_up = by_phase(tx, TAKEN_UP, of, MessageView::from).await?;
     let rows = sqlx::query(
         "SELECT f.*, p.purpose, p.proof, p.read_only, p.skills, s.note AS save_note, s.at AS save_at,
         w.state='fenced' AS fenced, w.own_logins, w.stopped, w.reviewed_by IS NOT NULL AS reviewed,
@@ -1490,6 +1553,7 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
             checks: checks.remove(&id).unwrap_or_default(),
             evidence: evidence.remove(&id).unwrap_or_default(),
             waiting: waiting.remove(&id).unwrap_or_default(),
+            taken_up: taken_up.remove(&id).unwrap_or_default(),
             went_ahead: facts.went_ahead,
             id,
         })
@@ -1543,6 +1607,7 @@ impl MessageView {
             consequence: row.try_get("consequence")?,
             commit: row.try_get("ran_on")?,
             output: row.try_get("output")?,
+            outdated: row.try_get("outdated")?,
             author: row.try_get("author")?,
             at: row.try_get("at")?,
         })

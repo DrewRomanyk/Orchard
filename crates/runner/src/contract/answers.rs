@@ -215,6 +215,9 @@ pub enum Resets {
 pub struct Facts {
     /// The one that answered, not the one that was asked for. The same holds for `effort`.
     pub model: Option<Id>,
+    /// The one that was asked for. A runner that cannot always name `model` says at least this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked: Option<Id>,
     pub effort: Option<Id>,
     pub tokens: Option<Count>,
     pub context: Option<Context>,
