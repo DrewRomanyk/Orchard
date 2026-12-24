@@ -98,8 +98,8 @@ export interface Then<T> {
   refused?: () => void;
   /** What happens next, and what to focus. Only if the owner is still where they tapped. */
   next?: (value: T) => void;
-  /** Of several, the first that is there. */
-  focus?: string | readonly string[];
+  /** Of several, the first that is there. A function gets the answer. */
+  focus?: string | readonly string[] | ((value: T) => readonly string[]);
 }
 
 /**
@@ -138,7 +138,7 @@ export function useChange(near = FRAME, keep = false): Change {
       if (then.sent !== undefined) host.dropDraft(then.sent, draft);
       then.done?.(outcome.value);
       if (stayed) then.next?.(outcome.value);
-      if (stayed && then.focus) focusOn(then.focus);
+      if (stayed && then.focus) focusOn(typeof then.focus === "function" ? then.focus(outcome.value) : then.focus);
     }
     if (outcome.kind === "refused") then.refused?.();
     const text = outcome.kind === "refused" ? outcome.refusal.message

@@ -433,6 +433,16 @@ fn check_design(text: &str) -> Checked {
         })?;
         above = line;
         ensure(!has_html(line), || {
+            for comment in text.split("<!--").skip(1) {
+                let body = comment.split("-->").next().unwrap_or_default();
+                for line in body.lines() {
+                    if let Some(name) = inside(line).strip_prefix('#').and_then(protected_name) {
+                        return format!(
+                            "move \"## {name}\" outside the HTML comment and remove the comment"
+                        );
+                    }
+                }
+            }
             format!("line {at} could start HTML or a comment, which could hide a heading")
         })?;
         let inner = inside(line);
@@ -492,4 +502,27 @@ fn could_be_title(line: &str) -> bool {
         .collect();
     let separates = |mark| marks.len() >= 3 && marks.iter().all(|found| *found == mark);
     !marks.is_empty() && !['-', '*', '_'].into_iter().any(separates)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_design;
+
+    #[test]
+    fn inline_comment_names_hidden_scope() {
+        let why = check_design("## Outcome\n## Acceptance\n<!-- ## Scope -->").unwrap_err();
+        assert!(why.contains("## Scope"), "{why}");
+    }
+
+    #[test]
+    fn multiline_comment_names_hidden_acceptance() {
+        let why = check_design("## Outcome\n<!--\n## Acceptance\n-->\n## Scope").unwrap_err();
+        assert!(why.contains("## Acceptance"), "{why}");
+    }
+
+    #[test]
+    fn quote_names_hidden_outcome() {
+        let why = check_design("> ## Outcome\n## Acceptance\n## Scope").unwrap_err();
+        assert!(why.contains("## Outcome"), "{why}");
+    }
 }
