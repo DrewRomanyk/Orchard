@@ -2012,11 +2012,18 @@ fn a_lost_answer_is_looked_for() {
 fn one_that_somebody_went_on_with_is_found_by_our_commit() {
     let there = There::new();
     let main = there.branches();
-    let head = |branch: &str| serde_json::json!({ "sha": "1".repeat(40), "ref": branch });
+    let head = |branch: &str, whose: &str| {
+        let repo = serde_json::json!({ "full_name": whose });
+        serde_json::json!({ "sha": "1".repeat(40), "ref": branch, "repo": repo })
+    };
+    let mut gone = head("orchard/t1-alarms", "");
+    gone["repo"] = serde_json::Value::Null;
     // They added a commit, merged and removed the branch before Orchard knew the number.
     let all = serde_json::json!([
-        { "number": 8, "head": head("theirs") },
-        { "number": 9, "head": head("orchard/t1-alarms") },
+        { "number": 5, "head": head("theirs", "tide/timer") },
+        { "number": 6, "head": head("orchard/t1-alarms", "kim/timer") },
+        { "number": 8, "head": gone },
+        { "number": 9, "head": head("orchard/t1-alarms", "Tide/timer") },
     ]);
     fs::write(there.path("by-commit"), all.to_string()).unwrap();
     assert_eq!(there.send_after(Got::UNKNOWN), Ok(9));

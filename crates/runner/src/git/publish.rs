@@ -96,6 +96,13 @@ struct Head {
     /// The branch.
     #[serde(rename = "ref", default)]
     name: String,
+    /// Where the branch is. Missing if that repository was removed.
+    repo: Option<Whose>,
+}
+
+#[derive(Deserialize)]
+struct Whose {
+    full_name: String,
 }
 
 impl Project {
@@ -292,7 +299,12 @@ impl Request {
                 self.place.host
             ));
         };
-        let ours = all.iter().find(|one| one.head.name == self.branch);
+        // Somebody's copy of the repository can have a branch of the same name, on top of ours.
+        let is_here =
+            |whose: &Whose| (whose.full_name).eq_ignore_ascii_case(&self.place.repository);
+        let ours = all.iter().find(|one| {
+            one.head.name == self.branch && one.head.repo.as_ref().is_some_and(is_here)
+        });
         Ok(ours.map(|one| one.number))
     }
 
