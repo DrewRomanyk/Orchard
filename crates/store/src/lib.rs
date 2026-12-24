@@ -15,6 +15,7 @@ mod plugins;
 mod projects;
 mod proposals;
 mod read;
+mod readers;
 mod rebuild;
 mod requests;
 mod results;
@@ -51,6 +52,7 @@ pub use proposals::{
     StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,
 };
 pub use read::*;
+pub use readers::ReaderView;
 pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
 pub use results::{
     Attached, CheckShown, Decide, Finished, MOST_EVIDENCE, Receiver, Undoes, Verdict,
@@ -121,7 +123,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-const VERSION: i64 = 24;
+const VERSION: i64 = 25;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
