@@ -12,6 +12,7 @@ use crate::{
     pauses::{For, pace},
     read::{HowToTry, PaidByUse, UpstreamView, how_to_try, upstream},
     values::{json, new_id},
+    who_accepts::end_with_lead,
     workers::Asks,
 };
 
@@ -462,7 +463,8 @@ impl Store {
     /// Give a project a Lead on this account, change it, or turn it off with `None`.
     ///
     /// Turning it off or choosing another account fences the current one and gives its open
-    /// questions to the owner. The Host must stop the worker this returns. Another model counts from
+    /// questions and results to the owner. It ends what the Lead may accept, for good. The Host must
+    /// stop the worker this returns. Another model counts from
     /// the next run on. `starts_itself` is the owner's consent. It is not kept for a plan that may
     /// never start by itself.
     ///
@@ -545,6 +547,10 @@ impl Store {
             .bind(project)
             .fetch_optional(&mut *tx)
             .await?;
+        }
+        if before.as_deref() != account {
+            // After the results of this Lead have gone to the owner, with the reason.
+            end_with_lead(&mut tx, tap, project).await?;
         }
         sqlx::query(
             "UPDATE projects SET lead_account=?, lead_starts_itself=?, lead_model=?, lead_effort=?

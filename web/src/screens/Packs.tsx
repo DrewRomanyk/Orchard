@@ -1,13 +1,13 @@
 import { useId, type ReactNode } from "react";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { Bundle, BundlePart, Bundles, Pack, Refused, Skill, SuggestedAccept, Workflow } from "../api/types.ts";
+import type { Bundle, BundlePart, Bundles, Pack, Refused, Skill, Workflow } from "../api/types.ts";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/collapsible.tsx";
 import { Inert, Said } from "../text/Text.tsx";
 import { Quote, Title, Wait } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
-import { count, list, needWord, packFrom } from "../ui/words.ts";
+import { count, packFrom, suggestionWords } from "../ui/words.ts";
 
 /** What is unfolded stands in the address, so that Back and a bookmark find it again. */
 export function PacksPage({ params }: { params: URLSearchParams }) {
@@ -168,11 +168,6 @@ function Row({ id, name, about, fold, children }: { id: string; name: string; ab
   );
 }
 
-function suggestion({ by, needs }: SuggestedAccept): string {
-  const who = by === "lead" ? "the Lead accepts" : "the Lead accepts, and you when it is unsure";
-  return `${who}${needs.length ? `, only if ${list(needs.map((need) => needWord[need]))}` : ", without a condition"}.`;
-}
-
 function Phases({ flow }: { flow: Workflow }) {
   return (
     <ol className="grid list-decimal gap-2.5 pl-5">
@@ -182,7 +177,7 @@ function Phases({ flow }: { flow: Workflow }) {
           <p><Inert text={phase.purpose} /></p>
           <p className={QUIET}>Done when: <Inert text={phase.proof} /></p>
           {phase.skills.length > 0 && <p className={QUIET}>Skills: <Inert text={phase.skills.join(", ")} /></p>}
-          {phase.accept && <p className={QUIET}>Suggests: {suggestion(phase.accept)}</p>}
+          {phase.accept && <p className={QUIET}>Suggests: {suggestionWords(phase.accept)}</p>}
         </li>
       ))}
     </ol>

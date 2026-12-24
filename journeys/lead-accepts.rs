@@ -634,14 +634,28 @@ async fn a_doubt_gives_the_result_to_the_owner() -> Result<()> {
     let why = "It comes from a run that you did not start.";
     to_owner(&result, &nothing(), why).await?;
 
-    // Another account judges, and at last nobody.
+    // Another account judges, and at last nobody. The right has ended by then, so nothing is even
+    // looked at.
+    let offers = async || (trial.desk.store.results_to_offer("home", &trial.project)).await;
+    // An Orchard before this one did not end it.
+    let as_before = || {
+        sqlx::query("UPDATE who_accepts SET ended_by=NULL, ended_at=NULL").execute(&trial.desk.raw)
+    };
     trial.lead_on(Some("other"), Some("codex")).await?;
     let (_, result) = trial.built().await?;
+    assert_eq!(offers().await?, []);
+    as_before().await?;
     let why = "The Lead works on another account than when you allowed this.";
     to_owner(&result, &nothing(), why).await?;
     trial.lead_on(None, Some("other")).await?;
     let (_, result) = trial.built().await?;
-    to_owner(&result, &nothing(), "The project has no Lead.").await
+    assert_eq!(offers().await?, []);
+    as_before().await?;
+    to_owner(&result, &nothing(), "The project has no Lead.").await?;
+    trial.lead_on(Some("codex"), None).await?;
+    trial.built().await?;
+    assert_eq!(offers().await?, [], "it does not come back");
+    Ok(())
 }
 
 /// What the owner or Orchard does after the Lead read a result, and before it answers.
@@ -763,6 +777,13 @@ async fn the_word_of_the_owner_counts_before_that_of_the_lead() -> Result<()> {
         because,
         "You turned the Lead off or gave it another account."
     );
+
+    // The old account leads again. Neither this result nor the next one is its any more.
+    trial.lead_on(Some("codex"), Some("other")).await?;
+    trial.built().await?;
+    let new = store.results_to_offer("home", &trial.project).await?;
+    assert_eq!(new, []);
+    assert!(!trial.view(&result).await?.with_lead);
     Ok(())
 }
 

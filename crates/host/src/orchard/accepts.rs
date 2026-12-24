@@ -141,7 +141,7 @@ fn stored(one: AcceptBy) -> Accepts {
 fn shown(one: WhoAcceptsView, packs: &[Pack], own: &Pack) -> AcceptSetting {
     let mut packs = packs.iter();
     let kept = packs.find_map(|pack| brief::kept(pack, &one.workflow, own));
-    let (since, changes) = match kept {
+    let (since, changes) = match &kept {
         None => (SinceSet::Gone, vec![]),
         Some(kept) if kept.text == one.snapshot => (SinceSet::Same, vec![]),
         Some(kept) => (SinceSet::Changed, changes(&one.snapshot, &kept.text)),
@@ -163,6 +163,7 @@ fn shown(one: WhoAcceptsView, packs: &[Pack], own: &Pack) -> AcceptSetting {
         changes,
         lead_account_id: one.lead,
         ended_at: one.ended_at,
+        fingerprint: kept.map(|kept| kept.fingerprint),
     }
 }
 

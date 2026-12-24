@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AcceptSetting, Workflow } from "../../src/api/types.ts";
-import { acceptWords, acceptsOf, counts, draftOf, fits, placeWords, reviewed, standing, suggestedOf, withChoice, type Draft } from "../../src/screens/acceptDraft.ts";
+import { acceptWords, acceptsOf, draftOf, fits, placeWords, reviewed, standing, stateOf, suggestedOf, withChoice, type Draft } from "../../src/screens/acceptDraft.ts";
 
 const phase = (name: string, more: Partial<Workflow["phases"][number]> = {}) => ({ name, purpose: "", proof: "", readOnly: false, skills: [], ...more });
 const flow = (...phases: Workflow["phases"]): Workflow => ({ id: "f", name: "F", version: "1", description: "", fingerprint: "1", designTemplate: "", phases });
@@ -22,8 +22,8 @@ test("nothing says that a result can go through untried except the owner's own t
   assert.deepEqual(needs([lead("Build", { untried: true }), lead("Review", { review: true, untried: true })], false), [[], []]);
   // The project has got a check since.
   assert.deepEqual(needs([lead("Build", { untried: true })], true), [["checks_passed"], []]);
-  // A review that has not come before is never sent as a condition.
-  assert.deepEqual(needs([lead("Build", { review: true })], true), [["checks_passed"], []]);
+  // A condition that cannot hold is not left out, or the Lead could accept more than the owner chose.
+  assert.deepEqual(acceptsOf(f, [lead("Build", { review: true })], true)[0], { phase: "Build", who: "owner", needs: [] });
   const suggests = flow(phase("Build", { accept: { by: "lead", needs: [] } }));
   assert.deepEqual(acceptsOf(suggests, suggestedOf(suggests), false), [{ phase: "Build", who: "lead_when_sure", needs: ["checks_passed"] }]);
 });
@@ -37,13 +37,17 @@ test("what was sent is what one sees again", () => {
   assert.equal(acceptWords([]), "You accept every result.");
 });
 
-test("a setting counts for the text and the account that the owner saw, and until they take it back", () => {
-  const now = { accountId: "a" } as Parameters<typeof counts>[1];
-  assert.ok(counts(setting(), now));
-  assert.ok(!counts(setting({ since: "changed" }), now));
-  assert.ok(!counts(setting({ leadAccountId: "b" }), now));
-  assert.ok(!counts(setting(), undefined));
-  assert.deepEqual(standing([setting({ endedAt: "x" }), setting({ phases: [] })]), []);
+test("a setting counts for the text and the account that the owner saw, and until it ends", () => {
+  const now = { accountId: "a" } as Parameters<typeof stateOf>[1];
+  assert.equal(stateOf(setting(), now), "counts");
+  assert.equal(stateOf(setting({ since: "changed" }), now), "changed");
+  assert.equal(stateOf(setting({ endedAt: "x" }), now), "ended");
+  assert.equal(stateOf(setting({ endedAt: "x", since: "changed" }), now), "ended");
+  assert.equal(stateOf(setting({ leadAccountId: "b" }), now), "ended");
+  assert.equal(stateOf(setting(), undefined), "ended");
+  assert.equal(stateOf(setting({ phases: [{ phase: "Build", who: "owner", needs: [] }] }), now), "none");
+  assert.equal(stateOf(undefined, now), "none");
+  assert.deepEqual(standing([setting({ endedAt: "x" }), setting({ phases: [] }), setting({ leadAccountId: "b" })], now), []);
 });
 
 test("the same can be given again only if the phases are the same and a condition still can hold", () => {

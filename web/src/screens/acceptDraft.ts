@@ -22,8 +22,8 @@ export const draftOf = (phases: AcceptBy[]): Draft => phases.map(({ phase, who, 
 });
 
 /** What the workflow suggests. That nothing has to hold is never taken over, because the owner has to say that. */
-export const suggestedOf = (flow: Workflow): Draft =>
-  flow.phases.map(({ name, accept }) => ({ phase: name, lead: accept !== undefined, review: accept?.needs.includes("independent_review") ?? false, untried: false }));
+export const suggestedOf = (flow: Workflow): Draft => flow.phases.map(({ name, accept }) =>
+  ({ phase: name, lead: accept !== undefined, review: accept?.needs.includes("independent_review") ?? false, untried: false }));
 
 /** For each phase, whether an independent review saw what was changed last by the time it ends. The Host refuses the condition anywhere else. */
 export function reviewed(phases: Pick<WorkflowPhase, "readOnly" | "review">[]): boolean[] {
@@ -36,9 +36,11 @@ export function acceptsOf(flow: Workflow, draft: Draft, hasChecks: boolean): Acc
   const can = reviewed(flow.phases);
   return flow.phases.map(({ name }, i) => {
     const { lead, review, untried } = choiceFor(draft, name);
-    if (!lead) return { phase: name, who: "owner", needs: [] };
+    // A condition that cannot hold is never left out, or the Lead could accept more than the owner chose.
+    const cannot = review && !can[i] && (hasChecks || !untried);
+    if (!lead || cannot) return { phase: name, who: "owner", needs: [] };
     if (untried && !hasChecks) return { phase: name, who: "lead_when_sure", needs: [] };
-    return { phase: name, who: "lead_when_sure", needs: review && can[i] ? ["checks_passed", "independent_review"] : ["checks_passed"] };
+    return { phase: name, who: "lead_when_sure", needs: review ? ["checks_passed", "independent_review"] : ["checks_passed"] };
   });
 }
 
@@ -59,11 +61,16 @@ export function fits(flow: Workflow, { phases }: AcceptSetting): boolean {
   return phases.length === flow.phases.length && phases.every((one, i) => one.phase === flow.phases[i]!.name && (can[i] || !one.needs.includes("independent_review")));
 }
 
-/** What the owner set and did not take back. */
-export const standing = (settings: AcceptSetting[]): AcceptSetting[] => settings.filter((one) => one.endedAt === undefined && one.phases.some(isForLead));
+/** What this Lead may accept, also if that is only for tasks with an older text of the workflow. */
+export const standing = (settings: AcceptSetting[], lead: Project["lead"]): AcceptSetting[] =>
+  settings.filter((one) => one.endedAt === undefined && lead !== undefined && one.leadAccountId === lead.accountId && one.phases.some(isForLead));
 
-/** Whether it counts for new tasks: the workflow is the one that the owner saw, and so is the account of the Lead. */
-export const counts = (one: AcceptSetting, lead: Project["lead"]): boolean => one.since === "same" && lead !== undefined && one.leadAccountId === lead.accountId;
+/** How a choice for the Lead stands. One that has `changed` counts only for tasks from before, and none that `ended` comes back by itself. */
+export function stateOf(setting: AcceptSetting | undefined, lead: Project["lead"]): "none" | "ended" | "changed" | "counts" {
+  if (!setting?.phases.some(isForLead)) return "none";
+  if (!standing([setting], lead).length) return "ended";
+  return setting.since === "same" ? "counts" : "changed";
+}
 
 const PART: Record<string, string> = { purpose: "what it is for", proof: "when it is done", readOnly: "whether it changes files", review: "whether it is the independent review", accept: "whom it suggests to accept its result", designTemplate: "the text that a design starts from", skills: "which skills it gets", order: "the phases and their order" };
 

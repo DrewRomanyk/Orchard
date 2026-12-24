@@ -648,6 +648,7 @@ pub fn accept_setting(since: SinceSet) -> AcceptSetting {
         },
         lead_account_id: counts.then(|| s("codex")),
         ended_at: (!counts).then(|| s(AT)),
+        fingerprint: (since != SinceSet::Gone).then(|| s("f1")),
     }
 }
 

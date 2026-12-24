@@ -6,7 +6,7 @@ import { Act, Facts, More, Place, When, Wait } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead } from "../ui/use.ts";
 import { accountName, count, modelWord, runWord } from "../ui/words.ts";
-import { counts, standing } from "./acceptDraft.ts";
+import { standing } from "./acceptDraft.ts";
 import { AskAgain, Kept, RunsAs } from "./AskAgain.tsx";
 import { ChooseAsks, InWords, notNamed, sentAsks, useAsks } from "./Asks.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
@@ -45,7 +45,8 @@ function Current({ project, lead, accounts }: { project: Project; lead: Lead; ac
   const account = accounts?.find((a) => a.id === lead.accountId);
   const asksFirst = account?.byUse !== undefined && account.starts === "ask";
   const accepts = useRead(paths.read.accepts(project.id)).value;
-  const inFlows = accepts && !accepts.onlyByTap ? standing(accepts.settings).filter((one) => counts(one, lead)).length : 0;
+  const may = accepts && !accepts.onlyByTap ? standing(accepts.settings, lead) : [];
+  const inFlows = may.filter((one) => one.since === "same").length;
   const proposes = useRead(paths.read.inbox).value?.proposals.includes(project.id);
   return (
     <>
@@ -55,11 +56,11 @@ function Current({ project, lead, accounts }: { project: Project; lead: Lead; ac
         ...(lead.asks ? [["Asks for", <InWords asks={lead.asks} account={accountName(accounts, lead.accountId)} />] as [string, ReactNode]] : []),
         ["Now", <span className={lead.status === "working" ? "font-semibold text-working" : undefined}>{STATUS[lead.status]}</span>],
         ["Starts", lead.startsItself && asksFirst ? <>Only when you tap, until you <a href={href(["accounts"])}>allow it for the account</a> too</>
-          : lead.startsItself ? "By itself, when a worker asks" : "Only when you write to it, or tap “Ask the Lead” on a question"],
+          : lead.startsItself ? `By itself, when a worker asks${may.length ? " or leaves a result that it may accept" : ""}` : "Only when you write to it, or tap “Ask the Lead” on a question"],
         ["Before it needs you", lead.left > 0
-          ? `It may take ${count(lead.left, "more question")}. Anything you do in this project resets the count.`
-          : "It has used its questions. The next ones come to you."],
-        ["Accepts results", <>{accepts && (inFlows ? `Of ${count(inFlows, "workflow")}. ` : "None. ")}<a href={href(["projects", project.id, "accepts"])}>Who accepts results</a></>],
+          ? `It may take ${count(lead.left, "more question")}${may.length ? ` or ${lead.left === 1 ? "result" : "results"}` : ""}. Anything you do in this project resets the count.`
+          : `It has used ${may.length ? "its limit. The next questions and results" : "its questions. The next ones"} come to you.`],
+        ["Accepts results", <>{accepts && (inFlows ? `Of ${count(inFlows, "workflow")}. ` : may.length ? "Only for older tasks. " : "None. ")}<a href={href(["projects", project.id, "accepts"])}>Who accepts results</a></>],
         ...(run ? [["Last run", <>
           {runWord(run)}, started <When at={run.startedAt} />{run.endedAt && <>, ended <When at={run.endedAt} /></>}
           {modelWord(run) && <>. <Inert text={modelWord(run)!} /></>}
@@ -116,6 +117,8 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
   }, { lead: "the Lead of this project", working: "whether the Lead is at work", accounts: (was, now) => accountsChanged(was, now, chosen) });
   const account = accounts.find((a) => a.id === chosen);
   // The owner can change that for an account that is paid by use.
+  const accepts = useRead(paths.read.accepts(project.id)).value;
+  const ends = now !== undefined && now.accountId !== chosen && standing(accepts?.settings ?? [], now).length > 0;
   const never = account?.starts === "ask" && account.byUse === undefined;
   const startsItself = Boolean(account) && !never && itself;
   const asking = choosing.of(account?.id);
@@ -160,7 +163,7 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
           <p className="note">
             {itself ? "When you save this, " : "If you turn this on, "}
             a worker’s question may start the Lead on <Inert text={account.name} /> without asking you, up to 10 times
-            without an action from you. Who pays: <Inert text={account.pays} />
+            without an action from you. A result that you let it accept may do so too, and counts as well. Who pays: <Inert text={account.pays} />
           </p>
           {itself && account.starts === "ask" && (
             <p className="note">This account asks you first, so the Lead will not start by itself until you <a href={href(["accounts"])}>allow that for the account</a> too.</p>
@@ -173,6 +176,7 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
       {now?.status === "working" && chosen !== now.accountId && (
         <p className="note"><b>Saving this stops the Lead,</b> which is at work now. Its open questions come to you.</p>
       )}
+      {ends && <p className="note"><b>Saving this ends what the Lead may accept.</b> Every result then comes to you, until you allow it again under <a href={href(["projects", project.id, "accepts"])}>Who accepts results</a>.</p>}
       {account && <ChooseAsks group={`lead ${project.id}`} alone={startsItself} account={account} asking={asking} onAsk={(next) => choosing.ask(account.id, next)} />}
       {account && now?.status === "working" && chosen === now.accountId && !same(asking.asks, now.asks ?? {}) && (
         <p className="note">The Lead at work goes on with what it has. Its next run asks for this.</p>

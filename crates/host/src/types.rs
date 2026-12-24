@@ -1478,8 +1478,12 @@ sent! {
         ;
         /// The account that the Lead has to work on. Absent if it accepts nothing.
         lead_account_id: Id,
-        /// The owner took it back. It counts for nothing.
+        /// Since then it counts for nothing: the owner took it back, or gave the project another
+        /// Lead or none.
         ended_at: String,
+        /// `Workflow.fingerprint` of the text that `changes` leads to. A tap that gives the same
+        /// again sends it. Absent if the workflow is gone.
+        fingerprint: String,
     }
 
     /// One text, or one list of names, of a workflow or of a skill that it names.

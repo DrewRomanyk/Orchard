@@ -53,7 +53,8 @@ pub struct WhoAcceptsView {
     pub lead: Option<String>,
     pub by: String,
     pub at: String,
-    /// When the owner took it back. It counts only if this is `None`.
+    /// When the owner took it back, or gave the project another Lead. It counts only if this is
+    /// `None`.
     pub ended_at: Option<String>,
 }
 
@@ -250,6 +251,25 @@ impl Store {
     pub async fn accepts(&self, space: &str, phase: &str) -> Result<Option<InForce>> {
         in_force(&mut *self.0.begin().await?, space, phase).await
     }
+}
+
+/// The project gets another Lead or none, so what this one could accept ends with it. If the same
+/// account is chosen again later, the owner has to give the right again.
+pub(crate) async fn end_with_lead(
+    tx: &mut SqliteConnection,
+    tap: Tap<'_>,
+    project: &str,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE who_accepts SET ended_by=?, ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+        WHERE space=? AND project=? AND lead_account IS NOT NULL AND ended_at IS NULL",
+    )
+    .bind(tap.owner)
+    .bind(tap.space)
+    .bind(project)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// False if it did not count any more.

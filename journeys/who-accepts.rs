@@ -5,7 +5,10 @@
 mod desk;
 
 use desk::{Desk, done, tap};
-use orchard_core::accept::{Misfit, Need, Who};
+use orchard_core::{
+    AccountKind,
+    accept::{Misfit, Need, Who},
+};
 use orchard_store::{Accepts, Refusal, SetNow, SetPhase, SetWhoAccepts, Tapped, WhoAcceptsView};
 use sqlx::Result;
 
@@ -160,6 +163,58 @@ async fn a_right_for_the_lead_names_its_account() -> Result<()> {
         assert_eq!(set(other).await?, Tapped::Refused(Refusal::Outdated));
     }
     assert_eq!(done(set(Some("codex")).await?), SetNow::Set(1));
+    Ok(())
+}
+
+/// It ends in the step in which the project gets another Lead or none, and stays ended when the same
+/// account leads again. What the owner accepts themselves stays.
+#[tokio::test]
+async fn a_right_for_the_lead_ends_with_it_for_good() -> Result<()> {
+    let desk = with_lead().await?;
+    let (store, project) = (&desk.store, &desk.project);
+    (store.save_account("home", "other", "Other", AccountKind::Codex)).await?;
+    let task = desk.task("Louder").await?;
+    let all = choices(&Need::ALL);
+    let own = SetWhoAccepts {
+        workflow: "engineering/another",
+        lead: None,
+        phases: &all[..2],
+        ..setting(EDITED, &all)
+    };
+    done(store.set_who_accepts(tap(), project, own, None).await?);
+    let lead = async |account, itself, was: Option<(&str, bool)>| {
+        let lead = store.set_lead(tap(), project, account, itself, was, None);
+        lead.await.map(done)
+    };
+    let ended = async || -> Result<_> {
+        let all = store.who_accepts("home", project).await?;
+        Ok(all
+            .iter()
+            .map(|one| one.ended_at.is_some())
+            .collect::<Vec<_>>())
+    };
+    let mut was = None;
+    for between in [None, Some("other")] {
+        let set = store.set_who_accepts(tap(), project, setting(SAME, &all), was);
+        let SetNow::Set(number) = done(set.await?) else {
+            panic!("not set")
+        };
+        was = Some(number);
+        // Another setting of the same Lead takes nothing away.
+        lead(Some("codex"), false, Some(("codex", true))).await?;
+        lead(Some("codex"), true, Some(("codex", false))).await?;
+        assert_eq!(ended().await?, [false, false]);
+        assert_eq!(
+            counts(&desk, &task).await?[2],
+            Some((number, Who::LeadWhenSure))
+        );
+
+        lead(between, true, Some(("codex", true))).await?;
+        assert_eq!(ended().await?, [false, true], "{between:?}");
+        lead(Some("codex"), true, between.map(|it| (it, true))).await?;
+        assert_eq!(ended().await?, [false, true], "{between:?}");
+        assert_eq!(counts(&desk, &task).await?, [None; 3]);
+    }
     Ok(())
 }
 

@@ -1705,7 +1705,12 @@ export class Mock {
 
   #accepts(id: string): T.WhoAccepts {
     const why = onlyByTap(this.project(id), this.world.accounts);
-    return { settings: this.accepts.get(id) ?? [], ...(why && { onlyByTap: why }) };
+    const flows = this.world.packs.flatMap((pack) => pack.workflows);
+    const settings = (this.accepts.get(id) ?? []).map((one) => {
+      const flow = one.since === "gone" ? undefined : flows.find((flow) => flow.id === one.workflow);
+      return { ...one, ...(flow && { fingerprint: flow.fingerprint }) };
+    });
+    return { settings, ...(why && { onlyByTap: why }) };
   }
 
   #setAccepts(id: string, body: T.SetAccepts): void {
@@ -1727,6 +1732,9 @@ export class Mock {
     const { lead } = project;
     if (lead?.accountId !== body.was?.accountId || lead?.startsItself !== body.was?.startsItself || JSON.stringify(lead?.asks) !== JSON.stringify(body.was?.asks)) throw outdated("The Lead was changed after this was shown.");
     if (lead?.status === "working" && lead.accountId !== body.accountId && lead.run?.generation !== body.working) throw outdated("The Lead began after this was shown.");
+    if (lead?.accountId !== body.accountId) {
+      for (const one of this.accepts.get(project.id) ?? []) if (one.leadAccountId !== undefined) one.endedAt ??= iso();
+    }
     if (!body.accountId) delete project.lead;
     else {
       const account = this.#account(body.accountId);

@@ -49,6 +49,7 @@ test("the owner lets the Lead accept a phase, sees it, and takes it back", async
 
   await build.getByRole("button", { name: "Take it back" }).click();
   await expect(build).toContainText("You accept every result.");
+  await expect(build).toContainText("for the Lead on Codex: The Lead accepts Build if every check passed");
   expect(orchard.sent().at(-1)).toMatchObject({ path: `${PATH}/take-back`, body: { numbers: [1] } });
   // The next one names the one that was taken back.
   await build.getByRole("button", { name: "Change" }).click();
@@ -80,14 +81,120 @@ test("a workflow that changed asks again, shows what is new, and one tap gives t
   expect(orchard.sent()).toMatchObject([{ path: PATH, body: { was: 3, fingerprint: "flow-build-1", leadAccountId: "acc-codex", phases: BOTH } }]);
 });
 
-test("another account of the Lead asks again, and names both", async ({ page, orchard }) => {
-  give(orchard, { leadAccountId: "acc-claude" });
+/** The owner gives the project another Lead on its page. */
+async function leadOn(page: Page, orchard: Orchard, name: string, ends: boolean): Promise<void> {
+  await page.goto(`${orchard.url}#/projects/prj-orchard`);
+  const lead = page.getByRole("region", { name: "Project Lead" });
+  await lead.getByRole("button", { name: /^(Change the|Choose a) Lead$/ }).click();
+  await lead.getByRole("radio", { name }).check();
+  await expect(lead.getByText("Saving this ends what the Lead may accept.")).toHaveCount(ends ? 1 : 0);
+  await lead.getByRole("button", { name: /^Save/ }).click();
+  await expect(lead.getByRole("button", { name: "Change the Lead" })).toBeVisible();
+}
+
+test("what the Lead may accept ends with its account, and never comes back by itself", async ({ page, orchard }) => {
+  give(orchard);
   await orchard.open("projects/prj-orchard/accepts");
   const build = flow(page, "Build and review");
-  await expect(build).toContainText("You chose this for Claude Code. The Lead works on Codex now");
-  await build.getByRole("button", { name: "Accept everything myself" }).click();
+  await expect(build).toContainText("You chose this");
+  await leadOn(page, orchard, "Stand-in", true);
+  await page.goto(`${orchard.url}#/projects/prj-orchard/accepts`);
   await expect(build).toContainText("You accept every result.");
-  expect(orchard.sent()).toMatchObject([{ path: `${PATH}/take-back`, body: { numbers: [3] } }]);
+  await expect(build).toContainText("The Lead has another account now.");
+  await expect(build).toContainText("for the Lead on Codex: The Lead accepts Build if every check passed. You accept Review.");
+  await expect(build.getByRole("button", { name: "Allow the same for Stand-in" })).toBeVisible();
+  await leadOn(page, orchard, "Codex", false);
+  await page.goto(`${orchard.url}#/projects/prj-orchard/accepts`);
+  await expect(build).toContainText("You accept every result.");
+  await build.getByRole("button", { name: "Allow the same again" }).click();
+  await expect(build).toContainText("You chose this");
+  expect(orchard.sent().at(-1)).toMatchObject({ path: PATH, body: { was: 3, leadAccountId: "acc-codex", fingerprint: "flow-build-1", phases: BOTH } });
+});
+
+test("a choice from before it was taken back does not return, not even after leaving with Back", async ({ page, orchard }) => {
+  give(orchard);
+  await orchard.open("projects/prj-orchard");
+  await page.goto(`${orchard.url}#/projects/prj-orchard/accepts`);
+  const build = flow(page, "Build and review");
+  await build.getByRole("button", { name: "Change" }).click();
+  await phase(page, "Review").getByRole("radio", { name: LEAD }).check();
+  await page.goBack();
+  await expect(page.locator("h1")).toHaveText("Orchard");
+  await page.goto(`${orchard.url}#/projects/prj-orchard/accepts`);
+  await build.getByRole("button", { name: "Take it back" }).click();
+  await build.getByRole("button", { name: "Change" }).click();
+  for (const name of ["Build", "Review"]) await expect(phase(page, name).getByRole("radio", { name: "You", exact: true })).toBeChecked();
+});
+
+test("an editor that is open in a second tab does not bring back what was taken back in the first", async ({ page, orchard }) => {
+  give(orchard);
+  await orchard.open("projects/prj-orchard/accepts?workflow=flow-build");
+  await phase(page, "Review").getByRole("radio", { name: LEAD }).check();
+  orchard.mock.accepts.get("prj-orchard")![0]!.endedAt = new Date().toISOString();
+  orchard.mock.changed([], ["prj-orchard"]);
+  await expect(page.getByText("Changed while you were here: who accepts its results.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Let the Lead accept this" })).toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  for (const name of ["Build", "Review"]) await expect(phase(page, name).getByRole("radio", { name: "You", exact: true })).toBeChecked();
+  expect(orchard.sent()).toEqual([]);
+});
+
+test("the editor shows what changed too, and never drops a condition that cannot hold any more", async ({ page, orchard }) => {
+  const changes = [{ place: ["workflow", "phases", "Review", "review"], was: "true" }];
+  const strict = [BOTH[0]!, { phase: "Review", who: "lead_when_sure" as const, needs: ["checks_passed" as const, "independent_review" as const] }];
+  give(orchard, { since: "changed", changes, phases: strict });
+  await orchard.open("projects/prj-orchard/accepts?workflow=flow-build");
+  const build = flow(page, "Build and review");
+  // It still fits, so the owner starts from what they had.
+  await expect(build).toContainText("The workflow has changed since you chose");
+  await expect(build).toContainText("Review, whether it is the independent review");
+  await expect(phase(page, "Review").getByRole("radio", { name: LEAD })).toBeChecked();
+  await expect(phase(page, "Review").getByRole("checkbox")).toBeChecked();
+
+  const { review: _, ...unmarked } = orchard.mock.world.packs[0]!.workflows[0]!.phases[1]!;
+  orchard.mock.world.packs[0]!.workflows[0]!.phases[1] = unmarked;
+  orchard.mock.world.packs[0]!.workflows[0]!.fingerprint = "flow-build-2";
+  await page.reload();
+  await expect(build).toContainText("What you chose does not fit the new phases");
+  for (const name of ["Build", "Review"]) await expect(phase(page, name).getByRole("radio", { name: "You", exact: true })).toBeChecked();
+  await expect(build.getByRole("button", { name: "Accept everything myself" })).toBeVisible();
+});
+
+test("the tap that gives the same again is about the text that the shown changes lead to", async ({ page, orchard }) => {
+  give(orchard, { since: "changed", changes: [{ place: ["workflow", "phases", "Build", "proof"], was: "Old.", now: "New." }] });
+  // The packs come from an older read than the changes.
+  const older = JSON.stringify(orchard.mock.world.packs);
+  await page.route("**/api/packs", (route) => route.fulfill({ contentType: "application/json", body: older }));
+  orchard.mock.world.packs[0]!.workflows[0]!.fingerprint = "flow-build-2";
+  await orchard.open("projects/prj-orchard/accepts");
+  await flow(page, "Build and review").getByRole("button", { name: "Allow the same for the new text" }).click();
+  await expect(flow(page, "Build and review")).toContainText("You chose this");
+  expect(orchard.sent()).toMatchObject([{ body: { fingerprint: "flow-build-2" } }]);
+});
+
+test("a slow answer does not pull the owner back from another page", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard/accepts?workflow=flow-build");
+  await phase(page, "Build").getByRole("radio", { name: LEAD }).check();
+  let answer = () => {};
+  const held = new Promise<void>((done) => { answer = done; });
+  await page.route(`**${PATH}`, async (route) => { if (route.request().method() === "POST") await held; await route.fallback(); });
+  await page.getByRole("button", { name: "Let the Lead accept this" }).click();
+  await expect(page.getByText("Sending…")).toBeVisible();
+  await page.goto(`${orchard.url}#/packs`);
+  const done = page.waitForResponse((one) => one.url().endsWith(PATH) && one.request().method() === "POST");
+  answer();
+  await done;
+  await expect(page.locator("[role=status].unseen")).toContainText("Saved.");
+  await expect(page.locator("h1")).toHaveText("Packs and bundles");
+  await page.goto(`${orchard.url}#/projects/prj-orchard/accepts`);
+  await expect(flow(page, "Build and review")).toContainText("You chose this");
+});
+
+test("buttons with the same name say which workflow they are about", async ({ page, orchard }) => {
+  give(orchard);
+  await orchard.open("projects/prj-orchard/accepts");
+  for (const name of ["Build and review", "Investigate"]) await expect(flow(page, name).getByRole("button", { name: "Change" })).toHaveAccessibleDescription(name);
+  await expect(flow(page, "Build and review").getByRole("button", { name: "Take it back" })).toHaveAccessibleDescription("Build and review");
 });
 
 test("the same cannot be given again if the phases are other ones, and a workflow that is gone can be taken back", async ({ page, orchard }) => {
@@ -95,7 +202,7 @@ test("the same cannot be given again if the phases are other ones, and a workflo
   orchard.mock.accepts.get("prj-orchard")!.push({ number: 2, workflow: "old/gone", phases: BOTH, at: new Date().toISOString(), since: "gone", changes: [], leadAccountId: "acc-codex" });
   await orchard.open("projects/prj-orchard/accepts");
   const build = flow(page, "Build and review");
-  await expect(build).toContainText("The phases are other ones now");
+  await expect(build).toContainText("What you chose does not fit the new phases");
   await expect(build.getByRole("button", { name: /^Allow the same/ })).toHaveCount(0);
   await expect(build.getByRole("button", { name: "Choose again" })).toBeVisible();
   await expect(flow(page, "old/gone")).toContainText("No pack has this workflow any more.");
@@ -109,6 +216,7 @@ test("where no result reaches the Lead by itself, that stands before every choic
   const { accounts, projects } = orchard.mock.world;
   const [project, codex] = [projects.find((one) => one.id === "prj-orchard")!, accounts.find((one) => one.id === "acc-codex")!];
   give(orchard);
+  orchard.mock.accepts.get("prj-orchard")!.push({ number: 2, workflow: "flow-look", phases: [{ phase: "Investigate", who: "lead_when_sure", needs: [] }], at: new Date().toISOString(), since: "changed", changes: [], leadAccountId: "acc-codex" });
   const says = page.locator("h1 + .note");
   await orchard.open("projects/prj-orchard/accepts");
   await expect(flow(page, "Build and review")).toBeVisible();
@@ -128,7 +236,13 @@ test("where no result reaches the Lead by itself, that stands before every choic
   await expect(page.getByRole("region", { name: "Project Lead" })).toContainText("None. Who accepts results");
   codex.starts = "balanced";
   orchard.mock.changed([], ["prj-orchard"]);
-  await expect(page.getByRole("region", { name: "Project Lead" })).toContainText("Of 1 workflow. Who accepts results");
+  const lead = page.getByRole("region", { name: "Project Lead" });
+  await expect(lead).toContainText("Of 1 workflow. Who accepts results");
+  await expect(lead).toContainText("By itself, when a worker asks or leaves a result that it may accept");
+  await expect(lead).toContainText("It may take 7 more questions or results.");
+  orchard.mock.accepts.get("prj-orchard")!.shift();
+  orchard.mock.changed([], ["prj-orchard"]);
+  await expect(lead).toContainText("Only for older tasks. Who accepts results");
 });
 
 test("a project without checks says that nothing is tried, and only the owner's own tick lets it through", async ({ page, orchard }) => {

@@ -1502,7 +1502,9 @@ fn an_edited_workflow_asks_the_owner_again() {
         status == 409 && why.contains("pack of this workflow"),
         "{why}"
     );
-    set["fingerprint"] = orchard.fingerprint(EXAMPLE);
+    // It names the text that the changes lead to, so the tap is about what one read.
+    assert_eq!(setting["fingerprint"], orchard.fingerprint(EXAMPLE));
+    set["fingerprint"] = setting["fingerprint"].clone();
     let said = orchard.tap(&path, &set);
     assert_eq!(said["settings"][0]["since"], "same");
     assert_eq!(said["settings"][0]["number"], 2);
