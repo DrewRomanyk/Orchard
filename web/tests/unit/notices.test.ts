@@ -40,7 +40,7 @@ test("only what is the owner's to decide needs them, and an initiative that asks
   const needs = needsOf([inInbox("lead", { section: "waiting" }), inInbox("q")], [initiative("under_way", "i-0"), initiative("asks")], [{ id: "pr-1", name: "Bells" }] as never);
   assert.deepEqual(needs.map(({ title, body, to }) => [title, body, to]), [
     ["Question · Bells", "Ring at night\nAsked: “Which q?”", "#/tasks/t-1?phase=p-1&question=q"],
-    ["Initiative · Bells", "Is it complete? Quiet nights", "#/needs-you"],
+    ["Initiative · Bells", "Is it complete? Quiet nights", "#/initiatives/i-1"],
   ]);
 });
 

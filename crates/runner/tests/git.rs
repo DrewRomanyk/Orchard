@@ -6,7 +6,7 @@ use std::{fs, os::unix::fs::PermissionsExt, os::unix::fs::symlink, path::Path, p
 
 use common::{Desk, branch, fingerprint, git, phase};
 use orchard_runner::{
-    Chosen, Commit, Error, Name, Project, Reason, Repository, Runs, author, park, remove,
+    Chosen, Commit, Error, Name, Project, Reason, Repository, author, park, remove,
 };
 
 fn refused<T: std::fmt::Debug>(result: Result<T, Error>) -> String {
@@ -58,6 +58,107 @@ fn a_save_holds_new_changed_and_removed_files() {
     );
     let expected = format!("Orchard <orchard@localhost>\n{}\nFirst\n", desk.base);
     assert_eq!(shown, expected);
+}
+
+/// Claude Code's sandbox puts an empty file that nobody may write in the place of each name that a
+/// command must not make. Only the look of it tells that, because the names are not Orchard's.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_save_never_takes_what_a_sandbox_puts_in_the_place_of_a_file() {
+    let desk = Desk::with(|owner| {
+        fs::write(owner.join(".profile"), "PATH=x\n").unwrap();
+        fs::write(owner.join("empty"), "").unwrap();
+    });
+    let put = |name: &str, text: &str, mode| {
+        desk.write(name, text);
+        let path = desk.folder.join(name);
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    for name in [".mcp.json", ".claude", ".bashrc"] {
+        put(name, "", 0o444);
+    }
+    assert_eq!(desk.save(), desk.base);
+    let written = desk
+        .project
+        .write_save(&desk.folder, &desk.base, "Save")
+        .unwrap();
+    assert!(written.left_out.other.is_empty(), "{:?}", written.left_out);
+    // Such a folder is no reason to keep it.
+    desk.project.discard(&desk.folder, &desk.base).unwrap();
+    desk.project.copy(&desk.base, &desk.folder).unwrap();
+
+    // The worker may have removed this one, or emptied it.
+    fs::remove_file(desk.folder.join(".profile")).unwrap();
+    put(".profile", "", 0o444);
+    // Perhaps a name of a later version, perhaps a file of the worker's own.
+    put("of-a-later-version", "", 0o444);
+    // It was there and is no such name, so the worker emptied it.
+    put("a.txt", "", 0o444);
+    // What only looks a little like it is a file like any other.
+    put("empty", "", 0o444);
+    put(".editorconfig", "", 0o644);
+    put("locked", "text", 0o444);
+    put("sub/__init__.py", "", 0o444);
+    let written = desk
+        .project
+        .write_save(&desk.folder, &desk.base, "Save")
+        .unwrap();
+    let mut named = written.left_out.other;
+    named.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        named,
+        [
+            (".profile".into(), Reason::HoldsAPlace),
+            ("of-a-later-version".into(), Reason::HoldsAPlace)
+        ]
+    );
+    let expected = [
+        "100644 .editorconfig",
+        "100644 .gitignore",
+        "100644 .profile",
+        "100644 a.txt",
+        "100644 empty",
+        "100644 locked",
+        "100644 sub/__init__.py",
+    ];
+    assert_eq!(desk.files(&written.commit), expected);
+    assert_eq!(desk.text(&written.commit, ".profile"), "PATH=x\n");
+    assert_eq!(desk.text(&written.commit, "a.txt"), "");
+}
+
+/// On Linux a worker can make `.CLAUDE`. On the owner's Mac it would be `.claude`, which steers
+/// their own Claude Code.
+#[test]
+fn a_save_takes_no_settings_of_claude_code_in_another_spelling() {
+    let desk = Desk::with(|owner| {
+        fs::write(owner.join(".Mcp.json"), "the owner's").unwrap();
+    });
+    // What the project held before is no news.
+    assert_eq!(desk.save(), desk.base);
+    desk.write(".Mcp.json", "the worker's");
+    desk.write(".CLAUDE/settings.json", "{}");
+    desk.write("docs/.CLAUDE/settings.json", "{}");
+    let written = desk
+        .project
+        .write_save(&desk.folder, &desk.base, "Save")
+        .unwrap();
+    let mut named = written.left_out.other;
+    named.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        named,
+        [
+            (".CLAUDE/settings.json".into(), Reason::Steers),
+            (".Mcp.json".into(), Reason::Steers)
+        ]
+    );
+    let expected = [
+        "100644 .Mcp.json",
+        "100644 .gitignore",
+        "100644 a.txt",
+        "100644 docs/.CLAUDE/settings.json",
+    ];
+    assert_eq!(desk.files(&written.commit), expected);
+    assert_eq!(desk.text(&written.commit, ".Mcp.json"), "the owner's");
 }
 
 #[test]
@@ -1659,23 +1760,25 @@ fn what_a_crash_left_in_the_copy_goes_at_the_next_start() {
 }
 
 #[test]
-fn what_a_place_would_run_is_seen_in_the_work_and_before_it() {
+fn work_is_there_also_after_a_squash() {
     let desk = Desk::new();
-    let runs = |any, changed: &[&str]| Runs {
-        any,
-        changed: changed.iter().map(ToString::to_string).collect(),
+    let project = &desk.project;
+    desk.write("b.txt", "mine\n");
+    let work = desk.save();
+    let there = |files: &[(&str, &str)]| {
+        for (name, text) in files {
+            fs::write(desk.owner.join(name), text).unwrap();
+        }
+        git(&desk.owner, &["add", "-A"]);
+        git(&desk.owner, &["commit", "-qm", "On GitHub"]);
+        project.fetch_base(&desk.owner, "main").unwrap()
     };
-    desk.write(".github/workflows.md", "No program");
-    let plain = desk.save();
-    let (base, project) = (&desk.base, &desk.project);
-    assert_eq!(project.runs(base, base, &plain).unwrap(), runs(false, &[]));
-    desk.write(".github/workflows/test.yml", "on: push");
-    let with = desk.save();
-    let changed = runs(true, &[".github/workflows/test.yml"]);
-    assert_eq!(project.runs(base, &plain, &with).unwrap(), changed);
-    // One that was there before runs too, also if only the place has it.
-    assert_eq!(project.runs(base, &with, &with).unwrap(), runs(true, &[]));
-    assert_eq!(project.runs(&with, base, &plain).unwrap(), runs(true, &[]));
+    let other = there(&[("c.txt", "theirs\n")]);
+    assert!(!project.has_the_work(&other, &work).unwrap());
+    let half = there(&[("b.txt", "other\n")]);
+    assert!(!project.has_the_work(&half, &work).unwrap());
+    let squashed = there(&[("b.txt", "mine\n")]);
+    assert!(project.has_the_work(&squashed, &work).unwrap());
 }
 
 #[test]
@@ -1686,6 +1789,9 @@ fn an_author_is_only_who_the_owner_says() {
     fs::create_dir(&home).unwrap();
     let env = [("HOME".to_owned(), home.display().to_string())];
     assert!(refused(author(&own, &env)).contains("Set user.name"));
+    fs::write(home.join(".gitconfig"), "[user\n").unwrap();
+    let broken = refused(author(&own, &env));
+    assert!(broken.contains("bad config"), "{broken}");
     let work = home.join("work");
     fs::write(&work, "[user]\nemail = kim@work.example\n").unwrap();
     let real = own.canonicalize().unwrap();

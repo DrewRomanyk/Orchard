@@ -38,7 +38,6 @@
     "public": false,
     "repository": "tide/timer",
     "resultId": "r1",
-    "startsPrograms": true,
     "text": "Alarms ring.",
     "title": "Alarms, fixes #12",
     "titleProblem": "The title says \"fixes #12\"."
@@ -82,7 +81,6 @@
     "public": false,
     "repository": "tide/timer",
     "resultId": "r1",
-    "startsPrograms": true,
     "text": "Alarms ring.",
     "title": "Alarms, fixes #12"
   }

@@ -139,6 +139,7 @@
       {
         "baseCommit": "c0",
         "baseMoved": false,
+        "baseProblem": "Each has commits that the other has not.",
         "blockedBy": "Its design is not approved.",
         "branch": "orchard/task-build",
         "checks": [
@@ -212,6 +213,7 @@
         "history": [
           {
             "accountId": "codex",
+            "closing": true,
             "detail": "Usage limit reached until 23:08",
             "endedAt": "2026-12-21T22:20:00Z",
             "ending": "stopped",

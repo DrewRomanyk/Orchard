@@ -93,7 +93,8 @@ impl Story {
         self.host.as_ref().unwrap()
     }
 
-    /// The Host is dead. Nothing of it may outlive the next start, which begins nothing itself.
+    /// The Host is dead. Nothing of it may outlive the next start, which begins no worker
+    /// itself. A question that waited may start its Lead.
     fn restart(&mut self) {
         self.host.take().unwrap().died();
         let before = self.place.processes(&[]);
@@ -103,9 +104,7 @@ impl Story {
         let ids: Vec<_> = before.iter().map(|line| pid(line)).collect();
         // The last Host's checks may need a moment. Its agents are gone before anyone can ask.
         let now = self.place.processes(&[]);
-        // Not the Host, which has `--stand-in`. On Linux a program that it is about to start has the
-        // same command line for a moment.
-        let agent = |line: &String| line.contains(" stand-in ");
+        let agent = |line: &String| line.contains(" stand-in ") && ids.contains(&pid(line));
         let left: Vec<_> = now.into_iter().filter(agent).collect();
         assert_eq!(left, Vec::<String>::new(), "an agent outlived its Host");
         let deadline = Instant::now() + LONG;
@@ -225,7 +224,6 @@ impl Story {
 
     fn go_on(&mut self) {
         let deadline = Instant::now() + LONG;
-        let mut idle_lead = None;
         loop {
             self.maybe_kill();
             let task = self.task();
@@ -267,19 +265,14 @@ impl Story {
                     self.tap(&path, json!({ "generation": generation }));
                 }
                 "asks" => {
+                    // The Lead starts for it, or Orchard gives it to the owner. Nobody helps with
+                    // that, also not after a Host that died in between.
                     let question = open_question(&task).clone();
-                    let lead = self.get("/api/projects")[0]["lead"].clone();
-                    let with_owner = question["with"] == "owner";
-                    if with_owner || lead["status"] == "working" {
-                        idle_lead = None;
-                    } else {
-                        idle_lead.get_or_insert_with(Instant::now);
-                    }
-                    // A Lead that died does not start again by itself, so the owner answers.
-                    let waited = idle_lead.is_some_and(|since| since.elapsed().as_secs() >= 1);
-                    if with_owner || waited {
+                    if question["with"] == "owner" {
                         let (path, body) = answer(&task, &question);
                         self.answer(&path, body);
+                    } else {
+                        sleep(SOON);
                     }
                 }
                 "result" if checked && !settling => {
@@ -547,6 +540,7 @@ dies_once! {
     owner_stops: Decision true "stop recorded",
     stopped_run_is_gone: Decision true "run stopped",
     stopped_edits_kept: Decision true "aside kept",
+    lead_not_woken: Routine false "asked",
     lead_started: Routine false "lead started",
     lead_copied: Routine false "copied:2",
     lead_runs: Routine false "agent runs:2",

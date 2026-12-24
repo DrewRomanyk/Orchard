@@ -73,12 +73,6 @@ impl Upstream {
         let address = repositories.join(place).to_string_lossy().into_owned();
         Self { address, ..self }
     }
-
-    /// Another host, repository or branch is another reference, so none is taken for another.
-    fn reference(&self) -> String {
-        let hex: String = self.name.bytes().map(|b| format!("{b:02x}")).collect();
-        format!("refs/orchard/upstream/{hex}")
-    }
 }
 
 impl Project {
@@ -90,7 +84,7 @@ impl Project {
         if !valid.status.success() {
             return refused("That is not a branch name");
         }
-        let to = from.reference();
+        let to = self.reference_of(from)?;
         let fetched = self
             .toward(from, sign_in)
             .args(FETCH)
@@ -124,9 +118,17 @@ impl Project {
         }
     }
 
+    /// Another host, repository or branch is another reference. A name can be longer than a file's
+    /// may be, so git makes an ID of it.
+    fn reference_of(&self, upstream: &Upstream) -> Result<String> {
+        let id = self.git().args(["hash-object", "--stdin"]);
+        let id = id.word(upstream.name.as_bytes())?;
+        Ok(format!("refs/orchard/upstream/{id}"))
+    }
+
     /// Its newest commit when it was last read, also by an earlier Host.
     pub fn known_upstream(&self, from: &Upstream) -> Result<Option<Commit>> {
-        self.at(&from.reference())
+        self.at(&self.reference_of(from)?)
     }
 
     /// Both are in this copy. Of the same commit it is the first.
@@ -142,11 +144,17 @@ impl Project {
 impl SignIn {
     fn give(&self, git: Git) -> Git {
         // Git hands this to a shell.
-        let program = self.program.to_string_lossy().replace('\'', r"'\''");
-        let helper = format!("!'{program}' auth git-credential");
-        let env = self.env.iter();
+        let quoted = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
+        let program = quoted(&self.program.to_string_lossy());
+        let home = self.env.iter().find(|(name, _)| name == "HOME");
+        // Only the program gets the owner's home. Git would send what `.netrc` there has for every
+        // host to any host.
+        let home = home.map(|(_, home)| format!("HOME={} ", quoted(home)));
+        let helper = format!("!{}{program} auth git-credential", home.unwrap_or_default());
+        let env = self.env.iter().filter(|(name, _)| name != "HOME");
         env.fold(
-            git.set("credential.helper", &helper),
+            git.set("credential.helper", &helper)
+                .env("HOME", "/dev/null"),
             |git, (name, value)| git.env(name, value),
         )
     }
@@ -155,6 +163,7 @@ impl SignIn {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{fs, process::Command};
 
     #[test]
     fn an_address_is_only_what_the_owner_reads() {
@@ -191,12 +200,102 @@ mod tests {
         let command = sign_in.give(copy.git()).command();
         let env: Vec<_> = command.get_envs().filter_map(|(_, value)| value).collect();
         let helper = format!(
-            r"!'{}/it'\''s gh' auth git-credential",
+            r"!HOME='/home/kim' '{}/it'\''s gh' auth git-credential",
             dir.path().display()
         );
         assert!(env.iter().any(|value| *value == helper.as_str()), "{env:?}");
-        assert!(env.iter().any(|value| *value == "/home/kim"));
+        assert!(!env.iter().any(|value| *value == "/home/kim"), "{env:?}");
         let settings = std::fs::read_to_string(dir.path().join("copy/config")).unwrap();
         assert!(!settings.contains("credential"), "{settings}");
+    }
+
+    /// A server that asks for a sign-in and then sends whoever has one to another address.
+    const SENDS_ON: &str = r#"
+        const fs = require("fs");
+        const own = "/tide/timer.git";
+        const certificate = { key: fs.readFileSync("key"), cert: fs.readFileSync("cert") };
+        require("https").createServer(certificate, (asked, answer) => {
+            const given = (asked.headers.authorization ?? "").replace("Basic ", "");
+            const at = asked.url.split("?")[0];
+            fs.appendFileSync("log", `${at} ${Buffer.from(given, "base64")}\n`);
+            if (!at.startsWith(own)) answer.writeHead(200);
+            else if (!given) answer.writeHead(401, { "www-authenticate": "Basic realm=x" });
+            else answer.writeHead(301, { location: "/elsewhere.git" + asked.url.slice(own.length) });
+            answer.end();
+        }).listen(0, "127.0.0.1", function () { console.log(this.address().port); });
+    "#;
+
+    #[test]
+    fn a_host_sends_nobody_on_and_gets_only_its_own_sign_in() {
+        use std::{io::BufRead, os::unix::fs::PermissionsExt, process::Stdio};
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        let made = Command::new("openssl")
+            .args([
+                "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
+            ])
+            .args(["-subj", "/CN=localhost", "-keyout", "key", "-out", "cert"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        let mut server = Command::new("node")
+            .args(["-e", SENDS_ON])
+            .current_dir(dir.path())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut port = String::new();
+        let said = server.stdout.take().unwrap();
+        std::io::BufReader::new(said).read_line(&mut port).unwrap();
+
+        let gh =
+            "#!/bin/sh\n[ \"$HOME\" = \"${0%/gh}\" ] && printf 'username=kim\\npassword=x\\n'\n";
+        fs::write(at("gh"), gh).unwrap();
+        fs::set_permissions(at("gh"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(at(".netrc"), "default login everyone password y\n").unwrap();
+        let env = [
+            ("HOME", dir.path().to_str().unwrap()),
+            ("GIT_SSL_NO_VERIFY", "1"),
+        ];
+        let sign_in = SignIn {
+            program: at("gh"),
+            env: env.map(|(name, value)| (name.into(), value.into())).into(),
+        };
+        let from = Upstream {
+            address: format!("https://127.0.0.1:{}/tide/timer.git", port.trim()),
+            ..Upstream::at("github.com", "tide/timer", "next").unwrap()
+        };
+        let copy = Project::open(&at("copy")).unwrap();
+        let read = copy.read_upstream(&from, Some(&sign_in));
+        server.kill().unwrap();
+        server.wait().unwrap();
+        assert!(read.is_err());
+        let log = fs::read_to_string(at("log")).unwrap();
+        let own = "/tide/timer.git/info/refs";
+        assert_eq!(log, format!("{own} \n{own} kim:x\n"));
+    }
+
+    #[test]
+    fn a_long_name_is_read_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let copy = Project::open(&dir.path().join("copy")).unwrap();
+        let there = dir.path().join("github.com/tide/timer.git");
+        fs::create_dir_all(&there).unwrap();
+        Git::at(&there)
+            .args(["init", "--quiet", "--bare"])
+            .run(b"")
+            .unwrap();
+        let other = Project { dir: there };
+        let commit = other.empty_base().unwrap();
+        let branch = "long/".repeat(20) + &"x".repeat(200);
+        let update = other
+            .git()
+            .args(["update-ref", &format!("refs/heads/{branch}")]);
+        update.arg(commit.as_str()).run(b"").unwrap();
+        let from = Upstream::at("github.com", "tide/timer", &branch).unwrap();
+        let from = from.stand_in(dir.path());
+        assert_eq!(copy.read_upstream(&from, None).unwrap(), commit);
+        assert_eq!(copy.known_upstream(&from).unwrap(), Some(commit));
     }
 }

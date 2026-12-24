@@ -35,6 +35,17 @@ fn at(phase: &Value, rest: &str) -> String {
     format!("/api/phases/{}/{rest}", text(&phase["id"]))
 }
 
+/// The test calls the tools itself, so it can be faster than the Host, which still writes down the
+/// process of the worker. That changes the task too.
+fn until_noted(place: &Place) {
+    let not_noted = "SELECT phase FROM runs WHERE process_group IS NULL";
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !place.rows(not_noted).is_empty() {
+        assert!(Instant::now() < deadline, "the process was never noted");
+        sleep(Duration::from_millis(40));
+    }
+}
+
 /// Two options with one name differ only in what follows from them.
 #[test]
 fn a_worker_can_tell_two_options_with_the_same_name_apart() {
@@ -184,6 +195,9 @@ fn a_folder_that_was_moved_away_before_a_crash_is_still_named() {
 #[cfg(target_os = "linux")]
 #[test]
 fn what_may_be_left_of_a_run_is_named_and_left_alone() {
+    if !alone::is_alone("what_may_be_left_of_a_run_is_named_and_left_alone") {
+        return;
+    }
     let place = Place::new();
     let hide = place.path("hide.sh");
     let script = "cd /\nsetsid -f sh -c 'sleep 600 & echo $! > \"$0.child\"; echo $$ > \"$0\"; wait' \"$0.id\" >/dev/null 2>&1\n\
@@ -229,6 +243,9 @@ fn what_may_be_left_of_a_run_is_named_and_left_alone() {
     let (path, body) = resume(&view, BUILD);
     let (_, why) = orchard.refused(&path, &body);
     assert!(why.contains("not confirmed"), "{why}");
+    // Where the numbers are, and what helps.
+    assert!(why.contains("the end of its log"), "{why}");
+    assert!(why.contains("restart your computer"), "{why}");
 
     // The next Host says the same.
     orchard.signal("-KILL");
@@ -293,6 +310,50 @@ fn a_long_log_opens_at_its_end_and_goes_back_to_its_start() {
     let numbers: Vec<_> = lines.iter().map(n).collect();
     assert_eq!(numbers, (1..=last).collect::<Vec<_>>());
     assert!(page("?before=1").is_empty());
+}
+
+/// On a busy computer one write can take seconds. A result that came meanwhile was refused, and the
+/// agent, which had done its work, ended without one.
+#[test]
+fn a_result_waits_for_its_turn_to_be_written() {
+    let (place, orchard, _, task) = a_task("hang\n");
+    let view = orchard.start_phase(&task, BUILD);
+    until_noted(&place);
+    let (begun, is_begun) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| place.write_for(Duration::from_secs(8), &begun));
+        is_begun.recv().unwrap();
+        let finish = json!({"summary": "Done", "gaps": []});
+        let result = call(&place, phase(&view, BUILD), "finish_phase", &finish);
+        assert!(result.is_ok(), "{result:?}");
+    });
+    orchard.until_status(&task, BUILD, "result");
+    assert_eq!(place.rows("SELECT summary FROM results"), ["Done"]);
+}
+
+/// Whoever waits hears it while Orchard still answers. How the run ended is recorded once the
+/// database is free, and nothing is left for the next start.
+#[test]
+fn a_call_that_waits_when_orchard_stops_is_answered() {
+    let (place, orchard, _, task) = a_task("hang\n");
+    let view = orchard.start_phase(&task, BUILD);
+    until_noted(&place);
+    let (begun, is_begun) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| place.write_for(Duration::from_secs(8), &begun));
+        is_begun.recv().unwrap();
+        let finish = scope.spawn(|| {
+            let finish = json!({"summary": "Done", "gaps": []});
+            call(&place, phase(&view, BUILD), "finish_phase", &finish)
+        });
+        sleep(Duration::from_secs(1));
+        assert!(orchard.stop().success());
+        let refused = finish.join().unwrap().unwrap_err();
+        assert!(refused.contains("too busy"), "{refused}");
+    });
+    assert_eq!(place.rows("SELECT summary FROM results"), [""; 0]);
+    let ended = "SELECT ending || stopped FROM runs JOIN workers USING(space,phase,generation)";
+    assert_eq!(place.rows(ended), ["stopped1"]);
 }
 
 #[test]
@@ -912,12 +973,8 @@ hang
     orchard.resume(task, BUILD);
     orchard.until_status(task, BUILD, "result");
     let view = orchard.until_checked(task, BUILD);
-    let passed = format!("Reads well: pass, on commit {}", commit(&view));
-    assert_eq!(
-        checks(&view),
-        [&*passed],
-        "the failure is about files that nobody works on"
-    );
+    // The failure is about files that nobody works on, and a pass gives nobody anything to do.
+    assert_eq!(checks(&view), [""; 0]);
 
     let (path, mut body) = decide(&view, BUILD, "send_back");
     body["note"] = "Check the file.".into();
@@ -930,6 +987,7 @@ hang
         .filter(|m| m["kind"] == "check")
         .map(|m| text(&m["text"]))
         .collect();
+    let passed = format!("Reads well: pass, on commit {}", commit(&view));
     // Some containers cannot keep one promise, and every result says so.
     let sandbox = Sandbox::try_out(&place.data().join("private")).unwrap();
     let notice = sandbox.notice.map(|notice| format!("\n\n{notice}"));
@@ -1087,20 +1145,18 @@ fn a_brief_can_be_read_again_and_changes_nothing() {
     let waiting = tool(&view, name, "take_messages", json!({}));
     assert!(!waiting["messages"].as_array().unwrap().is_empty());
 
-    // The test calls the tools itself, so it can be faster than the Host, which still notes the
-    // process of the worker. That changes the task too.
-    let not_noted = "SELECT phase FROM runs WHERE process_group IS NULL";
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !place.rows(not_noted).is_empty() {
-        assert!(Instant::now() < deadline, "the process was never noted");
-        sleep(Duration::from_millis(40));
-    }
-
-    let (seen, kept) = (orchard.task(task), everything(&place));
+    until_noted(&place);
+    // A last line of the log can still come in and change when something last happened.
+    let shown = || {
+        let mut shown = orchard.task(task);
+        shown.as_object_mut().unwrap().remove("updatedAt").unwrap();
+        shown
+    };
+    let (seen, kept) = (shown(), everything(&place));
     let mut second = tool(&view, name, "get_brief", json!({}));
     assert_eq!(second, tool(&view, name, "get_brief", json!({})));
     assert_eq!(everything(&place), kept);
-    assert_eq!(orchard.task(task), seen);
+    assert_eq!(shown(), seen);
     // Only the save is new, and what waited still waits.
     assert_eq!(second["lastSave"]["note"], "Half");
     second.as_object_mut().unwrap().remove("lastSave");
@@ -1432,7 +1488,12 @@ fn tap_a_plugin(taps: &mut Taps, place: &Place) {
     let confirm = json!({ "theirs": offered["theirs"], "shown": offered["shown"] });
     let path = "/api/plugins/fake/accounts";
     let confirmed = taps.tap("POST /api/plugins/:id/accounts", path, &confirm);
-    assert!(confirmed["accounts"][0]["account"].is_string());
+    let account = text(&confirmed["accounts"][0]["account"]);
+    let path = format!("/api/accounts/{account}/risk");
+    let accepted = orchard.tap(&path, &json!({ "accept": true, "number": 0 }));
+    let back = json!({ "accept": false, "number": accepted["risk"]["number"] });
+    let without = taps.tap("POST /api/accounts/:id/risk", &path, &back);
+    assert!(without["risk"].is_null(), "the fake proves its end");
 }
 
 /// The taps for what tasks wait for and for how work ends. `task` is still open.
@@ -1637,6 +1698,12 @@ finish
     });
     let path = format!("{question}/ask-lead");
     taps.tap("POST /api/requests/:id/ask-lead", &path, &ask);
+    let path = format!("{project}/lead/messages");
+    let write = json!({
+        "text": "What is left?", "accountId": STAND_IN, "generation": 1, "working": true,
+        "newest": 0, "reviewed": false,
+    });
+    taps.tap("POST /api/projects/:id/lead/messages", &path, &write);
     let path = format!("{question}/take");
     let take = json!({ "version": 2 });
     let task = taps.tap("POST /api/requests/:id/take", &path, &take);
@@ -1798,6 +1865,117 @@ finish
     assert_eq!(told["questions"][0]["ask"], "Where do the cases go?");
     assert_eq!(told["news"], news);
     assert!(told.get("newsLeftOut").is_none(), "{told:#}");
+}
+
+/// One tap writes to the Lead and starts it. The next run knows what was said before, and so does the
+/// page after a restart.
+#[test]
+fn the_owner_writes_to_the_lead_and_reads_its_answers() {
+    let place = Place::new();
+    place.script(
+        "lead",
+        r#"
+call take_messages {}
+call reply_to_owner {"answers": 1, "text": "Two tasks are left."}
+call finish {"note": "Told the owner."}
+finish
+
+== run 2
+hang
+"#,
+    );
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.add_lead(&project);
+    let path = format!("/api/projects/{project}/lead/messages");
+    let write = |text: &str, generation: i64, newest: i64| {
+        json!({
+            "text": text, "accountId": STAND_IN, "generation": generation, "working": false,
+            "newest": newest, "reviewed": false,
+        })
+    };
+    assert_eq!(orchard.get(&path), json!([]));
+    for (text, why) in [(" ".into(), "empty"), ("a".repeat(4001), "At most 4000")] {
+        let (status, said) = orchard.refused(&path, &write(&text, 0, 0));
+        assert!(status == 400 && said.contains(why), "{said}");
+    }
+    let wrote = orchard.tap(&path, &write("What is left?", 0, 0));
+    // A quick program can have read it already.
+    let state = text(&wrote[0]["state"]);
+    assert!(["waits", "with_lead"].contains(&state), "{state}");
+    let began = Instant::now();
+    let lead = loop {
+        let lead = orchard.get("/api/projects")[0]["lead"].clone();
+        if lead["run"]["endedAt"].is_string() {
+            break lead;
+        }
+        assert!(began.elapsed().as_secs() < 20, "{lead:#}");
+        sleep(Duration::from_millis(40));
+    };
+    assert_eq!(lead["status"], "idle");
+    let talk = orchard.get(&path);
+    let line = |n: usize| (&talk[n]["from"], &talk[n]["text"], &talk[n]["state"]);
+    let asked = (&json!("owner"), &json!("What is left?"), &json!("answered"));
+    let said = (&json!("lead"), &json!("Two tasks are left."), &Value::Null);
+    assert_eq!((line(0), line(1)), (asked, said));
+
+    drop(orchard);
+    let orchard = Orchard::start(&place);
+    assert_eq!(orchard.get(&path), talk);
+    orchard.tap(&path, &write("Which?", 1, 2));
+    let phase = place
+        .rows("SELECT id FROM phases WHERE task IS NULL")
+        .remove(0);
+    let lead = json!({ "id": phase, "run": { "generation": 2 } });
+    let told = call(&place, &lead, "take_messages", &json!({})).unwrap();
+    let texts: Vec<_> = (told["conversation"].as_array().unwrap().iter())
+        .map(|one| text(&one["text"]))
+        .collect();
+    assert_eq!(texts, ["What is left?", "Two tasks are left.", "Which?"]);
+    assert_eq!(orchard.get(&path)[2]["state"], "with_lead");
+    let silent = call(&place, &lead, "finish", &json!({ "note": "n" })).unwrap_err();
+    assert!(silent.contains("reply_to_owner"), "{silent}");
+}
+
+/// Whatever left the message, a Host that starts tells the owner, and one tap gets the answer.
+#[test]
+fn the_owner_learns_that_a_message_waits_for_their_tap() {
+    let place = Place::new();
+    place.script(
+        "lead",
+        "call take_messages {}\ncall reply_to_owner {\"answers\": 1, \"text\": \"Two.\"}\n\
+         call finish {\"note\": \"Told the owner.\"}\nfinish\n",
+    );
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.add_lead(&project);
+    assert_eq!(orchard.get("/api/inbox")["leads"], json!([]));
+    orchard.stop();
+    place.sql(
+        "INSERT INTO lead_messages(space,project,speaker,written_by,says,phase)
+        SELECT p.space, p.project, 'owner', 'owner', 'What is left?', p.id
+        FROM phases p WHERE p.task IS NULL",
+    );
+
+    let orchard = Orchard::start(&place);
+    sleep(Duration::from_secs(1));
+    let lead = orchard.get("/api/projects")[0]["lead"].clone();
+    assert_eq!(lead["run"], Value::Null, "only a tap starts it");
+    assert_eq!(orchard.get("/api/inbox")["leads"], json!([project]));
+    let path = format!("/api/projects/{project}/lead/messages");
+    let newest = orchard.get(&path)[0]["n"].clone();
+    let start = json!({
+        "accountId": STAND_IN, "generation": 0, "working": false, "newest": newest,
+        "reviewed": false,
+    });
+    orchard.tap(&path, &start);
+    let began = Instant::now();
+    while orchard.get("/api/projects")[0]["lead"]["run"]["endedAt"].is_null() {
+        assert!(began.elapsed().as_secs() < 20);
+        sleep(Duration::from_millis(40));
+    }
+    assert_eq!(orchard.get(&path)[1]["text"], "Two.");
+    assert_eq!(orchard.get("/api/inbox")["leads"], json!([]));
 }
 
 /// Orchard's reason for giving a question to the owner is not something the Lead said. The owner can

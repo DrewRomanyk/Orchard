@@ -16,6 +16,9 @@ pub const LONGEST_TITLE: usize = 200;
 /// The same for a design. An older one that is longer can still be corrected, but not grow.
 pub const LONGEST_DESIGN: usize = 100_000;
 
+/// The same for a message to the Lead.
+pub const LONGEST_MESSAGE: usize = 4_000;
+
 /// What the Host sends. Absent values are left out, because the contract has no `null`.
 macro_rules! sent {
     ($($(#[$note:meta])* struct $name:ident {
@@ -123,6 +126,9 @@ words! {
     enum HelpState { Open, Answered, Closed, }
     enum With { Lead, Owner, }
     enum AnswerKind { Decision, Interpretation, }
+    /// `waits` is for the Lead's next look or its next run, so a Lead at work did not read it yet.
+    /// `with_lead` means that the run that goes on has read it.
+    enum TalkState { Waits, WithLead, Answered, }
     enum Section { NeedsYou, Working, Waiting, Settled, }
     enum InboxKind {
         Question, Result, Stopped, Continue, ApproveDesign, Start, Working, Waiting, LeadAnswered,
@@ -136,7 +142,8 @@ words! {
     enum Starts { Ask, Balanced, }
     enum LogKind { Said, Ran, Edited, Orchard, Problem, }
     /// `outdated` means that what was on screen is no longer current.
-    enum Problem { SignedOut, Forbidden, NotFound, Invalid, Outdated, Blocked, Failed, }
+    /// `busy` means that the same can work in a moment.
+    enum Problem { SignedOut, Forbidden, NotFound, Invalid, Outdated, Blocked, Busy, Failed, }
     enum Verdict { Accept, SendBack, }
 }
 
@@ -204,7 +211,8 @@ sent! {
         /// When it was last read. Absent if it was not since Orchard started.
         read_at: String,
         /// Why it cannot be used now, in plain words. While it cannot be read, what was read last
-        /// counts.
+        /// counts. Without `problem_since` it was read, but does not fit to `base`, and nothing new
+        /// starts.
         problem: String,
         /// Since when it cannot be read. Absent if it can.
         problem_since: String,
@@ -423,6 +431,21 @@ sent! {
         tasks: Vec<Id>,
     }
 
+    /// What the owner and the project's Lead wrote to each other. A Lead's message is a word and
+    /// decides nothing.
+    struct LeadMessage {
+        n: i64,
+        from: With,
+        /// The owner's name, or the ID of the account that the Lead ran on.
+        by: String,
+        at: String,
+        text: String,
+        ;
+        /// Only for the owner's. It starts nothing by itself. If the Lead is not at work, what
+        /// `waits` needs a tap.
+        state: TalkState,
+    }
+
     struct Design {
         id: Id,
         title: String,
@@ -480,7 +503,8 @@ sent! {
         /// The accepted results of earlier phases that its next worker is told about, as its
         /// workflow says.
         earlier: Vec<Id>,
-        /// Messages the next or current worker has not handled yet.
+        /// Messages the next or current worker has not handled yet. A check that passed is left out,
+        /// because nobody has to do anything about it. The worker still hears of it.
         waiting: Vec<Message>,
         ;
         blocked_by: String,
@@ -488,6 +512,8 @@ sent! {
         branch: String,
         /// The exact commit the work started from or would start from.
         base_commit: String,
+        /// Why nobody knows what it would start from, and what to do.
+        base_problem: String,
         run: Run,
         save: Save,
         result: PhaseResult,
@@ -521,6 +547,9 @@ sent! {
         set_aside: SetAside,
         /// A folder on this computer with everything it left, because no save could take all of it.
         kept: String,
+        /// True while something of an ended one may still run. Its log can still grow until then, so
+        /// nobody has read all of it yet.
+        closing: bool,
     }
 
     struct SetAside { #[serde(rename = "ref")] reference: String, files: i64, }
@@ -670,6 +699,11 @@ sent! {
         /// How many initiatives ask whether they are complete. They need the owner like the items
         /// under `needs_you`, but belong to no task. `GET /api/initiatives` has them as `asks`.
         initiatives: i64,
+        /// The same for plugins, which `GET /api/plugins` has with `holds_agent`.
+        plugins: i64,
+        /// The projects in which a message to the Lead waits for a tap of the owner, because
+        /// nothing starts it by itself. `POST /api/projects/:id/lead/messages` without a text does.
+        leads: Vec<Id>,
     }
 
     struct Account {
@@ -696,12 +730,27 @@ sent! {
         kept: KeptAnswer,
         /// Present if only its usage limit is in the way, so the owner may try anyway.
         limit: UsageLimit,
+        /// The plugin that starts its agents. `reach` is then to be read before each start, and not
+        /// as a small note. Nothing starts by itself.
+        plugin: Id,
+        /// Present if a run on it can end without a proof that all of it has ended.
+        risk: Risk,
         /// True if asking the tool again cannot help before Orchard was started again. `why` says
         /// what to do.
         needs_restart: bool,
         /// Present if the tool never says who is signed in. The owner has to read it before they
         /// approve that something starts by itself on it.
         runs_as: String,
+    }
+
+    /// Without a yes to this, a run like that keeps its place and nothing else starts in its task.
+    struct Risk {
+        says: String,
+        /// Of the newest change, or 0. `AcceptRisk` sends it back.
+        number: i64,
+        ;
+        /// Since when the owner accepts it for this account. They can take it back.
+        accepted_at: String,
     }
 
     /// What came of asking a tool now.
@@ -775,7 +824,18 @@ sent! {
     struct Plugins {
         /// These come first, because something is to be done about them.
         refused: Vec<Refused>,
+        /// The same for these. They are not attached, and an agent that only they can end may still
+        /// be working. Starting Orchard with `--runner` and the folder brings one back.
+        missing: Vec<MissingPlugin>,
         attached: Vec<Plugin>,
+    }
+
+    /// A plugin that the owner attached before.
+    struct MissingPlugin {
+        id: Id,
+        name: String,
+        /// Where it was then.
+        folder: String,
     }
 
     /// A program that starts agents, which the owner attached when they started Orchard. It runs only
@@ -811,6 +871,8 @@ sent! {
         sign_in: String,
         /// Why nobody knows its accounts now.
         why: String,
+        /// Why it cannot run now, also if the owner agrees to it. They have to repair that first.
+        blocked: String,
     }
 
     /// An account that a plugin offers now. Nothing uses it before the owner confirms it, and then
@@ -819,7 +881,7 @@ sent! {
         /// The plugin's own ID. It stands for who is signed in, who pays and where data goes.
         theirs: Id,
         name: String,
-        /// What the plugin works through, with its version.
+        /// What the plugin works through. The version of that is unknown, `Plugin` has its own.
         product: String,
         pays: String,
         /// Show this where the owner confirms and again at the first start, and not as a small note.
@@ -935,18 +997,19 @@ sent! {
         branch: String,
         /// The one commit starts from this one and has exactly the accepted files.
         parent: String,
-        /// Name and address, as the owner's own git says. They are on the commit.
+        /// Name and address, as the owner's own git says. The commit names them as its author and
+        /// as its committer.
         author: String,
         /// The last line of the commit. The rest is the title.
         credit: String,
         changes: Changes,
-        /// Sending can start programs there with the repository's secrets, before anybody merges.
-        starts_programs: bool,
-        /// The files of these programs that the task changes.
+        /// The changed files that GitHub itself can run. Sending may also start programs that the
+        /// task does not change, with the repository's secrets and before anybody merges.
         programs: Vec<String>,
         /// Checks that had not passed when it was accepted.
         not_passed: Vec<NotPassed>,
-        /// What the owner can change before it is sent.
+        /// What the owner can change before it is sent. In the text Orchard broke words apart that
+        /// would do something on GitHub.
         title: String,
         text: String,
         ;
@@ -1398,6 +1461,22 @@ received! {
         reviewed: bool,
     }
 
+    /// Starts the Lead with the same tap, unless it is at work. Then the message waits for it.
+    struct WriteToLead {
+        request_id: RequestId,
+        /// Left out, the tap only starts the Lead for the messages that have no answer.
+        text: Option<String>,
+        /// The Lead's account, which this may start.
+        account_id: Id,
+        /// The Lead's newest generation on screen, or 0, and whether it was at work.
+        generation: i64,
+        working: bool,
+        /// The last message on screen, or 0.
+        newest: i64,
+        /// The owner looked at what the Lead's last run did.
+        reviewed: bool,
+    }
+
     struct AgreeToPlugin {
         request_id: RequestId,
         /// From the plugin on screen, so it gets nothing that the owner did not see.
@@ -1409,6 +1488,14 @@ received! {
         theirs: Id,
         /// From the account on screen, so nothing else is confirmed.
         shown: String,
+    }
+
+    struct AcceptRisk {
+        request_id: RequestId,
+        /// False takes it back. It still counts for the runs that are there now.
+        accept: bool,
+        /// `Risk.number` on screen, so an old screen changes nothing.
+        number: i64,
     }
 
     struct SetBudget {

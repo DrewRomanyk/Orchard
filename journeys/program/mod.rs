@@ -2,6 +2,9 @@
 //! Agents are stand-ins: real processes that follow a script.
 #![allow(dead_code)] // Each journey uses its own part of this.
 
+#[cfg(target_os = "linux")]
+#[path = "../../crates/runner/tests/common/alone.rs"]
+pub mod alone;
 #[path = "../lasting.rs"]
 mod lasting;
 
@@ -15,7 +18,10 @@ use std::{
     os::unix::{fs::PermissionsExt, process::ExitStatusExt},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -237,6 +243,20 @@ impl Place {
         self.in_database(async |database| {
             let done = sqlx::query(change).execute(database).await.unwrap();
             assert!(done.rows_affected() > 0);
+        });
+    }
+
+    /// Writes for that long and lets nobody else write, as on a very busy computer. `begun` hears
+    /// when it starts.
+    pub fn write_for(&self, time: Duration, begun: &std::sync::mpsc::Sender<()>) {
+        self.in_database(async |database| {
+            sqlx::query("BEGIN IMMEDIATE")
+                .execute(&mut *database)
+                .await
+                .unwrap();
+            begun.send(()).unwrap();
+            sleep(time);
+            sqlx::query("ROLLBACK").execute(database).await.unwrap();
         });
     }
 
@@ -528,6 +548,25 @@ impl Orchard {
 
     pub fn id(&self) -> u32 {
         self.program.id()
+    }
+
+    /// Everything that an open page is told from now on, as long as somebody listens.
+    pub fn events(&self) -> mpsc::Receiver<String> {
+        let port = self.name.rsplit(':').next().unwrap();
+        let mut stream = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+        let (name, cookie) = (&self.name, &self.cookie);
+        let request = format!(
+            "GET /api/events HTTP/1.1\r\nHost: {name}\r\nSec-Fetch-Site: same-origin\r\n\
+             Cookie: {cookie}\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut lines = BufReader::new(stream).lines().map_while(Result::ok);
+        let first = lines.next().unwrap();
+        assert!(first.contains("200"), "{first}");
+        lines.find(String::is_empty).unwrap();
+        let (tell, told) = mpsc::channel();
+        std::thread::spawn(move || lines.try_for_each(|line| tell.send(line)));
+        told
     }
 
     /// `None` if the Host died before it answered.

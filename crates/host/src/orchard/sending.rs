@@ -8,7 +8,9 @@ use orchard_core::{
     point::{Point, Stage},
 };
 use orchard_runner::{Commit, author};
-use orchard_store::{CheckState, PhaseView, ProjectView, ResultView, TaskView, UpstreamView};
+use orchard_store::{
+    CheckState, CheckView, PhaseView, ProjectView, ResultView, TaskView, UpstreamView,
+};
 
 use super::{Orchard, Reply, SPACE, runner, show};
 use crate::types::{NotPassed, Problem, PullRequest, Refusal};
@@ -20,14 +22,17 @@ fn blocked(why: impl Into<String>) -> Refusal {
     Refusal::new(Problem::Blocked, why)
 }
 
+type Phase<'a> = (&'a str, &'a PhaseView, &'a ResultView);
+
 /// A finished task, as far as Orchard alone can tell.
 struct Finished<'a> {
     /// Where its work began.
     parent: Commit,
     last: &'a ResultView,
     files: Commit,
-    /// The phases that changed files, with their results.
-    worked: Vec<(&'a str, &'a PhaseView, &'a ResultView)>,
+    /// All phases with their results, and those of them that changed files.
+    done: Vec<Phase<'a>>,
+    worked: Vec<Phase<'a>>,
 }
 
 impl<'a> Finished<'a> {
@@ -68,27 +73,27 @@ impl<'a> Finished<'a> {
             worked: worked
                 .filter(|(_, phase, result)| phase.base.as_ref() != Some(&result.commit))
                 .collect(),
+            done,
         })
     }
 
-    /// What the owner starts from. No word of an agent in it does anything on GitHub.
-    fn text(&self, checks: &[orchard_store::CheckView], credit: &str) -> String {
+    /// What the owner starts from. No word in it does anything on GitHub.
+    fn text(&self, checks: &[CheckView], credit: &str) -> String {
         let mut text = String::new();
         for (name, _, result) in &self.worked {
             if self.worked.len() > 1 {
-                let _ = writeln!(text, "## {}\n", apart(name));
+                let _ = writeln!(text, "## {name}\n");
             }
-            let _ = writeln!(text, "{}\n", apart(result.summary.trim()));
+            let _ = writeln!(text, "{}\n", result.summary.trim());
         }
-        // A later phase may have changed nothing and still know what is missing.
+        // A phase that changed no file can still know what is missing.
         let mut told = BTreeSet::new();
-        let results = self.worked.iter().map(|(_, _, result)| *result);
-        let gaps = results.chain([self.last]).flat_map(|result| &result.gaps);
+        let gaps = self.done.iter().flat_map(|(_, _, result)| &result.gaps);
         let gaps: Vec<_> = gaps.filter(|gap| told.insert(*gap)).collect();
         if !gaps.is_empty() {
             text += "**What is missing**\n\n";
             for gap in gaps {
-                let _ = writeln!(text, "- {}", apart(gap.trim()));
+                let _ = writeln!(text, "- {}", gap.trim());
             }
             text += "\n";
         }
@@ -97,11 +102,11 @@ impl<'a> Finished<'a> {
         } else {
             text += "**Checks when it was accepted**\n\n";
             for check in checks {
-                let _ = writeln!(text, "- {}: {}", apart(&check.name), said(check.state));
+                let _ = writeln!(text, "- {}: {}", check.name, said(check.state));
             }
             text += "\n";
         }
-        text + credit + ".\n"
+        apart(&(text + credit + ".\n"))
     }
 }
 
@@ -115,12 +120,23 @@ fn said(state: CheckState) -> &'static str {
     }
 }
 
+/// On one line, because it becomes the first one of the commit.
+fn one_line(title: &str) -> String {
+    let words = title.split(|c: char| c.is_whitespace() || c.is_control());
+    let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
+    words.join(" ")
+}
+
 /// Why this title cannot be sent. It becomes the message of a commit, where every word counts.
 pub(super) fn title_problem(title: &str) -> Option<String> {
+    if title.is_empty() || title != one_line(title) {
+        return Some("The title has to be one line of plain text.".into());
+    }
     let (word, does) = in_title(title)?;
     let does = match does {
         Does::Closes => "would close that issue",
         Does::Calls => "would call them",
+        Does::Names => "would name somebody as an author",
         Does::SkipsChecks | Does::Hides => "would leave out the project's checks",
     };
     Some(format!(
@@ -159,28 +175,27 @@ impl Orchard {
 
         let own = show::task_branch(&view.summary);
         let other = show::other_name(&own, &finished.last.id);
-        // A branch of this very name leaves no room for those below it.
-        let names = [own.clone(), other.clone(), "orchard".to_owned()];
+        let names = [own.clone(), other.clone()];
         let (at, asked) = (place.clone(), copy.clone());
         let taken = runner(move || {
             let names = names.each_ref().map(String::as_str);
             asked.taken(&at, Some(&sign_in), &names)
         });
         let branch = match taken.await?[..] {
-            [false, _, false] => own,
-            [_, false, _] => other,
+            [false, _] => own,
+            [_, false] => other,
             _ => {
                 return Err(blocked(format!(
-                    "{} has the branches {own} and {other} already, and Orchard did not send \
-                     them. Give one of them another name there.",
+                    "{} has branches that leave no room for {own} and for {other}, and Orchard \
+                     did not send them. Give one of them another name there.",
                     upstream.repository
                 )));
             }
         };
 
         let (from, to) = (finished.parent.clone(), finished.files.clone());
-        let (looked, there) = (copy.clone(), base.clone());
-        let runs = runner(move || looked.runs(&there, &from, &to)).await?;
+        let looked = copy.clone();
+        let programs = runner(move || looked.programs(&from, &to)).await?;
         let to = finished.files.clone();
         let changes = self.compare(
             copy,
@@ -192,7 +207,8 @@ impl Orchard {
 
         let credit = format!("Made with Orchard by {}", self.who_worked(&finished).await?);
         let checks = view.phases.last().map_or(&[][..], |phase| &phase.checks);
-        let title = view.summary.title.trim().to_owned();
+        let title = one_line(&view.summary.title);
+        self.still_the_same(&view, &project).await?;
         Ok(PullRequest {
             result_id: finished.last.id.clone(),
             host: upstream.host.clone(),
@@ -204,8 +220,7 @@ impl Orchard {
             parent: finished.parent.as_str().into(),
             author,
             changes,
-            starts_programs: runs.any,
-            programs: runs.changed,
+            programs,
             not_passed: (checks.iter())
                 .filter(|check| check.state != CheckState::Pass)
                 .map(|check| NotPassed {
@@ -244,10 +259,10 @@ impl Orchard {
             finished.files.clone(),
             base.clone(),
         );
-        let (more, same, new) = runner(move || {
+        let (more, same, there_already) = runner(move || {
             let more = copy.more_than(&there, &from)?;
-            let new = copy.more_than(&there, &to)?;
-            Ok((more, copy.same_files(&from, &to)?, new))
+            let there_already = copy.has_the_work(&there, &to)?;
+            Ok((more, copy.same_files(&from, &to)?, there_already))
         })
         .await?;
         if same {
@@ -255,7 +270,7 @@ impl Orchard {
                 "This task changed no files, so there is nothing to send.",
             ));
         }
-        if new == Some(0) {
+        if there_already {
             return Err(blocked(format!(
                 "{} at {} has this task's work already.",
                 upstream.branch, upstream.repository
@@ -273,11 +288,41 @@ impl Orchard {
             Some(1) => "1 commit that is".to_owned(),
             Some(more) => format!("{more} commits that are"),
         };
+        let help = if project.base == upstream.branch {
+            format!("Push your {} first.", project.base)
+        } else {
+            format!(
+                "Bring your {} into {} there first.",
+                project.base, upstream.branch
+            )
+        };
         Err(blocked(format!(
-            "This task started from {commits} not in {} at {}, and would be sent too. Push your \
-             {} first.",
-            upstream.branch, upstream.repository, project.base
+            "This task started from {commits} not in {} at {}, and would be sent too. {help}",
+            upstream.branch, upstream.repository
         )))
+    }
+
+    /// All of this took a while. What is shown has to be about one moment.
+    async fn still_the_same(&self, view: &TaskView, project: &ProjectView) -> Reply<()> {
+        let now = self.task_view(&view.summary.id).await?;
+        let place = self.project_view(&project.id).await?;
+        let task = |view: &TaskView| {
+            let results = view.summary.phases.iter().map(|phase| phase.result.clone());
+            let checks = view.phases.last().map(|phase| phase.checks.clone());
+            let title = view.summary.title.clone();
+            (
+                title,
+                view.summary.plan.stage,
+                results.collect::<Vec<_>>(),
+                checks,
+            )
+        };
+        let settings = |project: &ProjectView| (project.base.clone(), project.upstream.clone());
+        if task(&now) == task(view) && settings(&place) == settings(project) {
+            return Ok(());
+        }
+        let why = "This task or its project changed a moment ago. Look again.";
+        Err(Refusal::new(Problem::Outdated, why))
     }
 
     /// The tools whose work this is, in words of Orchard and not of a plugin.

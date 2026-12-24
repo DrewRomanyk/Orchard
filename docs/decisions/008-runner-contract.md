@@ -1,6 +1,6 @@
 # 008 · The contract between Orchard and what runs agents
 
-Proposed, not accepted. It fills in the sketch in [decision 006](006-who-runs-agents.md). The contract is in [contracts/runner](../../contracts/runner/README.md). The Host ends runs through it, and starts none yet. Tracked in [issue 3](https://github.com/DrewRomanyk/Orchard/issues/3). Different models reviewed it, and then its types in Rust. [The last part](#what-the-reviews-changed) says what each addition buys.
+Proposed, not accepted. It fills in the sketch in [decision 006](006-who-runs-agents.md). The contract is in [contracts/runner](../../contracts/runner/README.md). The Host starts and ends runs through it, and each start needs the owner's own tap. Tracked in [issue 3](https://github.com/DrewRomanyk/Orchard/issues/3). Different models reviewed it, and then its types in Rust. [The last part](#what-the-reviews-changed) says what each addition buys.
 
 ## What changed from the sketch
 
@@ -163,9 +163,9 @@ The owner wants T3 Code to run the agents soon. So the Lead moved a run through 
 | a | The bridge, the manifest and its loader, with the fake as the first plugin. **Done.** | |
 | b | The store has a table for runs of a plugin: identity, plugin, "`go` was recorded" and the last confirmed line. A run without a row is one of the built-in runner, so no old row changes. **Done.** | |
 | c | The Host ends, stops and repairs such a run through the contract. Nobody accepts `detached` yet, so such a run keeps its place until f. **Done.** | |
-| d | The Host loads plugins and offers their accounts, which the owner confirms. It makes each plugin's folder for good, and the owner can start its sign-in from the page. Nothing of a plugin runs before the owner [agreed to it](#what-the-owner-agrees-to). It still starts no run. **Done in the Host,** and the page comes next. | a |
-| e | The Host starts such a run and follows it, with the time limit of a built-in one. A product may wait for good for something that the agent left running, and the owner sees what it waits for. First whole run, with the fake. | c, d |
-| f | The owner accepts `detached` once, on the Accounts page | |
+| d | The Host loads plugins and offers their accounts, which the owner confirms. It makes each plugin's folder for good, and the owner can start its sign-in from the page. Nothing of a plugin runs before the owner [agreed to it](#what-the-owner-agrees-to). **Done in the Host,** and the page comes next. | a |
+| e | The Host starts such a run and follows it. Like a built-in one it has no time limit, and the owner stops it. What the product waits for stands in the log, with the place to settle it. A whole run goes through [a plugin that starts the stand-in](../../journeys/run-through-a-plugin.rs). **Done in the Host,** and the page comes next. | c, d |
+| f | The owner accepts `detached` once for an account, with its date, and can [take it back](#settled-for-now). It frees the place only after the last lines are in. **Done in the Host,** and the page comes next. | c |
 | g | [The plugin for T3 Code](../../runners/t3-code/README.md). **Written,** tried with a stand-in agent only. | a |
 
 #### What the owner agrees to
@@ -180,7 +180,17 @@ If one of these is different, nothing runs, and the page says what changed. An u
 
 This does not cover somebody with the owner's rights who changes a file between the look and the start. It also does not cover what lies outside the folder, such as a new version of Node.
 
-For an account Orchard keeps all that the plugin said about it. If something else is said later under the same ID, nothing starts with it until the owner confirms it again. If somebody else pays, its budget is gone too. The versions of the product and its tool do not count, because they change often and mean nothing here. One more optional call does not count either, but a missing one does.
+For an account Orchard keeps all that the plugin said about it. If something else is said later under the same ID, nothing starts with it until the owner confirms it again. What they accepted about the risk then ends too, and counts only for the runs that are there. If somebody else pays, its budget is gone. The versions of the product and its tool do not count, because they change often and mean nothing here. One more optional call does not count either, but a missing one does.
+
+#### When a start or a look goes wrong
+
+- **`prepare` without an answer** is asked up to three times, because twice is fine. Then the run ends, and nothing was started.
+- **`go` is asked once.** Without a clear answer Orchard looks whether the agent runs. A sign of it is that the plugin sees it work, or its first call to Orchard. After two minutes without any, the run ends and is closed through `stop`.
+- **A stop that comes after `go` was recorded** can be there before the plugin hears of `go`. The agent then still starts. Orchard waits for the answer and stops it at once.
+- **What a plugin said about an account** may be five seconds old at the tap. If somebody else is signed in or pays by then, only the plugin notices, and it has to refuse `go`. A case of the contract checks that.
+- **A plugin that cannot see the agent** ends nothing. After three looks in a row the log says so, and what the agent hands in still counts.
+- **A plugin that changed under a running agent** waits for the owner's yes. Until then nobody sees or stops that agent, and the page says so.
+- **When Orchard closes,** each run gets one `stop` of at most ten seconds. The next Host asks again until the answer is certain.
 
 #### Two ways for a while
 

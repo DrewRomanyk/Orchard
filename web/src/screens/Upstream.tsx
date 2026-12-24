@@ -44,8 +44,8 @@ function Connected({ project, at }: { project: Project; at: NonNullable<Project[
         Orchard reads the branch <code><Inert text={branch} /></code> of <code><Inert text={`${host}/${repository}`} /></code>.
         {" "}New work starts from it when it is newer than <code><Inert text={project.base} /></code> in your folder.
       </p>
-      {at.problem
-        ? <p>It cannot be read{at.problemSince && <> since <When at={at.problemSince} /></>}: <Quote text={at.problem} /> Orchard keeps trying. Until then it goes by what it read last.</p>
+      {at.problem && !at.problemSince ? <p><Inert text={at.problem} /></p>
+        : at.problem ? <p>It cannot be read since <When at={at.problemSince!} />: <Quote text={at.problem} /> Orchard keeps trying. Until then it goes by what it read last.</p>
         : <p className="text-muted-foreground">{at.readAt ? <>Last read <When at={at.readAt} />.</> : "It is being read."}</p>}
       <Act change={change} shown={shown} onAct={(was) => set({ was }, "Orchard does not read it any more")}>Stop reading it</Act>
     </>

@@ -26,14 +26,6 @@ pub struct Place {
     pub public: bool,
 }
 
-/// What sending a commit can start at its place, before anybody merges.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Runs {
-    pub any: bool,
-    /// The files of these that the work changes.
-    pub changed: Vec<String>,
-}
-
 #[derive(Deserialize)]
 struct Described {
     full_name: String,
@@ -123,12 +115,17 @@ pub fn author(git: &Path, env: &[(String, String)]) -> Result<String> {
     let line = plain(said.stdout.trim_ascii(), 500);
     // After the address come the time and its zone.
     match line.rfind('>') {
-        Some(end) if said.status.success() => Ok(line[..=end].into()),
-        _ => refused(
+        Some(end) if said.status.success() => return Ok(line[..=end].into()),
+        _ => {}
+    }
+    let why = plain(said.stderr.trim_ascii(), 300);
+    if why.contains("Please tell me who you are") {
+        return refused(
             "Your git does not say who you are, and the commit carries your name. Set user.name \
              and user.email with git config.",
-        ),
+        );
     }
+    refused(format!("Your git could not say who you are: {why}"))
 }
 
 impl Project {
@@ -156,41 +153,57 @@ impl Project {
         Ok(self.tree(one)? == self.tree(other)?)
     }
 
-    /// `base` is where the work is going to.
-    pub fn runs(&self, base: &Commit, from: &Commit, to: &Commit) -> Result<Runs> {
-        let list = |git: Git| -> Result<Vec<String>> {
-            let paths = git.run(b"")?;
-            let paths = paths.split(|b| *b == 0).filter(|path| !path.is_empty());
-            Ok(paths.map(shown).collect())
-        };
+    /// Whether `there` has all of this work already, also if a squash made another commit of it.
+    /// Then bringing both together changes nothing there.
+    pub fn has_the_work(&self, there: &Commit, work: &Commit) -> Result<bool> {
+        let both = self
+            .git()
+            .args(["merge-tree", "--write-tree", "--no-messages"])
+            .args([there.as_str(), work.as_str()])
+            .output(b"")?;
+        match both.status.code() {
+            Some(0) => {
+                let tree = String::from_utf8_lossy(&both.stdout).into_owned();
+                Ok(tree.trim() == self.tree(there)?)
+            }
+            // They do not fit together, so something of it is not there.
+            Some(1) => Ok(false),
+            _ => failed(format!("git: {}", plain(both.stderr.trim_ascii(), 300))),
+        }
+    }
+
+    /// The files of these changes that GitHub can run, also from a branch that nobody merged.
+    pub fn programs(&self, from: &Commit, to: &Commit) -> Result<Vec<String>> {
         let changed = self
             .git()
             .args(["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff"])
-            .args([from.as_str(), to.as_str(), "--", WORKFLOWS]);
-        let changed = list(changed)?;
-        let mut any = !changed.is_empty();
-        for commit in [base, to] {
-            let has = self
-                .git()
-                .args(["ls-tree", "-r", "--name-only", "-z", commit.as_str()])
-                .args(["--", WORKFLOWS]);
-            any = any || !list(has)?.is_empty();
-        }
-        Ok(Runs { any, changed })
+            .args([from.as_str(), to.as_str(), "--", WORKFLOWS])
+            .run(b"")?;
+        let paths = changed.split(|b| *b == 0).filter(|path| !path.is_empty());
+        Ok(paths.map(shown).collect())
     }
 
-    /// Which of these branches are at the place already.
+    /// Which of these branches cannot be added at the place, because it has one of this name, one
+    /// below it or one that it would be below.
     pub fn taken(
         &self,
         place: &Upstream,
         sign_in: Option<&SignIn>,
         branches: &[&str],
     ) -> Result<Vec<bool>> {
-        let wanted = |branch: &str| format!("refs/heads/{branch}");
+        let above = |branch: &str| {
+            let ends = branch.match_indices('/').map(|(at, _)| at);
+            ends.map(|at| branch[..at].to_owned()).collect::<Vec<_>>()
+        };
+        let mut wanted = Vec::new();
+        for branch in branches {
+            wanted.extend([(*branch).to_owned(), format!("{branch}/*")]);
+            wanted.extend(above(branch));
+        }
         let said = self
             .toward(place, sign_in)
             .args(["ls-remote", "--refs", "--", &place.address])
-            .args(branches.iter().map(|branch| wanted(branch)))
+            .args(wanted.iter().map(|name| format!("refs/heads/{name}")))
             .output_within(ASKING, b"")?;
         if !said.status.success() {
             let said = plain(said.stderr.trim_ascii(), 300);
@@ -203,9 +216,16 @@ impl Project {
         // It also names longer ones that end like this.
         let there: Vec<_> = said
             .lines()
-            .filter_map(|line| line.split_once('\t'))
+            .filter_map(|line| line.split_once('\t')?.1.strip_prefix("refs/heads/"))
             .collect();
-        let taken = |branch: &&str| there.iter().any(|(_, name)| *name == wanted(branch));
+        let taken = |branch: &&str| {
+            let below = format!("{branch}/");
+            let above = above(branch);
+            let in_the_way = |name: &&str| {
+                name == branch || name.starts_with(&below) || above.iter().any(|one| one == name)
+            };
+            there.iter().any(in_the_way)
+        };
         Ok(branches.iter().map(taken).collect())
     }
 }

@@ -662,7 +662,11 @@ fn the_guard_outlives_what_an_agent_left_running() {
     fs::write(&stubborn, endless).unwrap();
     let stubborn = format!("/bin/sh {}", stubborn.display());
     let nap = nap(7507);
-    let script = format!("leave {nap}\nleave {stubborn}\nwait 0.3\nfinish\n");
+    // It finishes once both were seen, so nobody has to look fast.
+    let seen = stage.path("seen.sh");
+    fs::write(&seen, "until [ -e seen ]; do /bin/sleep 0.05; done\n").unwrap();
+    let seen = format!("run /bin/sh {}", seen.display());
+    let script = format!("leave {nap}\nleave {stubborn}\n{seen}\nfinish\n");
     let (_, launch) = stage.prepare(&script);
     let mut guard = Command::new(guard().program)
         .arg(stage.path("guard"))
@@ -676,7 +680,10 @@ fn the_guard_outlives_what_an_agent_left_running() {
     let mut stdin = guard.stdin.take().unwrap();
     let launch = serde_json::to_string(&launch).unwrap() + "\n";
     stdin.write_all(launch.as_bytes()).unwrap();
-    wait_for("both leftovers", || alive(&nap) && alive(&stubborn));
+    wait_for("both leftovers", || {
+        stage.path("work/ready").exists() && alive(&nap) && alive(&stubborn)
+    });
+    fs::write(stage.path("work/seen"), "").unwrap();
     let ended = guard.wait().unwrap();
     assert!(!alive(&nap) && !alive(&stubborn));
     assert_eq!(ended.code(), Some(0), "the agent's own code");

@@ -14,6 +14,7 @@ import { focusOn, useChange, useRead, useWide, useWords } from "../ui/use.ts";
 import { accountName, count, isRunning, list, phaseTone, runWord, short } from "../ui/words.ts";
 import { StartsItself } from "./ByItself.tsx";
 import { Begin, Stop, Waiting } from "./Begin.tsx";
+import { Drop, Dropped, opening, OPENS, useOpens } from "./Drop.tsx";
 import { approved, designChanged, undecided, worker, workerChanged } from "./facts.ts";
 import { Outdates, Question } from "./Question.tsx";
 import type { Reading } from "./DesignView.tsx";
@@ -120,7 +121,8 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   const view: TaskView = { task, project, projectUnread, accounts, show };
   const [revision, of] = [Number(params.get("rev")) || undefined, params.get("of") ?? undefined];
   const { publication, edit, latest } = task.design;
-  const needsApproval = !publication || edit !== undefined;
+  const dropped = task.stage === "dropped";
+  const needsApproval = !dropped && (!publication || edit !== undefined);
 
   return (
     <div className={`grid min-h-dvh bg-background ${beside ? "grid-cols-[minmax(0,1fr)_minmax(0,clamp(25rem,45%,48rem))]" : "grid-cols-[minmax(0,1fr)]"}`}>
@@ -142,6 +144,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
           {/* It stays while another tab is open, so that nothing the owner chose or wrote in it is lost. */}
           <TabsContent value={OVERVIEW} keepMounted className={`grid items-start gap-x-6.5 gap-y-5 ${wide && !beside ? "grid-cols-[minmax(0,45rem)_minmax(0,16rem)] justify-between" : "max-w-180 grid-cols-[minmax(0,1fr)]"}`}>
             <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
+            {dropped && <Dropped task={task} />}
             {needsApproval && (
               <section className={cardVariants({ tone: "needs" })} aria-labelledby="design-waits">
                 <h3 id="design-waits" className="text-lg font-semibold">{publication ? `r${latest.number} of the design needs your approval` : "The design is not approved yet"}</h3>
@@ -158,6 +161,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
                 {beside !== "design" && <Button variant="outline" onClick={() => { reading.current = undefined; show("design", edit ? { rev: publication.revision } : {}); }}>Open r{publication.revision}</Button>}
               </section>
             )}
+            {["open", "on_its_way"].includes(task.stage) && <More title="What dropping means">{() => <Drop task={task} />}</More>}
             {project && !project.lead && <p className="text-muted-foreground">This project has no Lead, so questions come straight to you.</p>}
             </div>
             {phase && <TaskSide phase={phase} project={project} />}
@@ -195,33 +199,35 @@ function TaskTabs({ chosen }: { chosen: Show | undefined }) {
 function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView; question: string | null; correct: boolean }) {
   const { task, accounts } = view;
   const mine = task.requests.filter((r) => r.phaseId === phase.id);
+  // Nobody can decide anything about a dropped task. The card above says so.
+  const dropped = task.stage === "dropped";
   const open = mine.filter((r) => r.state === "open");
   const named = mine.find((r) => r.id === question && r.state !== "open");
   const older = mine.filter((r) => r.state !== "open" && r !== named).reverse();
-  const begins = ["ready", "stopped", "continue"].includes(phase.status);
+  const begins = !dropped && ["ready", "stopped", "continue"].includes(phase.status);
   const runs = phase.run ? [phase.run, ...phase.history] : phase.history;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3.5" id="phase">
       <h3 className="sr-only"><Inert text={phase.name} /></h3>
       <Place id={`phase ${phase.id}`} />
       {/* Before the first approval that is the only reason there is, and the card above says it. */}
-      {phase.status === "blocked" && task.design.publication && <p className="note">{phase.blockedBy ? <Inert text={phase.blockedBy} /> : "Something before it is not finished."}</p>}
+      {phase.status === "blocked" && task.design.publication && !dropped && <p className="note">{phase.blockedBy ? <Inert text={phase.blockedBy} /> : "Something before it is not finished."}</p>}
 
       {open.map((r) => <Question key={r.id} request={r} phase={phase} view={view} focus={r.id === question} />)}
       {named && <Question key={named.id} request={named} phase={phase} view={view} focus correct={correct} />}
       {phase.result && <Result result={phase.result} phase={phase} view={view} />}
 
-      {!begins && <Waiting phase={phase} title={isRunning(phase) ? "On its way to the worker"
+      {!begins && !dropped && <Waiting phase={phase} title={isRunning(phase) ? "On its way to the worker"
         : phase.status === "done" ? "Only if you reopen this phase, its next worker gets this" : "Waiting for the next worker"} />}
 
       {begins && <Begin phase={phase} view={view} />}
-      {isRunning(phase) && <Stop phase={phase} view={view} />}
+      {isRunning(phase) && !dropped && <Stop phase={phase} view={view} />}
 
       <More title={phase.run ? "What the worker was told" : "What the worker will be told"}>{() => (
         <p><Inert text={phase.purpose} />{phase.readOnly && " It reads and reports. It changes no files."} <b>Done when:</b> <Inert text={phase.proof} /></p>
       )}</More>
-      {["working", "stopped", "continue", "result"].includes(phase.status) && <More title="Leave a note for the worker">{() => <Note phase={phase} task={task} />}</More>}
-      {phase.status === "done" && phase.result && <More title="Reopen this phase">{() => <Reopen phase={phase} task={task} resultId={phase.result!.id} />}</More>}
+      {!dropped && ["working", "stopped", "continue", "result"].includes(phase.status) && <More title="Leave a note for the worker">{() => <Note phase={phase} task={task} />}</More>}
+      {!dropped && phase.status === "done" && phase.result && <More title="Reopen this phase">{() => <Reopen phase={phase} task={task} resultId={phase.result!.id} />}</More>}
       {older.length > 0 && (
         <More title={count(older.length, "earlier question")}>{() => (
           older.map((r) => <Question key={r.id} request={r} phase={phase} view={view} />)
@@ -278,11 +284,12 @@ function Reopen({ phase, task, resultId }: { phase: Phase; task: Task; resultId:
   const undoes = later.flatMap((p) => (p.result?.decision?.kind === "accepted" ? [{ id: p.result.id, name: p.name, commit: p.result.commit }] : []));
   const closes = task.requests.filter((r) => r.state === "open" && later.some((p) => p.id === r.phaseId)).map((r) => ({ id: r.id, version: r.version, ask: r.ask }));
   const saves = later.flatMap((p) => (p.save ? [{ phaseId: p.id, name: p.name, number: p.save.number }] : []));
+  const { known, opens } = useOpens(task);
   const shown = useShown(
-    { design: approved(task), undoes, closes, saves, resultId, commit: phase.result?.commit, later: later.map((p) => ({ name: p.name, running: isRunning(p) })) },
+    known ? { design: approved(task), undoes, closes, saves, resultId, commit: phase.result?.commit, later: later.map((p) => ({ name: p.name, running: isRunning(p) })), opens } : undefined,
     {
       design: designChanged, undoes: "what this undoes", closes: "the open questions that this closes", saves: "the saves that no longer count",
-      resultId: "the accepted result", commit: "the accepted commit", later: "what the later phases are doing",
+      resultId: "the accepted result", commit: "the accepted commit", later: "what the later phases are doing", opens: OPENS,
     },
   );
   return (
@@ -303,12 +310,13 @@ function Reopen({ phase, task, resultId }: { phase: Phase; task: Task; resultId:
         </>
       )}
       {saves.length > 0 && <p className="note">What <Inert text={list(saves.map((s) => `${s.name} saved up to save ${s.number}`))} /> no longer counts. It started from the commit you are reopening.</p>}
+      {opens && <p className="note">Its initiative <Inert text={opens.name} /> is complete. Reopening this phase opens it again.</p>}
       <OldWords words={words} set={set} />
       <Field label="What should change?" hint="The next worker gets this note. Reopening starts nothing.">
         {(ids) => <Textarea {...ids} rows={3} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
       </Field>
       <Act change={change} shown={shown} off={!words.text.trim() && "Write the note first."} onAct={(was) =>
-        void change.send<Task, ReopenBody>(paths.phase(phase.id) + "/reopen", { resultId: was.resultId, publication: was.design?.number ?? 0, undoes: was.undoes.map((r) => r.id), closes: was.closes.map(({ id, version }) => ({ id, version })), saves: was.saves.map(({ phaseId, number }) => ({ phaseId, number })), note: words.text.trim() }, {
+        void change.send<Task, ReopenBody>(paths.phase(phase.id) + "/reopen", { resultId: was.resultId, publication: was.design?.number ?? 0, undoes: was.undoes.map((r) => r.id), closes: was.closes.map(({ id, version }) => ({ id, version })), saves: was.saves.map(({ phaseId, number }) => ({ phaseId, number })), ...opening(was.opens), note: words.text.trim() }, {
           say: `${phase.name} is open again. Nothing has started.`, shows: paths.read.task(task.id), sent: key, focus: `phase-${phase.id}`,
         })}>Reopen <Inert text={phase.name} /></Act>
     </>

@@ -5,6 +5,14 @@
 export const LONGEST_TITLE = 200;
 export const LONGEST_DESIGN = 100000;
 
+export type AcceptRisk = {
+  requestId: string,
+  /** False takes it back. It still counts for the runs that are there now. */
+  accept: boolean,
+  /** `Risk.number` on screen, so an old screen changes nothing. */
+  number: number,
+};
+
 export type Account = {
   id: string,
   name: string,
@@ -34,6 +42,13 @@ export type Account = {
   kept?: KeptAnswer,
   /** Present if only its usage limit is in the way, so the owner may try anyway. */
   limit?: UsageLimit,
+  /**
+   * The plugin that starts its agents. `reach` is then to be read before each start, and not
+   * as a small note. Nothing starts by itself.
+   */
+  plugin?: string,
+  /** Present if a run on it can end without a proof that all of it has ended. */
+  risk?: Risk,
   /**
    * True if asking the tool again cannot help before Orchard was started again. `why` says
    * what to do.
@@ -487,6 +502,13 @@ export type Inbox = {
    * under `needs_you`, but belong to no task. `GET /api/initiatives` has them as `asks`.
    */
   initiatives: number,
+  /** The same for plugins, which `GET /api/plugins` has with `holds_agent`. */
+  plugins: number,
+  /**
+   * The projects in which a message to the Lead waits for a tap of the owner, because
+   * nothing starts it by itself. `POST /api/projects/:id/lead/messages` without a text does.
+   */
+  leads: Array<string>,
 };
 
 export type InboxItem = {
@@ -579,6 +601,24 @@ export type Lead = {
   detail?: string,
 };
 
+/**
+ * What the owner and the project's Lead wrote to each other. A Lead's message is a word and
+ * decides nothing.
+ */
+export type LeadMessage = {
+  n: number,
+  from: With,
+  /** The owner's name, or the ID of the account that the Lead ran on. */
+  by: string,
+  at: string,
+  text: string,
+  /**
+   * Only for the owner's. It starts nothing by itself. If the Lead is not at work, what
+   * `waits` needs a tap.
+   */
+  state?: TalkState,
+};
+
 export type LeadShown = {
   accountId: string,
   startsItself: boolean,
@@ -607,6 +647,14 @@ export type Message = {
 };
 
 export type MessageKind = "decision" | "interpretation" | "note" | "check" | "design" | "question";
+
+/** A plugin that the owner attached before. */
+export type MissingPlugin = {
+  id: string,
+  name: string,
+  /** Where it was then. */
+  folder: string,
+};
 
 /** Tasks go only into an open initiative, and only out of an open one. */
 export type MoveTask = {
@@ -758,13 +806,18 @@ export type Phase = {
    * workflow says.
    */
   earlier: Array<string>,
-  /** Messages the next or current worker has not handled yet. */
+  /**
+   * Messages the next or current worker has not handled yet. A check that passed is left out,
+   * because nobody has to do anything about it. The worker still hears of it.
+   */
   waiting: Array<Message>,
   blockedBy?: string,
   /** The branch that Orchard adds this phase's accepted work to the owner's repository as. */
   branch?: string,
   /** The exact commit the work started from or would start from. */
   baseCommit?: string,
+  /** Why nobody knows what it would start from, and what to do. */
+  baseProblem?: string,
   run?: Run,
   save?: Save,
   result?: PhaseResult,
@@ -843,6 +896,8 @@ export type Plugin = {
   signIn?: string,
   /** Why nobody knows its accounts now. */
   why?: string,
+  /** Why it cannot run now, also if the owner agrees to it. They have to repair that first. */
+  blocked?: string,
 };
 
 /**
@@ -853,7 +908,7 @@ export type PluginAccount = {
   /** The plugin's own ID. It stands for who is signed in, who pays and where data goes. */
   theirs: string,
   name: string,
-  /** What the plugin works through, with its version. */
+  /** What the plugin works through. The version of that is unknown, `Plugin` has its own. */
   product: string,
   pays: string,
   /** Show this where the owner confirms and again at the first start, and not as a small note. */
@@ -877,6 +932,11 @@ export type PluginAccount = {
 export type Plugins = {
   /** These come first, because something is to be done about them. */
   refused: Array<Refused>,
+  /**
+   * The same for these. They are not attached, and an agent that only they can end may still
+   * be working. Starting Orchard with `--runner` and the folder brings one back.
+   */
+  missing: Array<MissingPlugin>,
   attached: Array<Plugin>,
 };
 
@@ -890,8 +950,11 @@ export type Point = "design_approved" | "accepted" | "merged" | "flag_some" | "f
  */
 export type PointRead = "reached" | "not_yet" | "unknown" | "dropped" | "no_flag";
 
-/** `outdated` means that what was on screen is no longer current. */
-export type Problem = "signed_out" | "forbidden" | "not_found" | "invalid" | "outdated" | "blocked" | "failed";
+/**
+ * `outdated` means that what was on screen is no longer current.
+ * `busy` means that the same can work in a moment.
+ */
+export type Problem = "signed_out" | "forbidden" | "not_found" | "invalid" | "outdated" | "blocked" | "busy" | "failed";
 
 export type Project = {
   id: string,
@@ -942,18 +1005,25 @@ export type PullRequest = {
   branch: string,
   /** The one commit starts from this one and has exactly the accepted files. */
   parent: string,
-  /** Name and address, as the owner's own git says. They are on the commit. */
+  /**
+   * Name and address, as the owner's own git says. The commit names them as its author and
+   * as its committer.
+   */
   author: string,
   /** The last line of the commit. The rest is the title. */
   credit: string,
   changes: Changes,
-  /** Sending can start programs there with the repository's secrets, before anybody merges. */
-  startsPrograms: boolean,
-  /** The files of these programs that the task changes. */
+  /**
+   * The changed files that GitHub itself can run. Sending may also start programs that the
+   * task does not change, with the repository's secrets and before anybody merges.
+   */
   programs: Array<string>,
   /** Checks that had not passed when it was accepted. */
   notPassed: Array<NotPassed>,
-  /** What the owner can change before it is sent. */
+  /**
+   * What the owner can change before it is sent. In the text Orchard broke words apart that
+   * would do something on GitHub.
+   */
   title: string,
   text: string,
   /** Why this title cannot be sent as it is. */
@@ -1031,6 +1101,15 @@ export type RevisionLine = {
   at: string,
 };
 
+/** Without a yes to this, a run like that keeps its place and nothing else starts in its task. */
+export type Risk = {
+  says: string,
+  /** Of the newest change, or 0. `AcceptRisk` sends it back. */
+  number: number,
+  /** Since when the owner accepts it for this account. They can take it back. */
+  acceptedAt?: string,
+};
+
 export type Run = {
   /** Goes up with every worker of the phase. Send it back with Start, Continue and Stop. */
   generation: number,
@@ -1055,6 +1134,11 @@ export type Run = {
   setAside?: SetAside,
   /** A folder on this computer with everything it left, because no save could take all of it. */
   kept?: string,
+  /**
+   * True while something of an ended one may still run. Its log can still grow until then, so
+   * nobody has read all of it yet.
+   */
+  closing?: boolean,
 };
 
 export type RunChecks = {
@@ -1295,6 +1379,12 @@ export type TakeUpTask = {
   opens?: SeenInitiative,
 };
 
+/**
+ * `waits` is for the Lead's next look or its next run, so a Lead at work did not read it yet.
+ * `with_lead` means that the run that goes on has read it.
+ */
+export type TalkState = "waits" | "with_lead" | "answered";
+
 export type Task = {
   outcome: string,
   design: Design,
@@ -1406,7 +1496,8 @@ export type Upstream = {
   readAt?: string,
   /**
    * Why it cannot be used now, in plain words. While it cannot be read, what was read last
-   * counts.
+   * counts. Without `problem_since` it was read, but does not fit to `base`, and nothing new
+   * starts.
    */
   problem?: string,
   /** Since when it cannot be read. Absent if it can. */
@@ -1509,4 +1600,20 @@ export type WorkflowPhase = {
   proof: string,
   readOnly: boolean,
   skills: Array<string>,
+};
+
+/** Starts the Lead with the same tap, unless it is at work. Then the message waits for it. */
+export type WriteToLead = {
+  requestId: string,
+  /** Left out, the tap only starts the Lead for the messages that have no answer. */
+  text?: string,
+  /** The Lead's account, which this may start. */
+  accountId: string,
+  /** The Lead's newest generation on screen, or 0, and whether it was at work. */
+  generation: number,
+  working: boolean,
+  /** The last message on screen, or 0. */
+  newest: number,
+  /** The owner looked at what the Lead's last run did. */
+  reviewed: boolean,
 };

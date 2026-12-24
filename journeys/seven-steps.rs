@@ -307,19 +307,27 @@ fn a_task_goes_through_all_seven_steps_beside_another_one() {
 
     // Nothing is left behind, and the owner's repository has only the new branches.
     let own = [orchard.id()];
-    // A guard ends shortly after its agent, also when the result was accepted before that.
+    // A run is tidied up after its result was accepted. That takes many short git commands, so
+    // what runs says nothing while its folders are there. They are looked at first.
+    let left = || {
+        let folders = ["work", "scratch", "readable", "private/runs"].into_iter();
+        let folders = folders.map(|folder| std::fs::read_dir(place.data().join(folder)).unwrap());
+        let files = folders.flatten().map(|entry| entry.unwrap().path());
+        let mut left: Vec<_> = files.map(|path| path.display().to_string()).collect();
+        left.extend(place.processes(&own));
+        left
+    };
     let deadline = Instant::now() + Duration::from_secs(20);
-    while !place.processes(&own).is_empty() && Instant::now() < deadline {
+    loop {
+        let left = left();
+        if left.is_empty() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{left:?}");
         sleep(Duration::from_millis(50));
     }
-    assert_eq!(place.processes(&own), Vec::<String>::new());
     assert!(orchard.stop().success());
-    for folder in ["work", "scratch", "readable", "private/runs"] {
-        let left = std::fs::read_dir(place.data().join(folder))
-            .unwrap()
-            .count();
-        assert_eq!(left, 0, "{folder}");
-    }
+    assert_eq!(left(), Vec::<String>::new());
     place.assert_untouched(&owners);
     let branches = place.git(&["branch", "--list", "--format=%(refname:short)", "orchard/*"]);
     let mut expected = [branch, other];
@@ -482,6 +490,10 @@ finish
     });
     let id = text(&question["id"]);
     refused((format!("/api/requests/{id}/ask-lead"), ask));
+    let write = json!({
+        "text": "Where are we?", "generation": 0, "working": false, "newest": 0, "reviewed": false,
+    });
+    refused((format!("/api/projects/{project}/lead/messages"), write));
     assert_eq!(lead()["run"], Value::Null);
 
     let (path, mut body) = answer(&orchard.task(&task), &question);
@@ -495,6 +507,83 @@ finish
         1
     );
     assert!(orchard.stop().success());
+}
+
+/// A message that no run answered is only a word. Whatever happens around it, the Lead starts on
+/// somebody's Claude plan only when the owner taps.
+#[test]
+fn a_message_that_is_left_over_never_starts_the_lead() {
+    let place = Place::lasting();
+    let says = made_up(&place, "claude");
+    let is = |who: &str| {
+        says(&format!(
+            "echo '{{\"loggedIn\": true, \"authMethod\": \"claude.ai\", \
+             \"email\": \"{who}@example.invalid\", \"orgId\": \"7\"}}'"
+        ));
+    };
+    let asks = r#"
+call request_help {"kind": "clarification", "goal": "Test it", "situation": "One file.", "ask": "Where do the cases go?", "blocking": true, "safeDefault": "Wait."}
+finish
+"#;
+    let finishes = r#"
+call finish_phase {"summary": "Quiet at night", "gaps": []}
+finish
+"#;
+    let signed_in = |orchard: &Orchard, who: &str| {
+        is(who);
+        let shown = orchard.tap("/api/accounts/claude/ask", &json!({}))["account"].clone();
+        assert_eq!(shown["available"], true, "{shown}");
+    };
+    let orchard = Orchard::start(&place);
+    signed_in(&orchard, "anna");
+    let project = orchard.add_project(&place);
+    let set_lead = format!("/api/projects/{project}/lead");
+    let on = json!({ "accountId": "claude", "startsItself": false });
+    orchard.tap(&set_lead, &on);
+    let path = format!("/api/projects/{project}/lead/messages");
+    let mut write = json!({
+        "text": "Where are we?", "accountId": "claude", "generation": 0, "working": false,
+        "newest": 0, "reviewed": false,
+    });
+    orchard.tap(&path, &write);
+    let run = |orchard: &Orchard| orchard.get("/api/projects")[0]["lead"]["run"].clone();
+    let began = Instant::now();
+    while !run(&orchard)["endedAt"].is_string() {
+        assert!(began.elapsed().as_secs() < 60, "{:#}", run(&orchard));
+        sleep(Duration::from_millis(100));
+    }
+    assert!(orchard.stop().success());
+    // The made-up tool fails. This is the case in which a start would be the least surprising.
+    place.sql(
+        "UPDATE runs SET ending='finished'
+        WHERE phase IN (SELECT id FROM phases WHERE task IS NULL)",
+    );
+
+    let orchard = Orchard::start(&place);
+    let workers_come_and_go = |what: &str| {
+        for (script, status) in [(asks, "asks"), (finishes, "result")] {
+            place.script("implement", script);
+            let task = orchard.add_task(&project, "Quiet hours");
+            orchard.start_phase(&task, "Implement");
+            orchard.until_status(&task, "Implement", status);
+        }
+        sleep(Duration::from_secs(1));
+        assert_eq!(run(&orchard)["generation"], 1, "{what}");
+        assert_eq!(orchard.get(&path)[0]["state"], "waits", "{what}");
+    };
+    workers_come_and_go("another Host");
+    signed_in(&orchard, "ben");
+    workers_come_and_go("somebody else");
+    orchard.tap(&set_lead, &json!({ "startsItself": false, "was": on }));
+    orchard.tap(&set_lead, &on);
+    workers_come_and_go("a Lead that was set again");
+
+    write.as_object_mut().unwrap().remove("text");
+    write["generation"] = 1.into();
+    write["newest"] = 1.into();
+    write["reviewed"] = true.into();
+    orchard.tap(&path, &write);
+    assert_eq!(run(&orchard)["generation"], 2);
 }
 
 /// Antigravity asks its servers for tools before its model says anything. If it did not, the model

@@ -13,10 +13,11 @@ orchard-core = { path = "../core" }
 serde = "1.0.230"
 serde_json = "1.0.157"
 sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "sqlite"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 
 [dev-dependencies]
 tempfile = "3"
+tokio = { version = "1", features = ["sync", "time"] }
 
 [[test]]
 name = "recover-approval"

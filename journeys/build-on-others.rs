@@ -216,11 +216,20 @@ fn what_the_repository_takes_back_or_cannot_show_holds_a_start() {
 fn a_pull_request_is_shown_before_anything_is_sent() {
     let place = Place::new();
     scripts(&place);
-    let done = r#"{"summary": "Fixes #12, thanks @kim [skip ci]", "gaps": ["No sound"], "handled": "$ids"}"#;
-    place.script(
-        "implement",
-        &format!("call take_messages {{}}\nappend notes.txt x\ncall finish_phase {done}\nfinish\n"),
-    );
+    let finish = |summary: &str, gaps: &str| {
+        let done = json!({ "summary": summary, "gaps": [gaps], "handled": "$ids" });
+        format!("call finish_phase {done}\nfinish\n")
+    };
+    let taken = "call take_messages {}\n";
+    let edits = "append notes.txt x\nappend .github/workflows/test.yml x\n";
+    let done = finish("Fixes #12, thanks @kim [skip ci]", "No sound");
+    place.script("implement", &format!("{taken}{edits}{done}"));
+    let done = finish("It works", "Not tried on a phone");
+    place.script("verify", &format!("{taken}{done}"));
+    std::fs::create_dir_all(place.repo().join(".github/workflows")).unwrap();
+    std::fs::write(place.repo().join(".github/workflows/test.yml"), "a\n").unwrap();
+    place.git(&["add", "-A"]);
+    place.git(&["commit", "--quiet", "-m", "A workflow"]);
     let there = place.scripts().join("upstreams/github.com/tide/timer.git");
     std::fs::create_dir_all(there.parent().unwrap()).unwrap();
     let there = there.to_str().unwrap();
@@ -229,7 +238,13 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
     let home = place.path("home");
     std::fs::create_dir_all(&home).unwrap();
     let orchard = Orchard::start_as(&place, Some(("HOME", home.to_str().unwrap())));
-    let project = orchard.add_project_with(&place, &json!([]));
+    let project = orchard.add_project_with(
+        &place,
+        &json!([
+            { "name": "Never", "command": ["false"] },
+            { "name": "Always", "command": ["true"] },
+        ]),
+    );
     let alarms = orchard.add_task(&project, "Alarms, fixes #12");
     let shown = || {
         orchard
@@ -252,7 +267,15 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
         &json!({ "upstream": at }),
     );
     refused("is not accepted yet");
-    orchard.accept_all(&alarms);
+    let accept_all = |task: &str| {
+        for name in ["Implement", "Verify", "Review"] {
+            orchard.start_phase(task, name);
+            orchard.until_status(task, name, "result");
+            orchard.until_checked(task, name);
+            orchard.accept(task, name, true);
+        }
+    };
+    accept_all(&alarms);
     refused("gh is not installed");
 
     // It answers as the real one does, and writes down what it was asked.
@@ -282,7 +305,7 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
     refused("is archived");
     says(json!({ "full_name": "tide/clock" }));
     refused("is called tide/clock");
-    says(json!({}));
+    says(json!({ "private": false }));
     refused("Set user.name");
     let settings = "[user]\nname = Kim\nemail = kim@example.com\n";
     std::fs::write(home.join(".gitconfig"), settings).unwrap();
@@ -297,16 +320,21 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
     assert_eq!(sent["baseCommit"], *main);
     assert_eq!(sent["author"], "Kim <kim@example.com>");
     assert_eq!(sent["credit"], "Made with Orchard by Stand-in");
-    assert_eq!(sent["public"], false);
-    assert_eq!(sent["startsPrograms"], false);
-    assert_eq!(sent["changes"]["files"][0]["path"], "notes.txt");
+    assert_eq!(sent["public"], true);
+    assert_eq!(sent["programs"], json!([".github/workflows/test.yml"]));
+    assert_eq!(sent["changes"]["files"][1]["path"], "notes.txt");
+    let failed = json!([{ "name": "Never", "state": "fail" }]);
+    assert_eq!(sent["notPassed"], failed);
     assert!(text(&sent["titleProblem"]).contains("fixes #12"), "{sent}");
     let about = text(&sent["text"]);
     assert!(
         about.contains("Fixes issue #12, thanks @ kim (skip ci)"),
         "{about}"
     );
-    assert!(about.contains("- No sound"), "{about}");
+    assert!(
+        about.contains("- No sound\n- Not tried on a phone\n"),
+        "{about}"
+    );
     let asked = std::fs::read_to_string(&asked).unwrap();
     let only = "api --hostname github.com repos/tide/timer";
     assert!(asked.lines().all(|line| line == only), "{asked}");
@@ -316,36 +344,69 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
         "nothing is sent"
     );
 
-    // Somebody has a branch of this name, and then one that leaves no room for it.
+    says(json!({}));
+    assert_eq!(shown().1["public"], false);
+
+    // A task that changed nothing, and one that was dropped.
+    let ask = |task: &str| {
+        let (code, answer) = orchard
+            .try_get(&format!("/api/tasks/{task}/pull-request"))
+            .unwrap();
+        assert_eq!(code, 422, "{answer}");
+        text(&answer["message"]).to_owned()
+    };
+    let nothing = orchard.add_task(&project, "Nothing");
+    let done = finish("Nothing to do", "None");
+    place.script("nothing.implement", &format!("{taken}{done}"));
+    accept_all(&nothing);
+    let why = ask(&nothing);
+    assert!(why.contains("changed no files"), "{why}");
+    let drop = dropping(&orchard.task(&nothing));
+    orchard.tap(&format!("/api/tasks/{nothing}/drop"), &drop);
+    let why = ask(&nothing);
+    assert!(why.contains("was dropped"), "{why}");
+
+    // Somebody has a branch of this name, and then ones that leave no room for it.
     git(Path::new(there), &["branch", &branch, "main"]);
     let other = text(&shown().1["branch"]).to_owned();
     assert!(other.starts_with(&branch.replace('/', "-")), "{other}");
     git(Path::new(there), &["branch", "-D", &branch]);
+    let below = format!("{branch}/old");
+    git(Path::new(there), &["branch", &below, "main"]);
+    assert_eq!(shown().1["branch"], *other);
+    git(Path::new(there), &["branch", "-D", &below]);
     git(Path::new(there), &["branch", "orchard", "main"]);
     assert_eq!(shown().1["branch"], *other);
     git(Path::new(there), &["branch", &other, "main"]);
-    refused("already, and Orchard did not send them");
+    refused("that leave no room for");
 
     // The next task starts from something that is only here.
     place.add_to_main("own.txt", "Mine");
     let bells = orchard.add_task(&project, "Bells");
-    orchard.accept_all(&bells);
-    let (code, answer) = orchard
-        .try_get(&format!("/api/tasks/{bells}/pull-request"))
-        .unwrap();
-    assert_eq!(code, 422, "{answer}");
-    let why = text(&answer["message"]);
-    assert!(
-        why.contains("1 commit that is not in main at tide/timer"),
-        "{why}"
-    );
+    // What is on the page can be a moment old.
+    until("the page knows it", || {
+        phase(&orchard.task(&bells), "Implement")["baseCommit"] != *main
+    });
+    accept_all(&bells);
+    let why = ask(&bells);
+    assert!(why.contains("1 commit that is not in main at"), "{why}");
+    assert!(why.contains("Push your main first"), "{why}");
 
-    // Somebody merged the first one by hand.
+    // Somebody squashed the first one by hand, so its commit is nowhere there.
     let accepted = branch_of(&orchard, &place, &alarms);
-    place.git(&["push", "--quiet", there, &format!("{accepted}:main")]);
-    until("it is merged", || {
+    let mine = place.path("mine");
+    place.git(&["clone", "--quiet", there, mine.to_str().unwrap()]);
+    let repo = place.repo();
+    git(
+        &mine,
+        &["fetch", "--quiet", repo.to_str().unwrap(), &accepted],
+    );
+    git(&mine, &["merge", "--quiet", "--squash", "FETCH_HEAD"]);
+    git(&mine, &["commit", "--quiet", "-m", "Alarms"]);
+    git(&mine, &["push", "--quiet", "origin", "main"]);
+    until("it is there", || {
         let (code, answer) = shown();
-        code == 422 && text(&answer["message"]).contains("already")
+        code == 422 && text(&answer["message"]).contains("has this task's work already")
     });
 }
 
@@ -361,9 +422,10 @@ fn a_merge_on_github_is_seen_and_built_on_without_a_pull() {
     place.git(&["clone", "--quiet", there, mine.to_str().unwrap()]);
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
-    let [alarms, bells, chimes] =
-        ["Alarms", "Bells", "Chimes"].map(|title| orchard.add_task(&project, title));
+    let [alarms, bells, chimes, doors] =
+        ["Alarms", "Bells", "Chimes", "Doors"].map(|title| orchard.add_task(&project, title));
     waits_for(&orchard, &bells, &alarms);
+    waits_for(&orchard, &chimes, &alarms);
 
     let at = format!("/api/projects/{project}/upstream");
     let named =
@@ -395,6 +457,12 @@ fn a_merge_on_github_is_seen_and_built_on_without_a_pull() {
     };
     until("it starts", || try_start(&bells).0 == 200);
     assert_eq!(orchard.task(&alarms)["stage"], "done");
+    let merge = || {
+        let words = orchard.task(&alarms)["plan"]["words"].clone();
+        words.as_array().unwrap().last().unwrap().clone()
+    };
+    let proof = format!("main at github.com/tide/timer at {} has ", merged.trim());
+    assert!(text(&merge()["proof"]).starts_with(&proof), "{}", merge());
     let view = orchard.until_status(&bells, "Implement", "result");
     assert_eq!(phase(&view, "Implement")["baseCommit"], merged.trim());
     assert_eq!(
@@ -405,6 +473,15 @@ fn a_merge_on_github_is_seen_and_built_on_without_a_pull() {
 
     // GitHub is away. What was read last counts, and the project says why it is old.
     let away = place.path("away");
+    let told = orchard.events();
+    // Nothing of this is stored, so only the Host itself can tell a page that is open.
+    let hears = |what: &str| {
+        let everything = |line: String| {
+            let said = line.strip_prefix("data:").map(str::trim);
+            said == Some(r#"{"tasks":[],"projects":[]}"#)
+        };
+        until(what, || told.try_iter().any(everything));
+    };
     std::fs::rename(there, &away).unwrap();
     let project = || orchard.get("/api/projects")[0]["upstream"].clone();
     until("it says so", || {
@@ -414,9 +491,42 @@ fn a_merge_on_github_is_seen_and_built_on_without_a_pull() {
         project()["problem"].is_string()
     });
     assert!(project()["problemSince"].is_string());
+    hears("a page hears that it cannot be read");
     let shown = orchard.task(&chimes);
     assert_eq!(phase(&shown, "Implement")["baseCommit"], merged.trim());
     std::fs::rename(&away, there).unwrap();
+
+    until("it is read again", || {
+        let (path, mut body) = start(&orchard.task(&chimes), "Implement");
+        body["baseCommit"] = "0".repeat(40).into();
+        orchard.refused(&path, &body);
+        project()["problem"].is_null()
+    });
+    hears("a page hears that it can be read again");
+
+    // The owner takes the place away while a start still reads. It does not start from there.
+    let (held, here) = (place.path("held"), place.path("here"));
+    std::fs::write(&held, "").unwrap();
+    place.before_git(&format!(
+        "case \"$*\" in *:refs/orchard/base/*)
+            echo > {}; while [ -e {} ]; do sleep 0.05; done;;
+        esac",
+        here.display(),
+        held.display()
+    ));
+    let (path, body) = start(&orchard.task(&doors), "Implement");
+    assert_eq!(body["baseCommit"], merged.trim());
+    std::thread::scope(|scope| {
+        let started = scope.spawn(|| orchard.try_tap(&path, &body).unwrap());
+        until("the start reads", || here.exists());
+        orchard.tap(&at, &json!({ "was": named("main") }));
+        std::fs::remove_file(&held).unwrap();
+        let (code, why) = started.join().unwrap();
+        assert_eq!(code, 409, "{why}");
+        assert!(text(&why["message"]).contains("changed"), "{why}");
+    });
+    place.before_git("");
+    orchard.tap(&at, &json!({ "upstream": named("main") }));
 
     // Both have something of their own now, and Orchard does not choose.
     place.add_to_main("own.txt", "Mine");
@@ -425,6 +535,23 @@ fn a_merge_on_github_is_seen_and_built_on_without_a_pull() {
         body["baseCommit"] = "0".repeat(40).into();
         orchard.refused(&path, &body).1.contains("Each has commits")
     });
+    let shown = orchard.task(&chimes);
+    let shown = phase(&shown, "Implement");
+    assert!(shown["baseCommit"].is_null(), "{shown}");
+    assert!(
+        text(&shown["baseProblem"]).contains("Each has commits"),
+        "{shown}"
+    );
+    let settings = project();
+    assert_eq!(settings["problem"], shown["baseProblem"]);
+    assert!(settings["problemSince"].is_null(), "{settings}");
+    // The merge is where it was, whatever else is there.
+    let still = merge();
+    assert_eq!(
+        (&still["reached"], &still["fresh"]),
+        (&json!(true), &json!(true)),
+        "{still}"
+    );
 }
 
 /// Two projects. While the first repository is gone, nobody can tell whether the merge still holds.

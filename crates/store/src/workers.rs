@@ -126,6 +126,8 @@ pub enum Progress {
     /// The owner wrote or an answer came, and this worker never got it. It has to read that
     /// before it can propose a result. Nothing changed.
     Unread,
+    /// The owner wrote to this Lead and has no answer yet. Nothing changed.
+    OwnerWaits,
     /// A Lead tried what only a phase's worker does, or the other way round.
     WrongRole,
     Fenced,
@@ -278,15 +280,17 @@ impl Store {
 
     /// The runner confirmed that a fenced worker is no longer running.
     pub async fn confirm_stopped(&self, worker: &Worker) -> Result<bool> {
-        let stopped = sqlx::query(
-            "UPDATE workers SET stopped=1
+        let stopped = self
+            .change(
+                sqlx::query(
+                    "UPDATE workers SET stopped=1
             WHERE space=? AND phase=? AND generation=? AND state='fenced'",
-        )
-        .bind(&worker.space)
-        .bind(&worker.phase)
-        .bind(worker.generation)
-        .execute(&self.0)
-        .await?;
+                )
+                .bind(&worker.space)
+                .bind(&worker.phase)
+                .bind(worker.generation),
+            )
+            .await?;
         Ok(stopped.rows_affected() == 1)
     }
 
@@ -622,12 +626,21 @@ async fn startable(
     let plan: i64 = sqlx::query_scalar("SELECT version FROM plans WHERE space=? AND task=?")
         .bind(space)
         .bind(&facts.task)
-        .fetch_one(tx)
+        .fetch_one(&mut *tx)
         .await?;
+    let other_runs: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM unsettled WHERE space=? AND task=? AND phase<>?)",
+    )
+    .bind(space)
+    .bind(&facts.task)
+    .bind(phase)
+    .fetch_one(tx)
+    .await?;
     Ok(match facts.status {
         _ if (facts.publication, plan) != (order.publication, order.plan) => Err(Refusal::Outdated),
         Status::Blocked(why) => Err(Refusal::PhaseBlocked(why)),
         Status::Done => Err(Refusal::PhaseDone),
+        _ if other_runs => Err(Refusal::Handoff(Blocked::OtherPhaseRuns)),
         _ => Ok(facts),
     })
 }

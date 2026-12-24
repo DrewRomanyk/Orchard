@@ -895,6 +895,37 @@ CREATE TABLE IF NOT EXISTS lead_news (
     FOREIGN KEY (seq) REFERENCES news (seq)
 ) STRICT;
 
+-- What the owner and the Leads of a project wrote to each other. It outlives every run. The run is
+-- the one that read the owner's message last, or the one that wrote the Lead's. A message of the
+-- owner is answered once a Lead wrote back and named it or a later one, and `answer` is what it
+-- wrote.
+CREATE TABLE IF NOT EXISTS lead_messages (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    project TEXT NOT NULL,
+    speaker TEXT NOT NULL CHECK (speaker IN ('owner', 'lead')),
+    written_by TEXT NOT NULL,
+    says TEXT NOT NULL CHECK (trim(says) <> ''),
+    at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    phase TEXT NOT NULL,
+    generation INTEGER,
+    call TEXT,
+    answer INTEGER REFERENCES lead_messages (seq),
+    UNIQUE (space, phase, generation, call),
+    CHECK (speaker = 'owner' OR (generation IS NOT NULL AND call IS NOT NULL AND answer IS NULL)),
+    FOREIGN KEY (space, project) REFERENCES projects (space, id),
+    FOREIGN KEY (space, phase) REFERENCES phases (space, id),
+    FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation)
+) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS lead_messages_insert AFTER INSERT ON lead_messages BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS lead_messages_update AFTER UPDATE ON lead_messages BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
 -- What a task has reached shows on every task that waits for it too.
 CREATE TRIGGER IF NOT EXISTS plans_update AFTER UPDATE ON plans BEGIN
     INSERT INTO changes (space, task) SELECT DISTINCT space, task FROM waits

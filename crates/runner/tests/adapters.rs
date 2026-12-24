@@ -221,6 +221,73 @@ fn the_claude_command_line_and_settings() {
     assert_eq!(settings["permissions"]["deny"][0], rule);
 }
 
+/// Every name that is not there gets an empty file while a command runs, so there are only as many
+/// as the disk needs. Git in the worker's folder passes over them.
+#[test]
+fn claude_code_gets_no_more_forbidden_names_than_the_disk_needs() {
+    let dir = tempfile::tempdir().unwrap();
+    let assignment = assignment(&dir);
+    let work = &assignment.folder;
+    let root = dir.path().canonicalize().unwrap();
+    let forbidden = || {
+        claude().prepare(&assignment).unwrap();
+        let settings = fs::read(root.join("private/run-1/claude-settings.json")).unwrap();
+        let settings: Value = serde_json::from_slice(&settings).unwrap();
+        let rules = settings["sandbox"]["filesystem"]["denyWrite"].clone();
+        let rules: Vec<PathBuf> = serde_json::from_value(rules).unwrap();
+        let ours = rules.iter().filter_map(|path| path.strip_prefix(work).ok());
+        let mut ours: Vec<_> = ours.map(|name| name.to_str().unwrap().to_owned()).collect();
+        ours.sort();
+        ours
+    };
+    // Without `.git` nobody can tell what the disk does.
+    let all = forbidden();
+    assert!(all.len() > 200 && all.contains(&".CLAUDE".into()));
+
+    let init = Command::new("git").args(["init", "-q"]).arg(work).status();
+    assert!(init.unwrap().success());
+    let same = fs::metadata(work.join(".GIT")).is_ok();
+    match same {
+        true => assert_eq!(forbidden(), all),
+        false => assert_eq!(forbidden(), [".claude", ".mcp.json"]),
+    }
+    if same || cfg!(not(target_os = "linux")) {
+        return;
+    }
+    for name in [".claude", ".mcp.json", ".bashrc", ".idea"] {
+        fs::write(work.join(name), "").unwrap();
+    }
+    fs::write(work.join("mine"), "").unwrap();
+    let mut status = Command::new("git");
+    status.arg("-C").arg(work).args(["status", "--short"]);
+    let status = status.output().unwrap();
+    assert_eq!(String::from_utf8(status.stdout).unwrap(), "?? mine\n");
+
+    // Orchard writes the list anew, and through no link.
+    let info = work.join(".git/info");
+    let outside = dir.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    for name in ["exclude", "exclude.new"] {
+        let theirs = outside.join(name);
+        fs::write(&theirs, "theirs").unwrap();
+        let _ = fs::remove_file(info.join(name));
+        std::os::unix::fs::symlink(&theirs, info.join(name)).unwrap();
+        forbidden();
+        assert_eq!(fs::read_to_string(theirs).unwrap(), "theirs");
+        let list = fs::symlink_metadata(info.join("exclude")).unwrap();
+        assert!(list.is_file() && list.len() > 100);
+    }
+    fs::remove_dir_all(&info).unwrap();
+    std::os::unix::fs::symlink(&outside, &info).unwrap();
+    let refused = claude().prepare(&assignment).unwrap_err().to_string();
+    assert!(refused.contains("is not a folder"), "{refused}");
+    fs::remove_file(&info).unwrap();
+
+    // A fresh copy has no such file of its own, so the disk takes both names for one.
+    fs::write(work.join(".GIT"), "").unwrap();
+    assert_eq!(forbidden(), all);
+}
+
 /// Its sandbox starts it again. Where that cannot work, every command would fail and say nothing.
 #[cfg(target_os = "linux")]
 #[test]
@@ -291,6 +358,7 @@ fn the_antigravity_command_line_and_settings() {
     let own = root.join("private/run-1/antigravity/.agents/mcp_config.json");
     let servers: Value = serde_json::from_slice(&fs::read(own).unwrap()).unwrap();
     assert_eq!(servers["mcpServers"].as_object().unwrap().len(), 1);
+    assert_eq!(servers["mcpServers"]["orchard"]["timeoutSeconds"], 900);
     for tool in ["get_brief", "finish_phase"] {
         assert_eq!(
             servers["mcpServers"]["orchard"]["tools"][tool]["eager"],

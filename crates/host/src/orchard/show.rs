@@ -15,15 +15,16 @@ use orchard_core::{
 use orchard_packs as packs;
 use orchard_store as store;
 
-use super::{brief, checks::Now, upstream::Asked};
+use super::{Reply, brief, checks::Now, upstream::Asked};
 use crate::types::*;
 
 /// What a view needs beside the store's answer.
 pub struct Around {
     /// The name of each account, by ID.
     pub accounts: BTreeMap<String, String>,
-    /// The newest commit of the project's base branch, if it could be read.
-    pub head: Option<String>,
+    /// The commit that new work in the project starts from, or why there is none. Empty if nobody
+    /// asked, or it takes long.
+    pub head: Option<Reply<String>>,
     /// Accepted branches that did not get to their repository yet.
     pub owed: Vec<store::Owed>,
     /// The branches that got the last accepted work of a phase, by phase.
@@ -39,6 +40,10 @@ pub struct Around {
 }
 
 impl Around {
+    fn starts_at(&self) -> Option<&String> {
+        self.head.as_ref()?.as_ref().ok()
+    }
+
     fn account(&self, id: &str) -> String {
         self.accounts.get(id).cloned().unwrap_or_else(|| id.into())
     }
@@ -266,6 +271,24 @@ pub fn news(news: store::NewsView) -> NewsLine {
     }
 }
 
+pub fn talk(message: store::TalkView) -> LeadMessage {
+    LeadMessage {
+        n: message.seq,
+        from: match message.state {
+            Some(_) => With::Owner,
+            None => With::Lead,
+        },
+        by: message.by,
+        at: message.at,
+        text: message.says,
+        state: message.state.map(|state| match state {
+            store::TalkState::Waits => TalkState::Waits,
+            store::TalkState::WithLead => TalkState::WithLead,
+            store::TalkState::Answered => TalkState::Answered,
+        }),
+    }
+}
+
 pub fn task(view: &store::TaskView, around: &Around) -> Task {
     let design = &view.summary;
     let revisions = view.revisions.iter().map(|revision| RevisionLine {
@@ -329,7 +352,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
 /// Where the work on a phase started, or would start now.
 pub fn base(view: &store::TaskView, position: usize, around: &Around) -> Option<String> {
     let known = view.phases[position].base.clone();
-    known.or_else(|| around.head.clone().filter(|_| position == 0))
+    known.or_else(|| around.starts_at().filter(|_| position == 0).cloned())
 }
 
 fn phase(
@@ -378,8 +401,11 @@ fn phase(
         branch: (!full.read_only && !full.runs.is_empty())
             .then(|| holder(&view.summary, position, around)),
         base_moved: first
-            .zip(around.head.as_ref())
+            .zip(around.starts_at())
             .is_some_and(|(first, head)| base_commit.is_some() && first != head),
+        base_problem: (around.head.as_ref())
+            .filter(|_| position == 0 && base_commit.is_none())
+            .and_then(|head| Some(head.as_ref().err()?.message.clone())),
         base_commit,
         needs_review: full.needs_review,
         went_ahead: full.went_ahead,
@@ -425,7 +451,10 @@ fn phase(
             .flat_map(|snapshot| brief::told_about(view, position, snapshot))
             .map(|(.., result)| result.id.clone())
             .collect(),
-        waiting: full.waiting.iter().map(message).collect(),
+        waiting: (full.waiting.iter())
+            .filter(|one| !(one.kind == CHECK_CHANGED && one.text == "pass"))
+            .map(message)
+            .collect(),
         handoff_blocked: full.blocked.map(|why| blocked(why).into()),
     }
 }
@@ -476,6 +505,7 @@ pub fn run(run: &store::RunView) -> Run {
             files: aside.files,
         }),
         kept: None,
+        closing: (run.ended_at.is_some() && !run.stopped).then_some(true),
     }
 }
 
@@ -751,7 +781,9 @@ fn upstream(of: &store::UpstreamView, asked: &Asked) -> Upstream {
         repository: of.repository.clone(),
         branch: of.branch.clone(),
         read_at: asked.read_at.map(moment),
-        problem: asked.problem.as_ref().map(|(_, why)| why.clone()),
+        problem: (asked.problem.as_ref())
+            .map(|(_, why)| why.clone())
+            .or_else(|| asked.apart.clone()),
         problem_since: asked.problem.as_ref().map(|(since, _)| moment(*since)),
     }
 }
@@ -857,10 +889,19 @@ pub fn blocked(why: Blocked) -> &'static str {
     match why {
         Blocked::Denied => "This account cannot be used now.",
         Blocked::UnknownOutcome => "Something the last worker did may or may not have happened.",
-        Blocked::NotStopped => "Orchard has not confirmed yet that the last worker stopped.",
+        Blocked::NotStopped => {
+            "Orchard has not confirmed yet that the last worker stopped. If this takes longer than \
+             a minute, the end of its log says what may still run. End that, or restart your \
+             computer."
+        }
         Blocked::EditsNotKept => "Orchard is still keeping the last worker's unfinished edits.",
         Blocked::NotReviewed => {
             "The last worker had its own logins. Look at what it did and say so first."
+        }
+        Blocked::OtherPhaseRuns => {
+            "The agent of another phase of this task may still be working, so nothing starts here \
+             before that is settled. The log of that phase says why. If nobody can prove that it \
+             has ended, you can accept that once for its account, on the Accounts page."
         }
         Blocked::AskOwner => "This needs your tap.",
     }

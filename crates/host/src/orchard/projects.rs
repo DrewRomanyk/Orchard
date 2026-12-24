@@ -8,7 +8,7 @@ use std::{
 };
 
 use orchard_runner::{Branch, Chosen, Commit, Error, Project, Repository};
-use orchard_store::{Given, LogKind, Owed, ProjectView, Worker};
+use orchard_store::{Given, LogKind, Owed, ProjectView, UpstreamView, Worker};
 
 use tokio::{sync::OwnedMutexGuard, time::timeout};
 
@@ -27,7 +27,18 @@ pub struct Head {
     /// When reading began and ended.
     began: Instant,
     read: Instant,
-    commit: Reply<String>,
+    /// Something changed since, so nobody goes by it. It is only still shown.
+    forgotten: bool,
+    /// The settings that it was read by.
+    pub base: String,
+    pub upstream: Option<UpstreamView>,
+    /// Each branch by itself. The other one is empty if there is none, or it was never read.
+    pub own: Reply<String>,
+    pub theirs: Reply<Option<String>>,
+    /// The newer one of the two, where new work starts.
+    pub commit: Reply<String>,
+    /// Why there is no newer one, if each has something of its own.
+    pub apart: Option<String>,
 }
 
 const MOST_CHECKS: usize = 32;
@@ -161,14 +172,18 @@ impl Orchard {
     /// Reads the newest commit of the base branch from the owner's repository, now. If what is known
     /// of the project's upstream is newer, it is that one.
     pub(super) async fn read_head(&self, project: &ProjectView) -> Reply<String> {
+        self.read_heads(project).await.commit
+    }
+
+    pub(super) async fn read_heads(&self, project: &ProjectView) -> Head {
         let wanted = Instant::now();
         let reading = self.reading(&project.id);
         let _reading = reading.lock().await;
         // Everybody who waited takes the first read that began after they wanted it. Otherwise a
         // slow repository would be read once more for each of them.
         let known = lock(&self.heads).get(&project.id).cloned();
-        match known.filter(|head| head.began >= wanted) {
-            Some(head) => head.commit,
+        match known.filter(|head| head.began >= wanted && !head.forgotten) {
+            Some(head) => head,
             None => self.read_head_now(project).await,
         }
     }
@@ -195,39 +210,68 @@ impl Orchard {
 
     /// Nobody believes what was known about the base branch any more.
     pub(super) fn forget_head(&self, project: &str) {
-        lock(&self.heads).remove(project);
+        if let Some(head) = lock(&self.heads).get_mut(project) {
+            head.forgotten = true;
+        }
     }
 
-    async fn read_head_now(&self, project: &ProjectView) -> Reply<String> {
+    /// Why nobody knows where to start, as far as it was read by these settings.
+    pub(super) fn apart(&self, project: &ProjectView) -> Option<String> {
+        let heads = lock(&self.heads);
+        let head = heads.get(&project.id)?;
+        let same = head.upstream == project.upstream && head.base == project.base;
+        head.apart.clone().filter(|_| same)
+    }
+
+    async fn read_head_now(&self, project: &ProjectView) -> Head {
         let began = Instant::now();
-        let commit = match self.read_branch(project, project.base.clone()).await {
-            Ok(own) => self.or_newer(project, own).await,
-            Err(refusal) => Err(refusal),
+        let own = self.read_branch(project, project.base.clone()).await;
+        let theirs = self.known_theirs(project).await;
+        let newer = match (&own, &theirs) {
+            (Ok(own), Ok(Some(theirs))) => self.newer(project, own, theirs).await,
+            (own, Ok(_)) => own.clone().map(Ok),
+            (own, Err(refusal)) => own.clone().and(Err(refusal.clone())),
+        };
+        let (commit, apart) = match newer {
+            Ok(Ok(commit)) => (Ok(commit), None),
+            Ok(Err(why)) => (Err(Refusal::new(Problem::Blocked, why.clone())), Some(why)),
+            Err(refusal) => (Err(refusal), None),
         };
         let head = Head {
             began,
             read: Instant::now(),
-            commit: commit.clone(),
+            forgotten: false,
+            base: project.base.clone(),
+            upstream: project.upstream.clone(),
+            own,
+            theirs,
+            commit,
+            apart: apart.clone(),
         };
-        lock(&self.heads).insert(project.id.clone(), head);
-        commit
+        let before = lock(&self.heads).insert(project.id.clone(), head.clone());
+        // Nothing of this is stored, so no page would hear of it.
+        if before.and_then(|head| head.apart) != apart {
+            self.everything_changed();
+        }
+        head
     }
 
-    /// The same for showing it, at most a few seconds old. `None` if it cannot be read, or not
-    /// soon. It is then shown when it is there.
-    pub(super) async fn head(&self, project: &ProjectView) -> Option<String> {
+    /// The same for showing it, at most a few seconds old. `None` if it cannot be read soon.
+    /// It is then shown when it is there.
+    pub(super) async fn head(&self, project: &ProjectView) -> Option<Reply<String>> {
         let read = {
             let (project, orchard) = (project.clone(), self.clone());
             tokio::spawn(async move { orchard.shown_head(&project).await })
         };
-        timeout(SOON, read).await.ok()?.ok()?
+        timeout(SOON, read).await.ok()?.ok()
     }
 
-    async fn shown_head(&self, project: &ProjectView) -> Option<String> {
+    async fn shown_head(&self, project: &ProjectView) -> Reply<String> {
         let known = || {
             let heads = lock(&self.heads);
             let head = heads.get(&project.id)?;
-            (head.read.elapsed() < FRESH).then(|| head.commit.clone().ok())
+            let fresh = head.read.elapsed() < FRESH && !head.forgotten;
+            fresh.then(|| head.commit.clone())
         };
         if let Some(head) = known() {
             return head;
@@ -238,7 +282,7 @@ impl Orchard {
         if let Some(head) = known() {
             return head;
         }
-        self.read_head_now(project).await.ok()
+        self.read_head_now(project).await.commit
     }
 
     /// The branch of a phase, in Orchard's copy and in the owner's repository.

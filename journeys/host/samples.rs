@@ -26,6 +26,7 @@ pub fn run() -> Run {
         detail: None,
         set_aside: None,
         kept: None,
+        closing: None,
     }
 }
 
@@ -36,6 +37,7 @@ pub fn ended(ending: Ending) -> Run {
         ending: Some(ending),
         detail: Some(s("Usage limit reached until 23:08")),
         kept: Some(s("/Users/drew/Orchard/kept/p-1")),
+        closing: Some(true),
         set_aside: Some(SetAside {
             reference: s("refs/orchard/aside/p/1"),
             files: 2,
@@ -137,6 +139,7 @@ pub fn phase() -> Phase {
         blocked_by: None,
         branch: None,
         base_commit: None,
+        base_problem: None,
         run: None,
         save: None,
         result: None,
@@ -183,6 +186,7 @@ pub fn full_phase() -> Phase {
         blocked_by: Some(s("Its design is not approved.")),
         branch: Some(s("orchard/task-build")),
         base_commit: Some(s("c0")),
+        base_problem: Some(s("Each has commits that the other has not.")),
         run: Some(run()),
         save: Some(Save {
             number: 1,
@@ -415,6 +419,22 @@ pub fn initiative() -> Initiative {
     }
 }
 
+/// One of the owner in this state, or one of the Lead.
+pub fn lead_message(state: Option<TalkState>) -> LeadMessage {
+    LeadMessage {
+        n: 2,
+        from: if state.is_some() {
+            With::Owner
+        } else {
+            With::Lead
+        },
+        by: s(if state.is_some() { "Drew" } else { "codex" }),
+        at: s(AT),
+        text: s("What is left?"),
+        state,
+    }
+}
+
 pub fn news() -> NewsLine {
     NewsLine {
         n: 4,
@@ -559,6 +579,15 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
             until: s("2026-12-27T09:30:00Z"),
             guessed: false,
         }),
+        plugin: available.then(|| s("t3-code")),
+        risk: available.then(|| Risk {
+            says: s(
+                "T3 Code closes the agent's thread, but can't prove that every program it \
+                     started has ended.",
+            ),
+            number: 3,
+            accepted_at: Some(s("2026-07-28T09:12:00Z")),
+        }),
         kept: available.then(kept_answer),
         needs_restart: None,
         runs_as: (kind == AccountKind::Codex).then(|| s("It runs as whoever is signed in then.")),
@@ -606,7 +635,16 @@ pub fn bundles() -> Bundles {
 pub fn plugins() -> Plugins {
     Plugins {
         refused: vec![refused(FolderKind::Runner)],
+        missing: vec![missing_plugin()],
         attached: vec![plugin()],
+    }
+}
+
+pub fn missing_plugin() -> MissingPlugin {
+    MissingPlugin {
+        id: s("workshop"),
+        name: s("workshop"),
+        folder: s("/Users/drew/runners/workshop"),
     }
 }
 
@@ -627,7 +665,7 @@ pub fn plugin() -> Plugin {
         accounts: vec![PluginAccount {
             theirs: s("codex-abc"),
             name: s("Codex through t3-code"),
-            product: s("T3 Code 0.0.30"),
+            product: s("T3 Code"),
             pays: s("The plugin says: your ChatGPT plan"),
             reach: s("Everything that you can"),
             about: s("Data goes to OpenAI."),
@@ -642,6 +680,7 @@ pub fn plugin() -> Plugin {
         agreed_at: Some(s("2026-12-23T09:00:00Z")),
         sign_in: Some(s("ORCHARD_PLUGIN_DATA=/private node sign-in.mjs")),
         why: Some(s("It took too long.")),
+        blocked: Some(s("runner.json is missing.")),
     }
 }
 
@@ -695,6 +734,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "ConfirmAccount",
             json!({"requestId": "1", "theirs": "codex-abc", "shown": "f1"}),
+        ),
+        (
+            "AcceptRisk",
+            json!({"requestId": "1", "accept": false, "number": 3}),
         ),
         ("AskTool", json!({"requestId": "1"})),
         (
@@ -852,6 +895,11 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"name": "test", "state": "fail", "attempt": 2}),
         ),
         (
+            "WriteToLead",
+            json!({"requestId": "1", "text": "What is left?", "accountId": "codex",
+            "generation": 2, "working": false, "newest": 4, "reviewed": true}),
+        ),
+        (
             "AskLead",
             json!({"requestId": "1", "version": 1, "accountId": "codex", "generation": 2,
             "working": false, "waiting": ["m1"], "reviewed": true}),
@@ -929,7 +977,6 @@ pub fn pull_request() -> PullRequest {
         author: s("Kim <kim@example.com>"),
         credit: s("Made with Orchard by Codex"),
         changes: changes(),
-        starts_programs: true,
         programs: vec![s(".github/workflows/test.yml")],
         not_passed: vec![NotPassed {
             name: s("Test"),
