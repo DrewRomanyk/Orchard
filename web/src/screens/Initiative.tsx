@@ -59,7 +59,15 @@ function Page({ initiative, project, tasks, all }: { initiative: Initiative; pro
           <CompleteIt initiative={initiative} all={all} />
         </section>
       ) : null}
-      {running.length > 0 && state === "completing" && <p role="status">{count(running.length, "worker")} {running.length === 1 ? "is" : "are"} still being stopped.</p>}
+      {running.length > 0 && state === "completing" && (
+        <div role="status">
+          <p>{running.length === 1 ? "This worker is" : "These workers are"} still being stopped:</p>
+          <ul className="pl-4.5">{running.map(({ phaseId }) => {
+            const task = all.find((one) => one.phases.some((p) => p.id === phaseId));
+            return <li key={phaseId}>{task ? <><Inert text={task.phases.find((p) => p.id === phaseId)!.name} /> of <a className="text-primary" href={href(["tasks", task.id], { phase: phaseId })}><Inert text={task.title} /></a></> : "Its task is not here any more"}</li>;
+          })}</ul>
+        </div>
+      )}
       <section aria-labelledby="its-tasks" className="grid grid-cols-[minmax(0,1fr)] gap-1">
         <h2 id="its-tasks" className="text-lg font-semibold">Tasks</h2>
         {tasks.length === 0 && <p>None yet.</p>}
