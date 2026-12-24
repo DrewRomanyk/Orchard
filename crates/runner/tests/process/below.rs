@@ -82,8 +82,13 @@ struct Crowd(Vec<Child>);
 impl Crowd {
     fn of(many: usize) -> Self {
         let mut sleep = Command::new("/bin/sleep");
-        sleep.arg("600").stdout(Stdio::null());
-        Self((0..many).map(|_| sleep.spawn().unwrap()).collect())
+        sleep.arg("60").stdout(Stdio::null());
+        // If one cannot start, those before it still end with this.
+        let mut crowd = Self(Vec::new());
+        for _ in 0..many {
+            crowd.0.push(sleep.spawn().unwrap());
+        }
+        crowd
     }
 }
 
@@ -116,7 +121,8 @@ fn a_program_that_is_faster_than_any_look_ends_too() {
         // The shell starts nothing after it, because no place may be left. It gets little of what the other tests need.
         let _alone = COUNTED.lock();
         let _crowd = Crowd::of(400);
-        let guard = limited_guard(&more_processes(500));
+        // The guard wants 300 to start. Other agents of this account need the rest.
+        let guard = limited_guard(&more_processes(400));
         let waiting = Waiting::start(&guard, &stage.path("guard")).unwrap();
         let (run, events) = waiting.go(&launch, adapter.reader()).unwrap();
         until(&events, "ready");
@@ -130,6 +136,38 @@ fn a_program_that_is_faster_than_any_look_ends_too() {
         sleep(SECOND);
         assert_eq!(count(), last, "{next}: It still runs");
     }
+}
+
+/// Whoever started the Host may ignore the ends of their children, and that is handed on. Linux then
+/// collects them by itself, so the guard would never hear how the agent ended, and a number could be
+/// used again before the guard sends a signal to it.
+#[test]
+fn a_guard_hears_of_every_end_even_if_the_host_ignores_them() {
+    let stage = Stage::new();
+    // Not a shell, because some never ignore this one.
+    let ignore = "$SIG{CHLD} = 'IGNORE'; exec @ARGV or die";
+    let program = guard().program.to_str().unwrap().to_owned();
+    let guard = GuardCommand {
+        program: "/usr/bin/perl".into(),
+        args: vec!["-e".into(), ignore.into(), program],
+    };
+    let ignored = "grep SigIgn /proc/$PPID/status /proc/$$/status > ignored";
+    let (adapter, launch) = stage.shell(&format!("{ignored}; {FINISHED}"));
+    let waiting = Waiting::start(&guard, &stage.path("guard")).unwrap();
+    let (_run, events) = waiting.go(&launch, adapter.reader()).unwrap();
+    let (_, ended) = rest(&events);
+    assert_eq!(ended.ending, Ending::Finished);
+    assert!(ended.stopped.confirmed);
+    let ignored = fs::read_to_string(stage.path("work/ignored")).unwrap();
+    let masks = ignored
+        .lines()
+        .map(|line| line.rsplit('\t').next().unwrap());
+    let masks: Vec<_> = masks.map(|m| u64::from_str_radix(m, 16).unwrap()).collect();
+    // SIGCHLD is 17.
+    assert!(
+        masks.len() == 2 && masks.iter().all(|mask| mask >> 16 & 1 == 0),
+        "{ignored}"
+    );
 }
 
 /// Its number and that of its group can belong to somebody else once it was collected.
