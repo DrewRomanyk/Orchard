@@ -1195,8 +1195,9 @@ sent! {
         needs_restart: bool,
         /// Only on an account that is paid by use. `SetStarts` sends it back.
         by_use: PaidByUse,
-        /// A mark of who is signed in, if the tool says so. It is another one for another person. The page
-        /// sends it back with every tap that starts something, now or later. It never shows it.
+        /// A mark of who is signed in, if the tool says so. It is another one for another person. On an
+        /// account of a plugin it is a mark of what the owner confirmed. The page sends it back with
+        /// every tap that starts something, now or later. It never shows it.
         signed_in: String,
         /// Present if the tool does not say who is signed in. The owner has to read it before
         /// anything starts on it, by a tap or by itself.

@@ -52,6 +52,9 @@ pub struct AccountView {
     pub balanced: bool,
     /// `None` for every other account.
     pub by_use: Option<PaidByUse>,
+    /// The plugin that starts its agents. `kind` then only says whose rules hold for who pays, and
+    /// not which tool works.
+    pub plugin: Option<String>,
     pub limit: Option<AtLimit>,
 }
 
@@ -645,10 +648,21 @@ impl Store {
     }
 
     pub async fn accounts(&self, space: &str) -> Result<Vec<AccountView>> {
-        type Row = (String, String, String, String, bool, Option<String>, i64);
+        type Row = (
+            String,
+            String,
+            String,
+            String,
+            bool,
+            Option<String>,
+            i64,
+            Option<String>,
+        );
         let mut limits = limits(&self.0, space).await?;
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT id,name,kind,budget,balanced,by_use,choice FROM accounts WHERE space=? ORDER BY id",
+            "SELECT id,name,kind,budget,balanced,by_use,choice,plugin FROM accounts a
+            LEFT JOIN plugin_accounts p ON p.space=a.space AND p.account=a.id
+            WHERE a.space=? ORDER BY id",
         )
         .bind(space)
         .fetch_all(&self.0)
@@ -656,7 +670,7 @@ impl Store {
         let rows = rows.into_iter();
         Ok(rows
             .map(
-                |(id, name, kind, budget, balanced, by_use, number)| AccountView {
+                |(id, name, kind, budget, balanced, by_use, number, plugin)| AccountView {
                     limit: limits.remove(&id),
                     id,
                     name,
@@ -664,6 +678,7 @@ impl Store {
                     budget: budget_named(&budget),
                     balanced,
                     by_use: by_use.map(|mark| PaidByUse { mark, number }),
+                    plugin,
                 },
             )
             .collect())

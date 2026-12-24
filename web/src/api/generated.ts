@@ -70,8 +70,9 @@ export type Account = {
   /** Only on an account that is paid by use. `SetStarts` sends it back. */
   byUse?: PaidByUse,
   /**
-   * A mark of who is signed in, if the tool says so. It is another one for another person. The page
-   * sends it back with every tap that starts something, now or later. It never shows it.
+   * A mark of who is signed in, if the tool says so. It is another one for another person. On an
+   * account of a plugin it is a mark of what the owner confirmed. The page sends it back with
+   * every tap that starts something, now or later. It never shows it.
    */
   signedIn?: string,
   /**

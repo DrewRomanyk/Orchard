@@ -776,11 +776,11 @@ export class Mock {
     const known = this.world.accounts.find((account) => account.id === id);
     if (known) {
       const { says, number } = found(known.risk);
-      known.risk = { says, number: number + 1 };
+      Object.assign(known, { risk: { says, number: number + 1 }, signedIn: `confirmed-${number + 1}` });
       return;
     }
     this.world.accounts.push({
-      id, name: one.name, kind: "codex", available: true, budget: "not_set", starts: "ask", pays: one.pays, reach: one.reach, plugin: plugin.id,
+      id, name: one.name, kind: "codex", available: true, budget: "not_set", starts: "ask", pays: one.pays, reach: one.reach, plugin: plugin.id, signedIn: "confirmed-0",
       risk: { number: 0, says: "T3 Code closes the agent's thread, but can't prove that every program it started has ended." },
     });
   }
@@ -1274,8 +1274,9 @@ export class Mock {
   }
 
   #samePerson(accountId: string, shown: string | undefined): void {
-    if (this.#account(accountId).signedIn === shown) return;
-    throw outdated(shown === undefined ? "This page does not know who is signed in to this account. Load it again." : "Another person is signed in to this account now. Look at it again.");
+    const { signedIn, plugin } = this.#account(accountId);
+    if (signedIn === shown) return;
+    throw outdated(plugin !== undefined ? "You confirmed this account again since this page showed it. Look at it again." : shown === undefined ? "This page does not know who is signed in to this account. Load it again." : "Another person is signed in to this account now. Look at it again.");
   }
 
   #declineList(projectId: string, { proposal }: T.DeclineProposal): void {
