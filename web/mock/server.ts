@@ -610,10 +610,10 @@ export class Mock {
   merged(id: string): void {
     const task = this.task(id);
     if (task.stage !== "on_its_way") return;
-    task.stage = "done";
     const { pullRequest } = task;
     const proof = pullRequest ? `${pullRequest.base} has ${pullRequest.commit}` : "The base branch contains its commit.";
     task.plan.words.push({ number: this.#nextWord(task), by: "repository", point: "merged", reached: true, resultId: this.#delivered(task)!, at: iso(), readAt: iso(), fresh: true, proof });
+    this.#staged(task);
     task.updatedAt = iso();
     this.#stand(task);
     this.changed([id], [task.projectId]);
@@ -630,6 +630,7 @@ export class Mock {
     const { host, repository, branch } = upstream;
     const earlier = task.pullRequest;
     if (earlier && earlier.state !== "half") throw new Refused("blocked", `Pull request #${earlier.number} was opened for this task already. Orchard cannot send a later result to it yet.`);
+    if (task.stage === "done" || this.#merged(task).includes(last.result.id)) throw new Refused("blocked", "This task is merged already.");
     const own = `orchard/${task.id}`;
     const { sends, ...more } = this.wouldSend;
     const before = earlier?.resultId === last.result.id ? this.#texts.get(task.id) : undefined;
@@ -826,7 +827,12 @@ export class Mock {
     plan.words.push(...sets.map((one) => ({
       number, by: "owner" as const, name: this.world.owner, point: one, reached, resultId, at: iso(), readAt: iso(), fresh: true, proof: note.trim(), ...(flag !== undefined && one !== "merged" && { flag }),
     })));
-    if (task.stage !== "dropped") task.stage = reads(this.#known(task.id), "done") === "reached" ? "done" : "on_its_way";
+    if (task.stage !== "dropped") this.#staged(task);
+  }
+
+  /** How far a task with an accepted result is. */
+  #staged(task: Task): void {
+    task.stage = reads(this.#known(task.id), "done") === "reached" ? "done" : "on_its_way";
   }
 
   /** Higher than every word before it, also than those that a test put there. */

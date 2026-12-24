@@ -766,7 +766,9 @@ test("what is accepted but not merged is on its way, and never called done or op
   await orchard.open("tasks/t-late");
   await expect(page.locator("#main header p").first()).toContainText("Build: result ready");
   Object.assign(mock.task("t-late"), { stage: "on_its_way" });
-  for (const phase of mock.task("t-late").phaseDetails) phase.status = "done";
+  const { phaseDetails } = mock.task("t-late");
+  for (const phase of phaseDetails) phase.status = "done";
+  phaseDetails.at(-1)!.result = { ...phaseDetails[0]!.result!, id: "res-late-r" };
   mock.changed(["t-late"], ["prj-orchard"]);
   await expect(page.locator("#main header p").first()).toContainText("Accepted, on its way");
   await page.goto(`${orchard.url}#/initiatives/i-handoff`);

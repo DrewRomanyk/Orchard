@@ -83,7 +83,9 @@ test("a task that is open moves with its state, and can be folded away", async (
   await expect(nav.getByRole("button", { name: "Working, 1" })).toHaveAttribute("aria-current", "true");
   orchard.mock.changed();
   await expect(row).toHaveCount(0);
-  for (const phase of orchard.mock.task("t-pays").phaseDetails) phase.status = "done";
+  const { phaseDetails } = orchard.mock.task("t-pays");
+  for (const phase of phaseDetails) phase.status = "done";
+  phaseDetails.at(-1)!.result = { ...phaseDetails[0]!.result!, id: "res-pays-r" };
   orchard.mock.task("t-pays").stage = "on_its_way";
   orchard.mock.changed();
   await expect(row).toHaveAccessibleName(/, accepted, on its way$/);
