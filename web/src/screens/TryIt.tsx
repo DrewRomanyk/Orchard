@@ -1,6 +1,6 @@
-import { useRef, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import type { HowToTry, Phase, PhaseResult, Preview, StartPreview, StopPreview } from "../api/types.ts";
+import type { HowToTry, Phase, PhaseResult, Preview, StartPreview, StopPreview, Task } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Output } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
@@ -33,24 +33,37 @@ export function TryIt({ result, phase, view, waits }: { result: PhaseResult; pha
     );
   }
   return (
-    <section aria-labelledby={idOf(phase)} className="grid grid-cols-[minmax(0,1fr)] gap-2.5 border-t border-border pt-3">
-      <h5 id={idOf(phase)} tabIndex={-1} className="font-semibold">Try it yourself</h5>
+    <Part phase={phase}>
       {own && <Own one={own} earlier={earlier} current={waits && !earlier} phase={phase} />}
-      {!own && one && busy && <Elsewhere one={one} phase={phase} />}
-      {waits && project?.howToTry && !busy && <Tap how={project.howToTry} newest={value && { id: one?.id }} result={result} phase={phase} again={own !== undefined && !earlier} />}
+      {!own && one && busy && <Elsewhere one={one} phase={phase} task={view.task} />}
+      {waits && project?.howToTry && <Tap how={project.howToTry} newest={value && { id: one?.id }} result={result} phase={phase} busy={busy} again={own !== undefined && !earlier} />}
+    </Part>
+  );
+}
+
+/** If somebody decides elsewhere, all of it goes. The result is then the nearest thing to have the focus. */
+function Part({ phase, children }: { phase: Phase; children: ReactNode }) {
+  const box = useRef<HTMLElement>(null);
+  useHandsOver(box, `r-${phase.id}`);
+  return (
+    <section ref={box} aria-labelledby={idOf(phase)} className="grid grid-cols-[minmax(0,1fr)] gap-2.5 border-t border-border pt-3">
+      <h5 id={idOf(phase)} tabIndex={-1} className="font-semibold">Try it yourself</h5>
+      {children}
     </section>
   );
 }
 
-function Tap({ how, newest, result, phase, again }: { how: HowToTry; newest: { id: string | undefined } | undefined; result: PhaseResult; phase: Phase; again: boolean }) {
+/** `busy` hides it while one runs. It stays, so that it says afterwards what changed meanwhile. */
+function Tap({ how, newest, result, phase, busy, again }: { how: HowToTry; newest: { id: string | undefined } | undefined; result: PhaseResult; phase: Phase; busy: boolean; again: boolean }) {
   const change = useChange(`phase ${phase.id}`);
   const shown = useShown(newest && { result: { resultId: result.id, commit: result.commit }, howToTry: how, newest: newest.id }, {
     result: (was, now) => `the result, from commit ${short(was.commit)} to ${short(now.commit)}`, howToTry: "the command that serves the page",
     // It says nothing about this result, and the Host starts no second one.
     newest: () => undefined,
   });
+  if (busy) return null;
   return (
-    <>
+    <ForNow phase={phase}>
       <p>
         Orchard starts the project’s program from commit <code>{short(result.commit)}</code> and gives you a link.
         {" "}<b>This runs code that an agent wrote, on this computer.</b> It proves nothing and is no check.
@@ -60,7 +73,8 @@ function Tap({ how, newest, result, phase, again }: { how: HowToTry; newest: { i
         void change.send<Preview[], StartPreview>(`${paths.phase(phase.id)}/preview`, { ...result, howToTry, ...(newest !== undefined && { newest }) }, {
           say: "It is starting", shows: paths.read.previews, focus: idOf(phase),
         })}>{again ? "Try it again" : "Try it"}</Act>
-    </>
+      <p className="text-sm text-muted-foreground">So far this works only if Orchard runs on a Mac.</p>
+    </ForNow>
   );
 }
 
@@ -68,7 +82,7 @@ function Tap({ how, newest, result, phase, again }: { how: HowToTry; newest: { i
 function ForNow({ phase, children }: { phase: Phase; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   useHandsOver(box, idOf(phase));
-  return <div ref={box}>{children}</div>;
+  return <div ref={box} className="grid grid-cols-[minmax(0,1fr)] gap-2.5">{children}</div>;
 }
 
 /** `current` says that this result still waits for the owner. Otherwise Orchard ends it at its next look. */
@@ -76,6 +90,9 @@ function Own({ one, earlier, current, phase }: { one: Preview; earlier: boolean;
   const { online } = useStatus();
   const change = useChange(`phase ${phase.id}`);
   const { address, howToTry: { note } } = one;
+  // The Host says no more than that it starts, also when it only looks again.
+  const [opened, open] = useState<string>();
+  if (one.state === "open" && opened !== one.id) open(one.id);
   const state = current || !goesOn(one) ? one.state : "stopping";
   // Without Orchard nobody knows whose program answers there. After the tap on Stop the owner is done with it.
   const link = state === "open" && online && !change.busy ? address : undefined;
@@ -83,7 +100,8 @@ function Own({ one, earlier, current, phase }: { one: Preview; earlier: boolean;
     <>
       <p role="status">
         {earlier && "This is about an earlier result of this phase. "}
-        {state === "starting" ? <><b>It is not open yet.</b> The link appears here once Orchard is sure that this program answers, and no other one.</>
+        {!online && state !== "ended" ? <b>Nobody knows how it stands until Orchard answers again.</b>
+          : state === "starting" ? <><b>{opened === one.id ? "There is no link right now." : "It is not open yet."}</b> The link appears here once Orchard is sure that this program answers, and no other one.</>
           : state === "open" ? <><b>It is open.</b> It ends when you stop it, decide about this result or stop Orchard, and after an hour.</>
           : state === "stopping" ? <b>It is being stopped.</b>
           : <><b>It ended.</b> {one.why && <Inert text={one.why} />}</>}
@@ -100,13 +118,14 @@ function Own({ one, earlier, current, phase }: { one: Preview; earlier: boolean;
   );
 }
 
-function Elsewhere({ one, phase }: { one: Preview; phase: Phase }) {
+function Elsewhere({ one, phase, task }: { one: Preview; phase: Phase; task: Task }) {
   const change = useChange(`phase ${phase.id}`);
+  const other = one.taskId === task.id ? task.phaseDetails.find((p) => p.id === one.phaseId)?.name : undefined;
   return (
     <>
       <p role="status">
         {one.state === "stopping" ? "Orchard is stopping a result of" : "Only one result can be open at a time, and now it is one of"}
-        {" "}<a className="text-primary" href={href(["tasks", one.taskId], { phase: one.phaseId })}><Inert text={one.title} /></a> in <Inert text={one.project} />.
+        {" "}<a className="text-primary" href={href(["tasks", one.taskId], { phase: one.phaseId })}><Inert text={other ?? one.title} /></a> in {other === undefined ? <Inert text={one.project} /> : "this task"}.
       </p>
       {one.state !== "stopping" && <ForNow phase={phase}><Stop key={one.id} one={one} phase={phase} change={change}>Stop the other one</Stop></ForNow>}
     </>

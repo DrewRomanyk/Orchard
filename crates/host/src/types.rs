@@ -587,6 +587,9 @@ sent! {
         waiting: Vec<Message>,
         ;
         blocked_by: String,
+        /// Set if the next worker would start without a merge that this phase waited for, or if
+        /// nobody can tell. Say it beside Start and Continue.
+        starts_without: WithoutMerge,
         /// The branch that Orchard adds this phase's accepted work to the owner's repository as.
         branch: String,
         /// The exact commit the work started from or would start from.
@@ -632,6 +635,13 @@ sent! {
     }
 
     struct SetAside { #[serde(rename = "ref")] reference: String, files: i64, }
+
+    struct WithoutMerge {
+        says: String,
+        /// The phase does not start by itself like this. `false` if the owner started an earlier
+        /// phase that it builds on with the same thing on screen. It holds back no tap.
+        asks_first: bool,
+    }
 
     struct Save { number: i64, commit: String, note: String, at: String, }
 

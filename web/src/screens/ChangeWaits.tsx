@@ -180,9 +180,8 @@ function One({ id, wait, other, first, project, steps, set, move, remove }: {
           )}
         </Field>
       </div>
-      {/* Until the Host can tell where the merge is missing: https://github.com/DrewRomanyk/Orchard/issues/100 */}
       {!project && wait.phase !== undefined && wait.phase !== first && !BEFORE_MERGE.includes(wait.until) && (
-        <p className="text-muted-foreground"><Inert text={wait.phase} /> goes on from the result before it, so it may not get the merged code. Only <Inert text={first ?? "the first phase"} /> starts from the base branch.</p>
+        <p className="text-muted-foreground"><Inert text={wait.phase} /> goes on from the work before it. If that does not have the merged code, you read so beside Start, and it does not start by itself.</p>
       )}
       <Field label="Why (optional)">
         {(ids) => <input {...ids} value={wait.why} autoComplete="off" onChange={(e) => set({ why: e.target.value })} />}

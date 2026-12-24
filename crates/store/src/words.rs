@@ -252,6 +252,21 @@ impl Store {
         Ok(rows.collect())
     }
 
+    /// Since when what is known about the merge of an accepted result is as it is, in Unix
+    /// milliseconds: since it was accepted, or since somebody last gave another answer.
+    pub async fn merge_known_since(&self, space: &str, result: &str) -> Result<Option<i64>> {
+        sqlx::query_scalar(
+            "SELECT max(CAST(round(unixepoch(r.decided_at,'subsec')*1000) AS INTEGER), coalesce(
+                (SELECT max(w.at) FROM words w WHERE w.space=r.space AND w.result=r.id
+                    AND w.point='merged'), 0))
+            FROM results r WHERE r.space=? AND r.id=? AND r.decision='accepted'",
+        )
+        .bind(space)
+        .bind(result)
+        .fetch_optional(&self.0)
+        .await
+    }
+
     /// Whether the Host looked at this project before, see [`Report::first`].
     pub async fn has_looked(&self, space: &str, project: &str) -> Result<bool> {
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM first_looks WHERE space=? AND project=?)")

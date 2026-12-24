@@ -20,6 +20,8 @@ export class Previews {
   one: Preview | undefined;
   /** What the Host says to every tap where it cannot try anything, as on Linux. */
   cannot: string | undefined;
+  /** Whether the Host has not looked yet, so it says for a moment what is not true any more. */
+  late = false;
   #tries = 0;
 
   list = (): Preview[] => (this.one ? [this.one] : []);
@@ -59,7 +61,7 @@ export class Previews {
   /** The Host looks every two seconds. Returns whether it ends because nobody waits for the owner's word any more. */
   settle(task: (id: string) => Task | undefined): boolean {
     const { one } = this;
-    if (!one || !goesOn(one) || one.state === "stopping") return false;
+    if (this.late || !one || !goesOn(one) || one.state === "stopping") return false;
     const its = task(one.taskId);
     if (its && waits(its, its.phaseDetails.find((p) => p.id === one.phaseId), one.resultId, one.commit)) return false;
     this.is("stopping");

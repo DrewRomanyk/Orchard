@@ -49,62 +49,84 @@ test("a task that is held back says by which others and why, and those say it to
   await expect(page).toHaveURL(/#\/tasks\/t-logs$/);
 });
 
+const UNSEEN = "Build starts from next, and Orchard cannot see whether “List every journey in one index” is in it.";
+const BEHIND = "Review starts from the work of Build, and Orchard cannot see whether “List every journey in one index” is in it.";
+const HINT = "If you bring the merge into the base branch first, the worker gets that code.";
+
 test("a start says which merged code the worker may not get, and holds if that is news", async ({ page, orchard }) => {
   const { mock } = orchard;
-  const wait = { on: "t-index", notInBase: true };
-  waits(orchard, "t-logs", [{ ...wait, notInBase: false }]);
+  waits(orchard, "t-logs", [{ on: "t-index" }]);
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
-  const missing = start.getByText("Orchard does not see the merge of “List every journey in one index” in next. A worker that starts now may not get that code. If it needs that code, bring the merge into next first.");
   await start.getByRole("radio", { name: "Claude Code" }).check();
   await expect(start.getByText("1 thing that it waited for is there")).toBeVisible();
   await expect(page.getByRole("region", { name: "What it waits for" }), "the card for the start lists it").toHaveCount(0);
-  await expect(missing).toHaveCount(0);
+  await expect(start).not.toContainText("cannot see whether");
 
-  mock.task("t-logs").plan.waits[0]!.notInBase = true;
+  const [build] = mock.task("t-logs").phaseDetails;
+  build!.startsWithout = { says: UNSEEN, asksFirst: true };
   mock.changed(["t-logs"]);
-  await expect(missing).toBeVisible();
-  await expect(start).toContainText("which merged code it may not get");
+  await expect(start.getByText(`${UNSEEN} ${HINT}`, { exact: true })).toBeVisible();
+  await expect(start).toContainText("Changed while you were here: which merged code it may not get");
+  await expect(start.getByRole("button", { name: /^Start with/ })).toHaveAccessibleDescription(/Off until you have read what changed/);
   await audit(page);
-
-  // Code of another project never gets into this one.
-  mock.task("t-index").projectId = "prj-pack";
-  mock.changed(["t-index", "t-logs"], ["prj-orchard", "prj-pack"]);
-  await expect(missing).toHaveCount(0);
 });
 
-test("the next worker goes on from the older commit, and the page says whose code it may not get", async ({ page, orchard }) => {
+test("that the merge came into the work after all is no news to read", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  waits(orchard, "t-logs", [{ on: "t-index" }]);
+  const [build] = mock.task("t-logs").phaseDetails;
+  build!.startsWithout = { says: UNSEEN, asksFirst: true };
+  await orchard.open("tasks/t-logs");
+  const start = page.getByRole("region", { name: "Start Build" });
+  await expect(start.getByText(`${UNSEEN} ${HINT}`, { exact: true })).toBeVisible();
+  delete build!.startsWithout;
+  mock.changed(["t-logs"]);
+  await expect(start.getByText(`${UNSEEN} ${HINT}`, { exact: true })).toHaveCount(0);
+  await expect(start).not.toContainText("Changed while you were here");
+});
+
+test("the next worker goes on from the older commit, and the page says whose code it does not get", async ({ page, orchard }) => {
   const { mock } = orchard;
   waits(orchard, "t-logs", [{ on: "t-index" }]);
   const [build] = mock.task("t-logs").phaseDetails;
   const at = new Date().toISOString();
-  Object.assign(build!, { status: "stopped", baseMoved: false, run: { generation: 1, accountId: "acc-claude", startedAt: at, endedAt: at, ending: "stopped", publication: 1, revision: 1 } });
+  Object.assign(build!, { status: "stopped", run: { generation: 1, accountId: "acc-claude", startedAt: at, endedAt: at, ending: "stopped", publication: 1, revision: 1 } });
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Continue Build" });
   await expect(card).toContainText("Nothing was saved");
-  const older = card.getByText(/^The next worker goes on from the older commit/);
-  await expect(older).toHaveCount(0);
-  build!.baseMoved = true;
+  const says = "“List every journey in one index” is merged, but Build goes on from where it began, which does not have it yet.";
+  await expect(card.getByText(says, { exact: true })).toHaveCount(0);
+  build!.startsWithout = { says, asksFirst: true };
   mock.changed(["t-logs"]);
-  await expect(older).toHaveText(`The next worker goes on from the older commit ${build!.baseCommit!.slice(0, 7)}, where the last one started. What was merged into next since is not in it, so it may not get the code of “List every journey in one index”.`);
+  await expect(card.getByText(says, { exact: true })).toBeVisible();
   await expect(card).toContainText("Changed while you were here: which merged code it may not get");
   await audit(page);
 });
 
-test("merged code that is not in the base branch holds the tap that lets phases start by themselves", async ({ page, orchard }) => {
+test("phases that start by themselves say what they start without, and whether they ask first", async ({ page, orchard }) => {
   const { mock } = orchard;
   waits(orchard, "t-logs", [{ on: "t-index" }]);
   mock.world.accounts.find((a) => a.id === "acc-claude")!.budget = "no_limit";
+  const [build, review] = mock.task("t-logs").phaseDetails;
   await orchard.open("tasks/t-logs");
   await page.getByText("Let phases start by themselves").click();
-  const form = page.getByRole("main");
+  const form = page.getByRole("main").locator("details").filter({ hasText: "Let phases start by themselves" });
   await form.getByRole("group", { name: "With which agent?" }).getByRole("radio", { name: "Claude Code" }).check();
   const button = page.getByRole("button", { name: /^Let (it|them) start by/ });
   await expect(button).toHaveAttribute("aria-disabled", "false");
-  mock.task("t-logs").plan.waits[0]!.notInBase = true;
+  build!.startsWithout = { says: UNSEEN, asksFirst: true };
+  review!.startsWithout = { says: BEHIND, asksFirst: false };
   mock.changed(["t-logs"]);
   await expect(button).toHaveAccessibleDescription("Off until you have read what changed.");
   await expect(form.getByText(/^Changed while you were here: which merged code it may not get/).last()).toBeVisible();
+  await expect(form.getByText(`${UNSEEN} So it asks you first.`, { exact: true })).toBeVisible();
+  await expect(form.getByText(BEHIND, { exact: true }), "the owner answered that before").toBeVisible();
+  await audit(page);
+
+  // It is about the phases that were chosen, and no others.
+  await form.getByRole("checkbox", { name: "Review" }).uncheck();
+  await expect(form.getByText(BEHIND)).toHaveCount(0);
 });
 
 test("a merged task does not say that the others are, too", async ({ page, orchard }) => {
@@ -184,7 +206,7 @@ test("a later phase that waits for a merge is said to go on without the merged c
   const form = await change(page);
   await pick(form, "Refuse late saves from a stopped worker");
   const row = form.getByRole("group", { name: "Refuse late saves from a stopped worker" });
-  const says = row.getByText("Review goes on from the result before it, so it may not get the merged code. Only Build starts from the base branch.");
+  const says = row.getByText("Review goes on from the work before it. If that does not have the merged code, you read so beside Start, and it does not start by itself.");
   await expect(row.getByLabel("Until")).toHaveValue("merged");
   await expect(says).toHaveCount(0);
   await row.getByLabel("What waits").selectOption("Review");
@@ -302,7 +324,7 @@ test("the owner says that a result is merged, which frees what waits for it", as
   expect(mock.task("t-logs").plan.waits[0]).toMatchObject({ reads: "reached", notInBase: true });
 
   await page.goto(`${orchard.url}#/tasks/t-logs`);
-  await expect(page.getByRole("region", { name: "Start Build" })).toContainText("Orchard does not see the merge of “List every journey in one index”");
+  await expect(page.getByRole("region", { name: "Start Build" })).toContainText(`${UNSEEN} ${HINT}`);
 });
 
 test("before the tap the page says what one word sets and which no it overrules", async ({ page, orchard }) => {
