@@ -4,6 +4,7 @@
 
 use std::{
     env,
+    path::Path,
     process::{Command, Stdio},
 };
 
@@ -17,9 +18,62 @@ pub fn is_alone(test: &str) -> bool {
     if env::var_os(INSIDE).is_some() {
         return true;
     }
+    run_alone(test, |bwrap| Command::new(bwrap));
+    false
+}
+
+/// The same in a network of its own, where nothing leads outside. This computer has these addresses
+/// there, and finds names only in the file `hosts`.
+#[cfg(target_os = "linux")]
+#[allow(dead_code, reason = "each test is a crate of its own")]
+pub fn is_alone_in_a_network(test: &str, own: &str, hosts: &Path) -> bool {
+    if env::var_os(INSIDE).is_some() {
+        return true;
+    }
+    let only_files = hosts.with_extension("only");
+    std::fs::write(&only_files, "hosts: files\n").unwrap();
+    run_alone(test, |bwrap| {
+        let mut command = Command::new(bwrap);
+        command
+            .args(["--unshare-user", "--uid", "0", "--unshare-net"])
+            // The second lets the inner one have a user of its own.
+            .args(["--cap-add", "CAP_NET_ADMIN", "--cap-add", "CAP_SETFCAP"])
+            .arg("--die-with-parent")
+            .args(["--dev-bind", "/", "/", "--bind"])
+            .args([hosts, "/etc/hosts".as_ref(), "--ro-bind".as_ref()])
+            .args([only_files.as_path(), "/etc/nsswitch.conf".as_ref()])
+            .args(["--", "/usr/bin/python3", "-I", "-c", GIVE_ADDRESSES, own])
+            .arg(bwrap)
+            // And then as nobody special again.
+            .args(["--uid", &rustix::process::getuid().as_raw().to_string()]);
+        command
+    });
+    false
+}
+
+/// Gives the loopback more addresses, each with the size of its network, and then starts the rest.
+#[cfg(target_os = "linux")]
+const GIVE_ADDRESSES: &str = r#"
+import fcntl, os, socket, struct, sys
+four, six = (socket.socket(family, socket.SOCK_DGRAM) for family in (socket.AF_INET, socket.AF_INET6))
+lo = socket.if_nametoindex("lo")
+for n, one in enumerate(sys.argv[1].split()):
+    address, bits = one.split("/")
+    if ":" in address:
+        fcntl.ioctl(six, 0x8916, socket.inet_pton(socket.AF_INET6, address) + struct.pack("Ii", int(bits), lo))
+        continue
+    mask = socket.inet_ntoa(struct.pack("!I", 0xffffffff << 32 - int(bits) & 0xffffffff))
+    for call, value in (0x8916, address), (0x891c, mask):
+        name = f"lo:{n + 1}".encode()
+        fcntl.ioctl(four, call, struct.pack("16sHH4s8x", name, socket.AF_INET, 0, socket.inet_aton(value)))
+os.execv(sys.argv[2], sys.argv[2:])
+"#;
+
+/// `with` begins the command that starts bubblewrap, whose path it gets.
+fn run_alone(test: &str, with: impl FnOnce(&Path) -> Command) {
     let private = tempfile::tempdir().unwrap();
     let sandbox = Sandbox::try_out(private.path()).unwrap();
-    let output = Command::new(sandbox.program)
+    let output = with(&sandbox.program)
         .args(["--unshare-user", "--unshare-pid", "--die-with-parent"])
         .args(["--dev-bind", "/", "/", "--proc", "/proc", "--"])
         .arg(env::current_exe().unwrap())
@@ -33,5 +87,4 @@ pub fn is_alone(test: &str) -> bool {
     // A wrong name would pass too, with no test at all.
     let passed = output.status.success() && said.contains("test result: ok. 1 passed");
     assert!(passed, "{said}\n{why}");
-    false
 }

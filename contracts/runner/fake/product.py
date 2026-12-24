@@ -47,6 +47,8 @@ class Product:
     def __init__(self, folder, mortal=False):
         self.file, self.fuse = Path(folder) / "product.json", Path(folder) / "fuse"
         self.freeze, self.frozen = Path(folder) / "freeze", Path(folder) / "frozen"
+        # A runner says here that it begins to wait. Only the cases look at it.
+        self.waits = Path(folder) / "waits"
         self.mortal = mortal
         if not self.file.exists():
             self.write({

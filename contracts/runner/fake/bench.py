@@ -113,6 +113,9 @@ class Bench(Base):
                     one["stubborn"] = False
         self.product.change(act)
 
+    def is_waiting(self, since):
+        return self.product.waits.exists()
+
     def freeze(self):
         """The next effect of the runner stands still until thaw."""
         self.product.freeze.touch()
