@@ -46,6 +46,11 @@ impl Speaks {
         }
     }
 
+    /// Whether it has another token than this by now.
+    fn has_another(&self, than: &RunFile) -> bool {
+        self.file().is_ok_and(|now| now.token != than.token)
+    }
+
     fn tools(&self) -> &'static str {
         match self {
             Self::Run(_) => "/worker/tools",
@@ -256,6 +261,10 @@ impl Link {
                 match timeout(self.times.answer.min(left), exchange).await {
                     Ok(Ok(answer)) if answer.0 == StatusCode::SERVICE_UNAVAILABLE => {
                         busy = Some(answer);
+                    }
+                    // The Host started again in between, and wrote another token first.
+                    Ok(Ok((StatusCode::UNAUTHORIZED, _))) if self.speaks.has_another(&run) => {
+                        continue;
                     }
                     Ok(Ok(answer)) => return Ok(answer),
                     _ if method != Method::GET && !*perhaps_done => {

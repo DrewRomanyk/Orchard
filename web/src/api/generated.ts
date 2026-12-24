@@ -94,6 +94,12 @@ export type AgreeToPlugin = {
   needs: string,
 };
 
+export type AllowReader = {
+  requestId: string,
+  /** The owner's own words for it. One line of at most 100 characters. */
+  name: string,
+};
+
 /** Goes to who is shown. Refused if someone else would get the owner's words now. */
 export type Answer = {
   requestId: string,
@@ -1403,6 +1409,20 @@ export type PullRequest = {
   conflicts?: Array<string>,
 };
 
+/**
+ * A connected tool: any tool that the owner lets read what needs them and how every project
+ * stands. It can change nothing. Whoever can read the file that `command` names can do the same.
+ */
+export type Reader = {
+  id: string,
+  name: string,
+  allowedAt: string,
+  /** What its tool starts: a program and its arguments, for no shell. */
+  command: Array<string>,
+  /** Absent if it did not read since Orchard started. Nobody writes that down. */
+  lastUsedAt?: string,
+};
+
 /** Any refusal. Nothing changed. Show `message`, then load the state again. */
 export type Refusal = {
   error: Problem,
@@ -1937,6 +1957,10 @@ export type StopTrial = {
 export type Take = {
   requestId: string,
   version: number,
+};
+
+export type TakeBackReader = {
+  requestId: string,
 };
 
 export type TakeUpTask = {

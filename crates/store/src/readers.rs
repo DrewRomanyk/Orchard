@@ -1,6 +1,5 @@
 //! Connected tools: any tool that the owner lets read what needs them and how every project
-//! stands. A reader is no
-//! run: nothing here has a phase, a project or a right to change anything.
+//! stands. A reader is no run: nothing here has a phase, a project or a right to change anything.
 
 use sqlx::{Result, Row};
 
@@ -17,8 +16,6 @@ const EVERY_PROJECT: &str = "every_project";
 pub struct ReaderView {
     pub id: String,
     pub name: String,
-    /// The SHA-256 of its token.
-    pub token: String,
     pub allowed_at: String,
 }
 
@@ -51,6 +48,17 @@ impl Store {
         tap.record(&mut tx, &what, &id, None).await?;
         tx.commit().await?;
         Ok(Tapped::Done(id))
+    }
+
+    /// From now on it is let in with this token and not with the one before. False if it ended.
+    pub async fn renew_reader(&self, space: &str, id: &str, token: &str) -> Result<bool> {
+        let renewed = self.change(
+            sqlx::query("UPDATE readers SET token=? WHERE space=? AND id=? AND ended_at IS NULL")
+                .bind(token)
+                .bind(space)
+                .bind(id),
+        );
+        Ok(renewed.await?.rows_affected() > 0)
     }
 
     /// From now on its token opens nothing. That stays so: whoever may read again gets a new one.
@@ -89,7 +97,7 @@ impl Store {
     /// Those that may read now, the oldest first.
     pub async fn readers(&self, space: &str) -> Result<Vec<ReaderView>> {
         let rows = sqlx::query(
-            "SELECT id,name,token,allowed_at FROM readers
+            "SELECT id,name,allowed_at FROM readers
             WHERE space=? AND ended_at IS NULL ORDER BY rowid",
         )
         .bind(space)
@@ -99,7 +107,6 @@ impl Store {
             Ok(ReaderView {
                 id: row.try_get("id")?,
                 name: row.try_get("name")?,
-                token: row.try_get("token")?,
                 allowed_at: row.try_get("allowed_at")?,
             })
         });

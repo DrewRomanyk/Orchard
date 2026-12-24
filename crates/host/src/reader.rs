@@ -1,5 +1,6 @@
-//! What a connected tool can ask, which is any tool that the owner lets read. It has tools and routes of its own, so that a
-//! new tool for a run never reaches it. Behind them is [`ReaderDesk`], which changes nothing.
+//! What a connected tool can ask, which is any tool that the owner lets read. It has tools and
+//! routes of its own, so that a new tool for a run never reaches it. Behind them is [`ReaderDesk`],
+//! which changes nothing.
 
 use axum::{
     Json,

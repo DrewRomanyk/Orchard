@@ -1,7 +1,8 @@
 //! The Host: sign-in, HTTP, the event stream, worker sessions and the MCP bridge.
 //!
 //! The owner's side is in [`owner`], a run's side in [`worker`], and that of a connected tool,
-//! which only reads, in [`reader`]. They share no route, no credential and no code path. What they do is behind [`desk`].
+//! which only reads, in [`reader`]. They share no route, no credential and no code path. What they
+//! do is behind [`desk`].
 
 pub mod bridge;
 pub mod by_use;

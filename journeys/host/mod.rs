@@ -26,6 +26,7 @@ use tokio::{
 
 pub const WORKER: &str = "worker-token";
 pub const LEAD: &str = "lead-token";
+pub const READER: &str = "reader-token";
 
 /// Remembers what reached it, and keeps what a real one keeps in its database.
 #[derive(Default)]
@@ -185,6 +186,7 @@ impl OwnerDesk for Desk {
         show packs() -> Vec<Pack> = vec![samples::pack()];
         show bundles() -> Bundles = samples::bundles();
         show plugins() -> Plugins = samples::plugins();
+        show readers() -> Vec<Reader> = vec![samples::reader()];
         show previews() -> Vec<Preview> = vec![samples::preview(PreviewState::Open)];
 
         read repository(folder: &str) -> Repository = samples::repository(Some("main"));
@@ -205,6 +207,7 @@ impl OwnerDesk for Desk {
 
         tap accept_risk(AcceptRisk) -> Account = samples::an_account();
         tap agree_to_plugin(AgreeToPlugin) -> Plugin = samples::plugin();
+        tap take_back_reader(TakeBackReader) -> Vec<Reader> = vec![samples::reader()];
         tap confirm_account(ConfirmAccount) -> Plugin = samples::plugin();
         tap stop_lead(Stop) -> Project = samples::project(None);
         tap write_to_lead(WriteToLead) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
@@ -254,6 +257,14 @@ impl OwnerDesk for Desk {
     async fn add_project(&self, owner: &str, new: NewProject) -> Reply<Project> {
         self.note(format!("{owner} add_project {}", new.request_id.as_str()));
         Ok(samples::project(None))
+    }
+
+    async fn allow_reader(&self, owner: &str, allow: AllowReader) -> Reply<Vec<Reader>> {
+        self.note(format!(
+            "{owner} allow_reader {}",
+            allow.request_id.as_str()
+        ));
+        Ok(vec![samples::reader()])
     }
 
     async fn stop_preview(&self, owner: &str, stop: StopPreview) -> Reply<Vec<Preview>> {
@@ -306,6 +317,26 @@ impl OwnerDesk for Desk {
             budget: now,
             ..samples::an_account()
         })
+    }
+}
+
+impl ReaderDesk for Desk {
+    async fn may_read(&self, token_hash: &str) -> Reply<bool> {
+        Ok(hash(READER) == token_hash)
+    }
+
+    async fn what_needs_me(&self) -> Reply<NeedsMe> {
+        self.note("what_needs_me".into());
+        Ok(NeedsMe {
+            needs_you: vec![],
+            left_out: 0,
+            projects: vec![],
+        })
+    }
+
+    async fn plan_to_read(&self, project: &str) -> Reply<PlanToRead> {
+        self.note(format!("plan_to_read {project}"));
+        Err(Refusal::new(Problem::NotFound, "There is no such project."))
     }
 }
 

@@ -1898,6 +1898,11 @@ finish
         left: taps::table(),
     };
     tap_a_plugin(&mut taps, &place);
+    let connect = json!({ "name": "Claude Code" });
+    let readers = taps.tap("POST /api/readers", "/api/readers", &connect);
+    let path = format!("/api/readers/{}/take-back", text(&readers[0]["id"]));
+    let left = taps.tap("POST /api/readers/:id/take-back", &path, &json!({}));
+    assert_eq!(left, json!([]), "sent twice, it connected one tool");
     let new = json!({
         "name": "Bells", "repo": place.repo(), "git": place.repo().join(".git"), "base": "main",
         "checks": [{ "name": "Has a README", "command": ["test", "-s", "README.md"] }],

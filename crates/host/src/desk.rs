@@ -219,8 +219,8 @@ desk! {
 }
 
 desk! {
-    /// Everything that a connected tool can do, which the owner lets read. It belongs to no run, so none of
-    /// this takes one, and there is nothing here that changes anything.
+    /// Everything that a connected tool can do, which the owner lets read. It belongs to no run,
+    /// so none of this takes one, and there is nothing here that changes anything.
     trait ReaderDesk {
         /// Whether this token may read now, by its SHA-256 in lowercase hex.
         may_read(token_hash: &str) -> bool;
@@ -480,8 +480,8 @@ told! {
         open_tasks: i64,
     }
 
-    /// One project for a connected tool. What only a Lead needs to propose tasks is not
-    /// here, see [`ProjectPlan`].
+    /// One project for a connected tool. What only a Lead needs to propose tasks is not here, see
+    /// [`ProjectPlan`].
     struct PlanToRead {
         project: Words,
         tasks: Vec<TaskToRead>,

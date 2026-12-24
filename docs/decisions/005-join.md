@@ -55,6 +55,8 @@ A start of the Host finishes these for the last one before it starts any agent. 
 | `POST /api/accounts/:id/risk` | `number` | `accept` |
 | `POST /api/plugins/:id/agree` | `needs` | |
 | `POST /api/plugins/:id/accounts` | `theirs` `shown` | |
+| `POST /api/readers` | | `name` |
+| `POST /api/readers/:id/take-back` | | |
 | `POST /api/accounts/:id/ask` | | |
 | `POST /api/projects/:id/initiatives` | | `name` `goal` `reachedWhen` `wantedBy` |
 | `POST /api/initiatives/:id` | `version` | `name` `goal` `reachedWhen` `wantedBy` |

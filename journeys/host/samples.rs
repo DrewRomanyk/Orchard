@@ -781,6 +781,21 @@ pub fn missing_plugin() -> MissingPlugin {
     }
 }
 
+pub fn reader() -> Reader {
+    Reader {
+        id: s("e1"),
+        name: s("Claude Code"),
+        allowed_at: s("2026-07-28T10:00:00.000Z"),
+        command: vec![
+            s("/usr/local/bin/orchard"),
+            s("mcp"),
+            s("--reader"),
+            s("/Users/drew/.orchard/private/readers/e1"),
+        ],
+        last_used_at: Some(s("2026-07-28T10:00:00.000Z")),
+    }
+}
+
 pub fn plugin() -> Plugin {
     Plugin {
         id: s("t3-code"),
@@ -864,6 +879,11 @@ fn new_wait() -> Value {
 pub fn bodies() -> BTreeMap<&'static str, Value> {
     BTreeMap::from([
         ("AgreeToPlugin", json!({"requestId": "1", "needs": "n1"})),
+        (
+            "AllowReader",
+            json!({"requestId": "1", "name": "Claude Code"}),
+        ),
+        ("TakeBackReader", json!({"requestId": "1"})),
         (
             "ConfirmAccount",
             json!({"requestId": "1", "theirs": "codex-abc", "shown": "f1"}),

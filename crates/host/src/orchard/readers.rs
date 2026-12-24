@@ -1,7 +1,8 @@
 //! Connected tools: any tool that the owner lets read what needs them and how every project stands.
 //!
 //! Each has a token in a private file of its own, and the store keeps only what the token hashes
-//! to. The file also says where the Host is, so every start of the Host writes that again.
+//! to. The file also says where the Host is. Every start of the Host writes it again, with another
+//! token: while no Host runs, another program can take its port and read what a tool sends there.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -14,7 +15,7 @@ use orchard_core::{initiative::Standing, point::Stage};
 use orchard_store as store;
 
 use super::{
-    Orchard, Outside, SPACE, blocking, lock, nothing_here,
+    Orchard, SPACE, blocking, lock, nothing_here,
     owner::{Did, did, tap},
     show,
     worker::{PLAN_FINISHED, PLAN_OPEN},
@@ -36,21 +37,20 @@ const LONGEST: usize = 300;
 const LONGEST_NAME: usize = 100;
 
 impl Orchard {
-    fn reader_file(&self, token_hash: &str) -> PathBuf {
-        // It has to differ from every other one, and says nothing about the token.
-        self.places.readers().join(&token_hash[..16])
+    fn reader_file(&self, reader: &str) -> PathBuf {
+        self.places.readers().join(reader)
     }
 
     pub(super) async fn show_readers(&self) -> Reply<Vec<Reader>> {
         let views = self.store.readers(SPACE).await?;
         let used = lock(&self.readers_used);
         let readers = views.into_iter().map(|view| Reader {
-            last_used_at: used.get(&view.token).copied().map(show::moment),
+            last_used_at: used.get(&view.id).copied().map(show::moment),
             command: vec![
                 self.options.program.display().to_string(),
                 "mcp".into(),
                 "--reader".into(),
-                self.reader_file(&view.token).display().to_string(),
+                self.reader_file(&view.id).display().to_string(),
             ],
             id: view.id,
             name: view.name,
@@ -66,22 +66,20 @@ impl Orchard {
             let why = "The name is one line of at most 100 characters.";
             return Err(Refusal::new(Problem::Invalid, why));
         }
-        let Some(outside) = self.outside.get() else {
-            return Err(Refusal::new(Problem::Failed, "Orchard has just started."));
-        };
         let _turn = self.owner_turn.lock().await;
         let token = secret::random::<32>();
-        let token_hash = hash(&token);
-        let file = self.reader_file(&token_hash);
-        // The file first: a reader without one could never read, and a file without a reader opens
-        // nothing and goes at the next start.
-        write(file.clone(), token, outside).await?;
-        let done = (self.store).allow_reader(tap(owner, &allow.request_id), name, &token_hash);
-        let done = done.await.map_err(Refusal::from).and_then(did);
-        if !matches!(done, Ok(Did::Now(_))) {
-            let _ = fs::remove_file(&file);
+        let tap = tap(owner, &allow.request_id);
+        match did(self.store.allow_reader(tap, name, &hash(&token)).await?)? {
+            Did::Now(reader) => self.write_reader(&reader, token).await?,
+            // The file may have failed then.
+            Did::Before(reader) if !self.reader_file(&reader).exists() => {
+                let still = self.store.renew_reader(SPACE, &reader, &hash(&token));
+                if still.await? {
+                    self.write_reader(&reader, token).await?;
+                }
+            }
+            Did::Before(_) => {}
         }
-        done?;
         self.everything_changed();
         self.show_readers().await
     }
@@ -93,38 +91,29 @@ impl Orchard {
         take: &TakeBackReader,
     ) -> Reply<Vec<Reader>> {
         let _turn = self.owner_turn.lock().await;
-        let known = self.store.readers(SPACE).await?;
         let done = (self.store).take_back_reader(tap(owner, &take.request_id), reader);
         did(done.await?)?;
         // Its token opens nothing any more. If the file stays, it goes at the next start.
-        if let Some(one) = known.iter().find(|one| one.id == reader) {
-            let _ = fs::remove_file(self.reader_file(&one.token));
-            lock(&self.readers_used).remove(&one.token);
-        }
+        let _ = fs::remove_file(self.reader_file(reader));
+        lock(&self.readers_used).remove(reader);
         self.everything_changed();
         self.show_readers().await
     }
 
-    /// The Host can have another port than the last one. A file whose reader ended goes.
+    /// At each start, before anybody is answered. A file whose reader ended goes.
     pub(super) async fn tell_readers(&self) -> Reply<()> {
-        let Some(outside) = self.outside.get() else {
-            return Ok(());
-        };
-        let readers = self.store.readers(SPACE).await?;
         let mut own = BTreeSet::new();
-        for reader in readers {
-            let path = self.reader_file(&reader.token);
-            own.insert(path.clone());
-            let read = RunFile::read(&path).ok();
-            match read.filter(|file| hash(&file.token) == reader.token) {
-                Some(file) => write(path, file.token, outside).await?,
-                None => eprintln!(
-                    "The connected tool {} cannot read any more, because its file {} is gone or changed. \
-                     Take it back on the page and let it read again.",
-                    reader.name,
-                    path.display()
-                ),
+        for reader in self.store.readers(SPACE).await? {
+            let token = secret::random::<32>();
+            // Without this the token before would still count, so nothing starts then.
+            (self.store.renew_reader(SPACE, &reader.id, &hash(&token))).await?;
+            if let Err(refusal) = self.write_reader(&reader.id, token).await {
+                eprintln!(
+                    "The connected tool {} cannot read until Orchard starts again: {}",
+                    reader.name, refusal.message
+                );
             }
+            own.insert(self.reader_file(&reader.id));
         }
         for entry in fs::read_dir(self.places.readers())? {
             let path = entry?.path();
@@ -135,17 +124,21 @@ impl Orchard {
         Ok(())
     }
 
+    async fn write_reader(&self, reader: &str, token: String) -> Reply<()> {
+        let Some(outside) = self.outside.get() else {
+            return Err(Refusal::new(Problem::Failed, "Orchard has just started."));
+        };
+        let file = RunFile::new(outside.port, token, &outside.key).to_json();
+        let path = self.reader_file(reader);
+        let written: io::Result<()> = blocking(move || data::write_private(&path, &file)).await?;
+        Ok(written?)
+    }
+
     /// Where the owner opens it, as a whole address.
     fn page(&self, place: &str) -> String {
         let port = self.outside.get().map_or(0, |outside| outside.port);
         format!("http://{}/#/{place}", own_name(port))
     }
-}
-
-async fn write(path: PathBuf, token: String, outside: &Outside) -> Reply<()> {
-    let file = RunFile::new(outside.port, token, &outside.key).to_json();
-    let written: io::Result<()> = blocking(move || data::write_private(&path, &file)).await?;
-    Ok(written?)
 }
 
 /// Characters that nobody sees, and that can hide words or turn a line around.
@@ -263,13 +256,13 @@ fn in_order(items: Vec<InboxItem>) -> Vec<InboxItem> {
 
 impl ReaderDesk for Orchard {
     async fn may_read(&self, token_hash: &str) -> Reply<bool> {
-        if self.store.reader(SPACE, token_hash).await?.is_none() {
+        let Some(reader) = self.store.reader(SPACE, token_hash).await? else {
             return Ok(false);
-        }
+        };
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let now = now.map_or(0, |now| i64::try_from(now.as_millis()).unwrap_or(0));
         // Only in memory, so that reading writes nothing.
-        lock(&self.readers_used).insert(token_hash.into(), now);
+        lock(&self.readers_used).insert(reader, now);
         Ok(true)
     }
 

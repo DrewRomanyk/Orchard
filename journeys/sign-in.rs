@@ -18,7 +18,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use host::{Desk, LEAD, Owner, PAGE_KEY, Running, WORKER, read_answer, samples, with};
+use host::{Desk, LEAD, Owner, PAGE_KEY, READER, Running, WORKER, read_answer, samples, with};
 use lasting::lasting_folder;
 use orchard_host::{
     Access, Files, Host, HostKey, Limits, Settings, own_name, routes,
@@ -537,7 +537,7 @@ fn the_routes_are_the_ones_in_the_contract() {
         .collect();
     let owned = routes::<Desk>()
         .into_iter()
-        .filter(|r| r.2 != Access::Worker);
+        .filter(|r| matches!(r.2, Access::Anyone | Access::Owner));
     let mut real: Vec<_> = owned
         .map(|(method, path, _)| format!("{method} {}", path.replace('{', ":").replace('}', "")))
         .collect();
@@ -554,7 +554,9 @@ async fn no_credential_works_on_the_other_side() {
     let owner = host.sign_in().await;
     let signed = host.signed(&owner);
     let all = routes::<Desk>();
-    assert!(all.iter().any(|route| route.2 == Access::Worker));
+    for programs in [Access::Worker, Access::Reader] {
+        assert!(all.iter().any(|route| route.2 == programs));
+    }
     let open = all.iter().filter(|route| route.2 == Access::Anyone);
     let open: Vec<_> = open
         .map(|(method, path, _)| format!("{method} {path}"))
@@ -576,18 +578,25 @@ async fn no_credential_works_on_the_other_side() {
                 "{place}"
             );
         };
-        for token in [WORKER, LEAD] {
+        for (token, side) in [
+            (WORKER, Access::Worker),
+            (LEAD, Access::Worker),
+            (READER, Access::Reader),
+        ] {
             let bearer = ("Authorization", format!("Bearer {token}"));
             let alone = vec![("Host", host.address()), bearer.clone()];
             let with_page: Vec<_> = host.page().into_iter().chain([bearer.clone()]).collect();
             let with_owner: Vec<_> = signed.iter().cloned().chain([bearer]).collect();
-            if access == Access::Worker {
-                refused(ask(&with_page).await, 403, "forbidden");
-                refused(ask(&with_owner).await, 403, "forbidden");
-            } else {
-                refused(ask(&alone).await, 403, "forbidden");
-                refused(ask(&with_page).await, 403, "forbidden");
-                refused(ask(&with_owner).await, 403, "forbidden");
+            refused(ask(&with_page).await, 403, "forbidden");
+            refused(ask(&with_owner).await, 403, "forbidden");
+            match access {
+                _ if access == side => {}
+                Access::Worker | Access::Reader => {
+                    refused(ask(&alone).await, 401, "signed_out");
+                }
+                Access::Owner | Access::Anyone => {
+                    refused(ask(&alone).await, 403, "forbidden");
+                }
             }
         }
         let alone_with_cookie = vec![("Host", host.address()), ("Cookie", owner.cookie.clone())];
@@ -595,7 +604,7 @@ async fn no_credential_works_on_the_other_side() {
         let name = owner.cookie.split_once('=').unwrap().0;
         let posing = with(&signed, "Cookie", &format!("{name}={WORKER}"));
         match access {
-            Access::Worker => {
+            Access::Worker | Access::Reader => {
                 refused(ask(&signed).await, 403, "forbidden");
                 refused(ask(&alone_with_cookie).await, 403, "forbidden");
                 let nobody = vec![("Host", host.address())];
@@ -615,7 +624,7 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 77] = [
+const DOES: [(&str, &str); 80] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
@@ -627,6 +636,12 @@ const DOES: [(&str, &str); 77] = [
     ("POST /api/accounts/:id/risk", "Drew accept_risk x 1"),
     ("POST /api/plugins/:id/agree", "Drew agree_to_plugin x 1"),
     ("POST /api/plugins/:id/accounts", "Drew confirm_account x 1"),
+    ("GET /api/readers", ""),
+    ("POST /api/readers", "Drew allow_reader 1"),
+    (
+        "POST /api/readers/:id/take-back",
+        "Drew take_back_reader x 1",
+    ),
     ("GET /api/repository", "repository c1"),
     ("GET /api/projects/:id/tasks", "project_tasks x"),
     (
@@ -800,6 +815,7 @@ fn sample_of(answer: &str) -> Value {
         "Bundles" => json!(samples::bundles()),
         "Plugins" => json!(samples::plugins()),
         "Plugin" => json!(samples::plugin()),
+        "Reader" => json!(samples::reader()),
         "Feedback" => json!(samples::feedback()),
         "Downloads" => json!(samples::downloads()),
         "Trial" => json!(samples::trial(orchard_host::types::CheckState::Pass)),
@@ -879,6 +895,9 @@ fn every_tap_says_what_it_is_compared_with() {
         let alone = [
             "POST /api/projects/:id/initiatives",
             "POST /api/accounts/:id/ask",
+            // One more tool may read, or this one may not any more. Nothing else can change under it.
+            "POST /api/readers",
+            "POST /api/readers/:id/take-back",
         ];
         assert_eq!(tap.compared.is_empty(), alone.contains(&&*route), "{route}");
         let named = tap.compared.iter().chain(&tap.own).cloned();
@@ -944,10 +963,11 @@ async fn unknown_addresses_and_methods_are_refused_plainly() {
         ("POST", "/api/inbox"),
         ("DELETE", "/worker/tools"),
         ("GET", "/worker/nothing"),
+        ("GET", "/reader/tools"),
         ("POST", "/"),
     ] {
         let worker = [("Host", host.address())];
-        let headers = if path.starts_with("/worker") {
+        let headers = if path.starts_with("/worker") || path.starts_with("/reader") {
             &worker[..]
         } else {
             &signed

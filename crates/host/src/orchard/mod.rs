@@ -128,7 +128,7 @@ pub struct Parts {
     checks: checks::Checks,
     trials: trials::Trials,
     previews: previews::Previews,
-    /// When each connected tool read last, in Unix milliseconds, by the hash of its token.
+    /// When each connected tool read last, in Unix milliseconds, by its ID.
     readers_used: Mutex<HashMap<String, i64>>,
     heads: Mutex<HashMap<String, projects::Head>>,
     upstreams: Mutex<HashMap<String, upstream::Asked>>,
@@ -312,12 +312,7 @@ impl Orchard {
         if self.outside.set(outside).is_err() {
             return Err(Refusal::new(Problem::Failed, "Orchard already runs."));
         }
-        if let Err(refusal) = self.tell_readers().await {
-            eprintln!(
-                "Some connected tools may not be able to read: {}",
-                refusal.message
-            );
-        }
+        self.tell_readers().await?;
         let cursor = self.store.changes(SPACE, None).await?.cursor;
         self.spawn(|orchard| orchard.tell(cursor));
         self.spawn(Self::look_after);

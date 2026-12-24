@@ -277,9 +277,9 @@ CREATE TRIGGER IF NOT EXISTS given_update AFTER UPDATE ON given BEGIN
 END;
 
 -- A connected tool: any tool that the owner lets read, and nothing else. It belongs to no run.
--- `token` is the SHA-256 of what the tool shows. `sees` has one word today. Another one, such as for chosen
--- projects, opens nothing for a Host that does not know it. A row stays after it ended, and then it
--- never counts again.
+-- `token` is the SHA-256 of what the tool shows, which is new with each start of the Host. `sees` has
+-- one word today. Another one, such as for chosen projects, opens nothing for a Host that does not
+-- know it. A row stays after it ended, and then it never counts again.
 CREATE TABLE IF NOT EXISTS readers (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
