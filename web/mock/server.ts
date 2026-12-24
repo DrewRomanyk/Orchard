@@ -8,7 +8,7 @@ import type {
   Trial, TryCheck, WriteToLead,
 } from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
-import { NEWEST, SIGN_IN, alone, editOf, offered, story, type World } from "./story.ts";
+import { NEWEST, SIGN_IN, alone, editOf, newTasks, offered, story, type World } from "./story.ts";
 
 const STATUS: Record<Refusal["error"], number> = {
   signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, busy: 503, failed: 500,
@@ -169,6 +169,16 @@ export class Mock {
     const talk = this.#talk(projectId);
     talk.push({ n: (talk.at(-1)?.n ?? 0) + 1, from: "owner", by: this.world.owner, at: iso(), text, state: "waits" });
     this.changed([], [projectId]);
+  }
+
+  /** The Lead sends a list of new tasks, which takes the place of the one before. */
+  proposes(more: Partial<Proposal> = {}): Proposal {
+    const list = { ...newTasks(this.project("prj-orchard")), ...more };
+    const { proposals } = this.world;
+    list.number = Math.max(list.number, ...proposals.map(({ number }) => number + 1));
+    proposals.unshift(list);
+    this.changed([], [list.projectId]);
+    return list;
   }
 
   /** Only a Lead that looked has read what waits, some time after its start. */
@@ -367,7 +377,9 @@ export class Mock {
       return all.filter((l) => l.n < Number(query.get("before") ?? Infinity)).slice(-LOG_PAGE);
     };
     if (kind === "repository") return this.#repository(query.get("folder") ?? "");
-    if (kind === "inbox") return { items: this.inbox(), initiatives: this.initiatives.filter(({ state }) => state === "asks").length, plugins: w.plugins.attached.filter((one) => one.holdsAgent).length + w.plugins.missing.length, leads: this.#leadsToStart(), proposals: w.proposals.filter(({ state }) => state === "open").map(({ projectId }) => projectId) };
+    // Only the newest list of a project can wait.
+    const waits = (list: Proposal) => list.state === "open" && this.proposals(list.projectId)[0] === list;
+    if (kind === "inbox") return { items: this.inbox(), initiatives: this.initiatives.filter(({ state }) => state === "asks").length, plugins: w.plugins.attached.filter((one) => one.holdsAgent).length + w.plugins.missing.length, leads: this.#leadsToStart(), proposals: w.proposals.filter(waits).map(({ projectId }) => projectId) };
     if (kind === "accounts") return w.accounts;
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies SkillText : w.packs;
     if (kind === "bundles") return w.bundles;
@@ -696,7 +708,7 @@ export class Mock {
 
   proposals(projectId: string): Proposal[] {
     const { base } = this.project(projectId);
-    return this.world.proposals.filter((one) => one.projectId === projectId).map((one) => Object.assign(one, { base }));
+    return this.world.proposals.filter((one) => one.projectId === projectId).slice(0, 1).map((one) => Object.assign(one, { base }));
   }
 
   #openList(projectId: string, number: number): Proposal {

@@ -1,0 +1,192 @@
+import type { Page } from "@playwright/test";
+import { audit, expect, sidebar, test, type Orchard } from "./orchard.ts";
+
+const AT = "projects/prj-orchard/proposal";
+const PATH = "/api/projects/prj-orchard/proposals";
+const title = (page: Page) => page.getByRole("heading", { level: 1 });
+const line = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
+const decide = (page: Page) => page.getByRole("region", { name: "What happens if you accept" });
+const accept = (page: Page) => decide(page).getByRole("button", { name: "Accept all 3 tasks" });
+const changed = (page: Page) => page.getByRole("group", { name: "What changed" });
+const lists = (orchard: Orchard) => orchard.sent().filter(({ path }) => path.startsWith(PATH));
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`the owner finds the Lead’s list under Needs you, reads all of it and accepts it with one tap, ${colorScheme}`, async ({ page, orchard }) => {
+    await page.emulateMedia({ colorScheme });
+    const { mock } = orchard;
+    await orchard.open();
+    await expect(title(page)).toHaveText("8 things need you");
+    mock.proposes();
+    await expect(title(page)).toHaveText("9 things need you");
+    await expect((await sidebar(page)).getByRole("link", { name: /^Needs you/ })).toContainText("9");
+    if (test.info().project.name === "phone") await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Kind: " }).click();
+    await page.getByRole("menuitemradio", { name: "Lists of new tasks (1)" }).click();
+    const row = page.getByRole("table", { name: "Needs you" }).getByRole("row").last();
+    await expect(row).toContainText("“Write a month as CSV”, “Name the kept edits in the export” and “Export button”");
+    await audit(page);
+    await row.getByRole("link", { name: /^Accept the Lead’s list of 3 new tasks\?/ }).click();
+    await expect(title(page)).toHaveText("3 new tasks from the Lead");
+    await expect(title(page)).toBeFocused();
+    await expect(page.getByRole("group", { name: "The Lead, with Codex" })).toContainText("take a month of work out of Orchard");
+    await audit(page);
+
+    // What the tap approves is open. A draft is one tap away.
+    const [format, kept, button] = [line(page, "Write a month as CSV"), line(page, "Name the kept edits in the export"), line(page, "Export button")];
+    await expect(format).toContainText("A month becomes one CSV file.");
+    await expect(format.getByRole("radio", { name: /By itself with Codex · The Lead suggests this/ })).toBeChecked();
+    await expect(kept).toContainText("It asks you before each start.");
+    await expect(kept.getByRole("link", { name: "Nothing is lost when a worker stops" })).toHaveAttribute("href", "#/initiatives/i-handoff");
+    await expect(button).toContainText("Build waits until “Write a month as CSV” is merged. Why: “It calls the code that writes the file.” It is in this list too.");
+    await expect(button.getByRole("link", { name: "Open that task" })).toHaveAttribute("href", "#/tasks/t-late");
+    await expect(button).toContainText("Nothing of it starts before you approve its design.");
+    await expect(button).not.toContainText("where the button goes on a phone");
+    await button.getByText("The draft of its design").click();
+    await expect(button).toContainText("where the button goes on a phone");
+
+    await expect(decide(page)).toContainText("All 3 tasks are created in Orchard, and their work starts from the branch next.");
+    // Which agents start, on which account, when and who pays, in one place beside the tap.
+    await expect(decide(page)).toContainText("You approve 2 designs of “Write a month as CSV” and “Name the kept edits in the export”, and that");
+    for (const { name } of mock.project("prj-orchard").checks) await expect(decide(page)).toContainText(name);
+    await expect(decide(page)).toContainText("The design of “Export button” stays a draft.");
+    const starts = decide(page).getByRole("group", { name: "Starts with Codex" });
+    await expect(starts).toContainText("This starts 2 agents on Codex without another tap, for Build and Review of “Write a month as CSV”.");
+    await expect(starts).toContainText("That can be right after your tap.");
+    await expect(starts).toContainText("Your ChatGPT plan.");
+
+    const before = mock.world.tasks.length;
+    await accept(page).click();
+    await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+    await expect(title(page)).toBeFocused();
+    expect(lists(orchard)).toMatchObject([{ path: `${PATH}/accept`, body: { proposal: 4, base: "next", flags: [], starts: [{ key: "format", accountId: "acc-codex", kind: "codex" }] } }]);
+    expect(mock.world.tasks).toHaveLength(before + 3);
+    await expect(page.getByRole("radio")).toHaveCount(0);
+    await expect(decide(page)).toHaveCount(0);
+    await audit(page);
+    await page.getByRole("link", { name: "Write a month as CSV" }).click();
+    await expect(title(page)).toHaveText("Write a month as CSV");
+    await expect(page.getByRole("region", { name: "Starts by itself" })).toContainText("Codex");
+  });
+}
+
+test("the owner chooses who starts each task, and nothing starts where they want to be asked", async ({ page, orchard }) => {
+  orchard.mock.proposes();
+  await orchard.open(AT);
+  const format = line(page, "Write a month as CSV");
+  // It says why an account cannot be chosen.
+  await expect(format.getByRole("radio", { name: /By itself with Claude Code/ })).toBeDisabled();
+  await expect(format).toContainText("First decide what Claude Code may spend.");
+  await format.getByRole("radio", { name: /By itself with Stand-in/ }).check();
+  await expect(decide(page).getByRole("group", { name: /^Starts with/ })).toHaveAccessibleName("Starts with Stand-in");
+  await format.getByRole("radio", { name: /Ask me first/ }).check();
+  await expect(decide(page)).toContainText("Nothing starts. Each task asks you first.");
+  await accept(page).click();
+  await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+  expect(lists(orchard)[0]!.body).toMatchObject({ proposal: 4, starts: [] });
+});
+
+test("a budget that goes away is read first, and then only this task has to ask", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  mock.proposes();
+  await orchard.open(AT);
+  await expect(accept(page)).toHaveAccessibleDescription("");
+  mock.world.accounts.find(({ id }) => id === "acc-codex")!.budget = "not_set";
+  mock.changed();
+  await expect(changed(page)).toContainText("what Codex costs or may do");
+  await expect(accept(page)).toHaveAccessibleDescription("Off until you have read what changed.");
+  await changed(page).getByRole("button", { name: "I read what changed" }).click();
+  await expect(accept(page)).toHaveAccessibleDescription("“Write a month as CSV” cannot start by itself. First decide what Codex may spend. Or choose “Ask me first” for it.");
+  await line(page, "Write a month as CSV").getByRole("radio", { name: /Ask me first/ }).check();
+  await expect(accept(page)).toHaveAccessibleDescription("");
+  // What an account costs that nothing uses here is no news.
+  mock.world.accounts.find(({ id }) => id === "acc-codex")!.pays = "Your own card.";
+  mock.changed();
+  await expect(line(page, "Write a month as CSV")).toContainText("First decide what Codex may spend.");
+  await accept(page).click();
+  await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+});
+
+test("a newer list is never accepted by a tap that was meant for the older one", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const list = mock.proposes();
+  await orchard.open(AT);
+  await line(page, "Write a month as CSV").getByRole("radio", { name: /Ask me first/ }).check();
+  mock.proposes({ tasks: list.tasks.map((one) => (one.key === "format" ? { ...one, outcome: "A month and a week." } : one)) });
+  await expect(changed(page).first()).toContainText("the list, because the Lead sent a new one");
+  await expect(accept(page)).toHaveAccessibleDescription("Off until you have read what changed.");
+  await expect(decide(page).getByRole("button", { name: "Decline the list" })).toHaveAccessibleDescription("Off until you have read what changed.");
+  // What they chose for the old list says nothing about this one.
+  await expect(line(page, "Write a month as CSV").getByRole("radio", { name: /By itself with Codex/ })).toBeChecked();
+  await expect(line(page, "Write a month as CSV")).toContainText("A month and a week.");
+  await changed(page).first().getByRole("button", { name: "I read what changed" }).click();
+  await accept(page).click();
+  await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+  expect(lists(orchard).map(({ body }) => body["proposal"])).toEqual([5]);
+});
+
+test("a tap rests on the flag and the branch that are on screen", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [, , button] = mock.proposes().tasks;
+  const list = mock.proposes({ tasks: [{ ...button!, waits: button!.waits.slice(1) }], flags: [{ taskId: "t-late", flag: "late-saves" }] });
+  await orchard.open(AT);
+  await expect(line(page, "Export button")).toContainText("Its flag is late-saves.");
+  list.flags = [{ taskId: "t-late" }];
+  mock.project("prj-orchard").base = "main";
+  mock.changed([], ["prj-orchard"]);
+  await expect(changed(page)).toContainText("the base branch of the project, from next to main and the flag of a task that this list waits for");
+  await expect(line(page, "Export button")).not.toContainText("Its flag is");
+  await changed(page).getByRole("button", { name: "I read what changed" }).click();
+  await decide(page).getByRole("button", { name: "Accept this task" }).click();
+  await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+  expect(lists(orchard).map(({ body }) => [body["base"], body["flags"]])).toEqual([["main", [{ taskId: "t-late" }]]]);
+});
+
+test("a refusal says why in the Host’s words, and creates nothing", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const list = mock.proposes();
+  list.checks = [...list.checks, { name: "Another check", command: ["true"] }];
+  await orchard.open(AT);
+  const before = mock.world.tasks.length;
+  await accept(page).click();
+  await expect(decide(page).getByRole("alert")).toContainText("Nothing was created. The checks of this project have changed since the Lead made this list. Ask it for a new one.");
+  expect(mock.world.tasks).toHaveLength(before);
+  await expect(accept(page)).toBeVisible();
+});
+
+test("declining creates nothing and leads to the Lead, and a lost answer changes nothing twice", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  mock.proposes();
+  await orchard.open("projects/prj-orchard");
+  await page.getByRole("link", { name: "Read its list of new tasks and decide" }).click();
+  const before = mock.world.tasks.length;
+  mock.loseAnswers = true;
+  await decide(page).getByRole("button", { name: "Decline the list" }).click();
+  await expect(page.getByText(/it is not known whether this happened/).first()).toBeVisible();
+  mock.loseAnswers = false;
+  await expect(page.getByText("Declined", { exact: true })).toBeVisible();
+  expect(mock.world.tasks).toHaveLength(before);
+  await expect(decide(page)).toHaveCount(0);
+  await audit(page);
+  await page.getByRole("link", { name: "Tell the Lead what should be different" }).click();
+  await expect(title(page)).toHaveText("The Lead of Orchard");
+});
+
+test("a long design is shown as a whole before it can be approved, and names stay inside the page", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [one] = mock.proposes().tasks;
+  mock.proposes({
+    tasks: [{
+      ...one!, title: "Rindfleischetikettierungsüberwachungsaufgabenübertragungsgesetz".repeat(2), outcome: "予定の変更をチーム全員に知らせる", workflow: "x".repeat(200),
+      design: `## Outcome\n\n${"A line.\n".repeat(2100)}The very end.`,
+    }],
+  });
+  await orchard.open(AT);
+  await expect(title(page)).toHaveText("1 new task from the Lead");
+  const button = decide(page).getByRole("button", { name: "Accept this task" });
+  await expect(button).toHaveAccessibleDescription(/^First show the whole design of “Rind/);
+  await expect(page.getByText("The very end.")).toHaveCount(0);
+  await page.getByRole("button", { name: "Show all of it" }).click();
+  await expect(page.getByText("The very end.")).toBeVisible();
+  await expect(button).toHaveAccessibleDescription("");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+});

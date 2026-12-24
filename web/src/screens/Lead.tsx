@@ -39,6 +39,7 @@ export function LeadArea({ project }: { project: Project }) {
 
 function Current({ project, lead, accounts }: { project: Project; lead: Lead; accounts: Account[] | undefined }) {
   const run = lead.run;
+  const proposes = useRead(paths.read.inbox).value?.proposals.includes(project.id);
   return (
     <>
       <p className="quiet">Sees a worker’s question before you do. It can answer a routine one or pass it to you. It cannot decide a design, give permission or accept a result.</p>
@@ -55,6 +56,7 @@ function Current({ project, lead, accounts }: { project: Project; lead: Lead; ac
         </>] as [string, ReactNode]] : []),
       ]} />
       <p><a href={href(["projects", project.id, "lead"])}>Write to the Lead</a></p>
+      {proposes && <p><a href={href(["projects", project.id, "proposal"])}>Read its list of new tasks and decide</a></p>}
       {lead.detail && <p className="note">New questions skip the Lead for now. <Inert text={lead.detail} /></p>}
       {lead.status === "working" && run && (
         <>

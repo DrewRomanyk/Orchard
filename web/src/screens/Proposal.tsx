@@ -1,0 +1,276 @@
+import { useId, useState, type ReactNode } from "react";
+import { together } from "../api/host.ts";
+import * as paths from "../api/paths.ts";
+import type { AcceptProposal, Account, DeclineProposal, Id, InitiativeSummary, Project, Proposal, ProposalLine } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
+import { cardVariants } from "../components/card.tsx";
+import { Choice, Choices } from "../components/choice.tsx";
+import { Glyph } from "../frame/Glyph.tsx";
+import { Doc, Inert, Said } from "../text/Text.tsx";
+import { Act, Facts, Missing, More, Quote, Title, WaitPage, When } from "../ui/parts.tsx";
+import { href } from "../ui/route.ts";
+import { useShown } from "../ui/shown.ts";
+import { useChange, useRead } from "../ui/use.ts";
+import { accountName, count, list as both } from "../ui/words.ts";
+import { Kept } from "./AskAgain.tsx";
+import { whyNotItself } from "./ByItself.tsx";
+import { accountsChanged, terms } from "./facts.ts";
+import { Limit, useAccounts } from "./Limit.tsx";
+import { Line } from "./Needs.tsx";
+import { CommandLine } from "./ProjectSettings.tsx";
+
+const pageOf = (project: Id) => href(["projects", project, "proposal"]);
+
+/** The Lead's list, as a row under "Needs you". The Host's inbox says which project has one that waits. */
+export function ListWaits({ id, project }: { id: Id; project: Project | undefined }) {
+  const newest = useRead(paths.read.proposals(id)).value?.[0];
+  const list = newest?.state === "open" ? newest : undefined;
+  return (
+    <Line id={`p-${id}`} to={pageOf(id)} where={project?.name} name="New tasks" state="approve_design" {...(list && { at: list.at })}
+      title={list ? `Accept the Lead’s list of ${count(list.tasks.length, "new task")}?` : "Accept the Lead’s list of new tasks?"}>
+      {list && <p className="line-clamp-3 text-sm text-muted-foreground"><Titles of={list.tasks} /></p>}
+    </Line>
+  );
+}
+
+const Titles = ({ of }: { of: ProposalLine[] }) => <Inert text={both(of.map(({ title }) => `“${title}”`))} />;
+
+/** The newest list of tasks that a project's Lead proposes. Until the owner accepts all of it, none of them exists. */
+export function ProposalPage({ id }: { id: Id }) {
+  const [projects, lists, initiatives] = [useRead(paths.read.projects), useRead(paths.read.proposals(id)), useRead(paths.read.initiatives).value];
+  return (
+    <WaitPage of={together({ projects, lists })} name="project">
+      {({ projects, lists: [list] }) => {
+        const project = projects.find((one) => one.id === id);
+        if (!project) return <Missing title="This project does not exist" />;
+        return (
+          <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-5 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
+            {list ? <List list={list} project={project} initiatives={initiatives} /> : (
+              <div className="grid gap-1">
+                <Above project={project} />
+                <Title name="New tasks from the Lead" className="font-sans text-xl font-bold tracking-normal">No new tasks from the Lead</Title>
+                <p>The Lead of this project has not proposed any so far.</p>
+              </div>
+            )}
+          </div>
+        );
+      }}
+    </WaitPage>
+  );
+}
+
+const Above = ({ project }: { project: Project }) => <p className="text-sm"><a className="text-primary" href={href(["projects", project.id])}><Inert text={project.name} /></a></p>;
+
+const STATE = { open: "Needs your decision", accepted: "Accepted", declined: "Declined" };
+
+/** Who starts a line: an account, or nobody (`null`), so that it asks the owner first. */
+type Starter = Id | null;
+
+function List({ list, project, initiatives }: { list: Proposal; project: Project; initiatives: InitiativeSummary[] | undefined }) {
+  const accounts = useAccounts().value;
+  const open = list.state === "open";
+  // What was chosen or read for one list says nothing about the next one.
+  const at = (key: string) => `${list.number} ${key}`;
+  const [chosen, setChosen] = useState<Record<string, Starter>>({});
+  const [full, setFull] = useState<Record<string, boolean>>({});
+  const starter = (line: ProposalLine): Starter => (line.starts ? chosen[at(line.key)] ?? (Object.hasOwn(chosen, at(line.key)) ? null : line.starts.accountId) : null);
+  const cut = (line: ProposalLine) => line.approves && !full[at(line.key)] && line.design.split("\n").length > MOST;
+  const n = list.tasks.length;
+  const change = useChange();
+  return (
+    <>
+      <div className="grid gap-1">
+        <Above project={project} />
+        <p className={`flex gap-1.5 leading-5 font-semibold ${open ? "text-needs" : ""}`}>
+          <span className="flex h-5 items-center"><Glyph state={open ? "approve_design" : list.state === "accepted" ? "done" : "dropped"} /></span>{STATE[list.state]}
+        </p>
+        <Title name="New tasks from the Lead" className="font-sans text-xl font-bold tracking-normal">{count(n, "new task")} from the Lead</Title>
+        {list.decidedBy !== undefined && <p className="text-muted-foreground">Decided by <Inert text={list.decidedBy} />{list.decidedAt !== undefined && <>, <When at={list.decidedAt} /></>}</p>}
+      </div>
+      {!open && <Decided list={list} />}
+      <Said by={`The Lead, with ${accountName(accounts, list.accountId)}`}>
+        <p><Inert text={list.why} /></p>
+        <p className="text-sm text-muted-foreground"><When at={list.at} /></p>
+      </Said>
+      <ol className="grid list-none grid-cols-[minmax(0,1fr)] gap-4">
+        {list.tasks.map((line) => (
+          <Task key={line.key} line={line} list={list} initiative={initiatives?.find((one) => one.id === line.initiativeId)}>
+            <Design line={line} cut={cut(line)} open={open} showAll={() => setFull({ ...full, [at(line.key)]: true })} />
+            {open && <Starting line={line} group={at(line.key)} accounts={accounts} starter={starter(line)} disabled={change.busy} choose={(next) => setChosen({ ...chosen, [at(line.key)]: next })} />}
+          </Task>
+        ))}
+      </ol>
+      {open && <Decide list={list} project={project} accounts={accounts} starter={starter} unread={list.tasks.find(cut)} change={change} />}
+    </>
+  );
+}
+
+function Decided({ list }: { list: Proposal }) {
+  return list.state === "accepted" ? <p>Each of these is a task now. Open it to see where it stands.</p>
+    : <p>Nothing of this was created. <ToTheLead project={list.projectId}>Tell the Lead what should be different</ToTheLead>, and it can send a new list.</p>;
+}
+
+const ToTheLead = ({ project, children }: { project: Id; children: ReactNode }) => <a className="text-primary" href={href(["projects", project, "lead"])}>{children}</a>;
+
+function Task({ line, list, initiative, children }: { line: ProposalLine; list: Proposal; initiative: InitiativeSummary | undefined; children: ReactNode }) {
+  const id = useId();
+  const { title, outcome, workflow, flag, waits, taskId, initiativeId } = line;
+  return (
+    <li>
+      <section className={cardVariants()} aria-labelledby={id}>
+        <div className="grid gap-1">
+          <h2 id={id} className="text-lg font-semibold">{taskId === undefined ? <Inert text={title} /> : <a className="text-primary" href={href(["tasks", taskId])}><Inert text={title} /></a>}</h2>
+          <p><Inert text={outcome} /></p>
+        </div>
+        <Facts rows={[
+          ["Workflow", <Inert text={workflow} />],
+          ...(initiativeId === undefined ? [] : [["Goes into", <a className="text-primary" href={href(["initiatives", initiativeId])}>{initiative ? <Inert text={initiative.name} /> : "An initiative"}</a>] as [string, ReactNode]]),
+          ...(flag === undefined ? [] : [["Ships behind", <>the flag <code><Inert text={flag} /></code></>] as [string, ReactNode]]),
+          ["Waits", waits.length === 0 ? "For no other task" : (
+            <ul className="grid list-none gap-1.5">
+              {waits.map((wait, i) => (
+                <li key={i}>
+                  <Inert text={wait.says} />{wait.why && <> <span className="text-muted-foreground">Why: <Quote text={wait.why} /></span></>}{" "}
+                  {wait.on !== undefined ? <><a className="text-primary" href={href(["tasks", wait.on])}>Open that task</a><Awaited flag={list.flags.find(({ taskId }) => taskId === wait.on)?.flag} /></>
+                    : list.tasks.some((one) => one.key === wait.onNew) && <span className="text-muted-foreground">It is in this list too.</span>}
+                </li>
+              ))}
+            </ul>
+          )],
+        ]} />
+        {children}
+      </section>
+    </li>
+  );
+}
+
+/** The flag that a wait is about, as it is called now. The Host names it only for such a wait. */
+const Awaited = ({ flag }: { flag: string | undefined }) => flag !== undefined && <>. Its flag is <code><Inert text={flag} /></code>.</>;
+
+/** So many lines of a design are drawn at once, as on a task's page. */
+const MOST = 2000;
+
+/** Accepting the list approves some of the designs, so those are open. A draft is for later. */
+function Design({ line: { design, approves }, cut, open, showAll }: { line: ProposalLine; cut: boolean; open: boolean; showAll: () => void }) {
+  const own = open && approves;
+  const text = <div className="rounded-lg border border-border px-4 py-3.5 sm:px-5"><Doc text={cut ? design.split("\n", MOST).join("\n") : design} top={own ? 4 : 3} /></div>;
+  if (!own) return <More title={approves ? "Its design" : open ? "The draft of its design. You approve it later" : "The draft of its design"}>{() => text}</More>;
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
+      <h3 className="font-semibold">Its design, which you approve with this list</h3>
+      {text}
+      {cut && (
+        <div className="note">
+          <p>{count(design.split("\n").length - MOST, "more line")} not shown yet.</p>
+          <Button variant="outline" className="mt-2" onClick={showAll}>Show all of it</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** What starts by itself in one task, and the owner's choice of who does it. The phases change only with a new list. */
+function Starting({ line, group, accounts, starter, disabled, choose }: {
+  line: ProposalLine; group: string; accounts: Account[] | undefined; starter: Starter; disabled: boolean; choose: (next: Starter) => void;
+}) {
+  const { approves, starts } = line;
+  if (!starts) return <p>{approves ? "It asks you before each start." : "Nothing of it starts before you approve its design."}</p>;
+  return (
+    <fieldset className="grid grid-cols-[minmax(0,1fr)] gap-2">
+      <legend className="mb-2 font-semibold">How {starts.phases.length === 1 ? "does" : "do"} <Inert text={both(starts.phases)} /> start?</legend>
+      {!accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p> : (
+        <Choices>
+          {accounts.map((a) => {
+            const why = whyNotItself(a);
+            return (
+              <Choice key={a.id} group={`starter ${group}`} checked={a.id === starter} disabled={disabled || why !== undefined} onChoose={() => choose(a.id)}
+                title={<>By itself with <Inert text={a.name} />{a.id === starts.accountId && <span className="font-normal text-muted-foreground"> · The Lead suggests this</span>}</>}>
+                {why === undefined ? <>Who pays: <Inert text={a.pays} /></> : <Inert text={why} />}
+              </Choice>
+            );
+          })}
+          <Choice group={`starter ${group}`} checked={starter === null} disabled={disabled} onChoose={() => choose(null)} title="Ask me first">You start each phase with a tap.</Choice>
+        </Choices>
+      )}
+    </fieldset>
+  );
+}
+
+/** Everything that one tap does, in one place, and the tap. */
+function Decide({ list, project, accounts, starter, unread, change }: {
+  list: Proposal; project: Project; accounts: Account[] | undefined; starter: (line: ProposalLine) => Starter; unread: ProposalLine | undefined; change: ReturnType<typeof useChange>;
+}) {
+  const { number, tasks, checks, base, flags } = list;
+  const lines = tasks.flatMap((line) => {
+    const accountId = starter(line);
+    return line.starts && accountId !== null ? [{ line, accountId, phases: line.starts.phases }] : [];
+  });
+  const used = [...Map.groupBy(lines, ({ accountId }) => accountId)];
+  const shown = useShown(accounts && { list: { number, tasks, checks }, base, flags, accounts: accounts.map((a) => ({ ...terms(a), kind: a.kind })) }, {
+    list: (was, now) => (was.number === now.number ? "the name of a task that this list waits for" : "the list, because the Lead sent a new one"),
+    base: (was, now) => `the base branch of the project, from ${was} to ${now}`,
+    flags: "the flag of a task that this list waits for",
+    accounts: (was, now) => both(used.flatMap(([id]) => accountsChanged(was, now, id) ?? [])) || undefined,
+  });
+  const [approved, drafts] = [tasks.filter((line) => line.approves), tasks.filter((line) => !line.approves)];
+  const stuck = accounts && lines.flatMap(({ line, accountId }) => {
+    const account = accounts.find((a) => a.id === accountId);
+    const why = account ? whyNotItself(account) : "Its account is not here any more.";
+    return why === undefined ? [] : [`“${line.title}” cannot start by itself. ${why} Or choose “Ask me first” for it.`];
+  })[0];
+  const all = tasks.length === 1 ? "Accept this task" : `Accept all ${tasks.length} tasks`;
+  return (
+    <section className={cardVariants({ tone: "needs" })} aria-labelledby="decide">
+      <h2 id="decide" className="text-lg font-semibold">What happens if you accept</h2>
+      <p>{tasks.length === 1 ? "This task is" : `All ${tasks.length} tasks are`} created in <Inert text={project.name} />, and {tasks.length === 1 ? "its work starts" : "their work starts"} from the branch <code><Inert text={base} /></code>. Until then {tasks.length === 1 ? "it does not exist" : "none exists"}.</p>
+      {approved.length > 0 && (
+        <div className="grid gap-1">
+          <p><b>You approve {approved.length === 1 ? "the design" : `${approved.length} designs`}</b> of <Titles of={approved} />{checks.length ? `, and that ${checks.length === 1 ? "this check tests" : "these checks test"} the work:` : ". This project has no checks."}</p>
+          {checks.length > 0 && <ul className="grid gap-1 pl-4.5">{checks.map((check) => <li key={check.name}><CommandLine check={check} /></li>)}</ul>}
+        </div>
+      )}
+      {drafts.length > 0 && <p>The design of <Titles of={drafts} /> stays a draft. You approve {drafts.length === 1 ? "it" : "each"} later.</p>}
+      {used.map(([id, mine]) => {
+        const account = accounts?.find((a) => a.id === id);
+        const agents = mine.reduce((sum, { phases }) => sum + phases.length, 0);
+        return account && (
+          <div key={id} role="group" aria-label={`Starts with ${account.name}`} className="grid grid-cols-[minmax(0,1fr)] gap-2">
+            <p>
+              <b>This starts {agents === 1 ? "an agent" : `${agents} agents`} on <Inert text={account.name} /> without another tap,</b> for{" "}
+              <Inert text={both(mine.map(({ line, phases }) => `${both(phases)} of “${line.title}”`))} />.{" "}
+              {agents === 1 ? "It" : "Each one"} starts once the phase before it is accepted and nothing else holds it back. That can be right after your tap.
+            </p>
+            <Facts rows={[["Who pays", <Inert text={account.pays} />], ["Can reach", <Inert text={account.reach} />]]} />
+            {account.runsAs !== undefined && <p className="note"><Inert text={account.runsAs} /></p>}
+            <Limit account={account} />
+            <Kept account={account} />
+          </div>
+        );
+      })}
+      {used.length === 0 && <p>Nothing starts. Each task asks you first.</p>}
+      <Act look="go" change={change} shown={shown} off={unread ? `First show the whole design of “${unread.title}”.` : stuck} onAct={(was) =>
+        void change.send<Proposal[], AcceptProposal>(`${paths.project(list.projectId)}/proposals/accept`, {
+          proposal: was.list.number, base: was.base, flags: was.flags,
+          starts: lines.flatMap(({ line, accountId }) => {
+            const kind = was.accounts.find((a) => a.id === accountId)?.kind;
+            return kind ? [{ key: line.key, accountId, kind }] : [];
+          }),
+        }, { say: `${count(was.list.tasks.length, "task")} created`, shows: paths.read.proposals(list.projectId), focus: "title" })}>{all}</Act>
+      <Decline list={list} />
+    </section>
+  );
+}
+
+function Decline({ list }: { list: Proposal }) {
+  const change = useChange();
+  const shown = useShown({ number: list.number }, { number: "the list, because the Lead sent a new one" });
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-2 border-t border-border pt-3">
+      <p>You take all of it or nothing. If something should be different, decline the list and <ToTheLead project={list.projectId}>write to the Lead</ToTheLead>. It can send a new one.</p>
+      <Act change={change} shown={shown} onAct={(was) =>
+        void change.send<Proposal[], DeclineProposal>(`${paths.project(list.projectId)}/proposals/decline`, { proposal: was.number }, {
+          say: "Declined. Nothing was created", shows: paths.read.proposals(list.projectId), focus: "title",
+        })}>Decline the list</Act>
+    </div>
+  );
+}

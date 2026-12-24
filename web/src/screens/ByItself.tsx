@@ -43,13 +43,16 @@ export function starting(was: ReturnType<typeof startingFacts>, chosen: Chosen):
 }
 
 const PLUGIN = "Nothing starts by itself on an account of a plugin.";
+/** Why nothing can start by itself on an account now. */
+export const whyNotItself = (account: Account): string | undefined =>
+  account.plugin !== undefined ? PLUGIN : notReady(account) ?? (account.budget === "not_set" ? `First decide what ${account.name} may spend.`
+    : account.budget === "spent" ? "This account’s budget is used up." : undefined);
+
 /** Why nothing can start by itself with this choice. */
 export function whyNotStarting(task: Task, chosen: Chosen, accounts: Account[] | undefined): string | undefined {
   const account = accounts?.find((a) => a.id === chosen.accountId);
   return !unstarted(task).some((p) => chosen.phaseIds.includes(p.id)) ? "Choose a phase first."
-    : !account ? "Choose an agent first."
-    : account.plugin !== undefined ? PLUGIN : notReady(account) ?? (account.budget === "not_set" ? `First decide what ${account.name} may spend.`
-    : account.budget === "spent" ? "This account’s budget is used up." : undefined);
+    : !account ? "Choose an agent first." : whyNotItself(account);
 }
 
 export const all = (task: Task): Chosen => ({ phaseIds: unstarted(task).map((p) => p.id) });

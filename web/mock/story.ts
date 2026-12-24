@@ -16,7 +16,7 @@ export interface World {
   skillTexts: Map<string, string>;
   tasks: Task[];
   initiatives: InitiativeSummary[];
-  /** The Lead's newest list of each project that has one. */
+  /** The Lead's lists of new tasks, the newest first. */
   proposals: Proposal[];
   /** Design texts by task, then by revision. */
   texts: Map<string, Map<number, string>>;
@@ -649,11 +649,15 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
   }];
   for (const task of tasks) if (initiatives[0]!.tasks.includes(task.id)) task.initiativeId = "i-handoff";
 
-  // One line starts by itself, one belongs to an initiative and one waits for another line and for a task.
-  const proposals: Proposal[] = [{
-    number: 4, projectId: "prj-orchard", accountId: "acc-codex", at: ago(3), state: "open",
+  return { owner: "Drew", projects, accounts, packs, bundles, plugins: { refused: [], missing: [], attached: [] }, skillTexts, tasks, initiatives, proposals: [], texts, logs, changes, leadNotes, leadTalk, feedback, trap: "req-cost" };
+}
+
+/** The Lead's list of new tasks. One line starts by itself, one belongs to an initiative and one waits for another line and for a task. */
+export function newTasks(project: Project): Proposal {
+  return {
+    number: 4, projectId: project.id, accountId: "acc-codex", at: new Date().toISOString(), state: "open",
     why: "You asked for a way to take a month of work out of Orchard. The button comes last, because it calls the other two.",
-    checks: projects[0]!.checks, base: projects[0]!.base, flags: [],
+    checks: project.checks, base: project.base, flags: [],
     tasks: [
       {
         key: "format", title: "Write a month as CSV", outcome: "A month can be written to a file that a spreadsheet opens.", workflow: "Build and review", approves: true, waits: [],
@@ -673,7 +677,5 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
         ],
       },
     ],
-  }];
-
-  return { owner: "Drew", projects, accounts, packs, bundles, plugins: { refused: [], missing: [], attached: [] }, skillTexts, tasks, initiatives, proposals, texts, logs, changes, leadNotes, leadTalk, feedback, trap: "req-cost" };
+  };
 }
