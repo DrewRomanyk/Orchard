@@ -671,7 +671,10 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         }),
         kept: available.then(kept_answer),
         needs_restart: None,
-        by_use: available.then(|| s("m2")),
+        by_use: available.then(|| PaidByUse {
+            mark: s("m2"),
+            number: 3,
+        }),
         signed_in: available.then(|| s("m1")),
         runs_as: (kind == AccountKind::Codex).then(|| s("It runs as whoever is signed in then.")),
     }
@@ -850,7 +853,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("AskTool", json!({"requestId": "1"})),
         (
             "SetStarts",
-            json!({"requestId": "1", "starts": "balanced", "was": "ask", "byUse": "m2"}),
+            json!({"requestId": "1", "starts": "balanced", "byUse": {"mark": "m2", "number": 3}}),
         ),
         (
             "SetBudget",
@@ -989,6 +992,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"taskId": "t-1", "flag": "new-export"}),
         ),
         ("StartsShown", json!({"number": 1, "holds": true})),
+        ("PaidByUse", json!({"mark": "m2", "number": 3})),
         (
             "StartByItself",
             json!({"requestId": "1", "accountId": "a", "phaseIds": ["p"], "signedIn": "m1", "before": {"number": 1, "holds": true},

@@ -221,6 +221,7 @@ impl Store {
                 "by_use",
                 "TEXT CHECK (by_use IS NULL OR kind IN ('codex', 'claude'))",
             ),
+            ("accounts", "choice", "INTEGER NOT NULL DEFAULT 0"),
         ] {
             let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
                 .bind(table)

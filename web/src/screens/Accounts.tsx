@@ -64,7 +64,7 @@ function StartsItself({ account }: { account: Account }) {
       </p>
       {budget === "not_set" && <p className="note">Nothing {may ? "starts" : "would start"} by itself yet, because you did not allow this account without a limit.</p>}
       <Act change={change} shown={shown} onAct={(was) => void change.send<Account, SetStarts>(paths.account(was.id) + "/starts", {
-        starts: may ? "ask" : "balanced", was: was.starts, byUse: was.byUse!,
+        starts: may ? "ask" : "balanced", byUse: was.byUse!,
       }, { say: may ? "It asks you first again" : "It may start by itself", focus: `account-${was.id}` })}>
         {may ? "Ask me first again" : "Let it start by itself"}
       </Act>

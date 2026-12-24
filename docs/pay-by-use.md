@@ -42,6 +42,8 @@ If Claude Code or Codex already goes through the gateway on this computer, leave
 - **Every request goes to the address.** Tests with the real tools show that, for Claude Code 2.1.357 and Codex 0.180.0 on Linux. Nothing enforces it yet, see [issue 258](https://github.com/DrewRomanyk/Orchard/issues/258).
 - **No real gateway was tried so far,** only a stand-in.
 - **Codex says in each log** that it does not know the model of a gateway. It then uses its settings for an unknown one, and that can make its work worse.
+- **The token of a Claude plan does not count** as paid by use. Orchard refuses one from `claude setup-token` for Claude Code, whatever the address. It also refuses the workload tokens of the Claude API, because they begin in the same way. An API key works.
+- **An account that you take away and add again** starts anew: it asks you first, and has no budget choice.
 - **It does not work** with a gateway that takes the token only in a header of its own, with one that needs a sign-in in a browser each time, with the own formats of cloud providers such as Amazon Bedrock, or with Antigravity.
 - **It asks you before each start** that you did not approve beforehand. Under Accounts you can let it start by itself. Then a worker's question may start the Lead of a project on it, if you also allow that in the project and allowed the account without a limit.
 - **A changed account asks you again and ends what you approved beforehand** on it. Another address is a new account and starts without a budget choice.

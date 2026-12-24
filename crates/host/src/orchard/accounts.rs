@@ -16,7 +16,9 @@ use crate::{
     by_use::{BY_USE, ByUse, Program},
     data::temporary_around,
     secret::hash,
-    types::{Account, AccountKind, KeptAnswer, Models, OfferedModel, Starts, UsageLimit},
+    types::{
+        Account, AccountKind, KeptAnswer, Models, OfferedModel, PaidByUse, Starts, UsageLimit,
+    },
 };
 
 /// Tools change rarely, and asking one takes up to half a minute.
@@ -126,7 +128,7 @@ struct Tool {
     reach: String,
     pays: String,
     how: How,
-    by_use: Option<PaidByUse>,
+    by_use: Option<Bill>,
     /// Those that the owner named for an account that is paid by use. Nobody asks its tool then.
     named: Vec<String>,
     /// Held while the tool is asked, so that never happens twice at a time.
@@ -136,9 +138,10 @@ struct Tool {
     listed: Mutex<Option<Listed>>,
 }
 
-struct PaidByUse {
+struct Bill {
     /// The command for a token.
     token: Vec<String>,
+    program: Program,
     /// Another one as soon as anything about the account is another.
     mark: String,
 }
@@ -481,8 +484,9 @@ impl Tools {
     }
 
     /// Prints a token for this account, if it is paid by use.
-    pub fn token(&self, id: &str) -> Option<&[String]> {
-        Some(&self.find(id)?.by_use.as_ref()?.token)
+    pub fn token(&self, id: &str) -> Option<(&[String], Program)> {
+        let bill = self.find(id)?.by_use.as_ref()?;
+        Some((&bill.token, bill.program))
     }
 
     /// `task`, `phase` and what the owner answered last there choose the stand-in's script.
@@ -548,7 +552,8 @@ impl Tools {
         let why = broken.or_else(|| limit.map(|limit| limit.said.clone()));
         let tool = self.find(&account.id);
         let kind = show::plan(account.kind);
-        let by_use = self.by_use(&account.id);
+        let by_use = account.by_use.as_ref();
+        let by_use = by_use.filter(|_| self.by_use(&account.id).is_some());
         Account {
             id: account.id.clone(),
             name: account.name.clone(),
@@ -575,7 +580,10 @@ impl Tools {
             needs_restart: tool
                 .is_some_and(|tool| matches!(tool.how, How::Missing { .. } | How::Refused(_)))
                 .then_some(true),
-            by_use: by_use.map(Into::into),
+            by_use: by_use.map(|known| PaidByUse {
+                mark: known.mark.clone(),
+                number: known.number,
+            }),
             signed_in: self.who(&account.id),
             runs_as: (!account.kind.says_who() && self.who(&account.id).is_none())
                 .then(|| runs_as(&account.name)),
@@ -664,8 +672,9 @@ impl Tool {
                  {models}. The first one does the work if you choose none."
             ),
             how,
-            by_use: Some(PaidByUse {
+            by_use: Some(Bill {
                 token: account.command.clone(),
+                program: account.program,
                 mark: hash(&account.for_runs().id),
             }),
             named: account.models.clone(),
@@ -868,6 +877,7 @@ mod tests {
                 kind: Plan::StandIn,
                 budget: Spending::NoLimit,
                 balanced: false,
+                by_use: None,
                 limit: Some(AtLimit {
                     said: said.into(),
                     until: "2026-12-27T09:30:00Z".into(),

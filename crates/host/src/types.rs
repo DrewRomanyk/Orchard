@@ -994,9 +994,8 @@ sent! {
         /// True if asking the tool again cannot help before Orchard was started again. `why` says
         /// what to do.
         needs_restart: bool,
-        /// Only on an account that is paid by use: a mark of all its settings. If one of them changes,
-        /// it is another mark, and `starts` is "ask" again. The page never shows it.
-        by_use: String,
+        /// Only on an account that is paid by use. `SetStarts` sends it back.
+        by_use: PaidByUse,
         /// A mark of who is signed in, if the tool says so. It is another one for another person. The page
         /// sends it back with every tap that starts something, now or later. It never shows it.
         signed_in: String,
@@ -1432,6 +1431,18 @@ pub struct AwaitedFlag {
     /// Absent if it has none any more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flag: Option<String>,
+}
+
+/// What an account that is paid by use goes by, for a tap that lets it start by itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct PaidByUse {
+    /// Of all settings of the account. If one of them changes, it is another mark, and `starts` is
+    /// "ask" again. The page never shows it.
+    pub mark: String,
+    /// Goes up with each change of `starts` or `mark`, so a tap that comes late changes nothing.
+    pub number: i64,
 }
 
 /// The newest approval of a task to start by itself: its number, and whether it still held.
@@ -1991,10 +2002,8 @@ received! {
     struct SetStarts {
         request_id: RequestId,
         starts: Starts,
-        /// The setting on screen before the change.
-        was: Starts,
         /// `Account.by_use` on screen, so a yes never counts for other settings.
-        by_use: String,
+        by_use: PaidByUse,
     }
 
     struct SetBudget {

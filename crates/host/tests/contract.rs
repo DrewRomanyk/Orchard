@@ -494,6 +494,7 @@ fn the_host_reads_what_the_client_sends() {
             "DropTask" => reads::<DropTask>(name, &body, required),
             "ByItself" => reads::<ByItself>(name, &body, required),
             "AwaitedFlag" => reads::<AwaitedFlag>(name, &body, required),
+            "PaidByUse" => reads::<PaidByUse>(name, &body, required),
             "StartsShown" => reads::<StartsShown>(name, &body, required),
             "StartByItself" => reads::<StartByItself>(name, &body, required),
             "AskFirst" => reads::<AskFirst>(name, &body, required),

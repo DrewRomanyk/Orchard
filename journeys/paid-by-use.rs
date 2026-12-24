@@ -728,10 +728,19 @@ fn a_host_that_closes_leaves_no_command_for_a_token_behind() {
 /// Every run costs money, so a worker's question starts the Lead there only once the owner said yes
 /// for the account and in the project. Other settings of the account end the first yes.
 #[test]
-fn a_question_starts_the_lead_only_after_the_owner_allowed_the_account() {
+fn a_question_starts_claude_code_as_the_lead_only_after_the_owner_allowed_the_account() {
+    starts_the_lead_only_when_allowed("claude");
+}
+
+#[test]
+fn a_question_starts_codex_as_the_lead_only_after_the_owner_allowed_the_account() {
+    starts_the_lead_only_when_allowed("codex");
+}
+
+fn starts_the_lead_only_when_allowed(program: &str) {
     let (place, gateway) = (Place::lasting(), Gateway::that_takes(9));
     install(&place);
-    keep(&place, "claude", &gateway.address, "echo $(echo made-up)");
+    keep(&place, program, &gateway.address, "echo $(echo made-up)");
     place.script(
         "implement",
         r#"
@@ -766,7 +775,7 @@ finish
     assert_eq!(because(&host, "One"), no);
     assert_eq!(gateway.asked().len(), 0);
 
-    let yes = json!({ "starts": "balanced", "was": "ask", "byUse": work["byUse"] });
+    let yes = json!({ "starts": "balanced", "byUse": work["byUse"] });
     // A plan has no such choice, and an old page allows nothing.
     for plan in ["claude", "codex"] {
         let (status, why) = host.refused(&format!("/api/accounts/{plan}/starts"), &yes);
@@ -775,15 +784,9 @@ finish
     }
     let starts = format!("{path}/starts");
     let mut old = yes.clone();
-    old["byUse"] = "another".into();
+    old["byUse"]["mark"] = "another".into();
     let (status, why) = host.refused(&starts, &old);
-    assert_eq!(
-        (status, &*why),
-        (
-            409,
-            "The settings of this account are other ones now. Look at it again."
-        )
-    );
+    assert_eq!(status, 409, "{why}");
     assert_eq!(host.tap(&starts, &yes)["starts"], "balanced");
     assert_eq!(because(&host, "Two"), Value::Null);
     let has_asked = || !gateway.asked().is_empty();
@@ -801,7 +804,7 @@ finish
     host.stop();
     keep(
         &place,
-        "claude",
+        program,
         &gateway.address,
         "echo $(echo made-otherwise)",
     );
@@ -811,7 +814,43 @@ finish
     assert_ne!(now["byUse"], work["byUse"]);
     assert_eq!(because(&host, "Three"), no);
     assert_eq!(host.refused(&starts, &yes).0, 409);
+    let again = json!({ "starts": "balanced", "byUse": now["byUse"] });
+    assert_eq!(host.tap(&starts, &again)["starts"], "balanced");
     host.stop();
+
+    // Taken away and added again as it was: that is a new account for the owner.
+    let file = place.data().join("private/accounts.json");
+    let same = fs::read(&file).unwrap();
+    fs::write(&file, "[]").unwrap();
+    let host = Orchard::start(&place);
+    ready(&host);
+    host.stop();
+    fs::write(&file, same).unwrap();
+    let host = Orchard::start(&place);
+    let back = ready(&host);
+    let known = (&back["id"], &back["starts"], &back["budget"]);
+    assert_eq!(known, (&work["id"], &json!("ask"), &json!("not_set")));
+    assert_eq!(because(&host, "Four"), no);
+    host.stop();
+}
+
+/// A plan has other rules for what may start by itself, so it cannot pass for such an account.
+#[test]
+fn the_token_of_a_claude_plan_starts_nothing_and_is_not_shown() {
+    let (place, gateway) = (Place::lasting(), Gateway::open());
+    install(&place);
+    let command = "a=sk-ant-; echo ${a}oat01-made-up";
+    keep(&place, "claude", &gateway.address, command);
+    let host = Orchard::start(&place);
+    let account = ready(&host);
+    let log = work(&host, &place, text(&account["id"]));
+    let why = "It could not start. The command printed a token that begins like the one of a Claude plan.";
+    assert!(log.contains(why), "{log}");
+    assert!(!place.path("tools/seen").exists(), "no agent began");
+    assert_eq!(gateway.asked().len(), 0);
+    host.stop();
+    let shown = holding(&place.data(), "sk-ant-oat");
+    assert!(shown.is_empty(), "{shown:?}");
 }
 
 #[test]

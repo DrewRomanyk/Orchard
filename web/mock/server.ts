@@ -552,12 +552,12 @@ export class Mock {
     }
     if (kind === "accounts" && part === "starts") {
       const account = this.#account(id);
-      const { starts, was, byUse } = body as SetStarts;
+      const { starts, byUse } = body as SetStarts;
       if (repeat) return account;
       if (account.byUse === undefined) throw new Refused("blocked", `${account.name} is not paid by use, so you cannot choose this for it.`);
-      if (byUse !== account.byUse) throw outdated("The settings of this account are other ones now.");
-      if (was !== account.starts) throw outdated("This was changed after it was shown.");
-      account.starts = starts;
+      const { mark, number } = account.byUse;
+      if (byUse.mark !== mark || byUse.number !== number) throw outdated("This has changed since the page showed it.");
+      Object.assign(account, { starts, byUse: { mark, number: number + 1 } });
       this.changed();
       return account;
     }

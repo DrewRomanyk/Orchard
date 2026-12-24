@@ -710,7 +710,7 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
     let before = "ALTER TABLE runs DROP COLUMN asked_model; ALTER TABLE runs DROP COLUMN asked_effort;
         ALTER TABLE beforehand DROP COLUMN asked_model; ALTER TABLE beforehand DROP COLUMN asked_effort;
         ALTER TABLE projects DROP COLUMN lead_model; ALTER TABLE projects DROP COLUMN lead_effort;
-        ALTER TABLE accounts DROP COLUMN by_use;";
+        ALTER TABLE accounts DROP COLUMN by_use; ALTER TABLE accounts DROP COLUMN choice;";
     let lead = desk
         .one
         .set_lead(tap(), &desk.project, Some("codex"), false, None, None);
@@ -721,6 +721,13 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
             .await?;
     let always = format!(r#"["lead","{}","codex",false,null,null]"#, desk.project);
     assert_eq!(stored, always, "as it was always stored");
+    // The owner's choices about accounts stay, also about one that is paid by use.
+    let (none, no_limit) = (Budget::NotSet, Budget::NoLimit);
+    let claude = AccountKind::Claude;
+    let known = (desk.one).know_account("home", "work", "Work", claude, false, None);
+    known.await?;
+    done(desk.one.set_budget(tap(), "work", no_limit, none).await?);
+    let choices = desk.one.accounts("home").await?;
     // One of number 0 is from before there were numbers.
     for number in [19, 17, 0] {
         sqlx::raw_sql(before).execute(&desk.raw).await?;
@@ -738,7 +745,27 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
         .fetch_one(&desk.raw)
         .await?;
         assert_eq!(columns, 7);
+        assert_eq!(store.accounts("home").await?, choices);
         store.close().await;
     }
+    // The first start tells which ones are paid by use. A yes from then on stays at an update.
+    let store = Store::open(&desk.dir.path().join("orchard.db")).await?;
+    let known = async |store: &Store| -> Result<_> {
+        let known = store.know_account("home", "work", "Work", claude, false, Some("a"));
+        known.await?;
+        let all = store.accounts("home").await?;
+        Ok(all.into_iter().find(|one| one.id == "work").unwrap())
+    };
+    let work = known(&store).await?;
+    assert_eq!((work.balanced, work.budget), (false, no_limit));
+    let shown = work.by_use.unwrap();
+    done((store.set_starts(tap(), "work", true, &shown)).await?);
+    store.close().await;
+    let before = "ALTER TABLE accounts DROP COLUMN choice; PRAGMA user_version = 19;";
+    sqlx::raw_sql(before).execute(&desk.raw).await?;
+    let store = Store::open(&desk.dir.path().join("orchard.db")).await?;
+    let work = known(&store).await?;
+    assert_eq!((work.balanced, work.budget), (true, no_limit));
+    assert_eq!(work.by_use.unwrap().mark, "a");
     Ok(())
 }

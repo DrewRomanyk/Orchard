@@ -76,7 +76,8 @@ CREATE TABLE IF NOT EXISTS commands (
 ) STRICT;
 
 -- `by_use` is only there if the account is paid by use, and is a mark of all its settings. With
--- another one `balanced` ends, because the owner said it of the earlier settings.
+-- another one `balanced` ends, because the owner said it of the earlier settings. `choice` goes up
+-- whenever `balanced` or `by_use` changes, so a tap that comes late never counts.
 CREATE TABLE IF NOT EXISTS accounts (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -85,6 +86,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     budget TEXT NOT NULL DEFAULT 'not_set' CHECK (budget IN ('not_set', 'no_limit', 'left', 'spent')),
     balanced INTEGER NOT NULL DEFAULT 0 CHECK (balanced IN (0, 1)),
     by_use TEXT CHECK (by_use IS NULL OR kind IN ('codex', 'claude')),
+    choice INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (space, id)
 ) STRICT;
 

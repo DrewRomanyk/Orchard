@@ -416,7 +416,17 @@ impl Store {
             phase,
             generation,
         } = worker;
-        take_chosen(&mut tx, space, phase, policy).await?;
+        let account: Option<String> = sqlx::query_scalar(
+            "SELECT account FROM runs WHERE space=? AND phase=? AND generation=?",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(generation)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(account) = account {
+            take_chosen(&mut tx, space, phase, &account, policy).await?;
+        }
         withdraw_refused(&mut tx, worker, policy).await?;
         withdraw_settled(&mut tx, space, phase).await?;
         sqlx::query(

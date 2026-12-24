@@ -2,7 +2,10 @@
   {
     "available": true,
     "budget": "left",
-    "byUse": "m2",
+    "byUse": {
+      "mark": "m2",
+      "number": 3
+    },
     "id": "codex",
     "kept": {
       "at": "2026-12-21T22:20:00Z",
@@ -24,7 +27,10 @@
   {
     "available": true,
     "budget": "left",
-    "byUse": "m2",
+    "byUse": {
+      "mark": "m2",
+      "number": 3
+    },
     "id": "codex",
     "kept": {
       "at": "2026-12-21T22:20:00Z",
@@ -47,7 +53,10 @@
   {
     "available": true,
     "budget": "left",
-    "byUse": "m2",
+    "byUse": {
+      "mark": "m2",
+      "number": 3
+    },
     "id": "codex",
     "kept": {
       "at": "2026-12-21T22:20:00Z",
@@ -69,7 +78,10 @@
   {
     "available": true,
     "budget": "left",
-    "byUse": "m2",
+    "byUse": {
+      "mark": "m2",
+      "number": 3
+    },
     "id": "codex",
     "kept": {
       "at": "2026-12-21T22:20:00Z",

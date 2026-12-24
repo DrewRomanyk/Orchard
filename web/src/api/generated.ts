@@ -67,11 +67,8 @@ export type Account = {
    * what to do.
    */
   needsRestart?: boolean,
-  /**
-   * Only on an account that is paid by use: a mark of all its settings. If one of them changes,
-   * it is another mark, and `starts` is "ask" again. The page never shows it.
-   */
-  byUse?: string,
+  /** Only on an account that is paid by use. `SetStarts` sends it back. */
+  byUse?: PaidByUse,
   /**
    * A mark of who is signed in, if the tool says so. It is another one for another person. The page
    * sends it back with every tap that starts something, now or later. It never shows it.
@@ -953,6 +950,17 @@ export type Pack = {
 /** Whose words a pack is made of. `folder` is one that the owner gave with `--packs`. */
 export type PackFrom = "orchard" | "bundle" | "folder";
 
+/** What an account that is paid by use goes by, for a tap that lets it start by itself. */
+export type PaidByUse = {
+  /**
+   * Of all settings of the account. If one of them changes, it is another mark, and `starts` is
+   * "ask" again. The page never shows it.
+   */
+  mark: string,
+  /** Goes up with each change of `starts` or `mark`, so a tap that comes late changes nothing. */
+  number: number,
+};
+
 export type PartKind = "extension" | "kind" | "connector" | "runner";
 
 export type Phase = {
@@ -1747,10 +1755,8 @@ export type SetPlan = {
 export type SetStarts = {
   requestId: string,
   starts: Starts,
-  /** The setting on screen before the change. */
-  was: Starts,
   /** `Account.by_use` on screen, so a yes never counts for other settings. */
-  byUse: string,
+  byUse: PaidByUse,
 };
 
 /** Reads the branch before anything is changed, so a wrong name is refused. */

@@ -41,6 +41,8 @@ export function LeadArea({ project }: { project: Project }) {
 
 function Current({ project, lead, accounts }: { project: Project; lead: Lead; accounts: Account[] | undefined }) {
   const run = lead.run;
+  const account = accounts?.find((a) => a.id === lead.accountId);
+  const asksFirst = account?.byUse !== undefined && account.starts === "ask";
   const proposes = useRead(paths.read.inbox).value?.proposals.includes(project.id);
   return (
     <>
@@ -49,7 +51,8 @@ function Current({ project, lead, accounts }: { project: Project; lead: Lead; ac
         ["Account", <Inert text={accountName(accounts, lead.accountId)} />],
         ...(lead.asks ? [["Asks for", <InWords asks={lead.asks} account={accountName(accounts, lead.accountId)} />] as [string, ReactNode]] : []),
         ["Now", <span className={lead.status === "working" ? "font-semibold text-working" : undefined}>{STATUS[lead.status]}</span>],
-        ["Starts", lead.startsItself ? "By itself, when a worker asks" : "Only when you write to it, or tap “Ask the Lead” on a question"],
+        ["Starts", lead.startsItself && asksFirst ? <>Only when you tap, until you <a href={href(["accounts"])}>allow it for the account</a> too</>
+          : lead.startsItself ? "By itself, when a worker asks" : "Only when you write to it, or tap “Ask the Lead” on a question"],
         ["Before it needs you", lead.left > 0
           ? `It may take ${count(lead.left, "more question")}. Anything you do in this project resets the count.`
           : "It has used its questions. The next ones come to you."],

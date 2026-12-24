@@ -11,7 +11,7 @@ use crate::{
     projects::kind_name,
     read::SaveView,
     sessions::Role,
-    values::new_id,
+    values::{json, new_id},
     workers::{Asks, Worker},
 };
 
@@ -200,7 +200,8 @@ impl Store {
             sqlx::query(
                 "INSERT INTO accounts(space,id,name,kind,balanced,by_use) VALUES (?,?,?,?,?,?)
             ON CONFLICT(space,id) DO UPDATE SET name=excluded.name, kind=excluded.kind,
-                balanced=balanced AND by_use IS excluded.by_use, by_use=excluded.by_use
+                balanced=balanced AND by_use IS excluded.by_use, by_use=excluded.by_use,
+                choice=choice+(by_use IS NOT excluded.by_use)
             WHERE name<>excluded.name OR kind<>excluded.kind OR by_use IS NOT excluded.by_use",
             )
             .bind(space)
@@ -209,6 +210,21 @@ impl Store {
             .bind(kind_name(kind))
             .bind(balanced)
             .bind(by_use),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// The accounts that are paid by use are `known` now. The owner took away every other, so what
+    /// they allowed there ends, also if the same one comes back.
+    pub async fn forget_by_use(&self, space: &str, known: &[&str]) -> Result<()> {
+        self.change(
+            sqlx::query(
+                "UPDATE accounts SET balanced=0, by_use=NULL, budget='not_set', choice=choice+1
+            WHERE space=? AND by_use IS NOT NULL AND id NOT IN (SELECT value FROM json_each(?))",
+            )
+            .bind(space)
+            .bind(json(&known)),
         )
         .await?;
         Ok(())

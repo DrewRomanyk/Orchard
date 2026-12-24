@@ -9,7 +9,7 @@ use crate::{
     checks::{ProjectCheck, expect_checks, keep_accepted},
     commands::{Refusal, Tap, Tapped, Touches},
     leads::{Which, hand_up},
-    read::{HowToTry, UpstreamView, how_to_try, upstream},
+    read::{HowToTry, PaidByUse, UpstreamView, how_to_try, upstream},
     values::{json, new_id},
     workers::Asks,
 };
@@ -136,12 +136,45 @@ impl Store {
         if now != was {
             return Ok(Refusal::Outdated.into());
         }
-        sqlx::query("UPDATE accounts SET balanced=? WHERE space=? AND id=?")
+        sqlx::query("UPDATE accounts SET balanced=?, choice=choice+1 WHERE space=? AND id=?")
             .bind(balanced)
             .bind(tap.space)
             .bind(account)
             .execute(&mut *tx)
             .await?;
+        tap.record(&mut tx, &what, account, None).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
+    /// The same for an account that is paid by use. `shown` has to be what is there now: its number
+    /// goes up with each change, so a tap that comes late never brings back what was taken back.
+    pub async fn set_starts(
+        &self,
+        tap: Tap<'_>,
+        account: &str,
+        balanced: bool,
+        shown: &PaidByUse,
+    ) -> Result<Tapped<()>> {
+        let what = json(&("starts", account, balanced, &shown.mark, shown.number));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let set = sqlx::query(
+            "UPDATE accounts SET balanced=?, choice=choice+1
+            WHERE space=? AND id=? AND by_use=? AND choice=?",
+        )
+        .bind(balanced)
+        .bind(tap.space)
+        .bind(account)
+        .bind(&shown.mark)
+        .bind(shown.number)
+        .execute(&mut *tx)
+        .await?;
+        if set.rows_affected() == 0 {
+            return Ok(Refusal::Outdated.into());
+        }
         tap.record(&mut tx, &what, account, None).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))

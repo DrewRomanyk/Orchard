@@ -138,9 +138,10 @@ Such an account follows the row "API key" above, also with Claude Code, because 
 
 - **It asks at first,** unlike the row, because every run costs money and Orchard does not count it. Only the owner's tap under Accounts changes that.
 - **A question starts the Lead only with three decisions of the owner:** that one, the one in the project, and No limit. The limit of 10 questions stays.
-- **Chosen comments and a restart after a failure** follow the same choice in `core`. Nothing in Orchard uses it for them yet.
+- **Chosen comments and a restart after a failure** follow the same choice in `core`. Nothing in Orchard uses it for them yet. Whoever builds one of them first lets the page say so, and an earlier yes does not count for it before that.
 - **A shared job and a message from somebody unknown** never start it by themselves.
-- **It asks again** if the address, the models, a header or the command change, like an approval beforehand. The same holds if a plan takes its place.
+- **It asks again** if the address, the models, a header or the command change, like an approval beforehand. The same holds if a plan takes its place. An account that was taken away and comes back is a new one, also for the budget.
+- **The token of a Claude plan is refused for Claude Code,** whatever the address, when the account is added and at each run. Orchard knows it by its beginning, `sk-ant-oat`. So it also refuses a [workload token](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation) of the Claude API, which begins in the same way and is paid by use. And it cannot see a gateway that itself uses a plan.
 
 ### What the providers say
 
