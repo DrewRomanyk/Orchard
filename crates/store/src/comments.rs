@@ -5,7 +5,12 @@ use orchard_core::{
 use sqlx::{Result, SqliteConnection};
 use std::collections::BTreeSet;
 
-use crate::{Store, commands::Touches};
+use crate::{
+    Store,
+    commands::Touches,
+    pauses::{For, pace},
+    projects::dispatch,
+};
 
 /// Whose comments may send themselves on one connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,10 +74,11 @@ impl Store {
         shown: &[i64],
         policy: RoutePolicy,
     ) -> Result<u64> {
-        if policy.evaluate(Trigger::OwnerRequest) != Disposition::EligibleForDispatch {
+        let mut tx = self.write().await?;
+        let pace = pace(&mut tx, space, For::Phase(phase)).await?;
+        if policy.evaluate(Trigger::OwnerRequest, pace) != Disposition::EligibleForDispatch {
             return Ok(0);
         }
-        let mut tx = self.write().await?;
         if Touches::Phase(phase)
             .refused(&mut tx, space)
             .await?
@@ -100,15 +106,16 @@ impl Store {
     /// Held comments the next lease takes without a tap. The owner need not be asked about them,
     /// and a phase without a worker may be started for them.
     ///
-    /// `policy` belongs to the account that runs, or would run, the phase.
+    /// `account` runs, or would run, the phase, and `policy` belongs to it.
     pub async fn sends_itself(
         &self,
         space: &str,
         phase: &str,
+        account: &str,
         policy: RoutePolicy,
     ) -> Result<Vec<i64>> {
         let mut db = self.0.acquire().await?;
-        let chosen = chosen(&mut db, space, phase, policy).await?;
+        let chosen = chosen(&mut db, space, phase, account, policy).await?;
         Ok(chosen.into_iter().map(|comment| comment.id).collect())
     }
 }
@@ -124,9 +131,12 @@ async fn chosen(
     db: &mut SqliteConnection,
     space: &str,
     phase: &str,
+    account: &str,
     policy: RoutePolicy,
 ) -> Result<Vec<Chosen>> {
-    if policy.evaluate(Trigger::ChosenComment) != Disposition::EligibleForDispatch {
+    let (by, start) = (Trigger::ChosenComment, For::Phase(phase));
+    let answer = dispatch(db, space, account, policy, by, start).await?;
+    if answer != Some(Disposition::EligibleForDispatch) {
         return Ok(Vec::new());
     }
     let held: Vec<(i64, String, String, bool, i64)> = sqlx::query_as(
@@ -159,10 +169,11 @@ pub(crate) async fn take_chosen(
     tx: &mut SqliteConnection,
     space: &str,
     phase: &str,
+    account: &str,
     policy: RoutePolicy,
 ) -> Result<()> {
     let mut new = BTreeSet::new();
-    for comment in chosen(tx, space, phase, policy).await? {
+    for comment in chosen(tx, space, phase, account, policy).await? {
         sqlx::query("UPDATE deliveries SET state='pending', automatic=1 WHERE id=?")
             .bind(comment.id)
             .execute(&mut *tx)

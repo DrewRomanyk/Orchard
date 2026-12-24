@@ -164,10 +164,10 @@ async fn a_pull_request_keeps_moving_when_its_worker_dies() -> Result<()> {
     };
     host.choose("home", "github", Who::Account("sam")).await?;
     host.record(sam).await?;
-    let elsewhere = host.sends_itself("home", "verify", CHATGPT).await?;
+    let elsewhere = host.sends_itself("home", "verify", "any", CHATGPT).await?;
     assert_eq!(elsewhere.len(), 1, "only the Claude plan holds Sam back");
     assert_eq!(
-        host.sends_itself("home", "verify", CLAUDE).await?,
+        host.sends_itself("home", "verify", "any", CLAUDE).await?,
         [0_i64; 0]
     );
     let held = host.held("home", "verify").await?;

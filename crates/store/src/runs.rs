@@ -291,13 +291,50 @@ pub(crate) async fn close_run(
     // The end of an older run says nothing about questions the next Lead has.
     let leads = facts.filter(|f| f.task.is_none() && f.generation == worker.generation);
     if let Some(facts) = leads {
-        // A normal end leaves the questions it never took for the next run.
-        let (which, why) = if ending == Ending::Finished {
-            (Which::Taken, Skip::NotHandled)
-        } else {
-            (Which::All, Skip::NotHandled)
+        // A normal end leaves the questions that came by themselves meanwhile for the next run.
+        let which = match ending {
+            Ending::Finished => Which::Its,
+            _ => Which::All,
         };
+        let why = Skip::NotHandled;
         hand_up(tx, &worker.space, &facts.project, which, why).await?;
     }
     Ok(true)
+}
+
+/// The owner stops every worker of a task, or of a project with its Lead. The Host must stop the ones
+/// this gives, as after [`Store::stop`].
+pub(crate) async fn cut_off(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: Option<&str>,
+    project: Option<&str>,
+) -> Result<Vec<Worker>> {
+    sqlx::query(
+        "UPDATE runs SET owner_stopped=1 WHERE space=?1 AND (phase, generation) IN (
+            SELECT w.phase, w.generation FROM workers w JOIN phases p
+            ON p.space=w.space AND p.id=w.phase
+            WHERE w.space=?1 AND (p.task=?2 OR p.project=?3) AND w.state='active')",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(project)
+    .execute(&mut *tx)
+    .await?;
+    let cut_off: Vec<(String, i64)> = sqlx::query_as(
+        "UPDATE workers SET state='fenced' WHERE space=?1 AND state='active'
+        AND phase IN (SELECT id FROM phases WHERE space=?1 AND (task=?2 OR project=?3))
+        RETURNING phase, generation",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(project)
+    .fetch_all(tx)
+    .await?;
+    let cut_off = cut_off.into_iter().map(|(phase, generation)| Worker {
+        space: space.into(),
+        phase,
+        generation,
+    });
+    Ok(cut_off.collect())
 }

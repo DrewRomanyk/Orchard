@@ -414,14 +414,16 @@ fn ends(stage: Stage, done: Option<i64>, dropped: Option<&Dropped>) -> Task {
     }
 }
 
-/// How many initiatives ask whether they are complete. `tasks` are all of the space.
+/// The initiatives that ask whether they are complete, each with its project. `tasks` are all of
+/// the space, and say all that this needs.
 pub(crate) async fn asking(
     tx: &mut SqliteConnection,
     space: &str,
     tasks: &[TaskSummary],
-) -> Result<i64> {
-    let open: Vec<(String, Option<i64>)> = sqlx::query_as(
-        "SELECT id, opened_again FROM initiatives WHERE space=? AND confirmed IS NULL",
+) -> Result<Vec<(String, String)>> {
+    let mut open: Vec<(String, String, Option<i64>)> = sqlx::query_as(
+        "SELECT id, project, opened_again FROM initiatives
+        WHERE space=? AND confirmed IS NULL ORDER BY rowid",
     )
     .bind(space)
     .fetch_all(tx)
@@ -434,7 +436,7 @@ pub(crate) async fn asking(
             known.entry(initiative).or_default().push(ends);
         }
     }
-    let asks = open.iter().filter(|(id, opened_again)| {
+    open.retain(|(id, _, opened_again)| {
         let facts = Facts {
             opened_again: *opened_again,
             tasks: known.get(&**id).map_or(&[], |tasks| tasks),
@@ -442,7 +444,8 @@ pub(crate) async fn asking(
         };
         standing(facts) == Standing::Asks
     });
-    Ok(i64::try_from(asks.count()).unwrap_or(i64::MAX))
+    let asks = open.into_iter().map(|(id, project, _)| (id, project));
+    Ok(asks.collect())
 }
 
 pub(crate) struct Found {

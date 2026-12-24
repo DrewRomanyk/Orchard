@@ -820,3 +820,42 @@ fn what_the_owner_ended_is_ended_by_the_next_host() {
         assert_eq!(drops, [&*task], "{point}");
     }
 }
+
+/// The same for a pause. The next Host ends the workers that the owner stopped with it, says why, and
+/// starts none of them again.
+#[test]
+fn workers_that_a_pause_stopped_are_ended_by_the_next_host() {
+    let place = Place::new();
+    place.script(
+        "implement",
+        "call save_progress {\"note\": \"Half\"}\nhang\n",
+    );
+    let host = Orchard::start_and_die_at(&place, Some("pause recorded"));
+    let project = host.add_project_with(&place, &json!([]));
+    let task = host.add_task(&project, "Alarms");
+    host.start_phase(&task, "Implement");
+    host.until(&task, "Implement", |phase| phase["save"].is_object());
+    let path = format!("/api/projects/{project}/pause");
+    let running = host.get(&path)["running"].clone();
+    assert_eq!(running[0]["title"], "Alarms");
+    let (status, why) = host.refused(&path, &json!({ "newest": 0, "stops": [] }));
+    assert_eq!(status, 409, "it names the workers: {why}");
+    let stops = json!([{ "phaseId": running[0]["phaseId"], "generation": 1 }]);
+    let body = json!({ "newest": 0, "stops": stops, "requestId": new_id() });
+    assert!(host.try_tap(&path, &body).is_none(), "it died");
+    host.died();
+
+    let host = Orchard::start(&place);
+    let ended = host.until_status(&task, "Implement", "stopped");
+    let run = &phase(&ended, "Implement")["run"];
+    assert_eq!(
+        (&run["generation"], &run["ending"]),
+        (&json!(1), &json!("stopped"))
+    );
+    // The answer never came, so the owner taps again.
+    let shown = host.tap(&path, &body);
+    assert_eq!(shown["paused"]["number"], 1);
+    assert_eq!(host.get(&path)["running"], json!([]));
+    let there = json!([{ "projectId": project, "questions": 0, "others": 1 }]);
+    assert_eq!(host.get("/api/inbox")["paused"], there);
+}

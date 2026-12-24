@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use orchard_core::Budget;
+use orchard_core::{Budget, handoff::Blocked};
 use orchard_store::{self as store, AccountView, ByItself, Order, Tap, ToStart};
 
 use super::{
@@ -73,11 +73,7 @@ impl Orchard {
 
     async fn start_one(&self, one: &ToStart) -> Reply<()> {
         let account = self.account(&one.account).await?;
-        if one.limited {
-            let why = format!("{} has reached its limit for now.", account.name);
-            return Err(Refusal::new(Problem::Blocked, why));
-        }
-        may_spend(&account)?;
+        may_use(one, &account)?;
         // Before the tool, so that it is not asked for nothing again and again.
         self.is_known_to_have(&account, &one.asks).await?;
         let by = StartedBy::Itself;
@@ -103,9 +99,34 @@ impl Orchard {
         let who = self.tools.who(&ready.account.id);
         let handed =
             (self.store).start_approved(SPACE, &one.phase, &ready.base, order, who.as_deref());
-        let handed = handed.await?.map_err(refused)?;
+        let handed = match handed.await? {
+            Ok(handed) => handed,
+            // The owner paused the project since this was found. It waits, and nothing is wrong.
+            Err(store::Refusal::Handoff(Blocked::Paused)) => return Ok(()),
+            Err(why) => return Err(refused(why)),
+        };
         self.launch(handed.worker, ready.account.id, who);
         Ok(())
+    }
+
+    /// The store ends an approval at the start if it was for somebody else, or for other settings of
+    /// an account that is paid by use. This says so before.
+    pub(super) fn why_not_as_approved(
+        &self,
+        one: &ToStart,
+        account: &AccountView,
+    ) -> Option<String> {
+        if one.signed_in.is_none() || one.signed_in == self.tools.who(&account.id) {
+            return None;
+        }
+        let name = &account.name;
+        Some(match account.by_use {
+            Some(_) => format!("{name} was changed since you approved this, so it asks you again."),
+            None => format!(
+                "Another person is signed in to {name} than when you approved this, so it asks you \
+                 again."
+            ),
+        })
     }
 
     /// The tap is for the person whom the page knew. Ask the tool first, so that this is about who
@@ -159,6 +180,15 @@ impl Orchard {
             asks,
         })
     }
+}
+
+/// What keeps an account from starting this, as far as the store knows.
+pub(super) fn may_use(one: &ToStart, account: &AccountView) -> Reply<()> {
+    if one.limited {
+        let why = format!("{} has reached its limit for now.", account.name);
+        return Err(Refusal::new(Problem::Blocked, why));
+    }
+    may_spend(account)
 }
 
 pub(super) fn may_spend(account: &AccountView) -> Reply<()> {

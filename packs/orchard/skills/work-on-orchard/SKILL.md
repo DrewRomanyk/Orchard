@@ -42,7 +42,7 @@ Skip this part anywhere else, and follow what that repository says instead.
   uv run --python 3.13.12 --no-project scripts/pack-engineering.py --check
   cargo fmt --all -- --check
   cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -F unsafe-code
-  cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test packs --test recover-approval --test survive-handoff --test keep-pr-moving --test answer-once --test told-once --test change-checks --test wait-for-others --test end-an-initiative --test accept-a-list --test who-accepts
+  cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test packs --test recover-approval --test survive-handoff --test keep-pr-moving --test answer-once --test told-once --test change-checks --test wait-for-others --test end-an-initiative --test accept-a-list --test pause-a-project --test who-accepts
   node web/scripts/check.mjs
   ```
 
