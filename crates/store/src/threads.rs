@@ -35,6 +35,8 @@ pub struct ThreadView {
     pub waits: bool,
     /// `Idle` if its newest run ended normally.
     pub status: LeadStatus,
+    /// Something of its newest run is left, so no other one can start yet.
+    pub is_ending: bool,
     /// The next run needs the owner's word that they looked at what this one did.
     pub needs_review: bool,
     /// The newest one. It says on which account, and with what the owner chose.
@@ -238,6 +240,8 @@ async fn phase_of(tx: &mut SqliteConnection, space: &str, thread: &str) -> Resul
 /// With their newest runs. Each has one, because it began with it.
 const THREADS: &str = concat!(
     "SELECT t.id, r.*, 0 AS revision, w.state, w.stopped, w.automatic,
+        w.state<>'active' AND NOT (w.stopped=1 AND (o.let_go=0 OR r.aside_files IS NOT NULL))
+            AS is_ending,
         w.own_logins=1 AND w.reviewed_by IS NULL AS unseen, n.seq AS newest, n.at,
         (SELECT says FROM thread_messages m WHERE m.space=t.space AND m.phase=t.phase
             ORDER BY m.seq LIMIT 1) AS begins,
@@ -248,6 +252,7 @@ const THREADS: &str = concat!(
     FROM threads t JOIN runs r ON r.space=t.space AND r.phase=t.phase AND r.generation=
         (SELECT max(generation) FROM runs o WHERE o.space=t.space AND o.phase=t.phase)
     JOIN workers w ON w.space=r.space AND w.phase=r.phase AND w.generation=r.generation
+    JOIN ran_on o ON o.space=r.space AND o.phase=r.phase AND o.generation=r.generation
     JOIN thread_messages n ON n.space=t.space AND n.seq=
         (SELECT max(seq) FROM thread_messages m WHERE m.space=t.space AND m.phase=t.phase)
     WHERE t.space=?1 AND t.id=coalesce(?2,t.id) ORDER BY n.seq DESC"
@@ -270,6 +275,7 @@ impl ThreadView {
             newest: row.try_get("newest")?,
             at: row.try_get("at")?,
             waits: row.try_get("waits")?,
+            is_ending: row.try_get("is_ending")?,
             needs_review: status == LeadStatus::Stopped && row.try_get("unseen")?,
             status,
             run: RunView::from(row)?,

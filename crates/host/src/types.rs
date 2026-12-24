@@ -827,10 +827,10 @@ sent! {
         /// Absent if the owner chose nothing.
         asks: Asks,
         /// When the tool last wrote anything, while a phase's worker runs. That can be more than the
-        /// log shows. Absent before the first time, for a Lead and in a thread. An open page hears of it once a
-        /// minute at least. A long command gives no sign, and a tool that tries again after an
-        /// error of its provider gives one. So minutes of silence are no proof that it hangs, and
-        /// a sign is none that it gets on.
+        /// log shows. Absent before the first time, for a Lead and in a thread. An open page hears of
+        /// it once a minute at least. A long command gives no sign, and a tool that tries again
+        /// after an error of its provider gives one. So minutes of silence are no proof that it
+        /// hangs, and a sign is none that it gets on.
         last_sign: String,
         ended_at: String,
         ending: Ending,
@@ -1083,6 +1083,9 @@ sent! {
         /// A message of the owner has no answer and no agent is at work, so it needs a tap.
         /// `POST /api/threads/:id/messages` without a text starts one for it.
         waits: bool,
+        /// Orchard still cleans up after the last run, so no other one can start yet. That takes a
+        /// moment. If it takes long, the log says why.
+        is_ending: bool,
         /// The next run needs the owner to say that they looked at what the last one did.
         needs_review: bool,
         /// The newest one.

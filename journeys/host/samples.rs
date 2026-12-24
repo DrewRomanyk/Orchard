@@ -883,6 +883,7 @@ pub fn thread(status: LeadStatus) -> Thread {
         at: s(AT),
         status,
         waits: stopped,
+        is_ending: false,
         needs_review: stopped,
         run: run(),
     }

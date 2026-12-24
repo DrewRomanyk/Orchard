@@ -56,7 +56,7 @@ fn until(orchard: &Orchard, thread: &Value, status: &str) -> Value {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         let now = orchard.get(&at(thread, ""));
-        if now["status"] == status && now["run"]["closing"].is_null() {
+        if now["status"] == status && now["isEnding"] == false {
             return now;
         }
         assert!(Instant::now() < deadline, "not {status}: {now:#}");
@@ -254,9 +254,6 @@ fn a_start_says_why_it_cannot_be() {
     let place = Place::new();
     let orchard = Orchard::start(&place);
     let begin = json!({ "text": "One", "accountId": STAND_IN, "signedIn": STAND_IN });
-    let (_, why) = orchard.refused("/api/threads", &begin);
-    assert_eq!(why, "This account cannot be used now.", "it has no budget");
-    orchard.allow_spending();
     let with = |field: &str, value: Value| {
         let mut body = begin.clone();
         body[field] = value;

@@ -406,6 +406,40 @@ fn a_connected_tool_reads_and_changes_nothing() {
     );
 }
 
+/// An agent of a thread that ended without an answer starts again only by a tap.
+#[test]
+fn a_connected_tool_hears_of_a_thread_that_waits() {
+    let place = Place::new();
+    place.script("thread", "hang\n");
+    let orchard = Orchard::start(&place);
+    let mut client = Client::start(&connect(&orchard, "Claude Code"));
+    orchard.allow_spending();
+    let begin = json!({ "text": "Why so slow?", "accountId": STAND_IN, "signedIn": STAND_IN });
+    let thread = orchard.tap("/api/threads", &begin);
+    let id = text(&thread["id"]);
+    assert_eq!(
+        client.needs()["needsYou"],
+        json!([]),
+        "its agent is at work"
+    );
+    let stop = json!({ "generation": 1 });
+    orchard.tap(&format!("/api/threads/{id}/stop"), &stop);
+    until_runs_are_over(&place);
+    let needs = client.needs();
+    let need = &needs["needsYou"][0];
+    assert!(text(&need["what"]).contains("in a thread"), "{needs:#}");
+    assert_eq!(
+        need["said"],
+        json!({ "by": "owner", "text": "Why so slow?" })
+    );
+    assert!(
+        text(&need["page"]).ends_with(&format!("/#/threads/{id}")),
+        "{need}"
+    );
+    assert_eq!(need.get("project"), None);
+    assert_eq!(needs["projects"], json!([]));
+}
+
 /// A tool stays open for days. Orchard comes and goes, and rarely has the same port again.
 #[test]
 fn a_connected_tool_finds_orchard_again() {

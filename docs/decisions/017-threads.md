@@ -1,10 +1,10 @@
 # 017 · A thread that belongs to no project
 
-Proposed on 2026-12-24 for [issue 29](https://github.com/DrewRomanyk/Orchard/issues/29). The project lead agreed to it and [chose five things](#chosen-by-the-project-lead), which Drew has not confirmed yet. **Built is only the first [step](#steps):** a run says what it is for. No thread can be started.
+Proposed on 2026-12-24 for [issue 29](https://github.com/DrewRomanyk/Orchard/issues/29). The project lead agreed to it and [chose five things](#chosen-by-the-project-lead), which Drew has not confirmed yet. **Built are the first two [steps](#steps):** the Host can start a thread, and the page does not show one yet.
 
 Not every thought starts as a task. In a thread, the owner writes, an agent answers, and it goes on. If it becomes work, the owner hands it to a Lead.
 
-**It uses what a Lead has:** the talk, the run and its log, an account with its budget, the choice of model and effort, "Stop", "Ask again" and "I looked at its log". Each message is a new run that reads the whole talk again. No run belongs to two threads.
+**It uses what a Lead has:** the talk, the run and its log, an account with its budget, the choice of model and effort, "Stop", "Ask again" and "I looked at its log". Each message is a new run that reads the talk again: the last 200 messages with at most 60,000 characters, and every message that waits for an answer. The agent is told how many are left out. No run belongs to two threads.
 
 ## What it reaches
 
@@ -36,7 +36,7 @@ Only the owner's tap, on every account. "Send and start" says who pays. A messag
 
 ## Where it stands on the page
 
-The sidebar has a section "Threads" with "+" and "All threads". A thread with a new answer is bold until it was read. An answer is not amber, because nothing waits for the owner. "Needs you" shows a thread only if its run stopped or a message waits for a tap. A thread belongs to no initiative.
+The sidebar has a section "Threads" with "+" and "All threads". A thread with a new answer is bold until it was read. An answer is not amber, because nothing waits for the owner. "Needs you" shows a thread only if a message has no answer and no agent is at work, also after a stop. A thread belongs to no initiative.
 
 **The word "thread" is only for this one.** The way in for other tools ([issue 108](https://github.com/DrewRomanyk/Orchard/issues/108)) is the opposite: a chat outside of Orchard that sees every project. The page calls that "a connected tool". What it suggests goes to a Lead in the same way, marked as text from outside.
 

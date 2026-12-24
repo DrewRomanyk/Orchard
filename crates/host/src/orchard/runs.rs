@@ -991,8 +991,8 @@ impl Orchard {
         Ok(())
     }
 
-    /// The task's title, the phase's name, "lead" or "thread", and the option that the owner chose last in
-    /// this phase. An answer without an option is "own words". The Lead's do not count.
+    /// The task's title, the phase's name, "lead" or "thread", and the option that the owner chose
+    /// last in this phase. An answer without an option is "own words". The Lead's do not count.
     pub(super) async fn names(
         &self,
         standing: &Standing,

@@ -231,6 +231,7 @@ fn shown(view: &ThreadView) -> Thread {
             Status::Stopped => LeadStatus::Stopped,
         },
         waits: needs_a_tap(view),
+        is_ending: view.is_ending,
         needs_review: view.needs_review,
         run: show::run(&view.run),
     }

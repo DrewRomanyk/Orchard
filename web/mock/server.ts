@@ -160,7 +160,7 @@ export class Mock {
     this.#settle();
     if (this.previews.settle((id) => this.world.tasks.find((t) => t.id === id))) this.#later(1, () => this.previewIs("ended", { why: DECIDED }));
     this.#cursor++;
-    const data: T.Changed = { tasks, projects };
+    const data: T.Changed = { tasks, projects, threads: [] };
     for (const stream of this.#streams) stream.write(`id: ${this.#cursor}\ndata: ${JSON.stringify(data)}\n\n`);
   }
 
@@ -390,6 +390,8 @@ export class Mock {
     const { attached, missing } = this.world.plugins;
     return {
       items, asks, leads, proposals, plugins: attached.filter((one) => one.holdsAgent).length + missing.length,
+      // The mock has none yet.
+      threads: [],
       paused: [...waiting.values()].sort((a, b) => a.projectId.localeCompare(b.projectId)),
     };
   }

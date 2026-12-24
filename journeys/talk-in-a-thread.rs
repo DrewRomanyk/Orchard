@@ -126,9 +126,11 @@ async fn the_owner_writes_and_each_message_is_answered_by_a_run_that_reads_it_al
     let view = desk.thread(&id).await?;
     assert_eq!((view.status, view.waits), (LeadStatus::Idle, false));
     // Until nothing of it is left, no other one starts.
+    assert!(view.is_ending);
     let early = desk.write(&id, Some("And now?")).await?;
     assert_eq!(early, Refusal::Handoff(Blocked::NotStopped).into());
     desk.is_gone(&first).await?;
+    assert!(!desk.thread(&id).await?.is_ending);
     assert_eq!(
         desk.says(&id).await?.len(),
         2,
