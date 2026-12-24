@@ -581,7 +581,7 @@ pub fn downloads() -> Downloads {
             file: s("web/bun.lock"),
             tool: s("Bun"),
             command: s("(cd /code/orchard/web && bun install)"),
-            check: ["sh", "-c", "cd web && bun run test"].map(s).into(),
+            check: ["sh", "-c", "cd web && bun test"].map(s).into(),
         }],
         more: 1,
     }

@@ -6,7 +6,7 @@
         "check": [
           "sh",
           "-c",
-          "cd web && bun run test"
+          "cd web && bun test"
         ],
         "command": "(cd /code/orchard/web && bun install)",
         "file": "web/bun.lock",
