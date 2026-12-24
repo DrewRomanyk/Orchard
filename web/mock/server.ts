@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
-  AcceptProposal, AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, Asks, BringBack, ByItself, Changed, ChangeInitiative, ChangeProject, Changes, Check, CheckCommand, Complete, ConfirmAccount, Continue, DeclineProposal, Downloads, DropTask, FinishPullRequest, GoOn, HelpRequest,
+  AcceptProposal, AcceptRisk, Account, AddBranch, AgreeToPlugin, AllowReader, Answer, Approval, AskFirst, AskLead, Asks, BringBack, ByItself, Changed, ChangeInitiative, ChangeProject, Changes, Check, CheckCommand, Complete, ConfirmAccount, Continue, DeclineProposal, Downloads, DropTask, FinishPullRequest, GoOn, HelpRequest,
   Inbox, InboxItem, Initiative, InitiativeSummary, InPause, LeadMessage, LeaveOut, LeavePullRequest, LogLine, Message, Models, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note, OfferedModel, OpenInitiative, PauseProject, Pausing, Phase, PhaseResult, Plugin, Preview, Project, Proposal,
   PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetHowToTry, SetLead, SetPlan, SetUpstream, SkillText, Start, StartByItself, StartPreview, StaysThere, StopCheck, StopPreview, StopTrial,
   TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WaitsThere, WouldBring, WriteToLead,
@@ -11,7 +11,7 @@ import { ownerSays } from "../src/ui/points.ts";
 import { isFinished, withoutOf } from "../src/ui/words.ts";
 import { BY_OWNER, DECIDED, Previews, storedHow } from "./previews.ts";
 import { holding, impossible, invalid, nameOf, placed, reads, sentence, stands, starts as startsWhen, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
-import { NEWEST, SIGN_IN, alone, editOf, newTasks, offered, preparedAt, story, type World } from "./story.ts";
+import { NEWEST, SIGN_IN, alone, connected, editOf, newTasks, offered, preparedAt, story, type World } from "./story.ts";
 
 const STATUS: Record<Refusal["error"], number> = {
   signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, busy: 503, failed: 500,
@@ -117,6 +117,7 @@ export class Mock {
   readonly #openedAgain = new Map<string, string>();
   /** The number of the newest word about a point. */
   #words = 1;
+  #connected = 0;
   /** The number of the newest pause of a project, also of one that ended. */
   readonly #pauses = new Map<string, number>();
   /** The tasks whose waits were set here, so that the Host's rules say what follows. A test can also say it by hand. */
@@ -593,6 +594,7 @@ export class Mock {
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies SkillText : w.packs;
     if (kind === "bundles") return w.bundles;
     if (kind === "plugins") return w.plugins;
+    if (kind === "readers") return w.readers;
     if (kind === "initiatives") return id ? this.#initiative(this.initiative(id)) : this.initiatives;
     if (kind === "news") return [];
     if (kind === "previews") return this.previews.list();
@@ -701,6 +703,13 @@ export class Mock {
       account.risk = { ...risk, number: number + 1, ...(accept ? { acceptedAt: iso() } : {}) };
       this.changed();
       return account;
+    }
+    if (kind === "readers") {
+      const { readers } = this.world;
+      if (!repeat && part === "take-back") readers.splice(readers.indexOf(found(readers.find((one) => one.id === id))), 1);
+      else if (!repeat) readers.push(connected(`e${this.#connected += 1}`, (body as AllowReader).name));
+      this.changed();
+      return readers;
     }
     if (kind === "plugins") {
       const plugin = found(this.world.plugins.attached.find((one) => one.id === id));

@@ -1,6 +1,6 @@
 import type {
   Account, Bundles, Design, DesignEdit, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMessage, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins,
-  Project, Proposal, Run, Task,
+  Project, Proposal, Reader, Run, Task,
 } from "../src/api/types.ts";
 
 // A made-up evening of building Orchard with Orchard. Only the mock uses it.
@@ -12,6 +12,8 @@ export interface World {
   packs: Pack[];
   bundles: Bundles;
   plugins: Plugins;
+  /** The connected tools. */
+  readers: Reader[];
   /** By pack and name. */
   skillTexts: Map<string, string>;
   tasks: Task[];
@@ -86,6 +88,12 @@ What a person can do or see when this is done.
 
 How it works, in as few words as possible.
 `;
+
+/** A folder with a space, as on a Mac. */
+export const connected = (id: string, name: string): Reader => ({
+  id, name, allowedAt: new Date().toISOString(), cutOff: false,
+  command: ["/usr/local/bin/orchard", "mcp", "--reader", `/Users/drew/Library/Application Support/Orchard/private/readers/${id}`],
+});
 
 export const SIGN_IN = "ORCHARD_PLUGIN_DATA=/Users/drew/.orchard/private/plugins/t3-code node /Users/drew/orchard/runners/t3-code/runner.mjs sign-in";
 
@@ -663,7 +671,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
   }];
   for (const task of tasks) if (initiatives[0]!.tasks.includes(task.id)) task.initiativeId = "i-handoff";
 
-  return { owner: "Drew", projects, accounts, packs, bundles, plugins: { refused: [], missing: [], attached: [] }, skillTexts, tasks, initiatives, proposals: [], texts, logs, changes, leadNotes, leadTalk, feedback, trap: "req-cost" };
+  return { owner: "Drew", projects, accounts, packs, bundles, plugins: { refused: [], missing: [], attached: [] }, readers: [], skillTexts, tasks, initiatives, proposals: [], texts, logs, changes, leadNotes, leadTalk, feedback, trap: "req-cost" };
 }
 
 /** The Lead's list of new tasks. One line starts by itself, one belongs to an initiative and one waits for another line and for a task. */

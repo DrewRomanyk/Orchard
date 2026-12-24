@@ -1,6 +1,6 @@
 import type { Read } from "./host.ts";
 import type {
-  Account, Bundles, Changes, DesignRevision, Downloads, Feedback, Id, Inbox, Initiative, InitiativeSummary, LeadMessage, LogLine, Models, NewsLine, Pack, Pausing, Plugins, Preview, Project, Proposal, PullRequest, Repository, SkillText, Task, TaskSummary, Trial, WouldBring,
+  Account, Bundles, Changes, DesignRevision, Downloads, Feedback, Id, Inbox, Initiative, InitiativeSummary, LeadMessage, LogLine, Models, NewsLine, Pack, Pausing, Plugins, Preview, Project, Proposal, PullRequest, Reader, Repository, SkillText, Task, TaskSummary, Trial, WouldBring,
 } from "./types.ts";
 
 /** One segment of an address. IDs can come from a link, so they may not climb out of theirs. */
@@ -17,6 +17,9 @@ export const initiative = (id: Id) => `/api/initiatives/${segment(id)}`;
 export const account = (id: Id) => `/api/accounts/${segment(id)}`;
 export const plugin = (id: Id) => `/api/plugins/${segment(id)}`;
 
+export const readers = "/api/readers";
+export const reader = (id: Id) => `${readers}/${segment(id)}`;
+
 export const read = {
   inbox: "/api/inbox" as Read<Inbox>,
   projects: "/api/projects" as Read<Project[]>,
@@ -26,6 +29,8 @@ export const read = {
   /** What an account's tool offers. The Host may ask the tool for it, so read it only where it is shown. */
   models: (id: Id) => `${account(id)}/models` as Read<Models>,
   plugins: "/api/plugins" as Read<Plugins>,
+  /** The connected tools, which only read. Oldest first. */
+  readers: readers as Read<Reader[]>,
   packs: "/api/packs" as Read<Pack[]>,
   skill: (pack: string, name: string) => `/api/packs/${segment(pack)}/skills/${segment(name)}` as Read<SkillText>,
   bundles: "/api/bundles" as Read<Bundles>,
