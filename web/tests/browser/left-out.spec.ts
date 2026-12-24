@@ -83,7 +83,7 @@ test("one more task that waits holds the tap until it was read", async ({ page, 
   await orchard.open("tasks/t-index");
   await page.getByText(NAME).click();
   const part = page.getByRole("group").filter({ hasText: NAME });
-  await expect(part).toContainText("They need more than this, so none of them starts by it:");
+  await expect(part).toContainText("These tasks wait for more than that. From then on Orchard looks whether this one is merged");
   waits(mock, task.id, "accepted", "t-council");
   mock.changed([task.id, "t-council"]);
   const news = part.getByRole("group", { name: "What changed" });

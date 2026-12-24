@@ -58,7 +58,7 @@ function GoOn({ task, rest }: { task: Task; rest: NonNullable<Task["rest"]> }) {
           <div className="note">
             {frees
               ? <p><b>Agents may start right after this.</b> A phase that only waited for this starts, if you let it start by itself. These tasks wait for this one:</p>
-              : <p>These tasks wait for this one. They need more than this, so none of them starts by it:</p>}
+              : <p>These tasks wait for more than that. From then on Orchard looks whether this one is merged, so if it is already, agents may start:</p>}
             <ul className="pl-4.5">{waiting.map(({ id, title, waits }) => <li key={id}><ToTask id={id} title={title} />. <span className="text-sm"><Inert text={waits.map(({ says }) => says).join(" ")} /></span></li>)}</ul>
           </div>
         )}
