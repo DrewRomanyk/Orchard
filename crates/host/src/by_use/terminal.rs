@@ -19,8 +19,7 @@ pub const USAGE: &str = "\
                       [--header <name=value>] [--data <folder>] [-- <command>]
       Keep an account that is paid by use, at a gateway or at the maker of the tool. Orchard keeps
       the command that prints a fresh token, never a token. It shows the account and asks you.
-      Then it runs the command once and saves if a token came. Restart Orchard to use it. No
-      work with Codex starts on such an account yet.
+      Then it runs the command once and saves if a token came. Restart Orchard to use it.
       --model        a model as it is called there. Can be repeated. The first one does the work.
       --address      of the gateway, or `maker` for none. Without it, Orchard takes the one in the
                      settings file of the tool.
@@ -136,15 +135,10 @@ fn add(
         }
         Ok(_) => {}
     }
-    let new_program = account.program;
     kept.save(account)?;
     writeln!(
         out,
-        "A token came, and the account is saved. {}",
-        match new_program {
-            Program::Claude => "Restart Orchard to use it.",
-            Program::Codex => "This Orchard starts no work with Codex on it yet.",
-        }
+        "A token came, and the account is saved. Restart Orchard to use it."
     )?;
     Ok(())
 }
@@ -430,7 +424,7 @@ mod tests {
             "  Models   a, b\n",
             "  Header   x-mode: coding=yes\n",
             "  Command  sh -c 'echo made-$((1 + 1))-up'\n",
-            "A token came, and the account is saved.",
+            "A token came, and the account is saved. Restart Orchard to use it.",
         ] {
             assert!(said.contains(line), "{line:?} in {said}");
         }

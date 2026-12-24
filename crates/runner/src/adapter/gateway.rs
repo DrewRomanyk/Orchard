@@ -6,7 +6,7 @@ use std::{path::Path, time::Duration};
 
 use serde_json::Value;
 
-use super::{WhyNot, probe};
+use super::{ByUse, WhyNot, codex::quoted, probe};
 use crate::text::one_line;
 
 const LIMIT: Duration = Duration::from_secs(10);
@@ -162,8 +162,8 @@ fn claude_said(text: &str) -> Goes {
 }
 
 /// `doctor` also tries to reach each address. Nothing listens on this port, so that ends at once
-/// and nothing leaves this computer, not even the sign-in. Without a network it still takes some
-/// seconds.
+/// and nothing leaves this computer but a question for the name of OpenAI's server. Without a network
+/// it still takes some seconds.
 const NOWHERE: &str = "http://127.0.0.1:1";
 
 pub fn of_codex(program: &Path) -> Goes {
@@ -174,24 +174,75 @@ pub fn of_codex(program: &Path) -> Goes {
 }
 
 fn codex_said(text: &str) -> Goes {
-    let Ok(report) = serde_json::from_str::<Value>(text) else {
+    let Some((provider, url)) = codex_reports(text) else {
         return LOOK_AT_CODEX;
     };
+    let place = host(&url);
+    match (&*provider, place.as_deref()) {
+        // The second one is for whoever is signed in with an API key.
+        ("openai", Some("chatgpt.com" | "api.openai.com")) => Goes::ToItsMaker,
+        _ => Goes::Elsewhere(place),
+    }
+}
+
+/// The provider and what the report has of its address. That goes on after the address, and is no
+/// address if there is a password in it.
+fn codex_reports(text: &str) -> Option<(String, String)> {
+    let report: Value = serde_json::from_str(text).ok()?;
     let details = |check: &str| report["checks"][check]["details"].as_object();
-    let provider = details("config.load").and_then(|config| config.get("model provider"));
-    let Some(provider) = provider.and_then(Value::as_str) else {
-        return LOOK_AT_CODEX;
-    };
-    // Its value goes on after the address, and holds no address if that has a password in it.
+    let provider = details("config.load")?.get("model provider")?.as_str()?;
     let reached = details("network.provider_reachability")
         .into_iter()
         .flatten();
     let mut places = reached.filter(|(name, _)| name.ends_with(" inference URL"));
-    let place = places.next().and_then(|(_, url)| host(url.as_str()?));
-    match (provider, place.as_deref()) {
-        // The second one is for whoever is signed in with an API key.
-        ("openai", Some("chatgpt.com" | "api.openai.com")) => Goes::ToItsMaker,
-        _ => Goes::Elsewhere(place),
+    let url = places.next().and_then(|(_, url)| url.as_str());
+    Some((provider.into(), url.unwrap_or_default().into()))
+}
+
+/// Codex keeps its own names for the usual providers, so the one of an account gets another.
+pub const PROVIDER: &str = "model_provider=\"orchard\"";
+
+/// `more` is what else to say about it.
+pub fn provider(address: &str, headers: &[(String, String)], more: &str) -> String {
+    let headers = headers.iter();
+    let headers: Vec<_> = headers
+        .map(|(name, value)| format!("{}={}", quoted(name), quoted(value)))
+        .collect();
+    format!(
+        "model_providers.orchard={{name=\"Orchard\",base_url={},wire_api=\"responses\",\
+         http_headers={{{}}}{more}}}",
+        quoted(address),
+        headers.join(",")
+    )
+}
+
+/// Whether Codex would go straight to this address if a run asks it to. It gets no setup of the
+/// owner's, reaches nothing, and needs no token for the question.
+pub fn codex_to(program: &Path, by_use: &ByUse) -> Goes {
+    let provider = provider(&by_use.address, &by_use.headers, "");
+    let args = ["doctor", "--json", "--network-only"];
+    let args = [&args[..], &["--config", PROVIDER, "--config", &provider]].concat();
+    let mut set = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"]
+        .map(|name| (name, NOWHERE))
+        .to_vec();
+    // It has to be a folder that is there. Nobody keeps settings in this one.
+    set.push(("CODEX_HOME", "/dev"));
+    probe::ask_with(program, &args, &[], &set, LIMIT).map_or(Goes::Silent, |answer| {
+        codex_goes_to(&by_use.address, &answer.out)
+    })
+}
+
+fn codex_goes_to(address: &str, text: &str) -> Goes {
+    let Some((provider, url)) = codex_reports(text) else {
+        return LOOK_AT_CODEX;
+    };
+    // The first part of the path is all that it says of it.
+    let shown = url.split("<redacted>").next().unwrap_or_default();
+    let shown = shown.to_lowercase();
+    let whole = format!("{}/", address.trim_end_matches('/')).to_lowercase();
+    match provider == "orchard" && shown.ends_with('/') && whole.starts_with(&shown) {
+        true => Goes::ToItsMaker,
+        false => Goes::Elsewhere(host(&url)),
     }
 }
 
@@ -298,20 +349,70 @@ mod tests {
         assert_eq!(claude_said(&format!("{plan}Proxy: new")), at("a proxy"));
     }
 
-    /// Parts of a report from 0.180.0.
+    /// Parts of one from 0.180.0.
+    fn report(provider: &str, name: &str, url: &str) -> String {
+        let url = format!("{url} connect failed (required)");
+        let report = json!({ "checks": {
+            "config.load": { "details": { "model provider": provider } },
+            "network.provider_reachability": { "details": {
+                format!("{name} inference URL"): url,
+                "reachability mode": "ChatGPT auth",
+            }},
+        }});
+        report.to_string()
+    }
+
+    #[test]
+    fn codex_goes_only_to_the_address_of_its_account() {
+        let own = "https://gateway.example/codex/v1";
+        let shown = "https://gateway.example/codex/<redacted>";
+        let goes = |address: &str, provider: &str, url: &str| {
+            codex_goes_to(address, &report(provider, "orchard API", url))
+        };
+        for (address, url) in [
+            (own, shown),
+            ("https://Gateway.example/codex", shown),
+            (
+                "https://gateway.example",
+                "https://gateway.example/<redacted>",
+            ),
+            (
+                "http://127.0.0.1:80/v1",
+                "http://127.0.0.1:80/v1/<redacted>",
+            ),
+        ] {
+            assert_eq!(goes(address, "orchard", url), Goes::ToItsMaker, "{address}");
+        }
+        for (address, provider, url, place) in [
+            (
+                own,
+                "orchard",
+                "https://other.example/codex/<redacted>",
+                "other.example",
+            ),
+            (
+                own,
+                "orchard",
+                "https://gateway.example/other/<redacted>",
+                "gateway.example",
+            ),
+            (
+                own,
+                "orchard",
+                "https://gateway.example/co<redacted>",
+                "gateway.example",
+            ),
+            (own, "company", shown, "gateway.example"),
+        ] {
+            assert_eq!(goes(address, provider, url), at(place), "{provider} {url}");
+        }
+        assert_eq!(goes(own, "orchard", "<redacted>"), Goes::Elsewhere(None));
+        assert_eq!(codex_goes_to(own, "{}"), LOOK_AT_CODEX);
+    }
+
     #[test]
     fn codex_names_a_gateway_in_its_report() {
-        let said = |provider: &str, name: &str, url: &str| {
-            let url = format!("{url} connect failed (required)");
-            let report = json!({ "checks": {
-                "config.load": { "details": { "model provider": provider } },
-                "network.provider_reachability": { "details": {
-                    format!("{name} inference URL"): url,
-                    "reachability mode": "ChatGPT auth",
-                }},
-            }});
-            codex_said(&report.to_string())
-        };
+        let said = |provider: &str, name: &str, url: &str| codex_said(&report(provider, name, url));
         let own = "https://chatgpt.com/backend-api/<redacted>";
         assert_eq!(said("openai", "ChatGPT", own), Goes::ToItsMaker);
         let by_key = "https://api.openai.com/v1/<redacted>";

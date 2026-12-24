@@ -96,6 +96,7 @@ fn tools() -> [Box<dyn Adapter>; 4] {
     [
         Box::new(Codex {
             program: "/usr/bin/true".into(),
+            by_use: None,
         }),
         Box::new(claude()),
         Box::new(antigravity()),
@@ -119,6 +120,7 @@ fn the_codex_command_line() {
     let dir = tempfile::tempdir().unwrap();
     let codex = Codex {
         program: "/usr/bin/true".into(),
+        by_use: None,
     };
     assert_eq!(
         shown(&dir, &codex),
@@ -149,7 +151,13 @@ fn codex_from_npm_or_pnpm_can_start_itself_in_its_sandbox() {
     let text = format!("#!/bin/sh\n# cmd-shim-target={}\n", script.display());
     fs::write(&pnpm, text).unwrap();
     for program in [npm, pnpm] {
-        let said = shown(&dir, &Codex { program });
+        let said = shown(
+            &dir,
+            &Codex {
+                program,
+                by_use: None,
+            },
+        );
         for open in ["node_modules/@openai/codex", "store/program"] {
             assert!(said.contains(&format!(r#""/R/{open}"="read""#)), "{said}");
         }
@@ -578,6 +586,7 @@ fn a_link_out_of_the_project_is_refused_where_a_tool_reads_instructions() {
     let link = |to: &Path, path: &str| std::os::unix::fs::symlink(to, folder.join(path)).unwrap();
     let codex = Codex {
         program: "/usr/bin/true".into(),
+        by_use: None,
     };
     let cases: [(&dyn Adapter, &[&str]); 3] = [
         (
@@ -1413,7 +1422,12 @@ fn a_tool_that_the_owner_sends_through_a_gateway_is_not_used() {
     let codex = |status: &str, report: &str| {
         let all = format!("case $1 in doctor) echo '{report}'; exit 1 ;; *) {status} ;; esac");
         let program = bare_program(&dir, &all);
-        let why = Codex { program }.available().why_not;
+        let why = Codex {
+            program,
+            by_use: None,
+        }
+        .available()
+        .why_not;
         why.map(|why| (why.text, why.passing))
     };
     let past = |name: &str| {
@@ -1503,7 +1517,11 @@ fn asks_both_tools() {
         by_use: None,
     }
     .available();
-    Codex { program }.available();
+    Codex {
+        program,
+        by_use: None,
+    }
+    .available();
 }
 
 /// A slow or failed answer can pass, so the Host may go by an older one. Anything else counts now.
@@ -1513,7 +1531,10 @@ fn a_tool_says_whether_its_answer_is_definite() {
     let why = |tool: &dyn Adapter| tool.available().why_not.map(|why| (why.text, why.passing));
     let codex = |rest: &str| {
         let program = program(&dir, rest);
-        why(&Codex { program })
+        why(&Codex {
+            program,
+            by_use: None,
+        })
     };
     let claude = |rest: &str| {
         let program = program(&dir, rest);
@@ -1581,6 +1602,7 @@ fn a_tool_says_whether_its_answer_is_definite() {
 
     let gone = why(&Codex {
         program: dir.path().join("gone"),
+        by_use: None,
     });
     assert_eq!(gone, definite("Codex is not installed"));
 }
