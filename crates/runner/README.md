@@ -181,7 +181,7 @@ A check is code that an agent wrote, so it counts as hostile. `CheckRoom::leashe
 - Temporary files go to `TMPDIR`, also those of `mktemp`. macOS would name the owner's own temporary folder for it, which is closed, so a check cannot ask for that name.
 - Give the command pipes for its output. Node ends at once if its output goes to a file that the sandbox closes.
 - **Every check gets folders of its own.** `Attempt::make` gives new ones each time, and no check ever sees what another one built, cached or left running. Prepared downloads are copied in each time, which took 0.1 seconds for the 5 MB of this repository. A Rust project is built from nothing for each check. Measured here on 2026-12-22, with other work on the Mac: building all tests took 24 seconds instead of 4, and clippy 13 instead of 2.4.
-- `loopback` opens a Mac's own network, which tests of a server need. Those tests could then also reach other local services. macOS does not tell a server for this Mac only from one for the whole network, so other computers can reach a check that listens on all addresses. On Linux it changes nothing: a check can always use servers that it started itself.
+- `loopback` opens a Mac's own network, which tests of a server need. Those tests could then also reach other local services. macOS does not tell a server for this Mac only from one for the whole network, so other computers can reach a check that listens on all addresses. On Linux it changes nothing: a check can always use servers that it started itself. The Host says so in a result that did not pass.
 - Multiprocessing in Python and other programs that need `/dev/shm` do not work. Nothing in this repository needs it.
 
 ### Linux
