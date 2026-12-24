@@ -31,6 +31,7 @@ function earlierChanged(was: HandedOn, now: HandedOn): string {
   return `what it is told about: ${list([...new Set(other.map((r) => r.from))])} has another result`;
 }
 
+/** `phase` is absent for a worker that runs already. */
 function what(account: Account | undefined, task: Task, phase?: Phase): [string, ReactNode][] {
   const { publication } = task.design;
   return [
@@ -39,7 +40,7 @@ function what(account: Account | undefined, task: Task, phase?: Phase): [string,
     ))}</ul>]] as [string, ReactNode][] : []),
     ...(phase && !phase.run && phase.baseCommit ? [["Starts at", <>Commit <code>{short(phase.baseCommit)}</code></>]] as [string, ReactNode][] : []),
     ["Works from", publication ? <>Design r{publication.revision}, approved <When at={publication.at} /></> : "Nothing approved yet"],
-    ...(account ? [["Who pays", <Inert text={account.pays} />], ...(account.plugin === undefined ? [["Can reach", <Inert text={account.reach} />]] : [])] as [string, ReactNode][] : []),
+    ...(account ? [["Who pays", <Inert text={account.pays} />], ...(phase && account.plugin !== undefined ? [] : [["Can reach", <Inert text={account.reach} />]])] as [string, ReactNode][] : []),
   ];
 }
 
@@ -118,12 +119,14 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     : undefined;
 
   // It waits for the owner only if they can do something about it here.
-  const tone = task.design.publication && !phase.handoffBlocked ? "needs" : "calm";
+  const itself = task.startsItself?.holds && task.startsItself.phaseIds.includes(phase.id) ? task.startsItself : undefined;
+  const tone = task.design.publication && !phase.handoffBlocked && (!itself || itself.stuck) ? "needs" : "calm";
 
   return (
     <section className={cardVariants({ tone })} aria-label={`${verb} ${phase.name}`}>
       <h4 className="text-lg font-semibold">{verb} <Inert text={phase.name} /></h4>
       {phase.handoffBlocked && <p className="note"><Inert text={phase.handoffBlocked} /></p>}
+      {itself && <p><b>You approved that this starts by itself</b> on <Inert text={accountName(accounts, itself.accountId)} />. {itself.stuck ? "It could not yet, see below." : "You need not tap."}</p>}
       {last && (
         <>
           <p>
@@ -178,7 +181,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {account && <p className="text-muted-foreground">{last ? "A new agent" : "An agent"} starts as soon as you tap. It works until it has a result, needs an answer or you stop it.</p>}
       {account && <Limit account={account} />}
       {account && <Kept account={account} />}
-      {account && <Through account={account} />}
+      {account && <Through account={account} who="worker" />}
       <Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === chosen);
         if (!was.design || !was.base || !on) return;

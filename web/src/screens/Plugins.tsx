@@ -1,12 +1,12 @@
-import { useId } from "react";
+import { useEffect, useId, useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { Account, AcceptRisk, AgreeToPlugin, ConfirmAccount, Plugin, PluginAccount, Refused } from "../api/types.ts";
+import type { Account, AcceptRisk, AgreeToPlugin, ConfirmAccount, MissingPlugin, Plugin, PluginAccount, Plugins as All, Refused, Risk } from "../api/types.ts";
 import { cardVariants } from "../components/card.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Quote, Summary, Wait, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { useChange, useRead } from "../ui/use.ts";
+import { useChange, useHost, useRead } from "../ui/use.ts";
 import { list } from "../ui/words.ts";
 
 // Programs that start agents in another product, such as T3 Code. The owner agrees to the program first
@@ -14,17 +14,45 @@ import { list } from "../ui/words.ts";
 
 /** Stands on the Accounts page, if the owner attached any. */
 export function Plugins() {
-  return (
-    <Wait of={useRead(paths.read.plugins)} what="plugins">
-      {({ attached, refused }) => attached.length + refused.length > 0 && (
+  const plugins = useRead(paths.read.plugins);
+  useAgain(plugins.value);
+  // Most owners have none, so nothing is said about them before that is known.
+  return (plugins.value !== undefined || plugins.refusal !== undefined) && (
+    <Wait of={plugins} what="plugins">
+      {({ attached, refused, missing }) => attached.length + refused.length + missing.length > 0 && (
         <section aria-labelledby="plugins" className="grid grid-cols-[minmax(0,1fr)] gap-3 pt-6 font-sans text-base">
           <h2 id="plugins" className="text-lg font-semibold">Plugins</h2>
           <p className="text-muted-foreground">A plugin lets another program start your agents. Orchard runs none of its code before you agree here.</p>
+          {missing.map((one) => <Missing key={one.id} plugin={one} />)}
           {refused.map((one) => <LeftOut key={one.folder} refused={one} />)}
           {attached.map((one) => <One key={one.id} plugin={one} />)}
         </section>
       )}
     </Wait>
+  );
+}
+
+/** How often a plugin is asked whether it is ready by now. The Host asks again after five seconds. */
+const SOON = 6000;
+
+/** The owner signs in somewhere else, and nobody tells Orchard about that. */
+function useAgain(plugins: All | undefined) {
+  const host = useHost();
+  const waits = plugins?.attached.some((one) => one.agreedAt !== undefined && (one.accounts.length === 0 || one.accounts.some(({ why }) => why !== undefined)));
+  useEffect(() => {
+    if (!waits) return;
+    const timer = setInterval(() => { if (!document.hidden) host.again(paths.read.plugins); }, SOON);
+    return () => clearInterval(timer);
+  }, [host, waits]);
+}
+
+function Missing({ plugin }: { plugin: MissingPlugin }) {
+  return (
+    <article className={cardVariants({ tone: "needs" })} aria-labelledby={`plugin-${plugin.id}`}>
+      <h3 id={`plugin-${plugin.id}`} tabIndex={-1} className="font-semibold"><Inert text={plugin.name} /></h3>
+      <p className="note"><b>An agent that it started may still be working, and Orchard was started without this plugin.</b> If that is urgent, stop the agent in the product itself.</p>
+      <p>So that Orchard can stop it, start Orchard again with <Mono text={`--runner ${plugin.folder}`} />. Nothing else starts in that task meanwhile.</p>
+    </article>
   );
 }
 
@@ -40,16 +68,17 @@ function LeftOut({ refused }: { refused: Refused }) {
 const Mono = ({ text }: { text: string }) => <span className="font-mono text-sm wrap-anywhere"><Inert text={text} /></span>;
 
 function One({ plugin }: { plugin: Plugin }) {
-  const { id, agreedAt, changed, why } = plugin;
+  const { id, agreedAt, changed, blocked } = plugin;
+  const why = blocked ?? (agreedAt === undefined ? undefined : plugin.why);
   const waits = agreedAt === undefined || plugin.holdsAgent || plugin.accounts.some((one) => isOpen(one));
   return (
     <article className={cardVariants({ tone: waits ? "needs" : "calm" })} aria-labelledby={`plugin-${id}`}>
       <h3 id={`plugin-${id}`} tabIndex={-1} className="font-semibold"><Inert text={plugin.name} /> <span className="font-normal text-muted-foreground"><Inert text={plugin.version} /></span></h3>
       <p><Quote text={plugin.description} /></p>
       {plugin.holdsAgent && (
-        <p className="note"><b>An agent that it started may still be working.</b> Only this plugin can stop it, and Orchard cannot run the plugin now. Nothing else starts in that place meanwhile.</p>
+        <p className="note"><b>An agent that it started may still be working.</b> Orchard can’t stop it now, because only this plugin can do that. If it is urgent, stop the agent in the product itself. {blocked === undefined ? "Agree to the plugin again, so that Orchard can stop it." : "Repair what is named here, so that Orchard can stop it."} Nothing else starts in that task meanwhile.</p>
       )}
-      {why !== undefined && agreedAt !== undefined && <p className="note"><Inert text={why} /></p>}
+      {why !== undefined && <p className="note"><Inert text={why} /></p>}
       {agreedAt === undefined ? (
         <>
           {changed.length > 0 && (
@@ -60,6 +89,7 @@ function One({ plugin }: { plugin: Plugin }) {
           )}
           <Runs plugin={plugin} />
           <p className="font-semibold"><Inert text={plugin.reach} /></p>
+          <p>Your yes holds until something in its folder, its command or what it gets changes. To end it, start Orchard without <Mono text={`--runner ${plugin.folder}`} />.</p>
           <Agree plugin={plugin} />
         </>
       ) : (
@@ -88,8 +118,8 @@ function Runs({ plugin: { folder, command, environment, data } }: { plugin: Plug
       ["Its folder", <Mono text={folder} />],
       ["Orchard runs", <Mono text={command} />],
       ["It gets", environment.length
-        ? <>These variables of yours: <Mono text={list(environment)} /></>
-        : "None of your variables"],
+        ? <><Mono text="PATH" />, and these variables of yours: <Mono text={list(environment)} /></>
+        : <>Only <Mono text="PATH" />, and none of your other variables</>],
       ["Its sign-in", <>Stays in <Mono text={data} /></>],
     ]} />
   );
@@ -97,12 +127,12 @@ function Runs({ plugin: { folder, command, environment, data } }: { plugin: Plug
 
 function Agree({ plugin }: { plugin: Plugin }) {
   const change = useChange();
-  const { id, name, version, needs, reach, folder, command, environment, data } = plugin;
+  const { id, name, version, needs, reach, folder, command, environment, data, blocked } = plugin;
   const shown = useShown({ id, needs, about: { name, version, reach, folder, command, environment, data } }, {
     id: "the plugin", needs: "what is in its folder", about: "what it runs or gets",
   });
   return (
-    <Act look="go" change={change} shown={shown} onAct={(was) => void change.send<Plugin, AgreeToPlugin>(`${paths.plugin(was.id)}/agree`, { needs: was.needs }, {
+    <Act look="go" change={change} shown={shown} off={blocked !== undefined && "Not possible yet. The reason is above."} onAct={(was) => void change.send<Plugin, AgreeToPlugin>(`${paths.plugin(was.id)}/agree`, { needs: was.needs }, {
       say: `Orchard may run ${was.about.name} now`, focus: `plugin-${was.id}`,
     })}>
       <span>Let Orchard run <Inert text={name} /></span>
@@ -132,7 +162,7 @@ function Offered({ plugin, offered }: { plugin: Plugin; offered: PluginAccount }
             ["It says", <Quote text={offered.about} />],
           ]} />
           {offered.notes.length > 0 && <ul className="grid list-disc gap-1 pl-5">{offered.notes.map((note) => <li key={note}><Inert text={note} /></li>)}</ul>}
-          <p>Each run on it needs your own tap. Nothing starts there by itself.</p>
+          <p>Each run on it needs your own tap. Nothing starts there by itself. Your yes holds until something named here changes, and ends if you start Orchard without this plugin.</p>
           <FullAccess reach={offered.reach} />
           <Confirm plugin={plugin} offered={offered} />
         </>
@@ -164,7 +194,7 @@ function Confirm({ plugin, offered }: { plugin: Plugin; offered: PluginAccount }
 }
 
 /** What nobody can prove about the end of a run on this account. The owner accepts it once, or takes that back. */
-export function Risk({ account }: { account: Account }) {
+export function RiskOf({ account }: { account: Account }) {
   const { risk } = account;
   return risk && (
     <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2 border-y border-border py-3 font-sans text-base">
@@ -172,41 +202,46 @@ export function Risk({ account }: { account: Account }) {
       <p><Inert text={risk.says} /></p>
       {risk.acceptedAt === undefined ? (
         <>
-          <p>Without your yes, no other worker starts in the place of a run that ended, also not after one that went well. You can take it back at any time.</p>
-          <Accept key="yes" account={account} accept>Accept that for</Accept>
+          <p>Without your yes, nothing else starts in the task of a run that ended, also not after one that went well. You can take it back. That holds for runs that start after you take it back.</p>
         </>
       ) : (
-        <>
-          <p>You accepted that at <When at={risk.acceptedAt} />, so the next worker can start once the thread is closed.</p>
-          <Accept key="no" account={account} accept={false}>Take that back for</Accept>
-        </>
+        <p>You accepted that at <When at={risk.acceptedAt} />, so the next worker can start once the thread is closed.</p>
       )}
+      <Accept account={account} risk={risk} />
     </div>
   );
 }
 
-function Accept({ account, accept, children }: { account: Account; accept: boolean; children: string }) {
+/** One button for both ways. What it does follows from what the owner read, and only their own tap turns it round. */
+function Accept({ account, risk: { says, number, acceptedAt } }: { account: Account; risk: Risk }) {
   const change = useChange();
-  const shown = useShown({ id: account.id, name: account.name, says: account.risk?.says, acceptedAt: account.risk?.acceptedAt }, {
-    id: "the account", name: "the name", says: "what cannot be proven", acceptedAt: "whether you accepted it",
+  const [own, setOwn] = useState<number>();
+  const shown = useShown({ id: account.id, name: account.name, says, risk: { number, accepted: acceptedAt !== undefined } }, {
+    id: "the account", name: "the name", says: "what cannot be proven",
+    risk: (_, now) => (now.number === own ? undefined : "whether you accepted it"),
   });
+  const accept = !shown.facts?.risk.accepted;
   return (
-    <Act look={accept ? "go" : "plain"} change={change} shown={shown}
-      onAct={({ id, acceptedAt }) => void change.send<Account, AcceptRisk>(`${paths.account(id)}/risk`, { accept, ...(acceptedAt === undefined ? {} : { acceptedAt }) }, {
-        say: accept ? "Accepted for this account" : "Taken back. It counts from the next worker on", focus: `account-${id}`,
-      })}>
-      <span>{children} <Inert text={account.name} /></span>
+    <Act look={accept ? "go" : "plain"} change={change} shown={shown} onAct={(was) => {
+      setOwn(was.risk.number + 1);
+      void change.send<Account, AcceptRisk>(`${paths.account(was.id)}/risk`, { accept, number: was.risk.number }, {
+        say: accept ? "Accepted for this account" : "Taken back for runs that start from now on", focus: `account-${was.id}`, refused: () => setOwn(undefined),
+      });
+    }}>
+      <span>{accept ? "Accept that for" : "Take that back for"} <Inert text={account.name} /></span>
     </Act>
   );
 }
 
-/** Before a start on an account of a plugin. */
-export function Through({ account }: { account: Account }) {
+/** Before a start on an account of a plugin, of a worker or of a project's Lead. */
+export function Through({ account, who }: { account: Account; who: "worker" | "Lead" }) {
   return account.plugin !== undefined && (
     <>
       <FullAccess reach={account.reach} />
       {account.risk && account.risk.acceptedAt === undefined && (
-        <p className="note"><Inert text={account.risk.says} /> The next worker waits until you accept that on <Accounts />.</p>
+        <p className="note">
+          <Inert text={account.risk.says} /> {who === "worker" ? "This one starts. Nothing else starts in this task after it" : "The Lead starts this time, but not again"} until you accept that on <Accounts />.
+        </p>
       )}
     </>
   );
@@ -214,16 +249,26 @@ export function Through({ account }: { account: Account }) {
 
 const Accounts = () => <a href={href(["accounts"])}>Accounts</a>;
 
-/** Under “Needs you”: what waits for the owner's agreement while an agent may still be working. */
-export function Holding() {
-  const held = useRead(paths.read.plugins).value?.attached.filter((one) => one.holdsAgent) ?? [];
-  return held.length > 0 && (
+/** Under “Needs you”: the `many` plugins that only the owner can bring back to an agent that may still be working. */
+export function Holding({ many }: { many: number }) {
+  const plugins = useRead(paths.read.plugins).value;
+  if (many === 0) return null;
+  const held = plugins?.attached.filter((one) => one.holdsAgent) ?? [];
+  const missing = plugins?.missing ?? [];
+  return (
     <section aria-label="Plugins that wait for you" className={cardVariants({ tone: "needs" })}>
       {held.map((one) => (
         <p key={one.id}>
-          <b>The plugin <Inert text={one.name} /> waits for {one.agreedAt === undefined ? "your agreement" : "you"}.</b> An agent that it started may still be working, and only it can stop that agent. Look at it on <Accounts />.
+          <b>The plugin <Inert text={one.name} /> waits for {one.agreedAt === undefined && one.blocked === undefined ? "your agreement" : "you"}.</b> An agent that it started may still be working, and Orchard can’t stop it now.
         </p>
       ))}
+      {missing.map((one) => (
+        <p key={one.id}>
+          <b>The plugin <Inert text={one.name} /> is missing.</b> An agent that it started may still be working, and Orchard was started without it.
+        </p>
+      ))}
+      {held.length + missing.length === 0 && <p><b>{many === 1 ? "A plugin waits" : `${many} plugins wait`} for you.</b> An agent may still be working, and Orchard can’t stop it now.</p>}
+      <p>If that is urgent, stop the agent in the product itself. So that Orchard can stop it, do what <Accounts /> says.</p>
     </section>
   );
 }

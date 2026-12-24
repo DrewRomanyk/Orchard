@@ -75,7 +75,7 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
           </p>
         ) : null}
       </div>
-      <Holding />
+      <Holding many={inbox.value?.plugins ?? 0} />
       {(n || lead.length > 0) && (
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
           {work.projects && work.projects.length > 1 && <Choice label="Project" all="Every project" options={work.projects.map(({ id, name }) => ({ value: id, name }))} value={only} onChange={(project) => choose({ project })} />}

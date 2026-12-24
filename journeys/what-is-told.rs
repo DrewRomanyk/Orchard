@@ -1434,8 +1434,8 @@ fn tap_a_plugin(taps: &mut Taps, place: &Place) {
     let confirmed = taps.tap("POST /api/plugins/:id/accounts", path, &confirm);
     let account = text(&confirmed["accounts"][0]["account"]);
     let path = format!("/api/accounts/{account}/risk");
-    let accepted = orchard.tap(&path, &json!({ "accept": true }));
-    let back = json!({ "accept": false, "acceptedAt": accepted["risk"]["acceptedAt"] });
+    let accepted = orchard.tap(&path, &json!({ "accept": true, "number": 0 }));
+    let back = json!({ "accept": false, "number": accepted["risk"]["number"] });
     let without = taps.tap("POST /api/accounts/:id/risk", &path, &back);
     assert!(without["risk"].is_null(), "the fake proves its end");
 }

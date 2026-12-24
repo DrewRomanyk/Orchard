@@ -91,7 +91,7 @@ export const attached = (): Plugin => ({
 
 /** What it offers once it runs and is signed in. */
 export const offered = (): PluginAccount => ({
-  theirs: "codex-abc", name: "Codex through t3-code", product: "T3 Code 0.0.30", tool: "0.50.0", shown: "f1",
+  theirs: "codex-abc", name: "Codex through t3-code", product: "T3 Code", tool: "0.50.0", shown: "f1",
   pays: "The plugin says: your ChatGPT plan, within its limits.",
   reach: "The agent can read and change everything that you can, not only its project.",
   about: "Codex, signed in with ChatGPT. Data goes to OpenAI.",
@@ -104,6 +104,7 @@ export function story(now = Date.now()): World {
   const accounts: Account[] = [
     {
       id: "acc-codex", name: "Codex", kind: "codex", available: true, budget: "no_limit", starts: "balanced",
+      runsAs: "Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.",
       pays: "Your ChatGPT plan. Each run uses its limits.",
       reach: "Its own copy of the repository. No network, and none of your other tools.",
     },
@@ -115,6 +116,7 @@ export function story(now = Date.now()): World {
     {
       id: "acc-google", name: "Antigravity", kind: "antigravity", available: false, why: "Signed out. Open Antigravity and sign in.",
       budget: "not_set", starts: "balanced", pays: "Your Google plan.", reach: "Its own copy of the repository.",
+      runsAs: "Orchard cannot tell who is signed in to Antigravity, so it runs as whoever that is then.",
     },
     {
       id: "acc-demo", name: "Stand-in", kind: "stand_in", available: true, budget: "no_limit", starts: "balanced",
@@ -627,5 +629,5 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     { id: "fb-1", expected: "A question names its task.", observed: "It named only the phase.", impact: "I had to look it up.", account: "Codex", at: ago(550) },
   ]]]);
 
-  return { owner: "Drew", projects, accounts, packs, bundles, plugins: { refused: [], attached: [] }, skillTexts, tasks, texts, logs, changes, leadNotes, feedback, trap: "req-cost" };
+  return { owner: "Drew", projects, accounts, packs, bundles, plugins: { refused: [], missing: [], attached: [] }, skillTexts, tasks, texts, logs, changes, leadNotes, feedback, trap: "req-cost" };
 }

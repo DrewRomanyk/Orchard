@@ -40,7 +40,7 @@ const NO_SIGN: Duration = Duration::from_secs(120);
 const LAST_CALLS: Duration = Duration::from_secs(5);
 /// How long the ones that arrived may take, as long as the bridge waits for an answer.
 const LONGEST_CALL: Duration = Duration::from_secs(300);
-/// So many looks without a picture are told.
+/// So many looks without a picture are told, and as many with one again.
 const BLIND: u32 = 3;
 
 /// Waits for things as long as nobody ends the run.
@@ -223,6 +223,12 @@ impl Orchard {
         }
         fault::point("prepared");
 
+        // A stop of the owner comes before this, and then nothing starts, or after the plugin is
+        // being asked. In between the plugin would hear of the stop first.
+        let turn = self.owner_turn.clone().lock_owned().await;
+        if patience.told.borrow().is_some() {
+            return Ok(None);
+        }
         // It counts as let go even if nobody knows whether the store has that.
         begun.let_go = true;
         if !self.store.record_go(worker).await? {
@@ -232,13 +238,23 @@ impl Orchard {
         fault::point("go recorded");
         // Nobody cuts this short, because then a start could be on its way that no one knows of.
         let asked = ask.clone();
-        let went = self.call(GO, move |limit| plugin.go(&asked, limit)).await?;
+        let go = move |limit: &Limit| {
+            drop(turn);
+            plugin.go(&asked, limit)
+        };
+        let went = self.call(GO, go).await?;
         fault::point("agent runs");
         let unsure = match went {
             Ok(Started::Started) => None,
             Ok(Started::Refused { why }) => {
                 let what = format!("The plugin {id} did not start it. {}", its_words(&why));
                 return Err(Refusal::new(Problem::Blocked, what));
+            }
+            Err(NoAnswer::NotStarted(why)) => {
+                // Nobody was asked, so there is no agent.
+                begun.let_go = false;
+                let why = super::sentence(&said(&why));
+                return Err(Refusal::new(Problem::Blocked, why));
             }
             Ok(Started::Unknown { why }) => Some(its_words(&why)),
             Err(fault) => Some(fault_in_words(&fault)),
@@ -275,7 +291,8 @@ impl Orchard {
     ) -> Reply<Option<Exit>> {
         let (worker, id, began) = (followed.worker, followed.plugin, Instant::now());
         let mut tail = Tail::default();
-        let mut blind = 0;
+        let (mut blind, mut clear) = (0, 0);
+        // What the log says about Orchard not seeing it, as long as that holds.
         let mut told = HashSet::new();
         let mut asked = HashSet::new();
         loop {
@@ -294,6 +311,15 @@ impl Orchard {
             };
             let is_held = matches!(looked, Err(NoAnswer::NotStarted(_)));
             self.is_held(id, worker, is_held);
+            clear = match looked {
+                Ok(Looked::Seen(_)) => clear + 1,
+                _ => 0,
+            };
+            if clear == BLIND && !told.is_empty() {
+                told.clear();
+                let line = "Orchard sees this agent again.";
+                self.write_down(worker, &[(LogKind::Orchard, line)]).await;
+            }
             let trouble = match looked {
                 Ok(Looked::Seen(seen)) => {
                     blind = 0;

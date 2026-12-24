@@ -1084,8 +1084,8 @@ impl OwnerDesk for Orchard {
     async fn accept_risk(&self, owner: &str, account: &str, risk: AcceptRisk) -> Reply<Account> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &risk.request_id);
-        let was = risk.accepted_at.as_deref();
-        did((self.store.accept_risk(tap, account, risk.accept, was)).await?)?;
+        let done = (self.store).accept_risk(tap, account, risk.accept, risk.number);
+        did(done.await?)?;
         self.read_confirmed().await?;
         self.plugins.look_again();
         self.everything_changed();

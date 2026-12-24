@@ -37,6 +37,14 @@ pub struct KnownPlugin {
     pub agreed_at: Option<String>,
 }
 
+/// Where a plugin was when it was attached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginFolder {
+    pub id: String,
+    pub name: String,
+    pub folder: String,
+}
+
 /// An account as a plugin offers it and as the owner saw it.
 #[derive(Clone, Copy, Debug)]
 pub struct Offered<'a> {
@@ -65,7 +73,9 @@ pub struct PluginAccount {
     pub reach: String,
     pub shown: String,
     pub confirmed_at: String,
-    /// Since when the owner accepts an end that nobody can prove. See [`Store::accept_risk`].
+    /// How often the owner changed what the next one says. See [`Store::accept_risk`].
+    pub risk: i64,
+    /// Since when they accept an end that nobody can prove.
     pub risk_accepted_at: Option<String>,
 }
 
@@ -107,6 +117,19 @@ impl Store {
             agreed: None,
             agreed_at: None,
         })
+    }
+
+    /// Every plugin that was ever attached.
+    pub async fn plugin_folders(&self, space: &str) -> Result<Vec<PluginFolder>> {
+        let rows: Vec<(String, String, String)> =
+            sqlx::query_as("SELECT id,name,folder FROM plugins WHERE space=? ORDER BY id")
+                .bind(space)
+                .fetch_all(&self.0)
+                .await?;
+        let all = rows.into_iter();
+        Ok(all
+            .map(|(id, name, folder)| PluginFolder { id, name, folder })
+            .collect())
     }
 
     /// What came of this tap if it was made before, also if that was another one. The Host asks
@@ -264,27 +287,30 @@ impl Store {
             String,
             String,
             String,
+            i64,
             Option<String>,
         );
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT account,plugin,theirs,pays,reach,shown,confirmed_at,
-                iif(taken_back_at IS NULL,accepted_at,NULL)
-            FROM plugin_accounts LEFT JOIN accepted_risks USING(space,account)
+            "SELECT account,plugin,theirs,pays,reach,shown,confirmed_at,risk,risk_accepted_at
+            FROM plugin_accounts JOIN risks USING(space,account)
             WHERE space=? ORDER BY account",
         )
         .bind(space)
         .fetch_all(&self.0)
         .await?;
         let accounts = rows.into_iter().map(
-            |(account, plugin, theirs, pays, reach, shown, confirmed_at, risk)| PluginAccount {
-                account,
-                plugin,
-                theirs,
-                pays,
-                reach,
-                shown,
-                confirmed_at,
-                risk_accepted_at: risk,
+            |(account, plugin, theirs, pays, reach, shown, confirmed_at, risk, accepted_at)| {
+                PluginAccount {
+                    account,
+                    plugin,
+                    theirs,
+                    pays,
+                    reach,
+                    shown,
+                    confirmed_at,
+                    risk,
+                    risk_accepted_at: accepted_at,
+                }
             },
         );
         Ok(accounts.collect())
@@ -292,54 +318,54 @@ impl Store {
 
     /// The owner accepts for this account that a run's place is given away once all that its plugin
     /// ever saw has ended, although something could have got away unseen. Or they take that back,
-    /// and then it still counts for the runs that began before. `was` is the date that the screen
-    /// showed, if they had accepted it.
+    /// and then it still counts for the runs that are there now. `number` is the change that the
+    /// screen showed, so an old screen changes nothing.
     pub async fn accept_risk(
         &self,
         tap: Tap<'_>,
         account: &str,
         accept: bool,
-        was: Option<&str>,
+        number: i64,
     ) -> Result<Tapped<()>> {
-        let what = json(&("risk", account, accept, was));
+        let what = json(&("risk", account, accept, number));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
-        let known: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM plugin_accounts WHERE space=? AND account=?)",
-        )
-        .bind(tap.space)
-        .bind(account)
-        .fetch_one(&mut *tx)
-        .await?;
-        if !known {
+        let now: Option<(i64, Option<String>)> =
+            sqlx::query_as("SELECT risk,risk_accepted_at FROM risks WHERE space=? AND account=?")
+                .bind(tap.space)
+                .bind(account)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let Some((newest, accepted_at)) = now else {
             return Ok(Refusal::Missing.into());
-        }
-        let now: Option<String> = sqlx::query_scalar(
-            "SELECT accepted_at FROM accepted_risks
-            WHERE space=? AND account=? AND taken_back_at IS NULL",
-        )
-        .bind(tap.space)
-        .bind(account)
-        .fetch_optional(&mut *tx)
-        .await?;
-        if now.as_deref() != was || accept == was.is_some() {
+        };
+        if newest != number || accept == accepted_at.is_some() {
             return Ok(Refusal::Outdated.into());
         }
-        let change = if accept {
-            "INSERT INTO accepted_risks(space,account,accepted_at)
-            VALUES (?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-            ON CONFLICT DO UPDATE SET accepted_at=excluded.accepted_at, taken_back_at=NULL"
-        } else {
-            "UPDATE accepted_risks SET taken_back_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-            WHERE space=? AND account=? AND taken_back_at IS NULL"
-        };
-        sqlx::query(change)
+        if let Some(at) = accepted_at {
+            sqlx::query(
+                "INSERT INTO covered_runs(space,phase,generation,accepted_at)
+                SELECT space,phase,generation,? FROM runs WHERE space=? AND account=?
+                ON CONFLICT DO NOTHING",
+            )
+            .bind(at)
             .bind(tap.space)
             .bind(account)
             .execute(&mut *tx)
             .await?;
+        }
+        sqlx::query(
+            "INSERT INTO accepted_risks(space,account,number,accepts,at)
+            VALUES (?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+        )
+        .bind(tap.space)
+        .bind(account)
+        .bind(newest + 1)
+        .bind(accept)
+        .execute(&mut *tx)
+        .await?;
         tap.record(&mut tx, &what, account, None).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -347,15 +373,26 @@ impl Store {
 
     /// When the owner accepted an end of this run that nobody can prove, if they did.
     pub async fn accepted_risk(&self, worker: &Worker) -> Result<Option<String>> {
-        sqlx::query_scalar(&format!(
-            "SELECT accepted_at FROM runs JOIN accepted_risks USING(space,account)
-            WHERE {OF} AND (taken_back_at IS NULL OR started_at < taken_back_at)"
+        let at: Option<Option<String>> = sqlx::query_scalar(&format!(
+            "SELECT coalesce(risk_accepted_at,accepted_at) FROM runs
+            LEFT JOIN risks USING(space,account)
+            LEFT JOIN covered_runs USING(space,phase,generation) WHERE {OF}"
         ))
         .bind(&worker.space)
         .bind(&worker.phase)
         .bind(worker.generation)
         .fetch_optional(&self.0)
-        .await
+        .await?;
+        Ok(at.flatten())
+    }
+
+    pub async fn account_of(&self, worker: &Worker) -> Result<String> {
+        sqlx::query_scalar(&format!("SELECT account FROM runs WHERE {OF}"))
+            .bind(&worker.space)
+            .bind(&worker.phase)
+            .bind(worker.generation)
+            .fetch_one(&self.0)
+            .await
     }
 
     /// Record that this run's place is given away because of that. `why` is what the plugin said.

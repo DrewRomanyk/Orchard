@@ -9,7 +9,7 @@ import { budgetWord } from "../ui/words.ts";
 import { AskAgain, Kept } from "./AskAgain.tsx";
 import { terms } from "./facts.ts";
 import { Limit, useAccounts } from "./Limit.tsx";
-import { FullAccess, Plugins, Risk } from "./Plugins.tsx";
+import { FullAccess, Plugins, RiskOf } from "./Plugins.tsx";
 
 export function AccountsPage() {
   return (
@@ -33,6 +33,8 @@ function Budget({ account, budget, children }: { account: Account; budget: SetBu
   const shown = useShown(rests, {
     id: "the account", name: "the name", pays: "who pays",
     reach: "what it can reach", budget: "the budget", starts: "how it starts",
+    // Says nothing about what it may spend.
+    risk: () => undefined,
   });
   return (
     <Act change={change} shown={shown} onAct={(was) => void change.send<Account, SetBudget>(paths.account(was.id) + "/budget", { budget, was: was.budget }, {
@@ -59,7 +61,7 @@ function Row({ account }: { account: Account }) {
         ["Budget", budgetWord[account.budget]],
       ]} />
       {account.plugin !== undefined && <FullAccess reach={account.reach} />}
-      <Risk account={account} />
+      <RiskOf account={account} />
       {account.budget === "not_set" && account.plugin === undefined && (
         <>
           <p className="quiet">

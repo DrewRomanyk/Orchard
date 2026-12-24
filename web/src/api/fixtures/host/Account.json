@@ -14,6 +14,7 @@
     "reach": "Its worktree",
     "risk": {
       "acceptedAt": "2026-07-28T09:12:00Z",
+      "number": 3,
       "says": "T3 Code closes the agent's thread, but can't prove that every program it started has ended."
     },
     "starts": "ask"
@@ -33,8 +34,10 @@
     "reach": "Its worktree",
     "risk": {
       "acceptedAt": "2026-07-28T09:12:00Z",
+      "number": 3,
       "says": "T3 Code closes the agent's thread, but can't prove that every program it started has ended."
     },
+    "runsAs": "It runs as whoever is signed in then.",
     "starts": "ask"
   },
   {
@@ -52,6 +55,7 @@
     "reach": "Its worktree",
     "risk": {
       "acceptedAt": "2026-07-28T09:12:00Z",
+      "number": 3,
       "says": "T3 Code closes the agent's thread, but can't prove that every program it started has ended."
     },
     "starts": "ask"
@@ -71,6 +75,7 @@
     "reach": "Its worktree",
     "risk": {
       "acceptedAt": "2026-07-28T09:12:00Z",
+      "number": 3,
       "says": "T3 Code closes the agent's thread, but can't prove that every program it started has ended."
     },
     "starts": "ask"
@@ -87,6 +92,7 @@
     "name": "Codex",
     "pays": "Your plan",
     "reach": "Its worktree",
+    "runsAs": "It runs as whoever is signed in then.",
     "starts": "balanced",
     "why": "Usage limit reached until 09:30."
   },
@@ -102,6 +108,7 @@
     "name": "Codex",
     "pays": "Your plan",
     "reach": "Its worktree",
+    "runsAs": "It runs as whoever is signed in then.",
     "starts": "balanced",
     "why": "Usage limit reached until 09:30."
   },
@@ -117,6 +124,7 @@
     "name": "Codex",
     "pays": "Your plan",
     "reach": "Its worktree",
+    "runsAs": "It runs as whoever is signed in then.",
     "starts": "balanced",
     "why": "Usage limit reached until 09:30."
   },
@@ -132,6 +140,7 @@
     "name": "Codex",
     "pays": "Your plan",
     "reach": "Its worktree",
+    "runsAs": "It runs as whoever is signed in then.",
     "starts": "balanced",
     "why": "Usage limit reached until 09:30."
   },
@@ -144,6 +153,7 @@
     "name": "Codex",
     "pays": "Your plan",
     "reach": "Its worktree",
+    "runsAs": "It runs as whoever is signed in then.",
     "starts": "ask",
     "why": "Orchard is still asking this tool whether it is ready."
   },
@@ -156,6 +166,7 @@
     "needsRestart": true,
     "pays": "Your plan",
     "reach": "Its worktree",
+    "runsAs": "It runs as whoever is signed in then.",
     "starts": "ask",
     "why": "Codex was not found."
   }

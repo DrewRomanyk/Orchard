@@ -555,10 +555,12 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
                 "T3 Code closes the agent's thread, but can't prove that every program it \
                      started has ended.",
             ),
+            number: 3,
             accepted_at: Some(s("2026-07-28T09:12:00Z")),
         }),
         kept: available.then(kept_answer),
         needs_restart: None,
+        runs_as: (kind == AccountKind::Codex).then(|| s("It runs as whoever is signed in then.")),
     }
 }
 
@@ -603,7 +605,16 @@ pub fn bundles() -> Bundles {
 pub fn plugins() -> Plugins {
     Plugins {
         refused: vec![refused(FolderKind::Runner)],
+        missing: vec![missing_plugin()],
         attached: vec![plugin()],
+    }
+}
+
+pub fn missing_plugin() -> MissingPlugin {
+    MissingPlugin {
+        id: s("workshop"),
+        name: s("workshop"),
+        folder: s("/Users/drew/runners/workshop"),
     }
 }
 
@@ -639,6 +650,7 @@ pub fn plugin() -> Plugin {
         agreed_at: Some(s("2026-12-23T09:00:00Z")),
         sign_in: Some(s("ORCHARD_PLUGIN_DATA=/private node sign-in.mjs")),
         why: Some(s("It took too long.")),
+        blocked: Some(s("runner.json is missing.")),
     }
 }
 
@@ -695,7 +707,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "AcceptRisk",
-            json!({"requestId": "1", "accept": false, "acceptedAt": "2026-07-28T09:12:00Z"}),
+            json!({"requestId": "1", "accept": false, "number": 3}),
         ),
         ("AskTool", json!({"requestId": "1"})),
         (
