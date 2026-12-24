@@ -666,6 +666,7 @@ impl WorkerDesk for Orchard {
         let proposed = self.store.propose(&lead, call, &list, &workflows).await?;
         let proposal = match proposed {
             store::Proposed::Open(number) => number,
+            store::Proposed::Empty => return Err(lists::nothing_kept("This list has no task.")),
             store::Proposed::Misfit(why) => {
                 let tasks = self.store.task_lines(SPACE, None).await?;
                 return Err(lists::not_proposed(&why, &list, &workflows, &tasks));

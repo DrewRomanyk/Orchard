@@ -17,7 +17,7 @@ use crate::{
 /// By what the lines call each.
 pub type Workflows = BTreeMap<String, Workflow>;
 
-fn nothing_kept(why: &str) -> Refusal {
+pub fn nothing_kept(why: &str) -> Refusal {
     let message = format!("{why} Nothing was proposed.");
     Refusal::new(Problem::Blocked, message)
 }
@@ -152,6 +152,12 @@ fn misfit(why: &Misfit, list: &List, workflows: &Workflows, tasks: &[TaskLine]) 
         Unfit::Dropped(id) => format!(
             "“{its}” waits for “{}”, which was dropped.",
             plans::title_of(tasks, id)
+        ),
+        Unfit::EmptyTitle => format!("The task {} of this list has no title.", why.line),
+        Unfit::DesignWaits(on) => format!(
+            "The design of “{its}” cannot be approved with this list, because designing still \
+             waits for “{}”. It has to stay a draft.",
+            names.title(on)
         ),
         Unfit::EmptyFlag => format!("The flag of “{its}” has no name."),
         Unfit::Wait(orchard_core::wait::Refused::NoSuchTask(On::New(key))) => {
