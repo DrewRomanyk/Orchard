@@ -1558,8 +1558,7 @@ export type Sends = {
   onto?: number,
   /**
    * The commit of the base branch that came into the work after `parent`. It becomes the second
-   * parent, so the commit is a merge, and `changes` compares with this one instead. Only
-   * together with `onto`.
+   * parent, so the commit is a merge, and `changes` compares with this one instead.
    */
   joined?: string,
 };

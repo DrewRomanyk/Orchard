@@ -1291,8 +1291,7 @@ pub struct Sends {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub onto: Option<i64>,
     /// The commit of the base branch that came into the work after `parent`. It becomes the second
-    /// parent, so the commit is a merge, and `changes` compares with this one instead. Only
-    /// together with `onto`.
+    /// parent, so the commit is a merge, and `changes` compares with this one instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joined: Option<String>,
 }
