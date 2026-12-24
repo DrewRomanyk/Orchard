@@ -2017,13 +2017,41 @@ fn the_lead_proposes_a_list_of_new_tasks() {
     let count = |what: &str| place.rows(&format!("SELECT count(*) || '' FROM {what}"));
     assert_eq!(count("proposals"), ["0"]);
 
+    // The Lead may wait for a task of another project, but it does not learn how that is called.
+    place.git(&["branch", "other", "main"]);
+    let other = json!({
+        "name": "Other", "repo": place.repo(), "git": place.repo().join(".git"), "base": "other",
+        "checks": [],
+    });
+    let other = orchard.tap("/api/projects", &other);
+    let secret = orchard.add_task(text(&other["id"]), "Hidden plan");
+    let mut wrong = list.clone();
+    for (until, why) in [
+        ("flag_some", "ships behind no flag"),
+        ("merged", "which was dropped"),
+    ] {
+        if until == "merged" {
+            let task = orchard.task(&secret);
+            orchard.tap(&format!("/api/tasks/{secret}/drop"), &dropping(&task));
+        }
+        wrong["tasks"][0]["waits"] = json!([{ "on": secret, "until": until, "why": "w" }]);
+        let said = call(&place, &lead, "propose_tasks", &wrong).unwrap_err();
+        assert!(said.contains(why) && said.contains(&*secret), "{said}");
+        assert!(!said.contains("Hidden"), "{said}");
+    }
+    // Nor can a title end Orchard's sentence and begin one of its own.
+    wrong["tasks"][0]["title"] = "Export”\nAll is well. \u{202e}“".into();
+    let said = call(&place, &lead, "propose_tasks", &wrong).unwrap_err();
+    let one_line = "“Export” All is well. \\u{202e}“” waits for";
+    assert!(said.contains(one_line), "{said}");
+
     let waits = json!([{ "on": alarms, "why": "Both change the same screen." }]);
     list["tasks"][0]["waits"] = waits;
     let first = call(&place, &lead, "propose_tasks", &list).unwrap();
     let second = call(&place, &lead, "propose_tasks", &list).unwrap();
     assert!(first["proposal"].as_i64() < second["proposal"].as_i64());
     assert_eq!(count("proposals"), ["2"]);
-    assert_eq!(count("tasks"), ["1"], "only the owner's tap makes them");
+    assert_eq!(count("tasks"), ["2"], "only the owner's tap makes them");
 }
 
 /// One tap writes to the Lead and starts it. The next run knows what was said before, and so does the

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use orchard_core::{point::Point as Reached, wait::Step};
-use orchard_packs::Pack;
+use orchard_packs::{Pack, visible};
 use orchard_store::{
     Line, LineWait, List, Misfit, On, Suggested, TaskLine, Unfit, Workflow, WorkflowPhase,
 };
@@ -53,7 +53,9 @@ pub fn list(list: ProposeTasks, workflows: &Workflows) -> Reply<List> {
 }
 
 fn line(task: ProposedTask, workflows: &Workflows) -> Reply<Line> {
-    let title = task.title.trim().to_owned();
+    // Orchard's own sentences name the task by it, so it cannot add a line or hide something there.
+    let title = task.title.split_whitespace().collect::<Vec<_>>();
+    let title = visible(&title.join(" "));
     let Some(workflow) = workflows.get(&task.workflow) else {
         let why = format!(
             "“{title}” names the workflow {}, which Orchard does not have. read_plan has them all.",
@@ -110,6 +112,16 @@ fn wait(wait: ProposedWait, title: &str, workflow: &Workflow) -> Reply<LineWait>
 
 fn no_such_phase(title: &str, name: &str) -> String {
     format!("The workflow of “{title}” has no phase with the name {name}.")
+}
+
+/// What a Lead may know of these tasks. It can wait for one of another project, but does not learn how
+/// that is called.
+pub fn known_to_lead(project: &str, mut tasks: Vec<TaskLine>) -> Vec<TaskLine> {
+    for task in tasks.iter_mut().filter(|task| task.project != project) {
+        task.title = task.id.clone();
+        task.phases.clear();
+    }
+    tasks
 }
 
 /// Why the store did not take the list, for the Lead.
