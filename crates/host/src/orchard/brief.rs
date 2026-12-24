@@ -20,8 +20,10 @@ pub const FOR_WORKERS: &str = "work-on-orchard";
 const OWN_PACK: &str = "orchard";
 
 const LEAD_PURPOSE: &str = "Workers' questions reach you before the owner. Settle a routine one \
-    from what is already decided, and pass every other one up in a form that is easy to answer.";
-const LEAD_PROOF: &str = "Every question you took is answered with its basis, or passed up.";
+    from what is already decided, and pass every other one up in a form that is easy to answer. \
+    Answer the owner when they write to you.";
+const LEAD_PROOF: &str = "Every question you took is answered with its basis, or passed up. \
+    Every message of the owner has your answer.";
 
 /// The headings of a Markdown text with the lines below each, up to the next heading.
 fn sections(text: &str) -> Vec<(&str, Vec<&str>)> {

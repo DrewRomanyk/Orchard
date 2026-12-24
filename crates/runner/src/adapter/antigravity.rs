@@ -3,8 +3,8 @@ use std::{env, fs, path::Path, path::PathBuf, time::Duration};
 use serde_json::{Map, Value, json};
 
 use super::{
-    Adapter, Assignment, Availability, Ending, Exit, Failure, Kind, LineKind, LogLine, Reader,
-    Stream, Trouble, WhyNot, at, check, environment, failure, folded, installed,
+    Adapter, Assignment, Availability, Ending, Exit, Failure, Kind, LONGEST_CALL, LineKind,
+    LogLine, Reader, Stream, Trouble, WhyNot, at, check, environment, failure, folded, installed,
     instructions_stay_inside, probe, ran, reached_out, spellings, text,
 };
 use crate::{
@@ -270,6 +270,7 @@ impl Adapter for Antigravity {
             "args": assignment.mcp.args,
             "enabledTools": assignment.mcp.tools,
             "tools": tools,
+            "timeoutSeconds": LONGEST_CALL,
         }}});
         run.write(
             "antigravity/.agents/mcp_config.json",

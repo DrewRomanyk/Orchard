@@ -28,15 +28,16 @@ impl Store {
     /// Let their future comments send themselves where policy allows it.
     pub async fn choose(&self, space: &str, connection: &str, who: Who<'_>) -> Result<()> {
         let (author, everyone) = who.stored();
-        sqlx::query(
-            "INSERT INTO chosen_people(space,connection,author,everyone,since)
+        self.change(
+            sqlx::query(
+                "INSERT INTO chosen_people(space,connection,author,everyone,since)
             SELECT ?,?,?,?,coalesce(max(seq),0) FROM events WHERE true ON CONFLICT DO NOTHING",
+            )
+            .bind(space)
+            .bind(connection)
+            .bind(author)
+            .bind(everyone),
         )
-        .bind(space)
-        .bind(connection)
-        .bind(author)
-        .bind(everyone)
-        .execute(&self.0)
         .await?;
         Ok(())
     }
@@ -44,15 +45,16 @@ impl Store {
     /// Stop that. It covers every comment that no worker has taken yet.
     pub async fn unchoose(&self, space: &str, connection: &str, who: Who<'_>) -> Result<()> {
         let (author, everyone) = who.stored();
-        sqlx::query(
-            "DELETE FROM chosen_people
+        self.change(
+            sqlx::query(
+                "DELETE FROM chosen_people
             WHERE space=? AND connection=? AND author=? AND everyone=?",
+            )
+            .bind(space)
+            .bind(connection)
+            .bind(author)
+            .bind(everyone),
         )
-        .bind(space)
-        .bind(connection)
-        .bind(author)
-        .bind(everyone)
-        .execute(&self.0)
         .await?;
         Ok(())
     }

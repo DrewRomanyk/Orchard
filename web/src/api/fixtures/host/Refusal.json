@@ -24,6 +24,10 @@
     "message": "No."
   },
   {
+    "error": "busy",
+    "message": "No."
+  },
+  {
     "error": "failed",
     "message": "No."
   }

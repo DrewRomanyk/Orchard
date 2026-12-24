@@ -7,7 +7,7 @@ import type {
 import { NEWEST, alone, editOf, story, type World } from "./story.ts";
 
 const STATUS: Record<Refusal["error"], number> = {
-  signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, failed: 500,
+  signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, busy: 503, failed: 500,
 };
 
 class Refused extends Error {
@@ -292,7 +292,7 @@ export class Mock {
       return all.filter((l) => l.n < Number(query.get("before") ?? Infinity)).slice(-LOG_PAGE);
     };
     if (kind === "repository") return this.#repository(query.get("folder") ?? "");
-    if (kind === "inbox") return { items: this.inbox(), initiatives: this.initiatives.filter(({ state }) => state === "asks").length };
+    if (kind === "inbox") return { items: this.inbox(), initiatives: this.initiatives.filter(({ state }) => state === "asks").length, leads: [] };
     if (kind === "accounts") return w.accounts;
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies SkillText : w.packs;
     if (kind === "bundles") return w.bundles;

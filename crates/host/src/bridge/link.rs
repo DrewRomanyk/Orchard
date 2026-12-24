@@ -48,10 +48,53 @@ struct Listed {
     tools: Vec<Value>,
 }
 
-/// How long a Host may be away, for example while it restarts.
-const PATIENCE: Duration = Duration::from_secs(5);
-/// A save of a large folder takes a while.
-const LONGEST_ANSWER: Duration = Duration::from_secs(5 * 60);
+struct Times {
+    /// How long a Host may be away or too busy. That is much longer than a restart takes, because
+    /// a call that fails can cost the agent the result of its whole run. Each try has the same ID,
+    /// so it counts once.
+    patience: Duration,
+    /// A save of a large folder takes a while.
+    answer: Duration,
+    /// For everything about one request of the agent, from the moment it arrives: the calls before
+    /// it, the list of tools, every try and the question what became of it.
+    whole: Duration,
+}
+
+const TIMES: Times = Times {
+    patience: Duration::from_secs(2 * 60),
+    answer: Duration::from_secs(5 * 60),
+    whole: Duration::from_secs(12 * 60),
+};
+
+const _: () = {
+    let Times {
+        patience,
+        answer,
+        whole,
+    } = TIMES;
+    // The agent hears something before it gives up itself.
+    assert!(whole.as_secs() + 60 <= orchard_runner::LONGEST_CALL);
+    // An answer that got lost at the last moment can still be asked for.
+    assert!(patience.as_secs() + answer.as_secs() + patience.as_secs() <= whole.as_secs());
+    // A Host whose line is full says so early enough for another try.
+    assert!(2 * orchard_store::IN_LINE.as_secs() < patience.as_secs());
+};
+
+impl Times {
+    /// A test that waits in vain says how many seconds each of them is, in this order. Only for
+    /// debug builds.
+    fn known() -> Self {
+        let said = std::env::var("ORCHARD_LOOKS_FOR").ok();
+        let said = said.filter(|_| cfg!(debug_assertions)).unwrap_or_default();
+        let mut said = said.split(',').map(|n| n.parse().map(Duration::from_secs));
+        let mut next = |usual| said.next().and_then(Result::ok).unwrap_or(usual);
+        Self {
+            patience: next(TIMES.patience),
+            answer: next(TIMES.answer),
+            whole: next(TIMES.whole),
+        }
+    }
+}
 
 /// Far more than any answer of the Host. It only stops a program that never ends.
 const LARGEST_ANSWER: usize = 16 * 1024 * 1024;
@@ -59,25 +102,40 @@ const LARGEST_ANSWER: usize = 16 * 1024 * 1024;
 /// The bridge's only way to the Host. It has the run's token and no other authority.
 pub struct Link {
     run: RunFile,
+    times: Times,
 }
 
 impl Link {
     pub fn new(run: RunFile) -> Self {
-        Self { run }
+        Self {
+            run,
+            times: Times::known(),
+        }
     }
 
-    pub async fn tools(&self) -> Result<Vec<Value>, Failure> {
+    /// When the agent has to have its answer to a request that arrives now.
+    pub fn until(&self) -> Instant {
+        Instant::now() + self.times.whole
+    }
+
+    pub async fn tools(&self, until: Instant) -> Result<Vec<Value>, Failure> {
         let listed: Listed = self
-            .ask(Method::GET, "/worker/tools", None, String::new())
+            .ask(Method::GET, "/worker/tools", None, String::new(), until)
             .await?;
         Ok(listed.tools)
     }
 
-    pub async fn call(&self, tool: &str, arguments: &Value) -> Result<Said, Failure> {
+    pub async fn call(
+        &self,
+        tool: &str,
+        arguments: &Value,
+        until: Instant,
+    ) -> Result<Said, Failure> {
         // The same ID on every attempt, so the Host can recognize a repeat.
         let call = random::<16>();
         let path = format!("/worker/tools/{tool}");
-        self.ask(Method::POST, &path, Some(&call), arguments.to_string())
+        let body = arguments.to_string();
+        self.ask(Method::POST, &path, Some(&call), body, until)
             .await
     }
 
@@ -87,10 +145,11 @@ impl Link {
         path: &str,
         call: Option<&str>,
         body: String,
+        until: Instant,
     ) -> Result<T, Failure> {
         let mut perhaps_done = false;
         let (status, answer) = self
-            .persist(method, path, call, body, &mut perhaps_done)
+            .persist(method, path, call, body, until, &mut perhaps_done)
             .await?;
         if status == StatusCode::UNAUTHORIZED {
             return Err(Failure::Ended { perhaps_done });
@@ -106,32 +165,54 @@ impl Link {
         )))
     }
 
-    /// Tries again while the Host is away.
+    /// Tries again while the Host is away or too busy. If an answer got lost, only one to the same
+    /// call says what became of it. The Host does the calls of a run one after another, so that
+    /// answer waits for the lost one. "Too busy" says nothing about it.
     async fn persist(
         &self,
         method: Method,
         path: &str,
         call: Option<&str>,
         body: String,
+        until: Instant,
         perhaps_done: &mut bool,
     ) -> Result<(StatusCode, Bytes), Failure> {
-        let deadline = Instant::now() + PATIENCE;
+        let mut last = until.min(Instant::now() + self.times.patience);
         loop {
+            let left = until.saturating_duration_since(Instant::now());
+            // Otherwise it could happen without anybody hearing of it.
+            let has_time = *perhaps_done || left >= self.times.answer;
+            let mut busy = None;
             // Nothing was sent if this fails.
-            if let Ok(stream) = TcpStream::connect(self.run.host).await {
+            if has_time && let Some(stream) = self.connect().await {
                 let exchange = self.exchange(stream, method.clone(), path, call, body.clone());
-                match timeout(LONGEST_ANSWER, exchange).await {
+                match timeout(self.times.answer.min(left), exchange).await {
+                    Ok(Ok(answer)) if answer.0 == StatusCode::SERVICE_UNAVAILABLE => {
+                        busy = Some(answer);
+                    }
                     Ok(Ok(answer)) => return Ok(answer),
-                    _ => *perhaps_done = method != Method::GET,
+                    _ if method != Method::GET && !*perhaps_done => {
+                        *perhaps_done = true;
+                        last = until.min(Instant::now() + self.times.patience);
+                    }
+                    _ => {}
                 }
             }
-            if Instant::now() >= deadline {
-                return Err(Failure::Unreachable {
+            if !has_time || Instant::now() >= last {
+                // A Host that is only too busy says itself what to do.
+                let busy = busy.filter(|_| !*perhaps_done);
+                return busy.ok_or(Failure::Unreachable {
                     perhaps_done: *perhaps_done,
                 });
             }
             sleep(Duration::from_millis(250)).await;
         }
+    }
+
+    async fn connect(&self) -> Option<TcpStream> {
+        // The Host is on this computer, so a program that takes longer is stuck.
+        let stream = timeout(Duration::from_secs(5), TcpStream::connect(self.run.host));
+        stream.await.ok()?.ok()
     }
 
     /// An answer without proof is no answer, because another program may have taken the port.

@@ -94,6 +94,11 @@ impl WhyNot {
     }
 }
 
+/// For how many seconds an agent waits for the answer to one call. `orchard mcp` has to answer
+/// earlier in every case, also with "not yet". Otherwise the agent takes a call for lost that still
+/// happens. By itself Codex waits for 1 minute, Antigravity for 3 and Claude Code for hours.
+pub const LONGEST_CALL: u64 = 15 * 60;
+
 /// The program that offers Orchard's tools over MCP, such as `orchard mcp --token-file <path>`.
 /// Its arguments can be read by other programs, so the token itself must not be in them.
 #[derive(Debug, Clone)]
@@ -506,6 +511,14 @@ fn reached_out(what: &str, given: &serde_json::Value) -> Vec<LogLine> {
     pieces
         .map(|piece| LogLine::must_see(piece.iter().collect::<String>()))
         .collect()
+}
+
+/// Whether the disk takes `.GIT` for `.git` in a folder. A fresh copy has no `.GIT` of its own. If
+/// nobody can tell, the answer is yes, because that closes more.
+fn takes_any_case(folder: &Path) -> bool {
+    let file = |name| fs::symlink_metadata(folder.join(name));
+    let not_there = |error: std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
+    file(".git").is_err() || !file(".GIT").is_err_and(not_there)
 }
 
 /// Every way to write a name that the disk takes for the same one.
