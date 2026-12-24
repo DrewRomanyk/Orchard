@@ -159,8 +159,9 @@ sent! {
         signed_in: bool,
         ;
         owner: String,
-        /// Send as `X-Orchard-CSRF` with every change.
-        csrf: String,
+        /// Only in the answer to signing in. Keep it and send it as `X-Orchard-Page-Key` with every
+        /// request. The cookie alone opens nothing.
+        page_key: String,
         /// Only stand-ins work here, and everything is gone when Orchard stops.
         demo: bool,
     }
