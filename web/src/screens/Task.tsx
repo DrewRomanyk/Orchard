@@ -18,6 +18,7 @@ import { Begin, Stop, Waiting } from "./Begin.tsx";
 import { ChangeWaits } from "./ChangeWaits.tsx";
 import { Drop, Dropped, opening, OPENS, useOpens } from "./Drop.tsx";
 import { approved, designChanged, LEFT_OUT, leftOut, undecided, worker, workerChanged } from "./facts.ts";
+import { Merged } from "./Merged.tsx";
 import { Outdates, Question } from "./Question.tsx";
 import type { Reading } from "./DesignView.tsx";
 import { LeftOutPart } from "./LeftOut.tsx";
@@ -163,6 +164,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
             <LeftOutPart task={task} />
             <PullRequestPart task={task} project={project} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />
             {!held && !(phase && begins(phase)) && <WaitsFor task={task} />}
+            <Merged task={task} />
             <StartsItself task={task} accounts={accounts} />
             {publication && (
               <section className="grid justify-items-start gap-1 border-t border-border pt-4 font-sans text-base" aria-labelledby="design-is">

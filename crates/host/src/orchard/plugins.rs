@@ -441,11 +441,18 @@ impl Orchard {
         let rest = match whole {
             true => None,
             false if tail.is_full => {
-                Some("This run left more lines than Orchard stores. The last ones are missing.")
+                Some("This run left more lines than Orchard stores. The last ones are missing here")
             }
-            false => Some("The last lines of this run may be missing."),
+            false => Some("The last lines of this run may be missing here"),
         };
-        let rest = rest.map(|line| (LogKind::Problem, line));
+        // Its notes go right after this, and with them the only way to ask.
+        let rest = rest.map(|what| {
+            format!(
+                "{what}, and Orchard does not ask for them again. What the agent handed in is \
+                 safe: results, saves and questions come another way."
+            )
+        });
+        let rest = rest.as_deref().map(|line| (LogKind::Problem, line));
         self.write_down(worker, rest.as_slice()).await;
         Ok(true)
     }

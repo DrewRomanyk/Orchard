@@ -28,6 +28,15 @@
       }
     ],
     "git": "/code/orchard/.git",
+    "howToTry": {
+      "command": [
+        "pnpm",
+        "exec",
+        "vite"
+      ],
+      "note": "This shows sample data.",
+      "opens": "/needs"
+    },
     "id": "pr-1",
     "lead": {
       "accountId": "codex",
@@ -84,6 +93,15 @@
       }
     ],
     "git": "/code/orchard/.git",
+    "howToTry": {
+      "command": [
+        "pnpm",
+        "exec",
+        "vite"
+      ],
+      "note": "This shows sample data.",
+      "opens": "/needs"
+    },
     "id": "pr-1",
     "lead": {
       "accountId": "codex",
@@ -149,6 +167,15 @@
       }
     ],
     "git": "/code/orchard/.git",
+    "howToTry": {
+      "command": [
+        "pnpm",
+        "exec",
+        "vite"
+      ],
+      "note": "This shows sample data.",
+      "opens": "/needs"
+    },
     "id": "pr-1",
     "lead": {
       "accountId": "codex",

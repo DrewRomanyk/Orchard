@@ -14,7 +14,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     initiatives::open_for,
-    left_out::is_left_out,
+    left_out::{ends, is_left_out},
     runs::{Ending, close_run},
     tasks::tell_design,
     values::{PhaseFacts, json, new_id},
@@ -207,10 +207,8 @@ impl Store {
         };
         let facts = &found.facts;
         let current = facts.status == Status::Result
-            && found.is_open
-            && found.files == decide.commit
-            && found.publication == decide.publication
-            && facts.publication == decide.publication;
+            && found.waits(decide.commit)
+            && found.publication == decide.publication;
         let mut checks = required_checks(&mut tx, space, &found.phase, decide.commit).await?;
         checks.sort();
         if !current || checks != shown {
@@ -247,6 +245,21 @@ impl Store {
             .await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
+    }
+
+    /// Whether the owner could still decide this result, for exactly this commit. An open question
+    /// beside it only comes first.
+    pub async fn waits_for_owner(&self, space: &str, result: &str, commit: &str) -> Result<bool> {
+        let mut tx = self.0.begin().await?;
+        if Touches::Result(result)
+            .refused(&mut tx, space)
+            .await?
+            .is_some()
+        {
+            return Ok(false);
+        }
+        let found = Proposal::read(&mut tx, space, result).await?;
+        Ok(found.is_some_and(|found| found.waits(commit)))
     }
 
     /// The owner wants this accepted result added to the repository now, as `branch`. If it is not
@@ -311,9 +324,9 @@ impl Store {
         let results: BTreeSet<_> = undoes.results.iter().map(String::as_str).collect();
         let what = json(&(
             ("reopen", result, undoes.publication),
-            (&results, &closes, &saves, undoes.opens, undoes.left_out),
+            (&results, &closes, &saves, undoes.opens),
             note,
-        ));
+        )) + &ends(undoes.left_out);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap
             .earlier(&mut tx, &what, Touches::Accepted(result))
@@ -521,6 +534,14 @@ impl Proposal {
     fn task(&self) -> &str {
         let task = self.facts.task.as_deref();
         task.expect("a result belongs to a task")
+    }
+
+    /// It is for the approval that holds now, and nobody decided it.
+    fn waits(&self, commit: &str) -> bool {
+        matches!(self.facts.status, Status::Result | Status::Asks)
+            && self.is_open
+            && self.files == commit
+            && self.publication == self.facts.publication
     }
 
     async fn read(tx: &mut SqliteConnection, space: &str, result: &str) -> Result<Option<Self>> {

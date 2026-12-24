@@ -177,7 +177,7 @@ impl OwnerDesk for Desk {
 
     samples! {
         show projects() -> Vec<Project> = vec![samples::project(None)];
-        show inbox() -> Inbox = Inbox { items: vec![], initiatives: 0, plugins: 0, leads: vec![] };
+        show inbox() -> Inbox = Inbox { items: vec![], initiatives: 0, plugins: 0, leads: vec![], proposals: vec![] };
         show tasks() -> Vec<TaskSummary> = vec![samples::summary()];
         show initiatives() -> Vec<InitiativeSummary> =
             vec![samples::an_initiative()];
@@ -185,6 +185,7 @@ impl OwnerDesk for Desk {
         show packs() -> Vec<Pack> = vec![samples::pack()];
         show bundles() -> Bundles = samples::bundles();
         show plugins() -> Plugins = samples::plugins();
+        show previews() -> Vec<Preview> = vec![samples::preview(PreviewState::Open)];
 
         read repository(folder: &str) -> Repository = samples::repository();
         read skill_text(pack: &str, skill: &str) -> SkillText = samples::skill_text();
@@ -196,6 +197,7 @@ impl OwnerDesk for Desk {
         read pull_request(task: &str) -> PullRequest = samples::pull_request();
         read lead_notes(project: &str) -> Changes = samples::changes();
         read trials(project: &str) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
+        read proposals(project: &str) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
 
         tap accept_risk(AcceptRisk) -> Account = samples::an_account();
@@ -203,11 +205,16 @@ impl OwnerDesk for Desk {
         tap confirm_account(ConfirmAccount) -> Plugin = samples::plugin();
         tap stop_lead(Stop) -> Project = samples::project(None);
         tap write_to_lead(WriteToLead) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
+        tap accept_proposal(AcceptProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
+        tap decline_proposal(DeclineProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         tap change_project(ChangeProject) -> Project = samples::project(None);
         tap set_upstream(SetUpstream) -> Project = samples::project(None);
+        tap set_how_to_try(SetHowToTry) -> Project = samples::project(None);
         tap renew_checks(RenewChecks) -> Task = samples::full_task();
         tap try_check(TryCheck) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
         tap stop_trial(StopTrial) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
+        tap start_preview(StartPreview) -> Vec<Preview> =
+            vec![samples::preview(PreviewState::Open)];
         tap add_task(NewTask) -> Task = samples::full_task();
         tap edit_design(NewRevision) -> Task = samples::full_task();
         tap approve(Approval) -> Task = samples::full_task();
@@ -244,6 +251,12 @@ impl OwnerDesk for Desk {
     async fn add_project(&self, owner: &str, new: NewProject) -> Reply<Project> {
         self.note(format!("{owner} add_project {}", new.request_id.as_str()));
         Ok(samples::project(None))
+    }
+
+    async fn stop_preview(&self, owner: &str, stop: StopPreview) -> Reply<Vec<Preview>> {
+        let (id, tap) = (&stop.preview_id, stop.request_id.as_str());
+        self.note(format!("{owner} stop_preview {id} {tap}"));
+        Ok(vec![samples::preview(PreviewState::Open)])
     }
 
     async fn set_lead(&self, owner: &str, project: &str, set: SetLead) -> Reply<Project> {
@@ -430,11 +443,25 @@ impl WorkerDesk for Desk {
             finished_left_out: 0,
             initiatives: vec![],
             workflows: vec![],
+            last_list: None,
             accounts: vec![OfferedAccount {
                 id: "stand-in".into(),
                 name: "Stand-in".into(),
             }],
         })
+    }
+
+    async fn propose_tasks(
+        &self,
+        by: &Worker,
+        call: &str,
+        list: ProposeTasks,
+    ) -> Reply<ListProposed> {
+        self.change(by, call, Tool::ProposeTasks, |_| {
+            self.note(format!("propose {}", list.tasks.len()));
+            Ok(ListProposed { proposal: 1 })
+        })
+        .await
     }
 
     async fn answer_question(

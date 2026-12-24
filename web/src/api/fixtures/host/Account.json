@@ -17,6 +17,7 @@
       "number": 3,
       "says": "T3 Code closes the agent's thread, but can't prove that every program it started has ended."
     },
+    "signedIn": "m1",
     "starts": "ask"
   },
   {
@@ -38,6 +39,7 @@
       "says": "T3 Code closes the agent's thread, but can't prove that every program it started has ended."
     },
     "runsAs": "It runs as whoever is signed in then.",
+    "signedIn": "m1",
     "starts": "ask"
   },
   {
@@ -58,6 +60,7 @@
       "number": 3,
       "says": "T3 Code closes the agent's thread, but can't prove that every program it started has ended."
     },
+    "signedIn": "m1",
     "starts": "ask"
   },
   {
@@ -78,6 +81,7 @@
       "number": 3,
       "says": "T3 Code closes the agent's thread, but can't prove that every program it started has ended."
     },
+    "signedIn": "m1",
     "starts": "ask"
   },
   {

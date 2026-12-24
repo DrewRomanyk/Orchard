@@ -13,7 +13,7 @@ use std::{
 };
 
 use common::{Desk, few_processes, own_program::own};
-use orchard_runner::{Attempt, CheckRoom, GuardCommand, Launch, Sandbox, Toolbox};
+use orchard_runner::{Attempt, CheckRoom, GuardCommand, Launch, Network, Sandbox, Toolbox};
 
 const MAC: bool = cfg!(target_os = "macos");
 const SECOND: Duration = Duration::from_secs(1);
@@ -50,7 +50,7 @@ impl Bench {
             sandbox: Sandbox::try_out(&self.desk.root().join("private")).unwrap(),
             readable,
             files: toolbox.files,
-            loopback: false,
+            network: Network::Closed,
             path: toolbox.path,
             env: toolbox.env,
         }

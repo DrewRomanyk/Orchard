@@ -10,7 +10,12 @@ use std::{
 use orchard_core::Budget;
 use orchard_store::{self as store, AccountView, ByItself, Order, Tap, ToStart};
 
-use super::{Orchard, Reply, SPACE, first::StartedBy, lock, owner::refused};
+use super::{
+    Orchard, Reply, SPACE,
+    first::StartedBy,
+    lock,
+    owner::{outdated, refused},
+};
 use crate::types::*;
 
 /// A limit or a repository that comes back tells nobody.
@@ -79,6 +84,9 @@ impl Orchard {
             return Ok(());
         }
         let ready = self.ready_to_start(&one.phase, &one.account, head).await?;
+        // A merge can have come since it was looked at.
+        self.has_its_merges(&ready.view, ready.position, &ready.base)
+            .await?;
         let order = Order {
             publication: (ready.view.summary.publication.as_ref()).map_or(0, |p| p.number),
             ..self.order(&ready.account, 0, ready.view.summary.plan.version)
@@ -91,6 +99,22 @@ impl Orchard {
         Ok(())
     }
 
+    /// The tap is for the person whom the page knew. Ask the tool first, so that this is about who
+    /// is signed in now. From here on pass on `shown`: whoever a second look finds was never on
+    /// screen.
+    pub(super) fn same_person(&self, account: &str, shown: &Option<String>) -> Reply<()> {
+        let now = self.tools.who(account);
+        if now == *shown {
+            return Ok(());
+        }
+        if shown.is_some() {
+            return Err(outdated("Another person is signed in to this account now."));
+        }
+        // A page from before an update never says whom it knew.
+        let why = "This page does not know who is signed in to this account. Load it again.";
+        Err(Refusal::new(Problem::Outdated, why))
+    }
+
     /// What the owner's tap says about starting by itself, for the store.
     pub(super) async fn by_itself<'a>(
         &self,
@@ -98,7 +122,7 @@ impl Orchard {
         account: &'a str,
         phases: &'a [Id],
         before: &StartsShown,
-        signed_in: Option<&'a str>,
+        signed_in: &'a Option<String>,
     ) -> Reply<ByItself<'a>> {
         let view = self.account(account).await?;
         if self.of_plugin(account).is_some() {
@@ -111,12 +135,13 @@ impl Orchard {
         // The same tap again only shows what it did.
         if !self.store.was_made(tap).await? {
             may_spend(&view)?;
+            self.same_person(account, signed_in)?;
         }
         Ok(ByItself {
             account,
             phases,
             policy: self.tools.policy(&view),
-            signed_in,
+            signed_in: signed_in.as_deref(),
             before: store::StartsShown {
                 number: before.number,
                 holds: before.holds,
@@ -125,7 +150,7 @@ impl Orchard {
     }
 }
 
-fn may_spend(account: &AccountView) -> Reply<()> {
+pub(super) fn may_spend(account: &AccountView) -> Reply<()> {
     match account.budget {
         Budget::NotSet => {
             let why = format!(

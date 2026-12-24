@@ -28,7 +28,7 @@ The [plan](plan.schema.json) with an [example](example.json). It is the whole li
 |---|---|
 | Stricter: everything that waited still waits as long or longer | It counts at once, and the owner sees it |
 | Looser in any part, or the flag is renamed or taken away | The old list stays in force. The owner is asked with the reason. |
-| Before the owner approved the plan for the first time | The Lead may rewrite its own waits and its own flag. It may not loosen a wait or rename or take away a flag that the owner set. A stricter wait that it puts in place of one of the owner's counts as the owner's too. |
+| Before the owner approved the plan for the first time | The Lead may rewrite its own waits and its own flag, but no flag that another task waits for. It may not loosen a wait or rename or take away a flag that the owner set. A stricter wait that it puts in place of one of the owner's counts as the owner's too. |
 
 The Host refuses the whole list if a task waits for itself, a task or phase does not exist, a wait repeats what another one covers, a flag point is asked of a task without a flag, or it closes a circle. It says which, and for a circle it names every wait in it. A flag cannot be taken away while another task waits for its points.
 
@@ -48,7 +48,23 @@ Each word about a point outside Orchard is kept with its source, its number, the
 
 A connector adds a source and changes no rule. It reports what it saw and never that a step may start.
 
-**A merge brings its code only to a step that starts from the base branch**, which is the first phase of a task. A later phase starts from the accepted work of the phase before it, and Continue from the last save of its own phase. They may start once the merge is there, but they do not get that code by it. `notInBase` says only whether the repository shows the merge, and does not warn about this yet.
+**A merge brings its code only to a step that starts from the base branch**, which is the first phase of a task. A later phase starts from the accepted work of the phase before it, and Continue from the last save of its own phase. They may start once the merge is there, but they do not get that code by it. `notInBase` says only whether the repository shows the merge.
+
+So the Host asks git whether the commit that a step would start from contains each accepted commit that it or a step before it waited for, and `startsWithout` of the phase says what is not there:
+
+> “Alarms” is merged, but Verify starts from the work of Implement, which does not have it yet.
+
+If no branch shows the merge, as after a squash or before the owner pulled it, or if the history is cut off, nobody can tell, and it says that instead. It says nothing about a task of another project, because that code never is in this one.
+
+**Neither starts by itself, also not from the base branch.** `asksFirst` says so, and the owner can start it all the same:
+
+| | The owner is asked |
+|---|---|
+| The merge is clearly missing | At every phase, because each time they may want to bring it in first |
+| Nobody can tell | Once. Their tap on Start or Continue answers for the later phases of the task, which build on that start |
+| Git gave no answer | It is an error and no question. Orchard tries again |
+
+That one answer is about what was on screen. They are asked again if somebody gave another answer about the merge since, if the other task has another accepted result, or if the flag or the waits of this task changed. Orchard does not bring the merge in.
 
 ## What it says
 

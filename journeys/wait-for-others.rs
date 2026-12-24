@@ -16,7 +16,7 @@ use orchard_core::{
 };
 use orchard_store::{
     Ending, Impossible, LeadSaid, LeadShown, LeadStarted, NO_RESET, NewWait, Order, Plan, Planned,
-    Progress, Refusal, Report, Saving, Says, Speaker, StartsShown, Store, Taken, TalkShown,
+    Progress, Refusal, Report, Rest, Saving, Says, Speaker, StartsShown, Store, Taken, TalkShown,
     TalkState, Tapped, TaskSummary, WaitView, Worker,
 };
 use serde_json::Value;
@@ -1079,6 +1079,16 @@ async fn the_lead_makes_it_stricter_and_only_the_owner_looser() -> Result<()> {
     );
     let renamed = store.plan(&lead, &d, flag(5, "new", &stricter)).await?;
     assert_eq!(renamed, Planned::OwnerDecides);
+
+    // Once another task waits for a flag, only the owner names another one, also for a draft.
+    let e = desk.task("E").await?;
+    let named = store.plan(&lead, &e, flag(0, "old", &[])).await?;
+    assert_eq!(named, Planned::Set(1));
+    let waits = [until(&e, Point::FlagEveryone)];
+    done(desk.set(&d, Some("own"), &waits).await?.unwrap());
+    let renamed = store.plan(&lead, &e, flag(1, "new", &[])).await?;
+    assert_eq!(renamed, Planned::OwnerDecides);
+    done(desk.set(&e, Some("new"), &[]).await?.unwrap());
 
     // A task's worker is no Lead, and a Lead has only its own project.
     let worker = done(desk.start(&a, 0).await?).worker;
@@ -2253,5 +2263,43 @@ async fn only_phases_that_read_and_wait_for_nobody_can_be_left_out() -> Result<(
     assert_eq!(rest(&found).await?, None, "a result waits for the owner");
     let late = desk.store.leave_out(tap(), &found, &shown).await?;
     assert_eq!(late, Tapped::Refused(Refusal::Outdated));
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_was_merged_without_its_last_phases_stays_without_them() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let task = desk.ready("Merged by hand").await?;
+    let reads = sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1");
+    reads.bind(&task).execute(&desk.raw).await?;
+    let result = desk.accept(&task, 0).await?;
+    let older = sqlx::query("INSERT INTO task_checks VALUES ('home',?,'[[\"old\",[\"old\"]]]')");
+    older.bind(&task).execute(&desk.raw).await?;
+    let older = async |desk: &Desk| -> Result<usize> {
+        Ok(desk.store.projects("home").await?[0].older.len())
+    };
+    let task_now =
+        async |desk: &Desk| -> Result<_> { Ok(desk.store.task("home", &task).await?.unwrap()) };
+    assert_eq!(older(&desk).await?, 1);
+    let rest: Rest = task_now(&desk).await?.rest.unwrap();
+    done(desk.store.leave_out(tap(), &task, &rest).await?);
+    assert_eq!(older(&desk).await?, 0, "nothing is left to check");
+
+    let left = task_now(&desk).await?.left_out.unwrap();
+    let merged = repository(&task, &result, true);
+    assert_eq!(desk.store.report(merged).await?, Taken::New);
+    let merged = Tapped::Refused(Refusal::AlreadyMerged);
+    let back = desk.store.bring_back(tap(), &task, &left.id).await?;
+    assert_eq!(back, merged);
+    // Also while nobody can read the repository.
+    desk.restart().await?;
+    let back = desk.store.bring_back(tap(), &task, &left.id).await?;
+    assert_eq!(back, merged);
+
+    // Their history was rewritten, so it is not there any more.
+    let gone = repository(&task, &result, false);
+    desk.store.report(gone).await?;
+    done(desk.store.bring_back(tap(), &task, &left.id).await?);
+    assert_eq!(older(&desk).await?, 1);
     Ok(())
 }

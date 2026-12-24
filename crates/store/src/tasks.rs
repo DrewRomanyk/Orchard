@@ -9,7 +9,7 @@ use crate::{
     board::{New, settle},
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
-    left_out::is_left_out,
+    left_out::{ends, is_left_out},
     values::{json, new_id},
 };
 
@@ -155,8 +155,9 @@ impl Store {
                 shown.publication,
                 shown.plan,
             ),
-            (&closes, &stops, &outdates, shown.left_out),
-        )) + &told(shown.starts);
+            (&closes, &stops, &outdates),
+        )) + &told(shown.starts)
+            + &ends(shown.left_out);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());

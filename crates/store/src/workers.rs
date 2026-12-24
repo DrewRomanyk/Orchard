@@ -81,6 +81,18 @@ pub struct Handed {
     pub files: String,
 }
 
+/// The owner started a phase or continued it, with what was on screen then.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StartTap {
+    pub phase: String,
+    /// Where the work on the phase began.
+    pub base: String,
+    /// The version of the task's flag and waits, see [`Order::plan`].
+    pub plan: i64,
+    /// In Unix milliseconds.
+    pub at: i64,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Replaced {
     /// Start from these files and build the next save on this number. `None` means nothing was
@@ -250,6 +262,34 @@ impl Store {
         tap.record(&mut tx, &what, phase, Some(&project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(handed))
+    }
+
+    /// Each start and Continue that the owner tapped in a task. A tap whose form is from an older
+    /// Orchard is left out, because nobody knows what was on screen.
+    pub async fn start_taps(&self, space: &str, task: &str) -> Result<Vec<StartTap>> {
+        // Both forms are written above.
+        let rows: Vec<(String, String, i64, i64)> = sqlx::query_as(
+            "SELECT phase, base, plan, at FROM (SELECT c.about AS phase,
+                CASE c.what->>'$[0][0]' WHEN 'start' THEN c.what->>'$[0][2]'
+                    WHEN 'resume' THEN c.what->>'$[1][1]' END AS base,
+                CASE c.what->>'$[0][0]' WHEN 'start' THEN c.what->>'$[1][2]'
+                    WHEN 'resume' THEN c.what->>'$[0][4]' END AS plan,
+                CAST(round(unixepoch(c.at,'subsec')*1000) AS INTEGER) AS at
+                FROM phases p JOIN commands c ON c.space=p.space AND c.about=p.id
+                WHERE p.space=? AND p.task=? AND json_valid(c.what))
+            WHERE typeof(base)='text' AND typeof(plan)='integer' ORDER BY at",
+        )
+        .bind(space)
+        .bind(task)
+        .fetch_all(&self.0)
+        .await?;
+        let taps = rows.into_iter().map(|(phase, base, plan, at)| StartTap {
+            phase,
+            base,
+            plan,
+            at,
+        });
+        Ok(taps.collect())
     }
 
     /// The worker that holds the phase, active or fenced. A Host that restarted finds it here.

@@ -65,7 +65,7 @@ async fn the_owner_signs_in_acts_and_signs_out() {
         (inbox.status, inbox.body.as_str()),
         (
             200,
-            r#"{"items":[],"initiatives":0,"plugins":0,"leads":[]}"#
+            r#"{"items":[],"initiatives":0,"plugins":0,"leads":[],"proposals":[]}"#
         )
     );
     let log = "/api/phases/p/log?after=7";
@@ -615,7 +615,7 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 67] = [
+const DOES: [(&str, &str); 74] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
@@ -638,6 +638,15 @@ const DOES: [(&str, &str); 67] = [
         "lead_talk x LogPart { after: None, before: None }",
     ),
     ("GET /api/projects/:id/feedback", "feedback x"),
+    ("GET /api/projects/:id/proposals", "proposals x"),
+    (
+        "POST /api/projects/:id/proposals/accept",
+        "Drew accept_proposal x 1",
+    ),
+    (
+        "POST /api/projects/:id/proposals/decline",
+        "Drew decline_proposal x 1",
+    ),
     ("GET /api/tasks", ""),
     ("GET /api/tasks/:id", "task x"),
     ("GET /api/tasks/:id/pull-request", "pull_request x"),
@@ -657,6 +666,13 @@ const DOES: [(&str, &str); 67] = [
     ("GET /api/projects/:id/trials", "trials x"),
     ("POST /api/projects/:id/settings", "Drew change_project x 1"),
     ("POST /api/projects/:id/upstream", "Drew set_upstream x 1"),
+    (
+        "POST /api/projects/:id/how-to-try",
+        "Drew set_how_to_try x 1",
+    ),
+    ("GET /api/previews", ""),
+    ("POST /api/phases/:id/preview", "Drew start_preview x 1"),
+    ("POST /api/previews/stop", "Drew stop_preview 1 1"),
     ("POST /api/projects/:id/trials", "Drew try_check x 1"),
     ("POST /api/projects/:id/trials/stop", "Drew stop_trial x 1"),
     ("POST /api/tasks/:id/checks", "Drew renew_checks x 1"),
@@ -737,7 +753,7 @@ fn body_of(route: &str, about: &str) -> String {
     let named = about.split('→').next().unwrap().trim();
     let body = if let Some(fields) = named.strip_prefix('{') {
         let all = json!({"generation": 1, "version": 1, "publication": 1, "text": "n",
-            "outdates": "r1", "commit": "c1", "accountId": "codex", "resultId": "r1", "trialId": "1"});
+            "outdates": "r1", "commit": "c1", "accountId": "codex", "resultId": "r1", "trialId": "1", "previewId": "1"});
         let fields = fields.trim_end_matches('}').split(", ");
         let mut body: Value = fields
             .map(|f| f.trim_end_matches('?'))
@@ -755,7 +771,9 @@ fn body_of(route: &str, about: &str) -> String {
 
 fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
-        "Inbox" => json!({"items": [], "initiatives": 0, "plugins": 0, "leads": []}),
+        "Inbox" => {
+            json!({"items": [], "initiatives": 0, "plugins": 0, "leads": [], "proposals": []})
+        }
         "Project" => json!(samples::project(None)),
         "Repository" => json!(samples::repository()),
         "TaskSummary" => json!(samples::summary()),
@@ -763,6 +781,7 @@ fn sample_of(answer: &str) -> Value {
         "InitiativeSummary" => json!(samples::an_initiative()),
         "Initiative" => json!(samples::initiative()),
         "NewsLine" => json!(samples::news()),
+        "Proposal" => json!(samples::proposal(orchard_host::types::ProposalState::Open)),
         "LeadMessage" => json!(samples::lead_message(None)),
         "DesignRevision" => json!(samples::revision()),
         "LogLine" => json!(samples::log()[0]),
@@ -778,6 +797,7 @@ fn sample_of(answer: &str) -> Value {
         "Plugin" => json!(samples::plugin()),
         "Feedback" => json!(samples::feedback()),
         "Trial" => json!(samples::trial(orchard_host::types::CheckState::Pass)),
+        "Preview" => json!(samples::preview(orchard_host::types::PreviewState::Open)),
         other => panic!("no sample of {other}"),
     };
     if answer.ends_with("[]") {
@@ -1290,9 +1310,13 @@ impl Serve {
         )
     }
 
-    async fn refused(mut self) -> String {
+    async fn refused(self) -> String {
+        self.refused_with(1).await
+    }
+
+    async fn refused_with(mut self, code: i32) -> String {
         let status = timeout(Duration::from_secs(20), self.child.wait()).await;
-        assert_eq!(status.expect("it runs").unwrap().code(), Some(1));
+        assert_eq!(status.expect("it runs").unwrap().code(), Some(code));
         let mut errors = String::new();
         let mut stderr = self.child.stderr.take().unwrap();
         stderr.read_to_string(&mut errors).await.unwrap();
@@ -1498,6 +1522,17 @@ async fn another_terminal_gets_a_link_to_the_orchard_that_runs() {
     let port = taken.local_addr().unwrap().port().to_string();
     Serve::start(&data, &["--port", &port]).refused().await;
     assert!(!data.join("private/serving").exists());
+}
+
+/// These belong to pages that an agent wrote, and such a page can stay in the browser for its port.
+#[tokio::test]
+async fn orchard_never_starts_where_a_result_is_tried() {
+    let dir = lasting_folder("");
+    let data = dir.path().join("orchard");
+    for port in ["21800", "21899"] {
+        let why = Serve::start(&data, &["--port", port]).refused_with(2).await;
+        assert!(why.contains("not a port Orchard can use"), "{why}");
+    }
 }
 
 /// A link for another terminal is not worth an Orchard that ends after its work began.

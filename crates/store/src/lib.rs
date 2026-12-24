@@ -60,7 +60,9 @@ pub use talk::{Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView};
 pub use tasks::{Approve, NewPhase, NewTask, Published};
 pub use waits::{Impossible, NewWait, Plan, Planned};
 pub use words::{AcceptedCommit, Report, Says, Taken};
-pub use workers::{Batch, Handed, Order, Progress, Reach, Replaced, Saving, Shown, Worker};
+pub use workers::{
+    Batch, Handed, Order, Progress, Reach, Replaced, Saving, Shown, StartTap, Worker,
+};
 
 use std::{path::Path, time::Duration};
 

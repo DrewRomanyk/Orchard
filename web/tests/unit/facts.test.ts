@@ -24,6 +24,8 @@ test("the first answer of a tool is no change, but everything the owner could re
   const changed = (was: Account[], now: Account[]) => accountsChanged(was.map(terms), now.map(terms));
   assert.equal(changed([asked], [ready]), undefined);
   assert.equal(changed([asked], [missing]), undefined);
+  const risk = { says: "It may go on.", number: 0 };
+  assert.equal(changed([{ ...asked, risk }], [{ ...ready, risk, signedIn: "m1" }]), undefined);
   const says = "what Codex costs or may do";
   assert.equal(changed([asked], [{ ...ready, pays: "Your own card." }]), says);
   assert.equal(changed([ready], [missing]), says);
@@ -32,6 +34,8 @@ test("the first answer of a tool is no change, but everything the owner could re
   assert.equal(changed([ready], [asked]), says);
   assert.equal(changed([asked], []), says);
   assert.equal(changed([asked, { ...ready, id: "b", name: "Other" }], [ready, { ...missing, id: "b", name: "Other" }]), "what Other costs or may do");
+  assert.equal(changed([{ ...ready, signedIn: "m1" }], [{ ...ready, signedIn: "m2" }]), "who is signed in to Codex");
+  assert.equal(changed([asked], [{ ...ready, signedIn: "m1" }]), undefined);
   // What an account that is not chosen costs is read when it is chosen.
   const chosen = (id: string) => accountsChanged([ready, { ...ready, id: "b", name: "Other" }].map(terms), [ready, { ...missing, id: "b", name: "Other" }].map(terms), id);
   assert.deepEqual([chosen("a"), chosen("b"), chosen("")], [undefined, "what Other costs or may do", undefined]);

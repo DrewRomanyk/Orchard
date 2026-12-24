@@ -323,6 +323,68 @@ pub fn starts<'a, Id: PartialEq>(
     format!("{step} starts by itself with {account}{once}.{then}")
 }
 
+/// What the next worker of a step starts from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartsFrom<'a> {
+    /// The newest commit of the base branch, by its name.
+    Branch(&'a str),
+    /// The accepted work of the phase before it, by its name.
+    Phase(&'a str),
+    /// The last save of its own.
+    Save,
+    /// Where the base branch was when its first worker began, because nothing was saved since.
+    Beginning,
+}
+
+/// Which merges that a step waited for are not where it starts, by the titles of their tasks. A
+/// merge brings its code only to the base branch.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Without<'a> {
+    /// The base branch has the merge, and the start does not.
+    pub missing: Vec<&'a str>,
+    /// Nobody can tell. That is so if somebody said that it is merged and no branch shows it, as
+    /// after a squash, or if the history is cut off.
+    pub unknown: Vec<&'a str>,
+    /// Nobody can tell about these either, but the owner started an earlier step that this one
+    /// builds on with that on screen. So nobody asks them again.
+    pub answered: Vec<&'a str>,
+}
+
+impl Without<'_> {
+    /// `None` if the start has them all.
+    pub fn says(&self, step: &str, from: StartsFrom<'_>) -> Option<String> {
+        let starts = match from {
+            StartsFrom::Branch(name) => format!("{step} starts from {name}"),
+            StartsFrom::Phase(name) => format!("{step} starts from the work of {name}"),
+            StartsFrom::Save => format!("{step} goes on from its last save"),
+            StartsFrom::Beginning => format!("{step} goes on from where it began"),
+        };
+        let mut parts = Vec::new();
+        if !self.missing.is_empty() {
+            let (names, are, merged) = in_words(Point::Merged, &self.missing);
+            let them = if self.missing.len() > 1 { "them" } else { "it" };
+            parts.push(format!(
+                "{names} {are} {merged}, but {starts}, which does not have {them} yet."
+            ));
+        }
+        let unknown = [&*self.unknown, &self.answered].concat();
+        if !unknown.is_empty() {
+            let (names, are, _) = in_words(Point::Merged, &unknown);
+            parts.push(match parts.is_empty() {
+                true => format!("{starts}, and Orchard cannot see whether {names} {are} in it."),
+                false => format!("Orchard cannot see whether {names} {are} in it."),
+            });
+        }
+        (!parts.is_empty()).then(|| parts.join(" "))
+    }
+
+    /// Whether the owner has to decide about the first worker. Waiting for a merge means that its
+    /// code is needed, wherever the step starts.
+    pub fn needs_owner(&self) -> bool {
+        !self.missing.is_empty() || !self.unknown.is_empty()
+    }
+}
+
 /// Such as “A” and “B” are merged. Of two points of one task it names the later one.
 fn clause<'a, Id: PartialEq>(
     holding: &[(&Wait<Id>, Reading)],
@@ -553,8 +615,48 @@ mod tests {
         }
     }
 
-    /// Lists change one after the other, as in real use. A change is refused exactly if somebody
-    /// could then never finish.
+    #[test]
+    fn a_start_without_a_merge_says_so_and_what_nobody_can_tell() {
+        let all = Without::default();
+        assert_eq!(all.says("Verify", StartsFrom::Save), None);
+        assert!(!all.needs_owner());
+        let one = Without {
+            missing: vec!["Alarms"],
+            ..Without::default()
+        };
+        assert_eq!(
+            one.says("Verify", StartsFrom::Phase("Implement")).unwrap(),
+            "“Alarms” is merged, but Verify starts from the work of Implement, which does not \
+             have it yet."
+        );
+        assert!(one.needs_owner());
+        let both = Without {
+            missing: vec!["Alarms", "Bells"],
+            unknown: vec!["Chimes"],
+            ..Without::default()
+        };
+        assert_eq!(
+            both.says("Verify", StartsFrom::Save).unwrap(),
+            "“Alarms” and “Bells” are merged, but Verify goes on from its last save, which does \
+             not have them yet. Orchard cannot see whether “Chimes” is in it."
+        );
+        let unknown = Without {
+            unknown: vec!["Alarms", "Bells"],
+            ..Without::default()
+        };
+        let says = "Implement starts from main, and Orchard cannot see whether “Alarms” and \
+                    “Bells” are in it.";
+        let main = StartsFrom::Branch("main");
+        assert_eq!(unknown.says("Implement", main).unwrap(), says);
+        assert!(unknown.needs_owner(), "also at the base branch");
+        let answered = Without {
+            answered: vec!["Alarms", "Bells"],
+            ..Without::default()
+        };
+        assert_eq!(answered.says("Implement", main).unwrap(), says);
+        assert!(!answered.needs_owner(), "one answer is enough");
+    }
+
     #[test]
     fn a_step_waits_in_vain_only_for_what_a_dropped_task_will_not_bring() {
         let merged = |fresh| point::Word {
@@ -591,6 +693,8 @@ mod tests {
         }
     }
 
+    /// Lists change one after the other, as in real use. A change is refused exactly if somebody
+    /// could then never finish.
     #[test]
     fn a_list_is_refused_as_a_circle_exactly_if_somebody_would_wait_for_ever() {
         const TASKS: usize = 5;

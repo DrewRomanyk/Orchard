@@ -190,6 +190,9 @@
     "leads": [
       "project-1"
     ],
-    "plugins": 1
+    "plugins": 1,
+    "proposals": [
+      "project-1"
+    ]
   }
 ]

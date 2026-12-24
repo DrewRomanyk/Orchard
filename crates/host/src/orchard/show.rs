@@ -15,7 +15,7 @@ use orchard_core::{
 use orchard_packs as packs;
 use orchard_store as store;
 
-use super::{Reply, brief, checks::Now, upstream::Asked};
+use super::{Reply, brief, checks::Now, merges::StartsWithout, upstream::Asked};
 use crate::types::*;
 
 /// What a view needs beside the store's answer.
@@ -37,6 +37,8 @@ pub struct Around {
     pub last_signs: BTreeMap<(String, i64), i64>,
     /// Why a phase that should start by itself does not, by phase, with its task.
     pub stuck: BTreeMap<String, (String, String)>,
+    /// What a phase would start without, by phase.
+    pub without: BTreeMap<String, StartsWithout>,
     /// Why nobody knows how a pull request stands now, by the ID of the record.
     pub unasked: BTreeMap<String, String>,
 }
@@ -364,6 +366,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             publication: rest.publication,
             result_id: rest.result.clone(),
             phase_ids: rest.phases.clone(),
+            last: rest.last.clone(),
         }),
     }
 }
@@ -530,6 +533,7 @@ fn phase(
             }),
             _ => None,
         },
+        starts_without: around.without.get(&line.id).map(StartsWithout::shown),
         branch: (!full.read_only && !full.runs.is_empty())
             .then(|| holder(&view.summary, position, around)),
         base_moved: first
@@ -887,7 +891,7 @@ pub fn log_line(line: store::LogLine) -> LogLine {
     }
 }
 
-fn check_command(check: &store::ProjectCheck) -> CheckCommand {
+pub fn check_command(check: &store::ProjectCheck) -> CheckCommand {
     CheckCommand {
         name: check.name.clone(),
         command: check.command.clone(),
@@ -905,6 +909,23 @@ pub fn stored_check(check: CheckCommand) -> store::ProjectCheck {
 
 pub fn stored_checks(checks: Vec<CheckCommand>) -> Vec<store::ProjectCheck> {
     checks.into_iter().map(stored_check).collect()
+}
+
+/// The same whether it comes from the form or from the screen before it.
+pub fn stored_how_to_try(how: HowToTry) -> store::HowToTry {
+    store::HowToTry {
+        command: how.command,
+        opens: how.opens.trim().into(),
+        note: how.note.unwrap_or_default().trim().into(),
+    }
+}
+
+fn how_to_try(how: &store::HowToTry) -> HowToTry {
+    HowToTry {
+        command: how.command.clone(),
+        opens: how.opens.clone(),
+        note: Some(how.note.clone()).filter(|note| !note.is_empty()),
+    }
 }
 
 fn upstream(of: &store::UpstreamView, asked: &Asked) -> Upstream {
@@ -936,6 +957,7 @@ pub fn project(project: &store::ProjectView, needs_review: bool, asked: &Asked) 
         base: project.base.clone(),
         upstream: project.upstream.as_ref().map(|of| upstream(of, asked)),
         checks: checks(&project.checks),
+        how_to_try: project.how_to_try.as_ref().map(how_to_try),
         open_tasks: project.open_tasks,
         older_checks: Some(older).filter(|older| !older.is_empty()),
         lead: project.lead.as_ref().map(|lead| Lead {
@@ -979,6 +1001,16 @@ pub fn plan(kind: Plan) -> AccountKind {
         Plan::Codex => AccountKind::Codex,
         Plan::Antigravity => AccountKind::Antigravity,
         Plan::Claude => AccountKind::Claude,
+    }
+}
+
+/// The same the other way round.
+pub fn kind(shown: AccountKind) -> Plan {
+    match shown {
+        AccountKind::StandIn => Plan::StandIn,
+        AccountKind::Codex => Plan::Codex,
+        AccountKind::Antigravity => Plan::Antigravity,
+        AccountKind::Claude => Plan::Claude,
     }
 }
 

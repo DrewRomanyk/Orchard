@@ -68,6 +68,8 @@ desk! {
         lead_log(project: &str, part: LogPart) -> Vec<LogLine>;
         lead_notes(project: &str) -> Changes;
         lead_talk(project: &str, part: LogPart) -> Vec<LeadMessage>;
+        /// The newest list of new tasks, or nothing.
+        proposals(project: &str) -> Vec<Proposal>;
         feedback(project: &str) -> Vec<Feedback>;
         accounts() -> Vec<Account>;
         packs() -> Vec<Pack>;
@@ -77,18 +79,26 @@ desk! {
         plugins() -> Plugins;
         /// Commands the owner tried since Orchard started, newest first.
         trials(project: &str) -> Vec<Trial>;
+        /// The result that the owner tries now, or the last one. One at most.
+        previews() -> Vec<Preview>;
 
         add_project(owner: &str, new: NewProject) -> Project;
         change_project(owner: &str, project: &str, change: ChangeProject) -> Project;
         set_upstream(owner: &str, project: &str, set: SetUpstream) -> Project;
+        set_how_to_try(owner: &str, project: &str, set: SetHowToTry) -> Project;
         /// The project's present checks count for this task from now on.
         renew_checks(owner: &str, task: &str, renew: RenewChecks) -> Task;
         /// Runs a command as a check would, and answers before it ends.
         try_check(owner: &str, project: &str, body: TryCheck) -> Vec<Trial>;
         stop_trial(owner: &str, project: &str, stop: StopTrial) -> Vec<Trial>;
+        /// Starts the project's program from a result, and answers before its page is there.
+        start_preview(owner: &str, phase: &str, start: StartPreview) -> Vec<Preview>;
+        stop_preview(owner: &str, stop: StopPreview) -> Vec<Preview>;
         set_lead(owner: &str, project: &str, set: SetLead) -> Project;
         stop_lead(owner: &str, project: &str, stop: Stop) -> Project;
         write_to_lead(owner: &str, project: &str, write: WriteToLead) -> Vec<LeadMessage>;
+        accept_proposal(owner: &str, project: &str, accept: AcceptProposal) -> Vec<Proposal>;
+        decline_proposal(owner: &str, project: &str, decline: DeclineProposal) -> Vec<Proposal>;
         add_task(owner: &str, project: &str, new: NewTask) -> Task;
         edit_design(owner: &str, task: &str, new: NewRevision) -> Task;
         approve(owner: &str, task: &str, approval: Approval) -> Task;
@@ -185,6 +195,7 @@ desk! {
         finish_phase(worker: &Worker, call: &str, finish: FinishPhase) -> Proposed;
 
         read_plan(worker: &Worker) -> ProjectPlan;
+        propose_tasks(worker: &Worker, call: &str, list: ProposeTasks) -> ListProposed;
         answer_question(worker: &Worker, call: &str, answer: AnswerQuestion) -> Settled;
         pass_up(worker: &Worker, call: &str, pass: PassUp) -> Settled;
         reply_to_owner(worker: &Worker, call: &str, reply: ReplyToOwner) -> Replied;
@@ -361,7 +372,12 @@ told! {
         initiatives: Vec<PlannedInitiative>,
         workflows: Vec<OfferedWorkflow>,
         accounts: Vec<OfferedAccount>,
+        /// The newest list of new tasks that a Lead proposed.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        last_list: Option<SentList>,
     }
+
+    struct SentList { proposal: i64, state: ProposalState, why: String, titles: Vec<String>, }
 
     struct PlannedTask {
         id: Id,
@@ -396,6 +412,8 @@ told! {
         id: Id,
         name: String,
         description: String,
+        /// Markdown that a new design starts from.
+        design_template: String,
         phases: Vec<OfferedPhase>,
     }
 
@@ -432,6 +450,9 @@ told! {
     }
     #[derive(Deserialize)]
     struct Settled { request_id: Id, state: HelpState, with: With, }
+    /// The number of the list.
+    #[derive(Deserialize)]
+    struct ListProposed { proposal: i64, }
     /// The number of the message.
     #[derive(Deserialize)]
     struct Replied { message: i64, }
@@ -514,6 +535,35 @@ taken! {
     }
 
     struct ReplyToOwner { answers: i64, text: String, }
+
+    /// See `contracts/proposal`.
+    struct ProposeTasks { why: String, tasks: Vec<ProposedTask>, }
+
+    struct ProposedTask {
+        key: String,
+        title: String,
+        outcome: String,
+        workflow: String,
+        initiative: Option<Id>,
+        flag: Option<String>,
+        waits: Vec<ProposedWait>,
+        design: ProposedDesign,
+        starts: Option<ProposedStarts>,
+    }
+
+    /// It has either `on` or `on_new`.
+    struct ProposedWait {
+        on: Option<Id>,
+        on_new: Option<String>,
+        step: Option<StepKind>,
+        phase: Option<String>,
+        until: Option<Point>,
+        why: String,
+    }
+
+    struct ProposedDesign { text: String, accept: bool, }
+
+    struct ProposedStarts { account: Id, phases: Vec<String>, }
 
     /// Replaces the whole wording. The kind, the scope and the approval cannot be changed.
     struct Reworded {
