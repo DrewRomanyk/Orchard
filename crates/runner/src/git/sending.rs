@@ -274,7 +274,9 @@ impl Project {
             });
         let _ = fs::remove_dir_all(&objects);
         let both = made?;
-        if !matches!(both.status.code(), Some(0 | 1)) {
+        // With conflicts it ends with 1 and names the tree. Git 2.43 also ends with 1 if a commit is
+        // missing, and then it names nothing.
+        if !matches!(both.status.code(), Some(0 | 1)) || both.stdout.is_empty() {
             return failed(format!("git: {}", said(&both.stderr, 300)));
         }
         let mut parts = both.stdout.split(|b| *b == 0).filter(|one| !one.is_empty());
