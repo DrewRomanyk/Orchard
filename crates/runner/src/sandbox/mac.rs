@@ -6,7 +6,10 @@ use std::{
 };
 
 use super::{CheckRoom, Network, Sandbox, text};
-use crate::error::{Result, refused};
+use crate::{
+    error::{Result, refused},
+    run::GuardCommand,
+};
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
@@ -40,16 +43,19 @@ pub(super) fn facts(_room: &CheckRoom) -> Result<Vec<String>> {
     Ok(Vec::new())
 }
 
-pub(super) fn try_agent(_sandbox: &Sandbox) -> Result<()> {
-    refused("that needs Linux with bubblewrap.")
+pub(super) fn try_agent(_: &Sandbox, _: &GuardCommand) -> Result<()> {
+    refused(NEEDS_LINUX)
 }
 
+const NEEDS_LINUX: &str = "that needs Linux with bubblewrap.";
+
 pub(super) fn agent_command(
-    _shown: &[(&'static str, &Path)],
-    sandbox: &Sandbox,
-    _folder: &Path,
+    _: &[(&'static str, &Path)],
+    _: &Path,
+    _: &Sandbox,
+    _: &Path,
 ) -> Result<(PathBuf, Vec<PathBuf>, Ids)> {
-    try_agent(sandbox).map(|()| unreachable!("it was refused"))
+    refused(NEEDS_LINUX)
 }
 
 /// Each path with the disk and the number on it.

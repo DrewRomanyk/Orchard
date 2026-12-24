@@ -3,23 +3,26 @@
 #![cfg(target_os = "linux")]
 
 mod common;
+#[path = "agent_room/way_out.rs"]
+mod way_out;
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     env, fs,
+    io::{Read, Write},
     net::TcpListener,
-    os::fd::AsRawFd,
+    os::{fd::AsRawFd, unix::net::UnixListener},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::mpsc::Receiver,
+    sync::{Arc, mpsc::Receiver},
     thread,
     time::{Duration, Instant},
 };
 
 use common::{alone::is_alone, own_program::own};
 use orchard_runner::{
-    AgentRoom, Ended, Ending, Event, GuardCommand, Name, Needs, Run, RunFolder, contract::RoomPlan,
-    end_room,
+    AgentRoom, Ended, Ending, Event, GuardCommand, Name, Needs, Reach, Run, RunFolder, Tools,
+    contract::RoomPlan, end_room,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -48,6 +51,9 @@ struct Stage {
     helper: GuardCommand,
     /// A folder of the run that is another one.
     instead: Option<(&'static str, PathBuf)>,
+    /// What the plan names and the owner confirmed.
+    servers: BTreeMap<String, Reach>,
+    tools: Tools,
 }
 
 impl Stage {
@@ -71,6 +77,12 @@ impl Stage {
             _dir: None,
             helper: helper(),
             instead: None,
+            servers: BTreeMap::new(),
+            // Nobody has this one here.
+            tools: Tools {
+                port: 4567,
+                take: Arc::new(drop),
+            },
         }
     }
 
@@ -85,7 +97,7 @@ impl Stage {
     fn plan(&self) -> Value {
         json!({
             "program": fs::canonicalize("/usr/bin/python3").unwrap(), "args": ["-I", self.path("tool/program.py")],
-            "readable": [self.path("tool")], "servers": [],
+            "readable": [self.path("tool")], "servers": self.servers.keys().collect::<Vec<_>>(),
         })
     }
 
@@ -106,7 +118,7 @@ impl Stage {
             Some((which, path)) if *which == name => path.clone(),
             _ => self.path(name),
         };
-        let room = AgentRoom::try_out(&private)?;
+        let room = AgentRoom::try_out(&private, &helper())?;
         fs::write(self.path("begins"), "").unwrap();
         room.start(
             &Needs {
@@ -118,6 +130,8 @@ impl Stage {
                 scratch: &own("scratch"),
                 home: &own("private/notes/home"),
                 readable: &[token],
+                reach: &self.servers,
+                tools: self.tools.clone(),
             },
             &guard(),
             &self.helper,
@@ -147,7 +161,7 @@ fn ended(events: &Receiver<Event>) -> (Vec<String>, Ended) {
     }
 }
 
-fn until(what: &str, done: impl Fn() -> bool) {
+fn until(what: &str, mut done: impl FnMut() -> bool) {
     let end = Instant::now() + 15 * SECOND;
     while !done() {
         assert!(Instant::now() < end, "waited too long: {what}");
@@ -208,8 +222,8 @@ print(json.dumps({{
     "processes": len([name for name in os.listdir("/proc") if name.isdigit()]),
     "copy of its memory": resource.getrlimit(resource.RLIMIT_CORE)[1] > 1,
     "terminals": sorted(os.listdir("/dev/pts")), "temporary": [name for name in os.listdir("/tmp") if not any(path.startswith("/tmp/" + name + "/") for path in (root + "/", {helper:?}))],
-    "network": [tried(lambda: socket.create_connection(to, 3)) for to in
-        (("127.0.0.1", {port}), ("1.1.1.1", 443))],
+    "network": [tried(lambda: socket.create_connection(("127.0.0.1", {port}), 3))]
+        + [line.split(":")[0].strip() for line in list(open("/proc/net/dev"))[2:]],
 }}), flush=True)
 "#,
         root = stage.root,
@@ -246,10 +260,25 @@ print(json.dumps({{
     assert_eq!(said["copy of its memory"], json!(false));
     assert_eq!(said["terminals"], json!(["0", "ptmx"]));
     assert_eq!(said["temporary"], json!(["new"]));
-    assert_eq!(said["network"], json!([false, false]));
+    assert_eq!(said["network"], json!([false, "lo"]));
     let names: Vec<String> = serde_json::from_value(said["variables"].clone()).unwrap();
     let known = [
-        "HOME", "LANG", "LC_CTYPE", "LOGNAME", "PATH", "PWD", "TMPDIR", "USER",
+        "ALL_PROXY",
+        "HOME",
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "LANG",
+        "LC_CTYPE",
+        "LOGNAME",
+        "NO_PROXY",
+        "PATH",
+        "PWD",
+        "TMPDIR",
+        "USER",
+        "all_proxy",
+        "http_proxy",
+        "https_proxy",
+        "no_proxy",
     ];
     assert!(
         names.iter().all(|name| known.contains(&&**name)),
@@ -447,15 +476,22 @@ fn a_room_ends_when_nobody_holds_it() {
     let (end, held) = std::io::pipe().unwrap();
     let end = rustix::io::fcntl_dupfd_cloexec(&end, 10).unwrap();
     rustix::io::fcntl_setfd(&end, rustix::io::FdFlags::empty()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let door = dir.path().join("out");
+    let host = UnixListener::bind(&door).unwrap();
+    let inside = json!({"made_of": [], "door": door, "ports": []}).to_string();
     let start = || {
         Command::new(helper().program)
-            .args(["[]", "/usr/bin/sleep", "60"])
+            .args([&inside, "/usr/bin/sleep", "60"])
             .env("ORCHARD_LEASH_END", end.as_raw_fd().to_string())
             .stderr(Stdio::null())
             .spawn()
             .unwrap()
     };
     let mut room = start();
+    let (mut to, _) = host.accept().unwrap();
+    to.read_exact(&mut [0]).unwrap();
+    to.write_all(b"k").unwrap();
     thread::sleep(Duration::from_millis(200));
     assert!(room.try_wait().unwrap().is_none(), "it is still held");
     drop(held);
@@ -666,7 +702,8 @@ fn a_room_is_told_what_it_has_to_be_made_of() {
     fs::set_permissions(&tells, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     stage.helper.program.clone_from(&tells);
     let (_run, events) = stage.start(&stage.plan()).unwrap();
-    let told: Vec<(PathBuf, (u64, u64))> = serde_json::from_str(&ended(&events).0[0]).unwrap();
+    let told: Value = serde_json::from_str(&ended(&events).0[0]).unwrap();
+    let told: Vec<(PathBuf, (u64, u64))> = serde_json::from_value(told["made_of"].clone()).unwrap();
     for path in ["tool", "tells", "work", "scratch", "private/notes/home"] {
         let path = stage.path(path);
         let facts = fs::metadata(&path).unwrap();
@@ -687,13 +724,10 @@ fn nothing_starts_that_is_not_what_was_confirmed() {
         let why = stage.start(plan).err().unwrap().to_string();
         assert!(why.contains("The owner confirmed another room"), "{why}");
     }
-    // Not even if the owner agreed, until a room can reach one.
+    // Not even if the owner agreed to the name, but not to where it is.
     let plan: RoomPlan = serde_json::from_value(other).unwrap();
     let why = stage.start_as(&plan, &plan).err().unwrap().to_string();
-    assert!(
-        why.contains("cannot let a room reach a server yet"),
-        "{why}"
-    );
+    assert!(why.contains("did not confirm where elsewhere"), "{why}");
     // The same name leads elsewhere by now.
     fs::rename(stage.path("tool"), stage.path("moved")).unwrap();
     std::os::unix::fs::symlink("moved", stage.path("tool")).unwrap();
@@ -787,7 +821,7 @@ fn a_second_mount_is_no_other_folder() {
 #[test]
 fn a_room_of_something_else_starts_nothing() {
     let stage = Stage::new();
-    let made_of = json!([[stage.path("tool"), [1, 2]]]);
+    let made_of = json!({"made_of": [[stage.path("tool"), [1, 2]]], "door": "/", "ports": []});
     let output = Command::new(helper().program)
         .args([&made_of.to_string(), "/bin/echo", "it started"])
         .output()
