@@ -1130,6 +1130,7 @@ fn better(orchard: &Orchard, task: &str, note: &str) {
 
 /// The data as version 16 had it, when a task could have only one pull request.
 const ONE_FOR_EACH_TASK: &str = "ALTER TABLE sendings DROP COLUMN onto; DROP INDEX sent_once;
+    ALTER TABLE sendings DROP COLUMN joined;
     ALTER TABLE sendings DROP COLUMN later;
     CREATE UNIQUE INDEX sent_once ON sendings (space, task) WHERE state <> 'set_aside';
     PRAGMA user_version = 16; UPDATE clock SET last=last";
@@ -1557,6 +1558,517 @@ fn a_later_result_can_take_everything_back() {
     assert_eq!(ended(&orchard, &task, 1)["state"], "opened");
     let tree = |of: &str| git(&there, &["rev-parse", &format!("{of}^{{tree}}")]);
     assert_eq!(tree(text(&first["branch"])), tree("main"));
+}
+
+/// Without the space that only makes an answer readable.
+fn in_one_line(log: &str) -> String {
+    log.split_whitespace().collect()
+}
+
+/// What the worker of `Implement` does from now on, before it hands in a result.
+fn works(place: &Place, does: &str) {
+    let steps =
+        format!("call get_brief {{}}\ncall take_messages {{}}\n{does}\n{HANDS_IN}\nfinish\n");
+    place.script("implement", &steps);
+}
+
+const HANDS_IN: &str =
+    "call finish_phase {\"summary\": \"Done\", \"gaps\": [], \"handled\": \"$ids\"}";
+
+/// A task whose base branch others change too, in a clone of their own.
+struct Shared<'a> {
+    orchard: &'a Orchard,
+    task: String,
+    path: String,
+    mine: PathBuf,
+    github: PathBuf,
+}
+
+impl<'a> Shared<'a> {
+    fn new(orchard: &'a Orchard, place: &Place, there: &Path, github: &Path, task: &str) -> Self {
+        let mine = place.path("mine");
+        let (from, to) = (there.to_str().unwrap(), mine.to_str().unwrap());
+        place.git(&["clone", "--quiet", from, to]);
+        Self {
+            orchard,
+            task: task.to_owned(),
+            path: format!("/api/tasks/{task}/pull-request"),
+            mine,
+            github: github.to_owned(),
+        }
+    }
+
+    /// The phase where the work begins.
+    fn begins(&self) -> Value {
+        phase(&self.orchard.task(&self.task), "Implement").clone()
+    }
+
+    fn pushes(&self) -> String {
+        git(&self.mine, &["push", "--quiet", "origin", "main"]);
+        git(&self.mine, &["rev-parse", "HEAD"]).trim().to_owned()
+    }
+
+    fn somebody_does(&self, does: impl Fn(&Path)) -> String {
+        does(&self.mine);
+        git(&self.mine, &["add", "-A"]);
+        git(&self.mine, &["commit", "--quiet", "-m", "Theirs"]);
+        self.pushes()
+    }
+
+    fn somebody_writes(&self, name: &str, text: &str) -> String {
+        self.somebody_does(|mine| std::fs::write(mine.join(name), text).unwrap())
+    }
+
+    fn somebody_removes(&self, name: &str) -> String {
+        self.somebody_does(|mine| std::fs::remove_file(mine.join(name)).unwrap())
+    }
+
+    /// Somebody merges what was sent. The next pull request gets the number `next`.
+    fn somebody_merges(&self, sent: &Value, next: &str) -> String {
+        git(&self.mine, &["fetch", "--quiet"]);
+        let branch = format!("origin/{}", text(&sent["branch"]));
+        git(
+            &self.mine,
+            &["merge", "--quiet", "--no-ff", "-m", "It", &branch],
+        );
+        let commit = self.pushes();
+        let all = self.github.join("all");
+        let merged = std::fs::read_to_string(&all).unwrap();
+        let merged = merged.replace("open", "closed").replace(
+            "\"merged_at\":null",
+            "\"merged_at\":\"2026-01-01T00:00:00Z\"",
+        );
+        std::fs::write(&all, &merged).unwrap();
+        let number = sent["number"].to_string();
+        std::fs::write(self.github.join(number), merged).unwrap();
+        std::fs::write(self.github.join("number"), next).unwrap();
+        commit
+    }
+
+    fn send(&self) -> (Value, Value) {
+        let would = self.orchard.get(&self.path);
+        self.orchard.tap(&self.path, &send_all(&would));
+        (would, ended(self.orchard, &self.task, 1))
+    }
+
+    fn reopen(&self, note: &str) {
+        let now = self.orchard.task(&self.task);
+        let phases = now["phaseDetails"].as_array().unwrap();
+        let undoes = phases[1..].iter().map(|one| one["result"]["id"].clone());
+        let saves = phases[1..].iter().filter(|one| !one["save"].is_null());
+        let saves =
+            saves.map(|one| json!({ "phaseId": one["id"], "number": one["save"]["number"] }));
+        let body = json!({
+            "resultId": phases[0]["result"]["id"], "publication": 1, "closes": [], "note": note,
+            "undoes": undoes.collect::<Vec<_>>(), "saves": saves.collect::<Vec<_>>(),
+        });
+        let id = text(&phases[0]["id"]);
+        self.orchard.tap(&format!("/api/phases/{id}/reopen"), &body);
+    }
+
+    /// Where the page asks what a tap would bring into the newest save.
+    fn would_bring(&self, name: &str, commit: &str) -> String {
+        let phase = phase(&self.orchard.task(&self.task), name).clone();
+        let save = phase["save"]["number"].as_i64().unwrap_or(0);
+        let id = text(&phase["id"]);
+        format!("/api/phases/{id}/newer-base?of={commit}&save={save}")
+    }
+
+    fn bring(&self, commit: &str) -> (String, Value) {
+        let (path, mut body) = resume(&self.orchard.task(&self.task), "Implement");
+        body["newerBase"] = commit.into();
+        (path, body)
+    }
+
+    /// A tap reads the branch again, if that was not done just now. Nobody waits a minute for it here.
+    fn is_offered(&self, commit: &str) {
+        until("the newer base is offered", || {
+            let (to, body) = self.bring(&"1".repeat(40));
+            let (code, why) = self.orchard.refused(&to, &body);
+            assert_eq!(code, 409, "{why}");
+            assert!(why.contains("another newest commit"), "{why}");
+            self.begins()["newerBase"] == *commit
+        });
+    }
+
+    fn until_result(&self) {
+        self.orchard.until_status(&self.task, "Implement", "result");
+    }
+
+    /// The owner reopens the work and brings the newest base branch in. What the worker reads and
+    /// Orchard says of it is in the answer, without any spaces.
+    fn goes_on_with(&self, commit: &str) -> String {
+        self.reopen("Go on.");
+        self.is_offered(commit);
+        let would = self.orchard.get(&self.would_bring("Implement", commit));
+        let (to, body) = self.bring(commit);
+        self.orchard.tap(&to, &body);
+        self.until_result();
+        would.to_string() + &in_one_line(&self.orchard.log_text(&self.begins()))
+    }
+
+    /// The owner accepts all of it.
+    fn rest(&self) {
+        self.orchard.accept(&self.task, "Implement", true);
+        for name in ["Verify", "Review"] {
+            self.orchard.resume(&self.task, name);
+            self.orchard.until_status(&self.task, name, "result");
+            self.orchard.accept(&self.task, name, true);
+        }
+    }
+
+    fn goes_on(&self) {
+        self.reopen("Go on.");
+        self.orchard.resume(&self.task, "Implement");
+        self.until_result();
+        self.rest();
+    }
+}
+
+/// The base branch goes on while a task is open. The owner brings it in with Continue. The next
+/// worker gets both sides of what does not fit, and cannot hand in a result before that is solved.
+/// The open pull request then gets one commit that says to GitHub what came in.
+#[test]
+fn the_newest_base_branch_comes_into_open_work_when_the_owner_wants_it() {
+    let place = Place::new();
+    let (there, github) = made_up_github(&place);
+    follows_its_branch(&there, &github);
+    let script = |does: &str| works(&place, does);
+    script("write notes.txt Mine");
+    let orchard = Orchard::start(&place);
+    let (_, task) = finished_task(&orchard, &place);
+    let task = Shared::new(&orchard, &place, &there, &github, &task);
+    let (path, mine) = (&task.path, &task.mine);
+    let (_, first) = task.send();
+    let before = task.begins();
+    assert_eq!(before.get("newerBase"), None, "it is accepted");
+
+    task.somebody_writes("other.txt", "Theirs\n");
+    let theirs = task.somebody_writes("notes.txt", "Theirs\n");
+
+    task.reopen("Quieter.");
+    task.is_offered(&theirs);
+
+    let name = "main at github.com/tide/timer";
+    let said = json!({ "branch": name, "commits": 2, "conflicts": ["notes.txt"], "takenBack": [] });
+    let would = task.would_bring("Implement", &theirs);
+    assert_eq!(orchard.get(&would), said);
+    let refuses = |path: &str| orchard.try_get(path).unwrap().0;
+    assert_eq!(refuses(&format!("{would}1")), 409, "there is no such save");
+    assert_eq!(refuses(&task.would_bring("Verify", &theirs)), 422);
+
+    // Handing it in at once is refused. The run goes on, and solves it.
+    script(&format!("{HANDS_IN}\nwrite notes.txt Mine and theirs"));
+    let (to, mut body) = task.bring(&theirs);
+    body["requestId"] = "bring-it-in-1".into();
+    let again = orchard.tap(&to, &body);
+    assert_eq!(orchard.tap(&to, &body)["id"], again["id"], "the same tap");
+    task.until_result();
+    let now = task.begins();
+    let log = orchard.log_text(&now);
+    let says = format!("Brought in the newest {name}. This did not fit: notes.txt.");
+    assert!(log.contains(&says), "{log}");
+    assert!(
+        log.contains("Both sides of a conflict are still in notes.txt."),
+        "{log}"
+    );
+    assert!(
+        in_one_line(&log).contains("\"conflicts\":[\"notes.txt\"]"),
+        "{log}"
+    );
+    assert_eq!(now["baseCommit"], *theirs, "the work begins there now");
+    assert_eq!(now["save"]["number"], 3);
+    let changed = |commit: &Value| {
+        let id = text(&now["id"]);
+        let of = orchard.get(&format!("/api/phases/{id}/changes?of={}", text(commit)));
+        let files = of["files"].as_array().unwrap().iter();
+        let files: Vec<_> = files.map(|file| text(&file["path"]).to_owned()).collect();
+        (of["from"].clone(), files)
+    };
+    let own = vec!["notes.txt".to_owned()];
+    assert_eq!(
+        changed(&now["save"]["commit"]),
+        (json!(theirs), own.clone())
+    );
+    assert_eq!(
+        changed(&before["save"]["commit"]),
+        (before["baseCommit"].clone(), own),
+        "what was accepted before still shows what it showed"
+    );
+    task.rest();
+    let (would, second) = task.send();
+    let sends = &would["sends"];
+    assert_eq!(
+        (&sends["onto"], &sends["parent"], &sends["joined"]),
+        (&json!(7), &first["commit"], &json!(theirs))
+    );
+    assert_eq!(would["conflicts"], json!([]));
+    assert_eq!(would["changes"]["files"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        (&second["state"], &second["changed"]),
+        (&json!("opened"), &json!(false))
+    );
+    let at = |commit: &Value| git(&there, &["show", "-s", "--format=%P", text(commit)]);
+    let parents = format!("{} {theirs}", text(&first["commit"]));
+    assert_eq!(at(&second["commit"]).trim(), parents);
+
+    // They merge it as a squash, and somebody goes on. The next pull request starts from there.
+    git(mine, &["fetch", "--quiet"]);
+    let branch = format!("origin/{}", text(&first["branch"]));
+    git(mine, &["merge", "--quiet", "--squash", &branch]);
+    let newest = task.somebody_writes("third.txt", "Theirs\n");
+    let all = github.join("all");
+    let closed = std::fs::read_to_string(&all)
+        .unwrap()
+        .replace("open", "closed");
+    std::fs::write(&all, &closed).unwrap();
+    std::fs::write(github.join("7"), closed).unwrap();
+    std::fs::write(github.join("number"), "8").unwrap();
+    task.reopen("Louder.");
+    task.is_offered(&newest);
+    script("append notes.txt Louder");
+    let (to, body) = task.bring(&newest);
+    orchard.tap(&to, &body);
+    task.until_result();
+    let log = orchard.log_text(&task.begins());
+    assert!(in_one_line(&log).contains("\"conflicts\":[]"), "{log}");
+    task.rest();
+    let (would, third) = task.send();
+    assert_eq!(
+        (&would["sends"]["parent"], would["sends"].get("joined")),
+        (&json!(newest), None)
+    );
+    assert_eq!(would["changes"]["files"][0]["added"], 1, "only what is new");
+    assert_eq!(
+        (&third["state"], &third["number"]),
+        (&json!("opened"), &json!(8))
+    );
+
+    // Number 8 is merged after the newer base came into the work, so that one does not have it. The
+    // next commit goes on top of what was sent, and only what is new counts as this task's.
+    task.reopen("Softer.");
+    let newest = task.somebody_writes("fourth.txt", "Theirs\n");
+    task.is_offered(&newest);
+    script("append notes.txt Softer");
+    let (to, body) = task.bring(&newest);
+    orchard.tap(&to, &body);
+    task.until_result();
+    git(mine, &["fetch", "--quiet"]);
+    let branch = format!("origin/{}", text(&third["branch"]));
+    git(mine, &["merge", "--quiet", "--no-ff", "-m", "It", &branch]);
+    git(mine, &["push", "--quiet", "origin", "main"]);
+    let merged = std::fs::read_to_string(&all).unwrap();
+    let merged = merged.replace("open", "closed");
+    let merged = merged.replace(
+        "\"merged_at\":null",
+        "\"merged_at\":\"2026-01-01T00:00:00Z\"",
+    );
+    std::fs::write(&all, merged).unwrap();
+    task.rest();
+    let would = orchard.get(path);
+    let sends = &would["sends"];
+    assert_eq!(
+        (sends.get("onto"), &sends["parent"], &sends["joined"]),
+        (None, &third["commit"], &json!(newest))
+    );
+    assert_eq!(would["conflicts"], json!([]));
+    git(mine, &["revert", "--no-edit", "-m", "1", "HEAD"]);
+    git(mine, &["push", "--quiet", "origin", "main"]);
+    assert!(why_not(&orchard, path).contains("somebody took it back"));
+
+    // The owner brings that in too. Then it is known where the work goes on from, and the next
+    // commit has all that the task still wants.
+    let newest = git(mine, &["rev-parse", "HEAD"]).trim().to_owned();
+    task.reopen("All of it.");
+    task.is_offered(&newest);
+    script("write notes.txt All");
+    let (to, body) = task.bring(&newest);
+    orchard.tap(&to, &body);
+    task.until_result();
+    task.rest();
+    assert_eq!(orchard.get(path)["sends"]["parent"], *newest);
+}
+
+/// Somebody takes work back that was merged. Then the next commit would arrive without it, however
+/// often the base branch came in before. Whoever brings that in hears of it, though git sees no
+/// conflict.
+#[test]
+fn work_that_somebody_took_back_is_never_lost_without_a_word() {
+    let place = Place::new();
+    let (there, github) = made_up_github(&place);
+    follows_its_branch(&there, &github);
+    let all = ["one.txt", "two.txt", "three.txt"];
+    works(
+        &place,
+        &all.map(|name| format!("write {name} Mine")).join("\n"),
+    );
+    let orchard = Orchard::start(&place);
+    let (_, task) = finished_task(&orchard, &place);
+    let task = Shared::new(&orchard, &place, &there, &github, &task);
+    let (_, first) = task.send();
+
+    // Number 7 is merged and comes in with the base branch. Number 8 has only what is new.
+    let newest = task.somebody_merges(&first, "8");
+    works(&place, "write more.txt Mine");
+    let log = task.goes_on_with(&newest);
+    assert_eq!(log.matches("takenBack").count(), 1, "{log}");
+    assert!(log.contains("\"takenBack\":[]"), "{log}");
+    task.rest();
+    let (would, second) = task.send();
+    assert_eq!(would["changes"]["files"].as_array().unwrap().len(), 1);
+    assert_eq!(second["number"], 8, "{second}");
+    task.somebody_merges(&second, "9");
+
+    // Somebody takes a part of number 7 back. The newest one that is merged has nothing of that.
+    works(&place, "append more.txt Louder");
+    task.goes_on();
+    assert_eq!(orchard.get(&task.path)["sends"]["parent"], second["commit"]);
+    let newest = task.somebody_removes("one.txt");
+    let why = why_not(&orchard, &task.path);
+    assert!(why.contains("somebody took it back, in one.txt."), "{why}");
+    works(&place, "write more.txt Mine and louder");
+    let log = task.goes_on_with(&newest);
+    assert_eq!(
+        log.matches("\"takenBack\":[\"one.txt\"]").count(),
+        2,
+        "{log}"
+    );
+    let says = "Somebodytookworkofthistaskoutthereagain:one.txt.";
+    assert!(log.contains(says), "{log}");
+    task.rest();
+    assert_eq!(orchard.get(&task.path)["sends"]["parent"], *newest);
+
+    // That one is known now. Another one is not.
+    task.somebody_removes("two.txt");
+    let why = why_not(&orchard, &task.path);
+    assert!(why.contains("somebody took it back, in two.txt."), "{why}");
+}
+
+/// A worker can solve a conflict by keeping what the task had. Then no file is another one than at
+/// GitHub, and the pull request there needs the commit all the same.
+#[test]
+fn the_side_of_the_task_can_be_all_that_solves_a_conflict() {
+    let place = Place::new();
+    let (there, github) = made_up_github(&place);
+    follows_its_branch(&there, &github);
+    works(&place, "write notes.txt Mine");
+    let orchard = Orchard::start(&place);
+    let (_, task) = finished_task(&orchard, &place);
+    let task = Shared::new(&orchard, &place, &there, &github, &task);
+    let (_, first) = task.send();
+
+    // Others add a file and take it out again. The pull request has nothing to learn from that.
+    task.somebody_writes("extra.txt", "Theirs\n");
+    let newest = task.somebody_removes("extra.txt");
+    task.goes_on_with(&newest);
+    task.rest();
+    let why = why_not(&orchard, &task.path);
+    assert!(
+        why.contains("the same files as what you sent before"),
+        "{why}"
+    );
+
+    let programs = ".github/workflows/theirs.yml";
+    task.somebody_does(|mine| {
+        std::fs::create_dir_all(mine.join(".github/workflows")).unwrap();
+        std::fs::write(mine.join(programs), "on: push\n").unwrap();
+    });
+    task.somebody_writes("other.txt", "Theirs\n");
+    let theirs = task.somebody_writes("notes.txt", "Theirs\n");
+
+    // The first worker ends without a result. Nothing else can come in before one is there.
+    place.script("implement", "call get_brief {}\nfinish\n");
+    task.reopen("Go on.");
+    task.is_offered(&theirs);
+    let (to, body) = task.bring(&theirs);
+    orchard.tap(&to, &body);
+    until("the run is over", || task.begins()["status"] == "continue");
+    let newer = task.somebody_writes("other.txt", "Theirs too\n");
+    until("the page hears it too", || {
+        let (code, why) = orchard
+            .try_get(&task.would_bring("Implement", &newer))
+            .unwrap();
+        code == 422 && text(&why["message"]).contains("came into this work already")
+    });
+    let (to, body) = task.bring(&newer);
+    let (code, why) = orchard.refused(&to, &body);
+    assert!(
+        code == 422 && why.contains("came into this work already"),
+        "{why}"
+    );
+    works(&place, "write notes.txt Mine");
+    orchard.resume(&task.task, "Implement");
+    task.until_result();
+    let briefs = || {
+        let log = in_one_line(&orchard.log_text(&task.begins()));
+        log.matches("\"conflicts\":[\"notes.txt\"]").count()
+    };
+    assert_eq!(briefs(), 2, "the second worker hears of it too");
+    task.rest();
+
+    let (would, second) = task.send();
+    let sends = &would["sends"];
+    assert_eq!(
+        (&sends["onto"], &sends["joined"], &sends["programs"]),
+        (&json!(7), &json!(theirs), &json!([])),
+        "what others run there is not this task's"
+    );
+    assert_eq!(would["conflicts"], json!([]));
+    assert_eq!(second["state"], "opened", "{second}");
+    let sent = text(&second["commit"]);
+    let parents = git(&there, &["show", "-s", "--format=%P", sent]);
+    assert_eq!(
+        parents.trim(),
+        format!("{} {theirs}", text(&first["commit"]))
+    );
+    git(&there, &["merge-tree", "--write-tree", "main", sent]);
+    assert!(why_not(&orchard, &task.path).contains("was opened for this result already"));
+
+    // It is merged. What others do with their own files later is no loss of this work.
+    task.somebody_merges(&second, "8");
+    task.somebody_removes("other.txt");
+    works(&place, "append notes.txt Louder");
+    task.goes_on();
+    assert_eq!(briefs(), 2, "after a result it is over");
+    let would = orchard.get(&task.path);
+    assert_eq!(would["sends"]["parent"], second["commit"]);
+    assert_eq!(would["changes"]["files"].as_array().unwrap().len(), 1);
+
+    // Somebody rewrites the base branch, and the owner takes that over. Then nobody could tell what
+    // others did from this task's work.
+    task.reopen("Go on.");
+    let mine = &task.mine;
+    git(mine, &["checkout", "--quiet", "--orphan", "anew"]);
+    git(mine, &["commit", "--quiet", "-m", "Anew"]);
+    git(mine, &["push", "--quiet", "--force", "origin", "anew:main"]);
+    let anew = git(mine, &["rev-parse", "HEAD"]);
+    place.git(&["fetch", "--quiet", there.to_str().unwrap(), "main"]);
+    place.git(&["reset", "--quiet", "--hard", "FETCH_HEAD"]);
+    let (to, body) = task.bring(anew.trim());
+    until("the rewritten one is refused", || {
+        let (code, why) = orchard.refused(&to, &body);
+        assert!(
+            code == 422 || why.contains("another newest commit"),
+            "{why}"
+        );
+        why.contains("rewrote its history")
+    });
+    let why = why_not(&orchard, &task.would_bring("Implement", anew.trim()));
+    assert!(why.contains("rewrote its history"), "{why}");
+
+    // It goes back behind the start. The page hears why, and not that nothing would come in.
+    let back = git(mine, &["rev-list", "--max-parents=0", &theirs]);
+    let to = format!("{}:main", back.trim());
+    git(mine, &["push", "--quiet", "--force", "origin", &to]);
+    place.git(&["reset", "--quiet", "--hard", back.trim()]);
+    // A tap reads the branch again. The page alone hears of it only with the look once a minute.
+    let says = "does not have the commit that this work began at";
+    let (to, body) = task.bring(back.trim());
+    until("the old one is refused", || {
+        orchard.refused(&to, &body).1.contains(says)
+    });
+    let why = why_not(&orchard, &task.would_bring("Implement", back.trim()));
+    assert!(why.contains(says), "{why}");
 }
 
 /// It is merged and not done, because its flag is off. So there is nothing to send any more. Then

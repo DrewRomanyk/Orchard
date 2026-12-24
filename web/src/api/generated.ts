@@ -374,6 +374,12 @@ export type Continue = {
   save: number,
   setAside?: string,
   asks?: Asks,
+  /**
+   * `Phase.newerBase` on screen, if the owner wants it in the work before the worker starts.
+   * Orchard merges it. Where files conflict, the worker gets both sides and solves that. Then
+   * `baseCommit` is this one.
+   */
+  newerBase?: string,
 };
 
 export type Corrected = {
@@ -1008,6 +1014,12 @@ export type Phase = {
   baseCommit?: string,
   /** Why nobody knows what it would start from, and what to do. */
   baseProblem?: string,
+  /**
+   * The newest commit of the base branch, if Continue can bring it into the work first. Never
+   * do that without asking. Absent for a phase that builds on another one, that only reads or
+   * that cannot be continued now.
+   */
+  newerBase?: string,
   run?: Run,
   save?: Save,
   result?: PhaseResult,
@@ -1628,6 +1640,11 @@ export type Sends = {
    * commit gets the title. Absent if this opens a new one.
    */
   onto?: number,
+  /**
+   * The commit of the base branch that came into the work after `parent`. It becomes the second
+   * parent, so the commit is a merge, and `changes` compares with this one instead.
+   */
+  joined?: string,
 };
 
 /** What the owner sent of the task. */
@@ -2144,6 +2161,21 @@ export type WorkflowPhase = {
   proof: string,
   readOnly: boolean,
   skills: Array<string>,
+};
+
+/** What Continue would bring into the work with one `newerBase`. It is refused if nobody can tell. */
+export type WouldBring = {
+  /** The branch as the owner knows it. */
+  branch: string,
+  /** How many commits the work does not have yet. With 0 there is nothing to bring in. */
+  commits: number,
+  /** The files that would not fit. The next worker would get both sides and solve that. */
+  conflicts: Array<string>,
+  /**
+   * Files with work of this task that was merged there and taken out again. The work would
+   * lose it too.
+   */
+  takenBack: Array<string>,
 };
 
 /** Starts the Lead with the same tap, unless it is at work. Then the message waits for it. */
