@@ -324,7 +324,7 @@ test("the owner says that a result is merged, which frees what waits for it", as
   expect(mock.task("t-logs").plan.waits[0]).toMatchObject({ reads: "reached", notInBase: true });
 
   await page.goto(`${orchard.url}#/tasks/t-logs`);
-  await expect(page.getByRole("region", { name: "Start Build" })).toContainText("Orchard does not see the merge of “List every journey in one index”");
+  await expect(page.getByRole("region", { name: "Start Build" })).toContainText(`${UNSEEN} ${HINT}`);
 });
 
 test("before the tap the page says what one word sets and which no it overrules", async ({ page, orchard }) => {
