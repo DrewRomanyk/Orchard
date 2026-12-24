@@ -1,11 +1,11 @@
 import { useId, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import type { Phase, Point, Project, Task, Wait } from "../api/types.ts";
+import type { Point, Task, Wait } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { More, Quote } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
-import { count, list, short, withoutOf } from "../ui/words.ts";
+import { count, withoutOf } from "../ui/words.ts";
 
 /** All tasks, once they are here, if anything has to be known about others. */
 export const useOthers = (needed: boolean) => useRead(needed ? paths.read.allTasks : undefined).value;
@@ -99,32 +99,4 @@ export function OthersWait({ task }: { task: Task }) {
       })}
     </ul>
   );
-}
-
-const MERGED: Point[] = ["merged", "flag_some", "flag_everyone", "done"];
-
-/**
- * The merged tasks whose code a worker of this phase may not get. Only the first phase starts from the base branch, and
- * only its first worker: Orchard may not see their commit there. Until something is saved, each later worker starts from
- * the commit of the first one, whatever was merged since.
- */
-export function useUnseen(task: Task, phase: Pick<Phase, "id" | "save" | "run" | "baseMoved"> | undefined): { id: string; title: string }[] {
-  const waits = phase && phase.id === task.phaseDetails[0]?.id && !phase.save
-    ? task.plan.waits.filter((w) => w.notInBase || phase.run && phase.baseMoved && w.reads === "reached" && MERGED.includes(w.until)) : [];
-  const all = useOthers(waits.length > 0);
-  return [...new Set(waits.map((w) => w.on))].flatMap((id) => {
-    const other = all?.find((one) => one.id === id);
-    // The code of another project never gets here, so nobody expects it.
-    return other && other.projectId !== task.projectId ? [] : [{ id, title: other?.title ?? "another task" }];
-  });
-}
-
-/** `goesOn` is the commit at which the last worker started, if it saved nothing and another one goes on. */
-export function Unseen({ tasks, project, goesOn }: { tasks: { id: string; title: string }[]; project?: Project | undefined; goesOn?: string | undefined }) {
-  if (tasks.length === 0) return null;
-  const names = <Inert text={list(tasks.map(({ title }) => `“${title}”`))} />;
-  const base = project ? <code><Inert text={project.base} /></code> : "the base branch";
-  return goesOn === undefined
-    ? <p className="note">Orchard does not see the merge of {names} in {base}. A worker that starts now may not get that code. If it needs that code, bring the merge into {base} first.</p>
-    : <p className="note">The next worker goes on from the older commit <code>{short(goesOn)}</code>, where the last one started. What was merged into {base} since is not in it, so it may not get the code of {names}.</p>;
 }
