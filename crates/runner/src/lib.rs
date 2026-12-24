@@ -26,16 +26,17 @@ mod text;
 mod toolbox;
 
 pub use adapter::{
-    Adapter, Antigravity, Assignment, Availability, Claude, Codex, Effort, Ending, Exit, Failure,
-    Kind, LONGEST_CALL, LineKind, LogLine, McpCommand, Reader, Reset, StandIn, Stream, WhyNot,
-    tool_log_says_why,
+    Adapter, Answer, Antigravity, Assignment, Availability, ByUse, Claude, Codex, Effort, Ending,
+    Exit, Failure, Kind, LONGEST_CALL, LineKind, LogLine, McpCommand, Reader, Reset, StandIn,
+    Stream, TokenCommand, WhyNot, run_to_end, told_to_stop, tool_log_says_why,
 };
 pub use attempt::Attempt;
 pub use error::{Error, Result};
 pub use git::{
-    Aside, Becomes, Branch, ChangedName, Changes, Chosen, Commit, FileChange, Found, Got, Half,
-    Joined, Kept, Known, LeftOut, Looked, Name, Newer, OneCommit, Onto, Opened, Place, Programs,
-    Project, Reason, Repository, Request, SignIn, Stood, Upstream, Written, author, park, remove,
+    Apart, Aside, Becomes, Branch, ChangedName, Changes, Chosen, Commit, FileChange, Found, Got,
+    Half, Joined, Kept, Known, LeftOut, Looked, Name, Newer, OneCommit, Onto, Opened, Place,
+    Programs, Project, Reason, Repository, Request, Sent, SignIn, Stood, TakenBack, Upstream,
+    WouldJoin, Written, author, park, remove,
 };
 pub use group::{Recorded, Seen, State, Stopped, stop_recorded};
 pub use guard::stop_guarded;

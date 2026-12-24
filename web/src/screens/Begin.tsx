@@ -5,7 +5,7 @@ import type { Account, Continue, Phase, Start, Task, WouldBring } from "../api/t
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Choice, Choices, Tick } from "../components/choice.tsx";
-import { Inert } from "../text/Text.tsx";
+import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Act, Facts, Quote, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
@@ -51,8 +51,8 @@ export function Waiting({ phase, title }: { phase: Phase; title: string }) {
   return phase.waiting.length > 0 && (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-1 font-sans text-base">
       <h4 className="font-semibold">{title}</h4>
-      <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-1">
-        {phase.waiting.map((m) => <li key={m.id}><b>{messageWord[m.kind]}:</b> <Quote text={m.text} /></li>)}
+      <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-2">
+        {phase.waiting.map((m) => <li key={m.id}><Said by={messageWord[m.kind]}><Doc text={m.text} top={5} /></Said></li>)}
       </ul>
     </section>
   );
@@ -73,11 +73,25 @@ export function Plan({ task }: { task: Task }) {
 /** More of them say no more, and the next worker gets all of them. */
 const MOST = 5;
 
+function Files({ names }: { names: string[] }) {
+  return (
+    <>
+      <ul className="pl-4.5">{names.slice(0, MOST).map((name) => <li key={name}><code><Inert text={name} /></code></li>)}</ul>
+      {names.length > MOST && <p>And {count(names.length - MOST, "more file")}.</p>}
+    </>
+  );
+}
+
+const these = (names: string[]) => (names.length === 1 ? "this file" : "these files");
+
 /** What others merged since. It comes into the work only if the owner wants it. */
 function Newer({ of, phase, wanted, onWant }: { of: Loaded<WouldBring>; phase: Phase; wanted: boolean; onWant: (yes: boolean) => void }) {
   const { value, refusal } = of;
   if (!value && !refusal) return <p className="text-muted-foreground">Orchard is looking at what others merged since.</p>;
   if (value?.commits === 0) return null;
+  if (refusal?.error === "blocked") {
+    return <p className="border-t border-border pt-3">The base branch has commits that this work does not include, and they cannot come in now. <Inert text={refusal.message} /></p>;
+  }
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-1 border-t border-border pt-3">
       {value
@@ -86,13 +100,18 @@ function Newer({ of, phase, wanted, onWant }: { of: Loaded<WouldBring>; phase: P
       <Tick checked={wanted} onTick={onWant}>Bring them into this work first</Tick>
       {value && (value.conflicts.length > 0 ? (
         <>
-          <p>They conflict with this work in {value.conflicts.length === 1 ? "this file" : "these files"}. If you bring them in, the next worker gets both sides and solves that first:</p>
-          <ul className="pl-4.5">{value.conflicts.slice(0, MOST).map((name) => <li key={name}><code><Inert text={name} /></code></li>)}</ul>
-          {value.conflicts.length > MOST && <p>And {count(value.conflicts.length - MOST, "more file")}.</p>}
+          <p>They conflict with this work in {these(value.conflicts)}. If you bring them in, the next worker gets both sides and solves that first:</p>
+          <Files names={value.conflicts} />
         </>
       ) : phase.save
         ? <p>No file conflicts. That does not prove that both work together, so the next worker would check it.</p>
         : <p>Nothing was saved, so the next worker would simply start there.</p>)}
+      {value && value.takenBack.length > 0 && (
+        <>
+          <p>Somebody took work of this task out of the base branch again, in {these(value.takenBack)}. If you bring them in, it is gone here too. The next worker hears of it, and brings back what the task still needs:</p>
+          <Files names={value.takenBack} />
+        </>
+      )}
     </div>
   );
 }
@@ -106,7 +125,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const newer = last && phase.newerBase;
   const would = useRead(newer ? paths.read.newerBase(phase.id, newer, phase.save?.number ?? 0) : undefined);
   const [wanted, want] = useState(false);
-  const brings = wanted && newer !== undefined && would.value?.commits !== 0;
+  const brings = wanted && newer !== undefined && would.value?.commits !== 0 && would.refusal?.error !== "blocked";
   const shown = useShown(accounts && {
     design: approved(task),
     newer,
@@ -171,8 +190,8 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           </p>
           <p>
             {phase.save
-              ? <>The next one starts from save {phase.save.number}, <code>{short(phase.save.commit)}</code>: <Quote text={phase.save.note} /></>
-              : "Nothing was saved, so the next one starts from the beginning."}
+              ? <>The next one starts from save {phase.save.number}{brings && " together with what others merged since"}, <code>{short(phase.save.commit)}</code>: <Quote text={phase.save.note} /></>
+              : `Nothing was saved, so the next one starts from ${brings ? "the newest base branch" : "the beginning"}.`}
           </p>
           {aside && (
             <p className="note">
@@ -299,7 +318,7 @@ function StopNow({ phase, task, cancel }: { phase: Phase; task: Task; cancel: ()
       <p id={`stop-${phase.id}`} tabIndex={-1}>
         Stop it now? {phase.save
           ? "Everything up to its last save is kept. Anything newer is set aside as unfinished."
-          : "It has not saved anything yet. What it did so far is set aside as unfinished."} What it used so far still counts on your plan.
+          : "It has not saved anything yet. What it did so far is set aside as unfinished."} What it used so far still counts, on your plan or on the bill.
       </p>
       <div className="btns">
         <Act look="stop" change={change} shown={shown} onAct={(was) => void change.send(paths.phase(phase.id) + "/stop", { generation: was.run.generation }, {

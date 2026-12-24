@@ -357,3 +357,196 @@ test("on a phone the sidebar is a drawer", async ({ page, orchard }) => {
   await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0);
   await expect(button).toBeInViewport();
 });
+
+test("a focused task row in the sidebar keeps the focus when it moves under another initiative", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [first] = mock.initiatives;
+  mock.initiatives.push({ ...structuredClone(first!), id: "i-packs", name: "Packs anyone can write", tasks: [], state: "empty" });
+  await orchard.open();
+  const nav = await sidebar(page);
+  const from = nav.locator("li:has(> a[href='#/initiatives/i-handoff'])");
+  const to = nav.locator("li:has(> a[href='#/initiatives/i-packs'])");
+  await from.getByRole("link", { name: /^Refuse late saves/ }).focus();
+  await page.evaluate(() => {
+    (window as unknown as { __focuses: number }).__focuses = 0;
+    document.addEventListener("focusin", (event) => {
+      if (event.target instanceof Element && event.target.matches("[role=dialog]")) return;
+      (window as unknown as { __focuses: number }).__focuses++;
+    }, true);
+  });
+  first!.tasks = first!.tasks.filter((id) => id !== "t-late");
+  mock.initiatives[1]!.tasks.push("t-late");
+  mock.initiatives[1]!.state = "under_way";
+  mock.task("t-late").initiativeId = "i-packs";
+  mock.changed(["t-late"], ["prj-orchard"]);
+  await expect(to.getByRole("link", { name: /^Refuse late saves/ })).toBeFocused();
+  expect(await page.evaluate(() => (window as unknown as { __focuses: number }).__focuses)).toBe(1);
+  await expect(page.locator("p.unseen[role=status]")).toHaveText("");
+});
+
+test("a focused task row in the sidebar hands focus to a closed fold without opening it", async ({ page, orchard }) => {
+  await orchard.open();
+  const nav = await sidebar(page);
+  const its = nav.locator("li:has(> a[href='#/initiatives/i-handoff'])");
+  const row = its.getByRole("link", { name: /^Refuse late saves/ });
+  await row.focus();
+  await nav.evaluate((el) => {
+    el.dataset.focuses = "0";
+    el.addEventListener("focusin", () => { el.dataset.focuses = String(Number(el.dataset.focuses) + 1); });
+  });
+  orchard.mock.phase("t-late-build")[0].status = "working";
+  orchard.mock.changed(["t-late"], ["prj-orchard"]);
+  const fold = its.getByRole("button", { name: "Working, 1" });
+  await expect(fold).toBeFocused();
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await expect(row).toHaveCount(0);
+  await expect(nav).toHaveAttribute("data-focuses", "1");
+  orchard.mock.phase("t-late-build")[0].status = "blocked";
+  orchard.mock.changed(["t-late"], ["prj-orchard"]);
+  await expect(its.getByRole("button", { name: "Waiting, 1" })).toBeVisible();
+  await page.waitForTimeout(200);
+  await expect(nav).toHaveAttribute("data-focuses", "1");
+});
+
+test("the open task gets focus once after its new sidebar fold opens", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-late");
+  const nav = await sidebar(page);
+  const its = nav.locator("li:has(> a[href='#/initiatives/i-handoff'])");
+  const row = its.getByRole("link", { name: /^Refuse late saves/ });
+  await row.focus();
+  await nav.evaluate((el) => {
+    el.dataset.focuses = "0";
+    el.addEventListener("focusin", () => { el.dataset.focuses = String(Number(el.dataset.focuses) + 1); });
+  });
+  orchard.mock.phase("t-late-build")[0].status = "working";
+  orchard.mock.changed(["t-late"], ["prj-orchard"]);
+  const fold = its.getByRole("button", { name: "Working, 1" });
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+  await expect(row).toBeFocused();
+  await expect(nav).toHaveAttribute("data-focuses", "1");
+});
+
+test("a focused task row in the sidebar hands focus to its project when its initiative is completed", async ({ page, orchard }) => {
+  await orchard.open();
+  const nav = await sidebar(page);
+  const its = nav.locator("li:has(> a[href='#/initiatives/i-handoff'])");
+  const done = its.getByRole("button", { name: "Done, 1" });
+  await done.focus();
+  await page.keyboard.press("Enter");
+  await its.getByRole("link", { name: /^List every journey/ }).focus();
+  const [one] = orchard.mock.initiatives;
+  one!.state = "completed";
+  one!.confirmedAt = new Date().toISOString();
+  orchard.mock.changed();
+  await expect(its).toHaveCount(0);
+  await expect(nav.locator("a[href='#/projects/prj-orchard']")).toBeFocused();
+});
+
+test("keeping the focus in the sidebar does not scroll it or the page, and says nothing twice", async ({ page, orchard }) => {
+  many(orchard.mock, 30, 40, 3);
+  await orchard.open("work");
+  if (!phone()) await expect(page.getByRole("main").getByRole("status")).toHaveText("1200 tasks");
+  const nav = await sidebar(page);
+  const list = nav.locator("[data-slot=projects]");
+  const group = nav.locator("li:has(> a[href='#/initiatives/p20-i2'])");
+  await group.getByRole("button", { name: "Working, 1" }).click();
+  const stayed = nav.locator("a[href='#/initiatives/p20-i2']");
+  const row = nav.locator("a[href='#/tasks/p20-2']");
+  await stayed.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await row.focus();
+  if (!phone()) await page.evaluate(() => window.scrollTo(0, 400));
+  expect(await list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  const before = { row: await stayed.evaluate((el) => el.getBoundingClientRect().top), page: await page.evaluate(() => window.scrollY) };
+  if (!phone()) expect(before.page).toBeGreaterThan(0);
+  expect(await nav.locator("a[href='#/projects/p20']").evaluate((el) => el.getBoundingClientRect().top < el.closest("[data-slot=projects]")!.getBoundingClientRect().top)).toBe(true);
+  await page.evaluate(() => {
+    (window as unknown as { __focuses: number }).__focuses = 0;
+    document.addEventListener("focusin", (event) => {
+      if (event.target instanceof Element && event.target.matches("[role=dialog]")) return;
+      (window as unknown as { __focuses: number }).__focuses++;
+    }, true);
+  });
+  orchard.mock.task("p20-2").stage = "dropped";
+  orchard.mock.changed(["p20-2"], ["p20"]);
+  await expect(stayed).toBeFocused();
+  expect({ row: await stayed.evaluate((el) => el.getBoundingClientRect().top), page: await page.evaluate(() => window.scrollY) }).toEqual(before);
+  expect(await page.evaluate(() => (window as unknown as { __focuses: number }).__focuses)).toBe(1);
+  await expect(page.locator("p.unseen[role=status]")).toHaveText("");
+  await page.keyboard.press("Tab");
+  await expect(group.getByRole("button").first()).toBeFocused();
+});
+
+test("moving a task in the sidebar does not take the focus from elsewhere or after the owner moves it", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [first] = mock.initiatives;
+  mock.initiatives.push({ ...structuredClone(first!), id: "i-packs", name: "Packs anyone can write", tasks: [], state: "empty" });
+  await orchard.open();
+  const nav = await sidebar(page);
+  const elsewhere = nav.getByRole("link", { name: "All work" });
+  await elsewhere.focus();
+  first!.tasks = first!.tasks.filter((id) => id !== "t-late");
+  mock.initiatives[1]!.tasks.push("t-late");
+  mock.initiatives[1]!.state = "under_way";
+  mock.task("t-late").initiativeId = "i-packs";
+  mock.changed(["t-late"], ["prj-orchard"]);
+  const moved = nav.locator("li:has(> a[href='#/initiatives/i-packs'])").getByRole("link", { name: /^Refuse late saves/ });
+  await expect(moved).toBeVisible();
+  await page.waitForTimeout(150);
+  await expect(elsewhere).toBeFocused();
+
+  await moved.focus();
+  await page.evaluate(() => {
+    const list = document.querySelector("[data-slot=projects]")!;
+    const other = document.querySelector<HTMLElement>("nav[aria-label='Orchard'] a[href='#/work']")!;
+    const observer = new MutationObserver(() => {
+      if (!list.querySelector("a[href='#/tasks/t-late']")) {
+        observer.disconnect();
+        other.focus();
+      }
+    });
+    observer.observe(list, { childList: true, subtree: true });
+  });
+  mock.phase("t-late-build")[0].status = "working";
+  mock.changed(["t-late"], ["prj-orchard"]);
+  await expect(moved).toHaveCount(0);
+  await page.waitForTimeout(150);
+  await expect(elsewhere).toBeFocused();
+});
+
+test("a sidebar row that only changes its text or sign keeps focus without refocusing", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open();
+  const nav = await sidebar(page);
+  const row = nav.locator("a[href='#/tasks/t-aside']");
+  await row.focus();
+  await page.evaluate(() => {
+    (window as unknown as { __focuses: number }).__focuses = 0;
+    document.addEventListener("focusin", () => { (window as unknown as { __focuses: number }).__focuses++; }, true);
+  });
+  const task = mock.task("t-aside");
+  task.title = "Keep every unsaved edit";
+  task.requests[0]!.state = "answered";
+  const [build] = mock.phase("t-aside-build");
+  build.status = "result";
+  build.result = { id: "res-aside", commit: "5be19c07aa31", publication: 1, revision: 2, at: new Date().toISOString(), summary: "Done.", gaps: [] };
+  mock.changed(["t-aside"], ["prj-orchard"]);
+  await expect(row).toHaveAccessibleName(/^Keep every unsaved edit ?, result ready$/);
+  await expect(row).toBeFocused();
+  await page.waitForTimeout(150);
+  expect(await page.evaluate(() => (window as unknown as { __focuses: number }).__focuses)).toBe(0);
+});
+
+test("mouse and touch interactions in the sidebar are unchanged when tasks move", async ({ page, orchard }) => {
+  await orchard.open();
+  const nav = await sidebar(page);
+  const working = nav.getByRole("button", { name: "Working, 1" });
+  await working.click();
+  const row = nav.locator("a[href='#/tasks/t-pays']");
+  await row.focus();
+  await working.click();
+  await expect(row).toHaveCount(0);
+  await expect(working).toHaveAttribute("aria-expanded", "false");
+  await nav.locator("a[href='#/tasks/t-late']").click();
+  await expect(title(page)).toHaveText("Refuse late saves from a stopped worker");
+  await expect(title(page)).toBeFocused();
+});

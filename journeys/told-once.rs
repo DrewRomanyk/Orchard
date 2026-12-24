@@ -210,6 +210,7 @@ async fn a_newer_base_moves_the_start_for_what_is_saved_from_then_on() -> Result
         branch: "main",
         files: "both",
         conflicts: &conflicts,
+        taken_back: &[],
         note: "Brought in",
     };
     let shown = Shown {
@@ -243,14 +244,20 @@ async fn a_newer_base_moves_the_start_for_what_is_saved_from_then_on() -> Result
 
     let standing = desk.two.standing(&next.worker).await?.unwrap();
     assert_eq!((standing.after, &*standing.files), (2, "both"));
-    let sides = [("c1".to_owned(), "newer".to_owned())];
-    assert_eq!(desk.two.joined_apart("home", &build).await?, sides);
+    let apart = desk.two.joined_apart("home", &build).await?;
+    assert_eq!((apart.len(), apart[0].settled), (1, false));
+    assert_eq!((&*apart[0].work, &*apart[0].commit), ("c1", "newer"));
+    // Whoever saves nothing after Orchard's merge has no work in it.
+    let made = async |commit| desk.two.made_by("home", &build, commit, None).await;
+    let who = |all: Vec<Worked>| all.iter().map(|one| one.generation).collect::<Vec<_>>();
+    assert_eq!(who(made("both").await?), [1]);
     let from = async |commit| desk.two.compared_with("home", &build, commit).await;
     assert_eq!(from("both").await?.as_deref(), Some("newer"));
     assert_eq!(
         desk.one.save(&next.worker, saving(2, "c3")).await?,
         Progress::Saved(3)
     );
+    assert_eq!(who(made("c3").await?), [1, 2]);
     assert_eq!(from("c3").await?.as_deref(), Some("newer"));
     assert_eq!(from("c1").await?.as_deref(), Some("base"));
     let who: (String, String) = sqlx::query_as("SELECT into_work, by FROM joined")

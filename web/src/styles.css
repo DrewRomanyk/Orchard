@@ -174,12 +174,13 @@ blockquote { border-left: 2px solid var(--edge); padding-left: 14px; display: gr
 .doc h3 { font-size: 17px; }
 .doc h4 { font-size: 16px; }
 .doc :is(ul, ol) { list-style: none; display: grid; gap: 5px; }
-.doc li { display: grid; grid-template-columns: 22px minmax(0, 1fr); }
+.doc li { display: grid; grid-template-columns: minmax(22px, max-content) minmax(0, 1fr); }
 .doc .marker { color: var(--sub); }
 .depth-1 { margin-left: 20px; } .depth-2 { margin-left: 40px; } .depth-3 { margin-left: 60px; }
 pre .label { display: block; color: var(--sub); font-weight: 400; }
 pre { white-space: pre-wrap; background: var(--ground); border: 1px solid var(--line); border-radius: 8px; padding: 12px; font-size: 13px; max-height: 420px; overflow-y: auto; }
-pre.exact { max-height: none; }
+/* What an agent wrote is read whole: a box that scrolls could hide its last line. */
+:is(pre.exact, .doc pre) { max-height: none; }
 :not(pre) > code { background: color-mix(in srgb, var(--ink) 7%, transparent); border-radius: 4px; padding: 1px 5px; overflow-wrap: anywhere; }
 ins, del { text-decoration: none; }
 

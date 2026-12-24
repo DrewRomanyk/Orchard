@@ -5,13 +5,13 @@ import { Button, buttonVariants } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Choice, Choices } from "../components/choice.tsx";
 import { Textarea } from "../components/textarea.tsx";
-import { Inert, Said } from "../text/Text.tsx";
+import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
 import { Act, Field, More, OldWords, Place, Quote, When } from "../ui/parts.tsx";
 import { go, href, NEEDS_YOU, returnTo } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useWords } from "../ui/use.ts";
 import { accountName, askedWord, count, requestWord } from "../ui/words.ts";
-import { askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
+import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { chosenAccount, instructions, notReady, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
 import { leadChanged, LOOK_FIRST, LookedAt, ranAs } from "./LeadRun.tsx";
 import { Limit } from "./Limit.tsx";
@@ -67,8 +67,8 @@ export function Question({ request: r, phase, view, focus = false, correct = fal
       {r.original && <Original own={r.original} open={r.state === "open" && !dropped} />}
       <More title="Goal and tries">{() => (
         <>
-          <Said by="The worker’s goal"><p><Inert text={own.goal} /></p></Said>
-          {own.attempts.length > 0 && <Said by="What the worker says it tried"><ul>{own.attempts.map((a, i) => <li key={i}><Inert text={a} /></li>)}</ul></Said>}
+          <Said by="The worker’s goal"><Doc text={own.goal} top={5} /></Said>
+          {own.attempts.length > 0 && <Said by="What the worker says it tried"><ul>{own.attempts.map((a, i) => <li key={i}><Prose text={a} /></li>)}</ul></Said>}
         </>
       )}</More>
 
@@ -138,7 +138,7 @@ function Answered({ request: r }: { request: HelpRequest }) {
       </p>
       {r.original && <p className="text-muted-foreground">{a.wording === 1 ? "This answers what the worker asked in its own words." : "This answers the Lead’s wording."}</p>}
       <Chosen answer={a} none={(a.wording === 1 ? (r.original ?? r) : r).options.length > 0} />
-      {a.note && <p>{lead ? "Its note: " : "Your note: "}<Quote text={a.note} /></p>}
+      {a.note && <Said by={lead ? "Its note" : "Your note"}><Doc text={a.note} top={5} /></Said>}
       {lead && <p className="text-muted-foreground"><b>Based on:</b> {a.basis ? <Quote text={a.basis} /> : "It did not say."}</p>}
       {lead && <p className="text-muted-foreground">This is the Lead’s reading of what you approved. You did not decide it.</p>}
       {r.corrected && (
@@ -308,6 +308,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
       {lead.needsReview && <LookedAt project={view.task.projectId} run={run} checked={reviewed} changed={shown.changed.length > 0} onTick={setReviewed} />}
       {starts && account && <Limit account={account} />}
       {starts && account && <Kept account={account} />}
+      {starts && account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
       {starts && account && <Through account={account} who="Lead" />}
       <Act change={change} shown={shown} off={off} {...(starts && askingFirst(account))} onAct={(was) =>
         void change.send<Task, Ask>(paths.request(r.id) + "/ask-lead", {

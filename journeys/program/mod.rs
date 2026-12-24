@@ -362,7 +362,17 @@ pub fn made_up_codex(place: &Place) -> impl Fn(&str) + use<> {
     says
 }
 
+/// What Codex reports of its settings, as far as Orchard reads it.
+const TO_ITS_MAKER: &str = r#"{"checks": {
+    "config.load": {"details": {"model provider": "openai"}},
+    "network.provider_reachability": {"details": {
+        "ChatGPT inference URL": "https://chatgpt.com/backend-api/<redacted> connect failed"
+    }}
+}}"#;
+
 /// A made-up tool that tells its version, and what changes how it answers everything else.
+///
+/// It sends its requests to its maker, in the words of the real tools.
 ///
 /// The last line is pnpm's. On Linux no Claude Code starts if Orchard cannot tell its program.
 pub fn made_up(place: &Place, name: &str) -> impl Fn(&str) + use<> {
@@ -372,6 +382,8 @@ pub fn made_up(place: &Place, name: &str) -> impl Fn(&str) + use<> {
     let script = format!(
         "#!/bin/sh\ntouch \"$(dirname \"$0\")/ran\"\n\
          [ \"$*\" = --version ] && exec echo {name} 1.2.3\n\
+         [ \"$*\" = 'auth status --text' ] && exec echo Login method: Claude Max account\n\
+         [ \"$1\" = doctor ] && exec echo '{TO_ITS_MAKER}'\n\
          . \"$(dirname \"$0\")/{name}-says\"\n\
          # cmd-shim-target=/usr/bin/true\n"
     );

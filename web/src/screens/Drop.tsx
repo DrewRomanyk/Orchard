@@ -3,7 +3,7 @@ import * as paths from "../api/paths.ts";
 import type { DropTask, SeenInitiative, Task, TakeUpTask } from "../api/types.ts";
 import { cardVariants } from "../components/card.tsx";
 import { Textarea } from "../components/textarea.tsx";
-import { Inert } from "../text/Text.tsx";
+import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Act, Field, OldWords, Quote, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
@@ -96,7 +96,8 @@ export function Dropped({ task }: { task: Task }) {
   return (
     <section className={cardVariants()} aria-labelledby="dropped">
       <h3 id="dropped" tabIndex={-1} className="text-lg font-semibold">This task is dropped</h3>
-      {dropped && <p>Dropped by <Inert text={dropped.by} />, <When at={dropped.at} />.{dropped.note && <> <Quote text={dropped.note} /></>}</p>}
+      {dropped && <p>Dropped by <Inert text={dropped.by} />, <When at={dropped.at} />.</p>}
+      {dropped?.note && <Said by="The note"><Doc text={dropped.note} top={4} /></Said>}
       <p>Nothing of it can start. Its design and its work are kept.</p>
       {task.phaseDetails.some(isRunning) && <p role="status">Its worker is still being stopped.</p>}
       {waiters && waiters.length > 0 && <div><p>{waiters.length === 1 ? "This task waits" : "These tasks wait"} for it in vain:</p><Links tasks={waiters} /></div>}

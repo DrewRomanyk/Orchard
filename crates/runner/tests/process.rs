@@ -97,6 +97,7 @@ impl Stage {
                 .into(),
                 tools: Vec::new(),
             },
+            token: None,
             model: None,
             effort: None,
             path: "/usr/bin:/bin".into(),

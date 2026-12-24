@@ -635,7 +635,7 @@ const DOES: [(&str, &str); 75] = [
     ("GET /api/projects/:id/lead/notes", "lead_notes x"),
     (
         "GET /api/projects/:id/lead/messages",
-        "lead_talk x LogPart { after: None, before: None }",
+        "lead_talk x LogPart { after: None, before: Some(7) }",
     ),
     ("GET /api/projects/:id/feedback", "feedback x"),
     ("GET /api/projects/:id/proposals", "proposals x"),
@@ -662,7 +662,7 @@ const DOES: [(&str, &str); 75] = [
         "phase_log x LogPart { after: None, before: None }",
     ),
     ("GET /api/phases/:id/changes", "changes x c1"),
-    ("GET /api/phases/:id/newer-base", "newer_base x c1 2"),
+    ("GET /api/phases/:id/newer-base", "newer_base x c1 7"),
     ("POST /api/projects", "Drew add_project 1"),
     ("GET /api/projects/:id/trials", "trials x"),
     ("POST /api/projects/:id/settings", "Drew change_project x 1"),
@@ -776,7 +776,7 @@ fn sample_of(answer: &str) -> Value {
             json!({"items": [], "initiatives": 0, "plugins": 0, "leads": [], "proposals": []})
         }
         "Project" => json!(samples::project(None)),
-        "Repository" => json!(samples::repository()),
+        "Repository" => json!(samples::repository(Some("main"))),
         "TaskSummary" => json!(samples::summary()),
         "Task" => json!(samples::full_task()),
         "InitiativeSummary" => json!(samples::an_initiative()),
@@ -829,7 +829,7 @@ async fn every_route_does_its_own_work_for_the_owner() {
                 .replace(":pack", "x")
                 .replace(":skill", "x")
                 .replace("=x", "=c1")
-                .replace("=n", "=2"),
+                .replace("=n", "=7"),
             about,
         );
         let answers = about.split('→').next_back().unwrap().split([' ', ',']);

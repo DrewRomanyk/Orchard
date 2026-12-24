@@ -6,7 +6,7 @@ import { Act, Facts, More, Place, When, Wait } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead } from "../ui/use.ts";
 import { accountName, count, runWord } from "../ui/words.ts";
-import { RunsAs } from "./AskAgain.tsx";
+import { AskAgain, Kept, RunsAs } from "./AskAgain.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { Files } from "./Files.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
@@ -117,13 +117,17 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
             <span><b>Nobody</b><small>Every question comes straight to you.</small></span>
           </label></li>
           {accounts.map((a) => (
-            <li key={a.id}><label>
-              <input type="radio" name="lead" checked={chosen === a.id} disabled={notReady(a) !== undefined} onChange={() => setChosen(a.id)} />
-              <span>
-                <b><Inert text={a.name} /></b>
-                <small>{a.available && "Who pays: "}<Inert text={a.available ? a.pays : (a.why ?? "Not available")} /></small>
-              </span>
-            </label></li>
+            <li key={a.id}>
+              <label>
+                <input type="radio" name="lead" checked={chosen === a.id} disabled={notReady(a) !== undefined} onChange={() => setChosen(a.id)} />
+                <span>
+                  <b><Inert text={a.name} /></b>
+                  <small>{a.available && "Who pays: "}<Inert text={a.available ? a.pays : (a.why ?? "Not available")} /></small>
+                </span>
+              </label>
+              <Kept account={a} />
+              <AskAgain account={a} useful={!a.needsRestart && (a.kept !== undefined || (!a.available && !a.limit))} />
+            </li>
           ))}
         </ul>
       </fieldset>
@@ -131,8 +135,7 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
       {account?.limit && !never && <p className="quiet">Until then the Lead does not start by itself, and questions come to you. You can still ask it.</p>}
       {account && never && (
         <p className="note">
-          {account.kind === "claude" ? "On a Claude plan the Lead never starts by itself." : "On this account the Lead never starts by itself."}
-          {" "}Each question comes to you with two choices: ask the Lead, or answer it yourself.
+          On this account the Lead never starts by itself. Each question comes to you with two choices: ask the Lead, or answer it yourself.
         </p>
       )}
       {account && !never && (

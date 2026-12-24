@@ -36,6 +36,9 @@ export interface World {
 export const NEWEST = "a4576e12c3d4";
 
 /** A task that waits for no other one. The story has none that do yet. */
+/** Where the Host keeps the downloads for the checks of a project. */
+export const preparedAt = (project: string) => `/Users/drew/Library/Application Support/Orchard/prepared/${project}`;
+
 export const alone = {
   stage: "open", waits: [], waitedForBy: [], plan: { version: 0, flagByOwner: false, waits: [], words: [], merged: [] },
 } satisfies Partial<Task>;
@@ -200,7 +203,7 @@ export function story(now = Date.now()): World {
 
   const projects: Project[] = [
     {
-      id: "prj-orchard", name: "Orchard", repo: "/Users/drew/programming/orchard", git: "/Users/drew/programming/orchard/.git", base: "next", openTasks: 7,
+      id: "prj-orchard", prepared: preparedAt("prj-orchard"), name: "Orchard", repo: "/Users/drew/programming/orchard", git: "/Users/drew/programming/orchard/.git", base: "next", openTasks: 7,
       checks: [
         { name: "Repository checks", command: ["mise", "exec", "--", "node", "scripts/check.mjs"] },
         { name: "Recovery journey", command: ["cargo", "test", "--locked", "--test", "recovery"] },
@@ -215,7 +218,7 @@ export function story(now = Date.now()): World {
       },
     },
     {
-      id: "prj-pack", name: "Engineering pack", repo: "/Users/drew/programming/orchard-pack", git: "/Users/drew/programming/orchard/.git", base: "main", openTasks: 1,
+      id: "prj-pack", prepared: preparedAt("prj-pack"), name: "Engineering pack", repo: "/Users/drew/programming/orchard-pack", git: "/Users/drew/programming/orchard/.git", base: "main", openTasks: 1,
       checks: [{ name: "Pack builds", command: ["uv", "run", "scripts/pack-engineering.py", "--check"] }],
       lead: { accountId: "acc-claude", startsItself: false, status: "idle", left: 10, needsReview: false, waiting: [] },
     },

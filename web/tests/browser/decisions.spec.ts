@@ -475,6 +475,7 @@ test("the newest base branch comes in only if the owner wants it", async ({ page
   await expect(panel).toContainText("has 3 commits that this work does not include");
   await expect(panel).toContainText("They conflict with this work in these files. If you bring them in, the next worker gets both sides and solves that first:");
   await expect(panel).toContainText("And 2 more files.");
+  await expect(panel).not.toContainText("out of the base branch again");
   await expect(bring).not.toBeChecked();
   await audit(page);
 
@@ -491,9 +492,12 @@ test("the newest base branch comes in only if the owner wants it", async ({ page
 });
 
 test("the owner brings in exactly what they read about", async ({ page, orchard }) => {
-  const { panel, bring, go } = await besideContinue(page, orchard, { commits: 1, conflicts: [] });
+  const { panel, bring, go } = await besideContinue(page, orchard, { commits: 1, conflicts: [], takenBack: ["scripts/drafts.py"] });
   await expect(panel).toContainText("No file conflicts. That does not prove that both work together");
+  await expect(panel).toContainText("Somebody took work of this task out of the base branch again, in this file. If you bring them in, it is gone here too.");
+  await expect(panel).toContainText("The next one starts from save 2, ");
   await bring.check();
+  await expect(panel).toContainText("The next one starts from save 2 together with what others merged since, ");
   const [phase] = orchard.mock.phase("t-drafts-build");
   phase.newerBase = "bbbbbbb12345";
   orchard.mock.changed();
@@ -505,14 +509,20 @@ test("the owner brings in exactly what they read about", async ({ page, orchard 
   await expect.poll(() => orchard.sent().length).toBe(1);
   expect(orchard.sent()[0]!.body).toMatchObject({ newerBase: "bbbbbbb12345", save: 2, baseCommit: "66714c6e02ab" });
   await expect(page.getByText("Codex is working on Build")).toBeAttached();
-  expect(phase).toMatchObject({ baseCommit: "bbbbbbb12345", save: { number: 3 } });
+  const note = "Brought in the newest main. Somebody took work of this task out there again: scripts/drafts.py.";
+  expect(phase).toMatchObject({ baseCommit: "bbbbbbb12345", save: { number: 3, note } });
 });
 
 test("nothing is offered if nothing comes in, and it is said if nobody can tell", async ({ page, orchard }) => {
-  const { panel, bring, go } = await besideContinue(page, orchard, "Git did not answer in time.");
+  const { panel, bring, go } = await besideContinue(page, orchard, { error: "failed", message: "Git did not answer in time." });
   await expect(panel).toContainText("Nobody knows whether they fit: Git did not answer in time.");
   await bring.check();
   await expect(go).toHaveAttribute("aria-disabled", "false");
+  // Then there is nothing to choose either, and only the reason.
+  orchard.mock.wouldBring = { error: "blocked", message: "Somebody rewrote its history." };
+  orchard.mock.changed();
+  await expect(panel).toContainText("they cannot come in now. Somebody rewrote its history.");
+  await expect(bring).toHaveCount(0);
   orchard.mock.wouldBring = { commits: 0, conflicts: [] };
   orchard.mock.changed();
   await expect(bring).toHaveCount(0);

@@ -9,11 +9,12 @@ use orchard_core::{
     point::Stage,
 };
 use orchard_runner::{
-    Commit, Found, Got, Known, OneCommit, Onto, Place, Programs, Request, SignIn, Upstream, author,
+    Commit, Found, Got, Known, OneCommit, Onto, Place, Programs, Request, Sent, SignIn, Upstream,
+    author,
 };
 use orchard_store::{
-    CheckState, CheckView, IN_LINE, NewSending, PhaseView, ProjectView, ResultView, SendingState,
-    SendingView, Stood, TaskView, There as Has, UpstreamView, Worked, within,
+    Arrived, CheckState, CheckView, IN_LINE, NewSending, PhaseView, ProjectView, ResultView,
+    SendingState, SendingView, Stood, TaskView, There as Has, UpstreamView, Worked, within,
 };
 use tokio::time::{Instant, sleep};
 
@@ -22,6 +23,7 @@ use super::{
     fits::Sides,
     lock,
     merges::COMPARING,
+    newer,
     owner::{Did, did, outdated, tap},
     runner,
     runs::now,
@@ -299,12 +301,24 @@ struct Earlier<'a> {
 }
 
 /// Where the work of `one` began. Another one can be below it, and that one's work is in it too.
-fn began<'a>(opened: &'a [NewSending], one: &'a NewSending) -> &'a str {
+fn began<'a>(all: &'a [Arrived], one: &'a NewSending) -> &'a str {
     if let Some(joined) = &one.joined {
         return joined;
     }
-    let below = opened.iter().find(|below| below.commit == one.parent);
-    below.map_or(&one.parent, |below| began(opened, below))
+    let below = all.iter().find(|below| below.what.commit == one.parent);
+    below.map_or(&one.parent, |below| began(all, &below.what))
+}
+
+/// What pull requests of a task got, the newest first, as git needs it.
+pub(super) fn sent_before(all: &[Arrived]) -> Reply<Vec<Sent>> {
+    let sent = all.iter().map(|one| {
+        Ok(Sent {
+            began: Commit::parse(began(all, &one.what))?,
+            commit: Commit::parse(&one.what.commit)?,
+            merged_as: one.merged_as.as_deref().map(Commit::parse).transpose()?,
+        })
+    });
+    sent.collect()
 }
 
 impl Earlier<'_> {
@@ -359,7 +373,7 @@ impl Orchard {
         &self,
         project: &'a ProjectView,
         finished: &Finished<'_>,
-        opened: &[NewSending],
+        opened: &[Arrived],
         onto: Option<&Commit>,
     ) -> Reply<There<'a>> {
         let upstream = named(project)?;
@@ -376,9 +390,6 @@ impl Orchard {
         let from = self.goes_on_from(project, upstream, finished, &base, opened);
         let (from, merged_unsure) = from.await?;
         let parent = onto.unwrap_or(&from).clone();
-        let way = (&from, &parent);
-        let conflicts = self.may_go_there(project, upstream, finished, &base, way);
-        let conflicts = conflicts.await?;
         let copy = self.copy_of(&project.id).await?;
         let (start, below) = (finished.parent.clone(), parent.clone());
         let to = finished.files.clone();
@@ -388,6 +399,11 @@ impl Orchard {
             Ok((joined, programs))
         })
         .await?;
+        let way = (&from, &parent);
+        // The open one can need no other files, only to know what came in.
+        let solves = onto.is_some() && joined.is_some();
+        let conflicts = self.may_go_there(project, upstream, finished, &base, way, solves);
+        let conflicts = conflicts.await?;
         let changed = [&programs.run[..], &programs.removed].concat();
         if !changed.is_empty() && said.takes_workflows == Some(false) {
             return Err(blocked(format!(
@@ -496,7 +512,9 @@ impl Orchard {
                 // one would be found instead.
                 let used = |name: &str| {
                     let mut all = opened.iter();
-                    all.any(|one| one.repository == upstream.repository && one.branch == name)
+                    all.any(|Arrived { what, .. }| {
+                        what.repository == upstream.repository && what.branch == name
+                    })
                 };
                 let own = show::task_branch(&view.summary);
                 let other = show::other_name(&own, &finished.last.id);
@@ -536,7 +554,8 @@ impl Orchard {
         let changes = changes.await?;
 
         // Who worked on what is below it already is named there.
-        let below = opened.iter().find(|one| one.commit == parent.as_str());
+        let mut below = opened.iter().map(|one| &one.what);
+        let below = below.find(|one| one.commit == parent.as_str());
         let made = (self.made_by(&finished, below.map(|one| &*one.files))).await?;
         let credit = format!("Made with Orchard by {}", self.who_worked(&made).await?);
         // What they wrote for the one before is still theirs, as long as it is about the same.
@@ -772,8 +791,8 @@ impl Orchard {
         let opened = self.store.opened_so_far(SPACE, &view.summary.id).await?;
         let onto = one.what.onto.map(|_| &parent);
         let there = self.there(&project, &finished, &opened, onto).await?;
-        let joined = there.joined.as_ref().map(Commit::as_str);
-        if there.parent != parent || joined != one.what.joined.as_deref() {
+        // What came in is the same as long as the result is, and the store compares that.
+        if there.parent != parent {
             return Err(outdated(&format!(
                 "{} at {} does not have any more what this comes after.",
                 now.branch, now.repository
@@ -1084,13 +1103,9 @@ impl Orchard {
         upstream: &UpstreamView,
         finished: &Finished<'_>,
         base: &Commit,
-        opened: &[NewSending],
+        opened: &[Arrived],
     ) -> Reply<(Commit, bool)> {
-        let sent = opened.iter().map(|one| {
-            let start = began(opened, one);
-            Ok((Commit::parse(&one.commit)?, Commit::parse(start)?))
-        });
-        let sent = sent.collect::<Reply<Vec<_>>>()?;
+        let sent = sent_before(opened)?;
         let start = finished.parent.clone();
         if sent.is_empty() {
             return Ok((start, false));
@@ -1099,43 +1114,36 @@ impl Orchard {
         let limit = fault::patience().unwrap_or(COMPARING);
         let there = base.clone();
         let (from, gone) = runner(move || {
-            let commits: Vec<_> = sent.iter().map(|(commit, _)| commit.clone()).collect();
+            let commits: Vec<_> = sent.iter().map(|one| one.commit.clone()).collect();
             let has = copy.contained(&commits, &there)?;
-            let mut has = sent.into_iter().zip(has);
-            let Some(((newest, since), _)) = has.find(|(_, has)| *has == Some(true)) else {
-                return Ok((start, Some(false)));
+            let mut has = commits.into_iter().zip(has);
+            let newest = has.find(|(_, has)| *has == Some(true));
+            let from = match newest {
+                Some((newest, _)) if !copy.is_ancestor(&newest, &start)? => newest,
+                _ => start.clone(),
             };
-            let gone = |from| copy.was_taken_back(limit, &since, from, &newest);
-            Ok(match copy.is_ancestor(&newest, &start)? {
-                // Without it at the start, the work since does not count on it.
-                true => {
-                    let gone = match gone(&there)? {
-                        Some(true) => Some(gone(&start)? != Some(true)),
-                        other => other,
-                    };
-                    (start, gone)
-                }
-                false => {
-                    let gone = gone(&there)?;
-                    (newest, gone)
-                }
-            })
+            let gone = copy.taken_back(limit, &sent, &there, (&from, &start))?;
+            Ok((from, gone))
         })
         .await?;
-        if gone == Some(true) {
+        if !gone.files.is_empty() {
             return Err(blocked(format!(
                 "What you sent before was merged into {} at {}, and some of it is not there any \
-                 more, because somebody took it back. This would only bring what came later. Make a \
-                 new task to bring all of it.",
-                upstream.branch, upstream.repository
+                 more, because somebody took it back, in {}. This would only bring what came \
+                 later. Reopen the first phase and bring in the newest base branch when you \
+                 continue it. Then the next worker hears of it. Or make a new task.",
+                upstream.branch,
+                upstream.repository,
+                newer::listed(&gone.files)
             )));
         }
-        Ok((from, gone.is_none()))
+        Ok((from, gone.unsure))
     }
 
     /// Whether nothing but this task's work would go along, and whether it is still needed. Then the
     /// files that do not fit together with `base`, or `None` if nobody knows. `from` is what `base`
-    /// has of it, and `parent` what the pull request has.
+    /// has of it, and `parent` what the pull request has. The same files can be needed too, if the
+    /// commit `solves` a conflict by what it names.
     async fn may_go_there(
         &self,
         project: &ProjectView,
@@ -1143,6 +1151,7 @@ impl Orchard {
         finished: &Finished<'_>,
         base: &Commit,
         (from, parent): (&Commit, &Commit),
+        solves: bool,
     ) -> Reply<Option<Vec<String>>> {
         let copy = self.copy_of(&project.id).await?;
         let sides = Sides {
@@ -1162,7 +1171,7 @@ impl Orchard {
             Ok((more, same, undone, in_history))
         })
         .await?;
-        if same {
+        if same && !solves {
             return Err(blocked(match *parent == finished.parent {
                 true => "This task changed no files, so there is nothing to send.",
                 false => {

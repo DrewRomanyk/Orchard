@@ -40,17 +40,7 @@ impl DataFolder {
     /// Opens or creates the folder. It is never made private quietly: if others could read it
     /// before, the owner should know.
     pub fn open(path: &Path) -> io::Result<Self> {
-        let path = std::path::absolute(path)?;
-        // Before anything is created, and again on the real path afterwards.
-        if let Some(existing) = path.ancestors().find(|p| p.exists()) {
-            outside_repositories(existing)?;
-        }
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        private::make_folder(&path)?;
-        outside_repositories(&path)?;
-        let path = path.canonicalize()?;
+        let path = Self::prepare(path)?;
         let lock = private::open_lock(&path.join("host.lock"))?;
         only_ours(&path, &lock)?;
         let patience = Instant::now() + LEFT_BEHIND;
@@ -69,6 +59,23 @@ impl DataFolder {
             }
         }
         Ok(Self { path, _lock: lock })
+    }
+
+    /// The folder itself, for what a command changes there while a Host may run.
+    pub(crate) fn prepare(path: &Path) -> io::Result<PathBuf> {
+        let path = std::path::absolute(path)?;
+        // Before anything is created, and again on the real path afterwards.
+        if let Some(existing) = path.ancestors().find(|p| p.exists()) {
+            outside_repositories(existing)?;
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        private::make_folder(&path)?;
+        outside_repositories(&path)?;
+        let path = path.canonicalize()?;
+        private::check(&path, &fs::metadata(&path)?)?;
+        Ok(path)
     }
 
     /// The Host's secret from earlier, or a new one. A broken file is replaced: only runs that

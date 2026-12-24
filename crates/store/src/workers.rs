@@ -84,6 +84,8 @@ pub struct Joins<'a> {
     pub files: &'a str,
     /// The files that did not fit.
     pub conflicts: &'a [String],
+    /// Files whose work was taken out of the base branch again, and so out of this work too.
+    pub taken_back: &'a [String],
     pub note: &'a str,
 }
 
@@ -495,8 +497,8 @@ async fn join(
         return Ok(None);
     };
     sqlx::query(
-        "INSERT INTO joined(space,phase,save,branch,start,into_work,conflicts,by)
-        VALUES (?,?,?,?,?,?,?,?)",
+        "INSERT INTO joined(space,phase,save,branch,start,into_work,conflicts,taken_back,by)
+        VALUES (?,?,?,?,?,?,?,?,?)",
     )
     .bind(&handed.worker.space)
     .bind(&handed.worker.phase)
@@ -505,6 +507,7 @@ async fn join(
     .bind(newer)
     .bind(&handed.files)
     .bind(json(joins.conflicts))
+    .bind(json(joins.taken_back))
     .bind(owner)
     .execute(tx)
     .await?;

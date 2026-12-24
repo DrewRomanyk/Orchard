@@ -61,6 +61,9 @@ pub struct Repository {
     pub git: PathBuf,
     /// Whether that is inside the folder. If not, show `git` to the owner before using it.
     pub inside: bool,
+    /// The branch the folder stands on, such as `next`. `None` if it stands on none, or if that
+    /// cannot be told from its `HEAD` alone.
+    pub branch: Option<String>,
 }
 
 impl Repository {
@@ -70,15 +73,24 @@ impl Repository {
         let Some(git) = git_folder(&folder)? else {
             return refused("That folder is not the top of a git repository");
         };
-        let git = match read_line(&git.join("commondir"))? {
-            Some(shared) => git.join(shared).canonicalize()?,
-            None => git,
+        // A worktree has a HEAD of its own, and shares the rest.
+        let own = git;
+        let git = match read_line(&own.join("commondir"))? {
+            Some(shared) => own.join(shared).canonicalize()?,
+            None => own.clone(),
         };
         if !(git.join("objects").is_dir() && git.join("refs").is_dir()) {
             return refused("That folder is not a git repository");
         }
         let inside = git.starts_with(&folder);
-        Ok(Self { git, inside })
+        // A reftable keeps the real HEAD somewhere else.
+        let elsewhere = fs::symlink_metadata(git.join("reftable")).is_ok();
+        let branch = if elsewhere { None } else { stands_on(&own) };
+        Ok(Self {
+            git,
+            inside,
+            branch,
+        })
     }
 
     /// `reference` is the branch that is going to be read or written.
@@ -233,6 +245,30 @@ fn git_folder(folder: &Path) -> Result<Option<PathBuf>> {
         Ok(_) => refused("The .git in that folder is neither a file nor a folder"),
         Err(_) => Ok(folder.join("HEAD").is_file().then(|| folder.to_owned())),
     }
+}
+
+/// The branch in the HEAD of a git folder. Whatever is odd there is no reason to refuse the folder.
+fn stands_on(git: &Path) -> Option<String> {
+    let head = git.join("HEAD");
+    // Git takes the name of a link as the branch, whatever the file behind it says.
+    if !fs::symlink_metadata(&head).ok()?.is_file() {
+        return None;
+    }
+    let line = read_line(&head).ok()??;
+    let name = line.to_str()?.strip_prefix("ref:")?.trim_start();
+    let name = name.strip_prefix("refs/heads/")?;
+    is_branch_name(name).then(|| name.to_owned())
+}
+
+/// The rules of `git check-ref-format`.
+fn is_branch_name(name: &str) -> bool {
+    let odd = |c: char| c.is_control() || " ~^:?*[\\".contains(c);
+    let part = |part: &str| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock");
+    name.split('/').all(part)
+        && !name.contains(odd)
+        && !name.contains("..")
+        && !name.contains("@{")
+        && !name.ends_with('.')
 }
 
 /// The only line of one of git's small files. `None` if there is no such file.

@@ -293,8 +293,12 @@ pub struct PhaseView {
 pub struct JoinedView {
     pub branch: String,
     pub commit: String,
+    /// The work that it came into.
+    pub work: String,
     /// The files that did not fit.
     pub conflicts: Vec<String>,
+    /// Files whose work was taken out of the base branch again, and so out of this work too.
+    pub taken_back: Vec<String>,
     /// A result was handed in since, so nobody has to look at it any more.
     pub settled: bool,
 }
@@ -1433,7 +1437,7 @@ const WAITING: &str = "SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e
     AND e.connection IS NULL AND e.kind IN ('decision','interpretation','note','design','check_changed')
     ORDER BY d.seq";
 
-const JOINED: &str = "SELECT j.phase, j.branch, j.start, j.conflicts,
+const JOINED: &str = "SELECT j.*,
     EXISTS (SELECT 1 FROM results r WHERE r.space=j.space AND r.phase=j.phase
         AND r.save>=j.save) AS settled
     FROM joined j JOIN current_saves s ON s.space=j.space AND s.phase=j.phase AND s.number=j.save
@@ -1543,11 +1547,13 @@ impl CheckView {
 }
 
 impl JoinedView {
-    fn from(row: &SqliteRow) -> Result<Self> {
+    pub(crate) fn from(row: &SqliteRow) -> Result<Self> {
         Ok(Self {
             branch: row.try_get("branch")?,
             commit: row.try_get("start")?,
+            work: row.try_get("into_work")?,
             conflicts: from_json(row.try_get("conflicts")?)?,
+            taken_back: from_json(row.try_get("taken_back")?)?,
             settled: row.try_get("settled")?,
         })
     }

@@ -5,7 +5,7 @@ use std::future::Future;
 
 use serde::{Deserialize, Serialize};
 
-use crate::types::*;
+use crate::{by_use::Token, types::*};
 
 pub type Reply<T> = Result<T, Refusal>;
 
@@ -186,6 +186,8 @@ desk! {
         /// Its agent wants to know which tools it has.
         list_tools(worker: &Worker) -> ();
         reach(worker: &Worker) -> ();
+        /// Runs the command of an account that is paid by use. The answer is written nowhere.
+        fresh_token(worker: &Worker) -> Token;
         brief(worker: &Worker) -> Brief;
         take_messages(worker: &Worker) -> Digest;
         save_progress(worker: &Worker, call: &str, save: SaveProgress) -> Saved;
@@ -266,6 +268,10 @@ told! {
         commit: String,
         /// The files that did not fit.
         conflicts: Vec<String>,
+        /// Files whose work was merged before and taken out of the base branch again. It is not in
+        /// the worker's files any more either.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        taken_back: Vec<String>,
         to_do: String,
     }
 

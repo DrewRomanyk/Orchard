@@ -94,10 +94,15 @@ pub(super) fn branch(of: &UpstreamView) -> orchard_runner::Result<Upstream> {
 impl Orchard {
     /// Asks right before a start, and goes on without an answer after a while.
     pub(super) async fn ask_upstream_now(&self, project: &ProjectView) {
+        self.ask_upstream_soon(project, Wants::JustNow).await;
+    }
+
+    /// It is asked on after the owner's patience, and then what was read last counts.
+    pub(super) async fn ask_upstream_soon(&self, project: &ProjectView, wants: Wants) {
         if project.upstream.is_some() {
             let project = project.clone();
             let ask = |orchard: Self| async move {
-                orchard.ask_upstream(&project, Wants::JustNow).await;
+                orchard.ask_upstream(&project, wants).await;
             };
             let _ = timeout(PATIENCE, self.spawn(ask)).await;
         }

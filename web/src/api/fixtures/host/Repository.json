@@ -2,5 +2,10 @@
   {
     "git": "/code/orchard/.git",
     "inside": true
+  },
+  {
+    "branch": "next",
+    "git": "/code/orchard/.git",
+    "inside": true
   }
 ]

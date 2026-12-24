@@ -1,18 +1,29 @@
-use std::{env, path::PathBuf, time::Duration};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use serde_json::{Value, json};
 
 use super::{
-    Adapter, Assignment, Availability, Ending, Exit, Failure, Kind, LineKind, LogLine, Reader,
-    Reset, Stream, Trouble, WhyNot, at, check, environment, failure, installed,
+    Adapter, Assignment, Availability, ByUse, Ending, Exit, Failure, Kind, LineKind, LogLine,
+    Reader, Reset, Stream, Trouble, WhyNot, at, check, environment, failure, gateway, installed,
     instructions_stay_inside, probe, spellings, takes_any_case, text,
 };
-use crate::{claude_names::STEERS, error::Result, run::Launch, toolbox::tool_folders};
+use crate::{
+    claude_names::STEERS,
+    error::{Result, refused},
+    run::Launch,
+    toolbox::tool_folders,
+};
 
 /// Anthropic's Claude Code. Checked against 2.1.354 without a model run, so the limits below are
 /// what its documentation says. The owner's tap that every run needs is the Host's to enforce.
 pub struct Claude {
     pub program: PathBuf,
+    /// `None` for the owner's own plan.
+    pub by_use: Option<ByUse>,
 }
 
 const OWN: &[&str] = &["CLAUDE_CONFIG_DIR"];
@@ -48,14 +59,15 @@ const QUIET: &[(&str, &str)] = &[
     ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
     ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1"),
     ("CLAUDE_CODE_DISABLE_CRON", "1"),
-    ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
+    gateway::QUIET,
     ("ENABLE_CLAUDEAI_MCP_SERVERS", "false"),
 ];
 
 impl Claude {
     pub fn installed(path: &str) -> Self {
         let program = installed("claude", path);
-        Self { program }
+        let by_use = None;
+        Self { program, by_use }
     }
 
     /// What its commands cannot read, and what they can after all.
@@ -72,7 +84,6 @@ impl Claude {
     #[cfg(target_os = "linux")]
     fn itself(&self) -> Result<PathBuf> {
         use super::{started_by, unusual};
-        use crate::error::refused;
         use std::{fs, io::Read};
 
         let Ok(program) = fs::canonicalize(&self.program) else {
@@ -248,9 +259,23 @@ impl Adapter for Claude {
                 who: None,
             };
         };
+        if let Some(by_use) = &self.by_use {
+            let goes = gateway::claude_to(&self.program, &by_use.address);
+            return Availability {
+                version: Some(version),
+                why_not: goes.why_not_there("Claude Code", &by_use.address),
+                who: Some(by_use.id.clone()),
+            };
+        }
         let limit = Duration::from_secs(10);
-        let status = probe::ask(&self.program, &["auth", "status"], OWN, limit)
-            .and_then(|a| serde_json::from_str::<Value>(&a.out).ok());
+        let status = probe::ask_with(
+            &self.program,
+            &["auth", "status"],
+            OWN,
+            &[gateway::QUIET],
+            limit,
+        )
+        .and_then(|a| serde_json::from_str::<Value>(&a.out).ok());
         // The same person can have a plan of their own and one of a team.
         let who = status.as_ref().and_then(|s| {
             let (email, team) = (s["email"].as_str()?, s["orgId"].as_str()?);
@@ -268,6 +293,7 @@ impl Adapter for Claude {
             )),
             Some(_) => None,
         };
+        let why_not = gateway::of_claude(&self.program).why_not("Claude Code", why_not);
         Availability {
             version: Some(version),
             why_not,
@@ -297,7 +323,17 @@ impl Adapter for Claude {
             "args": assignment.mcp.args,
         }}});
         let mcp = run.write("claude-mcp.json", mcp.to_string().as_bytes())?;
-        let settings = self.settings(assignment)?.to_string();
+        let mut settings = self.settings(assignment)?;
+        let mut env = match &self.by_use {
+            None => environment(assignment, OWN),
+            Some(by_use) => {
+                settings["apiKeyHelper"] = helper(assignment)?.into();
+                let mut env = environment(assignment, &[]);
+                env.extend(through(by_use, &run.folder("claude")?));
+                env
+            }
+        };
+        let settings = settings.to_string();
         let settings = run.write("claude-settings.json", settings.as_bytes())?;
         let mut args: Vec<String> = [
             "--print",
@@ -326,13 +362,13 @@ impl Adapter for Claude {
         for path in assignment.readable.iter().filter(|path| path.is_dir()) {
             args.extend(["--add-dir".into(), text(path)]);
         }
-        if let Some(model) = &assignment.model {
+        let by_use = self.by_use.as_ref().map(|by_use| &by_use.model);
+        if let Some(model) = by_use.or(assignment.model.as_ref()) {
             args.extend(["--model".into(), model.clone()]);
         }
         if let Some(effort) = assignment.effort {
             args.extend(["--effort".into(), effort.as_str().into()]);
         }
-        let mut env = environment(assignment, OWN);
         // Otherwise its own temporary files are in /tmp, which its commands cannot read then.
         env.push(("CLAUDE_CODE_TMPDIR".into(), text(&assignment.scratch)));
         env.extend(QUIET.iter().map(|(k, v)| ((*k).into(), (*v).into())));
@@ -348,6 +384,47 @@ impl Adapter for Claude {
     fn reader(&self) -> Box<dyn Reader> {
         Box::new(ClaudeReader::default())
     }
+}
+
+/// The line for a shell that Claude Code runs whenever it needs a token: at first, after some
+/// minutes, and when the old one is refused. It runs outside of the sandbox of the commands.
+fn helper(assignment: &Assignment) -> Result<String> {
+    let Some(token) = &assignment.token else {
+        return refused("Such an account needs a command for its token");
+    };
+    let program = text(&token.program);
+    let words = [&program].into_iter().chain(&token.args);
+    let words = words.map(|word| format!("'{}'", word.replace('\'', r"'\''")));
+    Ok(words.collect::<Vec<_>>().join(" "))
+}
+
+/// Names for every kind of work that Claude Code chooses a model for by itself.
+const MODELS: [&str; 7] = [
+    "ANTHROPIC_MODEL",
+    "ANTHROPIC_DEFAULT_FABLE_MODEL",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL",
+    // Also for small work on the side.
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    "CLAUDE_CODE_SUBAGENT_MODEL",
+    "CLAUDE_CODE_AUTO_MODE_MODEL",
+];
+
+/// An empty settings folder keeps the owner's sign-in out, so their plan never pays instead.
+fn through(by_use: &ByUse, folder: &Path) -> Vec<(String, String)> {
+    let headers = by_use.headers.iter();
+    let headers: Vec<_> = headers
+        .map(|(name, value)| format!("{name}: {value}"))
+        .collect();
+    let mut env = vec![
+        ("CLAUDE_CONFIG_DIR".into(), text(folder)),
+        ("ANTHROPIC_BASE_URL".into(), by_use.address.clone()),
+    ];
+    if !headers.is_empty() {
+        env.push(("ANTHROPIC_CUSTOM_HEADERS".into(), headers.join("\n")));
+    }
+    env.extend(MODELS.map(|name| (name.into(), by_use.model.clone())));
+    env
 }
 
 #[derive(Default)]
@@ -416,6 +493,10 @@ impl ClaudeReader {
         // `subtype` can say success for a request that failed. `is_error` cannot.
         if event["is_error"] == false && at(event, "/subtype") == "success" {
             return Ending::Finished;
+        }
+        // It goes on about a script and a command of its own, which the owner has neither of here.
+        if said.starts_with("Your apiKeyHelper script is failing") {
+            return Ending::failed(Failure::SignedOut, "Claude Code got no token");
         }
         let detail = match said {
             "" => at(event, "/subtype"),

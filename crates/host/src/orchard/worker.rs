@@ -19,6 +19,7 @@ use super::{
 };
 use crate::{
     Tool,
+    by_use::Token,
     desk::*,
     types::{HelpKind, HelpState, Id, Problem, Refusal, TaskStage, TaskSummary, With},
 };
@@ -530,6 +531,21 @@ impl WorkerDesk for Orchard {
         self.live.called(&worker);
         self.store.reach(&worker).await?;
         Ok(())
+    }
+
+    async fn fresh_token(&self, worker: &Worker) -> Reply<Token> {
+        let worker = holder(worker);
+        let account = self.standing(&worker).await?.account;
+        let token = self.token_for(&account).await;
+        if let Err(refusal) = &token {
+            // The tool only says that it was refused.
+            self.say_once(&worker, &refusal.message).await;
+        }
+        // The command can take a minute, and the run can be over by now.
+        if !self.store.is_active(&worker).await? {
+            return Err(over());
+        }
+        token
     }
 
     async fn brief(&self, worker: &Worker) -> Reply<Brief> {

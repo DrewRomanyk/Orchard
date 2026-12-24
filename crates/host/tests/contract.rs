@@ -42,7 +42,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         ],
     );
     let leads = all(LeadStatus::ALL, |status| project(Some(lead(status))));
-    add("Repository", vec![json(&samples::repository())]);
+    add(
+        "Repository",
+        [None, Some("next")]
+            .map(|branch| json(&samples::repository(branch)))
+            .into(),
+    );
     add(
         "Project",
         [vec![project(None)], leads]
@@ -361,6 +366,7 @@ const PARTS: &[&str] = &[
     "PhaseLine",
     "RevisionLine",
     "RunningWorker",
+    "TestIt",
     "SetAside",
     "SettingsShown",
     "Skill",

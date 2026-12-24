@@ -8,6 +8,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from product import Product
+from roomy import Roomy
 from runner import CAN, Runner, Unfit, serve
 
 
@@ -326,7 +327,70 @@ class Says_all_the_right_words(Runner):
                 else "outdated"}
 
 
-BROKEN = {kind.__name__: kind for kind in Runner.__subclasses__()}
+class Room_with_the_home_folder(Roomy):
+    def needed(self):
+        return {**super().needed(), "readable": [str(self.product.file.parent / "computer/owner")]}
+
+
+class Room_around_the_home_folder(Roomy):
+    def needed(self):
+        return {**super().needed(), "readable": [str(self.product.file.parent / "computer")]}
+
+
+class Room_with_its_own_sign_in(Roomy):
+    """The folder that Orchard gave it is one of Orchard's private ones."""
+    def needed(self):
+        return {**super().needed(), "readable": [str(self.data)]}
+
+
+class Room_with_another_plugin(Roomy):
+    def needed(self):
+        return {**super().needed(), "readable": [str(self.product.file.parent / "other-plugin")]}
+
+
+class Room_with_a_service(Roomy):
+    def needed(self):
+        return {**super().needed(), "readable": ["/sys"]}
+
+
+class Room_through_a_link(Roomy):
+    def needed(self):
+        link = self.product.file.parent / "computer/owner/link"
+        if not link.is_symlink():
+            link.symlink_to("tool")
+        return {**super().needed(), "readable": [str(link)]}
+
+
+class Room_with_a_file_to_write(Roomy):
+    """A program that renews a sign-in puts a new file there, and that fails for a single one."""
+    def needed(self):
+        told = super().needed()
+        return {**told, "writable": told["readable"][1]}
+
+
+class Room_with_one_more_server(Roomy):
+    """Only after the owner confirmed it."""
+    def needed(self):
+        told, asked = super().needed(), self.data / "asked"
+        if asked.exists():
+            told["servers"].append("elsewhere.example.com:443")
+        asked.touch()
+        return told
+
+
+class Goes_without_its_room(Roomy):
+    """An Orchard that knows no rooms would start this one in the open."""
+    def is_ready(self, ask):
+        return True
+
+
+class Does_not_wait_for_its_room(Roomy):
+    def wait_for_the_room(self, ask):
+        pass
+
+
+KINDS = [*Runner.__subclasses__(), *Roomy.__subclasses__()]
+BROKEN = {kind.__name__: kind for kind in KINDS if kind is not Roomy}
 
 if __name__ == "__main__":
     serve(BROKEN[sys.argv[1]](Product(sys.argv[2], mortal=True)))

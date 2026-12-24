@@ -7,6 +7,7 @@ mod owner;
 mod plain;
 mod publish;
 mod sending;
+mod taken;
 mod unlock;
 mod upstream;
 
@@ -22,10 +23,11 @@ pub use changes::{Becomes, ChangedName, Changes, FileChange};
 pub use files::{LeftOut, Reason};
 pub(crate) use folder::empty_repository;
 pub use folder::{park, remove};
-pub use newer::Joined;
+pub use newer::{Apart, Joined, WouldJoin};
 pub use owner::{Chosen, Repository};
 pub use publish::{Found, Got, Half, Known, Looked, OneCommit, Onto, Opened, Request, Stood};
 pub use sending::{Place, Programs, author};
+pub use taken::{Sent, TakenBack};
 pub use upstream::{Newer, SignIn, Upstream};
 
 use crate::error::{Error, Result, failed, refused};

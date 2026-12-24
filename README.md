@@ -4,7 +4,7 @@ An early local experiment in design-led engineering. One approval should survive
 
 You describe an outcome and approve a design. The coding agents you connect do the work in phases, each in its own copy of your repository. You answer their questions, read the result with its checks, and accept it. Orchard then adds a branch to your repository. It never pushes, merges or publishes.
 
-An agent can run on a plan or on an API key. Only plans work so far.
+An agent can run on a plan or pay by use. Plans work, and so do Claude Code and Codex on an account that is paid by use, also [through a company gateway](docs/pay-by-use.md). If your own setup sends Claude Code or Codex through a gateway, Orchard says so and starts nothing on the plan.
 
 ## Try it
 
@@ -60,15 +60,16 @@ A check runs in a fresh copy of the exact commit, without a network and without 
 | Codex | Your ChatGPT plan | Worked in real runs. Commands run in its sandbox, without a network. |
 | Antigravity | Your Google plan | Worked in real runs. Commands can read and write `/tmp`. |
 | Claude Code | Your Claude plan | **Never run through Orchard so far.** Built from its documentation. It starts when you tap, or by itself where you approved exactly that beforehand. |
+| [One that you add](docs/pay-by-use.md) for Claude Code or Codex | By use, at a gateway or at the maker of the tool | Real tools worked against a stand-in gateway on Linux. No real gateway was tried yet. |
 
-Every tool sends what it reads to its provider, and runs with your own sign-in. The [runner's notes](crates/runner/README.md#what-each-tools-sandbox-stops) say what each sandbox stops and which of that we tested. Use projects whose code you trust.
+Every tool sends what it reads to its provider, and runs with your own sign-in, or with a token of the account that you added. The [runner's notes](crates/runner/README.md#what-each-tools-sandbox-stops) say what each sandbox stops and which of that we tested. Use projects whose code you trust.
 
 ### Not built yet
 
 - Windows, and use from a phone. Another computer reaches Orchard only [through SSH](docs/start-on-linux.md#4-open-it-on-your-laptop).
 - An installer, and updates by itself. A newer Orchard brings older data up to date when it starts, but an older one refuses newer data.
 - Comments and checks from GitHub, and deploys. Sending an accepted result to GitHub as a pull request [is built](docs/decisions/014-publishing.md), but never ran against the real GitHub.
-- More than one person, or accounts with an API key
+- More than one person. Counting what an account costs that is paid by use
 - Starting a next worker by itself after a usage limit or a failure
 
 ## Work on Orchard

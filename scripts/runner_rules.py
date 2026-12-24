@@ -1,7 +1,9 @@
 """What the JSON schemas of the runner contract cannot say: how a line is written, and how one
 fits the others. crates/runner/src/contract has the same rules."""
 import json
+import os
 import re
+import stat
 from pathlib import Path, PurePosixPath
 
 from jsonschema import Draft202012Validator
@@ -73,6 +75,41 @@ def check_place(request):
         ensure(apart, f"{path} overlaps with another folder")
 
 
+# The system as it runs. A service behind a socket there would work for the agent outside its room.
+RUNNING = ("/proc", "/sys", "/dev", "/run", "/var/run")
+
+
+def touches(one, other):
+    return one == other or inside(one, other) or inside(other, one)
+
+
+def check_room(room, home, closed, confirmed=None):
+    """What Orchard refuses to put into a room, by the names alone. closed are Orchard's own
+    folders, also this runner's, and those of the other plugins."""
+    for path in (room["program"], *room["readable"]):
+        ensure(path != home and not inside(home, path), "It is the home folder, or that is in it")
+        reaches = any(touches(path, one) for one in closed)
+        ensure(not reaches, "It reaches into a folder of Orchard or of another plugin")
+        ensure(not any(touches(path, one) for one in RUNNING), "It reaches into the running system")
+    same = confirmed is None or in_any_order(room) == in_any_order(confirmed)
+    ensure(same, "The owner confirmed another room")
+
+
+def in_any_order(room):
+    """The arguments keep theirs, because that has a meaning."""
+    return room | {name: sorted(room[name]) for name in ("readable", "servers")}
+
+
+def check_disk(room):
+    """The same names lead there, and to something that a room can hold."""
+    for path in (room["program"], *room["readable"]):
+        ensure(os.path.exists(path), "Something of it is not there")
+        ensure(os.path.realpath(path) == path, "It goes through a link")
+        kind = os.stat(path).st_mode
+        plain = stat.S_ISREG(kind) or stat.S_ISDIR(kind) and path != room["program"]
+        ensure(plain, "It is another kind of file")
+
+
 def is_vague(end):
     return "unknown" in (end["is"], end.get("because"))
 
@@ -106,6 +143,8 @@ class Talk:
         self.heard += 1
         if request["call"] == "describe":
             return self.describe(answer["accounts"])
+        if request["call"] == "room":
+            return None
         run = self.runs.setdefault(request["run"], {
             "files": request["files"], "demands": None, "thread": None, "turn": None,
             "end": None, "wishes": {}, "unnamed": set(), "settled": set(), "asked": 0, "next": None,
