@@ -45,6 +45,9 @@ export const isUntouched = (draft: Draft, saved: SettingsShown): boolean => {
   return !draft.sent && same(plain(draft), plain(typedOf(saved)));
 };
 
+/** Orchard refused what was sent, so nothing is on its way any more. */
+export const unsent = ({ sent: _, ...draft }: Draft): Draft => draft;
+
 /** Once the owner's own tap is saved, whatever they wrote since goes on from there. */
 export function settled(draft: Draft, saved: SettingsShown): Draft {
   const { sent, ...rest } = draft;

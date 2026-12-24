@@ -1,17 +1,17 @@
-import { useEffect, useMemo, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState, type RefObject } from "react";
 import * as paths from "../api/paths.ts";
-import type { Account, Approval, NewRevision, Project, Task } from "../api/types.ts";
+import type { Account, Approval, CheckCommand, NewRevision, Project, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { Doc, Inert } from "../text/Text.tsx";
 import { compare, condense, type Row } from "../ui/lines.ts";
 import { Act, Field, More, Place, Wait, When } from "../ui/parts.tsx";
-import { useShown } from "../ui/shown.ts";
+import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { accountName, count, list } from "../ui/words.ts";
 import { Plan } from "./Begin.tsx";
-import { OlderChecks, olderOf } from "./OlderChecks.tsx";
+import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
 import { approved as approvedOf, designChanged, undecided } from "./facts.ts";
 import type { TaskView } from "./Task.tsx";
 
@@ -35,9 +35,9 @@ export interface Reading {
  * `heading` is the ID of the heading above it, which gets the focus after a change. `kept` holds what is
  * being read while the owner looks at something else, so that no other revision takes its place unseen.
  */
-export function DesignView({ task, project, accounts, revision, show, heading, kept }: {
+export function DesignView({ task, project, projectUnread, accounts, revision, show, heading, kept }: {
   kept: RefObject<Reading | undefined>;
-  task: Task; project: Project | undefined; accounts: Account[] | undefined; revision: number | undefined; show: TaskView["show"]; heading: string;
+  task: Task; project: Project | undefined; projectUnread: boolean; accounts: Account[] | undefined; revision: number | undefined; show: TaskView["show"]; heading: string;
 }) {
   const { design } = task;
   const { latest, publication, edit } = design;
@@ -134,7 +134,7 @@ export function DesignView({ task, project, accounts, revision, show, heading, k
           <Button variant="outline" className="mt-2" onClick={() => setFull(shown)}>Show all of it</Button>
         </div>
       )}
-      {isLatest && !approved && <Approve key={shown} task={task} project={project} accounts={accounts} shown={shown} off={off} heading={heading} />}
+      {isLatest && !approved && <Approve key={shown} task={task} project={project} projectUnread={projectUnread} accounts={accounts} shown={shown} off={off} heading={heading} />}
       {isLatest && !draft && <p><Button variant="outline" onClick={write}>Edit the design</Button></p>}
     </div>
   );
@@ -145,27 +145,39 @@ function nameOf(n: number, approved: number | undefined, newest: number): string
   return `r${n}${marks.length ? ` (${marks.join(", ")})` : ""}`;
 }
 
-function Approve({ task, project, accounts, shown: revision, off, heading }: {
-  task: Task; project: Project | undefined; accounts: Account[] | undefined; shown: number; off: string | false; heading: string;
+const CHECKS = "the checks that count for this task";
+
+function Approve({ task, project, projectUnread, accounts, shown: revision, off, heading }: {
+  task: Task; project: Project | undefined; projectUnread: boolean; accounts: Account[] | undefined; shown: number; off: string | false; heading: string;
 }) {
   const change = useChange("design");
+  const known = commandsOf({ task, project, projectUnread });
   const { publication, edit, latest } = task.design;
   const asks = new Map(task.requests.map((r) => [r.id, r]));
   const now = {
     revision, newest: latest.number, text: latest.text, publication: approvedOf(task), plan: task.plan.version,
     sections: edit && [edit.protectedSections, edit.otherSections],
-    older: olderOf(task, project)?.checks,
+    // Before the first approval the task has none of its own.
+    checks: publication && known?.commands,
     closes: (edit?.closes ?? []).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
     running: publication ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: p.name, accountId: p.run!.accountId, generation: p.run!.generation })) : [],
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: p.name }] : []; }) : [],
   };
   const { closes, running, results } = now;
-  const shown = useShown(now, {
+  const shown = useShown(known && now, {
     revision: "the revision", newest: "the newest revision", text: "the text", publication: designChanged, plan: "what this task waits for", sections: "which sections differ",
-    // Taking the new ones is the owner's own tap, just above.
-    older: (_, now) => now && "the checks that this task keeps",
+    checks: CHECKS,
     closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated",
   });
+  // The owner's own tap just below is no news to them. Whatever else changed still is.
+  const [taken, setTaken] = useState<CheckCommand[]>();
+  const { changed, round, read } = shown;
+  const own = taken && same(taken, now.checks) && same(changed, [CHECKS]);
+  useLayoutEffect(() => {
+    if (!own) return;
+    read(round);
+    setTaken(undefined);
+  }, [own, read, round]);
   return (
     <section className={cardVariants({ tone: "needs" })} aria-label={`Approve r${revision}`} id="approve" tabIndex={-1}>
       <h3 className="text-lg font-semibold">{publication ? "Is this change right?" : "Is this the right thing to build?"}</h3>
@@ -183,7 +195,8 @@ function Approve({ task, project, accounts, shown: revision, off, heading }: {
       )}
       {results.length > 0 && <p>The result of <Inert text={list(results.map((p) => p.name))} /> becomes outdated and can no longer be accepted.</p>}
       <Plan task={task} />
-      <OlderChecks task={task} project={project} focus="approve" />
+      {projectUnread && <Unread />}
+      <OlderChecks task={task} project={project} focus="approve" taken={setTaken} />
       <Act look="go" change={change} shown={shown} off={closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : off} onAct={(was) =>
         void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
           revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
