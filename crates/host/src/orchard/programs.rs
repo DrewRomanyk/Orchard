@@ -83,6 +83,7 @@ fn home() -> PathBuf {
 impl Orchard {
     /// Tries the usual programs and those of the project's checks in this worker's sandbox,
     /// unless that was done for this project and account, and puts the answer into its brief.
+    /// `strange` means that somebody else can have written what is in its folder.
     pub(super) async fn try_programs(
         &self,
         worker: &Worker,
@@ -90,6 +91,7 @@ impl Orchard {
         project: &ProjectView,
         adapter: Arc<dyn Adapter>,
         assignment: &Assignment,
+        strange: bool,
     ) -> Reply<()> {
         let (orchard, folder) = (self.clone(), assignment.folder.clone());
         let scratch = assignment.scratch.clone();
@@ -103,7 +105,15 @@ impl Orchard {
             )
         });
         let (tools, trust) = tools.await?;
-        let first = trust.map(|set| first(&set));
+        let first = trust.map(|set| match strange {
+            // They can name any command, or a script that is somebody else's now.
+            true => {
+                "This project has settings for mise, and somebody else can have changed what they \
+                     start. So mise does not trust your folder. Leave it like that."
+                    .into()
+            }
+            false => first(&set),
+        });
         let question = Question {
             project: project.id.clone(),
             account: account.into(),

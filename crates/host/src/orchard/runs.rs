@@ -382,8 +382,16 @@ impl Orchard {
         fault::point("copied");
         if standing.task.is_some() {
             let project = self.project_view(&standing.project).await?;
-            self.try_programs(worker, account, &project, adapter.clone(), &assignment)
-                .await?;
+            let strange = standing.before.is_some();
+            self.try_programs(
+                worker,
+                account,
+                &project,
+                adapter.clone(),
+                &assignment,
+                strange,
+            )
+            .await?;
         }
         if stopped(told) {
             return Ok(None);

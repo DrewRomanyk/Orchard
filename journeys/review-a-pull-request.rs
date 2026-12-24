@@ -274,7 +274,10 @@ fn one_tap_reviews_exactly_what_was_shown() {
     orchard.accept(id, "Review", false);
     place.assert_untouched(&before);
 
-    // A newer commit is another task. This time none of their code runs.
+    // A newer commit is another task. This time none of their code runs, and also no settings of
+    // theirs can start anything for the reviewer.
+    std::fs::write(github.copy.join("mise.toml"), "[env]\nA = 'b'\n").unwrap();
+    place.script("review", "hang\n");
     std::fs::write(github.copy.join("ring.txt"), "Much later\n").unwrap();
     let newer = github.push();
     let shown = orchard.get(&asking(&project, LINK));
@@ -286,6 +289,14 @@ fn one_tap_reviews_exactly_what_was_shown() {
         (&task["review"]["follows"], &task["review"]["version"]),
         (&json!(id), &json!(newer))
     );
+    let working = orchard.until_status(second, "Review", "working");
+    let review = phase(&working, "Review");
+    let brief = call(&place, review, "get_brief", &json!({})).unwrap();
+    let first = text(&brief["commands"]["first"]);
+    assert!(first.contains("does not trust your folder"), "{first}");
+    assert!(!brief.to_string().contains("MISE_TRUSTED"), "{brief}");
+    let result = json!({ "summary": "Nothing", "gaps": [], "handled": [] });
+    call(&place, review, "finish_phase", &result).unwrap();
     let task = orchard.until_status(second, "Review", "result");
     assert_eq!(phase(&task, "Review")["checks"], json!([]));
     assert_eq!(phase(&task, "Review")["result"]["commit"], *newer);
