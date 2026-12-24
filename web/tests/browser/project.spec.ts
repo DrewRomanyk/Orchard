@@ -594,10 +594,10 @@ test("the owner says how a result is tried, changes it and takes it away", async
   await expect(part.getByRole("button", { name: "Remove this command" })).toHaveCount(0);
   await opens.fill("needs");
   await expect(save).toHaveAccessibleDescription("Enter the command first.");
-  // Without a shell the program would get the five characters.
+  // The table of what cannot work is in try-draft.test.ts.
   await command.fill("vite --port $PORT");
-  await expect(part.getByText("Nothing puts the port in place of $PORT here.")).toBeVisible();
-  await expect(save).toHaveAccessibleDescription("Put a shell around the command, as in the example.");
+  await expect(part.getByText("Only a shell puts the port in place of $PORT. Write sh -c '…' around the whole command")).toBeVisible();
+  await expect(save).toHaveAccessibleDescription("First change the command, above.");
   await command.fill("  sh -c 'vite --port $PORT'  ");
   await expect(part.getByText("Runs sh -c vite --port $PORT")).toBeVisible();
   for (const wrong of ["needs", "//other.example", "/a b", "/\\other.example", ""]) {
@@ -634,8 +634,15 @@ test("the owner says how a result is tried, changes it and takes it away", async
   await expect(part.getByText("Changed while you were here: the command, its address or its line")).toBeVisible();
   await expect(remove).toHaveAttribute("aria-disabled", "true");
   await part.getByRole("button", { name: "I read what changed" }).click();
+  // Whoever empties the field to take it away finds the button, and nothing that they wrote is left.
+  await line.fill("Mine");
+  await expect(remove).toHaveCount(0);
+  await command.fill("");
+  await expect(save).toHaveAccessibleDescription("Enter the command, or remove it below.");
   await remove.click();
-  await expect(command).toHaveValue("");
+  await expect(line).toHaveValue("");
+  await expect(opens).toHaveValue("/");
+  await expect(part.getByRole("group", { name: "Changed since you began" })).toHaveCount(0);
   await expect(remove).toHaveCount(0);
   expect(project(orchard).howToTry).toBeUndefined();
   expect(orchard.sent().at(-1)!.body).toMatchObject({ was: had });

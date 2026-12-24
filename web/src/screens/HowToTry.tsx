@@ -8,29 +8,9 @@ import { Act, CommandWords, Facts, Field } from "../ui/parts.tsx";
 import { useNothingShown, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHost, type Change } from "../ui/use.ts";
 import { joinCommand, splitCommand } from "../ui/words.ts";
+import { cannotWork, howOf, missing, trimmed, typedOf } from "./tryDraft.ts";
 
-/** As the owner types it. */
-interface Typed { line: string; opens: string; note: string }
-
-const typedOf = (how: HowToTry | undefined): Typed => ({ line: joinCommand(how?.command ?? []), opens: how?.opens ?? "/", note: how?.note ?? "" });
-const trimmed = ({ line, opens, note }: Typed): Typed => ({ line: joinCommand(splitCommand(line)), opens: opens.trim(), note: note.trim() });
-const sent = ({ line, opens, note }: Typed): HowToTry => ({ command: splitCommand(line), opens, ...(note && { note }) });
-
-const SHELLS = /(?:^|\/)(?:sh|bash|zsh|dash|fish)$/;
 const EXAMPLE = "sh -c 'npm ci && exec node_modules/.bin/vite --host 127.0.0.1 --port $PORT'";
-
-/** Nothing puts the port there without a shell. */
-const isLeftAsTyped = ([program = "", ...more]: string[]) => !SHELLS.test(program) && more.some((word) => /\$\{?PORT\b/.test(word)) && !more.some((word) => SHELLS.test(word));
-
-function missing({ line, opens, note }: Typed, had: boolean): string | undefined {
-  const command = splitCommand(line);
-  return !command.length ? had ? "Enter the command. To take it away, remove it below." : "Enter the command first."
-    : command.some((word) => !word.trim()) ? "No argument can be empty."
-    : isLeftAsTyped(command) ? "Put a shell around the command, as in the example."
-    : !/^\/(?!\/)[^\s\\]*$/.test(opens) ? "The address to open starts with one /, such as /needs, and has no spaces."
-    : [...note].length > 200 ? "The line beside the link has at most 200 characters."
-    : undefined;
-}
 
 /** How the owner opens the page of a result. It is no check, so it is saved by itself and touches no task. */
 export function HowToTryPart({ project, className }: { project: Project; className: string }) {
@@ -42,6 +22,9 @@ export function HowToTryPart({ project, className }: { project: Project; classNa
   const remove = useChange();
   const { now, wanted, nothing, arrived, outdated, written, edit, goOn, drop } = useEdit(key, typedOf(howToTry), trimmed, change);
   const command = splitCommand(now.line);
+  const wrong = cannotWork(command);
+  // What the owner's own tap removed is no news to them.
+  const newer = outdated && !remove.busy;
   const send = (by: typeof change, body: Omit<SetHowToTry, "requestId">, say: string, sent?: string) =>
     void by.send<Project, SetHowToTry>(path, body, {
       say, focus: "try", ...(sent && { sent }),
@@ -54,11 +37,19 @@ export function HowToTryPart({ project, className }: { project: Project; classNa
         If this project has a page, you can open it as a result changes it, before you accept that result. For that, Orchard needs
         the program that serves the page. Saving it here starts nothing, and it is no check.
       </p>
+      <p>
+        Trying a result runs code that an agent wrote. It is closed off from your files and from the internet. So far this works only
+        if Orchard runs on a Mac.
+      </p>
       <ul className="grid list-disc gap-1 pl-5.5 text-muted-foreground">
-        <li>It has to listen on the port that Orchard gives it in <code>PORT</code>, at the address <code>127.0.0.1</code>.</li>
+        <li>The program has to listen on the port that Orchard gives it in <code>PORT</code>, at the address <code>127.0.0.1</code>.</li>
         <li>It has to stay in the foreground, as a program does that you end with Ctrl+C.</li>
         <li>It reaches nothing else: no internet, no database and no second server.</li>
-        <li>It starts in a fresh copy with only what is committed. As for a check, it installs its packages first, and its downloads have to be there already.</li>
+        <li>
+          It starts in a fresh copy with only what is committed, and nothing is installed there. So the command has to install the
+          packages first, as in the example, from downloads that are on this computer already.
+          For some tools you prepare those once, see <code>docs/prepare-downloads.md</code>.
+        </li>
       </ul>
       <p className="text-muted-foreground">An example, for a page made with npm and Vite:</p>
       <p><code>{EXAMPLE}</code></p>
@@ -67,13 +58,13 @@ export function HowToTryPart({ project, className }: { project: Project; classNa
         itself needs no shell.
       </p>
       {arrived && <p role="status" className="note">What you wrote is saved.</p>}
-      {outdated && <Newer saved={howToTry} keep={() => { goOn(); focusOn("save-try"); }} drop={() => { drop(); focusOn("save-try"); }} />}
-      <Fields change={change} className="gap-3">
+      {newer && <Newer saved={howToTry} keep={() => { goOn(); focusOn("save-try"); }} drop={() => { drop(); focusOn("save-try"); }} />}
+      <Fields change={remove.busy ? remove : change} className="gap-3">
         <Field label="Command that serves the page">
           {(ids) => <input {...ids} value={now.line} spellCheck={false} autoComplete="off" onChange={(e) => edit({ line: e.target.value })} />}
         </Field>
         <CommandWords command={command} />
-        {isLeftAsTyped(command) && <p>Nothing puts the port in place of <code>$PORT</code> here. Write <code>sh -c '…'</code> around the command.</p>}
+        {wrong && <p><Inert text={wrong} /></p>}
         <Field label="Address to open" hint="What comes after the name and the port. / is the first page.">
           {(ids) => <input {...ids} value={now.opens} spellCheck={false} autoComplete="off" onChange={(e) => edit({ opens: e.target.value })} />}
         </Field>
@@ -82,14 +73,14 @@ export function HowToTryPart({ project, className }: { project: Project; classNa
         </Field>
       </Fields>
       <div id="save-try" tabIndex={-1}>
-        <Act change={change} shown={useNothingShown()} off={outdated ? "First decide what counts, above." : nothing ? "Nothing is changed." : missing(wanted, Boolean(howToTry))}
-          onAct={() => send(change, { howToTry: sent(wanted), ...(howToTry && { was: howToTry }) }, "Saved. Nothing has started.", key)}>Save how to try it</Act>
+        <Act change={change} shown={useNothingShown()} off={newer ? "First decide what counts, above." : nothing ? "Nothing is changed." : missing(wanted, Boolean(howToTry))}
+          onAct={() => send(change, { howToTry: howOf(wanted), ...(howToTry && { was: howToTry }) }, "Saved. Nothing has started.", key)}>Save how to try it</Act>
       </div>
       {written && !outdated && (
         <Button variant="link" className="justify-self-start px-0" onClick={() => { drop(); focusOn("save-try"); }}>Drop what I wrote here</Button>
       )}
-      {howToTry && !written && (
-        <Remove was={howToTry} change={remove} onRemove={(was) => send(remove, { was }, "Removed. Nothing can be tried now.")} />
+      {howToTry && !outdated && (!written || !command.length) && (
+        <Remove was={howToTry} change={remove} onRemove={(was) => send(remove, { was }, "Removed. Nothing can be tried now.", key)} />
       )}
     </section>
   );
