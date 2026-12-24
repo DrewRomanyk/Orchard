@@ -16,6 +16,37 @@ pub struct Model {
     pub efforts: Vec<String>,
 }
 
+/// A model that worked, as the tool named it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answered {
+    pub model: String,
+    /// The tool asked for this one, and it is another.
+    pub instead_of: Option<String>,
+}
+
+impl Answered {
+    /// `None` if that is no name.
+    pub(super) fn new(asked: &str, model: &str) -> Option<Self> {
+        let is_other = is_a_model(asked) && !is_same(asked, model);
+        is_a_model(model).then(|| Self {
+            model: model.into(),
+            instead_of: is_other.then(|| asked.into()),
+        })
+    }
+}
+
+/// A provider can add the date of a model to its name. Claude Code adds what else it asks of one,
+/// as in `[1m]`.
+fn is_same(asked: &str, model: &str) -> bool {
+    let bare = |name: &str| name.split('[').next().unwrap_or_default().to_lowercase();
+    let (asked, model) = (bare(asked), bare(model));
+    let date = model.strip_prefix(&asked);
+    date.is_some_and(|rest| match rest.strip_prefix('-') {
+        Some(date) => date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()),
+        None => rest.is_empty(),
+    })
+}
+
 /// Whether this can be the name of a model or of an effort. It becomes an argument of a program.
 pub fn is_a_model(name: &str) -> bool {
     (1..=200).contains(&name.len())

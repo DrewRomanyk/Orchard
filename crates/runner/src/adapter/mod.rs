@@ -15,7 +15,7 @@ use std::{
 pub use antigravity::{Antigravity, tool_log_says_why};
 pub use claude::Claude;
 pub use codex::Codex;
-pub use models::{Model, is_a_model};
+pub use models::{Answered, Model, is_a_model};
 pub use probe::{Answer, run_to_end, told_to_stop};
 pub(crate) use probe::{answer, ask as asked};
 use serde::{Deserialize, Serialize};
@@ -299,6 +299,10 @@ impl Reset {
 /// Turns one tool's output into log lines and an ending. Lines arrive without their line break.
 pub trait Reader: Send {
     fn line(&mut self, stream: Stream, line: &[u8]) -> Vec<LogLine>;
+    /// The model that the last line named, if that is news. Only what the tool itself says counts.
+    fn answered(&mut self) -> Option<Answered> {
+        None
+    }
     /// Called once, after the last line, unless Orchard stopped the run.
     fn end(&mut self, exit: Exit) -> Ending;
 }

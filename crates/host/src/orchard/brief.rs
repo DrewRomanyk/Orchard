@@ -5,7 +5,7 @@ use std::path::Path;
 
 use orchard_packs::{Pack, Skill, Snapshot, Workflow, load_packs};
 use orchard_store::{
-    AccountView, PhaseSummary, PhaseView, ResultView, Returned, RunView, TaskView, Worker,
+    AccountView, Named, PhaseSummary, PhaseView, ResultView, Returned, RunView, TaskView, Worker,
 };
 
 use super::{Orchard, Reply, SPACE, blocking, nothing_here, show};
@@ -188,7 +188,7 @@ fn handed_on(evidence: Vec<Claim>) -> (Vec<Claim>, Option<String>) {
     )
 }
 
-/// Only a plugin can say which model worked.
+/// Not every tool says which model worked.
 fn made_by(run: Option<&RunView>, accounts: &[AccountView]) -> MadeBy {
     let id = run.map_or("unknown", |run| &run.account);
     let account = accounts.iter().find(|account| account.id == id);
@@ -202,20 +202,22 @@ fn made_by(run: Option<&RunView>, accounts: &[AccountView]) -> MadeBy {
     MadeBy {
         account: account.map_or(id, |account| &account.name).into(),
         tool: tool.into(),
-        model: run.and_then(model_of).unwrap_or_else(|| model.into()),
+        model: run
+            .and_then(|run| model_of(run.models.as_deref(), run.asks.model.as_deref()))
+            .unwrap_or_else(|| model.into()),
     }
 }
 
-/// What a plugin named, if it did.
-fn model_of(run: &RunView) -> Option<String> {
-    let models = run.models.as_deref().unwrap_or_default();
+/// What the tool or a plugin named, or else what the owner chose.
+fn model_of(named: Option<&[Named]>, chosen: Option<&str>) -> Option<String> {
+    let models = named.unwrap_or_default();
     let of = |answered: bool| {
         let models = models.iter().filter(|one| one.answered == answered);
         let names: Vec<_> = models.map(|one| &*one.model).collect();
         (!names.is_empty()).then(|| names.join(", then "))
     };
     of(true).or_else(|| {
-        let asked = of(false)?;
+        let asked = of(false).or_else(|| chosen.map(Into::into))?;
         Some(format!(
             "It was asked for {asked}, and did not say which one answered."
         ))
@@ -422,6 +424,23 @@ mod tests {
     const DESIGN: &str = "# Quiet hours\n\nIntro.\n\n## Acceptance\n\n- At night nothing \
         rings,\n  not even once.\n- In the morning it does.\n1. Even on Sunday.\n\n```sh\n# Not a \
         heading\n```\n\n## Out of **scope**\n\n- The weekend.\n";
+
+    #[test]
+    fn a_model_that_was_only_asked_for_is_never_said_to_have_worked() {
+        let one = |model: &str, answered| Named {
+            model: model.into(),
+            answered,
+        };
+        let (asked, other) = (one("large", false), one("small", true));
+        assert_eq!(model_of(None, None), None);
+        assert_eq!(model_of(Some(&[]), None), None);
+        let nobody = "It was asked for large, and did not say which one answered.";
+        assert_eq!(model_of(None, Some("large")).unwrap(), nobody);
+        let asked_only = std::slice::from_ref(&asked);
+        assert_eq!(model_of(Some(asked_only), Some("short")).unwrap(), nobody);
+        let both = [asked, other];
+        assert_eq!(model_of(Some(&both), Some("large")).unwrap(), "small");
+    }
 
     #[test]
     fn the_acceptance_cases_are_read_from_their_section_only() {
