@@ -85,8 +85,9 @@ Each revision of a design remembers, for every task it waits for, which revision
 
 ## What this costs
 
-- A squash merge needs a tap, unless Orchard opened the pull request itself.
-- **A merge confirmed by hand may not be in the local base branch yet.** Then a worker would start without that code. So `notInBase` marks a wait whose merge the repository does not show, and the page says it beside Start.
+- A squash merge needs a tap, unless Orchard opened the pull request itself. The owner says that it is merged, and then starts the first phase that waited for it, because nobody can tell whether the code is there. The later phases of that task do not ask again.
+- **A merge confirmed by hand may not be in the local base branch yet.** Then a worker would start without that code. So `notInBase` marks a wait whose merge the repository does not show, the page says it beside Start, and nothing that needs it starts by itself.
+- **A later phase does not get the code of a merge that it waited for,** because it starts from the work before it. `startsWithout` says so for each phase, and such a phase does not start by itself. The owner is asked at each one that clearly lacks the merge. [The contract](../../contracts/waits/README.md#who-said-that-a-point-is-reached) has the rule. Bringing the merge in is not decided, see [issue 100](https://github.com/DrewRomanyk/Orchard/issues/100).
 - A result that is taken back after its merge holds up the next steps of every task that waited for the merge, until the new result is merged.
 - Four small things are stored for each task: what was announced last, the step it was at then, whether that was called free, and since when it is done.
 - Each change reads what is known about every task of the space. That keeps one place with the rules, and the queries stay the same few however many tasks there are.

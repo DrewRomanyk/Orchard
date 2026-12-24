@@ -1,15 +1,30 @@
 //! Whether accepted work is in the base branch of its project. Only the repository says so, and a
 //! commit that is not there proves nothing, because a squash makes another one. See decision 009.
 
-use std::{collections::BTreeSet, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
-use orchard_core::point::{Point, Source};
+use orchard_core::{
+    phase::Status,
+    point::{Point, Reading, Source},
+    wait::{StartsFrom, Step, Without},
+};
 use orchard_runner::Commit;
-use orchard_store::{AcceptedCommit, ProjectView, Report, Taken, TaskView, UpstreamView};
-use tokio::time::{Instant, timeout_at};
+use orchard_store::{
+    AcceptedCommit, ProjectView, Report, StartTap, Taken, TaskView, UpstreamView, WaitView,
+};
+use tokio::time::{Instant, timeout, timeout_at};
 
-use super::{Orchard, Reply, SPACE, fault, first::StartedBy, lock, runner, upstream::name};
-use crate::types::{Problem, Refusal};
+use super::{
+    Orchard, Reply, SPACE, fault,
+    first::StartedBy,
+    lock, runner,
+    show::{self, Around},
+    upstream::name,
+};
+use crate::types::{Problem, Refusal, WithoutMerge};
 
 /// How long a start waits for all the repositories that it asks.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -51,6 +66,10 @@ pub(super) struct Attempt {
     pub earlier: Option<Instant>,
 }
 
+/// How long a start or a page waits for git to compare a few commits. It takes some milliseconds,
+/// and not a second with many thousands of commits in between.
+const COMPARING: Duration = Duration::from_secs(5);
+
 /// The commits that were looked for in one commit of the base branch, each with its result. The
 /// answer about them cannot change until the branch does.
 #[derive(Default)]
@@ -58,6 +77,152 @@ pub struct Looked {
     /// The branches and where they were.
     head: String,
     commits: BTreeSet<(String, String)>,
+}
+
+/// A merge that a phase waited for is not where it starts, or nobody can tell.
+pub struct StartsWithout {
+    pub says: String,
+    /// It does not start by itself like this.
+    pub needs_owner: bool,
+    /// Git could not be asked. The page says that nobody can tell, and a tap still works.
+    failed: Option<Refusal>,
+}
+
+impl StartsWithout {
+    pub fn shown(&self) -> WithoutMerge {
+        WithoutMerge {
+            says: self.says.clone(),
+            asks_first: self.needs_owner || self.failed.is_some(),
+        }
+    }
+
+    /// Whether it may start by itself. An error is no answer that the owner could have given
+    /// before, because what it hides can be a merge that is clearly missing.
+    pub fn may_start_itself(self) -> Reply<()> {
+        match self {
+            Self {
+                failed: Some(why), ..
+            } => Err(why),
+            Self {
+                needs_owner: true,
+                says,
+                ..
+            } => {
+                let why = format!("{says} Start it yourself if that is fine.");
+                Err(Refusal::new(Problem::Blocked, why))
+            }
+            Self { .. } => Ok(()),
+        }
+    }
+}
+
+/// What a step needs of a task whose merge it waited for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Needed {
+    /// The base branch shows the merge.
+    seen: bool,
+    /// The first step that waited for it.
+    by: Step,
+}
+
+/// The tasks whose merge a step waited for, itself or with a step before it.
+fn needed(waits: &[WaitView], step: Step) -> BTreeMap<&str, Needed> {
+    let mut all: BTreeMap<&str, Needed> = BTreeMap::new();
+    for one in waits {
+        let is_merge = one.wait.until >= Point::Merged && one.reads == Reading::Reached;
+        if is_merge && one.wait.step <= step {
+            let (seen, by) = (!one.not_in_base, one.wait.step);
+            let task = all.entry(&one.wait.on).or_insert(Needed { seen, by });
+            task.by = task.by.min(by);
+        }
+    }
+    all
+}
+
+/// What the next worker of a phase starts from, in words and as a commit. `before` is the name of
+/// the phase before it, and `base` where the work on it `began` or would begin.
+fn start<'a>(
+    save: Option<&'a str>,
+    before: Option<&'a str>,
+    began: Option<&str>,
+    base: &'a str,
+    branch: &'a str,
+) -> (StartsFrom<'a>, &'a str) {
+    match (save, before) {
+        (Some(save), _) => (StartsFrom::Save, save),
+        (None, Some(before)) => (StartsFrom::Phase(before), base),
+        (None, None) if began.is_some() => (StartsFrom::Beginning, base),
+        (None, None) => (StartsFrom::Branch(branch), base),
+    }
+}
+
+/// The tasks whose merge is not there, and those about which nobody can tell.
+struct Compared<'a> {
+    missing: Vec<&'a String>,
+    unknown: Vec<&'a String>,
+    failed: Option<Refusal>,
+}
+
+fn compare<'a>(
+    accepted: &'a [AcceptedCommit],
+    has: Reply<Vec<Option<bool>>>,
+    needed: &BTreeMap<&str, Needed>,
+) -> Compared<'a> {
+    let (has, failed) = match has {
+        Ok(has) => (has, None),
+        Err(why) => (vec![None; accepted.len()], Some(why)),
+    };
+    // What was accepted and what was sent of it are two commits, and one of them is enough.
+    let mut by_task: Vec<(&String, Vec<_>)> = Vec::new();
+    for (one, has) in accepted.iter().zip(has) {
+        match by_task.iter_mut().find(|(task, _)| **task == one.task) {
+            Some((_, all)) => all.push(has),
+            None => by_task.push((&one.task, vec![has])),
+        }
+    }
+    let (mut missing, mut unknown) = (Vec::new(), Vec::new());
+    for (task, has) in by_task {
+        if has.contains(&Some(true)) {
+            continue;
+        }
+        // A squash makes another commit, so its absence proves nothing.
+        match needed[&**task].seen && !has.contains(&None) {
+            true => missing.push(task),
+            false => unknown.push(task),
+        }
+    }
+    Compared {
+        missing,
+        unknown,
+        failed,
+    }
+}
+
+/// Whether the owner started an earlier phase with the same question on screen. `before` are the
+/// phases before this one, each with where its work began, and this one builds on all of them. `by`
+/// is the first step that waited for the merge, and `since` is [`Store::merge_known_since`].
+///
+/// If the waits changed after that tap, nobody knows whether that question was there.
+///
+/// [`Store::merge_known_since`]: orchard_store::Store::merge_known_since
+fn is_answered(
+    taps: &[StartTap],
+    before: &[(&str, Option<&str>)],
+    plan: i64,
+    by: Step,
+    since: Option<i64>,
+) -> bool {
+    let answers = |tap: &StartTap| {
+        let builds_on = (before.iter().enumerate()).any(|(position, (phase, base))| {
+            tap.phase == *phase && Some(&*tap.base) == *base && by <= step_at(position)
+        });
+        builds_on && tap.plan == plan && since.is_some_and(|since| since < tap.at)
+    };
+    taps.iter().any(answers)
+}
+
+fn step_at(position: usize) -> Step {
+    Step::Phase(u32::try_from(position + 1).unwrap_or(u32::MAX))
 }
 
 impl Orchard {
@@ -152,6 +317,121 @@ impl Orchard {
         let look = looks.get(&project.id)?;
         let same = look.base == project.base && look.upstream == project.upstream;
         same.then_some(look.done)
+    }
+
+    /// What each phase that can get another worker would start without, by phase.
+    pub(super) async fn all_without(
+        &self,
+        view: &TaskView,
+        project: &ProjectView,
+        around: &Around,
+    ) -> Reply<BTreeMap<String, StartsWithout>> {
+        let mut all = BTreeMap::new();
+        for (position, phase) in view.summary.phases.iter().enumerate() {
+            if matches!(phase.status, Status::Working | Status::Done) {
+                continue;
+            }
+            if let Some(base) = show::base(view, position, around)
+                && let Some(without) = self.without(view, position, &base, project).await?
+            {
+                all.insert(phase.id.clone(), without);
+            }
+        }
+        Ok(all)
+    }
+
+    /// Asks git whether the commit that the next worker of a phase starts from has every merge that
+    /// the phase waited for. `base` is where the work on it started or would start. `None` if it
+    /// has them all. The work of another project is never in this one, so nothing is said about it.
+    pub(super) async fn without(
+        &self,
+        view: &TaskView,
+        position: usize,
+        base: &str,
+        project: &ProjectView,
+    ) -> Reply<Option<StartsWithout>> {
+        let needed = needed(&view.summary.plan.waits, step_at(position));
+        if needed.is_empty() {
+            return Ok(None);
+        }
+        let mut accepted = self.store.accepted_commits(SPACE, &project.id).await?;
+        accepted.retain(|one| needed.contains_key(&*one.task));
+        if accepted.is_empty() {
+            return Ok(None);
+        }
+        let full = &view.phases[position];
+        let branch = project.upstream.as_ref().map(name);
+        let (from, start) = start(
+            full.save.as_ref().map(|save| &*save.commit),
+            position
+                .checked_sub(1)
+                .map(|before| &*view.summary.phases[before].name),
+            full.base.as_deref(),
+            base,
+            branch.as_ref().unwrap_or(&project.base),
+        );
+        let has = self.has(&project.id, &accepted, start).await;
+        let compared = compare(&accepted, has, &needed);
+        let mut answered = BTreeSet::new();
+        if !compared.unknown.is_empty() && position > 0 {
+            let taps = self.store.start_taps(SPACE, &view.summary.id).await?;
+            let before: Vec<_> = view.phases[..position]
+                .iter()
+                .map(|one| (&*one.id, one.base.as_deref()))
+                .collect();
+            let plan = view.summary.plan.version;
+            // A task has one accepted result, also if there are more commits of it.
+            let results: BTreeMap<_, _> = (accepted.iter())
+                .map(|one| (&one.task, &one.result))
+                .collect();
+            for task in &compared.unknown {
+                let since = self.store.merge_known_since(SPACE, results[task]).await?;
+                if is_answered(&taps, &before, plan, needed[task.as_str()].by, since) {
+                    answered.insert(*task);
+                }
+            }
+        }
+        let tasks = self.store.task_lines(SPACE, Some(&project.id)).await?;
+        let titles: BTreeMap<_, _> = tasks.iter().map(|one| (&one.id, &*one.title)).collect();
+        let title = |task: &&String| titles.get(*task).copied().unwrap_or_default();
+        let (answered, unknown): (Vec<_>, Vec<_>) =
+            (compared.unknown.iter()).partition(|task| answered.contains(**task));
+        let without = Without {
+            missing: compared.missing.iter().map(title).collect(),
+            unknown: unknown.into_iter().map(title).collect(),
+            answered: answered.into_iter().map(title).collect(),
+        };
+        let says = without.says(&view.summary.phases[position].name, from);
+        Ok(says.map(|says| StartsWithout {
+            says,
+            needs_owner: without.needs_owner(),
+            failed: compared.failed,
+        }))
+    }
+
+    /// Whether `start` has each of these commits. This runs under the owner's turn too, so nobody
+    /// waits long for it.
+    async fn has(
+        &self,
+        project: &str,
+        accepted: &[AcceptedCommit],
+        start: &str,
+    ) -> Reply<Vec<Option<bool>>> {
+        let start = Commit::parse(start)?;
+        let commits = accepted.iter().map(|one| Commit::parse(&one.commit));
+        let commits = commits.collect::<orchard_runner::Result<Vec<_>>>()?;
+        let ask = async {
+            let copy = self.copy_of(project).await?;
+            runner(move || copy.contained_within(COMPARING, &commits, &start)).await
+        };
+        // The copy can be busy as well.
+        timeout(COMPARING, ask).await.unwrap_or_else(|_| {
+            let why = format!(
+                "Git did not say within {} seconds whether the merges are there.",
+                COMPARING.as_secs()
+            );
+            Err(Refusal::new(Problem::Failed, why))
+        })
     }
 
     /// Writes down what the base branch has. If nobody can tell, that is written down too, and
@@ -310,17 +590,165 @@ impl Orchard {
     }
 }
 
-#[test]
-fn what_was_read_for_an_earlier_try_counts_for_a_minute() {
-    let now = Instant::now();
-    let ago = |seconds| now - Duration::from_secs(seconds);
-    let done = |began, ended| Done {
-        began: ago(began),
-        ended: ago(ended),
-    };
-    // It took much longer than any try waits.
-    assert!(done(600, 50).counts_since(Some(ago(600))));
-    assert!(!done(600, 70).counts_since(Some(ago(600))), "it is old");
-    assert!(!done(20, 5).counts_since(Some(ago(19))), "it began before");
-    assert!(!done(20, 5).counts_since(None), "no try was refused for it");
+#[cfg(test)]
+mod tests {
+    use orchard_core::wait::Wait;
+
+    use super::*;
+
+    #[test]
+    fn what_was_read_for_an_earlier_try_counts_for_a_minute() {
+        let now = Instant::now();
+        let ago = |seconds| now - Duration::from_secs(seconds);
+        let done = |began, ended| Done {
+            began: ago(began),
+            ended: ago(ended),
+        };
+        // It took much longer than any try waits.
+        assert!(done(600, 50).counts_since(Some(ago(600))));
+        assert!(!done(600, 70).counts_since(Some(ago(600))), "it is old");
+        assert!(!done(20, 5).counts_since(Some(ago(19))), "it began before");
+        assert!(!done(20, 5).counts_since(None), "no try was refused for it");
+    }
+
+    fn wait(on: &str, step: u32, until: Point, reads: Reading) -> WaitView {
+        WaitView {
+            wait: Wait {
+                step: Step::Phase(step),
+                on: on.into(),
+                until,
+            },
+            reads,
+            why: String::new(),
+            by_owner: false,
+            not_in_base: false,
+            says: None,
+        }
+    }
+
+    #[test]
+    fn a_step_needs_only_the_merges_that_it_waited_for() {
+        let waits = [
+            wait("later", 3, Point::Merged, Reading::Reached),
+            wait("both", 2, Point::Merged, Reading::Reached),
+            wait("both", 1, Point::FlagSome, Reading::Reached),
+            wait("accepted", 1, Point::Accepted, Reading::Reached),
+            wait("open", 1, Point::Merged, Reading::NotYet),
+        ];
+        let by = |step| Needed {
+            seen: true,
+            by: Step::Phase(step),
+        };
+        let at = |step| needed(&waits, Step::Phase(step));
+        assert_eq!(at(1), BTreeMap::from([("both", by(1))]));
+        assert_eq!(at(2), at(1), "Review waits for the other one");
+        assert_eq!(at(3), BTreeMap::from([("both", by(1)), ("later", by(3))]));
+    }
+
+    #[test]
+    fn continue_goes_on_from_the_last_save_and_not_from_where_the_work_began() {
+        let from = |save, before, began| start(save, before, began, "base", "main");
+        assert_eq!(from(None, None, None), (StartsFrom::Branch("main"), "base"));
+        let began = Some("base");
+        assert_eq!(from(None, None, began), (StartsFrom::Beginning, "base"));
+        let implement = Some("Implement");
+        let after = (StartsFrom::Phase("Implement"), "base");
+        assert_eq!(from(None, implement, began), after);
+        let saved = (StartsFrom::Save, "save");
+        assert_eq!(from(Some("save"), implement, began), saved);
+        assert_eq!(from(Some("save"), None, began), saved);
+    }
+
+    #[test]
+    fn what_git_does_not_say_is_never_taken_as_there_or_as_missing() {
+        let commit = |task: &str| AcceptedCommit {
+            task: task.into(),
+            result: String::new(),
+            commit: String::new(),
+            merged_by: None,
+        };
+        let accepted = ["alarms", "alarms", "bells"].map(commit);
+        let of = |seen| {
+            let by = Step::Phase(1);
+            BTreeMap::from([
+                ("alarms", Needed { seen, by }),
+                ("bells", Needed { seen, by }),
+            ])
+        };
+        let names = |has, seen| {
+            let found = compare(&accepted, has, &of(seen));
+            let named = |all: Vec<&String>| all.into_iter().cloned().collect::<Vec<_>>().join(", ");
+            (
+                named(found.missing),
+                named(found.unknown),
+                found.failed.is_some(),
+            )
+        };
+        let (yes, no) = (Some(true), Some(false));
+        assert_eq!(
+            names(Ok(vec![no, yes, yes]), true),
+            (String::new(), String::new(), false)
+        );
+        assert_eq!(
+            names(Ok(vec![no, no, yes]), true),
+            ("alarms".into(), String::new(), false)
+        );
+        assert_eq!(
+            names(Ok(vec![no, no, yes]), false),
+            (String::new(), "alarms".into(), false),
+            "it can be there as another commit"
+        );
+        assert_eq!(
+            names(Ok(vec![no, None, no]), true),
+            ("bells".into(), "alarms".into(), false),
+            "the history is cut off"
+        );
+        let error = || Err(Refusal::new(Problem::Failed, "Git is not there."));
+        assert_eq!(
+            names(error(), true),
+            (String::new(), "alarms, bells".into(), true)
+        );
+    }
+
+    #[test]
+    fn an_error_of_git_is_not_what_the_owner_answered() {
+        let start = |needs_owner, failed: Option<&str>| {
+            let without = StartsWithout {
+                says: "Orchard cannot see it.".into(),
+                needs_owner,
+                failed: failed.map(|why| Refusal::new(Problem::Failed, why)),
+            };
+            without.may_start_itself().map_err(|why| why.message)
+        };
+        assert_eq!(start(false, None), Ok(()));
+        let asks = "Orchard cannot see it. Start it yourself if that is fine.";
+        assert_eq!(start(true, None).unwrap_err(), asks);
+        let why = "Git is not there.";
+        assert_eq!(start(false, Some(why)).unwrap_err(), why);
+        assert_eq!(start(true, Some(why)).unwrap_err(), why);
+    }
+
+    #[test]
+    fn a_tap_answers_only_for_the_work_and_the_merge_that_it_was_about() {
+        let tap = |phase: &str, base: &str, plan, at| StartTap {
+            phase: phase.into(),
+            base: base.into(),
+            plan,
+            at,
+        };
+        let before = [("implement", Some("a")), ("verify", Some("b"))];
+        let is = |one, by| is_answered(&[one], &before, 4, Step::Phase(by), Some(10));
+        assert!(is(tap("implement", "a", 4, 11), 1));
+        assert!(is(tap("verify", "b", 4, 11), 1));
+        assert!(is(tap("verify", "b", 4, 11), 2));
+        for (other, by) in [
+            (tap("implement", "a", 4, 11), 2),
+            (tap("implement", "c", 4, 11), 1),
+            (tap("implement", "a", 3, 11), 1),
+            (tap("implement", "a", 4, 10), 1),
+            (tap("review", "a", 4, 11), 1),
+        ] {
+            assert!(!is(other.clone(), by), "{other:?}");
+        }
+    }
 }

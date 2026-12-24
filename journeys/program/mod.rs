@@ -664,12 +664,16 @@ impl Orchard {
         body["signedIn"] = self.signed_in(account);
     }
 
-    /// A Lead on the stand-in that may start by itself.
-    pub fn add_lead(&self, project: &str) {
+    pub fn allow_spending(&self) {
         self.tap(
             "/api/accounts/stand-in/budget",
             &json!({ "budget": "no_limit", "was": "not_set" }),
         );
+    }
+
+    /// A Lead on the stand-in that may start by itself.
+    pub fn add_lead(&self, project: &str) {
+        self.allow_spending();
         self.tap(
             &format!("/api/projects/{project}/lead"),
             &json!({ "accountId": STAND_IN, "startsItself": true }),
