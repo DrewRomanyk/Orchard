@@ -3425,9 +3425,14 @@ async fn a_note_and_an_acceptance_at_once_never_leave_the_note_unread() -> Resul
 
 #[tokio::test]
 async fn a_restart_finds_a_worker_whose_start_was_cut_short() -> Result<()> {
+    const MOST: u32 = 40;
     let team = Team::open().await?;
     let mut committed = 0;
-    for round in 0..8 {
+    // How often a start pauses after its commit is up to the computer, so go on until one was cut there.
+    for round in 0..MOST {
+        if round >= 8 && committed > 0 {
+            break;
+        }
         for pauses in 0..60 {
             let task = team.new_task(&team.project).await?;
             let phase = team.phases_of(&task).await?.remove(0);
@@ -3453,7 +3458,10 @@ async fn a_restart_finds_a_worker_whose_start_was_cut_short() -> Result<()> {
             }
         }
     }
-    assert!(committed > 0, "no start was cut short after its commit");
+    assert!(
+        committed > 0,
+        "no start was cut short after its commit in {MOST} rounds"
+    );
     Ok(())
 }
 
