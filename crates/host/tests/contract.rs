@@ -69,6 +69,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let previews = all(PreviewState::ALL, |state| json(&preview(state)));
     add("Preview", previews);
     add("OlderChecks", vec![json(&older_checks())]);
+    add("RunningCheck", vec![json(&running_check())]);
     let unread = Upstream {
         read_at: None,
         problem: None,
@@ -282,6 +283,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         vec![json(&name(None)), json(&name(Some(FileKind::Link)))],
     );
     add("Changes", vec![json(&changes()), json(&all_listed)]);
+    add("WouldBring", vec![json(&would_bring())]);
     let fine = PullRequest {
         title_problem: None,
         programs_unsure: None,

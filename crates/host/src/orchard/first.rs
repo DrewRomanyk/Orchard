@@ -6,14 +6,8 @@ use std::collections::BTreeSet;
 
 use orchard_core::phase::{Blocker, Status};
 use orchard_store::{AccountView, Refusal as No, TaskView};
-use tokio::time::timeout;
 
-use super::{
-    Orchard, Reply, brief,
-    merges::{StartsWithout, patience},
-    owner::refused,
-    projects::Head,
-};
+use super::{Orchard, Reply, brief, merges::StartsWithout, owner::refused, projects::Head};
 use crate::types::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -101,18 +95,7 @@ impl Orchard {
             return Ok(None);
         }
         let project = self.project_view(&view.summary.project).await?;
-        self.ask_upstream_now(&project).await;
-        let (orchard, of) = (self.clone(), project.clone());
-        // It goes on without us if it takes long, and can count for the next try.
-        let read = tokio::spawn(async move { orchard.read_heads(&of).await });
-        let failed = |_| Refusal::new(Problem::Failed, "Orchard could not finish this.");
-        match timeout(patience(), read).await {
-            Ok(read) => read.map_err(failed).map(Some),
-            Err(_) => match self.head_for(&project, &attempt) {
-                Some(head) => Ok(Some(head)),
-                None => Err(self.no_answer(&attempt, &project.name)),
-            },
-        }
+        self.newest_base(&project, &attempt).await.map(Some)
     }
 
     /// Everything again under the owner's turn, without waiting for anybody. `head` is from

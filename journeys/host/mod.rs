@@ -195,6 +195,7 @@ impl OwnerDesk for Desk {
         read initiative(initiative: &str) -> Initiative = samples::initiative();
         read design_revision(task: &str, revision: i64) -> DesignRevision = samples::revision();
         read changes(phase: &str, of: &str) -> Changes = samples::changes();
+        read newer_base(phase: &str, of: &str, save: i64) -> WouldBring = samples::would_bring();
         read pull_request(task: &str) -> PullRequest = samples::pull_request();
         read lead_notes(project: &str) -> Changes = samples::changes();
         read trials(project: &str) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
@@ -353,6 +354,7 @@ impl WorkerDesk for Desk {
             design: None,
             last_save: None,
             base_commit: None,
+            newer_base: None,
             earlier: vec![],
             taken_up: vec![],
             commands: None,

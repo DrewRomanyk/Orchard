@@ -9,7 +9,7 @@ use crate::{
     commands::Tap,
     leads::may_act,
     projects::kind_name,
-    read::SaveView,
+    read::{JoinedView, SaveView},
     sessions::Role,
     values::new_id,
     workers::{Asks, Worker},
@@ -803,7 +803,35 @@ impl Store {
         }
         let way = way_to(&mut tx, space, phase, of).await?;
         // Each worker starts from the last save before it. The first one of them started the work.
-        Ok(way.into_iter().next().map(|(_, base, _)| base))
+        let Some((_, first, _)) = way.into_iter().next() else {
+            return Ok(None);
+        };
+        // An earlier save keeps the start that it had. This has to agree with `phase_facts`.
+        let moved: Option<String> = sqlx::query_scalar(
+            "SELECT j.start FROM joined j JOIN saves s USING(space,phase)
+            WHERE s.space=? AND s.phase=? AND s.files=? AND j.save<=s.number
+            ORDER BY s.number, j.save DESC LIMIT 1",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(of)
+        .fetch_optional(&mut *tx)
+        .await?;
+        Ok(Some(moved.unwrap_or(first)))
+    }
+
+    /// What did not fit when the base branch came into the work on a phase.
+    pub async fn joined_apart(&self, space: &str, phase: &str) -> Result<Vec<JoinedView>> {
+        let all = sqlx::query(
+            "SELECT j.*, EXISTS (SELECT 1 FROM results r WHERE r.space=j.space AND r.phase=j.phase
+                AND r.save>=j.save) AS settled
+            FROM joined j WHERE j.space=? AND j.phase=? AND j.conflicts<>'[]' ORDER BY j.save",
+        )
+        .bind(space)
+        .bind(phase)
+        .fetch_all(&self.0)
+        .await?;
+        all.iter().map(JoinedView::from).collect()
     }
 
     /// Everybody whose work is in a commit of a phase, oldest first. `since` is an earlier commit of
@@ -821,7 +849,20 @@ impl Store {
             way.drain(..=there);
         }
         let mut all = Vec::new();
-        for (generation, _, _) in way.iter().filter(|(_, base, to)| base != to) {
+        for (generation, _, to) in way.iter().filter(|(_, base, to)| base != to) {
+            // Orchard made the first save of a run that brought the base branch in.
+            let by_orchard = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM joined j JOIN saves s
+                    ON s.space=j.space AND s.phase=j.phase AND s.number=j.save
+                    WHERE j.space=? AND j.phase=? AND s.generation=? AND s.files=?)",
+            )
+            .bind(space)
+            .bind(phase)
+            .bind(generation)
+            .bind(to);
+            if by_orchard.fetch_one(&mut *tx).await? {
+                continue;
+            }
             let (account, summary) = sqlx::query_as(
                 "SELECT r.account, (SELECT o.summary FROM results o WHERE o.space=r.space
                     AND o.phase=r.phase AND o.generation=r.generation)

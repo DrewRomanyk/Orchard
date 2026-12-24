@@ -73,6 +73,12 @@
     "openTasks": 1,
     "prepared": "/data/orchard/prepared/pr-1",
     "repo": "/code/orchard",
+    "runningCheck": {
+      "name": "test",
+      "startedAt": "2026-12-21T22:20:00Z",
+      "taskId": "t-1",
+      "title": "Bells"
+    },
     "unseenChecks": [
       "test"
     ],
@@ -159,6 +165,12 @@
     "openTasks": 1,
     "prepared": "/data/orchard/prepared/pr-1",
     "repo": "/code/orchard",
+    "runningCheck": {
+      "name": "test",
+      "startedAt": "2026-12-21T22:20:00Z",
+      "taskId": "t-1",
+      "title": "Bells"
+    },
     "unseenChecks": [
       "test"
     ],
@@ -228,6 +240,12 @@
     "openTasks": 1,
     "prepared": "/data/orchard/prepared/pr-1",
     "repo": "/code/orchard",
+    "runningCheck": {
+      "name": "test",
+      "startedAt": "2026-12-21T22:20:00Z",
+      "taskId": "t-1",
+      "title": "Bells"
+    },
     "unseenChecks": [
       "test"
     ],

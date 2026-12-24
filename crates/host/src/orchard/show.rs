@@ -19,7 +19,8 @@ use orchard_packs as packs;
 use orchard_store as store;
 
 use super::{
-    Reply, asks, attached::quoted, brief, checks::Now, merges::StartsWithout, upstream::Asked,
+    Reply, asks, attached::quoted, brief, checks::Now, merges::StartsWithout, newer,
+    upstream::Asked,
 };
 use crate::types::*;
 
@@ -614,6 +615,9 @@ fn phase(
         base_problem: (around.head.as_ref())
             .filter(|_| position == 0 && base_commit.is_none())
             .and_then(|head| Some(head.as_ref().err()?.message.clone())),
+        newer_base: (around.starts_at())
+            .filter(|head| first != Some(head) && newer::can_get(view, position))
+            .cloned(),
         base_commit,
         needs_review: full.needs_review,
         went_ahead: full.went_ahead,
@@ -1040,6 +1044,7 @@ pub fn project(
     asked: &Asked,
     prepared: &Path,
     unseen: Vec<String>,
+    running: Option<Now>,
 ) -> Project {
     let checks = |checks: &[store::ProjectCheck]| checks.iter().map(check_command).collect();
     let older = project.older.iter().map(|older| OlderChecks {
@@ -1061,6 +1066,12 @@ pub fn project(
         open_tasks: project.open_tasks,
         older_checks: Some(older).filter(|older| !older.is_empty()),
         unseen_checks: Some(unseen).filter(|unseen| !unseen.is_empty()),
+        running_check: running.map(|now| RunningCheck {
+            name: now.name,
+            task_id: now.task.0,
+            title: now.task.1,
+            started_at: now.since,
+        }),
         lead: project.lead.as_ref().map(|lead| Lead {
             account_id: lead.account.clone(),
             starts_itself: lead.starts_itself,

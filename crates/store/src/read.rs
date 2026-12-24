@@ -318,6 +318,22 @@ pub struct PhaseView {
     pub taken_up: Vec<MessageView>,
     /// It began, and now it waits for something in another task. It goes on.
     pub went_ahead: bool,
+    /// The last newer commit of the base branch that came into the work that counts.
+    pub joined: Option<JoinedView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JoinedView {
+    pub branch: String,
+    pub commit: String,
+    /// The work that it came into.
+    pub work: String,
+    /// The files that did not fit.
+    pub conflicts: Vec<String>,
+    /// Files whose work was taken out of the base branch again, and so out of this work too.
+    pub taken_back: Vec<String>,
+    /// A result was handed in since, so nobody has to look at it any more.
+    pub settled: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1534,6 +1550,13 @@ const WAITING: &str = "SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e
     AND e.connection IS NULL AND e.kind IN ('decision','interpretation','note','design','check_changed')
     ORDER BY e.kind='check_changed', d.seq";
 
+const JOINED: &str = "SELECT j.*,
+    EXISTS (SELECT 1 FROM results r WHERE r.space=j.space AND r.phase=j.phase
+        AND r.save>=j.save) AS settled
+    FROM joined j JOIN current_saves s ON s.space=j.space AND s.phase=j.phase AND s.number=j.save
+    JOIN phases p ON p.space=j.space AND p.id=j.phase
+    WHERE j.space=?1 AND p.task=?2 ORDER BY j.save";
+
 /// A worker marks a message as handled by itself, and that is no proof. So what was said stays
 /// readable until the owner accepted a result of the worker that took it up, or of a later one. It
 /// does not come back if that result is reopened: it was fulfilled once, and the owner says what is
@@ -1563,6 +1586,7 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
     let mut checks = by_phase(tx, CHECKS, of, CheckView::from).await?;
     let mut evidence = by_phase(tx, EVIDENCE, of, EvidenceView::from).await?;
     let mut waiting = by_phase(tx, WAITING, of, MessageView::from).await?;
+    let mut joined = by_phase(tx, JOINED, of, JoinedView::from).await?;
     let mut taken_up = by_phase(tx, TAKEN_UP, of, MessageView::from).await?;
     let rows = sqlx::query(
         "SELECT f.*, p.purpose, p.proof, p.read_only, p.skills, s.note AS save_note, s.at AS save_at,
@@ -1637,6 +1661,7 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
             waiting: waiting.remove(&id).unwrap_or_default(),
             taken_up: taken_up.remove(&id).unwrap_or_default(),
             went_ahead: facts.went_ahead,
+            joined: joined.remove(&id).and_then(|mut all| all.pop()),
             id,
         })
     });
@@ -1663,6 +1688,19 @@ impl CheckView {
             attempt: row.try_get("attempt")?,
             output: row.try_get("output")?,
             counts: row.try_get("counts")?,
+        })
+    }
+}
+
+impl JoinedView {
+    pub(crate) fn from(row: &SqliteRow) -> Result<Self> {
+        Ok(Self {
+            branch: row.try_get("branch")?,
+            commit: row.try_get("start")?,
+            work: row.try_get("into_work")?,
+            conflicts: from_json(row.try_get("conflicts")?)?,
+            taken_back: from_json(row.try_get("taken_back")?)?,
+            settled: row.try_get("settled")?,
         })
     }
 }

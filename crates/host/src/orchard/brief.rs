@@ -8,7 +8,7 @@ use orchard_store::{
     AccountView, Named, PhaseSummary, PhaseView, ResultView, Returned, RunView, TaskView, Worker,
 };
 
-use super::{Orchard, Reply, SPACE, blocking, nothing_here, show};
+use super::{Orchard, Reply, SPACE, blocking, newer, nothing_here, show};
 use crate::{
     desk::{ApprovedDesign, Brief, BriefTask, Checked, Claim, EarlierResult, MadeBy, SkillToRead},
     secret::hash,
@@ -374,6 +374,7 @@ impl Orchard {
                 design: None,
                 last_save,
                 base_commit: None,
+                newer_base: None,
                 earlier: vec![],
                 taken_up: vec![],
                 commands: None,
@@ -408,6 +409,9 @@ impl Orchard {
             design: self.design_of(&view).await?,
             last_save: last_save.filter(|_| phase.save.is_some()),
             base_commit: phase.base.clone(),
+            newer_base: (phase.joined.as_ref())
+                .filter(|joined| !joined.settled)
+                .map(newer::told),
             earlier: earlier(&view, position, &snapshot, &accounts),
             taken_up: phase.taken_up.iter().map(show::message).collect(),
             commands: self.programs.told(worker),
