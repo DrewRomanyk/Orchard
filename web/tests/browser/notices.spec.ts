@@ -227,3 +227,46 @@ test("without a choice nothing comes, and a browser that refuses is explained", 
   await expect(page).toHaveTitle(/^\(9\)/);
   expect(await shown(page)).toEqual([]);
 });
+
+test("an Orchard that is away for minutes is told once, and that goes when it answers again", async ({ page, orchard }) => {
+  const away = "Orchard: Orchard is not answering, so you hear nothing new from it";
+  const { mock } = orchard;
+  await page.clock.install();
+  await turnOn(page, orchard);
+  const cut = () => {
+    mock.up = false;
+    mock.dropStreams();
+  };
+  const back = async () => {
+    mock.up = true;
+    await expect(async () => {
+      await page.clock.runFor(5000);
+      await expect(page.getByText("Orchard is not answering")).toHaveCount(0, { timeout: 200 });
+    }).toPass();
+  };
+  cut();
+  await expect(page.getByText("Orchard is not answering")).toBeVisible();
+  await page.clock.runFor(150_000);
+  // The computer sleeps for an hour, and that is no time in which the owner missed something.
+  await page.clock.fastForward("01:00:00");
+  await page.clock.runFor(150_000);
+  expect(await shown(page)).toEqual([]);
+  await page.clock.runFor(45_000);
+  await expect.poll(() => shown(page)).toEqual([away]);
+  await page.clock.runFor(600_000);
+  expect(await shown(page)).toEqual([away]);
+
+  // What came up meanwhile is told as usual.
+  const question = ask(orchard);
+  await back();
+  await expect.poll(async () => (await shown(page)).join()).toContain(question);
+  expect(await shown(page)).toHaveLength(1);
+
+  // A restart is no news.
+  cut();
+  await expect(page.getByText("Orchard is not answering")).toBeVisible();
+  await page.clock.runFor(120_000);
+  await back();
+  await page.clock.runFor(120_000);
+  expect((await shown(page)).join()).not.toContain(away);
+});
