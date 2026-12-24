@@ -220,10 +220,7 @@ print("its command", said.stdout.strip(), said.stderr.strip())
         ),
         "its command closed".into(),
     ] {
-        assert!(
-            lines.iter().any(|one| *one == line),
-            "{line:?} in {lines:?}"
-        );
+        assert!(lines.contains(&line), "{line:?} in {lines:?}");
     }
     assert_eq!(fs::read_to_string(folder.join("made")).unwrap(), "here");
 }
