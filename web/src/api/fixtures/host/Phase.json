@@ -109,6 +109,12 @@
         "ending": "stopped",
         "generation": 2,
         "kept": "/Users/drew/Orchard/kept/p-1",
+        "models": [
+          {
+            "answered": false,
+            "name": "gpt-6.3-astra"
+          }
+        ],
         "publication": 3,
         "revision": 1,
         "setAside": {

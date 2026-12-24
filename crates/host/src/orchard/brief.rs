@@ -4,7 +4,7 @@ use orchard_core::AccountKind;
 use std::path::Path;
 
 use orchard_packs::{Pack, Skill, Snapshot, Workflow, load_packs};
-use orchard_store::{AccountView, PhaseSummary, PhaseView, ResultView, TaskView, Worker};
+use orchard_store::{AccountView, PhaseSummary, PhaseView, ResultView, RunView, TaskView, Worker};
 
 use super::{Orchard, Reply, SPACE, blocking, nothing_here, show};
 use crate::{
@@ -165,8 +165,9 @@ fn handed_on(evidence: Vec<Claim>) -> (Vec<Claim>, Option<String>) {
     )
 }
 
-/// No tool reports the model that it used.
-fn made_by(id: &str, accounts: &[AccountView]) -> MadeBy {
+/// Only a plugin can say which model worked.
+fn made_by(run: Option<&RunView>, accounts: &[AccountView]) -> MadeBy {
+    let id = run.map_or("unknown", |run| &run.account);
     let account = accounts.iter().find(|account| account.id == id);
     let (tool, model) = match account.map(|account| account.kind) {
         Some(AccountKind::StandIn) => ("Stand-in", "None. It follows a script."),
@@ -178,8 +179,24 @@ fn made_by(id: &str, accounts: &[AccountView]) -> MadeBy {
     MadeBy {
         account: account.map_or(id, |account| &account.name).into(),
         tool: tool.into(),
-        model: model.into(),
+        model: run.and_then(model_of).unwrap_or_else(|| model.into()),
     }
+}
+
+/// What a plugin named, if it did.
+fn model_of(run: &RunView) -> Option<String> {
+    let models = run.models.as_deref().unwrap_or_default();
+    let of = |answered: bool| {
+        let models = models.iter().filter(|one| one.answered == answered);
+        let names: Vec<_> = models.map(|one| &*one.model).collect();
+        (!names.is_empty()).then(|| names.join(", then "))
+    };
+    of(true).or_else(|| {
+        let asked = of(false)?;
+        Some(format!(
+            "It was asked for {asked}, and did not say which one answered."
+        ))
+    })
 }
 
 const UNKNOWN_MODEL: &str = "Unknown. The tool did not say.";
@@ -225,7 +242,7 @@ fn earlier(
         });
         EarlierResult {
             phase: line.name.clone(),
-            by: made_by(run.map_or("unknown", |run| &run.account), accounts),
+            by: made_by(run, accounts),
             base_commit: full.base.clone(),
             commit: result.commit.clone(),
             summary: result.summary.clone(),

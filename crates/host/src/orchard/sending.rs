@@ -9,7 +9,8 @@ use orchard_core::{
     point::Stage,
 };
 use orchard_runner::{
-    Commit, Found, Got, Known, OneCommit, Onto, Place, Programs, Request, SignIn, Upstream, author,
+    Commit, Found, Got, Known, OneCommit, Onto, Place, Programs, Request, SignIn, Upstream, Words,
+    author,
 };
 use orchard_store::{
     CheckState, CheckView, IN_LINE, NewSending, PhaseView, ProjectView, ResultView, SendingState,
@@ -30,7 +31,7 @@ use super::{
 };
 use crate::types::{
     FinishPullRequest, LeavePullRequest, NotPassed, Problem, PullRequest, Refusal, SendPullRequest,
-    Sends,
+    Sends, StaysThere,
 };
 
 /// How long something can still arrive after its answer was lost. GitHub ends its own work on a
@@ -198,6 +199,36 @@ fn one_line(title: &str) -> String {
     words.join(" ")
 }
 
+/// What the first line of a later commit starts from: how the first worker since the last sending
+/// began its summary, because those after it often tell only of a repair. The owner reads and
+/// changes it before it is sent, and a word that would do something on GitHub is never proposed.
+fn later_line(title: &str, finished: &Finished<'_>, made: &[Vec<Worked>]) -> String {
+    let before = made.iter().flatten().filter_map(|w| w.summary.as_deref());
+    let last = finished.worked.iter().map(|(.., result)| &*result.summary);
+    let line = before.chain(last).find_map(short_line);
+    let line = line.filter(|line| title_problem(line).is_none());
+    line.unwrap_or_else(|| format!("{title}: later changes"))
+}
+
+/// The first sentence of a text, as one line that git and GitHub show whole.
+fn short_line(text: &str) -> Option<String> {
+    const LONGEST: usize = 72;
+    let text = apart(&seen(text));
+    let line = text.lines().map(one_line).find(|line| !line.is_empty())?;
+    // The sign of a heading, a list or a quote, but not the stars around a word.
+    let line = match line.split_once(' ') {
+        Some((sign, rest)) if sign.chars().all(|c| "#-*>".contains(c)) => rest,
+        _ => &line,
+    };
+    let line = line.split(". ").next()?.trim_end_matches(['.', ':']);
+    if line.chars().count() <= LONGEST {
+        return Some(line.to_owned()).filter(|line| !line.is_empty());
+    }
+    let start: String = line.chars().take(LONGEST - 1).collect();
+    let whole = start.rsplit_once(' ').map_or(&*start, |(words, _)| words);
+    Some(format!("{whole}…"))
+}
+
 /// Why this title cannot be sent. It becomes the message of a commit, where every word counts.
 pub(super) fn title_problem(title: &str) -> Option<String> {
     if title.is_empty() || title != one_line(title) {
@@ -303,6 +334,7 @@ struct Earlier<'a> {
     what: &'a NewSending,
     as_sent: bool,
     stood: Stood,
+    says: Words,
 }
 
 impl Earlier<'_> {
@@ -542,7 +574,7 @@ impl Orchard {
         let (title, mut text) = match (before, &onto) {
             (Some(old), _) => (old.title.clone(), old.text.clone()),
             // The two commits stand below each other there.
-            (None, Some(_)) => (format!("{title}: later changes"), String::new()),
+            (None, Some(_)) => (later_line(&title, &finished, &made), String::new()),
             (None, None) => (title, finished.text(&view.outcome, &made, &credit)),
         };
         if let Some(one) = over.filter(|one| one.what.repository == upstream.repository) {
@@ -588,6 +620,10 @@ impl Orchard {
             programs_unsure: unsure.then_some(true),
             merged_unsure: there.merged_unsure.then_some(true),
             text,
+            stays: onto.as_ref().map(|one| StaysThere {
+                title: one.says.title.clone(),
+                text: one.says.text.clone(),
+            }),
             title_problem: title_problem(&title),
             title,
             instead,
@@ -809,7 +845,11 @@ impl Orchard {
             (_, Some(before)) => (&before.id, before.number, &before.what),
             (_, None) => return Ok(None),
         };
-        let state = self.how_it_stands(what, number).await?.map_err(blocked)?;
+        let request = self.request(what)?;
+        let asked = u64::try_from(number).unwrap_or_default();
+        let answer = runner(move || request.stands_and_says(asked)).await?;
+        let (one, says) = answer.map_err(blocked)?;
+        let state = opened(one);
         self.store.stands(SPACE, id, &state).await?;
         self.changed();
         let SendingState::Opened { as_sent, stood, .. } = state else {
@@ -821,6 +861,7 @@ impl Orchard {
             what,
             as_sent,
             stood,
+            says,
         }))
     }
 
@@ -1225,5 +1266,23 @@ impl Orchard {
             }
         }
         Ok(who.join(" and "))
+    }
+}
+
+#[test]
+fn a_summary_becomes_one_short_line() {
+    let long = "Bells ".repeat(20);
+    let cut = format!("{}…", "Bells ".repeat(11).trim_end());
+    for (text, line) in [
+        (
+            "\n## Alarms ring twice.\n\nMore.",
+            Some("Alarms ring twice"),
+        ),
+        ("- **Louder** in v1.2. Or not.", Some("**Louder** in v1.2")),
+        ("Fixes #12", Some("Fixes issue #12")),
+        (&long, Some(&*cut)),
+        (" \n", None),
+    ] {
+        assert_eq!(short_line(text).as_deref(), line, "{text}");
     }
 }

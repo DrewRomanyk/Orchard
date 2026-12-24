@@ -105,6 +105,7 @@ def picture():
         wish = {"id": str(len(said)), "for": "permission", "text": said[-1]["text"]}
         state = {"is": "waiting", "turn": "1", "on": [wish]}
     facts = dict.fromkeys(("model", "effort", "tokens", "context", "agents", "commands"))
+    facts |= {name: product[name] for name in ("model", "asked") if name in product}
     return {
         "is": "seen", "thread": "thread-7", "state": state, "facts": facts, "lines": lines[place:to],
         "missing": "nothing", "next": str(to), "last": not alive and to == len(lines),
@@ -310,6 +311,115 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     assert_eq!(log.matches("I am done.").count(), 1, "{log}");
     assert!(!log.contains("may be missing"), "{log}");
     has_no_token(&log);
+    shop.host.stop();
+}
+
+/// The one that it was asked for is not said to have worked, and a change on the way is kept.
+#[test]
+fn the_models_that_a_plugin_names_are_kept_and_told_to_the_next_agent() {
+    let mut shop = Workshop::new("yes", "hang\n");
+    let models = |task: &Value| phase(task, "Implement")["run"]["models"].clone();
+    let task = shop.begin();
+    let named_until = |shop: &Workshop, product: Value, expected: Value| {
+        behaves(&shop.place, &product);
+        shop.host.until(&task, "Implement", |phase| {
+            phase["run"]["models"] == expected
+        });
+    };
+    named_until(&shop, json!({ "proves": "yes" }), json!([]));
+    let asked = json!({ "name": "gpt-one", "answered": false });
+    let one = json!({ "name": "gpt-one", "answered": true });
+    let two = json!({ "name": "gpt-two", "answered": true });
+    named_until(
+        &shop,
+        json!({ "proves": "yes", "asked": "gpt-one" }),
+        json!([asked]),
+    );
+    named_until(
+        &shop,
+        json!({ "proves": "yes", "asked": "gpt-one", "model": "gpt-one" }),
+        json!([asked, one]),
+    );
+    let last = json!({ "proves": "yes", "model": "gpt-two" });
+    named_until(&shop, last, json!([asked, one, two]));
+
+    // They are kept, and named to whoever works on this result.
+    let (path, stop) = shop.stop_tap(&task);
+    shop.host.tap(&path, &stop);
+    shop.until_clean();
+    shop.host.stop();
+    shop.host = Orchard::start(&shop.place);
+    let kept = shop.host.task(&task);
+    assert_eq!(models(&kept), json!([asked, one, two]));
+    shop.host.stop();
+}
+
+#[test]
+fn a_brief_says_which_model_a_plugin_named_for_the_work_before() {
+    let shop = Workshop::new("yes", WORKS);
+    behaves(&shop.place, &json!({ "proves": "yes", "asked": "gpt-one" }));
+    let task = shop.begin();
+    let done = shop.host.until_checked(&task, "Implement");
+    assert_eq!(phase(&done, "Implement")["status"], "result");
+    shop.host.accept(&task, "Implement", false);
+    shop.until_clean();
+    shop.place.script("implement", "hang\n");
+    let next = shop.on_it(start(&shop.host.task(&task), "Verify"));
+    let brief = call(&shop.place, phase(&next, "Verify"), "get_brief", &json!({})).unwrap();
+    assert_eq!(
+        brief["earlier"][0]["by"]["model"],
+        "It was asked for gpt-one, and did not say which one answered."
+    );
+    shop.host.stop();
+}
+
+/// What the owner writes when they send a result back is the next worker's order. It gets all of it
+/// before it can finish.
+#[test]
+fn a_note_on_a_returned_result_reaches_the_next_worker_whole() {
+    let script = r#"
+write quiet.txt TODO say when.
+call finish_phase {"summary": "Quiet at night", "gaps": []}
+finish
+
+== run 2
+call get_brief {}
+call finish_phase {"summary": "Quiet at night", "gaps": []}
+call take_messages {}
+hang
+"#;
+    let shop = Workshop::new("yes", script);
+    let task = shop.begin();
+    let done = shop.host.until_checked(&task, "Implement");
+    let (path, mut back) = decide(&done, "Implement", "send_back");
+    let points = (1..=400).map(|n| format!("{n}. Ring at {n} \u{2026} \"loud\".\n"));
+    let note = format!("Two things.\n\n{}The end.", points.collect::<String>());
+    back["note"] = note.as_str().into();
+    shop.host.tap(&path, &back);
+    shop.until_clean();
+    let view = shop.host.until_status(&task, "Implement", "continue");
+    // That agent had its own logins, so the owner says that they looked at what it did.
+    let (path, mut goes_on) = resume(&view, "Implement");
+    goes_on["reviewed"] = true.into();
+    shop.on_it((path, goes_on));
+
+    shop.until_said(&task, "orchard take_messages: ");
+    let log = shop.log(&task);
+    let refused = log.find("A message came for you that you have not read");
+    assert!(refused < log.find("orchard take_messages: "), "{log}");
+    assert!(refused.is_some(), "{log}");
+    let view = shop.host.task(&task);
+    let told = call(
+        &shop.place,
+        phase(&view, "Implement"),
+        "take_messages",
+        &json!({}),
+    )
+    .unwrap();
+    let told = told["messages"].as_array().unwrap();
+    let notes: Vec<_> = told.iter().filter(|m| m["kind"] == "note").collect();
+    assert_eq!(notes.len(), 1, "{told:#?}");
+    assert_eq!(notes[0]["text"], *note);
     shop.host.stop();
 }
 

@@ -723,6 +723,13 @@ pub fn run(run: &store::RunView) -> Run {
         }),
         kept: None,
         closing: (run.ended_at.is_some() && !run.stopped).then_some(true),
+        models: run.models.as_ref().map(|models| {
+            let models = models.iter().map(|one| Model {
+                name: one.model.clone(),
+                answered: one.answered,
+            });
+            models.collect()
+        }),
     }
 }
 
