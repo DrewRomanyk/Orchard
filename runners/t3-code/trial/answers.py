@@ -300,6 +300,33 @@ class Answers(unittest.TestCase):
         self.assertEqual(self.t3.ask("stop")["because"], "detached")
         self.assertEqual([one["archived"] for one in self.t3.threads], [True, True])
 
+    def helpers(self, project, number):
+        for _ in range(number):
+            made = self.t3.t3_thread_launch(project)
+            self.t3.run(self.t3.thread(made["threadId"]), "running")
+
+    def test_closing_many_slowly_is_no_failure(self):
+        self.helpers(self.t3.begin()["projectId"], 8)
+        self.t3.instead["t3_thread_organize"] = lambda _, usual: (time.sleep(0.5), usual())[1]
+        told = self.t3.ask("stop")
+        self.assertEqual(told["because"], "detached", told["why"])
+        self.assertTrue(all(one["archived"] for one in self.t3.threads))
+
+    def test_threads_that_never_close_are_told(self):
+        self.helpers(self.t3.begin()["projectId"], 2)
+        self.t3.instead["t3_thread_organize"] = lambda *_: {}
+        began, told = time.monotonic(), self.t3.ask("stop")
+        self.assertEqual((told["left"], told["because"]), ("unknown", "other"))
+        self.assertIn("do not end", told["why"])
+        self.assertLess(time.monotonic() - began, 15)
+
+    def test_an_agent_that_starts_helpers_for_ever_is_told(self):
+        project = self.t3.begin()["projectId"]
+        self.t3.instead["t3_thread_list"] = lambda _, usual: (self.helpers(project, 1), usual())[1]
+        began, told = time.monotonic(), self.t3.ask("stop")
+        self.assertEqual((told["left"], told["because"]), ("unknown", "other"))
+        self.assertLess(time.monotonic() - began, 30)
+
     def test_a_thread_that_comes_after_everything_ended_is_told(self):
         thread, lists = self.t3.begin(), []
 
