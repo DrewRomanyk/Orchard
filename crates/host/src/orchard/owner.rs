@@ -392,7 +392,7 @@ impl Orchard {
 impl OwnerDesk for Orchard {
     async fn inbox(&self) -> Reply<Inbox> {
         let (tasks, asking) = self.store.inbox(SPACE).await?;
-        let items = show::inbox(&tasks, &self.around(None).await?);
+        let items = show::inbox(&tasks, &self.around(None).await?, &self.half_sent().await?);
         Ok(Inbox {
             items,
             initiatives: asking,

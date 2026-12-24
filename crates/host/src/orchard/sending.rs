@@ -177,6 +177,12 @@ fn left_to_settle(since: i64, now: i64) -> i64 {
     (since.saturating_add(settles) - now).clamp(0, settles)
 }
 
+/// It can still arrive, so it can still turn out well without the owner.
+fn can_arrive(one: &SendingView) -> bool {
+    one.unsure_since
+        .is_some_and(|since| left_to_settle(since, now()) > 0)
+}
+
 fn named(project: &ProjectView) -> Reply<&UpstreamView> {
     (project.upstream.as_ref()).ok_or_else(|| {
         blocked("This project has no place on GitHub yet. Name one in its settings.")
@@ -558,10 +564,29 @@ impl Orchard {
         let SendingState::Half { why, seen } = &one.state else {
             return Ok(());
         };
-        let settled = (one.unsure_since).is_none_or(|since| left_to_settle(since, now()) == 0);
+        let settled = !can_arrive(one);
+        let about = (&*one.id, one.tries);
         let got = before(one.there);
-        let (request, copy) = (self.request(one)?, self.copy_of(project).await?);
-        let look = runner(move || copy.look(&request, got, settled)).await?;
+        let look = async {
+            let (request, copy) = (self.request(one)?, self.copy_of(project).await?);
+            runner(move || copy.look(&request, got, settled)).await
+        };
+        let look = match look.await {
+            Ok(look) => look,
+            Err(refusal) => {
+                // From now on it waits for the owner, who has to hear why nobody knows it still.
+                if settled && one.there.is_unsure() && refusal.message != *seen {
+                    let state = SendingState::Half {
+                        why: why.clone(),
+                        seen: refusal.message.clone(),
+                    };
+                    let written = self.store.sent(SPACE, about, &state, one.there);
+                    within(IN_LINE, written).await?;
+                    self.changed();
+                }
+                return Err(refusal);
+            }
+        };
         let (found, got, says) = (look.found, look.got, look.says.unwrap_or_default());
         // Also so that the time from when nobody knew stays what it was.
         let same = got == before(one.there) && says == *seen;
@@ -575,12 +600,19 @@ impl Orchard {
                 seen: says,
             },
         };
-        let about = (&*one.id, one.tries);
         // GitHub can have taken all the time that this request has for its changes.
         let written = self.store.sent(SPACE, about, &state, stored(got));
         within(IN_LINE, written).await?;
         self.changed();
         Ok(())
+    }
+
+    /// The ones that wait for the owner, each with its task. While one can still arrive, Orchard
+    /// looks for it by itself.
+    pub(super) async fn half_sent(&self) -> Reply<Vec<(String, SendingView)>> {
+        let mut all = self.store.half_sendings(SPACE).await?;
+        all.retain(|(_, one)| !can_arrive(one));
+        Ok(all)
     }
 
     /// After a stop or a lost answer nobody knows what is there. The page says it before the owner

@@ -537,7 +537,8 @@ export type InboxItem = {
   requestId?: string,
 };
 
-export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch";
+/** `pull_request` is one that did not get to the end. It waits for Finish or for another one. */
+export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request";
 
 export type Initiative = {
   warning: CompletionWarning,

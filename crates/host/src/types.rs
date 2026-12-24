@@ -130,9 +130,10 @@ words! {
     /// `with_lead` means that the run that goes on has read it.
     enum TalkState { Waits, WithLead, Answered, }
     enum Section { NeedsYou, Working, Waiting, Settled, }
+    /// `pull_request` is one that did not get to the end. It waits for Finish or for another one.
     enum InboxKind {
         Question, Result, Stopped, Continue, ApproveDesign, Start, Working, Waiting, LeadAnswered,
-        Done, Branch,
+        Done, Branch, PullRequest,
     }
     enum DeliveryState { Waiting, Delivered, Failed, }
     enum AccountKind { StandIn, Codex, Antigravity, Claude, }

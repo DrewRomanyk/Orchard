@@ -108,6 +108,42 @@ test("one that did not get to the end is finished with a tap, or sent anew", asy
   await expect(part.getByRole("link")).toHaveText("#7 at tide/timer");
 });
 
+test("one that waits for the owner stands under what needs them, and leads to its card", async ({ page, orchard }) => {
+  const task = accepted(orchard);
+  const { mock } = orchard;
+  const row = page.getByRole("link", { name: "Finish the pull request, or send it anew List every journey in one index" });
+  const others = page.getByRole("table", { name: "Needs you" }).getByRole("row");
+  await orchard.open("needs-you");
+  await expect(others.first()).toBeVisible();
+  // An accepted task that nobody sent is no row. Neither is one that can still arrive by itself.
+  await expect(row).toHaveCount(0);
+  mock.github = "lost";
+  const part = await look(page, orchard);
+  await part.getByRole("button", { name: "Send it to tide/timer" }).click();
+  await expect(part).toContainText("is sending it");
+  mock.sent(task);
+  await expect(part).toContainText("It did not get to the end.");
+  await page.goto(`${orchard.url}#/needs-you`);
+  await expect(others.first()).toBeVisible();
+  await expect(row).toHaveCount(0);
+
+  mock.waitedLong = true;
+  mock.changed([task.id], [task.projectId]);
+  await expect(row).toBeVisible();
+  await expect(page.getByRole("row", { name: /Finish the pull request/ })).toContainText("Nobody knows whether the pull request was opened.");
+  await audit(page);
+  await row.click();
+  await expect(card(page)).toContainText("It did not get to the end.");
+  mock.github = "takes";
+  await card(page).getByRole("button", { name: "Finish" }).click();
+  await expect(card(page)).toContainText("is sending it");
+  mock.sent(task);
+  await expect(card(page)).toContainText("Opened:");
+  await page.goto(`${orchard.url}#/needs-you`);
+  await expect(others.first()).toBeVisible();
+  await expect(row).toHaveCount(0);
+});
+
 test("nothing is sent that the owner has not read, and their words stay", async ({ page, orchard }) => {
   accepted(orchard);
   const { mock } = orchard;

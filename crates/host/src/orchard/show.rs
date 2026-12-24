@@ -1065,7 +1065,11 @@ pub fn other_name(branch: &str, result: &str) -> String {
 
 /// Everything that waits for the owner or goes on without them, newest first. Nothing about a
 /// task that was dropped.
-pub fn inbox(tasks: &[store::TaskSummary], around: &Around) -> Vec<InboxItem> {
+pub fn inbox(
+    tasks: &[store::TaskSummary],
+    around: &Around,
+    half_sent: &[(String, store::SendingView)],
+) -> Vec<InboxItem> {
     let tasks = tasks.iter().filter(|task| task.plan.dropped.is_none());
     let mut items: Vec<_> = tasks.clone().flat_map(|task| about(task, around)).collect();
     for given in around.owed.iter().filter(|given| !given.problem.is_empty()) {
@@ -1082,8 +1086,33 @@ pub fn inbox(tasks: &[store::TaskSummary], around: &Around) -> Vec<InboxItem> {
             ..item(task)
         });
     }
+    for (id, one) in half_sent {
+        let task = tasks.clone().find(|task| task.id == *id);
+        let Some(task) = task.filter(|task| may_go_on(task)) else {
+            continue;
+        };
+        items.push(InboxItem {
+            // Another try that ends like this one is news.
+            id: format!("{}:{}", one.id, one.tries),
+            section: Section::NeedsYou,
+            kind: InboxKind::PullRequest,
+            detail: sent(one).problem.unwrap_or_default(),
+            at: moment(one.what.at * 1000),
+            ..item(task)
+        });
+    }
     items.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
     items
+}
+
+/// All of it is accepted, and nobody saw it merged. Otherwise there is nothing to send any more.
+fn may_go_on(task: &store::TaskSummary) -> bool {
+    let last = task.phases.last().and_then(|phase| phase.result.as_ref());
+    let mut words = task.plan.words.iter();
+    let merged = words.any(|word| {
+        word.point == Reached::Merged && word.reached && last.is_some_and(|r| r.id == word.result)
+    });
+    task.plan.stage == Stage::OnItsWay && !merged
 }
 
 fn item(task: &store::TaskSummary) -> InboxItem {

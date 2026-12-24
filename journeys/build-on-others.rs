@@ -665,8 +665,28 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
         send
     };
 
+    // What the owner hears of it under "Needs you".
+    let rows = || {
+        let items = orchard.get("/api/inbox")["items"].clone();
+        let items = items.as_array().unwrap().iter();
+        let ours = items.filter(|item| item["kind"] == "pull_request");
+        ours.cloned().collect::<Vec<_>>()
+    };
+    let row = |half: &Value| {
+        let [row] = &rows()[..] else {
+            panic!("{half}");
+        };
+        assert_eq!(
+            (&row["taskId"], &row["section"]),
+            (&json!(task), &json!("needs_you"))
+        );
+        assert_eq!(row["detail"], half["problem"]);
+        row["id"].clone()
+    };
+
     // The tap is written down, and then nothing about the task can be read for a while.
     let first = orchard.get(&path);
+    assert!(rows().is_empty(), "nobody has to send accepted work");
     answers("refuses", true);
     hold.on();
     std::thread::scope(|scope| {
@@ -683,6 +703,7 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
         problem.contains("no pull request for main has this commit"),
         "{half}"
     );
+    let first_row = row(&half);
 
     // Only the commit that the owner agreed to goes on.
     let finish = format!("{path}/finish");
@@ -696,6 +717,7 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
         text(&half["commit"])
     ));
     let half = orchard.task(&task)["pullRequest"].clone();
+    assert_ne!(row(&half), first_row, "another try that failed is news");
 
     // The owner agreed to send it to a repository that only a few could read.
     answers("public", true);
@@ -729,9 +751,22 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
     let mut third = send(&second);
     third["instead"] = half["shown"].clone();
     assert_eq!(orchard.refused(&path, &third).0, 422);
+    assert!(rows().is_empty(), "it can still arrive by itself");
 
+    // Ten minutes later GitHub does not answer. Only the owner can go on now, and hears why.
     answers("broken", false);
     place.sql("UPDATE sendings SET unsure_since=0 WHERE state='half'");
+    let all = github.join("all");
+    std::fs::rename(&all, github.join("away")).unwrap();
+    let (code, why) = orchard.try_get(&path).unwrap();
+    assert_ne!(code, 200, "{why}");
+    let waits = orchard.task(&task)["pullRequest"].clone();
+    assert!(
+        text(&waits["problem"]).contains(text(&why["message"])),
+        "{waits}"
+    );
+    row(&waits);
+    std::fs::rename(github.join("away"), &all).unwrap();
     let old = format!("refs/heads/{}", text(&first["sends"]["branch"]));
     git(&there, &["update-ref", "-d", &old]);
     let third = orchard.get(&path);
@@ -741,6 +776,7 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
     let opened_view = ended(&orchard, &task, 1);
     assert_eq!(opened_view["state"], "opened", "{opened_view}");
     assert_eq!(branches(&opened_view["left"]), one(&second));
+    assert!(rows().is_empty());
 
     // An answer can come late. One about an earlier try, or about one that was opened, is no news.
     orchard.stop();
