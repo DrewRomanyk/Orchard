@@ -1,6 +1,9 @@
 //! What hides from an agent's group. Linux only: there the guard takes in whatever detaches.
 
-use super::{common::more_processes, *};
+use super::{
+    common::{alone::is_alone, more_processes},
+    *,
+};
 
 /// Detaches twice, leaves the folder and clears its environment, all at once.
 fn hide(nap: &str) -> String {
@@ -178,6 +181,9 @@ fn a_killed_guard_is_collected_after_its_group() {
 /// What the guard had taken in goes to somebody else then, so nobody can tell any more.
 #[test]
 fn a_run_whose_guard_was_killed_is_not_confirmed() {
+    if !is_alone("below::a_run_whose_guard_was_killed_is_not_confirmed") {
+        return;
+    }
     let stage = Stage::new();
     let (hidden, open, away) = (nap(7702), nap(7703), nap(7709));
     // The Host has time to see the first one while the guard lives, and none to see the last. The
@@ -202,7 +208,6 @@ fn a_run_whose_guard_was_killed_is_not_confirmed() {
     assert!(!stopped.confirmed && stopped.left.contains(&id));
     assert!(alive(&hidden), "It could belong to somebody else");
     kill(id);
-    // What other tests hide goes to the same place for a moment.
     wait_for("nothing is left", || again().confirmed);
 }
 
@@ -251,17 +256,19 @@ fn a_guard_that_an_agent_stops_goes_on() {
     }
 }
 
-/// The Host gives up on it for now, and this one ends later.
+/// The Host gives up on it for now, and this one ends when the test says so.
 #[test]
 fn a_guard_that_ends_after_its_run_is_collected() {
     let stage = Stage::new();
     let (adapter, launch) = stage.shell("");
     let script = r#"$SIG{TERM} = "IGNORE"; $| = 1; <STDIN>;
-        print "{\"kind\":\"said\",\"text\":\"ready\"}\n"; $end = time + 14;
-        select(undef, undef, undef, 0.1) while time < $end"#;
+        print "{\"kind\":\"said\",\"text\":\"ready\"}\n";
+        select(undef, undef, undef, 0.1) while -e $ARGV[0]"#;
+    let stay = stage.path("stay");
+    fs::write(&stay, "").unwrap();
     let guard = GuardCommand {
         program: "/usr/bin/perl".into(),
-        args: vec!["-e".into(), script.into()],
+        args: vec!["-e".into(), script.into(), stay.to_str().unwrap().into()],
     };
     let waiting = Waiting::start(&guard, &stage.path("guard")).unwrap();
     let (run, events) = waiting.go(&launch, adapter.reader()).unwrap();
@@ -270,6 +277,7 @@ fn a_guard_that_ends_after_its_run_is_collected() {
     let guard = run.recorded().group;
     assert!(!stopped.confirmed && stopped.left == [guard], "{stopped:?}");
     assert!(!state(guard).is_empty());
+    fs::remove_file(stay).unwrap();
     wait_for("it is collected", || state(guard).is_empty());
 }
 
