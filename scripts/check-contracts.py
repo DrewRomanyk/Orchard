@@ -41,6 +41,7 @@ SAME_PROFILE = "who_signs_in_who_pays_and_where_it_goes_are_looked_at_again_at_t
 GOES_ON = "a_product_that_goes_on_by_itself_is_still_one_run_and_one_agent"
 CAUGHT = {
     "Accepts": "what_it_cannot_promise_is_refused_before_the_start",
+    "Trusts_who_pays": "what_it_cannot_promise_is_refused_before_the_start",
     "Eager": "one_run_is_prepared_for_one_thing_and_starts_nothing",
     "Prepares_anew": "one_run_starts_once_whatever_is_repeated",
     "Starts_twice": "one_run_starts_once_whatever_is_repeated",

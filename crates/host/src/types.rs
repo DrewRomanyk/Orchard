@@ -547,6 +547,9 @@ sent! {
         set_aside: SetAside,
         /// A folder on this computer with everything it left, because no save could take all of it.
         kept: String,
+        /// True while something of an ended one may still run. Its log can still grow until then, so
+        /// nobody has read all of it yet.
+        closing: bool,
     }
 
     struct SetAside { #[serde(rename = "ref")] reference: String, files: i64, }
@@ -696,6 +699,8 @@ sent! {
         /// How many initiatives ask whether they are complete. They need the owner like the items
         /// under `needs_you`, but belong to no task. `GET /api/initiatives` has them as `asks`.
         initiatives: i64,
+        /// The same for plugins, which `GET /api/plugins` has with `holds_agent`.
+        plugins: i64,
         /// The projects in which a message to the Lead waits for a tap of the owner, because
         /// nothing starts it by itself. `POST /api/projects/:id/lead/messages` without a text does.
         leads: Vec<Id>,
@@ -725,12 +730,27 @@ sent! {
         kept: KeptAnswer,
         /// Present if only its usage limit is in the way, so the owner may try anyway.
         limit: UsageLimit,
+        /// The plugin that starts its agents. `reach` is then to be read before each start, and not
+        /// as a small note. Nothing starts by itself.
+        plugin: Id,
+        /// Present if a run on it can end without a proof that all of it has ended.
+        risk: Risk,
         /// True if asking the tool again cannot help before Orchard was started again. `why` says
         /// what to do.
         needs_restart: bool,
         /// Present if the tool never says who is signed in. The owner has to read it before they
         /// approve that something starts by itself on it.
         runs_as: String,
+    }
+
+    /// Without a yes to this, a run like that keeps its place and nothing else starts in its task.
+    struct Risk {
+        says: String,
+        /// Of the newest change, or 0. `AcceptRisk` sends it back.
+        number: i64,
+        ;
+        /// Since when the owner accepts it for this account. They can take it back.
+        accepted_at: String,
     }
 
     /// What came of asking a tool now.
@@ -804,7 +824,18 @@ sent! {
     struct Plugins {
         /// These come first, because something is to be done about them.
         refused: Vec<Refused>,
+        /// The same for these. They are not attached, and an agent that only they can end may still
+        /// be working. Starting Orchard with `--runner` and the folder brings one back.
+        missing: Vec<MissingPlugin>,
         attached: Vec<Plugin>,
+    }
+
+    /// A plugin that the owner attached before.
+    struct MissingPlugin {
+        id: Id,
+        name: String,
+        /// Where it was then.
+        folder: String,
     }
 
     /// A program that starts agents, which the owner attached when they started Orchard. It runs only
@@ -840,6 +871,8 @@ sent! {
         sign_in: String,
         /// Why nobody knows its accounts now.
         why: String,
+        /// Why it cannot run now, also if the owner agrees to it. They have to repair that first.
+        blocked: String,
     }
 
     /// An account that a plugin offers now. Nothing uses it before the owner confirms it, and then
@@ -848,7 +881,7 @@ sent! {
         /// The plugin's own ID. It stands for who is signed in, who pays and where data goes.
         theirs: Id,
         name: String,
-        /// What the plugin works through, with its version.
+        /// What the plugin works through. The version of that is unknown, `Plugin` has its own.
         product: String,
         pays: String,
         /// Show this where the owner confirms and again at the first start, and not as a small note.
@@ -1418,6 +1451,14 @@ received! {
         theirs: Id,
         /// From the account on screen, so nothing else is confirmed.
         shown: String,
+    }
+
+    struct AcceptRisk {
+        request_id: RequestId,
+        /// False takes it back. It still counts for the runs that are there now.
+        accept: bool,
+        /// `Risk.number` on screen, so an old screen changes nothing.
+        number: i64,
     }
 
     struct SetBudget {

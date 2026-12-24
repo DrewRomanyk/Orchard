@@ -152,6 +152,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         vec![json(&Inbox {
             items,
             initiatives: 1,
+            plugins: 1,
             leads: vec!["project-1".into()],
         })],
     );
@@ -177,6 +178,11 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Account", accounts.iter().map(json).collect());
     add("ToolAnswer", vec![json(&tool_answer())]);
     add("KeptAnswer", vec![json(&kept_answer())]);
+    let risk = Risk {
+        accepted_at: None,
+        ..accounts[0].risk.clone().unwrap()
+    };
+    add("Risk", vec![json(&accounts[0].risk), json(&risk)]);
     add(
         "Pack",
         all(PackFrom::ALL, |from| json(&Pack { from, ..pack() })),
@@ -191,9 +197,11 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         agreed_at: None,
         sign_in: None,
         why: None,
+        blocked: None,
         ..plugin()
     };
     add("Plugin", vec![json(&plugin()), json(&silent)]);
+    add("MissingPlugin", vec![json(&missing_plugin())]);
     let unknown = PluginAccount {
         tool: None,
         why: None,
@@ -389,6 +397,7 @@ fn the_host_reads_what_the_client_sends() {
             "AskLead" => reads::<AskLead>(name, &body, required),
             "AgreeToPlugin" => reads::<AgreeToPlugin>(name, &body, required),
             "ConfirmAccount" => reads::<ConfirmAccount>(name, &body, required),
+            "AcceptRisk" => reads::<AcceptRisk>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),
             "AskTool" => reads::<AskTool>(name, &body, required),
             "SeenInitiative" => reads::<SeenInitiative>(name, &body, required),

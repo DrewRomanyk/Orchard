@@ -39,7 +39,7 @@ const ABOUT = "It runs in your T3 Code, with your own setup and full access: it 
   + "gets the tools of T3 Code, with which it can start other threads. T3 Code adds its own "
   + "instructions, and saves checkpoints in the Git of the run's folder. After a restart T3 Code "
   + "goes on with a run by itself. A program that hides from its agent can outlive a stop, and "
-  + "the owner is asked about that each time. What the agent reads goes to ";
+  + "the owner decides once whether that is fine. What the agent reads goes to ";
 const GOES_TO = {
   codex: "OpenAI.", antigravity: "Google.",
   claudeAgent: "Anthropic, or to wherever your own settings of Claude Code send it.",

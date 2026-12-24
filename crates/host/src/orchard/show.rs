@@ -505,6 +505,7 @@ pub fn run(run: &store::RunView) -> Run {
             files: aside.files,
         }),
         kept: None,
+        closing: (run.ended_at.is_some() && !run.stopped).then_some(true),
     }
 }
 
@@ -896,6 +897,11 @@ pub fn blocked(why: Blocked) -> &'static str {
         Blocked::EditsNotKept => "Orchard is still keeping the last worker's unfinished edits.",
         Blocked::NotReviewed => {
             "The last worker had its own logins. Look at what it did and say so first."
+        }
+        Blocked::OtherPhaseRuns => {
+            "The agent of another phase of this task may still be working, so nothing starts here \
+             before that is settled. The log of that phase says why. If nobody can prove that it \
+             has ended, you can accept that once for its account, on the Accounts page."
         }
         Blocked::AskOwner => "This needs your tap.",
     }
