@@ -40,6 +40,8 @@ export interface Status {
   online: boolean;
   /** When the Host last answered. */
   heardAt?: Date;
+  /** When the page last found that it cannot reach the Host. */
+  failedAt?: Date;
   /** This page is older than its session, and waits with loading again because the owner is writing something. */
   old?: boolean;
 }
@@ -48,6 +50,8 @@ interface Entry {
   users: number;
   /** The load on its way. Says whether the Host answered. */
   loading?: Promise<boolean>;
+  /** The last load ended without an answer, so what is here is from before it. */
+  unanswered?: boolean;
   /** Something changed while loading, so the answer may already be old. */
   again: boolean;
   /** Goes up when answers on their way must not be shown any more. */
@@ -86,7 +90,13 @@ export function together<T extends object>(reads: { [Name in keyof T]: Loaded<T[
 }
 const isLog = (path: string) => path.endsWith("/log");
 /** The Host asks GitHub for it each time, so what happens in Orchard loads it no second time. Its page asks for that. */
-const asksOutside = (path: string) => /\/pull-request(\/finish)?$/.test(path);
+const asksOutside = (path: string) => /\/pull-request(\/finish|\?link=.*)?$/.test(path);
+
+/**
+ * A look at somebody else's pull request can take a minute, and the Host keeps only the last one of a project. So once
+ * there is an answer, only the owner has it look again. Nothing in Orchard changes what it says.
+ */
+const isLook = (path: string) => /\/pull-request\?link=/.test(path);
 
 /** The Host may have to ask a tool or a plugin first, and that one can hang. */
 const asksTool = (path: string) => /^\/api\/accounts\/[^/]+\/models$/.test(path);
@@ -375,6 +385,17 @@ export class Host {
     return this.#unsure.has(path);
   }
 
+  /** What became of the newest look at this path. Undefined once it has an answer. */
+  look(path: Read<unknown> | undefined): "asking" | "unanswered" | undefined {
+    const entry = path === undefined ? undefined : this.#entries.get(path);
+    return entry?.loading ? "asking" : entry?.unanswered ? "unanswered" : undefined;
+  }
+
+  /** Waits until nothing is on its way to these paths any more, however that ends. */
+  async arrived(paths: readonly Read<unknown>[]): Promise<void> {
+    await Promise.all(paths.map((path) => this.#entries.get(path)?.loading));
+  }
+
   /** Loads something on screen once more. For what ends by the clock, because no event says so. */
   async again(path: Read<unknown>): Promise<void> {
     const entry = this.#entries.get(path);
@@ -429,16 +450,22 @@ export class Host {
     return entry;
   }
 
-  /** Loads a path, or joins the load on its way and has it look once more. */
+  /** Loads a path, or joins the load on its way and has it look once more. One look at GitHub is enough. */
   #load(path: string, entry: Entry): Promise<boolean> {
+    const look = isLook(path);
     if (entry.loading) {
-      entry.again = true;
+      if (!look) entry.again = true;
       return entry.loading;
     }
-    const loading = this.#fill(path, entry).finally(() => {
+    const loading = this.#fill(path, entry).then((answered) => {
       if (entry.loading === loading) delete entry.loading;
+      entry.unanswered = !answered;
+      if (look) this.#tell();
+      return answered;
     });
-    return (entry.loading = loading);
+    entry.loading = loading;
+    if (look) this.#tell();
+    return loading;
   }
 
   async #fill(path: string, entry: Entry): Promise<boolean> {
@@ -540,6 +567,7 @@ export class Host {
   async #reload(discard: boolean): Promise<boolean> {
     const loads: Promise<boolean>[] = [];
     for (const [path, entry] of this.#entries) {
+      if (isLook(path) && entry.users > 0 && (entry.loading || entry.loaded !== NOTHING)) continue;
       if (discard && !isLog(path)) entry.round++;
       if (entry.users > 0 && asksOutside(path)) {
         // The Host is there, however long GitHub takes. So nothing waits for this.
@@ -618,7 +646,7 @@ export class Host {
         line.abort();
       }
       if (life !== this.#life) return;
-      this.#set({ ...this.#status, online: false });
+      this.#set({ ...this.#status, online: false, failedAt: this.#now() });
       await this.#wait(opened ? 250 : pause(failures++));
     }
   }

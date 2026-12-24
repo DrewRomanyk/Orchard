@@ -90,8 +90,17 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let unknown = Incoming {
         author: None,
         copy: None,
+        earlier: None,
         ..incoming()
     };
+    let alone = Review {
+        author: None,
+        copy: None,
+        follows: None,
+        ..review()
+    };
+    add("EarlierReview", vec![json(&incoming().earlier)]);
+    add("Review", vec![json(&review()), json(&alone)]);
     add("Incoming", vec![json(&incoming()), json(&unknown)]);
     add("Trial", all(CheckState::ALL, |state| json(&trial(state))));
     let mut lines = vec![summary()];
@@ -283,10 +292,18 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         account: None,
         confirmed_at: None,
         changed: None,
+        room: None,
         ..plugin().accounts.remove(0)
     };
     let known = json(&plugin().accounts[0]);
     add("PluginAccount", vec![known, json(&unknown)]);
+    let mut bare = closed_room();
+    bare.readable[0].sign_in = None;
+    let rooms = [closed_room(), bare];
+    add("ClosedRoom", vec![json(&rooms[0])]);
+    let paths = rooms.iter().map(|room| json(&room.readable[0]));
+    add("RoomPath", paths.collect());
+    add("RoomServer", vec![json(&rooms[0].servers[0])]);
     add("Bundle", vec![json(&bundle())]);
     add(
         "BundlePart",
@@ -502,6 +519,7 @@ fn the_host_reads_what_the_client_sends() {
             "TryCheck" => reads::<TryCheck>(name, &body, required),
             "SetLead" => reads::<SetLead>(name, &body, required),
             "NewTask" => reads::<NewTask>(name, &body, required),
+            "StartReview" => reads::<StartReview>(name, &body, required),
             "NewRevision" => reads::<NewRevision>(name, &body, required),
             "Approval" => reads::<Approval>(name, &body, required),
             "SeenRequest" => reads::<SeenRequest>(name, &body, required),

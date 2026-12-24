@@ -38,6 +38,13 @@ export function useRead<T>(path: Read<T> | undefined): Loaded<T> {
   return loaded;
 }
 
+/** Whether GitHub is being asked for this now, or was asked last without an answer. */
+export function useLook(path: Read<unknown> | undefined) {
+  const host = useHost();
+  const snapshot = () => host.look(path);
+  return useSyncExternalStore(host.subscribe, snapshot, snapshot);
+}
+
 /** Whether the end of this run's log was on screen. */
 export function useSeenEnd(run: string | undefined): boolean {
   const host = useHost();
@@ -180,13 +187,16 @@ export function useHandsOver(box: RefObject<HTMLElement | null>, to: string | re
 /**
  * Keeps the owner's place when the focused row inside `box` moves or goes away by itself.
  * `of` names the row from its element; `find` picks where the focus goes, without scrolling.
- * Leaves the focus alone if the owner moved it somewhere else.
+ * Leaves the focus alone if the owner moved it somewhere else. `rests` is what the rows are made of: with only
+ * some of its news here, a row can stand for a moment where it does not stay.
  */
 export function useKeepPlace<T>(
   box: RefObject<HTMLElement | null>,
   of: (el: Element) => T | undefined,
   find: (was: T) => HTMLElement | null | undefined,
+  rests: readonly Read<unknown>[],
 ): void {
+  const host = useHost();
   const held = useRef<{ el: Element; was: T } | undefined>(undefined);
   const read = useRef(of);
   read.current = of;
@@ -230,15 +240,21 @@ export function useKeepPlace<T>(
       if (document.activeElement === was.el) was.was = of(was.el) ?? was.was;
       return;
     }
-    // Tasks and inbox arrive separately. Let the list and any open fold settle.
-    const timer = setTimeout(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let over = false;
+    const move = () => {
       if (held.current !== was) return;
       held.current = undefined;
       const now = document.activeElement;
       if (now && now !== document.body && now !== area.closest("[role=dialog]")) return;
       find(was.was)?.focus({ preventScroll: true });
-    }, 100);
-    return () => clearTimeout(timer);
+    };
+    // Each answer that arrives draws the list again and starts this over. After the last one, any open fold settles.
+    void host.arrived(rests).then(() => { if (!over) timer = setTimeout(move, 100); });
+    return () => {
+      over = true;
+      clearTimeout(timer);
+    };
   });
 }
 

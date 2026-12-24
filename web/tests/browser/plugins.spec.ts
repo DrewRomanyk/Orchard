@@ -1,4 +1,4 @@
-import { attached, offered } from "../../mock/story.ts";
+import { attached, offered, roomy } from "../../mock/story.ts";
 import type { Account } from "../../src/api/types.ts";
 import { audit, expect, readWorkerLog, test, type Orchard } from "./orchard.ts";
 
@@ -110,6 +110,34 @@ test("an account that waits for its sign-in shows by itself that it is ready", a
   delete plugin.accounts[0]!.why;
   await page.clock.runFor(7000);
   await expect(use).toHaveAttribute("aria-disabled", "false");
+});
+
+test("the page does not ask on and on about an account that only waits for Orchard", async ({ page, orchard }) => {
+  const plugin = attach(orchard);
+  const waiting = { ...roomy(), account: "plugin-t3-code", confirmedAt: "2026-12-23T09:30:00Z", why: "Orchard cannot start an agent in a closed room yet." };
+  Object.assign(plugin, { agreedAt: "2026-12-23T09:00:00Z", accounts: [waiting] });
+  let asked = 0;
+  page.on("request", (request) => { if (new URL(request.url()).pathname === "/api/plugins") asked++; });
+  await page.clock.install();
+  await orchard.open("accounts");
+  await expect(page.getByRole("region", { name: "Codex through t3-code" })).toContainText(waiting.why);
+  // Whatever it asked for until then is counted.
+  const later = async (time: number) => {
+    await page.clock.runFor(time);
+    await page.evaluate(() => fetch("/api/accounts"));
+    return asked;
+  };
+  // It may read everything once more after it has opened.
+  const before = await later(1000);
+  expect(before).toBeGreaterThan(0);
+  expect(await later(25_000)).toBe(before);
+  // Signed out, the owner can do something about it elsewhere, and nobody tells the page.
+  plugin.accounts = [{ ...waiting, why: "Orchard is not signed in to T3 Code yet." }];
+  orchard.mock.changed();
+  await expect(page.getByRole("region", { name: "Codex through t3-code" })).toContainText("not signed in");
+  const then = asked;
+  await page.clock.runFor(7000);
+  await expect.poll(() => asked).toBeGreaterThan(then);
 });
 
 test("a plugin that is broken or missing says what to do, also if nobody can read about it", async ({ page, orchard }) => {
@@ -296,5 +324,56 @@ test("a run says which model worked, while it works, at its result and among the
   await expect(page.getByRole("article", { name: "Result of Build" })).toContainText("Model: gpt-one");
   await main.getByText("2 workers so far").click();
   await expect(main.getByRole("listitem").filter({ hasText: "Worker 2" })).toContainText("Model: gpt-one.");
+  await audit(page);
+});
+
+test("the owner reads all that is in the closed room of an agent before they confirm it", async ({ page, orchard }) => {
+  const plugin = attach(orchard);
+  Object.assign(plugin, { agreedAt: "2026-12-23T09:00:00Z", accounts: [roomy()] });
+  await orchard.open("accounts");
+  const account = page.getByRole("region", { name: "Codex through t3-code" });
+  const room = account.getByRole("region", { name: "Its closed room" });
+  await expect(room).toContainText("/opt/agent/bin/host --server https://agents.example.com");
+  const beside = (text: string) => room.getByRole("listitem").filter({ hasText: text });
+  await expect(beside("/home/drew/.codex/auth.json")).toContainText("Your sign-in to Codex is in here. The agent can read all of it, also the part that renews it.");
+  await expect(beside("agents.example.com:443")).toContainText("This server is in your own network.");
+  await expect(beside("chatgpt.com:443")).toContainText("This server is on the internet.");
+  await expect(room).toContainText("Whoever runs one of these servers can steer the program in this room.");
+  await expect(room).toContainText("if you may use this account there");
+  await expect(room.getByRole("link")).toHaveCount(0);
+  await expect(room).toContainText("A program that listens in one of these folders can be reached too. Orchard compares the paths, not what is in them.");
+  await expect(account).toContainText("The plugin fills the agent's home folder. Orchard does not check what it puts there.");
+  await expect(account).toContainText("It rests while Orchard runs without this plugin.");
+  await expect(account).not.toContainText(FULL);
+  await audit(page);
+
+  // The name leads elsewhere by now, while the owner still reads.
+  const now = roomy();
+  now.room!.servers[0]!.place = "This server is on the internet.";
+  plugin.accounts = [{ ...now, shown: "r2" }];
+  orchard.mock.changed();
+  const use = account.getByRole("button", { name: "Use Codex through t3-code" });
+  await expect(page.getByRole("status").filter({ hasText: "Changed while you were here:" })).toContainText("its closed room");
+  await expect(use).toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  await use.click();
+  await expect.poll(() => orchard.sent()[0]?.body).toMatchObject({ theirs: "codex-abc", shown: "r2" });
+
+  // It is confirmed, and nobody is told that work can start.
+  await expect(account).toContainText("You confirmed it at");
+  await expect(account).toContainText("Orchard cannot start an agent in a closed room yet.");
+  await expect(page.getByRole("main")).not.toContainText("Choose it when you start a phase");
+  await audit(page);
+});
+
+test("a computer that gives no closed room says so in one sentence, and nobody can confirm it", async ({ page, orchard }) => {
+  const plugin = attach(orchard);
+  const { room: _, ...account } = roomy();
+  Object.assign(plugin, { agreedAt: "2026-12-23T09:00:00Z", accounts: [{ ...account, why: "Orchard cannot give an agent a closed room: that needs Linux with bubblewrap." }] });
+  await orchard.open("accounts");
+  const shown = page.getByRole("region", { name: "Codex through t3-code" });
+  await expect(shown).toContainText("that needs Linux with bubblewrap.");
+  await expect(shown.getByRole("region", { name: "Its closed room" })).toHaveCount(0);
+  await expect(shown.getByRole("button", { name: "Use Codex through t3-code" })).toHaveAttribute("aria-disabled", "true");
   await audit(page);
 });

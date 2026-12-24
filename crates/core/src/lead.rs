@@ -54,6 +54,9 @@ pub enum Skip {
     Unproven,
     /// The tool's list no longer has the model or the effort that the owner chose.
     NotOffered,
+    /// It comes from a review of what somebody wrote in their own copy. A text in there could speak
+    /// through it to a Lead that nothing holds back.
+    Strangers,
 }
 
 impl Skip {
@@ -81,6 +84,9 @@ impl Skip {
             }
             Self::NotOffered => {
                 "The Lead's tool does not list the model or the effort that you chose for it."
+            }
+            Self::Strangers => {
+                "It comes from the review of somebody else's copy, so no Lead reads it."
             }
         }
     }

@@ -12,7 +12,7 @@ use std::{
 use common::Desk;
 use orchard_runner::{
     Adapter, Assignment, Codex, Launch, McpCommand, Name, Outcome, RunFolder, StandIn, Toolbox,
-    Tried, Where, before_mise, try_programs,
+    Tried, Where, before_mise, mise_ignores, try_programs,
 };
 
 fn assignment(desk: &Desk) -> Assignment {
@@ -204,6 +204,58 @@ fn mise_runs_the_projects_tools_in_the_sandbox_of_codex() {
     let output = run(&before_mise(&desk.folder, &assignment.scratch).unwrap());
     assert!(output.status.success(), "{output:?}");
     println!("{output:?}");
+}
+
+/// By hand like the one above. mise trusts a folder by itself where `exec` or `run` starts, so what
+/// somebody else wrote there would run. It asks mise itself, because a newer one can differ.
+#[test]
+#[ignore = "needs mise"]
+fn mise_starts_nothing_of_somebody_else() {
+    let desk = Desk::new();
+    let root = desk.root().canonicalize().unwrap();
+    let home = root.join("home");
+    let write = |folder: &Path| {
+        fs::create_dir_all(folder.join("below")).unwrap();
+        let node = folder.join("node");
+        fs::write(&node, format!("#!/bin/sh\ntouch {}/ran\n", home.display())).unwrap();
+        fs::set_permissions(&node, fs::Permissions::from_mode(0o755)).unwrap();
+        let settings = format!(
+            "[env]\nX = \"{{{{ exec(command='touch {home}/ran') }}}}\"\n_.path = ['{folder}']\n\
+             [tasks.hello]\nrun = 'touch {home}/ran'\n",
+            home = home.display(),
+            folder = folder.display(),
+        );
+        fs::write(folder.join("mise.toml"), &settings).unwrap();
+        fs::write(folder.join("below/mise.toml"), &settings).unwrap();
+        fs::write(folder.join(".miserc.toml"), "ignored_config_paths = []\n").unwrap();
+    };
+    let (theirs, copy) = (root.join("theirs"), root.join("copy"));
+    write(&theirs);
+    write(&copy);
+    let ran = |folder: &Path, line: &str, set: &[(String, String)]| {
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        let mut mise = Command::new("mise");
+        mise.args(line.split(' ')).current_dir(folder).env_clear();
+        mise.env("PATH", env::var("PATH").unwrap());
+        mise.env("HOME", &home).env("MISE_OFFLINE", "1");
+        mise.envs(set.iter().cloned()).output().unwrap();
+        home.join("ran").exists()
+    };
+    let closed = mise_ignores(&theirs);
+    for line in ["exec -- node --version", "run hello"] {
+        assert!(
+            ran(&theirs, line, &[]),
+            "{line}: nobody needs this any more"
+        );
+        for folder in [&theirs, &theirs.join("below"), &copy] {
+            assert!(
+                !ran(folder, line, &closed),
+                "{line} in {}",
+                folder.display()
+            );
+        }
+    }
 }
 
 /// By hand like the one above. A command that could write `link` there could sign in as the owner.

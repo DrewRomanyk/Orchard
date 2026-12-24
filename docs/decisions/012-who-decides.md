@@ -157,6 +157,7 @@ What a Lead, or a text that it reads, could try. The [rules](../../crates/core/s
 | Accept despite a check | Its tool has no word for it, and any check that did not pass goes to the owner |
 | Accept its own work | Only a worker of a phase makes a result, and only the project's Lead has the tool. A run never changes between the two. |
 | Steer the review, or accept what rests on its own answer | An answer of the Lead in that phase sends the result to the owner, until the owner answered it themselves |
+| Accept the review of a pull request, whose author can steer what the reviewer says | [Only the owner accepts it](016-review-of-others.md#the-code-of-somebody-else), whatever the setting says |
 | Pass over a doubt | [The Host looks for the signs](#what-unsure-is), not the Lead |
 | Give itself the right | No tool changes a setting. A list of tasks or a pack only suggests. |
 | Tire the owner out | After three times "no" the owner decides. This comes with the "no" of the Lead. |

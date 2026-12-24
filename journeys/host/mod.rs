@@ -233,6 +233,7 @@ impl OwnerDesk for Desk {
         tap start_preview(StartPreview) -> Vec<Preview> =
             vec![samples::preview(PreviewState::Open)];
         tap add_task(NewTask) -> Task = samples::full_task();
+        tap start_review(StartReview) -> Task = samples::full_task();
         tap edit_design(NewRevision) -> Task = samples::full_task();
         tap approve(Approval) -> Task = samples::full_task();
         tap start(Start) -> Task = samples::full_task();

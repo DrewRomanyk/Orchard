@@ -165,6 +165,7 @@ pub fn summary(task: &store::TaskLine) -> TaskSummary {
             })
             .collect(),
         waited_for_by: task.waited_for_by.clone(),
+        only_reads: task.only_reads,
         initiative_id: task.initiative.clone(),
     }
 }
@@ -421,6 +422,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             phase_ids: rest.phases.clone(),
             last: rest.last.clone(),
         }),
+        review: view.review.as_ref().map(super::reviews::shown),
     }
 }
 
@@ -616,14 +618,17 @@ fn phase(
         starts_without: around.without.get(&line.id).map(StartsWithout::shown),
         branch: (!full.read_only && !full.runs.is_empty())
             .then(|| holder(&view.summary, position, around)),
+        // A review is about its own commit, wherever the project is by now.
         base_moved: first
             .zip(around.starts_at())
+            .filter(|_| view.review.is_none())
             .is_some_and(|(first, head)| base_commit.is_some() && first != head),
         base_problem: (around.head.as_ref())
             .filter(|_| position == 0 && base_commit.is_none())
             .and_then(|head| Some(head.as_ref().err()?.message.clone())),
         newer_base: (around.starts_at())
-            .filter(|head| first != Some(head) && newer::can_get(view, position))
+            .filter(|head| first != Some(head) && view.review.is_none())
+            .filter(|_| newer::can_get(view, position))
             .cloned(),
         base_commit,
         needs_review: full.needs_review,

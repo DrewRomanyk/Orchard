@@ -373,6 +373,18 @@ export type ChosenBefore = {
   asks: Asks,
 };
 
+/** What Orchard puts around an agent that works through a plugin, and all that is in there. */
+export type ClosedRoom = {
+  /** What runs in it, with its arguments. */
+  command: string,
+  /** What the agent can read beside that. It can change none of it. */
+  readable: Array<RoomPath>,
+  /** Nothing else can be reached but Orchard's tools. */
+  servers: Array<RoomServer>,
+  /** Show each before the owner confirms, and not as a small note. */
+  warnings: Array<string>,
+};
+
 /**
  * The owner says that it is complete. This drops the tasks in `open` and stops their workers.
  * Everything comes from `Initiative.warning` as it was on screen.
@@ -535,6 +547,13 @@ export type DroppedTask = {
   at: string,
   by: string,
   note?: string,
+};
+
+export type EarlierReview = {
+  taskId: string,
+  title: string,
+  /** The commit that it was about. */
+  version: string,
 };
 
 export type Ending = "finished" | "asked" | "stopped" | "failed" | "lost";
@@ -734,6 +753,8 @@ export type InboxKind = "question" | "result" | "stopped" | "continue" | "approv
  * connector will.
  */
 export type Incoming = {
+  /** This very look. Only the last one of a project can start a review, and only one. */
+  look: string,
   /** Such as `github.com`. */
   host: string,
   id: VersionOf,
@@ -756,6 +777,14 @@ export type Incoming = {
   more: number,
   /** How many of all a coding tool would follow. */
   steering: number,
+  /** What a tap on Start approves, in full. */
+  design: string,
+  /** The names of the project's checks that can run its code, if the owner wants that. */
+  checks: Array<string>,
+  /** Those that never do, because they open this computer's own network. */
+  keptOut: Array<string>,
+  /** The newest review of the same pull request, of whatever commit. */
+  earlier?: EarlierReview,
   /** Absent if that account was removed. */
   author?: string,
   /** The repository with the branch, if that is not the place. Absent if it was removed too. */
@@ -1342,6 +1371,11 @@ export type PluginAccount = {
   confirmedAt?: string,
   /** What is different from what the owner confirmed. They can confirm it again. */
   changed?: string,
+  /**
+   * If its agent needs one and Orchard could look at it. The owner confirms all of it, and
+   * `shown` stands for it too.
+   */
+  room?: ClosedRoom,
 };
 
 export type Plugins = {
@@ -1708,6 +1742,24 @@ export type ResultDecision = {
 
 export type ResultVerdict = "accepted" | "sent_back";
 
+/** The pull request that a task reviews, as it was when the owner started it. */
+export type Review = {
+  host: string,
+  id: VersionOf,
+  /** The commit. The whole task is about exactly this one. */
+  version: string,
+  base: string,
+  link: string,
+  readAt: string,
+  whose: Whose,
+  /** The names of the checks that run its code. */
+  checks: Array<string>,
+  author?: string,
+  copy?: string,
+  /** The task that reviewed it before. */
+  follows?: string,
+};
+
 /**
  * - `clear`: nothing has to be repaired before going on.
  * - `findings`: something has to be, or could not be checked. `gaps` names each one.
@@ -1734,6 +1786,23 @@ export type Risk = {
   number: number,
   /** Since when the owner accepts it for this account. They can take it back. */
   acceptedAt?: string,
+};
+
+/** Absolute and real. */
+export type RoomPath = {
+  path: string,
+  /** Which sign-in of the owner's is in there, and what that means. Show it beside the path. */
+  signIn?: string,
+};
+
+export type RoomServer = {
+  /** With its port. */
+  name: string,
+  /**
+   * Whether it is on the internet, in the owner's network or on this computer. If that
+   * changes, the owner is asked again.
+   */
+  place: string,
 };
 
 export type Run = {
@@ -2163,6 +2232,29 @@ export type StartPreview = {
   newest?: string,
 };
 
+/**
+ * One tap for a review: the task, its design as shown, and its first worker. Everything is
+ * `Incoming` as it was on screen.
+ */
+export type StartReview = {
+  requestId: string,
+  look: string,
+  id: VersionOf,
+  version: string,
+  design: string,
+  /** `Incoming.checks`, or empty if none of them should run its code. */
+  checks: Array<string>,
+  accountId: string,
+  /** `Account.signedIn` on screen. */
+  signedIn?: string,
+  /**
+   * `Paused.number` on screen. This task then goes on, and the others stay paused. Absent if
+   * the project is not paused.
+   */
+  pause?: number,
+  asks?: Asks,
+};
+
 export type Starts = "ask" | "balanced";
 
 /**
@@ -2307,6 +2399,8 @@ export type Task = {
   leftOut?: LeftOut,
   /** What the owner can go on without now. */
   rest?: Rest,
+  /** Set if the task reviews what somebody else wrote. */
+  review?: Review,
   id: string,
   projectId: string,
   title: string,
@@ -2318,6 +2412,8 @@ export type Task = {
   waits: Array<WaitLine>,
   /** The tasks that wait for this one and are not finished. */
   waitedForBy: Array<string>,
+  /** It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end. */
+  onlyReads: boolean,
   initiativeId?: string,
 };
 
@@ -2364,6 +2460,8 @@ export type TaskSummary = {
   waits: Array<WaitLine>,
   /** The tasks that wait for this one and are not finished. */
   waitedForBy: Array<string>,
+  /** It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end. */
+  onlyReads: boolean,
   initiativeId?: string,
 };
 
