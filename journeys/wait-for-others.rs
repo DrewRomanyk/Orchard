@@ -2160,9 +2160,10 @@ async fn a_run_can_be_for_neither_a_task_nor_a_lead() -> Result<()> {
     Ok(())
 }
 
-/// A Lead's limits are not for a run beside it that belongs to no project.
+/// The owner looks after a task's worker, however long it takes. A run in a thread ends like a
+/// Lead's.
 #[tokio::test]
-async fn only_a_lead_ends_when_its_time_is_up() -> Result<()> {
+async fn a_lead_and_a_thread_end_when_their_time_is_up_and_a_worker_does_not() -> Result<()> {
     let desk = Desk::open().await?;
     let store = &desk.store;
     let lead = store.set_lead(tap(), &desk.project, Some("codex"), false, None, None);
@@ -2171,28 +2172,22 @@ async fn only_a_lead_ends_when_its_time_is_up() -> Result<()> {
     let wrote = store.write_to_lead(tap(), &desk.project, says, shown, "base", order());
     let lead = done(wrote.await?).unwrap().worker;
     let begun = done(desk.start(&desk.ready("Volume").await?, 0).await?);
+    let thread = store.start_thread(tap(), "Why?", "base", order());
+    let thread = done(thread.await?).1.worker;
     sqlx::raw_sql(
-        "INSERT INTO phases(space,id,position,name,purpose,proof,read_only,skills)
-        VALUES ('home','one',0,'','','',0,'[]');
-        INSERT INTO workers(space,phase,generation,state,automatic,own_logins)
-        VALUES ('home','one',1,'active',0,0);
-        INSERT INTO runs(space,phase,generation,account,publication,base)
-        VALUES ('home','one',1,'codex',0,'base');
-        UPDATE runs SET started_at='2000-01-01T00:00:00.000Z';
-        DELETE FROM run_deadlines;",
+        "UPDATE runs SET started_at='2000-01-01T00:00:00.000Z'; DELETE FROM run_deadlines;",
     )
     .execute(&desk.raw)
     .await?;
-    let alone = Worker {
-        phase: "one".into(),
-        ..lead.clone()
-    };
-    assert_eq!(
-        store.hand_up_overdue("home").await?,
-        std::slice::from_ref(&lead)
-    );
-    assert!(!store.is_active(&lead).await?);
-    assert!(store.is_active(&alone).await? && store.is_active(&begun.worker).await?);
+    let mut ended = store.hand_up_overdue("home").await?;
+    ended.sort_by(|a, b| a.phase.cmp(&b.phase));
+    let mut both = [lead, thread];
+    both.sort_by(|a, b| a.phase.cmp(&b.phase));
+    assert_eq!(ended, both);
+    for one in &both {
+        assert!(!store.is_active(one).await?);
+    }
+    assert!(store.is_active(&begun.worker).await?);
     Ok(())
 }
 
