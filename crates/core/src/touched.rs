@@ -9,7 +9,7 @@ use std::path::Path;
 pub struct Touched {
     /// A coding tool follows them as if the owner had written them.
     pub steering: Vec<String>,
-    /// The command of a check names the file itself.
+    /// The command of a check has the name of the file in it.
     pub checks: Vec<String>,
     /// Tests, scripts and settings by their names, without the ones above. Other files can matter
     /// just as much, so an empty list is no proof.
@@ -58,11 +58,20 @@ fn says_so(path: &str) -> bool {
         || words.any(|one| ["test", "tests", "spec", "conftest", "config"].contains(&one))
 }
 
-/// Everything in a command that could be a path. One word of it can be a whole line for a shell.
-fn named(command: &[String]) -> impl Iterator<Item = &str> {
-    let apart = |c: char| c.is_whitespace() || "\"'`;&|()<>=,:$".contains(c);
-    let parts = command.iter().flat_map(move |word| word.split(apart));
-    parts.map(|part| part.trim_start_matches("./"))
+/// Whether the name of this file stands anywhere in the command, in any case. Nobody has to know what
+/// a shell makes of it, such as `cd web && ./check.sh`. A file with the same name in another folder
+/// counts too, and that only asks the owner once more.
+fn is_named(path: &str, command: &[String]) -> bool {
+    let of_a_name = |c: char| c.is_alphanumeric() || "_-.".contains(c);
+    let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+    command.iter().any(|word| {
+        let word = word.to_lowercase();
+        word.match_indices(&name).any(|(at, _)| {
+            let before = word[..at].chars().next_back();
+            let after = word[at + name.len()..].chars().next();
+            !before.into_iter().chain(after).any(of_a_name)
+        })
+    })
 }
 
 impl Touched {
@@ -71,9 +80,7 @@ impl Touched {
     pub fn of(changed: &[(String, bool)], commands: &[Vec<String>]) -> Self {
         let mut touched = Self::default();
         for (path, steers) in changed {
-            let is_check = commands
-                .iter()
-                .any(|one| named(one).any(|part| part == path));
+            let is_check = commands.iter().any(|one| is_named(path, one));
             let list = match (is_check, steers) {
                 (true, _) => &mut touched.checks,
                 (_, true) => &mut touched.steering,
@@ -89,10 +96,16 @@ impl Touched {
 #[test]
 fn a_change_of_a_check_a_test_or_a_script_is_named() {
     let command = |words: &[&str]| words.iter().map(|word| (*word).into()).collect();
-    let commands: [Vec<String>; 3] = [
+    let commands: [Vec<String>; 9] = [
         command(&["node", "./scripts/check.mjs", "--config=lint.json"]),
         command(&["sh", "-c", "cd web && 'tools/run' all"]),
         command(&["cargo", "test"]),
+        command(&["sh", "-c", "cd web && ./all.sh"]),
+        command(&["sh", "-c", "${PWD}/pwd.sh"]),
+        command(&["sh", "tools/../up.sh"]),
+        command(&["sh", "tools//twice.sh"]),
+        command(&["sh", "run checks.sh"]),
+        command(&["node", "app/(ci)/Look.mjs"]),
     ];
     let of = |path: &str| {
         let Touched {
@@ -103,7 +116,18 @@ fn a_change_of_a_check_a_test_or_a_script_is_named() {
         assert!(steering.is_empty());
         (checks.len(), others.len())
     };
-    for path in ["scripts/check.mjs", "lint.json", "tools/run"] {
+    for path in [
+        "scripts/check.mjs",
+        "lint.json",
+        "tools/run",
+        "web/all.sh",
+        "pwd.sh",
+        "up.sh",
+        "tools/twice.sh",
+        "run checks.sh",
+        "app/(ci)/look.mjs",
+        "other/check.mjs",
+    ] {
         assert_eq!(of(path), (1, 0), "{path}");
     }
     for path in [
@@ -124,12 +148,11 @@ fn a_change_of_a_check_a_test_or_a_script_is_named() {
         "src/main.rs",
         "docs/testing.md",
         "src/latest.rs",
-        "check.mjs",
-        "web",
+        "eck.mjs",
+        "check.mj",
+        "json",
     ] {
-        // `web` is only a folder of the command. A folder never stands in a list of files.
-        let expected = if path == "web" { (1, 0) } else { (0, 0) };
-        assert_eq!(of(path), expected, "{path}");
+        assert_eq!(of(path), (0, 0), "{path}");
     }
     let changed = [("AGENTS.md".into(), true), ("tests/AGENTS.md".into(), true)];
     let steering = Touched::of(&changed, &commands).steering;

@@ -1,7 +1,7 @@
 //! Who accepts the result of a phase, as the owner set it for a project. See decision 012. A
 //! workflow only suggests, and this is what counts.
 
-use crate::{review::Word, touched::Touched};
+use crate::{document::Mentions, review::Word, touched::Touched};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Who {
@@ -107,17 +107,15 @@ pub struct Seen<'a> {
     pub names_gaps: bool,
     /// The Lead answered a question of this phase itself, and the owner did not answer it since.
     pub lead_answered: bool,
-    /// How often the Lead sent this phase back since the owner last decided there.
-    pub sent_back: usize,
-    /// What the approved design says something about, of [`crate::document::OWNERS`].
-    pub design_says: &'a [&'a str],
+    /// What the approved design says about what only the owner decides.
+    pub design: &'a Mentions,
     /// The Lead works on the account that the owner had on screen when they set this.
     pub same_account: bool,
-    pub touched: &'a Touched,
+    /// The project has the same checks as when Orchard looked at the change, and none ran again.
+    pub same_checks: bool,
+    /// `None` if nobody knows where the work began, and so what it changed.
+    pub touched: Option<&'a Touched>,
 }
-
-/// So many times in a row the Lead may send a phase back.
-pub const SENT_BACK: usize = 3;
 
 /// Why the owner decides, although the Lead may accept results of this phase.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,9 +127,12 @@ pub enum Doubt {
     ReviewFound,
     Gaps,
     LeadAnswered,
-    SentBack,
     DesignSays(Vec<String>),
+    /// These words stand in it, and nobody can tell under which heading.
+    DesignUnclear(Vec<String>),
     OtherAccount,
+    OtherChecks,
+    UnknownChange,
     Steering(Vec<String>),
     CheckChanged(Vec<String>),
 }
@@ -154,9 +155,19 @@ impl Doubt {
                 "The Lead answered a question of this phase, so it would accept its own reading."
                     .into()
             }
-            Self::SentBack => format!("The Lead sent this phase back {SENT_BACK} times in a row."),
             Self::DesignSays(about) => {
                 format!("The design says something under {}.", about.join(", "))
+            }
+            Self::DesignUnclear(about) => format!(
+                "Orchard cannot tell what stands under which heading of the design, and it \
+                 mentions {}.",
+                about.join(", ")
+            ),
+            Self::OtherChecks => {
+                "A check changed or ran again after Orchard looked at the result.".into()
+            }
+            Self::UnknownChange => {
+                "Orchard cannot tell where this work began, so nobody knows what it changed.".into()
             }
             Self::OtherAccount => {
                 "The Lead works on another account than when you allowed this.".into()
@@ -182,19 +193,24 @@ impl Doubt {
 pub fn doubts(needs: &[Need], seen: &Seen<'_>) -> Vec<Doubt> {
     let needs_review = needs.contains(&Need::IndependentReview);
     let no_checks = seen.checks == Checks::None && needs.contains(&Need::ChecksPassed);
-    let about = seen.design_says.iter().map(|one| (*one).into()).collect();
-    let touched = seen.touched;
+    let not_clear = seen.review != Some(Word::Clear);
+    let about = |names: &[&str]| names.iter().map(|one| (*one).into()).collect();
+    let (says, maybe) = (&seen.design.under[..], &seen.design.somewhere[..]);
+    let nothing = Touched::default();
+    let touched = seen.touched.unwrap_or(&nothing);
     let all = [
         (no_checks, Doubt::NoChecks),
         (seen.checks == Checks::NotPassed, Doubt::ChecksNotPassed),
-        (needs_review && seen.review.is_none(), Doubt::NoReview),
+        (needs_review && not_clear, Doubt::NoReview),
         (needs_review && seen.review_steered, Doubt::ReviewSteered),
         (seen.found_something, Doubt::ReviewFound),
         (seen.names_gaps, Doubt::Gaps),
         (seen.lead_answered, Doubt::LeadAnswered),
-        (seen.sent_back >= SENT_BACK, Doubt::SentBack),
-        (!seen.design_says.is_empty(), Doubt::DesignSays(about)),
+        (!says.is_empty(), Doubt::DesignSays(about(says))),
+        (!maybe.is_empty(), Doubt::DesignUnclear(about(maybe))),
         (!seen.same_account, Doubt::OtherAccount),
+        (!seen.same_checks, Doubt::OtherChecks),
+        (seen.touched.is_none(), Doubt::UnknownChange),
         (
             !touched.steering.is_empty(),
             Doubt::Steering(touched.steering.clone()),
@@ -297,10 +313,10 @@ mod tests {
             review_steered: false,
             names_gaps: false,
             lead_answered: false,
-            sent_back: SENT_BACK - 1,
-            design_says: &[],
+            design: &Mentions::default(),
             same_account: true,
-            touched: &nothing,
+            same_checks: true,
+            touched: Some(&nothing),
         };
         assert_eq!(
             doubts(&Need::ALL, &good),
@@ -309,7 +325,7 @@ mod tests {
         );
         type Change<'a> = fn(&mut Seen<'a>);
         // The last is whether it counts also if the owner named no condition.
-        let cases: [(Change<'_>, Doubt, bool); 9] = [
+        let cases: [(Change<'_>, Doubt, bool); 10] = [
             (|s| s.checks = Checks::None, Doubt::NoChecks, false),
             (
                 |s| s.checks = Checks::NotPassed,
@@ -321,8 +337,9 @@ mod tests {
             (|s| s.found_something = true, Doubt::ReviewFound, true),
             (|s| s.names_gaps = true, Doubt::Gaps, true),
             (|s| s.lead_answered = true, Doubt::LeadAnswered, true),
-            (|s| s.sent_back = SENT_BACK, Doubt::SentBack, true),
             (|s| s.same_account = false, Doubt::OtherAccount, true),
+            (|s| s.same_checks = false, Doubt::OtherChecks, true),
+            (|s| s.touched = None, Doubt::UnknownChange, true),
         ];
         let try_one = |seen: &Seen<'_>, doubt: &Doubt, always: bool| {
             assert_eq!(doubts(&Need::ALL, seen), std::slice::from_ref(doubt));
@@ -334,17 +351,38 @@ mod tests {
             change(&mut seen);
             try_one(&seen, doubt, *always);
         }
-        let says = Seen {
-            design_says: &["Money"],
+        // The condition asks for the word itself, and not only that nobody said the other one.
+        let findings = Seen {
+            review: Some(Word::Findings),
             ..good.clone()
         };
-        try_one(&says, &Doubt::DesignSays(vec!["Money".into()]), true);
+        try_one(&findings, &Doubt::NoReview, false);
+        let (says, maybe) = (
+            Mentions {
+                under: vec!["Money"],
+                ..Mentions::default()
+            },
+            Mentions {
+                somewhere: vec!["Money"],
+                ..Mentions::default()
+            },
+        );
+        for (design, doubt) in [
+            (&says, Doubt::DesignSays(vec!["Money".into()])),
+            (&maybe, Doubt::DesignUnclear(vec!["Money".into()])),
+        ] {
+            let seen = Seen {
+                design,
+                ..good.clone()
+            };
+            try_one(&seen, &doubt, true);
+        }
         for (touched, doubt) in [
             (&checks, Doubt::CheckChanged(vec!["check.sh".into()])),
             (&steering, Doubt::Steering(vec!["AGENTS.md".into()])),
         ] {
             let seen = Seen {
-                touched,
+                touched: Some(touched),
                 ..good.clone()
             };
             try_one(&seen, &doubt, true);
