@@ -375,6 +375,11 @@ export class Host {
     return this.#unsure.has(path);
   }
 
+  /** Waits until nothing is on its way to these paths any more, however that ends. */
+  async arrived(paths: readonly Read<unknown>[]): Promise<void> {
+    await Promise.all(paths.map((path) => this.#entries.get(path)?.loading));
+  }
+
   /** Loads something on screen once more. For what ends by the clock, because no event says so. */
   async again(path: Read<unknown>): Promise<void> {
     const entry = this.#entries.get(path);

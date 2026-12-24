@@ -130,6 +130,49 @@ fn guard<'a>(path: &'a [String], cited: &BTreeSet<String>) -> Option<&'a str> {
     path.iter().find(protects).map(String::as_str)
 }
 
+/// What only the owner decides about. The last of [`PROTECTED`].
+pub const OWNERS: [&str; 4] = ["Money", "Permissions", "Personal data", "Release"];
+
+/// What a text says about the [`OWNERS`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Mentions {
+    /// Something stands under these headings.
+    pub under: Vec<&'static str>,
+    /// These words stand somewhere, in a text whose headings nobody can tell for certain.
+    pub somewhere: Vec<&'static str>,
+}
+
+impl Mentions {
+    pub fn of(text: &str) -> Self {
+        let sections = sections(text);
+        let has = |words: &str, name: &str| {
+            format!(" {} ", plain(words)).contains(&format!(" {} ", plain(name)))
+        };
+        let is_unclear = sections.iter().any(|section| section.unclear);
+        let says = |name: &&str| {
+            let mut under = sections.iter().filter(|section| {
+                !section.unclear && section.path.iter().any(|heading| has(heading, name))
+            });
+            under.any(|section| !says_nothing(&section.body))
+        };
+        let (under, others): (Vec<_>, Vec<_>) = OWNERS.into_iter().partition(says);
+        let others = others.into_iter();
+        let somewhere = others.filter(|name| is_unclear && has(text, name));
+        Self {
+            under,
+            somewhere: somewhere.collect(),
+        }
+    }
+}
+
+/// Empty, or only a word that says so.
+fn says_nothing(body: &[String]) -> bool {
+    let body = body.join("\n");
+    let body = body.trim_matches(|c| c == '\n' || BLANK.contains(&c));
+    let word = body.strip_suffix('.').unwrap_or(body).to_lowercase();
+    ["", "none", "nothing", "no"].contains(&&*word)
+}
+
 /// The protected name a reader sees in this heading, if it says nothing else.
 #[must_use]
 pub fn protected_name(heading: &str) -> Option<&'static str> {
@@ -255,6 +298,40 @@ mod tests {
 
     fn names(names: &[&str]) -> Vec<String> {
         names.iter().map(|name| (*name).into()).collect()
+    }
+
+    #[test]
+    fn an_empty_heading_says_nothing_and_a_hidden_one_counts() {
+        assert_eq!(PROTECTED[3..], OWNERS);
+        for (text, expected) in [
+            (DESIGN, &[][..]),
+            ("# A\n\n## Money\n\n \n## Release\n", &[]),
+            ("# A\n\n## Money\n\nNone.\n\n## Release\n\nno\n", &[]),
+            ("# A\n\n## Money\n\nNothing\n", &[]),
+            ("# A\n\n## Release\n\nNothing changes.\n", &["Release"]),
+            ("# A\n\n## Money\n\nNo\n\nlimit.\n", &["Money"]),
+            ("# A\n\n## Money\n\n???\n", &["Money"]),
+            ("# A\n\nThis costs no money.\n", &[]),
+            ("# A\n\n## Money\n\nA new plan.\n", &["Money"]),
+            ("# A\n\n## Release\n\n### When\n\nMonday.\n", &["Release"]),
+            ("## What permissions it needs\n\nOne.\n", &["Permissions"]),
+        ] {
+            let mentions = Mentions::of(text);
+            assert_eq!(mentions.under, expected, "{text}");
+            assert!(mentions.somewhere.is_empty(), "{text}");
+        }
+        // A reader sees a heading here that the lines alone do not show, or none at all.
+        for (text, expected) in [
+            ("# A\n\nPersonal data\n---\n\nNames.\n", "Personal data"),
+            ("# A\n\nUnder <5 ms. No release needed.\n", "Release"),
+            ("# A\n\nUnder <5 ms.\n\n## Release\n\nMonday.\n", "Release"),
+        ] {
+            let mentions = Mentions::of(text);
+            assert_eq!(
+                (mentions.under, mentions.somewhere),
+                (vec![], vec![expected])
+            );
+        }
     }
 
     #[test]

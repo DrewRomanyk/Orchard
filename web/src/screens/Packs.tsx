@@ -1,13 +1,13 @@
 import { useId, type ReactNode } from "react";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { Bundle, BundlePart, Bundles, Pack, Refused, Skill, Workflow } from "../api/types.ts";
+import type { AcceptNeed, Bundle, BundlePart, Bundles, Pack, Refused, Skill, SuggestedAccept, Workflow } from "../api/types.ts";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/collapsible.tsx";
 import { Inert, Said } from "../text/Text.tsx";
 import { Quote, Title, Wait } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
-import { count, packFrom } from "../ui/words.ts";
+import { count, list, packFrom } from "../ui/words.ts";
 
 /** What is unfolded stands in the address, so that Back and a bookmark find it again. */
 export function PacksPage({ params }: { params: URLSearchParams }) {
@@ -27,6 +27,7 @@ export function PacksPage({ params }: { params: URLSearchParams }) {
         <p className="text-muted-foreground">
           A pack brings workflows for new tasks and skills. A skill is a text for agents: a worker gets those of its phase, and always Orchard’s own “work-on-orchard” first. Here you see them word for word. They change on disk, not on this page.
         </p>
+        <p className="text-muted-foreground">You accept the result of every phase. A workflow can suggest the Lead for it, and Orchard does nothing with that yet.</p>
       </div>
       <Wait of={all} what="packs and bundles">
         {({ packs, bundles }) => (
@@ -167,15 +168,23 @@ function Row({ id, name, about, fold, children }: { id: string; name: string; ab
   );
 }
 
+const needWord: Record<AcceptNeed, string> = { checks_passed: "every check passed", independent_review: "the independent review says clear" };
+
+function suggestion({ by, needs }: SuggestedAccept): string {
+  const who = by === "lead" ? "the Lead accepts" : "the Lead accepts, and you when it is unsure";
+  return `${who}${needs.length ? `, only if ${list(needs.map((need) => needWord[need]))}` : ", without a condition"}.`;
+}
+
 function Phases({ flow }: { flow: Workflow }) {
   return (
     <ol className="grid list-decimal gap-2.5 pl-5">
       {flow.phases.map((phase, i) => (
         <li key={i}>
-          <p><b className="font-semibold"><Inert text={phase.name} /></b>{phase.readOnly && <span className={QUIET}> reads only, changes no files</span>}</p>
+          <p><b className="font-semibold"><Inert text={phase.name} /></b>{phase.readOnly && <span className={QUIET}> {phase.review ? "independent review, changes no files" : "reads only, changes no files"}</span>}</p>
           <p><Inert text={phase.purpose} /></p>
           <p className={QUIET}>Done when: <Inert text={phase.proof} /></p>
           {phase.skills.length > 0 && <p className={QUIET}>Skills: <Inert text={phase.skills.join(", ")} /></p>}
+          {phase.accept && <p className={QUIET}>Suggests: {suggestion(phase.accept)}</p>}
         </li>
       ))}
     </ol>

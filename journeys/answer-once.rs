@@ -200,10 +200,10 @@ impl FromThePage for Store {
 
     async fn shows(&self, phase: &str) -> Result<Option<(PhaseSummary, PhaseView)>> {
         let place = self.place("home", phase).await?;
-        let Some(task) = place.and_then(|place| place.task) else {
+        let Some(task) = place.as_ref().and_then(|place| place.task()) else {
             return Ok(None);
         };
-        let task = self.task("home", &task).await?.unwrap();
+        let task = self.task("home", task).await?.unwrap();
         let mut phases = task.summary.phases.into_iter().zip(task.phases);
         Ok(phases.find(|(p, _)| p.id == phase))
     }
@@ -437,7 +437,7 @@ impl Team {
 
     async fn phase(&self, phase: &str) -> Result<PhaseView> {
         let place = self.two.place("home", phase).await?.unwrap();
-        let task = self.two.task("home", &place.task.unwrap()).await?.unwrap();
+        let task = self.two.task("home", place.task().unwrap()).await?.unwrap();
         Ok(task.phases.into_iter().find(|p| p.id == phase).unwrap())
     }
 
@@ -1954,6 +1954,26 @@ async fn an_edit_names_what_it_touches_and_what_approving_it_closes() -> Result<
     Ok(())
 }
 
+/// A database that answers at once lets nothing pause, so nothing could be cut. Here each write
+/// counts for a while first.
+async fn writes_take_a_moment(raw: &sqlx::SqlitePool) -> Result<()> {
+    let tables = "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'";
+    for table in sqlx::query_scalar::<_, String>(tables)
+        .fetch_all(raw)
+        .await?
+    {
+        for write in ["INSERT", "UPDATE"] {
+            let slow = format!(
+                "CREATE TRIGGER slow_{write}_{table} AFTER {write} ON {table} BEGIN
+                SELECT count(*) FROM (WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n
+                LIMIT 1000) SELECT i FROM n); END"
+            );
+            sqlx::raw_sql(&slow).execute(raw).await?;
+        }
+    }
+    Ok(())
+}
+
 /// Cut each operation after every pause it makes, then repeat it as the client or worker would.
 /// `work` returns true if this call did it, and false if an earlier one had.
 async fn cuts(
@@ -1962,6 +1982,7 @@ async fn cuts(
     count: &'static str,
 ) -> Result<()> {
     let team = Team::open().await?;
+    writes_take_a_moment(&team.raw).await?;
     for pauses in 0..400 {
         let (phase, worker, about) = prepare(&team).await?;
         let rows = async || {
